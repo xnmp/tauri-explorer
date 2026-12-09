@@ -20,6 +20,18 @@ async function openEditor(page: import("@playwright/test").Page) {
   await expect(editor).toBeVisible();
   return editor;
 }
+/**
+ * Existing installs keep the pre-#2104 Alt+M B Toggle Sidebar chord. These
+ * specs need that chord occupied (conflicts, prefix ambiguity), so seed it once
+ * before the first load without overwriting overrides persisted by the test.
+ */
+async function pinLegacySidebarChord(page: import("@playwright/test").Page) {
+  await page.addInitScript(() => {
+    if (localStorage.getItem("explorer-keybindings") === null) {
+      localStorage.setItem("explorer-keybindings", JSON.stringify({ "view.toggleSidebar": "Alt+M B" }));
+    }
+  });
+}
 const row = (page: import("@playwright/test").Page, label: string) => page.locator(".shortcut-row").filter({ has: page.locator(".shortcut-action", { hasText: label, exact: true }) });
 
 test("recording two steps preserves the prefix then saves a chord that executes after reload", async ({ page }) => {
@@ -56,6 +68,7 @@ test("recording two steps preserves the prefix then saves a chord that executes 
 });
 
 test("duplicate chord override survives restart and round-trips explicit unbindings", async ({ page }) => {
+  await pinLegacySidebarChord(page);
   await page.goto("/?path=/home/user/Documents");
   await waitForEntries(page);
   const editor = await openEditor(page);
@@ -89,6 +102,7 @@ test("duplicate chord override survives restart and round-trips explicit unbindi
 });
 
 test("recorder cancel and prefix ambiguity are explicit without changing bindings", async ({ page }) => {
+  await pinLegacySidebarChord(page);
   await page.goto("/?path=/home/user");
   await waitForEntries(page);
   const editor = await openEditor(page);
@@ -163,15 +177,15 @@ test("exported binding swaps import after Reset All without intermediate conflic
   await editor.locator(".search-input").fill("Go Up");
   await row(page, "Go Up").getByRole("button", { name: "Record chord" }).click();
   await page.keyboard.press("Alt+m");
-  await page.keyboard.press("b");
+  await page.keyboard.press("u");
   await row(page, "Go Up").locator(".override-btn").click();
-  await editor.locator(".search-input").fill("Toggle Sidebar");
-  await row(page, "Toggle Sidebar").locator(".shortcut-btn").click();
+  await editor.locator(".search-input").fill("Toggle Status Bar");
+  await row(page, "Toggle Status Bar").locator(".shortcut-btn").click();
   await page.keyboard.press("Control+Alt+ArrowUp");
   const downloading = page.waitForEvent("download");
   await editor.getByRole("button", { name: "Export", exact: true }).click();
   const exported = fs.readFileSync((await (await downloading).path())!, "utf8");
-  expect(JSON.parse(exported)).toMatchObject({ "navigation.goUp": "Alt+M B", "view.toggleSidebar": "Ctrl+Alt+Up" });
+  expect(JSON.parse(exported)).toMatchObject({ "navigation.goUp": "Alt+M U", "view.toggleStatusBar": "Ctrl+Alt+Up" });
   await editor.getByRole("button", { name: "Reset All" }).click();
   await editor.locator('input[type="file"]').setInputFiles({ name: "swap.json", mimeType: "application/json", buffer: Buffer.from(exported) });
   await expect(editor.locator(".import-status")).toHaveText("Imported 2 shortcuts");
@@ -181,10 +195,10 @@ test("exported binding swaps import after Reset All without intermediate conflic
   await page.reload();
   await waitForEntries(page);
   await page.keyboard.press("Control+Alt+ArrowUp");
-  await expect(page.locator(".sidebar")).toBeHidden();
+  await expect(page.locator(".status-bar")).toBeHidden();
   await expect(page.locator('.entry-item[data-path="/home/user/Documents/report.pdf"]')).toBeVisible();
   await page.keyboard.press("Alt+m");
-  await page.keyboard.press("b");
+  await page.keyboard.press("u");
   await expect(page.locator('.entry-item[data-path="/home/user/Documents"]')).toBeVisible();
 });
 
@@ -274,7 +288,7 @@ for (const [shortcut, prefix, suffix] of [["Ctrl+V M", "Control+v", "m"], ["Alt+
   test(`terminal-focused ${shortcut} executes the configured toggle`, async ({ page }) => {
     await page.goto("/?path=/home/user/Documents");
     await waitForEntries(page);
-    await page.keyboard.press("Alt+m"); await page.keyboard.press("t");
+    await page.keyboard.press("Control+Backquote");
     const panel = page.locator(".terminal-panel");
     await expect(panel.locator(".xterm")).toBeVisible();
     const editor = await openEditor(page);

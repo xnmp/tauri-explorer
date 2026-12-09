@@ -12,6 +12,7 @@ import { convertDemoFixture, type DemoWorld } from "./demo-fixture";
 import type { DemoInit } from "./demo-protocol";
 import { QUICK_ACCESS_FOLDER_NAMES } from "./quick-access";
 import { CURRENT_SETTINGS_VERSION } from "./settings-migration";
+import { CURRENT_KEYBINDINGS_VERSION, KEYBINDINGS_VERSION_KEY } from "./keybinding-migration";
 
 /** Settings that differ from a fresh install: the demo shows features that are off by default. */
 export const DEMO_DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = { enableTerminal: true, enableGitGraph: true };
@@ -83,6 +84,8 @@ function storageSeed(settings: Record<string, unknown>, keybindings: Record<stri
     "explorer-settings": JSON.stringify(stored),
     "explorer-keybindings": JSON.stringify(keybindings),
     "explorer-keybindings-sidebar-migration": "true",
+    // A demo is a fresh install: show current defaults, not pinned old ones (#2104).
+    [KEYBINDINGS_VERSION_KEY]: JSON.stringify(CURRENT_KEYBINDINGS_VERSION),
   };
   if (world) {
     // The sidebar shows exactly the fixture's bookmarks: the desktop's default

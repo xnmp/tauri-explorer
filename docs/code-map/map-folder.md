@@ -621,6 +621,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `breadcrumb-truncation.ts` — breadcrumb width/truncation math.
 - `content-search-flatten.ts` — flatten/paginate grep results.
 - `keyboard.ts` — keyboard shortcut normalization utils.
+- `keybinding-migration.ts` — versioned ledger of changed default shortcuts; pins previous defaults for existing installs (#2104).
 - `keybinding-parser.ts` — parse/format/capture keybinding chords with shared key identity.
 - `shortcut-conflicts.ts` — overlapping complete bindings and single-prefix ambiguity.
 - `shortcut-import.ts` — validate the prospective imported map, permitting swaps and rejecting final-state ambiguity.

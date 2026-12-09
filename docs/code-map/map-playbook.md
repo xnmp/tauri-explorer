@@ -19,7 +19,7 @@ Cross-cutting truth: most features flow **component → store (`src/lib/state`) 
 3. `src/lib/domain/keybinding-parser.ts` — parsing/matching (`parseShortcut`, `matchesShortcut`, chords). Only touch for new modifier/format semantics.
 4. `src/routes/+page.svelte` — global keydown dispatch; some app-level shortcuts (not command-bound) live here.
 5. `src/lib/components/KeybindingsSettings.svelte` / `ShortcutCheatsheet.svelte` — UI for editing/listing.
-- Gotchas: chords are stateful; check `isChordShortcut`. A shortcut not on a command must be handled in `+page.svelte`.
+- Gotchas: chords are stateful; check `isChordShortcut`. A shortcut not on a command must be handled in `+page.svelte`. Changing an EXISTING default (or giving an unbound command one) needs an entry in `src/lib/domain/keybinding-migration.ts`, or every existing install is silently rebound (#2104).
 
 ## 3. Add a Tauri command end-to-end
 1. `src-tauri/src/<module>.rs` (or `files/<module>.rs`) — write `#[tauri::command] pub async fn` (MUST be async — sync blocks the main thread).

@@ -61,8 +61,7 @@ describe("pane resource lifetime", () => {
   it("the restored SCM store observes real Git changes after the previous store is destroyed", async () => {
     async function openScm() {
       if (!(await $(".explorer-pane.active .scm-panel").isExisting())) {
-        await browser.keys(["Alt", "m"]);
-        await browser.keys("g");
+        await browser.keys(["Control", "Shift", "g"]);
       }
       await $(".explorer-pane.active .scm-panel").waitForExist();
       await browser.waitUntil(async () =>

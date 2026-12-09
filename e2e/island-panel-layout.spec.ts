@@ -136,7 +136,7 @@ test.describe("Island / panel layout (#434)", () => {
     await withSettings(page, { layoutTheme: "floating-islands" });
     await expect(page.locator("html")).toHaveAttribute("data-layout-base", "floating-islands");
 
-    await page.keyboard.press("Alt+m"); await page.keyboard.press("t");
+    await page.keyboard.press("Control+Backquote");
     const terminal = page.locator(".terminal-panel");
     await expect(terminal).toBeVisible();
 

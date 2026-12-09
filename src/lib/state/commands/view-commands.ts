@@ -94,7 +94,7 @@ export const viewCommands: Command[] = [
     scope: "pane",
     label: "Toggle Miller Columns",
     category: "view",
-    shortcut: "Alt+M E",
+    shortcut: "Ctrl+Shift+E",
     handler: () => getActiveExplorer()?.toggleMillerColumns(),
   },
   {
@@ -134,7 +134,7 @@ export const viewCommands: Command[] = [
     scope: "pane",
     label: "Toggle Source Control Panel",
     category: "view",
-    shortcut: "Alt+M G",
+    shortcut: "Ctrl+Shift+G",
     handler: () => {
       const opened = windowTabsManager.toggleScmInActivePane();
       if (opened) {
@@ -290,6 +290,7 @@ export const viewCommands: Command[] = [
     scope: "window",
     label: "Switch Theme...",
     category: "view",
+    shortcut: "Ctrl+K Ctrl+T",
     handler: () => dialogStore.openThemePicker(),
   },
   {

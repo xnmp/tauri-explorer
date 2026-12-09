@@ -227,7 +227,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `miller-to-bookmarks.spec.ts` | Ported | Column entries are drag sources (tests/ui_miller.rs drops_move_into_entries_and_column_folders drags one); the sidebar itself takes no drops (see file-drag) |
 | `modal-focus-trap.spec.ts` | N/A (WebView) | DOM focus trap primitive |
 | `modal-hidden-tab-ownership.spec.ts` | N/A (WebView) | WebView modal-ownership across hidden tabs |
-| `modal-input-ownership.spec.ts` | Partial | Dialogs capture input; plugin dialogs not applicable |
+| `modal-input-ownership.spec.ts` | Ported | While the AI Suggest Rename dialog (a built-in plugin dialog) or shortcut help is open, ArrowUp and Ctrl+T reach neither the file list nor the window; after Escape both work again (ui_plugins::a_plugin_dialog_blocks_file_navigation_and_app_shortcuts_until_closed, shortcut_help_blocks_file_navigation_and_app_shortcuts_until_closed). Fixed: shortcut help let window commands through (Ctrl+T opened a tab behind it) |
 | `modal-navigation.spec.ts` | Partial | Settings hands off to the shortcut editor, Escape (filter first) and the backdrop close, focus returns to the list, and the palette replaces an open dialog; the shell has no dirty or busy child dialogs for the spec's guards to protect |
 | `modal-opening.spec.ts` | N/A (WebView) | Composited CSS entrance animations |
 | `multi-item-dnd-undo.spec.ts` | Ported | ui_history::one_undo_reverts_a_multi_item_drop ("Moved 4 items to alpha", one Ctrl+Z restores all) |

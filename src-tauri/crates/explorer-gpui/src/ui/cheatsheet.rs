@@ -165,6 +165,9 @@ impl Render for CheatsheetView {
                 .test_support()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::key))
+                // Shortcut help owns the keyboard (`modal-input-ownership`):
+                // window shortcuts such as Ctrl+T wait until it closes.
+                .on_action(|_: &crate::ui::actions::Run, _, _| {})
                 .child(
                     div()
                         .relative()

@@ -432,3 +432,74 @@ fn the_rename_suggestion_request_stops_when_its_window_closes(cx: &mut TestAppCo
     cx.run_until_parked();
     assert!(owner(), "the window's close trips the hint's owner check");
 }
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        let st = &ws.active_pane().read(cx).state;
+        st.selection.ordered(&st.rows())
+    })
+}
+
+fn tab_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len())
+}
+
+fn overlay_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, _| ws.overlay().is_some())
+}
+
+/// `modal-input-ownership.spec.ts` `assertInputBlockedThenResumes`: while
+/// the dialog is open, ArrowUp and Ctrl+T reach neither the file list nor
+/// the window; after Escape closes it, both work again.
+fn input_is_blocked_then_resumes(cx: &mut TestAppContext, fx: &Fixture) {
+    assert!(overlay_open(cx, fx));
+    let before = selected(cx, fx);
+    let tabs = tab_count(cx, fx);
+    fx.keys(cx, "up");
+    assert_eq!(selected(cx, fx), before, "the list keeps its selection");
+    fx.keys(cx, "ctrl-t");
+    assert_eq!(tab_count(cx, fx), tabs, "no tab opens behind the dialog");
+    assert_eq!(selected(cx, fx), before, "the list keeps its selection");
+    fx.keys(cx, "escape");
+    assert!(!overlay_open(cx, fx), "Escape closes the dialog");
+    fx.keys(cx, "ctrl-t");
+    assert_eq!(tab_count(cx, fx), tabs + 1);
+    fx.keys(cx, "ctrl-w");
+    assert_eq!(tab_count(cx, fx), tabs);
+    fx.keys(cx, "up");
+    assert_ne!(selected(cx, fx), before, "the list moves again");
+}
+
+fn select_notes(cx: &mut TestAppContext, fx: &Fixture) {
+    let id = format!("entry-{}", fx.path("notes.md"));
+    fx.with_window(cx, |w, cx| w.click(id, cx));
+    fx.settle(cx);
+    assert_eq!(selected(cx, fx), vec![fx.path("notes.md")]);
+}
+
+#[gpui_kit::test]
+fn a_plugin_dialog_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply("1. meeting-notes.md\n2. weekly-sync.md");
+    let fx = notes(cx, ai);
+    select_notes(cx, &fx);
+    assert!(fx
+        .palette(cx, "AI: Suggest Rename")
+        .iter()
+        .any(|r| r.starts_with("AI: Suggest Rename")));
+    fx.keys(cx, "enter");
+    assert!(suggest_phase(cx, &fx).is_some(), "the dialog opens");
+    input_is_blocked_then_resumes(cx, &fx);
+}
+
+#[gpui_kit::test]
+fn shortcut_help_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut TestAppContext) {
+    let fx = notes(cx, Scripted::available());
+    select_notes(cx, &fx);
+    fx.keys(cx, "ctrl-/");
+    assert!(fx.ws.read_with(cx, |ws, _| matches!(
+        ws.overlay(),
+        Some(Overlay::Cheatsheet(_))
+    )));
+    input_is_blocked_then_resumes(cx, &fx);
+}

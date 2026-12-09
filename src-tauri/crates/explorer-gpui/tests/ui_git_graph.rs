@@ -3458,6 +3458,31 @@ fn one_repository_change_scans_the_status_once_for_graph_and_scm(cx: &mut TestAp
     }
 }
 
+/// A change the pane's watch saw while Source Control was hidden does not
+/// linger as the floor of a later refresh: a reload after the panel is
+/// shown scans afresh instead of reusing a scan from before a newer change.
+#[gpui_kit::test]
+fn a_change_seen_while_scm_was_hidden_does_not_weaken_a_later_refresh(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = true));
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, "scm-panel"));
+    fs::write(fx.root.join("early.txt"), "early\n").unwrap();
+    repo_changed(cx, &fx);
+
+    run(cx, &fx, CommandId::ToggleScmPanel);
+    assert!(scm_untracked(cx, &fx).contains(&"early.txt".to_string()));
+    // A newer change, still inside its debounce, then a plain reload.
+    fs::write(fx.root.join("late.txt"), "late\n").unwrap();
+    assert!(fx.watcher.changed(&fx.root) > 0);
+    run(cx, &fx, CommandId::Refresh);
+    assert!(
+        scm_untracked(cx, &fx).contains(&"late.txt".to_string()),
+        "{:?}",
+        scm_untracked(cx, &fx)
+    );
+}
+
 /// Reopening a commit's details reuses its changed files: a commit never
 /// changes, so the second open reads nothing (#431).
 #[gpui_kit::test]

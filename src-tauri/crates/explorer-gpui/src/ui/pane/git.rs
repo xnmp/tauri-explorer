@@ -51,7 +51,8 @@ pub(super) struct PaneGit {
     lookup_seq: u64,
     /// When the repository watch last saw a change the next refresh
     /// answers: the SCM panel's status must come from a scan started since
-    /// (`model::status_scan`, A:203).
+    /// (`model::status_scan`, A:203). Every refresh consumes it, so one seen
+    /// while the panel was hidden cannot weaken a later refresh's floor.
     change_seen: Option<std::time::Instant>,
 }
 
@@ -98,6 +99,7 @@ impl PaneView {
     /// Reloads the badges for the pane's folder (and the SCM panel, when
     /// shown). With indicators off, drops everything instead.
     pub(super) fn refresh_git(&mut self, cx: &mut Context<Self>) {
+        let change_seen = self.git.change_seen.take();
         if !Self::git_enabled(cx) {
             self.git.cancel_load();
             self.git.badges.clear();
@@ -138,11 +140,7 @@ impl PaneView {
                 .scm_choice
                 .unwrap_or(AppState::get(cx).settings.show_scm_panel)
             {
-                let floor = self
-                    .git
-                    .change_seen
-                    .take()
-                    .unwrap_or_else(std::time::Instant::now);
+                let floor = change_seen.unwrap_or_else(std::time::Instant::now);
                 panel.update(cx, |p, cx| p.load_since(&dir, floor, cx));
             }
         }

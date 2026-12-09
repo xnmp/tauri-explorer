@@ -317,6 +317,29 @@ fn gravatar_consent_is_separate_and_hidden_avatars_look_nothing_up(cx: &mut Test
     );
 }
 
+/// Avatars off from the start: rows draw no avatar and no lookup is made,
+/// even with an empty cache and Gravatar consent on.
+#[gpui_kit::test]
+fn hidden_avatars_from_the_start_look_nothing_up(cx: &mut TestAppContext) {
+    let fake = FakeAvatars::default()
+        .resolve(OCTOCAT, true, png_uri(32))
+        .resolve(BOB, true, png_uri(32));
+    let r = repo();
+    let source = fake.clone();
+    let fx = open_sized_with(cx, r.dir, r.root, (1400., 900.), move |s| {
+        s.avatars = Arc::new(source);
+        s.store.git_graph.show_avatars = false;
+        s.store.git_graph.gravatar_enabled = true;
+    });
+    show_graph(cx, &fx);
+    keys(cx, &fx, "f5");
+    assert!(exists(cx, &fx, &row(&r.bob)), "the graph is drawn");
+    assert!(!exists(cx, &fx, &avatar_id(&r.bob)));
+    assert!(!exists(cx, &fx, &avatar_id(&r.octocat)));
+    assert_eq!(fake.calls(), Vec::<(String, bool)>::new(), "no lookups");
+    assert_eq!(cx.read(explorer_gpui::ui::avatars::pending), (0, 0));
+}
+
 /// Many authors: at most four lookups run at once, and closing the graph
 /// cancels the lookups still waiting.
 #[gpui_kit::test]

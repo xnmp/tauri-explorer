@@ -117,7 +117,9 @@ pub fn repo_with_origin() -> (TempDir, PathBuf, PathBuf) {
 
 /// Makes every fetch from `remote` of `root` wait at the remote's
 /// upload-pack until [`Gate::open`] (or until the fetch is cancelled, which
-/// kills it). The wrapper is read by `sh`, never executed itself.
+/// kills it). The wrapper is read by `sh`, never executed itself. A gate
+/// opens when dropped, and its wrapper stops waiting once the repository is
+/// gone, so a failing test leaks no `git` process.
 pub struct Gate {
     pub started: PathBuf,
     open: PathBuf,
@@ -140,9 +142,9 @@ impl Gate {
         fs::write(
             &script,
             format!(
-                ": > '{}'\nwhile [ ! -e '{}' ]; do sleep 0.05; done\nexec {program} \"$@\"\n",
-                started.display(),
-                open.display()
+                ": > '{s}'\nwhile [ ! -e '{o}' ] && [ -e '{s}' ]; do sleep 0.05; done\nexec {program} \"$@\"\n",
+                s = started.display(),
+                o = open.display()
             ),
         )
         .unwrap();
@@ -159,6 +161,12 @@ impl Gate {
 
     pub fn open(&self) {
         fs::write(&self.open, "").unwrap();
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let _ = fs::write(&self.open, "");
     }
 }
 

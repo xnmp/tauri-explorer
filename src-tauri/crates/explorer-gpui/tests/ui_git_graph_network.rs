@@ -422,6 +422,47 @@ fn delete_plus_remote_deletes_both_and_undo_restores_the_local_branch(cx: &mut T
     assert_eq!(rev(&fx.root, "refs/heads/topic"), tip);
 }
 
+/// `git-network-cancellation.spec.ts`, "delete plus remote exposes Cancel
+/// for its push": cancelling the push keeps the local delete, and its undo
+/// is recorded before the push starts.
+#[gpui_kit::test]
+fn a_cancelled_delete_plus_remote_keeps_the_local_delete_and_its_undo(cx: &mut TestAppContext) {
+    let (dir, root, _other) = repo_with_origin();
+    git(&root, &["branch", "-q", "topic", "main"]);
+    git(&root, &["push", "-q", "-u", "origin", "topic"]);
+    let tip = rev(&root, "topic");
+    let origin = root.parent().unwrap().join("origin.git");
+    let gate = Gate::pushes(&root, "origin");
+    let fx = open(cx, dir, root);
+    show_graph(cx, &fx);
+
+    right_click(cx, &fx, "graph-ref-branch-topic");
+    pick_menu(cx, &fx, "Delete Branch 'topic'\u{2026}");
+    click_now(cx, &fx, "graph-delete-branch-and-remote");
+    pump_until(cx, &fx, "the push to reach the remote", |_| {
+        gate.started.exists()
+    });
+    pump(cx, &fx);
+    assert_eq!(banner(cx, &fx)[0], "Git push to origin in progress\u{2026}");
+    click_now(cx, &fx, CANCEL);
+    settle(cx, &fx);
+    assert!(!exists(cx, &fx, BANNER));
+    assert!(
+        !ref_exists(&fx.root, "refs/heads/topic"),
+        "the local delete stays"
+    );
+    assert!(
+        ref_exists(&origin, "topic"),
+        "the cancelled push did not land"
+    );
+    assert!(!exists(cx, &fx, "graph-ref-branch-topic"));
+
+    run(cx, &fx, CommandId::GitGraphUndo);
+    assert!(texts_in(cx, &fx, "graph-modal")[0].starts_with("Undo delete branch 'topic'"));
+    click(cx, &fx, "graph-undo-confirm");
+    assert_eq!(rev(&fx.root, "refs/heads/topic"), tip);
+}
+
 #[gpui_kit::test]
 fn a_branch_without_a_remote_counterpart_offers_no_delete_plus_remote(cx: &mut TestAppContext) {
     let (dir, root, _other) = repo_with_origin();

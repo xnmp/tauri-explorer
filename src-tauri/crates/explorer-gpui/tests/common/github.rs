@@ -63,6 +63,9 @@ struct State {
     reads: usize,
     checks: HashMap<u64, Result<Vec<FailedCiCheck>, String>>,
     logs: HashMap<u64, Result<String, String>>,
+    /// Holds the next open-PR read until it fires; the read then returns
+    /// the PRs current at that moment.
+    read_gate: Option<oneshot::Receiver<()>>,
 }
 
 #[derive(Clone, Default)]
@@ -100,6 +103,13 @@ impl FakeGitHub {
         self.0.lock().unwrap().acts.clone()
     }
 
+    /// Holds the next open-PR read until the returned sender fires.
+    pub fn hold_next_read(&self) -> oneshot::Sender<()> {
+        let (tx, rx) = oneshot::channel();
+        self.0.lock().unwrap().read_gate = Some(rx);
+        tx
+    }
+
     pub fn reads(&self) -> usize {
         self.0.lock().unwrap().reads
     }
@@ -107,10 +117,19 @@ impl FakeGitHub {
 
 impl GitHub for FakeGitHub {
     fn open_prs(&self, _: String) -> Reply<Vec<PrInfo>> {
-        let mut s = self.0.lock().unwrap();
-        s.reads += 1;
-        let prs = s.prs.clone();
-        Box::pin(async move { prs })
+        let state = self.0.clone();
+        let gate = {
+            let mut s = state.lock().unwrap();
+            s.reads += 1;
+            s.read_gate.take()
+        };
+        Box::pin(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            let prs = state.lock().unwrap().prs.clone();
+            prs
+        })
     }
 
     fn repo_slug(&self, _: String) -> Reply<Result<String, String>> {

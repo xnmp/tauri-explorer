@@ -334,6 +334,37 @@ fn a_pending_approval_survives_a_remount_and_reports_its_outcome(cx: &mut TestAp
     assert_eq!(t.fake.acts().len(), 1);
 }
 
+/// The badges are re-read before the repository stops being busy (#1082):
+/// while that read runs the action still shows as running, and its outcome
+/// is reported together with the PRs it changed.
+#[gpui_kit::test]
+fn the_outcome_waits_for_the_badge_re_read(cx: &mut TestAppContext) {
+    let t = prs(cx, FakeGitHub::with_prs(default_prs()));
+    let fx = &t.fx;
+    click(cx, fx, &badge(&t.hotfix, 15));
+    click(cx, fx, "graph-pr-approve");
+    let mut approved = default_prs();
+    approved[0].review_decision = Some("approved".into());
+    t.fake.answer(Answer::ok("").then(approved));
+    let release = t.fake.hold_next_read();
+    let reads = t.fake.reads();
+    click_now(cx, fx, "graph-pr-submit");
+    pump_until(cx, fx, "the re-read to start", |_| t.fake.reads() > reads);
+    pump(cx, fx);
+    assert_eq!(t.fake.acts().len(), 1, "the approval ran");
+    assert_eq!(texts_in(cx, fx, "graph-pr-submit"), ["Working\u{2026}"]);
+    assert_eq!(status(cx, fx), ["GitHub PR action in progress\u{2026}"]);
+    assert_eq!(texts_in(cx, fx, &badge(&t.hotfix, 15)), ["\u{21c4} #15"]);
+
+    release.send(()).unwrap();
+    settle(cx, fx);
+    assert_eq!(status(cx, fx), ["PR #15 approved"]);
+    assert_eq!(
+        texts_in(cx, fx, &badge(&t.hotfix, 15)),
+        ["\u{21c4} #15", "\u{2713}"]
+    );
+}
+
 #[gpui_kit::test]
 fn an_uncertain_approval_cannot_retry_until_github_is_checked(cx: &mut TestAppContext) {
     let t = prs(cx, FakeGitHub::with_prs(default_prs()));

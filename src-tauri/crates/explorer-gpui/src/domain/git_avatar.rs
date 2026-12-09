@@ -11,7 +11,11 @@
 //! came from: before lookups start, a waiting request not drawn in the
 //! view's last two draws (the row scrolled away) is dropped, and waiting
 //! lookups start newest first, so newly visible rows are served first. A
-//! view also cancels its waiting lookups when it goes away or its avatar
+//! view that is alive but not drawn (a background tab) numbers no draws of
+//! its own, so draws are also counted across all views: a view none of
+//! whose last [`AWAY_FRAMES`] app-wide draws were its own has its waiting
+//! requests dropped too. A view
+//! also cancels its waiting lookups when it goes away or its avatar
 //! preferences change ([`AvatarCache::forget`]). Failures are remembered
 //! for [`FAILURE_RETRY`] and at most [`MAX_ENTRIES`] of them are kept.
 
@@ -28,6 +32,11 @@ pub const MAX_ACTIVE: usize = 4;
 /// so a failure must be remembered or a missing avatar would be looked up
 /// on every frame. The platform's own negative disk cache still applies.
 pub const FAILURE_RETRY: Duration = Duration::from_secs(300);
+
+/// App-wide draws after which a view that drew in none of them (a
+/// background tab, a hidden window) stops waiting for lookups; it asks again
+/// when it next draws. About two seconds of another view animating.
+pub const AWAY_FRAMES: u64 = 120;
 
 /// What the Gravatar consent row says it sends (`GitGraphColumnMenu.svelte`).
 pub const GRAVATAR_NOTE: &str =
@@ -79,8 +88,10 @@ pub struct AvatarCache<T, V> {
     /// Who waits for each queued or running key, and the draw of that
     /// viewer it was last requested in.
     waiters: HashMap<AvatarKey, HashMap<V, u64>>,
-    /// Each viewer's current draw.
-    frames: HashMap<V, u64>,
+    /// Each viewer's current draw, and the app-wide draw it was.
+    frames: HashMap<V, (u64, u64)>,
+    /// Draws by any viewer.
+    drawn: u64,
 }
 
 impl<T, V> Default for AvatarCache<T, V> {
@@ -93,6 +104,7 @@ impl<T, V> Default for AvatarCache<T, V> {
             loading: 0,
             waiters: HashMap::new(),
             frames: HashMap::new(),
+            drawn: 0,
         }
     }
 }
@@ -101,7 +113,9 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
     /// `viewer` starts drawing its rows: requests from now on belong to
     /// this draw.
     pub fn begin_frame(&mut self, viewer: &V) {
-        *self.frames.entry(viewer.clone()).or_default() += 1;
+        self.drawn += 1;
+        let frame = self.frames.entry(viewer.clone()).or_default();
+        *frame = (frame.0 + 1, self.drawn);
     }
 
     /// The image for `key` if resolved; otherwise queues its lookup (once)
@@ -135,7 +149,7 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
                 self.queue.push_back(key.clone());
             }
         }
-        let frame = self.frames.get(&viewer).copied().unwrap_or_default();
+        let frame = self.frames.get(&viewer).map_or(0, |f| f.0);
         self.waiters
             .entry(key.clone())
             .or_default()
@@ -211,14 +225,15 @@ impl<T: Clone, V: Clone + Eq + Hash> AvatarCache<T, V> {
     }
 
     /// Drops waiting requests whose row was not drawn in its viewer's last
-    /// two draws (the current one may still be drawing).
+    /// two draws (the current one may still be drawing), and those of
+    /// viewers away for [`AWAY_FRAMES`] app-wide draws.
     fn prune(&mut self) {
-        let frames = &self.frames;
+        let (frames, drawn_now) = (&self.frames, self.drawn);
         for (key, waiters) in self.waiters.iter_mut() {
             if matches!(self.slots.get(key), Some(Slot::Queued)) {
                 waiters.retain(|viewer, drawn| {
-                    let now = frames.get(viewer).copied().unwrap_or_default();
-                    now.saturating_sub(*drawn) <= 1
+                    let (own, at) = frames.get(viewer).copied().unwrap_or_default();
+                    own.saturating_sub(*drawn) <= 1 && drawn_now.saturating_sub(at) <= AWAY_FRAMES
                 });
             }
         }
@@ -443,6 +458,36 @@ mod tests {
             c.finish(k, Some(1), now);
         }
         assert_eq!(c.start().len(), 4, "the rest still load");
+    }
+
+    /// A background tab's view stays alive but draws nothing: once other
+    /// views have drawn for [`AWAY_FRAMES`], its waiting lookups no longer
+    /// run, and it asks again when it draws.
+    #[test]
+    fn a_view_that_stops_drawing_while_others_draw_stops_waiting() {
+        let now = Instant::now();
+        let mut c: AvatarCache<u32, u8> = AvatarCache::default();
+        c.begin_frame(&1);
+        for n in 0..8 {
+            c.request(&key(n), 1, now);
+        }
+        for _ in 0..AWAY_FRAMES {
+            c.begin_frame(&2);
+        }
+        assert_eq!(c.start().len(), 4, "not away yet");
+        c.begin_frame(&2);
+        for k in [0, 1, 2, 3] {
+            // the four running finish; the waiting four belong to view 1
+            c.finish(key(7 - k), Some(1), now);
+        }
+        assert!(
+            c.start().is_empty(),
+            "view 1 is away: nothing of its starts"
+        );
+        assert_eq!(c.queued(), 0);
+        c.begin_frame(&1);
+        c.request(&key(0), 1, now);
+        assert_eq!(c.start(), vec![key(0)], "drawn again, it asks again");
     }
 
     #[test]

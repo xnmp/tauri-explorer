@@ -148,6 +148,29 @@ test.describe("File picker mode", () => {
     expect(saved.millerLayers).toBe(0);
   });
 
+  test("remembers sidebar and Miller column expand/collapse state across picker openings (#2103)", async ({ page }) => {
+    await page.goto("/?picker=open&token=persist-1&multiple=0&directory=0&folder=%2Fhome%2Fuser%2FDocuments");
+    await expect(entryRow(page, "notes.md")).toBeVisible();
+
+    const sidebarBtn = page.getByRole("button", { name: "Toggle sidebar" });
+    const millerBtn = page.getByRole("button", { name: "Toggle Miller column" });
+
+    // Collapse sidebar and expand Miller column.
+    await sidebarBtn.click();
+    await millerBtn.click();
+    await expect(page.locator(".sidebar")).toHaveCount(0);
+    await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
+
+    // Opening a fresh picker window restores the remembered panel states.
+    await page.goto("/?picker=open&token=persist-2&multiple=0&directory=0&folder=%2Fhome%2Fuser%2FDocuments");
+    await expect(entryRow(page, "notes.md")).toBeVisible();
+    await expect(sidebarBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".sidebar")).toHaveCount(0);
+    await expect(millerBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
+    await expect(page.locator('.miller-columns .miller-col[data-path="/home/user"]')).toBeVisible();
+  });
+
   test("stays within the viewport and scrolls to the bottom under root CSS zoom (#2102)", async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 560 });
     await page.addInitScript(() => {

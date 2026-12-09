@@ -23,6 +23,7 @@
   import { frecencyStore } from "$lib/state/frecency.svelte";
   import { matchesPickerExtensions } from "$lib/domain/file-picker";
   import { windowTabsManager } from "$lib/state/window-tabs.svelte";
+  import { loadFilePickerPrefs, saveFilePickerPrefs } from "$lib/state/file-picker-prefs";
   import type { PaneId } from "$lib/state/types";
   import Sidebar from "./Sidebar.svelte";
   import PickerPane from "./PickerPane.svelte";
@@ -45,11 +46,12 @@
 
   let { info }: Props = $props();
 
+  const initialPrefs = loadFilePickerPrefs();
   // info comes from the window URL and never changes — initial capture is fine.
   // svelte-ignore state_referenced_locally
   let saveName = $state(info.name);
   let paneId = $state<PaneId | null>(null);
-  let showSidebar = $state(true);
+  let showSidebar = $state(initialPrefs.showSidebar);
   let quickOpenOpen = $state(false);
   let intentRevision = 0;
   /** Root the quick-open searches under: the picker's starting folder. */
@@ -60,15 +62,18 @@
 
   const explorer = $derived(paneId ? windowTabsManager.getExplorer(paneId) : undefined);
   const currentDir = $derived(explorer?.currentPath ?? "");
-  const showMiller = $derived((explorer?.millerLayers ?? 0) > 0);
+  const showMiller = $derived(explorer ? explorer.millerLayers > 0 : initialPrefs.showMiller);
   const viewMode = $derived<ViewMode>(explorer?.viewMode ?? "list");
 
   function toggleSidebar(): void {
     showSidebar = !showSidebar;
+    saveFilePickerPrefs({ showSidebar, showMiller });
   }
 
   function toggleMiller(): void {
-    explorer?.setMillerLayers(showMiller ? 0 : 1);
+    const next = !showMiller;
+    explorer?.setMillerLayers(next ? 1 : 0);
+    saveFilePickerPrefs({ showSidebar, showMiller: next });
   }
 
   function setPickerViewMode(mode: ViewMode): void {
@@ -264,7 +269,7 @@
       isFileListingSurface: () => false,
       configure: (exp) => {
         exp.setViewMode("list");
-        exp.setMillerLayers(0);
+        exp.setMillerLayers(initialPrefs.showMiller ? 1 : 0);
         exp.setFileView(null);
         exp.setEntryFilter(pickerEntryFilter);
       },

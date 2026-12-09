@@ -361,6 +361,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `recent-files.svelte.ts` — recent files store.
 - `shared-history.ts` — native history IPC FIFO, accepted-write flush, epoch-guarded refresh and store registration; browser fallback keeps local history.
 - `picker-search.ts` (state) — revision-owned delayed picker search; new input/close revoke stale results before the debounce.
+- `file-picker-prefs.ts` — persists the portal file picker's sidebar and Miller column expand/collapse state independently from main Explorer settings (#2103).
 - `frecency.svelte.ts` — zoxide-style frecency path ranking.
 - `drives.svelte.ts` — discovered volumes and mounted-root reactive store; refreshes on `drives-changed` pushes, polling slowly while the backend pushes and quickly otherwise; feeds start only through the page foreground gate (#931).
 - `drive-opening.ts` — coalesces mount requests; navigates only after mounting succeeds and reports failures.

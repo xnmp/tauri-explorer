@@ -79,6 +79,11 @@ pub enum PreviewContent {
     Html {
         source: String,
     },
+    /// A PDF (wire path): the viewer reads and draws it itself
+    /// (`ui::preview::pdf`), its pages in the out-of-process helper.
+    Pdf {
+        path: String,
+    },
     /// Plain text, monospace.
     Text {
         text: String,
@@ -288,6 +293,9 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
                 rendition: None,
             },
             Err(picture::NoPicture) => PreviewContent::Error("Cannot preview image".into()),
+        },
+        PreviewKind::Pdf => PreviewContent::Pdf {
+            path: subject.path.clone(),
         },
         kind if kind.reads_text() => match read_text(&path) {
             Ok(text) => text_content(kind, &subject.name, text),
@@ -983,6 +991,12 @@ mod tests {
     #[test]
     fn video_and_pdf_have_no_native_viewer() {
         assert_eq!(load(&fake("a.mp4")), PreviewContent::Unsupported);
-        assert_eq!(load(&fake("a.pdf")), PreviewContent::Unsupported);
+        assert_eq!(
+            load(&fake("a.pdf")),
+            PreviewContent::Pdf {
+                path: fake("a.pdf").path
+            },
+            "the viewer reads it"
+        );
     }
 }

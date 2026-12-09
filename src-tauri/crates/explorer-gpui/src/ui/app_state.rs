@@ -83,6 +83,11 @@ pub struct AppState {
     /// time, under hard limits and killed at its deadline (#208, A:185).
     /// Tests install the shell's binary as its helper.
     pub svg: Arc<crate::model::svg_worker::SvgWorker>,
+    /// Reads a previewed PDF's bytes (bounded; the platform's).
+    pub pdf_reader: crate::model::pdf::Reader,
+    /// Opens a web or mail link from a previewed PDF: refuses until
+    /// `ui::run` installs the platform's; tests record.
+    pub pdf_links: crate::model::pdf::LinkOpener,
     /// What each previewed picture GPUI holds decoded to, as its decode
     /// completes: what the revisit cache counts (#208, A:185).
     /// Each also holds a weak handle to what it drew, so an eviction drops
@@ -474,6 +479,8 @@ impl AppState {
             prune: Coalesce::default(),
             blocking: BlockingPool::Platform,
             svg: Arc::default(),
+            pdf_reader: crate::model::pdf::platform_reader(),
+            pdf_links: crate::model::pdf::refusing_links(),
             decoded: Arc::default(),
             trash_revision: 0,
             dir_changes: Vec::new(),

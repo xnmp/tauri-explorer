@@ -235,14 +235,14 @@ Preview viewers the shell lacks. PDF and video are in scope (maintainer decision
 |---|---|---|---|---|
 | `LB:html-preview` | `e2e/html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width | Gaps in note Ported; T+P |
 | `LB:markdown-math` | `e2e/markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView | Ported; T+P |
-| `LB:pdf-fullscreen-arrows` | `e2e/pdf-fullscreen-arrows.spec.ts` | Gap | No PDF viewer (not built yet) | Ported; T+P |
-| `LB:pdf-preview` | `e2e/pdf-preview.spec.ts` | Gap | No PDF viewer (not built yet) | Ported; T+P |
-| `LB:pdf-preview-narrow-controls` | `e2e/pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (not built yet) | Ported; T+P |
+| `LB:pdf-fullscreen-arrows` | `e2e/pdf-fullscreen-arrows.spec.ts` | Partial (pixel check pending: coordinator, scenes preview-pdf, preview-pdf-compact, preview-pdf-minimal, preview-pdf-bottom) | Ported (`tests/ui_pdf_preview.rs`: `fullscreen_arrows_select_pages_and_clamp` at fit and zoomed, `fullscreen_arrows_select_pages_from_the_preview_too`, `fullscreen_arrows_leave_a_focused_link_or_button_alone`, `page_keys_zoom_keys_and_docked_arrows_step_files`; `domain::pdf_view` key tests). The settings-dialog part holds because a modal owns the keyboard in the shell (no PDF key path runs while it has focus) | Ported; T+P |
+| `LB:pdf-preview` | `e2e/pdf-preview.spec.ts` | Partial (pixel check pending: coordinator, scenes preview-pdf, preview-pdf-compact, preview-pdf-minimal, preview-pdf-bottom) | Ported: pages drawn by hayro in the out-of-process helper (`model::pdf_raster`, tag `TEPDFP1`) at the measured viewport's device size, one page at a time, re-drawn only when the shown scale moves 2% (`tests/ui_pdf_preview.rs`: `pages_fit_centred_and_zoom_about_the_centre`, `a_zoomed_page_pans_by_hand_and_the_wheel_zooms_at_the_pointer`, `a_lost_pan_ends_and_later_motion_moves_nothing`, `a_drag_from_a_link_pans_and_a_click_opens_it`, `a_link_that_cannot_open_shows_a_toast`, `a_broken_internal_link_shows_an_error_instead_of_the_page`, `a_malformed_pdf_reports_an_error_and_draws_no_page`, `a_page_click_goes_fullscreen_where_keys_page_and_zoom`, `a_narrow_pane_fits_the_page_and_recentres_on_resize`, `a_late_read_of_an_old_revision_never_shows`; helper: `tests/svg_raster.rs` `a_pdf_is_read_and_drawn_in_the_helper`, `a_crashing_or_hanging_pdf_fails_alone`, `a_dropped_page_job_kills_its_child`). The spec's font/worker release test (`document.fonts`, PDF.js workers) has no counterpart: the shell holds no fonts or workers, and a dropped page job kills its child (tested) | Ported; T+P |
+| `LB:pdf-preview-narrow-controls` | `e2e/pdf-preview-narrow-controls.spec.ts` | Partial (pixel check pending: coordinator, scenes preview-pdf, preview-pdf-compact, preview-pdf-minimal, preview-pdf-bottom) | Ported (`tests/ui_pdf_preview.rs::the_toolbar_is_one_row_at_every_width`: 160–420px at 100% and 130%, one row inside the bar, page navigation and fullscreen always, zoom group from 280px; `domain::pdf_view::the_toolbar_tightens_then_drops_zoom_as_it_narrows`) | Ported; T+P |
 | `LB:video-click-fullscreen` | `e2e/video-click-fullscreen.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
 | `LB:video-indicators` | `e2e/video-indicators.spec.ts` | Gap | No video markers | Ported; T+P |
 | `LB:video-preview` | `e2e/video-preview.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
 | `LB:video-preview-resolution` | `e2e/video-preview-resolution.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
-| `LN:pdf-preview` | `e2e-tauri/specs/pdf-preview.spec.ts` | Gap | No PDF viewer (not built yet) | Ported; T+P |
+| `LN:pdf-preview` | `e2e-tauri/specs/pdf-preview.spec.ts` | Partial (pixel check pending: coordinator, scenes preview-pdf, preview-pdf-compact, preview-pdf-minimal, preview-pdf-bottom) | Ported (`tests/ui_pdf_preview.rs`: `every_corner_of_a_zoomed_page_is_reachable`, `previewing_every_page_leaves_the_file_unchanged`, `a_zoomed_page_pans_by_hand_and_the_wheel_zooms_at_the_pointer` at 150% fullscreen and docked, `a_drag_from_a_link_pans_and_a_click_opens_it`). Bytes come from the platform's bounded `read_pdf_bytes`; links go to its `open_pdf_link` (`AppState::pdf_links`, installed by `ui::run`), which re-checks the scheme and launches the handler, so the spec's handler-environment check is the platform's (SHARED-BACKEND) | Ported; T+P |
 | `LN:video-companion-audio` | `e2e-tauri/specs/video-companion-audio.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
 | `LN:video-preview-lifecycle` | `e2e-tauri/specs/video-preview-lifecycle.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
 | `LN:video-preview` | `e2e-tauri/specs/video-preview.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
@@ -252,24 +252,24 @@ Scar rows (19):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1010-fullscreen-pdf-arrows` | FEATURE-NOT-PORTED | preview | #1010: fullscreen PDF arrows select rendered pages |
+| `L:1010-fullscreen-pdf-arrows` | HONOURED-TESTED | preview | #1010: fullscreen PDF arrows select rendered pages |
 | `L:1058-video-click-fullscreen` | FEATURE-NOT-PORTED | preview | Video preview click toggles fullscreen |
 | `L:1418-markdown-preview-navigation-lag` | UNCLEAR | preview | #1418: arrowing through Markdown with the preview open lagged, worst with math |
 | `L:1926-fullscreen-video-click` | FEATURE-NOT-PORTED | preview | Fullscreen video click paused nothing and exited fullscreen |
 | `L:2010-fullscreen-video-double-click` | FEATURE-NOT-PORTED | preview | #2010 — Double-clicking a fullscreen video leaves fullscreen |
 | `L:607-video-preview-frame` | FEATURE-NOT-PORTED | preview | Video preview frame (#607) |
 | `L:664-video-preview-resolution` | FEATURE-NOT-PORTED | preview | 664 — Video preview resolution |
-| `L:728-pdf-centered-zoom` | FEATURE-NOT-PORTED | preview | #728: PDF zoom coordinates belong to the measured viewport |
-| `L:729-pdf-pan-and-link-ownership` | FEATURE-NOT-PORTED | preview | #729: PDF pointer capture must preserve link intent |
+| `L:728-pdf-centered-zoom` | HONOURED-TESTED | preview | #728: PDF zoom coordinates belong to the measured viewport |
+| `L:729-pdf-pan-and-link-ownership` | HONOURED-TESTED | preview | #729: PDF pointer capture must preserve link intent |
 | `L:823-video-frame-indicator` | FEATURE-NOT-PORTED | thumbnails | #823: video frames need an explicit type indicator |
 | `L:970-bounded-native-video-preview` | FEATURE-NOT-PORTED | preview | #970 — native video playback without whole-file buffering |
 | `L:972-minimum-video-dock-containment` | FEATURE-NOT-PORTED | preview | Minimum video docks must retain reachable controls |
 | `C:547c951a4` | FEATURE-NOT-PORTED | preview | fix: double-clicking a fullscreen video leaves fullscreen (#2010) (#2013) |
 | `C:f8f41aa1b` | FEATURE-NOT-PORTED | preview | fix: clicking a fullscreen video pauses it instead of minimizing (#1926) (#1929) |
-| `C:af8594065` | FEATURE-NOT-PORTED | preview | fix: provide centered PDF zoom, hand navigation and compact native preview (#728, #729, #730) |
+| `C:af8594065` | HONOURED-TESTED | preview | fix: provide centered PDF zoom, hand navigation and compact native preview (#728, #729, #730) |
 | `C:9c699ba77` | FEATURE-NOT-PORTED | preview | fix: request preview-sized video frames (#665) |
 | `C:a284dfade` | FEATURE-NOT-PORTED | thumbnails | fix(windows): ffmpeg discovery (winget glob + FFmpeg-path setting) + folder thumbnail tab visible |
-| `R:comp-30` | FEATURE-NOT-PORTED | preview | Previews: - Fullscreen PDF horizontal arrows use `PdfPreview`'s page selection before zoomed pan or sibling na |
+| `R:comp-30` | HONOURED-TESTED | preview | Previews: - Fullscreen PDF horizontal arrows use `PdfPreview`'s page selection before zoomed pan or sibling na |
 | `R:state-15` | FEATURE-NOT-PORTED | preview | Previews: Video frames in `PreviewPane.svelte` come from `getVideoThumbnailData`, not the tile component. Keep |
 
 ### Batch GG: Git graph: layout, commit panel and reference UX
@@ -1296,7 +1296,7 @@ Items below need code to move into `explorer-core` or `explorer-platform` (a dev
 |---|---|---|---|---|
 | 1 | L (`LB:theme-from-image`, `LB:theme-from-image-selection`, `RM-36`) | Palette extraction (median cut) from `src-tauri/src/palette.rs` into `explorer-platform` | `explorer_platform::palette::extract_palette` (#2068) | Verified 2026-12-08 (batch L2): already in `explorer-platform`; Theme from Image ported |
 | 2 | L (layouts) | Layout definitions (Default, Soft Cards, Floating Islands, Hairline Ledger, Compact, user layouts) are CSS in `src/lib/themes`; a native layout model (`domain::layout`) with the geometry tokens, and the user-layout file listing, ideally shared in `explorer-core` | ledger `layout-themes`, `floating-islands`; `docs/layout-themes.md` | Open: design first |
-| 3 | PV (`LB:pdf-*`, `LN:pdf-preview`) | A PDF renderer. `explorer-platform` has the byte transport only; pick a renderer (pdfium, mupdf) and put page rasterisation behind a platform service | README "Content views" | Open: library decision first |
+| 3 | PV (`LB:pdf-*`, `LN:pdf-preview`) | A PDF renderer. `explorer-platform` has the byte transport only; pick a renderer (pdfium, mupdf) and put page rasterisation behind a platform service | README "Content views" | Resolved 2026-12-10 (batch PV-a): no shared change needed. The platform's bounded `read_pdf_bytes` and `open_pdf_link` are the transport; pages are drawn by `hayro` (Apache-2.0/MIT, pure Rust) in the shell's out-of-process helper (`model::pdf_raster`), never in the shell process. pdfium was not needed (hayro draws the repo fixture's three pages exactly) and MuPDF is AGPL |
 | 4 | PV (`LB:video-*`, `LN:video-*`, `RM-14`) | A video decoder and audio path; `explorer-platform` has codec sniffing and `media_duration` only. Frame extraction for thumbnails also needs it | README "Content views" | Open: library decision first |
 | 5 | PV (`LB:markdown-math`) | KaTeX-class math layout (no GPUI crate does this); either a Rust LaTeX layout crate or rasterise through a platform service | ledger `markdown-math` | Open: decision |
 | 6 | PL (`LB:ai-generated-column`) | The folder-agent service (`ai_agent_run`) behind a platform seam, and a Details column provider contract | ledger `ai-generated-column` | Open: dev PR first |

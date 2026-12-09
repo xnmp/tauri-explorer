@@ -140,6 +140,21 @@ scene("preview-tiles-image", "Tiles beside an image preview", path="Photography 
       settings=PREVIEW, steps=view("tiles") + [("wait", 1.0), ("key", "Right"), ("wait", 1.5)],
       final_wait=3.0, notes="Tile tracks fill the narrowed surface; the image fits the dock.")
 
+# Batch PV-a: the PDF viewer (fixtures.py's one-page report.pdf). Its
+# toolbar at the regular, compact (#1583: under 331px) and minimal (under
+# 270px) densities, docked right and bottom, at 100% and 130%.
+scene("preview-pdf", "Preview pane: PDF", settings=PREVIEW, steps=select("report"), final_wait=3.0,
+      notes="The toolbar (page count, zoom group, Fit, fullscreen) over the fitted white page and its shadow.")
+scene("preview-pdf-compact", "Preview pane: PDF at the 280px default (compact toolbar)",
+      settings={**PREVIEW, "previewPaneWidth": 280}, steps=select("report"), final_wait=3.0,
+      notes="pdf-preview-narrow-controls.spec.ts: one row, tighter spacing, every control.")
+scene("preview-pdf-minimal", "Preview pane: PDF at the 160px minimum (minimal toolbar)",
+      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 130}, steps=select("report"), final_wait=3.0,
+      notes="Page navigation and fullscreen only, on one row inside the pane.")
+scene("preview-pdf-bottom", "Preview docked bottom: PDF",
+      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select("report"), final_wait=3.0,
+      notes="The page fits the short dock, centred under the toolbar.")
+
 # Pointer scenes. Neither app opens these by keyboard. The click target is
 # found in each app's own probe capture (`locate`): the row the type-ahead
 # selected, by its selection bar, and the preview image, as the largest

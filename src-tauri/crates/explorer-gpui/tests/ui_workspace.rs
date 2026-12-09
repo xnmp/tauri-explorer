@@ -3571,3 +3571,28 @@ fn pickers_own_the_keyboard_like_dialogs(cx: &mut TestAppContext) {
     keys(cx, &fx, "ctrl-t");
     assert_eq!(tab_count(cx, &fx), tabs + 1);
 }
+
+/// #1960 (`rename-per-pane.spec.ts` "shortcuts with the box focused"): the
+/// focused rename box is an exclusive field, so window shortcuts (Ctrl+T,
+/// Ctrl+W) reach the field, not the window, and the typed name still
+/// commits.
+#[gpui_kit::test]
+fn window_shortcuts_in_the_rename_box_stay_with_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    let tabs = tab_count(cx, &fx);
+    keys(cx, &fx, "f2");
+    keys(cx, &fx, "ctrl-t");
+    keys(cx, &fx, "ctrl-w");
+    assert_eq!(tab_count(cx, &fx), tabs, "no tab opened or closed");
+    type_text(cx, &fx, "renamed");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("renamed.txt").exists(), "the rename went on");
+    assert!(!fx.root.join("notes.txt").exists());
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(
+        tab_count(cx, &fx),
+        tabs + 1,
+        "the list's Ctrl+T still works"
+    );
+}

@@ -1640,6 +1640,11 @@ impl PaneView {
                 }),
             )
             .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
+            // An exclusive field (#1960, `resolveWindowKey`'s
+            // `exclusiveField`): while the box has focus every window
+            // shortcut is the field's, so Ctrl+T / Ctrl+W / Ctrl+Tab never
+            // abandon the typed name in a hidden or closed tab.
+            .on_action(|_: &crate::ui::actions::Run, _, _| {})
             .child(Input::new(input).small().cleanable(false))
             .when_some(hint.zip(self.editor_bounds.get()), |d, (name, at)| {
                 let label = format!("\u{2726} {name}");

@@ -666,7 +666,12 @@ impl Playback {
         if !self.transport.is_playing() {
             return;
         }
-        self.transport.pause(self.ports.clock.now(), self.played());
+        let now = self.ports.clock.now();
+        if let Some(target) = self.held_at() {
+            // Paused where the clock waits.
+            self.transport.seek(target, now);
+        }
+        self.transport.pause(now, self.played());
         // Its child is killed; a resume starts a new one where it stands.
         self.stop_audio();
     }
@@ -817,6 +822,16 @@ impl Playback {
         shown
     }
 
+    /// The monotonic clock takes over from the sound where it stood. A
+    /// seek still awaiting its picture holds there, never back at its
+    /// target: the sound had already moved the clock on.
+    fn lose_audio(&mut self, now: f64, played: f64) {
+        self.transport.audio_lost(now, played);
+        if self.seek_hold.is_some() {
+            self.seek_hold = Some(self.transport.position(now, played));
+        }
+    }
+
     /// Hands the master to the monotonic clock when the sound drained,
     /// failed, or plays nothing for [`AUDIO_START_GRACE`] (never started,
     /// or starved); sound that flows again restarts where the clock stands
@@ -835,17 +850,17 @@ impl Playback {
         }
         match output.state() {
             OutputState::Failed(_) => {
-                self.transport.audio_lost(now, played);
+                self.lose_audio(now, played);
                 self.stop_audio();
                 self.audio_failed = true;
             }
             OutputState::SoundFailed => {
-                self.transport.audio_lost(now, played);
+                self.lose_audio(now, played);
                 self.stop_audio();
                 self.sound_failed = true;
             }
             OutputState::Drained => {
-                self.transport.audio_lost(now, played);
+                self.lose_audio(now, played);
                 self.stop_audio();
             }
             _ if self.starved => {
@@ -860,7 +875,7 @@ impl Playback {
             // picture must not freeze with it.
             _ => {
                 if now - self.progress_at >= AUDIO_START_GRACE {
-                    self.transport.audio_lost(now, played);
+                    self.lose_audio(now, played);
                     self.starved = true;
                 }
             }
@@ -1630,6 +1645,58 @@ mod tests {
         }
         assert!(p.is_playing(), "still waiting at 59.5, not ended");
         assert_eq!(p.position(), 59.5);
+        rig.clock.advance(0.3);
+        p.pause();
+        assert_eq!(p.position(), 59.5, "paused where it waits");
+    }
+
+    /// A seek whose picture hangs while sound leads, then the sound lets
+    /// go (starves, or its device fails): the clock carries on from where
+    /// the sound had it, never back to the seek's target.
+    #[test]
+    fn a_held_seek_never_moves_the_clock_back_when_sound_lets_go() {
+        for device_fails in [false, true] {
+            let rig = Rig::new();
+            let mut p = rig.playback(60.0, true);
+            p.tick();
+            p.play();
+            rig.clock.advance(1.0);
+            p.tick();
+            rig.decoder.hold_frames(true);
+            p.seek(10.0);
+            let mut last = p.position();
+            let mut step = |p: &mut Playback, why: &str| {
+                rig.clock.advance(0.1);
+                p.tick();
+                let now = p.position();
+                assert!(now >= last - 1e-9, "{device_fails} {why}: {last} -> {now}");
+                last = now;
+                now
+            };
+            let mut at = 0.0;
+            for _ in 0..20 {
+                at = step(&mut p, "sound leads");
+            }
+            assert!(at > 11.5, "the sound moved the clock: {at}");
+            if device_fails {
+                rig.sink.fail(true);
+            } else {
+                rig.sink.stall(true);
+            }
+            for _ in 0..50 {
+                step(&mut p, "sound let go");
+            }
+            assert!(p.audio_unavailable());
+            rig.sink.stall(false);
+            for _ in 0..5 {
+                step(&mut p, "sound back");
+            }
+            if !device_fails {
+                let starts = rig.decoder.audio_starts();
+                let restart = *starts.last().unwrap();
+                assert!(restart > 11.5, "no replay from the target: {starts:?}");
+            }
+        }
     }
 
     /// After a picture, a slow seek or new size keeps it and waits: the

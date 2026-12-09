@@ -543,13 +543,16 @@ impl KeyframeScan {
             return;
         }
         let Some(base) = self.time_base else { return };
-        let Ok(pts) = fields[2]
-            .parse::<i64>()
-            .or_else(|_| fields[1].parse::<i64>())
-        else {
+        // A missing time is `AV_NOPTS_VALUE` (i64::MIN): an AVI's
+        // reordered keyframes have no pts, and their dts places them.
+        let time = |field: &str| field.parse::<i64>().ok().filter(|&t| t != i64::MIN);
+        let Some(pts) = time(fields[2]).or_else(|| time(fields[1])) else {
             return;
         };
         let first = *self.first.get_or_insert(pts);
+        let Some(since) = pts.checked_sub(first) else {
+            return;
+        };
         let key = fields[6..]
             .iter()
             .find_map(|f| f.strip_prefix("F=0x"))
@@ -558,8 +561,7 @@ impl KeyframeScan {
             if self.keyframes.len() == TAIL_KEYFRAMES {
                 self.keyframes.pop_front();
             }
-            self.keyframes
-                .push_back(((pts - first) as f64 * base).max(0.0));
+            self.keyframes.push_back((since as f64 * base).max(0.0));
         }
     }
 }
@@ -1281,6 +1283,81 @@ mod tests {
             scan.line(line);
         }
         assert_eq!(Vec::from(scan.keyframes), vec![1.0, 2.0, 3.0]);
+    }
+
+    /// AVI packets carry no pts on keyframes when B-frames reorder them
+    /// (framecrc prints `AV_NOPTS_VALUE`): their dts places them. A
+    /// missing time after a real one never overflows.
+    #[test]
+    fn a_packet_scan_reads_missing_pts_by_dts() {
+        let mut scan = KeyframeScan::default();
+        for line in [
+            "#tb 0: 1/10",
+            "0,          0, -9223372036854775808,        1,     1195, 0x6f172319",
+            "0,          1, -9223372036854775808,        1,      354, 0x176d9266, F=0x0",
+            "0,          2,          2,        1,       55, 0x640816d2, F=0x0",
+            "0,         10, -9223372036854775808,        1,     1100, 0x00000001",
+            "0,         20, -9223372036854775808,        1,     1100, 0x00000002",
+            "0,         21,         23,        1,       48, 0x45b31804, F=0x0",
+        ] {
+            scan.line(line);
+        }
+        assert_eq!(Vec::from(scan.keyframes), vec![0.0, 1.0, 2.0]);
+        let mut scan = KeyframeScan::default();
+        for line in [
+            "#tb 0: 1/1000",
+            "0,        500,        500,      100,      916, 0x3f39d02f",
+            "0, -9223372036854775808, -9223372036854775808, 100, 900, 0x00000000",
+            "0, -9223372036854775807, -9223372036854775807, 100, 900, 0x00000000",
+            "0,       1500,       1500,      100,      900, 0x00000000",
+        ] {
+            scan.line(line);
+        }
+        assert_eq!(
+            Vec::from(scan.keyframes),
+            vec![0.0, 1.0],
+            "no time, or one out of range, is no keyframe"
+        );
+    }
+
+    /// Real ffmpeg on an AVI with B-frames cut in half: its keyframes have
+    /// no pts, and the search still decodes only from the last of them.
+    #[test]
+    fn the_last_frame_of_a_cut_avi_costs_a_bounded_decode() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut.avi");
+        let made = Command::new(ffmpeg.binary().unwrap())
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=64x36:rate=10:duration=60")
+            .args(["-c:v", "mpeg4", "-g", "10", "-bf", "2"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !made {
+            eprintln!("skipped: this ffmpeg cannot make the file");
+            return;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        let before = ffmpeg.frames_decoded();
+        let mut source = ffmpeg.last(
+            &path,
+            VideoRequest {
+                start: 60.0,
+                width: 16,
+                height: 16,
+                fps: 10.0,
+            },
+        );
+        let (frames, end) = pull_all(&mut source);
+        assert_eq!(end, Pull::Ended);
+        let [frame] = frames.as_slice() else {
+            panic!("one last frame: {frames:?}")
+        };
+        assert!(frame.pts > 20.0 && frame.pts < 40.0, "{frame:?}");
+        let decoded = ffmpeg.frames_decoded() - before;
+        assert!(decoded <= 25, "{decoded} frames decoded");
     }
 
     /// A search for the last frame dropped mid-way (a new seek) kills its

@@ -26,6 +26,7 @@ pub mod open_history;
 pub mod open_with;
 pub mod pane;
 pub mod peek;
+pub mod picture;
 pub mod platform;
 pub mod plugins;
 pub mod preview;
@@ -36,6 +37,8 @@ pub mod settings_file;
 #[cfg(target_os = "linux")]
 pub mod single_instance;
 pub mod store;
+pub mod svg_raster;
+pub mod svg_worker;
 pub mod terminal;
 pub mod thumbnails;
 pub mod trash;

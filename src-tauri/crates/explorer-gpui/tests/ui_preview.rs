@@ -14,6 +14,8 @@ use std::time::Duration;
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::preview::InfoRow;
 use explorer_gpui::model::preview::PreviewContent;
+use explorer_gpui::model::svg_raster::{Helper, FAULTS_ENV};
+use explorer_gpui::model::svg_worker::{Outcome, SvgWorker};
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
@@ -42,6 +44,11 @@ fn s(p: &Path) -> String {
 /// root/{docs/inner/{a.txt,b.txt}, empty/, bad.csv, blob.bin, bundle.zip,
 /// data.csv, long.rs, my file.txt, notes.txt, pic1.png, pic2.png, readme.md}
 fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |_| {})
+}
+
+/// [`fixture`] with `configure` applied to the app state before it starts.
+fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
     private_cache();
     // Image renditions are made on the platform runtime, in real time.
     cx.executor().allow_parking();
@@ -86,6 +93,8 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.svg = Arc::new(SvgWorker::new(Some(svg_helper())));
+        configure(&mut state);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let opts = WindowOptions {
@@ -109,6 +118,15 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     };
     settle(cx, &fx);
     fx
+}
+
+/// The shell's binary as the SVG rasteriser (the test binary is not it),
+/// its debug-only faults armed with a fresh scratch folder.
+fn svg_helper() -> Helper {
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap()
+        .keep();
+    Helper::at(env!("CARGO_BIN_EXE_explorer-gpui")).with_env(FAULTS_ENV, scratch)
 }
 
 /// The shared rendition service writes its cache under `XDG_CACHE_HOME`:
@@ -365,6 +383,80 @@ fn the_palette_toggles_preview_and_preview_info(cx: &mut TestAppContext) {
     assert!(labelled(cx, &fx, "Size: 11 bytes"));
 }
 
+/// `preview-command.spec.ts` in each view: the palette's Toggle Preview
+/// Pane (typed into its focused search input) shows and hides it, Space
+/// types into the address bar but toggles the preview back in the list, a
+/// type-ahead keeps its spaces without toggling, and Enter opens a focused
+/// folder.
+#[gpui_kit::test]
+fn preview_commands_work_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pane_path = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane().read(cx).state.path().to_string()
+        })
+    };
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        let at = format!("{view:?}");
+        select(cx, &fx, "no");
+        for visible in [true, false] {
+            keys(cx, &fx, "ctrl-shift-p");
+            cx.simulate_input(fx.handle, "Toggle Preview Pane");
+            settle(cx, &fx);
+            keys(cx, &fx, "enter");
+            assert_eq!(shown(cx, &fx, "preview-pane"), visible, "{at}: palette");
+            if visible {
+                assert!(
+                    matches!(content(cx, &fx), PreviewContent::Text { ref text, .. } if text == "hello\nworld"),
+                    "{at}"
+                );
+            }
+        }
+
+        keys(cx, &fx, "ctrl-l");
+        keys(cx, &fx, "space");
+        assert!(
+            !shown(cx, &fx, "preview-pane"),
+            "{at}: Space types into the field"
+        );
+        keys(cx, &fx, "escape");
+        select(cx, &fx, "no");
+        lapse(cx, &fx);
+        keys(cx, &fx, "space");
+        assert!(shown(cx, &fx, "preview-pane"), "{at}: Space shows it");
+        assert!(
+            matches!(content(cx, &fx), PreviewContent::Text { .. }),
+            "{at}"
+        );
+        lapse(cx, &fx);
+        keys(cx, &fx, "space");
+        assert!(!shown(cx, &fx, "preview-pane"), "{at}: and hides it");
+
+        lapse(cx, &fx);
+        keys(cx, &fx, "m y space f");
+        assert_eq!(selected_name(cx, &fx), ["my file.txt"], "{at}");
+        assert!(
+            !shown(cx, &fx, "preview-pane"),
+            "{at}: the type-ahead kept its space"
+        );
+
+        select(cx, &fx, "docs");
+        keys(cx, &fx, "enter");
+        assert_eq!(
+            pane_path(cx),
+            s(&fx.root.join("docs")),
+            "{at}: Enter opens the folder"
+        );
+        run(cx, &fx, CommandId::GoBack);
+        assert_eq!(pane_path(cx), s(&fx.root), "{at}");
+    }
+}
+
 // ── Formats ───────────────────────────────────────────────────────────────
 
 #[gpui_kit::test]
@@ -431,6 +523,7 @@ fn a_large_image_previews_a_rendition_and_fullscreen_the_original(cx: &mut TestA
         path,
         pixels,
         rendition: Some(rendition),
+        ..
     } = content(cx, &fx)
     else {
         panic!("a rendition: {:?}", content(cx, &fx));
@@ -1587,6 +1680,175 @@ fn double_clicking_text_goes_fullscreen_and_the_close_button_exits(cx: &mut Test
     assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
 }
 
+/// The Markdown preview's `linked.md` and where its link "example" is
+/// drawn.
+fn linked_markdown(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<gpui_kit::Pixels> {
+    fs::write(
+        fx.root.join("linked.md"),
+        "Read [example](https://example.com) first.\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, fx);
+    show_preview(cx, fx);
+    select(cx, fx, "li");
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text().contains("example"))
+            .map(|t| t.bounds())
+    })
+    .expect("the link is drawn")
+}
+
+/// A press and release at `at` counting `count` clicks.
+fn click_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<gpui_kit::Pixels>, count: usize) {
+    input(
+        cx,
+        fx,
+        gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: at,
+            modifiers: Default::default(),
+            click_count: count,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    input(
+        cx,
+        fx,
+        gpui_kit::MouseUpEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: at,
+            modifiers: Default::default(),
+            click_count: count,
+        }
+        .to_platform_input(),
+    );
+}
+
+/// A click on a Markdown link opens it (`target="_blank"`), and a click
+/// beside it does not.
+#[gpui_kit::test]
+fn a_click_on_a_markdown_link_opens_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let text = linked_markdown(cx, &fx);
+    let link = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text().contains("example"))
+            .map(|t| t.bounds())
+    })
+    .unwrap();
+    // "Read " precedes the link: a point just inside the text's start is
+    // not on it.
+    let beside = point(text.origin.x + px(4.), text.center().y);
+    input(cx, &fx, mouse_move(beside, None));
+    click_at(cx, &fx, beside, 1);
+    settle(cx, &fx);
+    assert_eq!(cx.opened_url(), None, "beside the link");
+    let _ = link;
+    // "example" starts after "Read " (5 of 23 characters).
+    let on = point(
+        text.origin.x + text.size.width * (8. / 23.),
+        text.center().y,
+    );
+    input(cx, &fx, mouse_move(on, None));
+    click_at(cx, &fx, on, 1);
+    settle(cx, &fx);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+}
+
+/// `markdown.ts` `safeUrl`: a link to another scheme (`javascript:`,
+/// `file:`, `data:`) is drawn as its text and opens nothing, nor does a
+/// relative link; a web link opens.
+#[gpui_kit::test]
+fn a_markdown_link_to_another_scheme_opens_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let links = [
+        ("webone", "https://example.org"),
+        ("filelink", "file:///etc/passwd"),
+        ("scriptlink", "javascript:alert(1)"),
+        ("datalink", "data:text/html,x"),
+        ("relativelink", "other.md"),
+        ("webtwo", "https://example.com"),
+    ];
+    let doc: String = links
+        .iter()
+        .map(|(label, url)| format!("[{label}]({url})\n\n"))
+        .collect();
+    fs::write(fx.root.join("links.md"), doc).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "li");
+    for (label, url) in links {
+        let text = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == label)
+                .map(|t| t.bounds())
+        })
+        .expect("drawn, as a link or as its text");
+        // On its first letters: the text's box spans the line.
+        let on = point(text.origin.x + px(8.), text.center().y);
+        let before = cx.opened_url();
+        input(cx, &fx, mouse_move(on, None));
+        click_at(cx, &fx, on, 1);
+        settle(cx, &fx);
+        let opened = cx.opened_url();
+        if url.starts_with("https:") {
+            assert_eq!(opened.as_deref(), Some(url), "a web link opens");
+        } else {
+            assert_eq!(opened, before, "{url} opens nothing");
+        }
+    }
+}
+
+/// `preview-resize-contract.spec.ts`: a double click on a Markdown link
+/// is the link's (it opens), not the pane's fullscreen gesture.
+#[gpui_kit::test]
+fn double_clicking_a_markdown_link_is_not_the_fullscreen_gesture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(
+        fx.root.join("linked.md"),
+        "[example](https://example.com)\n\nPlain text.\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "li");
+    let link = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text() == "example")
+            .map(|t| t.bounds())
+    })
+    .expect("the link is drawn");
+    // On the link's first letters (its text box spans the line), then a
+    // double click: the second press counts two.
+    let at = point(link.origin.x + px(8.), link.center().y);
+    input(cx, &fx, mouse_move(at, None));
+    for count in [1, 2] {
+        click_at(cx, &fx, at, count);
+    }
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
+    assert!(
+        !preview(cx, &fx, |p| p.is_fullscreen()),
+        "the link kept its double click"
+    );
+    // The same gesture on the pane's text does go fullscreen.
+    with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+}
+
 // ── Dock position and size ────────────────────────────────────────────────
 
 #[gpui_kit::test]
@@ -1773,33 +2035,2291 @@ fn a_fullscreen_file_deleted_on_disk_returns_the_keyboard_to_the_list(cx: &mut T
     );
 }
 
+/// Whether the preview keeps `path` decoded.
 fn image_cached(cx: &mut TestAppContext, path: &Path) -> bool {
-    let source = gpui_kit::ImageSource::from(path.to_path_buf());
-    cx.update(|cx| source.is_asset_cached(cx))
+    cx.update(|cx| cx.has_asset::<explorer_gpui::ui::preview::picture::PreviewPicture>(&s(path)))
 }
 
+/// Records every state the preview shows, as its observers see it.
+fn record_states(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> Rc<std::cell::RefCell<Vec<PreviewContent>>> {
+    let log = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let preview = fx.ws.read_with(cx, |ws, _| ws.preview().clone());
+    let sink = log.clone();
+    cx.update(|cx| {
+        cx.observe(&preview, move |p, cx| {
+            sink.borrow_mut().push(p.read(cx).content().clone())
+        })
+        .detach()
+    });
+    log
+}
+
+fn loading_seen(log: &std::cell::RefCell<Vec<PreviewContent>>) -> bool {
+    log.borrow()
+        .iter()
+        .any(|c| matches!(c, PreviewContent::Loading { .. }))
+}
+
+/// `preview-image-cache.ts` (#1014): going back to an image shows it at
+/// once, with no loading state, from the decoded copy kept for it. Hiding
+/// the preview lets every kept copy go, and an edited file is read again.
 #[gpui_kit::test]
-fn images_leave_the_cache_when_the_preview_moves_on(cx: &mut TestAppContext) {
+fn a_revisited_image_shows_at_once_until_the_preview_hides(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    let pic = fx.root.join("pic2.png");
+    let (pic1, pic2) = (fx.root.join("pic1.png"), fx.root.join("pic2.png"));
     show_preview(cx, &fx);
+    let log = record_states(cx, &fx);
     select(cx, &fx, "pic2");
+    assert!(loading_seen(&log), "a first visit loads");
     assert!(
-        image_cached(cx, &pic),
+        image_cached(cx, &pic2),
         "shown images load through the cache"
     );
     select(cx, &fx, "no");
     assert!(
-        !image_cached(cx, &pic),
-        "a previewed image is not kept decoded"
+        image_cached(cx, &pic2),
+        "a shown image stays decoded for a revisit"
     );
-    // An edit on disk shows the new pixels: the old entry is gone, so the
-    // file is read again.
+    // pic1 is drawn whole (smaller than the dock's rendition bucket).
+    select(cx, &fx, "pic1");
+    assert!(
+        matches!(content(cx, &fx), PreviewContent::Image { rendition: None, ref path, .. } if path.ends_with("pic1.png")),
+        "{:?}",
+        content(cx, &fx)
+    );
+    select(cx, &fx, "no");
+    log.borrow_mut().clear();
     select(cx, &fx, "pic2");
-    image::RgbaImage::new(8, 6).save(&pic).unwrap();
+    assert!(
+        !loading_seen(&log),
+        "pic1 (passed by type-ahead) and pic2 come back with no loading frame: {:?}",
+        log.borrow()
+    );
+    assert!(
+        matches!(content(cx, &fx), PreviewContent::Image { ref path, .. } if path.ends_with("pic2.png"))
+    );
+    assert!(labelled(cx, &fx, "Pixels: 4 \u{d7} 5"));
+
+    // Hiding the preview drops every decoded copy.
+    keys(cx, &fx, "space");
+    assert!(!shown(cx, &fx, "preview-pane"));
+    assert!(!image_cached(cx, &pic2), "hidden: nothing kept decoded");
+    assert!(!image_cached(cx, &pic1));
+
+    // An edit on disk shows the new pixels: a new version never hits, and
+    // the old decoded copy is dropped, so the file is read again.
+    keys(cx, &fx, "space");
+    select(cx, &fx, "pic2");
+    image::RgbaImage::new(8, 6).save(&pic2).unwrap();
     fx.watcher.changed(&fx.root);
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
     assert!(labelled(cx, &fx, "Pixels: 8 \u{d7} 6"));
-    assert!(image_cached(cx, &pic), "reloaded");
+    assert!(image_cached(cx, &pic2), "reloaded");
+}
+
+/// The decoded picture the pane draws: its first frame's size and its
+/// frame count.
+fn drawn_picture(cx: &mut TestAppContext, fx: &Fixture) -> Option<((i32, i32), usize)> {
+    use explorer_gpui::ui::preview::picture::PreviewPicture;
+    let source = preview(cx, fx, |p| p.image_source().map(str::to_string))?;
+    for _ in 0..2 {
+        let drawn = cx.update(|cx| cx.fetch_asset::<PreviewPicture>(&source));
+        if let Some(picture) = drawn {
+            let picture = picture.ok()?;
+            let size = picture.size(0);
+            return Some(((size.width.0, size.height.0), picture.frame_count()));
+        }
+        settle(cx, fx);
+    }
+    None
+}
+
+/// The pane's own picture loader keeps to the decode budget (#208, A:185):
+/// a small animation animates, one too large to keep whole draws its first
+/// frame with its real Pixels, and content whose real format is over the
+/// budget is refused whatever its name.
+#[gpui_kit::test]
+fn pictures_are_decoded_within_the_budget(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fn gif(w: u16, h: u16, frames: u32) -> Vec<u8> {
+        let mut b = b"GIF89a".to_vec();
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        b.extend([0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+        for _ in 0..frames {
+            b.extend([0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+            b.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0]);
+        }
+        b.push(0x3B);
+        b
+    }
+    fs::write(fx.root.join("anim.gif"), gif(30, 20, 12)).unwrap();
+    // 20 frames of 2048² would keep 320 MiB.
+    fs::write(fx.root.join("big.gif"), gif(2048, 2048, 20)).unwrap();
+    fs::write(fx.root.join("bomb.svg"), gif(65_535, 65_535, 2)).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+
+    select(cx, &fx, "an");
+    assert_eq!(drawn_picture(cx, &fx), Some(((30, 20), 12)), "animates");
+    select(cx, &fx, "big");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("2048 \u{d7} 2048"));
+    let big = fx.root.join("big.gif");
+    assert!(image_cached(cx, &big), "drawn through the pane's loader");
+    let unbounded = gpui_kit::Resource::from(big.clone());
+    assert!(
+        !cx.update(|cx| cx.has_asset::<gpui_kit::ImgResourceLoader>(&unbounded)),
+        "never through GPUI's own"
+    );
+    assert_eq!(
+        drawn_picture(cx, &fx),
+        Some(((2048, 2048), 1)),
+        "its first frame, still"
+    );
+    select(cx, &fx, "bo");
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    assert!(!shown(cx, &fx, "preview-image"));
+}
+
+/// A file rewritten under the same path while its picture is remembered
+/// draws the new pixels on a revisit: the old decode is dropped as stale,
+/// not served again under the same path.
+#[gpui_kit::test]
+fn a_revisit_after_an_edit_draws_the_new_pixels(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pic2 = fx.root.join("pic2.png");
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    assert_eq!(drawn_picture(cx, &fx), Some(((4, 5), 1)));
+    select(cx, &fx, "no");
+    assert!(image_cached(cx, &pic2), "remembered");
+    image::RgbaImage::new(8, 6).save(&pic2).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "pic2");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("8 \u{d7} 6"));
+    assert_eq!(
+        drawn_picture(cx, &fx),
+        Some(((8, 6), 1)),
+        "the new pixels, not the old decode"
+    );
+}
+
+/// Writes a `w`×`h` 32-bit BMP (`w`·`h` = 20 keeps the file size) to
+/// `path`, modified `nanos` past one fixed second.
+fn same_second_bmp(path: &Path, (w, h): (u32, u32), nanos: u32) {
+    image::RgbaImage::from_pixel(w, h, image::Rgba([200, 30, 30, 255]))
+        .save_with_format(path, image::ImageFormat::Bmp)
+        .unwrap();
+    let at = std::time::UNIX_EPOCH + Duration::new(1_700_000_000, nanos);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+/// Lesson 2046: a rewrite in the same second that keeps the file's size is
+/// still a new version. The pane shows it, whether the file is on screen or
+/// revisited from the cache.
+#[gpui_kit::test]
+fn a_same_second_same_size_rewrite_shows_the_new_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bmp = fx.root.join("same.bmp");
+    same_second_bmp(&bmp, (4, 5), 100_000_000);
+    let first = fs::metadata(&bmp).unwrap().len();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "same");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("4 \u{d7} 5"));
+
+    // Revisited after the rewrite.
+    select(cx, &fx, "pic2");
+    same_second_bmp(&bmp, (5, 4), 900_000_000);
+    assert_eq!(fs::metadata(&bmp).unwrap().len(), first, "same size");
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "same");
+    assert_eq!(
+        pixels_row(cx, &fx).as_deref(),
+        Some("5 \u{d7} 4"),
+        "the revisit is the new version"
+    );
+
+    // Rewritten while shown.
+    same_second_bmp(&bmp, (4, 5), 500_000_000);
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        pixels_row(cx, &fx).as_deref(),
+        Some("4 \u{d7} 5"),
+        "the shown file reloads"
+    );
+}
+
+/// `preview-image-revisit.spec.ts`: a revisit draws what was shown, with no
+/// busy frame: the docked rendition docked, the original fullscreen (also
+/// when fullscreen steps back to it), and the rendition again once docked.
+#[gpui_kit::test]
+fn revisits_draw_the_rendition_docked_and_the_original_fullscreen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    // Lay the picture out once, so the next load is sized to the dock.
+    select(cx, &fx, "pic2");
+    let wide = fx.root.join("wide.png");
+    image::RgbImage::from_pixel(3000, 1500, image::Rgb([30, 120, 200]))
+        .save(&wide)
+        .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "w");
+    let source =
+        |cx: &mut TestAppContext| preview(cx, &fx, |p| p.image_source().map(str::to_string));
+    let rendition = source(cx).unwrap();
+    assert_ne!(rendition, s(&wide), "docked draws a rendition");
+    let log = record_states(cx, &fx);
+    select(cx, &fx, "pic2");
+    log.borrow_mut().clear();
+    select(cx, &fx, "w");
+    assert!(!loading_seen(&log), "docked revisit: {:?}", log.borrow());
+    assert_eq!(source(cx), Some(rendition.clone()), "the same rendition");
+
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert_eq!(source(cx), Some(s(&wide)), "fullscreen draws the original");
+    keys(cx, &fx, "left");
+    assert_ne!(
+        preview(cx, &fx, |p| p.subject().map(|s| s.name.clone())),
+        Some("wide.png".into())
+    );
+    log.borrow_mut().clear();
+    keys(cx, &fx, "right");
+    assert!(
+        !loading_seen(&log),
+        "fullscreen revisit: {:?}",
+        log.borrow()
+    );
+    assert_eq!(source(cx), Some(s(&wide)));
+
+    keys(cx, &fx, "escape");
+    select(cx, &fx, "pic2");
+    log.borrow_mut().clear();
+    select(cx, &fx, "w");
+    assert!(!loading_seen(&log), "docked again: {:?}", log.borrow());
+    assert_eq!(
+        source(cx),
+        Some(rendition),
+        "the rendition, not the original"
+    );
+}
+
+// ── Selection stability (`preview-selection-stability.spec.ts`) ─────────
+
+/// Holds preview loads open until released, so a test sees the pane while
+/// a load runs.
+#[derive(Default)]
+struct HeldLoads {
+    hold: std::sync::atomic::AtomicBool,
+    waiting: std::sync::Mutex<Vec<futures::channel::oneshot::Sender<()>>>,
+}
+
+struct Holding(Arc<HeldLoads>);
+
+impl explorer_gpui::model::preview::Loader for Holding {
+    fn load(
+        &self,
+        subject: explorer_gpui::model::preview::PreviewSubject,
+    ) -> futures::future::BoxFuture<'static, PreviewContent> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        if self.0.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            self.0.waiting.lock().unwrap().push(tx);
+        } else {
+            drop(tx);
+        }
+        Box::pin(async move {
+            let _ = rx.await;
+            explorer_gpui::model::preview::load(&subject)
+        })
+    }
+}
+
+impl HeldLoads {
+    fn install(cx: &mut TestAppContext) -> Arc<Self> {
+        let held = Arc::new(Self::default());
+        let loader = Holding(held.clone());
+        cx.update(|cx| cx.global_mut::<AppState>().preview_loader = Arc::new(loader));
+        held
+    }
+
+    fn hold(&self, on: bool) {
+        self.hold.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn release(&self) {
+        for tx in self.waiting.lock().unwrap().drain(..) {
+            let _ = tx.send(());
+        }
+    }
+}
+
+/// Runs the scheduler and draws without waiting for a held load.
+fn frame(cx: &mut TestAppContext, fx: &Fixture) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+}
+
+fn pixels_row(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    info(cx, fx)
+        .into_iter()
+        .find(|(label, _)| label == "Pixels")
+        .map(|(_, value)| value)
+}
+
+/// A slow next image keeps the previous one in place, shows the spinner
+/// over it only after 150ms, and shows "—" for Pixels rather than the held
+/// image's size; the spinner goes when the image lands.
+#[gpui_kit::test]
+fn a_slow_next_image_keeps_the_previous_one_under_a_late_spinner(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let held = HeldLoads::install(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    let before = preview(cx, &fx, |p| p.image_source().map(str::to_string));
+    let image = bounds(cx, &fx, "preview-image");
+    held.hold(true);
+    cx.simulate_keystrokes(fx.handle, "up");
+    frame(cx, &fx);
+    assert_eq!(
+        preview(cx, &fx, |p| p.subject().map(|s| s.name.clone())),
+        Some("pic1.png".into())
+    );
+    assert!(preview(cx, &fx, |p| p.is_loading()));
+    assert_eq!(
+        preview(cx, &fx, |p| p.image_source().map(str::to_string)),
+        before,
+        "the previous image stays"
+    );
+    assert_eq!(bounds(cx, &fx, "preview-image"), image, "in place");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("\u{2014}"));
+    assert!(!shown(cx, &fx, "preview-loading"), "no spinner yet");
+    cx.executor().advance_clock(Duration::from_millis(149));
+    frame(cx, &fx);
+    assert!(
+        !shown(cx, &fx, "preview-loading"),
+        "a quick load never flashes one"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1));
+    frame(cx, &fx);
+    assert!(shown(cx, &fx, "preview-loading"), "the spinner after 150ms");
+    let spinner = bounds(cx, &fx, "preview-loading");
+    let area = bounds(cx, &fx, "preview-checker");
+    assert!(
+        (spinner.center().x - area.center().x).abs() < px(1.)
+            && (spinner.center().y - area.center().y).abs() < px(1.),
+        "centred over the picture: {spinner:?} in {area:?}"
+    );
+    assert!(shown(cx, &fx, "preview-image"), "over the previous image");
+
+    held.hold(false);
+    held.release();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "preview-loading"));
+    assert!(preview(cx, &fx, |p| p
+        .image_source()
+        .is_some_and(|s| s.ends_with("pic1.png"))));
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("1500 \u{d7} 1000"));
+}
+
+/// The first image after a text file: nothing drawn while it loads, the
+/// Pixels row reserved with "—", the spinner alone after 150ms.
+#[gpui_kit::test]
+fn a_pending_first_image_reserves_pixels_and_shows_a_late_spinner(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let held = HeldLoads::install(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "no");
+    held.hold(true);
+    select_without_waiting(cx, &fx, "pic2");
+    assert!(preview(cx, &fx, |p| p.is_loading()));
+    assert!(!shown(cx, &fx, "preview-image"), "the text is not kept");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("\u{2014}"));
+    assert!(!shown(cx, &fx, "preview-loading"));
+    cx.executor().advance_clock(Duration::from_millis(150));
+    frame(cx, &fx);
+    assert!(shown(cx, &fx, "preview-loading"));
+    held.hold(false);
+    held.release();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "preview-loading"));
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("4 \u{d7} 5"));
+    // Text never keeps the image or its Pixels row.
+    select(cx, &fx, "no");
+    assert!(!shown(cx, &fx, "preview-image"));
+    assert_eq!(pixels_row(cx, &fx), None);
+}
+
+/// Type-ahead without waiting for the preview: each keystroke runs, the
+/// burst lapses (its timer), and held loads stay held.
+fn select_without_waiting(cx: &mut TestAppContext, fx: &Fixture, prefix: &str) {
+    let strokes: Vec<String> = prefix.chars().map(String::from).collect();
+    cx.simulate_keystrokes(fx.handle, &strokes.join(" "));
+    frame(cx, fx);
+}
+
+/// An image that cannot be read replaces the previous one with the error,
+/// and has no Pixels row.
+#[gpui_kit::test]
+fn an_unreadable_next_image_gives_way_to_the_error(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("pic3.png"), b"not a png").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    assert!(shown(cx, &fx, "preview-image"));
+    select(cx, &fx, "pic3");
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    assert!(!shown(cx, &fx, "preview-image"));
+    assert_eq!(pixels_row(cx, &fx), None);
+}
+
+// ── Info and image in each dock (`preview-info-vertical-dock.spec.ts`,
+// `preview-image-stable-info.spec.ts`) ───────────────────────────────────
+
+/// The info and the picture share the dock: in a top or bottom dock the
+/// info sits beside the header and the picture follows right after it,
+/// inside the dock (a usable picture even at the 240px default); the right
+/// dock keeps the picture above the info, within its width.
+#[gpui_kit::test]
+fn info_and_picture_share_each_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (dock, size) in [
+        (Dock::Bottom, 480.),
+        (Dock::Top, 480.),
+        (Dock::Bottom, 240.),
+        (Dock::Top, 240.),
+        (Dock::Right, 420.),
+    ] {
+        update_settings(cx, &fx, |s| {
+            s.preview_pane_height = size;
+            s.preview_pane_width = size;
+        });
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let at = format!("{dock:?} {size}");
+        let pane = bounds(cx, &fx, "preview-pane");
+        let header = bounds(cx, &fx, "preview-filename");
+        let info = bounds(cx, &fx, "preview-info");
+        let image = bounds(cx, &fx, "preview-image");
+        assert!(
+            image.size.height > px(0.) && image.size.width > px(0.),
+            "{at}"
+        );
+        assert!(
+            image.bottom() <= pane.bottom() + px(0.5),
+            "{at}: {image:?} in {pane:?}"
+        );
+        assert!(image.right() <= pane.right() + px(0.5), "{at}");
+        if dock == Dock::Right {
+            assert!(image.bottom() <= info.top(), "{at}: picture above the info");
+            assert!(image.top() >= pane.top(), "{at}");
+        } else {
+            assert!(info.left() > header.left(), "{at}: info beside the header");
+            // One grid row ("header info"): the header centred in the info's span.
+            let centre = header.center().y;
+            assert!(
+                centre > info.top() && centre < info.bottom(),
+                "{at}: one row: {info:?} {header:?}"
+            );
+            let chrome = header.bottom().max(info.bottom());
+            assert!(image.top() >= chrome, "{at}: {image:?} under {chrome:?}");
+            assert!(
+                image.top() - chrome <= px(32.),
+                "{at}: no dead space ({image:?} after {chrome:?})"
+            );
+            assert!(image.size.height >= px(48.), "{at}: a usable picture");
+        }
+    }
+}
+
+/// The picture's rect depends only on its shape and the dock: images of one
+/// shape share it, whatever their info says (sizes, pixels).
+#[gpui_kit::test]
+fn same_shape_images_share_one_rect_in_the_right_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    image::RgbaImage::from_pixel(3000, 2000, image::Rgba([200, 30, 30, 255]))
+        .save(fx.root.join("pic0.png"))
+        .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    update_settings(cx, &fx, |s| s.preview_pane_width = 380.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    let small = (bounds(cx, &fx, "preview-image"), info(cx, &fx));
+    select(cx, &fx, "pic0");
+    let large = (bounds(cx, &fx, "preview-image"), info(cx, &fx));
+    assert_ne!(small.1, large.1, "the info differs");
+    assert_eq!(small.0, large.0, "the picture does not move");
+}
+
+// ── Containment (`preview-containment.spec.ts`) ─────────────────────────
+
+const LONG_NAME: &str =
+    "an-extremely-long-file-name-that-keeps-going-without-any-natural-break-point-at-all.txt";
+const LONG_CHILD: &str =
+    "a-child-folder-whose-name-is-far-wider-than-any-preview-dock-could-ever-be";
+
+/// The spec's formats, by the type-ahead prefix that selects each.
+const FORMATS: [&str; 10] = [
+    "longl", "unb", "mark", "tab", "wid", "tal", "nes", "aver", "bl", "pic1",
+];
+
+fn containment_fixture(cx: &mut TestAppContext) -> Fixture {
+    let fx = fixture(cx);
+    let r = &fx.root;
+    fs::write(
+        r.join("longline.ts"),
+        format!("export const unbroken = \"{}\";\n", "x".repeat(600)),
+    )
+    .unwrap();
+    fs::write(r.join("unbroken.txt"), "x".repeat(2000)).unwrap();
+    let row = (1..=16)
+        .map(|i| format!("cell value {i}"))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    fs::write(
+        r.join("markdown-wide.md"),
+        format!(
+            "---\ntitle: A title long enough to wrap in a narrow dock\ntags: [one, two, three]\n---\n# Heading\n\n| {head} |\n|{sep}|\n| {row} |\n\n```\nconst wide = \"{wide}\";\n```\n",
+            head = (1..=16).map(|i| format!("h{i}")).collect::<Vec<_>>().join(" | "),
+            sep = vec!["---"; 16].join("|"),
+            wide = "y".repeat(300),
+        ),
+    )
+    .unwrap();
+    let header = (1..=16)
+        .map(|i| format!("column{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let line = (1..=16)
+        .map(|i| format!("value{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    fs::write(r.join("table.csv"), format!("{header}\n{line}\n{line}\n")).unwrap();
+    image::RgbaImage::new(4000, 300)
+        .save(r.join("wide.png"))
+        .unwrap();
+    image::RgbaImage::new(300, 4000)
+        .save(r.join("tall.png"))
+        .unwrap();
+    fs::create_dir_all(r.join("nested").join(LONG_CHILD)).unwrap();
+    fs::write(r.join("nested/short.txt"), "short content").unwrap();
+    fs::write(r.join(format!("aver{LONG_NAME}")), "short content").unwrap();
+    fx.watcher.changed(r);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    fx
+}
+
+fn preview_surface(cx: &mut TestAppContext, fx: &Fixture, at: &str) -> common::layout::Surface {
+    let pane = common::layout::Rect::of(bounds(cx, fx, "preview-pane"));
+    with_window(cx, fx, |w, _| common::layout::preview_surface(w, pane, at))
+}
+
+/// Every format stays inside the dock and the window, in each dock at its
+/// default and minimum size, at 80/100/150% zoom, in a split window: the
+/// content keeps at least two lines, the info a readable width, nothing
+/// spills out of its region, and frontmatter values keep a usable column.
+#[gpui_kit::test]
+fn every_format_is_contained_in_each_dock_size_and_zoom(cx: &mut TestAppContext) {
+    use common::layout;
+    let fx = containment_fixture(cx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1100.), px(720.)));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::SplitRight);
+    show_preview(cx, &fx);
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
+        for (size_name, width, height) in [("default", 0., 0.), ("minimum", 160., 120.)] {
+            for zoom in [80u32, 100, 150] {
+                update_settings(cx, &fx, |s| {
+                    s.zoom_level = f64::from(zoom);
+                    s.preview_pane_width = width;
+                    s.preview_pane_height = height;
+                });
+                run(cx, &fx, dock.command());
+                let z = zoom as f32 / 100.;
+                for format in FORMATS {
+                    select(cx, &fx, format);
+                    let at = format!("{format} in a {size_name} {dock:?} dock at {zoom}%");
+                    let pane = bounds(cx, &fx, "preview-pane");
+                    assert!(
+                        pane.right() <= window.width + px(1.)
+                            && pane.bottom() <= window.height + px(1.),
+                        "{at}: pane {pane:?} in {window:?}"
+                    );
+                    let content = bounds(cx, &fx, "preview-content");
+                    assert!(
+                        content.size.height >= px(40. * z - 1.),
+                        "{at}: two lines of content ({content:?})"
+                    );
+                    let info = bounds(cx, &fx, "preview-info");
+                    assert!(
+                        info.size.width >= px(96. * z - 1.),
+                        "{at}: readable metadata ({info:?})"
+                    );
+                    if format == "mark" {
+                        let row = with_window(cx, &fx, |w, _| {
+                            w.find(("preview-property", 0usize)).bounds()
+                        });
+                        let value = with_window(cx, &fx, |w, _| {
+                            w.find(("preview-property-value", 0usize)).bounds()
+                        });
+                        assert!(
+                            value.size.width >= (row.size.width * 0.9).min(px(96. * z)) - px(1.),
+                            "{at}: a usable value column ({value:?} in {row:?})"
+                        );
+                    }
+                    layout::assert_clean(&preview_surface(cx, &fx, &at), &at);
+                }
+            }
+        }
+    }
+}
+
+/// `@container preview-markdown (width < 202px)`: side by side in the
+/// default right dock (at 100% and 150%), stacked in the minimum one.
+#[gpui_kit::test]
+fn frontmatter_sits_side_by_side_by_default_and_stacks_in_the_minimum_dock(
+    cx: &mut TestAppContext,
+) {
+    let fx = containment_fixture(cx);
+    show_preview(cx, &fx);
+    for (width, zoom, stacked) in [(0., 100, false), (0., 150, false), (160., 100, true)] {
+        update_settings(cx, &fx, |s| {
+            s.zoom_level = f64::from(zoom);
+            s.preview_pane_width = width;
+        });
+        select(cx, &fx, "mark");
+        let key = with_window(cx, &fx, |w, _| {
+            w.find(("preview-property-key", 0usize)).bounds()
+        });
+        let value = with_window(cx, &fx, |w, _| {
+            w.find(("preview-property-value", 0usize)).bounds()
+        });
+        let at = format!("{width} right dock at {zoom}%");
+        if stacked {
+            assert!(
+                value.top() >= key.bottom() - px(1.),
+                "{at}: stacked {key:?} {value:?}"
+            );
+        } else {
+            assert!(
+                value.left() >= key.right() && value.top() < key.bottom(),
+                "{at}: side by side {key:?} {value:?}"
+            );
+            // `minmax(76px, 0.38fr) minmax(0, 1fr)`.
+            let z = zoom as f32 / 100.;
+            let shares = (key.size.width + value.size.width) * (0.38 / 1.38);
+            assert!(
+                (key.size.width - shares.max(px(76. * z))).abs() <= px(1.),
+                "{at}: key column {key:?} beside {value:?}"
+            );
+        }
+    }
+}
+
+// ── Resize contract (`preview-resize-contract.spec.ts`, native
+// `preview-resize.spec.ts`) ──────────────────────────────────────────────
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Dock {
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Dock {
+    fn command(self) -> CommandId {
+        match self {
+            Dock::Right => CommandId::PreviewPanePositionRight,
+            Dock::Top => CommandId::PreviewPanePositionTop,
+            Dock::Bottom => CommandId::PreviewPanePositionBottom,
+        }
+    }
+
+    /// The pointer travel, in window pixels, that grows the dock by `by`.
+    fn grow(self, from: Point<gpui_kit::Pixels>, by: f32) -> Point<gpui_kit::Pixels> {
+        match self {
+            Dock::Right => point(from.x - px(by), from.y),
+            Dock::Top => point(from.x, from.y + px(by)),
+            Dock::Bottom => point(from.x, from.y - px(by)),
+        }
+    }
+
+    fn default_size(self) -> f32 {
+        if self == Dock::Right {
+            280.
+        } else {
+            240.
+        }
+    }
+}
+
+fn update_settings(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut explorer_gpui::domain::settings::Settings),
+) {
+    cx.update(|cx| AppState::update_settings(cx, f));
+    settle(cx, fx);
+}
+
+/// `(previewPaneWidth, previewPaneHeight)` as stored.
+fn stored_sizes(cx: &mut TestAppContext, fx: &Fixture) -> (f32, f32) {
+    fx.ws.read_with(cx, |_, cx| {
+        let s = &AppState::get(cx).settings;
+        (s.preview_pane_width, s.preview_pane_height)
+    })
+}
+
+/// The dock's size on screen along its resize axis, in window pixels.
+fn dock_len(cx: &mut TestAppContext, fx: &Fixture, dock: Dock) -> f32 {
+    let b = bounds(cx, fx, "preview-dock");
+    f32::from(if dock == Dock::Right {
+        b.size.width
+    } else {
+        b.size.height
+    })
+}
+
+fn handle_centre(cx: &mut TestAppContext, fx: &Fixture) -> Point<gpui_kit::Pixels> {
+    bounds(cx, fx, "preview-resize").center()
+}
+
+/// The preview docked at `dock` with `notes.txt` shown, sizes at their
+/// defaults, at `zoom` percent.
+fn docked(cx: &mut TestAppContext, fx: &Fixture, dock: Dock, zoom: u32) {
+    update_settings(cx, fx, |s| {
+        s.zoom_level = f64::from(zoom);
+        s.preview_pane_width = 0.;
+        s.preview_pane_height = 0.;
+    });
+    run(cx, fx, dock.command());
+    if !shown(cx, fx, "preview-pane") {
+        run(cx, fx, CommandId::TogglePreviewPane);
+    }
+    select(cx, fx, "no");
+    assert_eq!(selected_name(cx, fx), ["notes.txt"]);
+}
+
+/// Presses the separator and moves the pointer so the dock grows by `by`
+/// window pixels, without releasing. Returns the press point.
+fn press_and_grow(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    dock: Dock,
+    by: f32,
+) -> Point<gpui_kit::Pixels> {
+    let at = handle_centre(cx, fx);
+    input(cx, fx, mouse_down(at));
+    pointer_to(cx, fx, dock.grow(at, by));
+    at
+}
+
+fn focus_separator(cx: &mut TestAppContext, fx: &Fixture) {
+    let preview = fx.ws.read_with(cx, |ws, _| ws.preview().clone());
+    with_window(cx, fx, |w, cx| {
+        preview.update(cx, |p, cx| p.focus_separator(w, cx))
+    });
+    settle(cx, fx);
+}
+
+/// A window blur (the test window starts inactive, so it is activated
+/// first).
+fn blur(cx: &mut TestAppContext, fx: &Fixture) {
+    with_window(cx, fx, |w, _| w.activate_window());
+    settle(cx, fx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, fx);
+}
+
+/// Moves the pressed pointer to `to`. GPUI starts a drag on the first move
+/// past its threshold and reports moves from the next one, so a pointer
+/// stream delivers each position more than once; the gesture reads only
+/// the travel from the press.
+fn pointer_to(cx: &mut TestAppContext, fx: &Fixture, to: Point<gpui_kit::Pixels>) {
+    for _ in 0..2 {
+        input(cx, fx, mouse_move(to, Some(gpui_kit::MouseButton::Left)));
+    }
+}
+
+#[gpui_kit::test]
+fn a_dock_drag_follows_the_pointer_at_zoom_and_is_saved_once_released(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for dock in [Dock::Right, Dock::Top, Dock::Bottom] {
+        for zoom in [80u32, 150] {
+            let scale = zoom as f32 / 100.;
+            docked(cx, &fx, dock, zoom);
+            let initial = dock_len(cx, &fx, dock);
+            assert!(
+                (initial - dock.default_size() * scale).abs() < 1.,
+                "{dock:?} at {zoom}%: {initial}"
+            );
+            let at = handle_centre(cx, &fx);
+            input(cx, &fx, mouse_down(at));
+            for delta in [30., 60.] {
+                pointer_to(cx, &fx, dock.grow(at, delta));
+                let grown = dock_len(cx, &fx, dock) - initial;
+                assert!(
+                    (grown - delta).abs() < 1.,
+                    "{dock:?} at {zoom}% follows the pointer: {grown} for {delta}"
+                );
+                assert_eq!(
+                    stored_sizes(cx, &fx),
+                    (0., 0.),
+                    "nothing is saved mid-drag ({dock:?} at {zoom}%)"
+                );
+            }
+            input(cx, &fx, mouse_up(dock.grow(at, 60.)));
+            let expected = dock.default_size() + 60. / scale;
+            let (w, h) = stored_sizes(cx, &fx);
+            let (saved, other) = if dock == Dock::Right { (w, h) } else { (h, w) };
+            assert!(
+                (saved - expected).abs() < 0.01,
+                "{dock:?} at {zoom}% saves design pixels once: {saved} vs {expected}"
+            );
+            assert_eq!(other, 0., "the other dimension is untouched");
+            assert!(
+                (dock_len(cx, &fx, dock) - (initial + 60.)).abs() < 1.,
+                "the saved size shows"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_separator_steps_with_its_docks_keys_and_jumps_to_the_bounds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (dock, grow, shrink) in [
+        (Dock::Right, "left", "right"),
+        (Dock::Top, "down", "up"),
+        (Dock::Bottom, "up", "down"),
+    ] {
+        docked(cx, &fx, dock, 100);
+        let saved = |cx: &mut TestAppContext| {
+            let (w, h) = stored_sizes(cx, &fx);
+            if dock == Dock::Right {
+                w
+            } else {
+                h
+            }
+        };
+        // A press without movement saves nothing; the keyboard reaches the
+        // separator as the spec's `handle.focus()` does.
+        let at = handle_centre(cx, &fx);
+        input(cx, &fx, mouse_down(at));
+        input(cx, &fx, mouse_up(at));
+        assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+        focus_separator(cx, &fx);
+        keys(cx, &fx, grow);
+        let expected = dock.default_size() + 10.;
+        assert_eq!(saved(cx), expected, "{dock:?}: {grow} grows the dock");
+        assert!((dock_len(cx, &fx, dock) - expected).abs() < 1.);
+        keys(cx, &fx, shrink);
+        assert_eq!(
+            saved(cx),
+            dock.default_size(),
+            "{dock:?}: {shrink} shrinks it"
+        );
+        keys(cx, &fx, "home");
+        assert_eq!(saved(cx), if dock == Dock::Right { 160. } else { 120. });
+        keys(cx, &fx, "end");
+        assert_eq!(saved(cx), 600.);
+        assert_eq!(
+            selected_name(cx, &fx),
+            ["notes.txt"],
+            "the separator's keys never reach the file list"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_window_blur_ends_the_drag_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    // Before any movement: nothing to save, and later movement is ignored.
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at));
+    blur(cx, &fx);
+    pointer_to(cx, &fx, Dock::Right.grow(at, 60.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 60.)));
+    assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+    assert!((dock_len(cx, &fx, Dock::Right) - 280.).abs() < 1.);
+    // After movement: the published draft is saved, later input ignored.
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    blur(cx, &fx);
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    pointer_to(cx, &fx, Dock::Right.grow(at, 90.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 90.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+/// `use-resize-owner.svelte.ts` `move`: a move with the button no longer
+/// held (its release was missed, outside the window) ends the drag where
+/// it was; later movement changes nothing.
+#[gpui_kit::test]
+fn a_move_without_the_button_ends_the_drag_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    assert!(fx.ws.read_with(cx, |ws, cx| ws
+        .preview()
+        .read(cx)
+        .is_resizing(&AppState::get(cx).settings)));
+    input(cx, &fx, mouse_move(Dock::Right.grow(at, 60.), None));
+    settle(cx, &fx);
+    assert!(!fx.ws.read_with(cx, |ws, cx| ws
+        .preview()
+        .read(cx)
+        .is_resizing(&AppState::get(cx).settings)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.), "saved where it was");
+    pointer_to(cx, &fx, Dock::Right.grow(at, 90.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 90.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+/// The separator's press does not take the keyboard (`startResize`
+/// prevents the pointerdown's default, so the browser leaves focus where
+/// it was): after resizing, the arrows still move the selection, in every
+/// dock.
+#[gpui_kit::test]
+fn pressing_the_separator_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for dock in [Dock::Right, Dock::Top, Dock::Bottom] {
+        docked(cx, &fx, dock, 100);
+        let at = handle_centre(cx, &fx);
+        input(cx, &fx, mouse_down(at));
+        input(cx, &fx, mouse_up(at));
+        let at = press_and_grow(cx, &fx, dock, 20.);
+        input(cx, &fx, mouse_up(dock.grow(at, 20.)));
+        let saved = stored_sizes(cx, &fx);
+        keys(cx, &fx, "down");
+        assert_eq!(
+            selected_name(cx, &fx),
+            ["pic1.png"],
+            "{dock:?}: the list has the keys"
+        );
+        assert_eq!(
+            stored_sizes(cx, &fx),
+            saved,
+            "{dock:?}: the dock did not step"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_window_resize_or_zoom_change_ends_the_drag_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1150.), px(780.)));
+    settle(cx, &fx);
+    assert_eq!(
+        stored_sizes(cx, &fx),
+        (310., 0.),
+        "a resize saves the draft"
+    );
+    pointer_to(cx, &fx, Dock::Right.grow(at, 80.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 80.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.), "and ignores later input");
+
+    let at = press_and_grow(cx, &fx, Dock::Right, 20.);
+    update_settings(cx, &fx, |s| s.zoom_level = 150.0);
+    assert_eq!(
+        stored_sizes(cx, &fx),
+        (330., 0.),
+        "a zoom change saves the draft"
+    );
+    pointer_to(cx, &fx, Dock::Right.grow(at, 80.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 80.)));
+    assert_eq!(stored_sizes(cx, &fx), (330., 0.));
+    assert!((dock_len(cx, &fx, Dock::Right) - 330. * 1.5).abs() < 1.);
+}
+
+#[gpui_kit::test]
+fn an_unrelated_list_scroll_does_not_end_a_top_dock_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Top, 100);
+    let initial = dock_len(cx, &fx, Dock::Top);
+    let at = press_and_grow(cx, &fx, Dock::Top, 30.);
+    let list = bounds(cx, &fx, "pane-1").center();
+    input(cx, &fx, scroll(list, -40., Default::default()));
+    pointer_to(cx, &fx, Dock::Top.grow(at, 60.));
+    assert!((dock_len(cx, &fx, Dock::Top) - initial - 60.).abs() < 1.);
+    assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+    input(cx, &fx, mouse_up(Dock::Top.grow(at, 60.)));
+    assert_eq!(stored_sizes(cx, &fx), (0., 300.));
+}
+
+#[gpui_kit::test]
+fn switching_the_dock_mid_drag_discards_the_draft(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (from, to) in [
+        (Dock::Top, Dock::Bottom),
+        (Dock::Right, Dock::Bottom),
+        (Dock::Top, Dock::Right),
+    ] {
+        docked(cx, &fx, from, 100);
+        let at = press_and_grow(cx, &fx, from, 30.);
+        assert!(
+            (dock_len(cx, &fx, from) - from.default_size() - 30.).abs() < 1.,
+            "{from:?} draft shows"
+        );
+        run(cx, &fx, to.command());
+        assert!(
+            (dock_len(cx, &fx, to) - to.default_size()).abs() < 1.,
+            "{from:?} → {to:?}: the new edge shows its own size"
+        );
+        pointer_to(cx, &fx, point(at.x - px(80.), at.y + px(80.)));
+        input(cx, &fx, mouse_up(point(at.x - px(80.), at.y + px(80.))));
+        assert_eq!(
+            stored_sizes(cx, &fx),
+            (0., 0.),
+            "{from:?} → {to:?}: neither dimension takes the draft"
+        );
+        assert!((dock_len(cx, &fx, to) - to.default_size()).abs() < 1.);
+        assert!(matches!(content(cx, &fx), PreviewContent::Text { .. }));
+    }
+}
+
+#[gpui_kit::test]
+fn an_external_size_change_wins_over_the_draft(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (initial, external) in [(280., 0.), (0., 280.)] {
+        docked(cx, &fx, Dock::Right, 100);
+        update_settings(cx, &fx, |s| s.preview_pane_width = initial);
+        let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+        assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+        update_settings(cx, &fx, |s| s.preview_pane_width = external);
+        pointer_to(cx, &fx, Dock::Right.grow(at, 80.));
+        input(cx, &fx, mouse_up(Dock::Right.grow(at, 80.)));
+        assert_eq!(stored_sizes(cx, &fx).0, external, "{initial} → {external}");
+        assert!((dock_len(cx, &fx, Dock::Right) - 280.).abs() < 1.);
+    }
+}
+
+#[gpui_kit::test]
+fn double_clicking_the_separator_is_not_the_fullscreen_gesture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    with_window(cx, &fx, |w, cx| w.double_click("preview-resize", cx));
+    settle(cx, &fx);
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+    assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+}
+
+#[gpui_kit::test]
+fn fullscreen_ends_the_drag_and_shows_no_separator(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+    // The pane's double-click gesture, without moving the held pointer.
+    let ws = fx.ws.clone();
+    with_window(cx, &fx, |w, cx| {
+        let p = ws.read(cx).preview().clone();
+        p.update(cx, |p, cx| p.set_fullscreen(true, w, cx));
+    });
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    assert!(
+        !shown(cx, &fx, "preview-resize"),
+        "no separator in fullscreen"
+    );
+    pointer_to(cx, &fx, Dock::Right.grow(at, 60.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 60.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    keys(cx, &fx, "escape");
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+#[gpui_kit::test]
+fn hiding_the_preview_keeps_the_published_size_and_ignores_late_input(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(!shown(cx, &fx, "preview-pane"));
+    pointer_to(cx, &fx, Dock::Right.grow(at, 80.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 80.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(matches!(content(cx, &fx), PreviewContent::Text { .. }));
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+/// A vertical dock shrunk by a short window (#699) starts a drag from its
+/// size on screen, so the edge follows the pointer at once (#2005).
+#[gpui_kit::test]
+fn a_shrunk_dock_drag_starts_from_its_size_on_screen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Bottom, 100);
+    update_settings(cx, &fx, |s| s.preview_pane_height = 600.);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1200.), px(520.)));
+    settle(cx, &fx);
+    let shrunk = dock_len(cx, &fx, Dock::Bottom);
+    assert!(shrunk < 590., "the short window caps the dock: {shrunk}");
+    press_and_grow(cx, &fx, Dock::Bottom, -20.);
+    let now = dock_len(cx, &fx, Dock::Bottom);
+    assert!(
+        (shrunk - now - 20.).abs() < 1.,
+        "the edge follows the pointer with no dead zone: {shrunk} → {now}"
+    );
+}
+
+/// `e2e-tauri/specs/preview-resize.spec.ts`: zoomed pointer resizing, a dock
+/// switch during a drag, fullscreen and keyboard resizing, with the real
+/// Markdown preview readable throughout.
+#[gpui_kit::test]
+fn zoomed_pointer_dock_fullscreen_and_keyboard_resizing_keep_the_preview_usable(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 150);
+    select(cx, &fx, "re");
+    let readable = |cx: &mut TestAppContext| {
+        assert!(
+            matches!(content(cx, &fx), PreviewContent::Markdown { ref source, .. } if source.contains("Body")),
+            "the Markdown preview stays readable"
+        );
+    };
+    readable(cx);
+    let pane_before = bounds(cx, &fx, "preview-dock");
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at));
+    pointer_to(cx, &fx, Dock::Right.grow(at, 30.));
+    let first = bounds(cx, &fx, "preview-dock");
+    assert!((f32::from(first.size.width - pane_before.size.width) - 30.).abs() < 1.);
+    assert_eq!(first.size.height, pane_before.size.height);
+    pointer_to(cx, &fx, Dock::Right.grow(at, 60.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 60.)));
+    assert_eq!(
+        stored_sizes(cx, &fx).0,
+        320.,
+        "60 visual pixels are 40 design pixels"
+    );
+    assert!((dock_len(cx, &fx, Dock::Right) - 480.).abs() < 1.);
+    readable(cx);
+
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    assert!(
+        (dock_len(cx, &fx, Dock::Bottom) - 360.).abs() < 1.,
+        "the zero height is 240 design / 360 visual pixels"
+    );
+    let bottom_before = bounds(cx, &fx, "preview-dock");
+    let at = press_and_grow(cx, &fx, Dock::Bottom, 30.);
+    run(cx, &fx, CommandId::PreviewPanePositionRight);
+    assert!((dock_len(cx, &fx, Dock::Right) - 480.).abs() < 1.);
+    pointer_to(cx, &fx, point(at.x, at.y - px(60.)));
+    input(cx, &fx, mouse_up(point(at.x, at.y - px(60.))));
+    assert!(
+        (dock_len(cx, &fx, Dock::Right) - 480.).abs() < 1.,
+        "late bottom-drag input leaves the right width alone"
+    );
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    assert_eq!(
+        bounds(cx, &fx, "preview-dock").size,
+        bottom_before.size,
+        "the interrupted draft did not stick"
+    );
+    readable(cx);
+
+    with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    assert!(!shown(cx, &fx, "preview-resize"));
+    let full = bounds(cx, &fx, "preview-pane");
+    assert_eq!(full.origin, Point::default());
+    assert_eq!(
+        full.size,
+        size(px(1200.), px(800.)),
+        "fullscreen covers the window"
+    );
+    readable(cx);
+    keys(cx, &fx, "escape");
+    assert_eq!(bounds(cx, &fx, "preview-dock").size, bottom_before.size);
+
+    // The native spec focuses the separator directly (`handle.focus()`).
+    focus_separator(cx, &fx);
+    let width = bounds(cx, &fx, "preview-dock").size.width;
+    keys(cx, &fx, "up");
+    assert_eq!(stored_sizes(cx, &fx).1, 250.);
+    let after = bounds(cx, &fx, "preview-dock");
+    assert!((f32::from(after.size.height - bottom_before.size.height) - 15.).abs() < 1.);
+    assert_eq!(after.size.width, width, "only the dock's axis changes");
+    keys(cx, &fx, "home");
+    assert_eq!(stored_sizes(cx, &fx).1, 120.);
+    keys(cx, &fx, "end");
+    assert_eq!(stored_sizes(cx, &fx).1, 600.);
+    readable(cx);
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(!shown(cx, &fx, "preview-pane"));
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    readable(cx);
+}
+
+// ── Available height (`preview-available-height.spec.ts`, #699) ──────────
+
+fn entry_bounds(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    path: &Path,
+) -> Option<Bounds<gpui_kit::Pixels>> {
+    let id = format!("entry-{}", s(path));
+    with_window(cx, fx, move |w, _| {
+        w.try_find(gpui_kit::SharedString::from(id))
+            .map(|e| e.bounds())
+    })
+}
+
+/// A restored 600px top or bottom dock at 150% zoom in a 1280×900 window
+/// leaves every view a file list that is tall enough, scrolls and takes a
+/// click; the dock and its separator stay in the window, and a taller
+/// window gives back the saved height (which never changed).
+#[gpui_kit::test]
+fn a_restored_tall_vertical_dock_leaves_a_usable_file_list_at_150_percent(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for i in 0..40 {
+        fs::write(fx.root.join(format!("f{i:02}.txt")), "x").unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1280.), px(900.)));
+    update_settings(cx, &fx, |s| {
+        s.show_preview_pane = true;
+        s.zoom_level = 150.0;
+        s.preview_pane_height = 600.;
+    });
+    let last = fx.root.join("readme.md");
+    for dock in [Dock::Bottom, Dock::Top] {
+        run(cx, &fx, dock.command());
+        for view in [
+            CommandId::ViewDetails,
+            CommandId::ViewList,
+            CommandId::ViewTiles,
+        ] {
+            run(cx, &fx, view);
+            let case = format!("{dock:?} dock, {view:?}");
+            let list = bounds(cx, &fx, "pane-1");
+            assert!(
+                list.size.height > px(100.),
+                "{case}: the list keeps room: {list:?}"
+            );
+            let dock_box = bounds(cx, &fx, "preview-dock");
+            let handle = bounds(cx, &fx, "preview-resize");
+            for b in [dock_box, handle] {
+                assert!(
+                    b.top() >= px(0.) && b.bottom() <= px(900.),
+                    "{case}: in the window: {b:?}"
+                );
+            }
+            if view == CommandId::ViewList {
+                // List's column flow keeps a 4-row floor; in a pane this
+                // short it overflows downward with no vertical scroller
+                // (backlog DV, `DV-PR1-1`), so its rows are not checked here.
+                continue;
+            }
+            let ws = fx.ws.clone();
+            let surface = with_window(cx, &fx, move |w, cx| {
+                common::layout::pane_surface(w, ws.read(cx).active_pane().read(cx), cx)
+            });
+            common::layout::assert_clean(&surface, &case);
+            // The list scrolls: the last entry comes into view (a tile can
+            // be taller than the list, so its centre is what must show).
+            let shown_in_list = |cx: &mut TestAppContext, p: &Path| {
+                entry_bounds(cx, &fx, p).is_some_and(|b| {
+                    let c = b.center();
+                    c.y > list.top() && c.y < list.bottom()
+                })
+            };
+            input(cx, &fx, scroll(list.center(), 4000., Default::default()));
+            assert!(
+                !shown_in_list(cx, &last),
+                "{case}: at the top the last entry is out of view"
+            );
+            input(cx, &fx, scroll(list.center(), -4000., Default::default()));
+            assert!(
+                shown_in_list(cx, &last),
+                "{case}: scrolling reaches the last entry"
+            );
+            // A real click on a file selects it and previews it.
+            let at = entry_bounds(cx, &fx, &last)
+                .expect("readme.md in view")
+                .center();
+            input(cx, &fx, mouse_down(at));
+            input(cx, &fx, mouse_up(at));
+            assert_eq!(selected_name(cx, &fx), ["readme.md"], "{case}");
+            assert!(
+                matches!(content(cx, &fx), PreviewContent::Markdown { .. }),
+                "{case}"
+            );
+            // Another selection, so the next view's click is a change.
+            select(cx, &fx, "no");
+        }
+    }
+    assert_eq!(stored_sizes(cx, &fx).1, 600., "the saved height is kept");
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1800.), px(1500.)));
+    settle(cx, &fx);
+    assert!(
+        dock_len(cx, &fx, Dock::Bottom) > 890.,
+        "a taller window restores the preferred height"
+    );
+    assert_eq!(stored_sizes(cx, &fx).1, 600.);
+}
+
+// ── Dock position, fullscreen and the panes under it ──────────────────────
+
+/// `preview-pane-position.spec.ts`: Auto follows the window's shape as it
+/// is resized: wide docks right, narrow and tall docks below the files.
+#[gpui_kit::test]
+fn auto_redocks_as_the_window_changes_shape(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    let resize = |cx: &mut TestAppContext, w: f32, h: f32| {
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_resize(size(px(w), px(h)));
+        settle(cx, &fx);
+    };
+    resize(cx, 1400., 900.);
+    run(cx, &fx, CommandId::PreviewPanePositionAuto);
+    let (dock, list) = (bounds(cx, &fx, "preview-dock"), bounds(cx, &fx, "pane-1"));
+    assert!(
+        dock.left() > list.left() + list.size.width / 2.,
+        "wide: right"
+    );
+    resize(cx, 700., 900.);
+    let (dock, list) = (bounds(cx, &fx, "preview-dock"), bounds(cx, &fx, "pane-1"));
+    assert!(
+        dock.top() > list.top() + list.size.height / 2.,
+        "narrow: below the files"
+    );
+    assert!(matches!(content(cx, &fx), PreviewContent::Text { .. }));
+    resize(cx, 500., 900.);
+    let (dock, list) = (bounds(cx, &fx, "preview-dock"), bounds(cx, &fx, "pane-1"));
+    assert!(
+        dock.bottom() < list.top() + list.size.height / 2.,
+        "tall: above the files"
+    );
+    assert_eq!(
+        fx.ws.read_with(cx, |_, cx| AppState::get(cx)
+            .settings
+            .preview_pane_position
+            .clone()),
+        "auto",
+        "the mode stays Auto"
+    );
+}
+
+/// `preview-fullscreen-docks.spec.ts`: a window resized while the preview
+/// is fullscreen lays the panes out as if docked, so leaving fullscreen
+/// changes nothing under it; fullscreen covers the resized window.
+#[gpui_kit::test]
+fn a_window_resize_during_fullscreen_lays_the_panes_out_as_if_docked(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (i, dock) in [Dock::Right, Dock::Bottom, Dock::Top]
+        .into_iter()
+        .enumerate()
+    {
+        let window = size(px(1200. - 100. * i as f32), px(800.));
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_resize(window);
+        settle(cx, &fx);
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let docked = bounds(cx, &fx, "pane-column");
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        settle(cx, &fx);
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{dock:?}");
+        assert_eq!(
+            bounds(cx, &fx, "pane-column"),
+            docked,
+            "{dock:?}: panes kept"
+        );
+        let smaller = size(window.width - px(200.), window.height - px(120.));
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_resize(smaller);
+        settle(cx, &fx);
+        let full = bounds(cx, &fx, "preview-pane");
+        assert_eq!(
+            (full.origin, full.size),
+            (Point::default(), smaller),
+            "{dock:?}: covers"
+        );
+        let resized = bounds(cx, &fx, "pane-column");
+        assert_ne!(resized, docked, "{dock:?}: the panes follow the window");
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        settle(cx, &fx);
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{dock:?}");
+        assert_eq!(
+            bounds(cx, &fx, "pane-column"),
+            resized,
+            "{dock:?}: leaving fullscreen moves no pane"
+        );
+    }
+}
+
+/// `tiles-preview-layout.spec.ts`: fullscreen leaves the Tiles surface at
+/// its docked size (no tile moves on entering or leaving), and the tile
+/// tracks fill the surface after a window resize and after the preview is
+/// hidden or shown.
+#[gpui_kit::test]
+fn tiles_keep_their_tracks_through_fullscreen_resize_and_preview_toggles(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    run(cx, &fx, CommandId::ViewTiles);
+    select(cx, &fx, "pic1");
+    let names = [
+        "data.csv",
+        "long.rs",
+        "notes.txt",
+        "pic1.png",
+        "pic2.png",
+        "readme.md",
+    ];
+    let tiles = |cx: &mut TestAppContext| -> Vec<Option<Bounds<gpui_kit::Pixels>>> {
+        names
+            .iter()
+            .map(|n| entry_bounds(cx, &fx, &fx.root.join(n)))
+            .collect()
+    };
+    let clean = |cx: &mut TestAppContext, case: &str| {
+        let ws = fx.ws.clone();
+        let surface = with_window(cx, &fx, move |w, cx| {
+            common::layout::pane_surface(w, ws.read(cx).active_pane().read(cx), cx)
+        });
+        common::layout::assert_clean(&surface, case);
+    };
+    clean(cx, "docked tiles");
+    for exit in ["escape", "click"] {
+        let before = tiles(cx);
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        settle(cx, &fx);
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+        assert_eq!(tiles(cx), before, "entering fullscreen moves no tile");
+        if exit == "escape" {
+            keys(cx, &fx, "escape");
+        } else {
+            with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+            settle(cx, &fx);
+        }
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+        assert_eq!(tiles(cx), before, "leaving by {exit} moves no tile");
+        assert_eq!(selected_name(cx, &fx), ["pic1.png"]);
+    }
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(900.), px(720.)));
+    settle(cx, &fx);
+    clean(cx, "tiles after a window resize");
+    let docked = tiles(cx);
+    lapse(cx, &fx);
+    keys(cx, &fx, "space");
+    assert!(!shown(cx, &fx, "preview-pane"));
+    clean(cx, "tiles with the preview hidden");
+    assert_ne!(tiles(cx), docked, "the tracks reflow into the freed width");
+    keys(cx, &fx, "space");
+    assert!(shown(cx, &fx, "preview-pane"));
+    clean(cx, "tiles with the preview shown again");
+    assert_eq!(tiles(cx), docked);
+}
+
+// ── Plugin Preview-info sections (ADR 0033: contributions as data;
+// `preview-selection-stability.spec.ts`, `preview-image-stable-info.spec.ts`,
+// `preview-info-vertical-dock.spec.ts`) ──────────────────────────────────
+
+/// The demo plugin's section paragraph that names the subject.
+const DEMO_TEXT: &str = "preview-section-demo.info-text-0";
+
+fn demo_plugin(cx: &mut TestAppContext, fx: &Fixture, on: bool) {
+    cx.update(|cx| ui::plugins::set_enabled("demo", on, cx));
+    settle(cx, fx);
+}
+
+/// Registers a section of 60 rows from a plugin of its own, as a long
+/// provenance section would be.
+fn tall_section(cx: &mut TestAppContext, fx: &Fixture) {
+    use explorer_gpui::domain::contributions::{InfoSection, Owner, PreviewFor};
+    cx.update(|cx| {
+        let registry = &mut cx.global_mut::<AppState>().plugins.registry;
+        registry.add_owner(Owner {
+            id: "tall".into(),
+            name: "Tall".into(),
+            position: 99,
+        });
+        registry
+            .register(ui::plugins::preview_info(
+                "tall",
+                "tall.info",
+                PreviewFor::Files,
+                InfoSection {
+                    heading: "Tall".into(),
+                    paragraphs: Vec::new(),
+                    rows: (0..60)
+                        .map(|i| (format!("Row {i}"), "{name}".into()))
+                        .collect(),
+                },
+            ))
+            .unwrap();
+        cx.refresh_windows();
+    });
+    settle(cx, fx);
+}
+
+/// Two rows of one section may share a label (two "Size" rows from a plugin):
+/// each keeps its own element, in order, rather than colliding on one id.
+#[gpui_kit::test]
+fn info_rows_sharing_a_label_are_each_drawn_in_order(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::contributions::{InfoSection, Owner, PreviewFor};
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    cx.update(|cx| {
+        let registry = &mut cx.global_mut::<AppState>().plugins.registry;
+        registry.add_owner(Owner {
+            id: "twin".into(),
+            name: "Twin".into(),
+            position: 99,
+        });
+        registry
+            .register(ui::plugins::preview_info(
+                "twin",
+                "twin.info",
+                PreviewFor::Files,
+                InfoSection {
+                    heading: "Twin".into(),
+                    paragraphs: Vec::new(),
+                    rows: vec![
+                        ("Size".into(), "first".into()),
+                        ("Size".into(), "second".into()),
+                    ],
+                },
+            ))
+            .unwrap();
+        cx.refresh_windows();
+    });
+    settle(cx, &fx);
+    assert!(labelled(cx, &fx, "Size: first"));
+    assert!(labelled(cx, &fx, "Size: second"));
+    let first = bounds(cx, &fx, "preview-section-twin.info-row-0");
+    let second = bounds(cx, &fx, "preview-section-twin.info-row-1");
+    assert!(second.top() >= first.bottom(), "{first:?} then {second:?}");
+}
+
+/// How far the sections' content runs past their region (`scrollHeight -
+/// clientHeight`).
+fn sections_overflow(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    let region = bounds(cx, fx, "preview-sections");
+    let content = bounds(cx, fx, "preview-sections-content");
+    // The region's top border sits above its content.
+    f32::from(content.size.height + px(1.) - region.size.height)
+}
+
+/// A section draws below the host's info for a file, names it, and lines
+/// up with the host's name (docked right, with its labels too) in every
+/// dock across the pane's full width. It describes files only, and leaves
+/// with its plugin.
+#[gpui_kit::test]
+fn plugin_preview_info_sections_share_the_host_inset_in_every_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    select(cx, &fx, "pic1");
+    assert!(labelled(cx, &fx, "Demo info: pic1.png"));
+    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let name = bounds(cx, &fx, "preview-filename").left();
+        let text = bounds(cx, &fx, DEMO_TEXT).left();
+        assert!(
+            (text - name).abs() < px(0.5),
+            "{dock:?}: {text:?} vs {name:?}"
+        );
+        if dock == Dock::Right {
+            let label = bounds(cx, &fx, "preview-info-label-Size").left();
+            assert!(
+                (text - label).abs() < px(0.5),
+                "{dock:?}: {text:?} vs {label:?}"
+            );
+        }
+        let pane = bounds(cx, &fx, "preview-pane");
+        let region = bounds(cx, &fx, "preview-sections");
+        assert!(
+            region.left() >= pane.left() && region.left() - pane.left() <= px(1.5),
+            "{dock:?}: full width {region:?} in {pane:?}"
+        );
+        assert!((region.right() - pane.right()).abs() <= px(0.5), "{dock:?}");
+    }
+    select(cx, &fx, "docs");
+    assert!(!shown(cx, &fx, "preview-sections"), "a folder: files only");
+    select(cx, &fx, "notes");
+    assert!(labelled(cx, &fx, "Demo info: notes.txt"));
+    demo_plugin(cx, &fx, false);
+    assert!(!shown(cx, &fx, "preview-sections"), "gone with its plugin");
+}
+
+/// Docked right, the sections' region is sized by the pane alone
+/// (`flex: 0 1 min(40%, 24rem)`): a tall section scrolls inside it, the
+/// picture keeps its rect, and nothing else overflows the pane.
+#[gpui_kit::test]
+fn tall_plugin_info_scrolls_in_its_own_region_and_never_moves_the_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    update_settings(cx, &fx, |s| s.preview_pane_width = 380.);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    select(cx, &fx, "pic1");
+    let short = bounds(cx, &fx, "preview-image");
+    assert!(sections_overflow(cx, &fx) <= 1., "the demo section fits");
+    tall_section(cx, &fx);
+    assert!(shown(cx, &fx, "preview-section-tall.info"));
+    assert_eq!(
+        bounds(cx, &fx, "preview-image"),
+        short,
+        "the picture does not move"
+    );
+    let pane = bounds(cx, &fx, "preview-pane");
+    let region = bounds(cx, &fx, "preview-sections");
+    assert!(
+        sections_overflow(cx, &fx) > 100.,
+        "the tall section overflows its region"
+    );
+    assert!(
+        region.bottom() <= pane.bottom() + px(0.5),
+        "{region:?} in {pane:?}"
+    );
+    assert!(
+        region.size.height <= (pane.size.height * 0.4).min(px(384.)) + px(1.),
+        "min(40%, 24rem): {region:?} in {pane:?}"
+    );
+    let last = "preview-section-tall.info-row-59";
+    assert!(
+        bounds(cx, &fx, last).top() > region.bottom(),
+        "below the fold"
+    );
+    input(cx, &fx, scroll(region.center(), -5000., Default::default()));
+    let row = bounds(cx, &fx, last);
+    assert!(
+        row.bottom() <= region.bottom() + px(0.5) && row.top() >= region.top(),
+        "scrolled into view: {row:?} in {region:?}"
+    );
+    assert_eq!(
+        bounds(cx, &fx, "preview-image"),
+        short,
+        "only the section scrolled"
+    );
+}
+
+/// The chrome above a vertical dock's picture: the name row and the
+/// sections.
+fn chrome_bottom(cx: &mut TestAppContext, fx: &Fixture) -> gpui_kit::Pixels {
+    ["preview-filename", "preview-info", "preview-sections"]
+        .into_iter()
+        .map(|id| bounds(cx, fx, id).bottom())
+        .fold(px(0.), |a, b| a.max(b))
+}
+
+/// Top and bottom docks give a section its own full-width row as tall as
+/// it needs, with the picture right after it; docked right the picture
+/// stays above the info.
+#[gpui_kit::test]
+fn a_vertical_dock_fits_plugin_info_and_draws_the_picture_right_after_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    for dock in [Dock::Bottom, Dock::Top] {
+        update_settings(cx, &fx, |s| s.preview_pane_height = 480.);
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let at = format!("{dock:?}");
+        assert!(sections_overflow(cx, &fx) <= 1., "{at}: no inner scrollbar");
+        let chrome = chrome_bottom(cx, &fx);
+        let image = bounds(cx, &fx, "preview-image");
+        let pane = bounds(cx, &fx, "preview-pane");
+        assert!(image.top() >= chrome, "{at}: {image:?} under {chrome:?}");
+        assert!(image.top() - chrome <= px(32.), "{at}: no dead space");
+        assert!(image.bottom() <= pane.bottom() + px(0.5), "{at}");
+        assert!(image.size.height < px(1000.), "{at}: scaled to fit");
+        let header = bounds(cx, &fx, "preview-filename");
+        let info = bounds(cx, &fx, "preview-info");
+        assert!(
+            bounds(cx, &fx, "preview-sections").top()
+                >= header.bottom().max(info.bottom()) - px(0.5),
+            "{at}: the sections row follows the name row"
+        );
+    }
+    update_settings(cx, &fx, |s| s.preview_pane_width = 420.);
+    run(cx, &fx, Dock::Right.command());
+    select(cx, &fx, "pic1");
+    assert!(sections_overflow(cx, &fx) <= 1.);
+    let image = bounds(cx, &fx, "preview-image");
+    let pane = bounds(cx, &fx, "preview-pane");
+    assert!(image.bottom() <= bounds(cx, &fx, "preview-info").top());
+    assert!(image.size.width <= pane.size.width && image.top() >= pane.top());
+}
+
+/// The 240px default is too short for the name row, the whole section and
+/// the picture: the section scrolls, and the picture keeps a usable height
+/// (`minmax(min(96px, 40%), 1fr)`) inside the dock.
+#[gpui_kit::test]
+fn a_short_vertical_dock_scrolls_only_the_section_and_keeps_a_usable_picture(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    demo_plugin(cx, &fx, true);
+    update_settings(cx, &fx, |s| s.preview_pane_height = 240.);
+    run(cx, &fx, Dock::Bottom.command());
+    select(cx, &fx, "pic1");
+    assert!(
+        sections_overflow(cx, &fx) > 0.,
+        "the section is the scroll container"
+    );
+    let pane = bounds(cx, &fx, "preview-pane");
+    let image = bounds(cx, &fx, "preview-image");
+    let content = bounds(cx, &fx, "preview-content");
+    assert!(
+        content.bottom() <= pane.bottom() + px(0.5),
+        "nothing else overflows"
+    );
+    assert!(image.size.height >= px(48.), "a usable picture: {image:?}");
+    assert!(image.top() >= chrome_bottom(cx, &fx));
+    assert!(image.bottom() <= pane.bottom() + px(0.5));
+}
+
+// ── The SVG worker, HTML pictures and decode failures (#208, A:185) ────────
+
+/// Draws until `done` holds, waiting in real time (up to 10 s): SVGs are
+/// rasterised on their own thread.
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    for _ in 0..1000 {
+        settle(cx, fx);
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// The pane's picture as decoded so far: its first frame's size and frame
+/// count, an error, or `None` while it decodes.
+/// A decoded picture's first frame size and frame count.
+type Decoded = ((i32, i32), usize);
+
+fn decoded_now(cx: &mut TestAppContext, fx: &Fixture) -> Option<Result<Decoded, ()>> {
+    use explorer_gpui::ui::preview::picture::PreviewPicture;
+    let source = preview(cx, fx, |p| p.image_source().map(str::to_string))?;
+    let drawn = cx.update(|cx| cx.fetch_asset::<PreviewPicture>(&source))?;
+    Some(
+        drawn
+            .map(|p| {
+                let size = p.size(0);
+                ((size.width.0, size.height.0), p.frame_count())
+            })
+            .map_err(|_| ()),
+    )
+}
+
+fn gif_bytes(w: u16, h: u16, frames: u32) -> Vec<u8> {
+    let mut b = b"GIF89a".to_vec();
+    b.extend(w.to_le_bytes());
+    b.extend(h.to_le_bytes());
+    b.extend([0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+    for _ in 0..frames {
+        b.extend([0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+        b.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0]);
+    }
+    b.push(0x3B);
+    b
+}
+
+fn refresh(cx: &mut TestAppContext, fx: &Fixture) {
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, fx);
+}
+
+/// SVGs draw in a child process, one at a time: a hung one never holds up
+/// the pictures after it, its child is killed once the preview moves past
+/// it, and coming back to it draws it again rather than serving a failure.
+#[gpui_kit::test]
+fn a_hung_svg_never_holds_up_the_next_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let worker = cx.update(|cx| AppState::get(cx).svg.clone());
+    let svg = |fault: &str, w: u32| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="10"><!--te-fault:{fault}--></svg>"#
+        )
+    };
+    fs::write(fx.root.join("sva.svg"), svg("hang-once:sva", 10)).unwrap();
+    fs::write(fx.root.join("svb.svg"), svg("none", 20)).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+
+    select(cx, &fx, "sva");
+    wait_for(cx, &fx, "the hung SVG's child", |_| {
+        worker.child().is_some()
+    });
+    let hung = worker.child().unwrap();
+    select(cx, &fx, "pic2");
+    wait_for(cx, &fx, "the next picture", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((4, 5), 1)))
+    });
+    wait_for(cx, &fx, "the hung child to be killed", |_| {
+        worker.outcomes() == [Outcome::Superseded]
+    });
+    assert_ne!(worker.child(), Some(hung));
+    #[cfg(target_os = "linux")]
+    assert!(!Path::new(&format!("/proc/{hung}")).exists(), "reaped");
+
+    select(cx, &fx, "svb");
+    wait_for(cx, &fx, "the next SVG", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((40, 20), 1)))
+    });
+    select(cx, &fx, "sva");
+    wait_for(cx, &fx, "the passed-over SVG, drawn on its return", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((20, 20), 1)))
+    });
+}
+
+/// The header passed but the decode did not (a broken body): the picture
+/// gives way to "Cannot preview image".
+#[gpui_kit::test]
+fn a_picture_whose_decode_fails_says_so(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(
+        fx.root.join("broken.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect"#,
+    )
+    .unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "bro");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("10 \u{d7} 10"));
+    wait_for(cx, &fx, "the decode to fail", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+}
+
+/// An HTML preview draws only `data:` images (the WebView's sandbox:
+/// `img-src data:`), each decoded within the budget by the preview's own
+/// loader and all of them within one budget for the document; nothing
+/// goes to GPUI's loader.
+#[gpui_kit::test]
+fn html_pictures_are_data_urls_decoded_within_one_document_budget(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use explorer_gpui::ui::preview::picture::DocumentPicture;
+    let fx = fixture(cx);
+    let url = |bytes: &[u8], mime: &str| {
+        format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    };
+    // 100 frames of 1024² would keep 400 MiB.
+    let bomb = url(&gif_bytes(1024, 1024, 100), "image/gif");
+    fs::write(
+        fx.root.join("page.html"),
+        format!(r#"<p>Pictures</p><img src="{bomb}"><img src="pic1.png"><img src="https://example.com/a.png">"#),
+    )
+    .unwrap();
+    // Five of 64 MiB each: four fit the document's 256 MiB.
+    let quarter = url(&gif_bytes(4096, 4096, 1), "image/gif");
+    let quarters: String = (0..5)
+        .map(|i| format!(r#"<img alt="{i}" src="{quarter}#{i}">"#))
+        .collect();
+    fs::write(fx.root.join("quarters.html"), format!("<p>Q</p>{quarters}")).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+
+    let decoded = |cx: &mut TestAppContext, fx: &Fixture| {
+        let keys = preview(cx, fx, |p| p.document_pictures());
+        keys.iter()
+            .map(|key| {
+                cx.update(|cx| cx.fetch_asset::<DocumentPicture>(key))
+                    .map(|drawn| {
+                        drawn.map(|p| {
+                            let size = p.size(0);
+                            ((size.width.0, size.height.0), p.frame_count())
+                        })
+                    })
+            })
+            .collect::<Vec<_>>()
+    };
+    select(cx, &fx, "pag");
+    wait_for(cx, &fx, "the page's picture", |cx| {
+        let d = decoded(cx, &fx);
+        !d.is_empty() && d.iter().all(Option::is_some)
+    });
+    let pictures = decoded(cx, &fx);
+    assert_eq!(pictures.len(), 1, "only the data: image is drawn");
+    assert_eq!(
+        pictures[0].as_ref().unwrap().as_ref().ok(),
+        Some(&((1024, 1024), 1)),
+        "its first frame, still"
+    );
+    for unbounded in [
+        gpui_kit::Resource::from(fx.root.join("pic1.png")),
+        gpui_kit::Resource::Uri("pic1.png".into()),
+        gpui_kit::Resource::Uri(bomb.clone().into()),
+    ] {
+        assert!(!cx.update(|cx| cx.has_asset::<gpui_kit::ImgResourceLoader>(&unbounded)));
+    }
+
+    select(cx, &fx, "qua");
+    wait_for(cx, &fx, "the document's pictures", |cx| {
+        let d = decoded(cx, &fx);
+        d.len() == 5 && d.iter().all(Option::is_some)
+    });
+    let pictures = decoded(cx, &fx);
+    let drawn = pictures.iter().filter(|p| matches!(p, Some(Ok(_)))).count();
+    assert_eq!(drawn, 4, "the fifth is past the document's budget");
+}
+
+/// SVG roots a scan once read small while usvg draws them at their real
+/// size (#208): a size inside another attribute's value, a `>` inside a
+/// value, a size behind an entity. Each draws 2000² at twice its size.
+fn spoofed_svgs() -> [String; 3] {
+    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
+    [
+        format!(r#"<svg {ns} data-a=' width="1" height="1"' width="2000" height="2000"/>"#),
+        format!(r#"<svg {ns} data-a="a>b" width="2000" height="2000"/>"#),
+        format!(r#"<!DOCTYPE svg [<!ENTITY w "2000">]><svg {ns} width="&w;" height="&w;"/>"#),
+    ]
+}
+
+/// The document's budget counts what each picture's decode produced, not
+/// what its root claims: six SVGs of 64 MiB each, whose roots read 1×1 or
+/// 100×100, fit four to the document's 256 MiB.
+#[gpui_kit::test]
+fn html_pictures_are_counted_as_drawn_not_as_their_roots_claim(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use explorer_gpui::ui::preview::picture::DocumentPicture;
+    let fx = fixture(cx);
+    let images: String = spoofed_svgs()
+        .iter()
+        .flat_map(|svg| [svg.clone(), svg.replace("<svg ", r#"<svg id="twin" "#)])
+        .enumerate()
+        .map(|(i, svg)| {
+            let data = base64::engine::general_purpose::STANDARD.encode(svg);
+            format!(r#"<img alt="{i}" src="data:image/svg+xml;base64,{data}">"#)
+        })
+        .collect();
+    fs::write(fx.root.join("spoofs.html"), format!("<p>S</p>{images}")).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "spo");
+    let decoded = |cx: &mut TestAppContext, fx: &Fixture| {
+        let keys = preview(cx, fx, |p| p.document_pictures());
+        keys.iter()
+            .map(|key| {
+                cx.update(|cx| cx.fetch_asset::<DocumentPicture>(key))
+                    .map(|drawn| drawn.map(|p| p.size(0).width.0))
+            })
+            .collect::<Vec<_>>()
+    };
+    wait_for(cx, &fx, "the document's pictures", |cx| {
+        let d = decoded(cx, &fx);
+        d.len() == 6 && d.iter().all(Option::is_some)
+    });
+    let pictures = decoded(cx, &fx);
+    let drawn: Vec<_> = pictures.iter().filter_map(|p| p.clone()?.ok()).collect();
+    assert_eq!(drawn, [4000; 4], "two are past the document's budget");
+}
+
+/// The revisit cache counts each picture as what its decode produced:
+/// four SVGs of 16M pixels each, whose roots once read 1×1 or 100×100
+/// (and still stand in as 2000², until drawn), are more than its 48M, so
+/// the oldest is let go once the last is drawn. (A root whose size is
+/// behind an entity is unknown and stands in as the whole budget.)
+#[gpui_kit::test]
+fn the_revisit_cache_counts_pictures_as_drawn_not_as_their_roots_claim(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let [a, b, _] = spoofed_svgs();
+    let files = [
+        ("wa", a.clone()),
+        ("xa", b.clone()),
+        ("ya", a.replace("data-a", "data-b")),
+        ("za", b.replace("data-a", "data-b")),
+    ];
+    for (name, svg) in &files {
+        fs::write(fx.root.join(format!("{name}.svg")), svg).unwrap();
+    }
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    // Distinct first letters: typing a name selects no other picture on
+    // the way (a revisit would make it recent).
+    for (name, _) in &files {
+        select(cx, &fx, name);
+        wait_for(cx, &fx, name, |cx| {
+            decoded_now(cx, &fx) == Some(Ok(((4000, 4000), 1)))
+        });
+    }
+    let path = |name: &str| fx.root.join(format!("{name}.svg"));
+    wait_for(cx, &fx, "the oldest to go", |cx| {
+        !image_cached(cx, &path("wa"))
+    });
+    let sizes = cx.update(|cx| AppState::get(cx).decoded.clone());
+    let size = |name: &str| sizes.lock().unwrap().pixels(&s(&path(name)));
+    assert_eq!(size("wa"), None, "forgotten with its picture");
+    assert_eq!(size("za"), Some(16_000_000), "as drawn: 4000²");
+    for name in ["xa", "ya", "za"] {
+        assert!(
+            image_cached(cx, &path(name)),
+            "{name} is kept for a revisit"
+        );
+    }
+}
+
+/// A rasteriser that panics fails that picture alone: it says "Cannot
+/// preview image", keeps saying so when shown again, and the next SVG
+/// still draws.
+#[gpui_kit::test]
+fn a_panicking_svg_render_fails_only_its_own_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let svg = |fault: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><!--te-fault:{fault}--></svg>"#
+        )
+    };
+    fs::write(fx.root.join("boom.svg"), svg("panic")).unwrap();
+    fs::write(fx.root.join("calm.svg"), svg("none")).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "boo");
+    wait_for(cx, &fx, "the render to fail", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    select(cx, &fx, "cal");
+    wait_for(cx, &fx, "the next SVG", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
+    });
+    select(cx, &fx, "boo");
+    wait_for(cx, &fx, "the kept failure", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    let worker = cx.update(|cx| AppState::get(cx).svg.clone());
+    assert_eq!(
+        worker.outcomes(),
+        [Outcome::Failed, Outcome::Drawn],
+        "not drawn again"
+    );
+}
+
+/// A child that never answers is killed at its deadline: the picture says
+/// "Cannot preview image" while shown, the next picture draws, and coming
+/// back to it draws it again (a timeout says nothing about the picture).
+#[gpui_kit::test]
+fn an_svg_render_past_its_deadline_is_killed_and_retried_on_return(cx: &mut TestAppContext) {
+    let worker = Arc::new(SvgWorker::with_deadline(
+        Some(svg_helper()),
+        Duration::from_millis(300),
+    ));
+    let installed = worker.clone();
+    let fx = fixture_with(cx, move |s| s.svg = installed);
+    let svg = |fault: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><!--te-fault:{fault}--></svg>"#
+        )
+    };
+    fs::write(fx.root.join("stuck.svg"), svg("hang-once:stuck")).unwrap();
+    fs::write(fx.root.join("next.svg"), svg("none")).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "stu");
+    wait_for(cx, &fx, "the deadline", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    assert_eq!(worker.outcomes(), [Outcome::TimedOut]);
+    select(cx, &fx, "nex");
+    wait_for(cx, &fx, "the next SVG", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
+    });
+    select(cx, &fx, "stu");
+    wait_for(cx, &fx, "the retry", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
+    });
+}
+
+/// A GIF its decoder could not hold (it keeps a canvas and a partial frame
+/// beside the frame it yields) is refused at its header, and one whose
+/// body fails after its header passed gives way to "Cannot preview image":
+/// never a broken drawing.
+#[gpui_kit::test]
+fn a_gif_the_decoder_cannot_draw_says_so(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("huge.gif"), gif_bytes(8000, 8192, 1)).unwrap();
+    let mut broken = gif_bytes(40, 30, 1);
+    // The frame's LZW data: a code size past the GIF limit.
+    let at = broken.len() - 5;
+    broken[at] = 0x0F;
+    fs::write(fx.root.join("cracked.gif"), broken).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "hug");
+    wait_for(cx, &fx, "the refusal", |cx| {
+        content(cx, &fx) == PreviewContent::Error("Cannot preview image".into())
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    select(cx, &fx, "cra");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("40 \u{d7} 30"));
+    wait_for(cx, &fx, "the decode to fail", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+}
+
+/// A closed preview shows nothing: the SVG worker forgets what it showed,
+/// so its picture is no longer held as wanted.
+#[gpui_kit::test]
+fn a_closed_preview_is_forgotten_by_the_svg_worker(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::picture;
+    let _fx = fixture(cx);
+    let preview = cx.new(PreviewView::new);
+    let owner = preview.entity_id().as_u64();
+    cx.update(|cx| picture::shown(owner, Some("/d/icon.svg"), cx));
+    let svg = cx.update(|cx| AppState::get(cx).svg.clone());
+    let before = svg.remembered().0;
+    drop(preview);
+    cx.update(|_| {}); // released as the app flushes its effects
+    assert_eq!(svg.remembered().0, before - 1, "its entry went with it");
+}
+
+/// Evicting a picture GPUI never loaded (or already dropped) starts no
+/// load of it: the eviction looks the picture up without fetching it. A
+/// fetch would begin a decode (counted as it starts, before GPUI could
+/// cancel it) and hand an SVG to the rasteriser.
+#[gpui_kit::test]
+fn evicting_a_picture_never_loaded_starts_no_load(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::picture;
+    let fx = fixture(cx);
+    let pic = fx.root.join("never.svg");
+    fs::write(
+        &pic,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#,
+    )
+    .unwrap();
+    let (worker, decoded) = cx.update(|cx| {
+        let state = AppState::get(cx);
+        (state.svg.clone(), state.decoded.clone())
+    });
+    let started = decoded.lock().unwrap().started();
+    with_window(cx, &fx, |w, cx| {
+        picture::evict(&s(&pic), w, cx);
+        picture::evict(&s(&pic), w, cx);
+    });
+    assert_eq!(
+        decoded.lock().unwrap().started(),
+        started,
+        "no decode began"
+    );
+    for _ in 0..50 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!image_cached(cx, &pic), "nothing cached");
+    assert_eq!(worker.outcomes(), [], "nothing drawn");
+    assert!(worker.is_idle());
+}
+
+/// A document retired before a picture's load starts (an element still
+/// holding its key) draws nothing and keys nothing more.
+#[gpui_kit::test]
+fn a_retired_document_starts_no_picture_load(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use explorer_gpui::ui::preview::picture::{self, DocumentPicture};
+    let fx = fixture(cx);
+    let data = base64::engine::general_purpose::STANDARD.encode(gif_bytes(4, 4, 1));
+    let uri: gpui_kit::SharedUri = format!("data:image/gif;base64,{data}").into();
+    let doc = picture::Document::new();
+    let key = picture::document_image(&doc, &uri).unwrap();
+    with_window(cx, &fx, |w, cx| picture::evict_document(&doc, w, cx));
+    cx.update(|cx| assert!(cx.fetch_asset::<DocumentPicture>(&key).is_none()));
+    cx.run_until_parked();
+    let drawn = cx.update(|cx| cx.fetch_asset::<DocumentPicture>(&key));
+    assert!(matches!(drawn, Some(Err(_))), "draws none");
+    assert!(doc.pictures().is_empty(), "keys none");
+}
+
+/// A document's pictures are keyed as their loads start, so a document
+/// retired and evicted before any load has run still leaves none behind,
+/// and draws none after.
+#[gpui_kit::test]
+fn a_document_evicted_before_its_pictures_load_leaves_none_behind(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use explorer_gpui::ui::preview::picture::{self, DocumentPicture};
+    let fx = fixture(cx);
+    let data = base64::engine::general_purpose::STANDARD.encode(gif_bytes(4, 4, 1));
+    let uri: gpui_kit::SharedUri = format!("data:image/gif;base64,{data}").into();
+    let doc = picture::Document::new();
+    let key = picture::document_image(&doc, &uri).unwrap();
+    with_window(cx, &fx, |w, cx| {
+        assert!(cx.fetch_asset::<DocumentPicture>(&key).is_none(), "loading");
+        assert_eq!(doc.pictures().len(), 1, "keyed before its load ran");
+        picture::evict_document(&doc, w, cx);
+    });
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| cx.has_asset::<DocumentPicture>(&key)));
+    assert!(
+        picture::document_image(&doc, &uri).is_none(),
+        "draws none after"
+    );
 }

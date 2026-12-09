@@ -7,6 +7,10 @@ fn main() {
     if let Some(code) = explorer_platform::clipboard::run_owner_mode() {
         std::process::exit(code);
     }
+    // So is the SVG rasteriser (`model::svg_raster`, #208).
+    if let Some(code) = explorer_gpui::model::svg_raster::child_mode() {
+        std::process::exit(code);
+    }
     // Read before anything can change the working directory.
     let process = explorer_gpui::model::launch::Process::current();
     // Wire text (ADR 0031): a non-UTF-8 path argument names its folder.

@@ -766,18 +766,15 @@ impl ImageEditorView {
     }
 
     /// The opening went away: its picture leaves the GPU atlas, and the
-    /// opening picture (`img` of the source path, in the app's image cache)
-    /// is evicted, so nothing later serves the pre-edit pixels for a file a
-    /// Replace rewrote, and a closed editor keeps no full-size decode.
+    /// opening picture (the source path in the preview's picture cache,
+    /// shared with the preview) is evicted, so nothing later serves the
+    /// pre-edit pixels for a file a Replace rewrote, and a closed editor
+    /// keeps no full-size decode.
     pub fn release(&mut self, window: &mut Window, cx: &mut App) {
         if let Some(picture) = self.picture.take() {
             window.drop_image(picture).ok();
         }
-        let resource = Resource::from(wire::native(&self.source));
-        if let Some(Ok(image)) = window.get_asset::<ImgResourceLoader>(&resource, cx) {
-            cx.drop_image(image, Some(window));
-        }
-        cx.remove_asset::<ImgResourceLoader>(&resource);
+        crate::ui::preview::picture::evict(&self.source, window, cx);
     }
 }
 
@@ -950,7 +947,8 @@ impl ImageEditorView {
     /// The stage while loading: the provisional picture of the file itself
     /// and the status pill.
     fn render_loading(&self, stage_height: f32, tk: &Tokens) -> AnyElement {
-        let path = wire::native(&self.source);
+        // Decoded within the preview's budget (#208), and shared with it.
+        let picture = crate::ui::preview::picture::source(&self.source);
         div()
             .id("crop-loading")
             .test_support()
@@ -963,7 +961,7 @@ impl ImageEditorView {
             .rounded(tk.px(RADIUS_SM))
             .bg(stage_fill(tk))
             .child(
-                img(path)
+                img(picture)
                     .id("crop-provisional")
                     .size_full()
                     .object_fit(ObjectFit::Contain)

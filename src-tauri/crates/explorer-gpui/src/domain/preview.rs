@@ -566,12 +566,71 @@ pub struct InfoRow {
     pub value: String,
 }
 
+/// The header column's limit in a top or bottom dock, for a pane `width`
+/// CSS px wide: `fit-content(max(65%, 100% - 16rem))`.
+pub fn vertical_header_limit(width: f32) -> f32 {
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
+    (0.65 * width).max(width - 256.0)
+}
+
+/// The content row's floor in a top or bottom dock, for a pane `height`
+/// CSS px tall: `minmax(min(96px, 40%), 1fr)`, so the chrome yields first
+/// (#792).
+pub fn vertical_content_floor(height: f32) -> f32 {
+    let height = if height.is_finite() {
+        height.max(0.0)
+    } else {
+        0.0
+    };
+    96f32.min(0.4 * height)
+}
+
+/// What the preview does with a document's link (`markdown.ts` `safeUrl`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// A web or mail link: a click opens it.
+    External,
+    /// No scheme (a relative path or an anchor): drawn as a link. In the
+    /// WebView it resolves against the app's own origin, so it opens no
+    /// file; here a click opens nothing.
+    Relative,
+    /// Any other scheme (`javascript:`, `data:`, `file:` and the rest):
+    /// drawn as its text, never opened.
+    Refused,
+}
+
+pub fn link_target(url: &str) -> LinkTarget {
+    let url = url.trim();
+    let scheme = url.split_once(':').map(|(scheme, _)| scheme).filter(|s| {
+        let mut chars = s.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    match scheme.map(str::to_ascii_lowercase).as_deref() {
+        None => LinkTarget::Relative,
+        Some("http" | "https" | "mailto") => LinkTarget::External,
+        Some(_) => LinkTarget::Refused,
+    }
+}
+
+/// How long a load runs before the preview shows its spinner
+/// (`PreviewPane.svelte` `showPreviewSpinner`): a quicker load never
+/// flashes one.
+pub const SPINNER_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// The metadata rows under the preview: Size (files), Pixels (images; "—"
-/// while unknown), Modified.
+/// while unknown), Modified. `picture` says whether an image is loading or
+/// shown (`showResolutionRow`): an image that cannot be read has no Pixels
+/// row, and a loading one never borrows the held image's size.
 pub fn info_rows(
     kind: PreviewKind,
     size: u64,
     pixels: Option<(u32, u32)>,
+    picture: bool,
     modified: String,
 ) -> Vec<InfoRow> {
     let mut rows = Vec::with_capacity(3);
@@ -581,7 +640,7 @@ pub fn info_rows(
             value: format_size(size),
         });
     }
-    if kind.is_image() {
+    if kind.is_image() && picture {
         let value = pixels
             .map(|(w, h)| format_resolution(w, h))
             .filter(|v| !v.is_empty())
@@ -631,6 +690,53 @@ pub fn sibling_file_index(is_dir: &[bool], from: usize, delta: i32) -> Option<us
     let at = files.iter().position(|&i| i == from)? as i64;
     let n = files.len() as i64;
     Some(files[(at + delta as i64).rem_euclid(n) as usize])
+}
+
+/// Whether `url` is a `data:` URL (without decoding it).
+pub fn is_data_url(url: &str) -> bool {
+    url.trim_start()
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+}
+
+/// The bytes a `data:` URL carries (base64, or percent-encoded text);
+/// `None` for any other URL or a malformed one. Its media type is not
+/// trusted: the picture's format is sniffed from the bytes.
+pub fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    if !is_data_url(url) {
+        return None;
+    }
+    let rest = &url.trim()[5..];
+    let (meta, data) = rest.split_once(',')?;
+    // A fragment is not data (a literal `#` in the data is `%23`).
+    let data = data.split('#').next().unwrap_or_default();
+    if meta.to_ascii_lowercase().ends_with(";base64") {
+        let compact: Vec<u8> = data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        let compact = String::from_utf8(compact).ok()?;
+        let compact = percent_decode(compact.as_bytes())?;
+        base64::engine::general_purpose::STANDARD
+            .decode(compact.trim_ascii_end())
+            .ok()
+    } else {
+        percent_decode(data.as_bytes())
+    }
+}
+
+fn percent_decode(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(at + 1..at + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -923,6 +1029,43 @@ mod tests {
     }
 
     #[test]
+    fn only_web_and_mail_links_open_and_other_schemes_are_refused() {
+        use LinkTarget::*;
+        for (url, want) in [
+            ("https://example.com", External),
+            ("HTTP://example.com", External),
+            (" mailto:a@b.c ", External),
+            ("other.md", Relative),
+            ("#section", Relative),
+            ("../a/b.md", Relative),
+            ("a/b:c", Relative),
+            ("", Relative),
+            ("file:///etc/passwd", Refused),
+            ("javascript:alert(1)", Refused),
+            ("JavaScript:alert(1)", Refused),
+            ("data:text/html,x", Refused),
+            ("vbscript:x", Refused),
+            ("smb://host/share", Refused),
+        ] {
+            assert_eq!(link_target(url), want, "{url:?}");
+        }
+    }
+
+    #[test]
+    fn vertical_docks_size_their_header_column_and_content_floor() {
+        // 65% wins in a narrow pane, all but 16rem in a wide one.
+        assert_eq!(vertical_header_limit(400.), 260.);
+        assert_eq!(vertical_header_limit(1000.), 744.);
+        assert_eq!(vertical_header_limit(-5.), 0.);
+        assert_eq!(vertical_header_limit(f32::NAN), 0.);
+        // 40% of a short dock, 96px once the dock passes 240px.
+        assert_eq!(vertical_content_floor(120.), 48.);
+        assert_eq!(vertical_content_floor(240.), 96.);
+        assert_eq!(vertical_content_floor(600.), 96.);
+        assert_eq!(vertical_content_floor(f32::INFINITY), 0.);
+    }
+
+    #[test]
     fn info_rows_match_the_webview_labels() {
         let labels = |rows: Vec<InfoRow>| {
             rows.into_iter()
@@ -934,6 +1077,7 @@ mod tests {
                 PreviewKind::Image,
                 2048,
                 Some((1920, 1080)),
+                true,
                 "3h".into()
             )),
             [
@@ -943,15 +1087,29 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(info_rows(PreviewKind::Image, 1, None, "now".into()))[1],
+            labels(info_rows(PreviewKind::Image, 1, None, true, "now".into()))[1],
             ("Pixels", "\u{2014}".to_string())
         );
         assert_eq!(
-            labels(info_rows(PreviewKind::Directory, 0, None, "2d".into())),
+            labels(info_rows(PreviewKind::Image, 1, None, false, "now".into())),
+            [
+                ("Size", "1 byte".to_string()),
+                ("Modified", "now".to_string())
+            ],
+            "an unreadable image has no Pixels row"
+        );
+        assert_eq!(
+            labels(info_rows(
+                PreviewKind::Directory,
+                0,
+                None,
+                false,
+                "2d".into()
+            )),
             [("Modified", "2d".to_string())]
         );
         assert_eq!(
-            info_rows(PreviewKind::Text, 5, Some((1, 1)), "".into()).len(),
+            info_rows(PreviewKind::Text, 5, Some((1, 1)), true, "".into()).len(),
             2
         );
     }
@@ -987,5 +1145,33 @@ mod tests {
         assert_eq!(sibling_file_index(&rows, 1, -1), Some(4), "wraps back");
         assert_eq!(sibling_file_index(&rows, 0, 1), None, "from a folder");
         assert_eq!(sibling_file_index(&[], 0, 1), None);
+    }
+
+    #[test]
+    fn data_urls_carry_their_bytes_and_other_urls_none() {
+        assert_eq!(
+            data_url_bytes("data:image/gif;base64,R0lG"),
+            Some(b"GIF".to_vec())
+        );
+        assert_eq!(
+            data_url_bytes("DATA:image/png;BASE64,R0\n lG"),
+            Some(b"GIF".to_vec()),
+            "case and whitespace"
+        );
+        assert_eq!(
+            data_url_bytes("data:image/svg+xml;utf8,%3Csvg%3E<g/>"),
+            Some(b"<svg><g/>".to_vec())
+        );
+        assert_eq!(data_url_bytes("data:,"), Some(Vec::new()));
+        assert_eq!(
+            data_url_bytes("data:image/gif;base64,R0lG#frag"),
+            Some(b"GIF".to_vec()),
+            "a fragment is not data"
+        );
+        assert_eq!(data_url_bytes("pic1.png"), None);
+        assert_eq!(data_url_bytes("https://example.com/a.png"), None);
+        assert_eq!(data_url_bytes("data:image/png;base64,***"), None);
+        assert_eq!(data_url_bytes("data:text/plain,%zz"), None);
+        assert_eq!(data_url_bytes("data:no-comma"), None);
     }
 }

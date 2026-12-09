@@ -5,6 +5,7 @@
 //! in its dock slot, or over the whole window while fullscreen.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::HandleEdge;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::text::TextView;
@@ -12,14 +13,17 @@ use gpui_kit::component::{resize_handle, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::contributions::InfoSection;
+use crate::domain::dock_resize::{self, Commit, DockKey, DockResize, Source, Target};
 use crate::domain::file_types;
 use crate::domain::format::compact_relative_time;
-use crate::domain::frontmatter::Property;
+use crate::domain::frontmatter::{self, Property};
 use crate::domain::image_zoom::{self, ZoomView};
 use crate::domain::preview::{
-    self, dock_size, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition,
-    FullscreenKey, InfoRow, PreviewKind,
+    self, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition, FullscreenKey,
+    InfoRow, PreviewKind,
 };
+use crate::domain::preview_image_cache::{self, CachedImage, PreviewImageCache, Variant};
 use crate::domain::settings::Settings;
 use crate::domain::wire;
 use crate::model::preview::{
@@ -29,9 +33,13 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::markdown;
 use crate::ui::theme::Tokens;
+use gpui_kit::component::spinner::Spinner;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 mod diff;
 pub(crate) mod fit;
+pub mod picture;
 
 /// The zoom as a scale factor, never zero.
 fn tk_scale(scale: f32) -> f32 {
@@ -46,6 +54,27 @@ pub const PREVIEW_FULLSCREEN: &str = "PreviewFullscreen";
 
 /// Folder-preview row height (`PreviewFolderList` ROW_HEIGHT).
 const FOLDER_ROW: f32 = 24.0;
+
+/// `--preview-info-inset`: the horizontal inset of the Preview chrome, its
+/// info rows and the plugins' Preview-info sections, so they line up
+/// (`PreviewPane.svelte`). 16px docked right, 12px in a top or bottom dock.
+fn info_inset(vertical: bool) -> f32 {
+    if vertical {
+        12.
+    } else {
+        16.
+    }
+}
+
+/// `.preview-sections` docked right: `flex: 0 1 min(40%, 24rem)`, a size
+/// from the pane alone, so the picture keeps its box whatever the sections
+/// hold.
+const SECTIONS_SHARE: f32 = 0.4;
+const SECTIONS_MAX: f32 = 384.;
+
+/// A top or bottom dock's content floor beside plugin sections
+/// (`minmax(min(96px, 40%), 1fr)`): the sections yield first.
+const CONTENT_FLOOR: f32 = 96.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PreviewEvent {
@@ -100,8 +129,27 @@ pub struct PreviewView {
     focus: FocusHandle,
     text_scroll: ScrollHandle,
     folder_scroll: UniformListScrollHandle,
-    /// Size while the edge is being dragged; persisted on release.
-    draft: Option<f32>,
+    /// The dock's resize gesture (`domain::dock_resize`): a drag's draft,
+    /// saved once when it ends.
+    resize: DockResize,
+    /// The separator's keyboard focus (`role="separator" tabindex="0"`).
+    resize_focus: FocusHandle,
+    /// The last click on the content opened a link (`remember_link_clicks`).
+    link_clicked: Arc<AtomicBool>,
+    /// The HTML document shown (by load generation) and those gone, whose
+    /// pictures are evicted at the next frame.
+    document: Option<(u64, Arc<picture::Document>)>,
+    retired_documents: Vec<Arc<picture::Document>>,
+    /// The plugins' Preview-info sections' own scroll region.
+    sections_scroll: ScrollHandle,
+    /// The viewport when a resize began: a window resize ends it.
+    resize_viewport: Option<Size<Pixels>>,
+    /// The docked frame as last laid out: a drag starts from the size on
+    /// screen when layout shrank the dock below its preference (#2005).
+    frame_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// The window's viewport at the last render: resolves an Auto dock
+    /// where no window is at hand.
+    viewport: Size<Pixels>,
     /// The docked picture area as last laid out: renditions are sized for
     /// it. Fullscreen leaves it alone, so leaving fullscreen finds it.
     docked_area: std::rc::Rc<std::cell::Cell<Size<Pixels>>>,
@@ -116,9 +164,19 @@ pub struct PreviewView {
     drag_ended: bool,
     /// Device pixels per logical pixel where the picture was last drawn.
     image_scale: std::rc::Rc<std::cell::Cell<f32>>,
-    /// The image files the applied content may draw (wire paths): the
-    /// original and its rendition.
-    shown_image: Vec<String>,
+    /// A load has run long enough to show the spinner (`showPreviewSpinner`).
+    spinner: bool,
+    /// Arms [`spinner`](Self::spinner) once a load passes the delay.
+    spinner_task: Option<Task<()>>,
+    /// The Markdown container's width (design px) as last laid out: narrow,
+    /// its frontmatter stacks each key above its value.
+    markdown_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Pictures already shown, for an instant revisit (#1014). It decides
+    /// which decoded copies GPUI keeps.
+    images: PreviewImageCache,
+    /// The image files the shown content draws (wire paths): the original,
+    /// its rendition, or the image held while the next loads.
+    drawn: Vec<String>,
     /// Images to drop from GPUI's caches at the next render: the asset
     /// cache keys by path, so a kept entry would show an edited image's
     /// old pixels, and every image ever previewed would stay decoded.
@@ -138,6 +196,10 @@ impl Focusable for PreviewView {
 
 impl PreviewView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // A closed preview shows nothing: the SVG worker forgets it.
+        let owner = cx.entity_id().as_u64();
+        cx.on_release(move |_, cx| picture::released(owner, cx))
+            .detach();
         Self {
             state: PreviewState::default(),
             load_task: None,
@@ -148,14 +210,26 @@ impl PreviewView {
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
             folder_scroll: UniformListScrollHandle::new(),
-            draft: None,
+            resize: DockResize::default(),
+            resize_focus: cx.focus_handle().tab_stop(true),
+            link_clicked: Arc::default(),
+            document: None,
+            retired_documents: Vec::new(),
+            sections_scroll: ScrollHandle::new(),
+            resize_viewport: None,
+            frame_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            viewport: Size::default(),
             docked_area: std::rc::Rc::new(std::cell::Cell::new(Size::default())),
             image_scale: std::rc::Rc::new(std::cell::Cell::new(1.0)),
             image_center: std::rc::Rc::new(std::cell::Cell::new(Point::default())),
             zoom: ZoomView::default(),
             drag: None,
             drag_ended: false,
-            shown_image: Vec::new(),
+            spinner: false,
+            spinner_task: None,
+            markdown_width: std::rc::Rc::new(std::cell::Cell::new(f32::NAN)),
+            images: PreviewImageCache::default(),
+            drawn: Vec::new(),
             evictions: Vec::new(),
             diff: Default::default(),
             diff_task: None,
@@ -197,9 +271,51 @@ impl PreviewView {
         self.fullscreen
     }
 
-    /// The size the dock is being dragged to, if a drag is under way.
-    pub fn draft_size(&self) -> Option<f32> {
-        self.draft
+    /// Gives the keyboard to the dock's separator, where its arrows step the
+    /// dock (the WebView's Tab stop; `preview-resize-contract.spec.ts`
+    /// focuses it the same way). A press on it never takes the keyboard.
+    pub fn focus_separator(&self, window: &mut Window, cx: &mut App) {
+        self.resize_focus.focus(window, cx);
+    }
+
+    /// A resize gesture owns the dock (`.preview-pane.resizing`).
+    pub fn is_resizing(&self, settings: &Settings) -> bool {
+        self.resize.is_resizing(&self.dock_source(settings))
+    }
+
+    /// The resize source as the settings read now, at the dock's edge for
+    /// the last drawn viewport.
+    fn dock_source(&self, settings: &Settings) -> Source {
+        let position = settings.dock_mode().resolve(
+            f32::from(self.viewport.width),
+            f32::from(self.viewport.height),
+        );
+        dock_source(settings, position)
+    }
+
+    /// Ends a resize gesture, saving its moved draft (`owner.cancel`): the
+    /// release, a window blur or resize, a zoom change, fullscreen, the
+    /// preview hidden.
+    pub fn end_resize(&mut self, cx: &mut Context<Self>) {
+        let source = self.dock_source(&AppState::get(cx).settings);
+        self.resize_viewport = None;
+        let active = self.resize.is_resizing(&source);
+        if let Some(commit) = self.resize.end(&source) {
+            save_dock_size(commit, cx);
+        }
+        if active {
+            cx.notify();
+        }
+    }
+
+    /// The window was resized: a gesture's coordinates no longer hold.
+    pub fn viewport_changed(&mut self, viewport: Size<Pixels>, cx: &mut Context<Self>) {
+        if self
+            .resize_viewport
+            .is_some_and(|started| started != viewport)
+        {
+            self.end_resize(cx);
+        }
     }
 
     /// Name and type badge of the header.
@@ -217,60 +333,201 @@ impl PreviewView {
         let Some(s) = self.subject() else {
             return Vec::new();
         };
-        let pixels = match self.content() {
-            PreviewContent::Image { pixels, .. } => *pixels,
-            _ => None,
+        let (pixels, picture) = match self.content() {
+            PreviewContent::Image { pixels, .. } => (*pixels, true),
+            PreviewContent::Loading { .. } => (None, true),
+            _ => (None, false),
         };
         let modified = s
             .mtime_secs
             .map(|secs| compact_relative_time(AppState::now_ms() - secs * 1000))
             .unwrap_or_default();
-        info_rows(s.kind(), s.size, pixels, modified)
+        info_rows(s.kind(), s.size, pixels, picture, modified)
     }
 
     /// Shows `subject` (None for the empty state), loading it if needed.
     pub fn show(&mut self, subject: Option<PreviewSubject>, cx: &mut Context<Self>) {
+        let shows = subject
+            .as_ref()
+            .filter(|s| s.kind() == PreviewKind::Image)
+            .map(|s| s.path.clone());
+        picture::shown(cx.entity_id().as_u64(), shows.as_deref(), cx);
         if subject.is_none() {
             // The file went away (deleted, deselected): leave fullscreen
             // and give the keyboard back to the file list.
             if std::mem::take(&mut self.fullscreen) {
                 cx.emit(PreviewEvent::ExitedFullscreen);
             }
-            self.evictions.append(&mut self.shown_image);
         }
         let changed = self.state.subject() != subject.as_ref();
         if changed {
             // Each picture opens at fit.
             self.zoom = ZoomView::default();
         }
-        if let Some(load) = self.state.show(subject) {
-            // `loadPreview`: previewing a file works in its folder, for the
-            // Recent ranking (#754: it also brings back a dismissed row).
-            if !load.subject.is_dir {
-                let (path, now) = (load.subject.path.clone(), AppState::now_ms());
+        let remembered = subject
+            .as_ref()
+            .filter(|_| changed)
+            .and_then(|s| self.remembered(s));
+        // `loadPreview`: previewing a file works in its folder, for the
+        // Recent ranking (#754: it also brings back a dismissed row), on a
+        // revisit as on a load.
+        let record = |subject: &PreviewSubject, cx: &mut Context<Self>| {
+            if !subject.is_dir {
+                let (path, now) = (subject.path.clone(), AppState::now_ms());
                 AppState::update_store_soon(cx, |s| s.record_file_action(&path, now));
             }
-            self.start_load(load, cx);
+        };
+        match (subject, remembered) {
+            (Some(subject), Some(content)) => {
+                // A revisit: the picture is at hand, so no load and no
+                // loading frame.
+                record(&subject, cx);
+                self.load_task = None;
+                self.rendition_task = None;
+                self.rendition_wanted = false;
+                self.state.show_ready(subject, content);
+                self.generation += 1;
+            }
+            (subject, _) => {
+                if let Some(load) = self.state.show(subject) {
+                    record(&load.subject, cx);
+                    self.start_load(load, cx);
+                }
+            }
         }
+        self.track_drawn();
+        self.sync_spinner(cx);
         if changed {
             self.text_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
     }
 
-    fn start_load(&mut self, load: PreviewLoad, cx: &mut Context<Self>) {
-        let PreviewLoad { ticket, subject } = load;
-        let job = cx
-            .background_executor()
-            .spawn(async move { model::load(&subject) });
-        // The rendition edge for the dock's picture area (the default
-        // bucket before it was laid out).
+    /// The remembered picture for `subject`, as content to show: the
+    /// original fullscreen, else this dock's rendition or the original.
+    fn remembered(&mut self, subject: &PreviewSubject) -> Option<PreviewContent> {
+        if subject.kind() != PreviewKind::Image {
+            return None;
+        }
+        let edge = Variant::Edge(self.docked_edge());
+        let wanted: &[Variant] = if self.fullscreen {
+            &[Variant::Original]
+        } else if preview::may_have_rendition(&subject.path) {
+            &[edge, Variant::Original]
+        } else {
+            &[Variant::Original]
+        };
+        let hit = self
+            .images
+            .lookup(&subject.path, image_version(subject), wanted)?;
+        Some(PreviewContent::Image {
+            path: subject.path.clone(),
+            pixels: hit.pixels,
+            rendition: match hit.variant {
+                Variant::Edge(_) => Some(hit.source),
+                Variant::Original => None,
+            },
+        })
+    }
+
+    /// The rendition edge for the dock's picture area (the default bucket
+    /// before it was laid out).
+    fn docked_edge(&self) -> u32 {
         let area = self.docked_area.get();
-        let max_edge = preview::rendition_max_edge(
+        preview::rendition_max_edge(
             f32::from(area.width),
             f32::from(area.height),
             self.image_scale.get(),
+        )
+    }
+
+    /// Remembers the picture `subject` shows: `variant` drawn from `source`,
+    /// the original `pixels` in size. The cache counts what its decode
+    /// produced once that is done ([`Self::measure_images`]).
+    fn remember(
+        &mut self,
+        subject: &PreviewSubject,
+        source: String,
+        pixels: Option<(u32, u32)>,
+        variant: Variant,
+    ) {
+        let dropped = self.images.store(
+            &subject.path,
+            image_version(subject),
+            CachedImage {
+                source,
+                pixels,
+                variant,
+            },
         );
+        self.evictions.extend(dropped.stale);
+        // A source the pane still draws goes when it stops drawing it.
+        let drawn = &self.drawn;
+        self.evictions
+            .extend(dropped.evicted.into_iter().filter(|s| !drawn.contains(s)));
+    }
+
+    /// Records what the shown content draws, dropping the decoded copies
+    /// of what it no longer draws unless the revisit cache keeps them.
+    fn track_drawn(&mut self) {
+        let now: Vec<String> = match self.state.content() {
+            PreviewContent::Image {
+                path, rendition, ..
+            } => std::iter::once(path.clone())
+                .chain(rendition.clone())
+                .collect(),
+            PreviewContent::Loading {
+                held: Some((source, _)),
+            } => vec![source.clone()],
+            _ => Vec::new(),
+        };
+        for gone in std::mem::replace(&mut self.drawn, now) {
+            if !self.drawn.contains(&gone) && !self.images.holds(&gone) {
+                self.evictions.push(gone);
+            }
+        }
+    }
+
+    /// Arms the spinner while a load runs (`showPreviewSpinner`): it shows
+    /// once loading has lasted [`preview::SPINNER_DELAY`], so a quick load
+    /// never flashes it, and goes when nothing loads. A load superseding
+    /// another keeps the running delay.
+    fn sync_spinner(&mut self, cx: &mut Context<Self>) {
+        if !self.state.is_loading() {
+            self.spinner = false;
+            self.spinner_task = None;
+            return;
+        }
+        if self.spinner || self.spinner_task.is_some() {
+            return;
+        }
+        let delay = cx.background_executor().timer(preview::SPINNER_DELAY);
+        self.spinner_task = Some(cx.spawn(async move |this, cx| {
+            delay.await;
+            this.update(cx, |this, cx| {
+                this.spinner_task = None;
+                if this.state.is_loading() {
+                    this.spinner = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// The preview was hidden: forget every remembered picture. The
+    /// workspace drops their decoded copies at its next render.
+    pub fn release_images(&mut self) {
+        let sources = self.images.clear();
+        self.evictions.extend(sources);
+    }
+
+    fn start_load(&mut self, load: PreviewLoad, cx: &mut Context<Self>) {
+        let PreviewLoad { ticket, subject } = load;
+        let shown = subject.clone();
+        let read = AppState::get(cx).preview_loader.load(subject);
+        let job = cx.background_executor().spawn(read);
+        let max_edge = self.docked_edge();
         // Fullscreen draws the original (`needsFullResolution`): a rendition
         // would only delay it. Leaving fullscreen fetches one.
         let fullscreen = self.fullscreen;
@@ -282,6 +539,7 @@ impl PreviewView {
                 path,
                 pixels,
                 rendition,
+                ..
             } = &mut content
             {
                 if !fullscreen && preview::wants_rendition(path, *pixels, max_edge) {
@@ -291,15 +549,20 @@ impl PreviewView {
             this.update(cx, |this, cx| {
                 if this.state.apply(ticket, content) {
                     this.generation += 1;
-                    this.evictions.append(&mut this.shown_image);
                     if let PreviewContent::Image {
-                        path, rendition, ..
-                    } = this.state.content()
+                        path,
+                        pixels,
+                        rendition,
+                    } = this.state.content().clone()
                     {
-                        this.shown_image = std::iter::once(path.clone())
-                            .chain(rendition.clone())
-                            .collect();
+                        let (source, variant) = match rendition {
+                            Some(made) => (made, Variant::Edge(max_edge)),
+                            None => (path, Variant::Original),
+                        };
+                        this.remember(&shown, source, pixels, variant);
                     }
+                    this.track_drawn();
+                    this.sync_spinner(cx);
                     cx.notify();
                 }
             })
@@ -312,12 +575,21 @@ impl PreviewView {
         if on == self.fullscreen {
             return;
         }
+        // Entering or leaving fullscreen ends a resize, keeping its draft.
+        self.end_resize(cx);
         self.fullscreen = on;
-        self.draft = None;
         self.zoom = ZoomView::default();
         self.drag = None;
         if on {
             self.focus.focus(window, cx);
+            // Fullscreen draws the original: remember it too.
+            if let (Some(subject), PreviewContent::Image { path, pixels, .. }) =
+                (self.state.subject().cloned(), self.state.content().clone())
+            {
+                if !self.state.is_loading() {
+                    self.remember(&subject, path, pixels, Variant::Original);
+                }
+            }
         } else {
             cx.emit(PreviewEvent::ExitedFullscreen);
             self.rendition_wanted = true;
@@ -342,16 +614,11 @@ impl PreviewView {
         else {
             return;
         };
-        let area = self.docked_area.get();
-        let max_edge = preview::rendition_max_edge(
-            f32::from(area.width),
-            f32::from(area.height),
-            self.image_scale.get(),
-        );
+        let max_edge = self.docked_edge();
         if !preview::wants_rendition(path, *pixels, max_edge) {
             return;
         }
-        let path = path.clone();
+        let (path, pixels) = (path.clone(), *pixels);
         let fetch = model::rendition(path.clone(), max_edge);
         self.rendition_task = Some(cx.spawn(async move |this, cx| {
             let made = fetch.await;
@@ -359,7 +626,10 @@ impl PreviewView {
                 this.rendition_task = None;
                 if let Some(made) = made {
                     if this.state.add_rendition(&path, made.clone()) {
-                        this.shown_image.push(made);
+                        if let Some(subject) = this.state.subject().cloned() {
+                            this.remember(&subject, made, pixels, Variant::Edge(max_edge));
+                        }
+                        this.track_drawn();
                         this.generation += 1;
                     }
                 }
@@ -455,12 +725,15 @@ impl PreviewView {
                             .items_start()
                             .gap(tk.px(6.))
                             .pt(tk.px(16.))
-                            .px(tk.px(16.))
+                            .px(tk.px(info_inset(false)))
                             .pb(tk.px(14.))
                             .border_b_1()
                             .border_color(tk.c(|t| t.divider.over(t.background)))
                     } else {
-                        d.items_center().gap(tk.px(8.)).px(tk.px(16.)).py(tk.px(8.))
+                        d.items_center()
+                            .gap(tk.px(8.))
+                            .px(tk.px(info_inset(true)))
+                            .py(tk.px(8.))
                     }
                 })
                 .child(
@@ -517,7 +790,7 @@ impl PreviewView {
             .flex_none()
             .when(vertical, |d| {
                 d.gap(tk.px(2.))
-                    .px(tk.px(12.))
+                    .px(tk.px(info_inset(true)))
                     .py(tk.px(8.))
                     .border_b_1()
                     .border_color(tk.c(|t| t.divider))
@@ -539,12 +812,19 @@ impl PreviewView {
                     .gap(tk.px(8.))
                     .min_w_0()
                     .when(!vertical, |d| {
-                        d.px(tk.px(16.)).py(tk.px(8.)).when(i < last, |d| {
-                            d.border_b_1().border_color(tk.c(|t| t.divider))
-                        })
+                        d.px(tk.px(info_inset(false)))
+                            .py(tk.px(8.))
+                            .when(i < last, |d| {
+                                d.border_b_1().border_color(tk.c(|t| t.divider))
+                            })
                     })
                     .child(
                         div()
+                            .id(SharedString::from(format!(
+                                "preview-info-label-{}",
+                                row.label
+                            )))
+                            .test_support()
                             .flex_none()
                             .text_color(tk.c(|t| t.text_tertiary))
                             .child(row.label),
@@ -558,6 +838,107 @@ impl PreviewView {
                             .child(row.value.clone().test_text(row.value)),
                     )
             }))
+            .into_any_element()
+    }
+
+    /// `.preview-sections`: the plugins' Preview-info sections, drawn from
+    /// their data at the host's inset across the pane's width, above a
+    /// divider. Docked right the region is sized by the pane alone
+    /// (`flex: 0 1 min(40%, 24rem)`) and longer sections scroll inside it;
+    /// a top or bottom dock gives it the height its content needs, and it
+    /// yields (scrolling) before the content's floor.
+    fn render_sections(
+        &self,
+        sections: Vec<(String, InfoSection)>,
+        vertical: bool,
+        tk: &Tokens,
+    ) -> AnyElement {
+        let inset = tk.px(info_inset(vertical));
+        div()
+            .id("preview-sections")
+            .test_support()
+            .map(|d| {
+                if vertical {
+                    d.flex_shrink(1.)
+                } else {
+                    d.flex_basis(relative(SECTIONS_SHARE))
+                        .max_h(tk.px(SECTIONS_MAX))
+                        .flex_shrink(1.)
+                }
+            })
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.sections_scroll)
+            .border_t_1()
+            .border_color(tk.c(|t| t.divider))
+            .child(
+                div()
+                    .id("preview-sections-content")
+                    .test_support()
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .children(sections.into_iter().map(|(key, section)| {
+                        // `DemoPreviewInfo.svelte`: 10px by the inset, a 13px
+                        // semibold heading, 12px paragraphs and a 6rem label
+                        // column.
+                        let id = |part: String| {
+                            SharedString::from(format!("preview-section-{key}{part}"))
+                        };
+                        div()
+                            .id(id(String::new()))
+                            .test_support()
+                            .flex()
+                            .flex_col()
+                            .py(tk.px(10.))
+                            .px(inset)
+                            .text_size(tk.px(12.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child(
+                                div()
+                                    .id(id("-heading".into()))
+                                    .test_support()
+                                    .mb(tk.px(6.))
+                                    .text_size(tk.px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tk.c(|t| t.text_primary))
+                                    .child(section.heading),
+                            )
+                            .children(section.paragraphs.into_iter().enumerate().map(
+                                |(i, text)| {
+                                    div()
+                                        .id(id(format!("-text-{i}")))
+                                        .test_support()
+                                        .aria_label(text.clone())
+                                        .mb(tk.px(6.))
+                                        .child(text)
+                                },
+                            ))
+                            .child(
+                                div().flex().flex_col().gap(tk.px(4.)).children(
+                                    section.rows.into_iter().enumerate().map(
+                                        |(i, (label, value))| {
+                                            div()
+                                                .id(id(format!("-row-{i}")))
+                                                .test_support()
+                                                .aria_label(format!("{label}: {value}"))
+                                                .flex()
+                                                .gap(tk.px(8.))
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .flex_none()
+                                                        .w(tk.px(96.))
+                                                        .text_color(tk.c(|t| t.text_tertiary))
+                                                        .child(label),
+                                                )
+                                                .child(div().flex_1().min_w_0().child(value))
+                                        },
+                                    ),
+                                ),
+                            )
+                    })),
+            )
             .into_any_element()
     }
 
@@ -625,10 +1006,13 @@ impl PreviewView {
             .w_full()
             .text_color(tk.c(|t| t.text_secondary))
             .line_height(relative(markdown::LINE_HEIGHT))
-            .child(view.selectable(true));
+            .child(self.remember_link_clicks(view).selectable(true));
         if properties.is_empty() {
             return self.render_document(view, font, tk);
         }
+        // `@container preview-markdown (width < 202px)`: from the width
+        // laid out last; a change redraws at once.
+        let stacked = frontmatter::stacks(self.markdown_width.get());
         let panel = div()
             .id("preview-properties")
             .test_support()
@@ -672,22 +1056,39 @@ impl PreviewView {
                     .aria_label(property.key().to_string())
                     .w_full()
                     .flex()
-                    .gap(tk.px(8.))
+                    .when(stacked, |d| d.flex_col())
+                    .when(!stacked, |d| d.gap(tk.px(8.)))
                     .py(tk.px(3.))
                     .when(i > 0, |d| d.border_t_1().border_color(tk.c(|t| t.divider)))
                     .child(
+                        // `minmax(76px, 0.38fr) minmax(0, 1fr)`: the key
+                        // takes 0.38 of the 1.38 shares, at least 76px.
                         div()
                             .id(("preview-property-key", i))
                             .test_support()
-                            .flex_none()
-                            .w(relative(0.38))
-                            .min_w(tk.px(76.))
+                            .min_w_0()
+                            .when(!stacked, |d| {
+                                d.flex_basis(px(0.))
+                                    .flex_grow(0.38)
+                                    .flex_shrink_0()
+                                    .min_w(tk.px(76.))
+                            })
                             .text_color(tk.c(|t| t.text_tertiary))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(property.key().to_string().test_text(property.key())),
                     )
-                    .child(div().flex_1().min_w_0().child(value))
+                    .child(
+                        div()
+                            .id(("preview-property-value", i))
+                            .test_support()
+                            .min_w_0()
+                            .when(!stacked, |d| d.flex_basis(px(0.)).flex_grow(1.))
+                            .child(value),
+                    )
             }));
+        let width = self.markdown_width.clone();
+        let scale = tk.scale.max(0.01);
+        let padding = 32.;
         div()
             .id("preview-document")
             .test_support()
@@ -696,6 +1097,12 @@ impl PreviewView {
             .track_scroll(&self.text_scroll)
             .p(tk.px(16.))
             .text_size(tk.px(font))
+            .on_prepaint(move |bounds, window, _| {
+                let now = f32::from(bounds.size.width) / scale - padding;
+                if frontmatter::stacks(now) != frontmatter::stacks(width.replace(now)) {
+                    window.refresh();
+                }
+            })
             .child(panel)
             .child(view)
             .into_any_element()
@@ -808,6 +1215,7 @@ impl PreviewView {
         &self,
         path: &str,
         pixels: Option<(u32, u32)>,
+        busy: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -829,8 +1237,25 @@ impl PreviewView {
         // natural size, its pans and the checkerboard are unscaled.
         let scale = if fullscreen { 1.0 } else { tk.scale };
         let natural = pixels.map(|(pw, ph)| (pw as f32 * scale, ph as f32 * scale));
-        let picture = img(wire::native(path))
+        let failed = (tk.c(|t| t.text_tertiary), tk.px(13.));
+        let picture = img(picture::source(path))
             .object_fit(ObjectFit::Contain)
+            // The header passed but the decode did not (a broken body, a
+            // budget only the decode can see).
+            .with_fallback(move || {
+                div()
+                    .id("preview-image-error")
+                    .test_support()
+                    .aria_label("Cannot preview image")
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(failed.1)
+                    .text_color(failed.0)
+                    .child("Cannot preview image")
+                    .into_any_element()
+            })
             .id("preview-image")
             .test_support()
             // `.preview-image`: `--radius-sm` and `--shadow-card` docked,
@@ -1024,6 +1449,21 @@ impl PreviewView {
                         ),
                 )
             })
+            // A slow next image: the previous one stays, with the spinner
+            // over it (`.preview-loading-over-image`).
+            .when(busy, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(spinner(tk)),
+                )
+            })
             .into_any_element()
     }
 
@@ -1120,12 +1560,24 @@ impl PreviewView {
             "preview-doc-{}",
             self.generation
         )));
+        if !matches!(content, PreviewContent::Html { .. }) {
+            self.retire_document();
+        }
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
                 held: Some((path, pixels)),
-            } => self.render_image(path, *pixels, tk, cx),
-            PreviewContent::Loading { held: None } => div().flex_1().into_any_element(),
+            } => self.render_image(path, *pixels, self.spinner, tk, cx),
+            // `.preview-loading`: the spinner centred with 24px padding,
+            // once the load is slow enough to read.
+            PreviewContent::Loading { held: None } => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(tk.px(24.))
+                .when(self.spinner, |d| d.child(spinner(tk)))
+                .into_any_element(),
             PreviewContent::Unsupported => self.render_empty("No preview available", tk),
             PreviewContent::Error(message) => div()
                 .id("preview-error")
@@ -1142,7 +1594,7 @@ impl PreviewView {
                 .into_any_element(),
             PreviewContent::Image { pixels, .. } => {
                 let source = self.image_source().unwrap_or_default().to_string();
-                self.render_image(&source, *pixels, tk, cx)
+                self.render_image(&source, *pixels, false, tk, cx)
             }
             PreviewContent::Folder {
                 children,
@@ -1164,11 +1616,16 @@ impl PreviewView {
                 font,
                 tk,
             ),
-            PreviewContent::Html { source } => self.render_document(
-                TextView::html(id, source.clone()).selectable(true),
-                font,
-                tk,
-            ),
+            PreviewContent::Html { source } => {
+                let document = self.document();
+                self.render_document(
+                    markdown::links(TextView::html(id, source.clone()))
+                        .image_source(move |uri| picture::document_source(&document, uri))
+                        .selectable(true),
+                    font,
+                    tk,
+                )
+            }
             PreviewContent::Text { text, .. } => self.render_text(text, None, false, font, tk, cx),
             PreviewContent::Code { text, tokens, .. } => {
                 self.render_text(text, tokens.as_deref(), true, font, tk, cx)
@@ -1185,7 +1642,12 @@ impl PreviewView {
             .flex()
             .flex_col()
             .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
-                if e.click_count() == 2 {
+                // A double click whose first click opened a link is the
+                // link's (the WebView ignores one inside `a`): the text
+                // view's second press starts a word selection, so only its
+                // first reaches the link.
+                let on_link = this.link_clicked.swap(false, Ordering::Relaxed);
+                if e.click_count() == 2 && !on_link {
                     let on = !this.fullscreen;
                     this.set_fullscreen(on, w, cx);
                 }
@@ -1216,10 +1678,29 @@ impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let mono = crate::ui::theme::mono_font(cx);
-        if let Some(diff) = self.render_diff(&tk, mono, cx) {
-            return diff;
+        self.viewport = window.viewport_size();
+        let position = dock_position(&AppState::get(cx).settings, window);
+        // A gesture whose source changed under it (another dock edge, a
+        // size set elsewhere) is dropped unsaved.
+        self.resize
+            .reconcile(&dock_source(&AppState::get(cx).settings, position));
+        // A top or bottom dock lays a diff out as one row of chrome; its
+        // floors follow the frame as last laid out (the dock's own size).
+        let vertical = (position.is_vertical() && !self.fullscreen).then(|| {
+            self.frame_bounds.get().unwrap_or(Bounds {
+                origin: Point::default(),
+                size: self.viewport,
+            })
+        });
+        let inner = match self.render_diff(vertical, &tk, mono, cx) {
+            Some(diff) => diff,
+            None => self.render_file(window, cx).into_any_element(),
+        };
+        if self.fullscreen {
+            // Fullscreen exposes no dock separator.
+            return inner;
         }
-        self.render_file(window, cx).into_any_element()
+        self.dock_frame(inner, position, window, cx)
     }
 }
 
@@ -1238,7 +1719,32 @@ impl PreviewView {
             .then(|| self.render_header(!vertical, &tk))
             .flatten();
         let info = show_info.then(|| self.render_info(vertical, &tk));
+        let sections = show_info
+            .then(|| self.subject())
+            .flatten()
+            .map(|s| {
+                AppState::get(cx)
+                    .plugins
+                    .registry
+                    .preview_sections(&wire::display(&s.name), s.is_dir)
+            })
+            .filter(|sections| !sections.is_empty())
+            .map(|sections| self.render_sections(sections, vertical, &tk));
         let body = self.render_body(&settings, &tk, cx);
+        // Beside sections, a top or bottom dock's content keeps a floor of
+        // min(96px, 40%) of the dock's preferred height.
+        let body = if vertical && sections.is_some() {
+            let dock = current_dock_size(self, &settings, position);
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h(tk.px(CONTENT_FLOOR.min(dock * SECTIONS_SHARE)))
+                .child(body)
+                .into_any_element()
+        } else {
+            body
+        };
         let root = div()
             .id("preview-pane")
             .test_support()
@@ -1279,9 +1785,13 @@ impl PreviewView {
                     .children(header)
                     .children(info),
             )
+            .children(sections)
             .child(body)
         } else {
-            root.children(header).child(body).children(info)
+            root.children(header)
+                .child(body)
+                .children(info)
+                .children(sections)
         };
         if self.fullscreen {
             return root
@@ -1318,12 +1828,6 @@ impl PreviewView {
                 )
                 .into_any_element();
         }
-        let (axis, edge) = match position {
-            DockPosition::Right => (Axis::Horizontal, HandleEdge::Leading),
-            DockPosition::Bottom => (Axis::Vertical, HandleEdge::Leading),
-            DockPosition::Top => (Axis::Vertical, HandleEdge::Trailing),
-        };
-        let scale = tk.scale;
         // The body's divider on its docked edge; a layout may drop it
         // (Floating Islands: the island's own border bounds it).
         let lt = crate::ui::layout::tokens(window, cx);
@@ -1336,60 +1840,219 @@ impl PreviewView {
                     DockPosition::Top => d.border_b_1(),
                 })
         })
-        .child(
-            resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
-                .inside(edge)
-                .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
-                .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
-        )
-        .on_drag_move::<PreviewResize>(cx.listener(
-            move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
-                let (anchor, pointer) = match position {
-                    DockPosition::Right => (e.bounds.right(), e.event.position.x),
-                    DockPosition::Bottom => (e.bounds.bottom(), e.event.position.y),
-                    DockPosition::Top => (e.bounds.top(), e.event.position.y),
-                };
-                this.draft = Some(preview::dock_size_at(
-                    position,
-                    f32::from(anchor) / scale,
-                    f32::from(pointer) / scale,
-                ));
-                cx.notify();
-            },
-        ))
-        .on_mouse_up(MouseButton::Left, cx.listener(Self::commit_resize))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit_resize))
         .into_any_element()
     }
-}
 
-impl PreviewView {
-    /// Drops evicted images from the asset cache and the GPU atlas.
-    fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for path in std::mem::take(&mut self.evictions) {
-            let resource = Resource::from(wire::native(&path));
-            if let Some(Ok(image)) = window.get_asset::<ImgResourceLoader>(&resource, cx) {
-                cx.drop_image(image, Some(window));
+    /// The docked pane with its resize separator (`.preview-dock >
+    /// .resize-handle`, `ResizeHandle.svelte`): a drag follows the pointer
+    /// in design pixels and is saved once when it ends; with focus, the
+    /// dock's arrows step 10px and Home/End jump to the bounds. The
+    /// separator sits on the dock, so a diff resizes like a file.
+    fn dock_frame(
+        &mut self,
+        inner: AnyElement,
+        position: DockPosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tk = Tokens::get(cx);
+        let lt = crate::ui::layout::tokens(window, cx);
+        let (axis, edge) = match position {
+            DockPosition::Right => (Axis::Horizontal, HandleEdge::Leading),
+            DockPosition::Bottom => (Axis::Vertical, HandleEdge::Leading),
+            DockPosition::Top => (Axis::Vertical, HandleEdge::Trailing),
+        };
+        let on_axis = move |p: Point<Pixels>| -> f32 {
+            f32::from(match position {
+                DockPosition::Right => p.x,
+                DockPosition::Bottom | DockPosition::Top => p.y,
+            })
+        };
+        let frame_bounds = self.frame_bounds.clone();
+        div()
+            .id("preview-frame")
+            .size_full()
+            .relative()
+            .on_prepaint(move |b, _, _| frame_bounds.set(Some(b)))
+            .child(inner)
+            .child(
+                resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
+                    .inside(edge)
+                    .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
+                    .track_focus(&self.resize_focus)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            // The separator's own press: never the pane's
+                            // double-click fullscreen gesture, and it leaves
+                            // the keyboard where it was (`startResize`
+                            // prevents the pointerdown's default, so the
+                            // browser does not focus the separator).
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            if e.click_count > 1 {
+                                return;
+                            }
+                            let scale = Tokens::get(cx).scale;
+                            let rendered = this.frame_bounds.get().map(|b| {
+                                f32::from(match position {
+                                    DockPosition::Right => b.size.width,
+                                    _ => b.size.height,
+                                }) / scale
+                            });
+                            let source = dock_source(&AppState::get(cx).settings, position);
+                            this.resize_viewport = Some(window.viewport_size());
+                            if let Some(commit) =
+                                this.resize
+                                    .start(on_axis(e.position), scale, rendered, &source)
+                            {
+                                save_dock_size(commit, cx);
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                        let m = &e.keystroke.modifiers;
+                        if m.control || m.alt || m.platform {
+                            return;
+                        }
+                        let Some(key) = DockKey::from_key(&e.keystroke.key) else {
+                            return;
+                        };
+                        let source = dock_source(&AppState::get(cx).settings, position);
+                        let Some(commits) = this.resize.key(key, &source) else {
+                            return;
+                        };
+                        this.resize_viewport = None;
+                        for commit in commits {
+                            save_dock_size(commit, cx);
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
+            )
+            .on_drag_move::<PreviewResize>(cx.listener(
+                move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
+                    // The button is no longer held: its release was missed
+                    // (`use-resize-owner` `move`), so the drag ends here.
+                    if e.event.pressed_button != Some(MouseButton::Left) {
+                        this.end_resize(cx);
+                        return;
+                    }
+                    let source = dock_source(&AppState::get(cx).settings, position);
+                    this.resize.drag(on_axis(e.event.position), &source);
+                    cx.notify();
+                },
+            ))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
+            )
+            .into_any_element()
+    }
+
+    /// `view` noting when a click opened one of its links, so the pane's
+    /// double-click gesture can leave the link's double click alone.
+    fn remember_link_clicks(&self, view: TextView) -> TextView {
+        let clicked = self.link_clicked.clone();
+        view.on_link_click(move |url, click, _, cx| {
+            clicked.store(true, Ordering::Relaxed);
+            markdown::open_link(url, click, cx);
+        })
+    }
+
+    /// The HTML document of this load, its pictures sharing one budget; a
+    /// new load's document retires the last.
+    fn document(&mut self) -> Arc<picture::Document> {
+        match &self.document {
+            Some((generation, document)) if *generation == self.generation => document.clone(),
+            _ => {
+                self.retire_document();
+                let document = picture::Document::new();
+                self.document = Some((self.generation, document.clone()));
+                document
             }
-            cx.remove_asset::<ImgResourceLoader>(&resource);
         }
     }
 
-    /// Persists a dragged size once, on release.
-    fn commit_resize(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(size) = self.draft.take() else {
-            return;
-        };
-        let position = dock_position(&AppState::get(cx).settings, window);
-        AppState::update_settings(cx, |s| {
-            if position.is_vertical() {
-                s.preview_pane_height = size;
-            } else {
-                s.preview_pane_width = size;
-            }
-        });
-        cx.notify();
+    fn retire_document(&mut self) {
+        if let Some((_, document)) = self.document.take() {
+            self.retired_documents.push(document);
+        }
     }
+
+    /// The pictures the HTML document shown has decoded (or tried to).
+    pub fn document_pictures(&self) -> Vec<picture::DocumentImage> {
+        self.document
+            .as_ref()
+            .map(|(_, document)| document.pictures())
+            .unwrap_or_default()
+    }
+
+    /// Counts each remembered picture as what its decode produced, once
+    /// done, evicting past the cache's bounds what the pane no longer
+    /// draws.
+    fn measure_images(&mut self, cx: &App) {
+        let gone = {
+            let sizes = AppState::get(cx).decoded.lock().unwrap();
+            self.images.measure(|source| sizes.pixels(source))
+        };
+        let drawn = &self.drawn;
+        self.evictions
+            .extend(gone.into_iter().filter(|s| !drawn.contains(s)));
+    }
+
+    /// Drops evicted images from the asset cache and the GPU atlas.
+    pub fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.measure_images(cx);
+        for document in std::mem::take(&mut self.retired_documents) {
+            picture::evict_document(&document, window, cx);
+        }
+        let mut evictions = std::mem::take(&mut self.evictions);
+        evictions.sort_unstable();
+        evictions.dedup();
+        for path in evictions {
+            picture::evict(&path, window, cx);
+        }
+    }
+}
+
+/// `.spinner`: 20px, in the accent (`PreviewPane.svelte`).
+fn spinner(tk: &Tokens) -> impl IntoElement {
+    div().id("preview-loading").test_support().child(
+        Spinner::new()
+            .with_size(tk.px(20.))
+            .color(tk.c(|t| t.accent)),
+    )
+}
+
+/// The version a remembered picture is keyed by.
+fn image_version(subject: &PreviewSubject) -> preview_image_cache::Version {
+    (subject.size, subject.mtime_secs, subject.mtime_nanos)
+}
+
+/// The resize source for `position`: its spec and the raw stored size of
+/// the setting it resizes.
+pub fn dock_source(settings: &Settings, position: DockPosition) -> Source {
+    let spec = dock_resize::spec(position);
+    let stored = match spec.target {
+        Target::Width => settings.preview_pane_width,
+        Target::Height => settings.preview_pane_height,
+    };
+    Source { spec, stored }
+}
+
+/// Saves a dock size a gesture or key committed.
+fn save_dock_size(commit: Commit, cx: &mut App) {
+    AppState::update_settings(cx, |s| match commit.target {
+        Target::Width => s.preview_pane_width = commit.value,
+        Target::Height => s.preview_pane_height = commit.value,
+    });
 }
 
 /// The docked size for the current settings and any drag in progress.
@@ -1398,11 +2061,5 @@ pub fn current_dock_size(
     settings: &Settings,
     position: DockPosition,
 ) -> f32 {
-    preview.draft_size().unwrap_or_else(|| {
-        dock_size(
-            position,
-            settings.preview_pane_width,
-            settings.preview_pane_height,
-        )
-    })
+    preview.resize.value(&dock_source(settings, position))
 }

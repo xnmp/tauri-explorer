@@ -1532,7 +1532,7 @@ fn fullscreen_fits_and_centres_the_picture_in_its_first_frame(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn fullscreen_chrome_ignores_the_app_zoom(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140.));
     settle(cx, &fx);
     landscape(cx, &fx);
     with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
@@ -2663,7 +2663,7 @@ fn every_format_is_contained_in_each_dock_size_and_zoom(cx: &mut TestAppContext)
         for (size_name, width, height) in [("default", 0., 0.), ("minimum", 160., 120.)] {
             for zoom in [80u32, 100, 150] {
                 update_settings(cx, &fx, |s| {
-                    s.zoom_level = zoom;
+                    s.zoom_level = f64::from(zoom);
                     s.preview_pane_width = width;
                     s.preview_pane_height = height;
                 });
@@ -2717,7 +2717,7 @@ fn frontmatter_sits_side_by_side_by_default_and_stacks_in_the_minimum_dock(
     show_preview(cx, &fx);
     for (width, zoom, stacked) in [(0., 100, false), (0., 150, false), (160., 100, true)] {
         update_settings(cx, &fx, |s| {
-            s.zoom_level = zoom;
+            s.zoom_level = f64::from(zoom);
             s.preview_pane_width = width;
         });
         select(cx, &fx, "mark");
@@ -2821,7 +2821,7 @@ fn handle_centre(cx: &mut TestAppContext, fx: &Fixture) -> Point<gpui_kit::Pixel
 /// defaults, at `zoom` percent.
 fn docked(cx: &mut TestAppContext, fx: &Fixture, dock: Dock, zoom: u32) {
     update_settings(cx, fx, |s| {
-        s.zoom_level = zoom;
+        s.zoom_level = f64::from(zoom);
         s.preview_pane_width = 0.;
         s.preview_pane_height = 0.;
     });
@@ -3064,7 +3064,7 @@ fn a_window_resize_or_zoom_change_ends_the_drag_where_it_was(cx: &mut TestAppCon
     assert_eq!(stored_sizes(cx, &fx), (310., 0.), "and ignores later input");
 
     let at = press_and_grow(cx, &fx, Dock::Right, 20.);
-    update_settings(cx, &fx, |s| s.zoom_level = 150);
+    update_settings(cx, &fx, |s| s.zoom_level = 150.0);
     assert_eq!(
         stored_sizes(cx, &fx),
         (330., 0.),
@@ -3339,7 +3339,7 @@ fn a_restored_tall_vertical_dock_leaves_a_usable_file_list_at_150_percent(cx: &m
         .simulate_resize(size(px(1280.), px(900.)));
     update_settings(cx, &fx, |s| {
         s.show_preview_pane = true;
-        s.zoom_level = 150;
+        s.zoom_level = 150.0;
         s.preview_pane_height = 600.;
     });
     let last = fx.root.join("readme.md");

@@ -53,6 +53,10 @@ pub struct Settings {
     /// Minimise / maximise / close in the title row (off macOS). Off, a
     /// lone single-pane tab hides the whole row (`domain::titlebar`).
     pub show_window_controls: bool,
+    /// macOS: tabs in the title bar with the traffic lights laid over it
+    /// (`integratedTitleBar`, default off). A window keeps what it was
+    /// built with ("requires restart").
+    pub integrated_title_bar: bool,
     pub nav_bar_buttons: NavBarButtons,
     pub yazi_navigation: bool,
     /// Folder Peek (#1238): folders expand in place; List flows into
@@ -78,7 +82,9 @@ pub struct Settings {
     pub thumbnail_size: String,
     /// Details and List rows show 48px thumbnails in taller rows (#1465).
     pub row_thumbnails: bool,
-    pub zoom_level: u32,
+    /// Percent, any finite 50..=200, fractions included (`zoomLevel`).
+    #[serde(serialize_with = "whole_or_fraction")]
+    pub zoom_level: f64,
     /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
     /// [`crate::domain::theme::theme_is_dark`].
     pub theme: String,
@@ -158,6 +164,38 @@ pub struct Settings {
     /// The external terminal Open in Terminal starts (`terminalApp`); empty
     /// lets the platform pick one.
     pub terminal_app: String,
+    /// The file icon pack (`iconTheme`). Icon packs are not ported (DV2,
+    /// `RM-24`): the row stores the choice, which the WebView applies.
+    pub icon_theme: String,
+    /// Descend into a folder's only subfolder (`autoEnterSingleSubdir`).
+    /// Not ported yet: the row stores it for the WebView.
+    pub auto_enter_single_subdir: bool,
+    /// Install updates automatically (`autoUpdate`, #1679). This shell has
+    /// no updater (RD); the row stores it for the WebView.
+    pub auto_update: bool,
+    /// How "New Pane" places a pane: `dwindle`, `right` or `down`
+    /// (`defaultPaneLayout`, #228).
+    pub default_pane_layout: String,
+    /// Keep a pre-warmed hidden window (`warmWindow`). This shell has no
+    /// web process to warm (README, Windowing): the row stores it for the
+    /// WebView.
+    pub warm_window: bool,
+    /// Window background opacity in percent (`backgroundOpacity`, 0-100).
+    /// Not drawn by this shell yet; the row stores it for the WebView.
+    #[serde(serialize_with = "whole_or_fraction")]
+    pub background_opacity: f64,
+    /// Wallpaper blur in px (`backgroundBlur`, 0-20); the row stores it.
+    #[serde(serialize_with = "whole_or_fraction")]
+    pub background_blur: f64,
+    /// The ffmpeg binary for media thumbnails (`ffmpegPath`, empty =
+    /// auto-detect); the row stores it for the WebView.
+    pub ffmpeg_path: String,
+    /// Built-in plugins switched on or off, by id (`pluginsEnabled`, #142;
+    /// `setPluginEnabled` records off as well as on). An id absent here
+    /// takes the plugin's default; entries that are not booleans are
+    /// dropped, as `normalizeSettingsInput` drops them.
+    #[serde(deserialize_with = "lenient_flags")]
+    pub plugins_enabled: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for Settings {
@@ -174,6 +212,7 @@ impl Default for Settings {
             show_address_bar: true,
             show_status_bar: true,
             show_window_controls: true,
+            integrated_title_bar: false,
             nav_bar_buttons: NavBarButtons::default(),
             yazi_navigation: true,
             folder_peek: true,
@@ -183,7 +222,7 @@ impl Default for Settings {
             list_column_max_width: 250.0,
             thumbnail_size: ThumbnailSize::default().as_str().into(),
             row_thumbnails: false,
-            zoom_level: 100,
+            zoom_level: 100.0,
             theme: "light".into(),
             background_image: String::new(),
             layout_theme: crate::domain::layout::DEFAULT_ID.into(),
@@ -216,6 +255,15 @@ impl Default for Settings {
             terminal_follows_explorer: true,
             explorer_follows_terminal: true,
             terminal_app: String::new(),
+            icon_theme: "default".into(),
+            auto_enter_single_subdir: false,
+            auto_update: true,
+            default_pane_layout: "dwindle".into(),
+            warm_window: true,
+            background_opacity: 100.0,
+            background_blur: 0.0,
+            ffmpeg_path: String::new(),
+            plugins_enabled: Default::default(),
         }
     }
 }
@@ -223,8 +271,203 @@ impl Default for Settings {
 /// `NUMERIC_SETTINGS` bounds (`domain/settings-numbers.ts`).
 pub const ZOOM_RANGE: (i64, i64) = (50, 200);
 pub const TRANSLUCENCY_OPACITY_RANGE: (i64, i64) = (20, 100);
+/// `CURRENT_SETTINGS_VERSION` (`settings-migration.ts`): the highest
+/// shipped settings migration. A file stamped lower is migrated by the
+/// WebView when it loads it (v1 resets `tabTitleGitRoot`), so every file
+/// this shell writes carries at least this stamp, with the migrated values.
+pub const CURRENT_SETTINGS_VERSION: u64 = 3;
+
+/// The settings migrations' stamp on a persisted object (`storedVersion`):
+/// 0 when absent or unusable.
+pub fn stored_version(file: &serde_json::Map<String, serde_json::Value>) -> u64 {
+    file.get("settingsVersion")
+        .and_then(serde_json::Value::as_f64)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v.floor() as u64)
+        .unwrap_or(0)
+}
+
+/// The WebView's `DEFAULT_SETTINGS` as persisted JSON: what its Reset All
+/// writes over every one of these keys (`reset()` saves
+/// `{ ...extras, ...DEFAULT_SETTINGS }`), whether this shell models the key
+/// or not. Keys outside it (`sidebarWidth`, `millerWidth`, …) are kept.
+pub fn webview_defaults() -> serde_json::Map<String, serde_json::Value> {
+    let mut map: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(WEBVIEW_DEFAULTS).expect("valid JSON");
+    map.insert(
+        "settingsVersion".into(),
+        serde_json::Value::from(CURRENT_SETTINGS_VERSION),
+    );
+    map
+}
+
+const WEBVIEW_DEFAULTS: &str = r#"{
+        "showSidebar": true,
+        "showHidden": false,
+        "showWindowControls": true,
+        "showAddressBar": true,
+        "showPreviewPane": false,
+        "confirmDelete": true,
+        "zoomLevel": 100,
+        "terminalApp": "",
+        "backgroundOpacity": 100,
+        "navBarButtons": {"back": true, "forward": true, "up": true, "refresh": false},
+        "showStatusBar": true,
+        "iconTheme": "default",
+        "backgroundImage": "",
+        "backgroundBlur": 0,
+        "columnVisibility": {
+            "prompt": true, "date": true, "type": true, "size": true,
+            "length": true, "resolution": true, "opened": false
+        },
+        "listViewColumns": 0,
+        "listColumnMaxWidth": 250,
+        "viewMode": "details",
+        "defaultFileView": "",
+        "previewPaneWidth": 0,
+        "previewPaneHeight": 0,
+        "previewPanePosition": "right",
+        "terminalPanelHeight": 240,
+        "terminalShortcuts": {},
+        "theme": "light",
+        "premiumTheme": false,
+        "thumbnailSize": "small",
+        "rowThumbnails": false,
+        "showGitStatus": false,
+        "recentItemsCount": 6,
+        "showRecycleBin": true,
+        "millerLayers": 0,
+        "millerLayersPreferred": 2,
+        "millerHideEmpty": false,
+        "showManuallyHidden": false,
+        "showScmPanel": false,
+        "enableTerminal": true,
+        "enableGitGraph": false,
+        "f5SyncsLocalBranches": false,
+        "scmTreeView": false,
+        "quickOpenDebug": false,
+        "integratedTitleBar": false,
+        "translucency": false,
+        "floatingIslands": false,
+        "layoutTheme": "default",
+        "compact": false,
+        "translucencyOpacity": 55,
+        "yaziNavigation": true,
+        "folderPeek": true,
+        "folderPeekCarets": true,
+        "osRecentSources": true,
+        "previewFontSize": 12,
+        "showPreviewInfo": true,
+        "autoEnterSingleSubdir": false,
+        "ffmpegPath": "",
+        "tabTitleGitRoot": true,
+        "autoUpdate": true,
+        "warmWindow": true,
+        "terminalFollowsExplorer": true,
+        "explorerFollowsTerminal": true,
+        "pluginsEnabled": {},
+        "pluginColumnVisibility": {},
+        "defaultPaneLayout": "dwindle",
+        "settingsVersion": 3
+    }"#;
+
+/// A persisted number's rule (`NumericSettingRule`, `settings-numbers.ts`).
+#[derive(Debug, Clone, Copy)]
+pub struct NumericRule {
+    pub min: f64,
+    pub max: f64,
+    pub integer: bool,
+    /// Zero stands for "the default size" and is valid outside the range.
+    pub zero_is_default: bool,
+}
+
+const fn rule(min: f64, max: f64, integer: bool, zero_is_default: bool) -> NumericRule {
+    NumericRule {
+        min,
+        max,
+        integer,
+        zero_is_default,
+    }
+}
+
+/// `NUMERIC_SETTINGS`: the persisted numeric keys and their rules.
+pub const NUMERIC_SETTINGS: [(&str, NumericRule); 14] = [
+    ("zoomLevel", rule(50., 200., false, false)),
+    ("backgroundOpacity", rule(0., 100., false, false)),
+    ("backgroundBlur", rule(0., 20., false, false)),
+    ("listViewColumns", rule(0., 6., true, false)),
+    ("listColumnMaxWidth", rule(100., 600., false, false)),
+    ("previewPaneWidth", rule(160., 600., false, true)),
+    ("previewPaneHeight", rule(120., 600., false, true)),
+    ("terminalPanelHeight", rule(96., 800., false, false)),
+    ("recentItemsCount", rule(0., 20., true, false)),
+    ("millerLayers", rule(0., 3., true, false)),
+    ("millerLayersPreferred", rule(1., 3., true, false)),
+    ("translucencyOpacity", rule(20., 100., true, false)),
+    ("previewFontSize", rule(8., 28., false, false)),
+    (
+        "settingsVersion",
+        rule(0., 9_007_199_254_740_991., true, false),
+    ),
+];
+
+/// `isValidNumericSetting` for a persisted value: whether `value` may be
+/// adopted for `key`. Keys without a numeric rule are not judged here.
+/// Persisted numbers are validated strictly (an invalid one keeps its
+/// default); interactive setters clamp instead.
+pub fn persisted_number_ok(key: &str, value: &serde_json::Value) -> bool {
+    let Some((_, rule)) = NUMERIC_SETTINGS.iter().find(|(k, _)| *k == key) else {
+        return true;
+    };
+    let Some(n) = value.as_f64().filter(|n| n.is_finite()) else {
+        return false;
+    };
+    (!rule.integer || n.fract() == 0.0)
+        && ((rule.zero_is_default && n == 0.0) || (rule.min..=rule.max).contains(&n))
+}
+
 pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
+
+/// An object's boolean entries; anything else reads as empty.
+fn lenient_flags<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<std::collections::BTreeMap<String, bool>, D::Error> {
+    use serde::Deserialize as _;
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b)))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+/// `v` within `range`, or `fallback` when it is not a number.
+fn finite_in(v: f64, range: (i64, i64), fallback: f64) -> f64 {
+    if v.is_finite() {
+        v.clamp(range.0 as f64, range.1 as f64)
+    } else {
+        fallback
+    }
+}
+
+/// A whole number as a JSON integer (`125`, as the WebView writes it), a
+/// fraction as itself (`125.5`).
+fn whole_or_fraction<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
+    if v.fract() == 0.0 && v.abs() <= i32::MAX as f64 {
+        s.serialize_i64(*v as i64)
+    } else {
+        s.serialize_f64(*v)
+    }
+}
 pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
+/// The Preview Font Size slider's range (`SettingsDialog.svelte`: 8-24; a
+/// stored value up to [`PREVIEW_FONT_RANGE`]'s 28 stays valid).
+pub const PREVIEW_FONT_SLIDER: (i64, i64) = (8, 24);
+pub const BACKGROUND_OPACITY_RANGE: (i64, i64) = (0, 100);
+pub const BACKGROUND_BLUR_RANGE: (i64, i64) = (0, 20);
 /// The Recent header menu's counts (`recentItemsCountChoices`, #1661): the
 /// presets, plus the current count when it is another valid one, so it can
 /// show checked.
@@ -264,13 +507,15 @@ impl Settings {
         self.view_mode = mode.label().to_lowercase();
     }
 
-    /// Zoom 50..=200 in steps of 10.
-    pub fn zoom_by(&mut self, delta: i32) {
-        self.zoom_level = (self.zoom_level as i32 + delta).clamp(50, 200) as u32;
+    /// Zoom in or out by `delta` percent within 50..=200, from wherever it
+    /// stands (`zoomIn`/`zoomOut`: a stored 125 steps to 135).
+    pub fn zoom_by(&mut self, delta: f64) {
+        self.zoom_level = (self.zoom_level + delta).clamp(ZOOM_RANGE.0 as f64, ZOOM_RANGE.1 as f64);
     }
 
     pub fn sanitize(&mut self) {
-        self.zoom_level = self.zoom_level.clamp(50, 200) / 10 * 10;
+        // Unrounded, as `NUMERIC_SETTINGS` accepts and `+page.svelte` applies it.
+        self.zoom_level = finite_in(self.zoom_level, ZOOM_RANGE, 100.0);
         self.translucency_opacity =
             crate::domain::vibrancy_opacity::clamp_opacity_u32(self.translucency_opacity);
         self.sidebar_width = self.sidebar_width.clamp(180.0, 400.0);
@@ -301,6 +546,14 @@ impl Settings {
             self.preview_font_size = 12.0;
         }
         self.terminal_panel_height = clamp_terminal_height(self.terminal_panel_height);
+        self.background_opacity = finite_in(self.background_opacity, (0, 100), 100.0);
+        self.background_blur = finite_in(self.background_blur, (0, BACKGROUND_BLUR_RANGE.1), 0.0);
+        if !PANE_LAYOUT_OPTIONS
+            .iter()
+            .any(|(v, _)| *v == self.default_pane_layout)
+        {
+            self.default_pane_layout = "dwindle".into();
+        }
         if self.theme.trim().is_empty() {
             self.theme = "light".into();
         }
@@ -370,15 +623,16 @@ impl Settings {
             Layout => Choice(self.layout_theme.clone()),
             Compact => Bool(self.compact),
             Translucency => Bool(self.translucency),
-            TranslucencyOpacity => Number(self.translucency_opacity as i64),
+            TranslucencyOpacity => Number(self.translucency_opacity as f64),
             PremiumTheme => Bool(self.premium_theme),
-            Zoom => Number(self.zoom_level as i64),
+            Zoom => Number(self.zoom_level),
             ThumbnailSize => Choice(self.thumbnail_size.clone()),
             RowThumbnails => Bool(self.row_thumbnails),
             ShowSidebar => Bool(self.show_sidebar),
             ShowAddressBar => Bool(self.show_address_bar),
             ShowStatusBar => Bool(self.show_status_bar),
             ShowWindowControls => Bool(self.show_window_controls),
+            IntegratedTitleBar => Bool(self.integrated_title_bar),
             NavBack => Bool(self.nav_bar_buttons.back),
             NavForward => Bool(self.nav_bar_buttons.forward),
             NavUp => Bool(self.nav_bar_buttons.up),
@@ -392,10 +646,10 @@ impl Settings {
             TabTitleGitRoot => Bool(self.tab_title_git_root),
             DefaultView => Choice(self.view_mode.clone()),
             GitStatus => Bool(self.show_git_status),
-            RecentItems => Number(self.recent_items_count as i64),
+            RecentItems => Number(self.recent_items_count as f64),
             RecycleBin => Bool(self.show_recycle_bin),
             ConfirmDelete => Bool(self.confirm_delete),
-            PreviewFontSize => Number(self.preview_font_size.round() as i64),
+            PreviewFontSize => Number(self.preview_font_size.round() as f64),
             ShowPreviewInfo => Bool(self.show_preview_info),
             PreviewPosition => Choice(self.preview_pane_position.clone()),
             EnableGitGraph => Bool(self.enable_git_graph),
@@ -403,6 +657,27 @@ impl Settings {
             EnableTerminal => Bool(self.enable_terminal),
             TerminalFollowsExplorer => Bool(self.terminal_follows_explorer),
             ExplorerFollowsTerminal => Bool(self.explorer_follows_terminal),
+            IconTheme => Choice(self.icon_theme.clone()),
+            AutoEnterSingleSubdir => Bool(self.auto_enter_single_subdir),
+            AutoUpdate => Bool(self.auto_update),
+            DefaultPaneLayout => Choice(self.default_pane_layout.clone()),
+            ShowManuallyHidden => Bool(self.show_manually_hidden),
+            QuickOpenDebug => Bool(self.quick_open_debug),
+            WarmWindow => Bool(self.warm_window),
+            BackgroundOpacity => Number(self.background_opacity),
+            BackgroundImage => Text(self.background_image.clone()),
+            WallpaperBlur => Number(self.background_blur),
+            TerminalApp => Choice(self.terminal_app.clone()),
+            FfmpegPath => Text(self.ffmpeg_path.clone()),
+        }
+    }
+
+    /// A copy with the boolean `key` flipped (a palette toggle, A:032); a
+    /// key that is not a switch changes nothing.
+    pub fn toggled(&self, key: SettingKey) -> Settings {
+        match self.get(key) {
+            SettingValue::Bool(on) => self.with(key, SettingValue::Bool(!on)),
+            _ => self.clone(),
         }
     }
 
@@ -423,6 +698,7 @@ impl Settings {
                     ShowAddressBar => &mut next.show_address_bar,
                     ShowStatusBar => &mut next.show_status_bar,
                     ShowWindowControls => &mut next.show_window_controls,
+                    IntegratedTitleBar => &mut next.integrated_title_bar,
                     NavBack => &mut next.nav_bar_buttons.back,
                     NavForward => &mut next.nav_bar_buttons.forward,
                     NavUp => &mut next.nav_bar_buttons.up,
@@ -443,6 +719,11 @@ impl Settings {
                     EnableTerminal => &mut next.enable_terminal,
                     TerminalFollowsExplorer => &mut next.terminal_follows_explorer,
                     ExplorerFollowsTerminal => &mut next.explorer_follows_terminal,
+                    AutoEnterSingleSubdir => &mut next.auto_enter_single_subdir,
+                    AutoUpdate => &mut next.auto_update,
+                    ShowManuallyHidden => &mut next.show_manually_hidden,
+                    QuickOpenDebug => &mut next.quick_open_debug,
+                    WarmWindow => &mut next.warm_window,
                     _ => return next,
                 };
                 *slot = b;
@@ -452,21 +733,63 @@ impl Settings {
                     return next;
                 }
                 match key {
-                    Theme => next.theme = c,
                     Layout => next.layout_theme = c,
                     DefaultView => next.view_mode = c,
                     ThumbnailSize => next.thumbnail_size = c,
                     PreviewPosition => next.preview_pane_position = c,
+                    IconTheme => next.icon_theme = c,
+                    DefaultPaneLayout => next.default_pane_layout = c,
                     _ => {}
                 }
             }
-            (Control::Number { min, max, step }, SettingValue::Number(n)) => {
-                let n = (n.clamp(min, max) - min) / step * step + min;
+            // The theme catalog (built-ins plus the user's theme files) and
+            // the installed terminals are only known at run time: any
+            // non-blank theme id is taken (an unknown one draws as light or
+            // dark, `ThemeCatalog::resolve`); a terminal may be empty
+            // (auto-detect) or a custom command.
+            (Control::ThemeSelect, SettingValue::Choice(c)) => {
+                if !c.trim().is_empty() {
+                    next.theme = c;
+                }
+            }
+            (Control::TerminalSelect, SettingValue::Choice(c)) => {
+                next.terminal_app = c.trim().to_string();
+            }
+            (Control::Slider { min, max, step }, SettingValue::Number(n)) if n.is_finite() => {
+                // A drag lands on the slider's step (`<input type="range">`).
+                let (min, step) = (min as f64, step as f64);
+                let n = ((n.clamp(min, max as f64) - min) / step).round() * step + min;
                 match key {
-                    Zoom => next.zoom_level = n as u32,
-                    TranslucencyOpacity => next.translucency_opacity = n as u32,
-                    RecentItems => next.recent_items_count = n as usize,
                     PreviewFontSize => next.preview_font_size = n as f32,
+                    TranslucencyOpacity => next.translucency_opacity = n as u32,
+                    BackgroundOpacity => next.background_opacity = n,
+                    WallpaperBlur => next.background_blur = n,
+                    _ => {}
+                }
+            }
+            (Control::Text { .. }, SettingValue::Text(t)) => {
+                let t = t.trim().to_string();
+                match key {
+                    BackgroundImage => {
+                        // Clearing the wallpaper also clears its blur (the
+                        // WebView's clear button).
+                        if t.is_empty() {
+                            next.background_blur = 0.0;
+                        }
+                        next.background_image = t;
+                    }
+                    FfmpegPath => next.ffmpeg_path = t,
+                    _ => {}
+                }
+            }
+            (Control::Number { min, max, .. }, SettingValue::Number(n)) if n.is_finite() => {
+                // The steppers move by `step` from the current value; zoom
+                // keeps a fraction (`zoomIn`), the integer settings do not
+                // (`NUMERIC_SETTINGS`).
+                let n = n.clamp(min as f64, max as f64);
+                match key {
+                    Zoom => next.zoom_level = n,
+                    RecentItems => next.recent_items_count = n.round() as usize,
                     _ => {}
                 }
             }
@@ -492,6 +815,7 @@ pub enum SettingKey {
     ShowAddressBar,
     ShowStatusBar,
     ShowWindowControls,
+    IntegratedTitleBar,
     NavBack,
     NavForward,
     NavUp,
@@ -516,13 +840,26 @@ pub enum SettingKey {
     EnableTerminal,
     TerminalFollowsExplorer,
     ExplorerFollowsTerminal,
+    IconTheme,
+    AutoEnterSingleSubdir,
+    AutoUpdate,
+    DefaultPaneLayout,
+    ShowManuallyHidden,
+    QuickOpenDebug,
+    WarmWindow,
+    BackgroundOpacity,
+    BackgroundImage,
+    WallpaperBlur,
+    TerminalApp,
+    FfmpegPath,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum SettingValue {
     Bool(bool),
     Choice(String),
-    Number(i64),
+    Number(f64),
+    Text(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -534,6 +871,21 @@ pub enum Control {
         min: i64,
         max: i64,
         step: i64,
+    },
+    /// A dropdown of every theme the catalog holds (`themeStore.availableThemes`).
+    ThemeSelect,
+    /// A dropdown of Auto-detect, the installed terminals and the saved
+    /// command (`listInstalledTerminals`).
+    TerminalSelect,
+    /// A range slider (`.range-input`).
+    Slider {
+        min: i64,
+        max: i64,
+        step: i64,
+    },
+    /// A one-line text field (`.text-input`), saved on Enter or blur.
+    Text {
+        placeholder: &'static str,
     },
 }
 
@@ -549,17 +901,21 @@ pub enum Section {
     Behavior,
     Terminal,
     Experimental,
+    /// The Plugins link: its own section, shown for its own terms and the
+    /// plugins' names, descriptions and settings rows (`SettingsDialog.svelte`).
+    Plugins,
     Shortcuts,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Ai,
         Section::Appearance,
         Section::NavBar,
         Section::Behavior,
         Section::Terminal,
         Section::Experimental,
+        Section::Plugins,
         Section::Shortcuts,
     ];
 
@@ -571,6 +927,7 @@ impl Section {
             Section::Behavior => "Behavior",
             Section::Terminal => "Terminal",
             Section::Experimental => "Experimental",
+            Section::Plugins => "Plugins",
             Section::Shortcuts => "Keyboard Shortcuts",
         }
     }
@@ -583,6 +940,7 @@ impl Section {
             Section::Behavior => "behavior",
             Section::Terminal => "terminal",
             Section::Experimental => "experimental",
+            Section::Plugins => "plugins",
             Section::Shortcuts => "shortcuts",
         }
     }
@@ -593,10 +951,31 @@ pub struct SettingRow {
     pub key: SettingKey,
     pub section: Section,
     pub label: &'static str,
+    /// What the dialog shows under the label ([`shown_description`] fills
+    /// in `{shortcut}` / `{, shortcut}`).
     pub description: &'static str,
-    /// Extra search keywords beyond label and description.
+    /// What search matches besides the label: `SETTINGS_ROWS`' description,
+    /// which for a few rows is not the one the dialog shows.
+    pub search: &'static str,
+    /// Extra search keywords (`SETTINGS_ROWS`' further terms).
     pub keywords: &'static [&'static str],
     pub control: Control,
+    /// The command whose binding the description names (`shortcutSuffix`).
+    pub shortcut: Option<crate::domain::commands::CommandId>,
+}
+
+/// The description the dialog shows for `row`, `shortcut` being the user's
+/// binding for [`SettingRow::shortcut`] (`shortcutSuffix`): `{shortcut}`
+/// reads " (Ctrl+H)", `{, shortcut}` ", Ctrl+Alt+G", and both read nothing
+/// when the command is unbound.
+pub fn shown_description(row: &SettingRow, shortcut: Option<&str>) -> String {
+    let (paren, comma) = match shortcut {
+        Some(s) => (format!(" ({s})"), format!(", {s}")),
+        None => (String::new(), String::new()),
+    };
+    row.description
+        .replace("{, shortcut}", &comma)
+        .replace("{shortcut}", &paren)
 }
 
 impl SettingRow {
@@ -617,6 +996,7 @@ impl SettingRow {
             ShowAddressBar => "show-address-bar",
             ShowStatusBar => "show-status-bar",
             ShowWindowControls => "show-window-controls",
+            IntegratedTitleBar => "integrated-title-bar",
             NavBack => "nav-back",
             NavForward => "nav-forward",
             NavUp => "nav-up",
@@ -641,12 +1021,39 @@ impl SettingRow {
             EnableTerminal => "enable-terminal",
             TerminalFollowsExplorer => "terminal-follows-explorer",
             ExplorerFollowsTerminal => "explorer-follows-terminal",
+            IconTheme => "icon-theme",
+            AutoEnterSingleSubdir => "auto-enter-single-subdir",
+            AutoUpdate => "auto-update",
+            DefaultPaneLayout => "default-pane-layout",
+            ShowManuallyHidden => "show-manually-hidden",
+            QuickOpenDebug => "quick-open-debug",
+            WarmWindow => "warm-window",
+            BackgroundOpacity => "background-opacity",
+            BackgroundImage => "background-image",
+            WallpaperBlur => "wallpaper-blur",
+            TerminalApp => "terminal-app",
+            FfmpegPath => "ffmpeg-path",
         }
     }
 }
 
-pub const THEME_OPTIONS: &[(&str, &str)] =
-    &[("light", "Light"), ("dark", "Dark"), ("system", "System")];
+/// The theme dropdown's last choice after the catalog's themes: this shell
+/// also follows the OS appearance.
+pub const SYSTEM_THEME: (&str, &str) = ("system", "System");
+/// `ICON_THEMES` (`domain/icon-theme-options.ts`).
+pub const ICON_THEME_OPTIONS: &[(&str, &str)] = &[
+    ("material", "Material"),
+    ("classic", "Classic"),
+    ("minimal", "Minimal"),
+    ("catppuccin", "Catppuccin"),
+    ("default", "Follow Color Theme"),
+];
+/// The New Pane Layout dropdown (`PaneLayoutMode`).
+pub const PANE_LAYOUT_OPTIONS: &[(&str, &str)] = &[
+    ("dwindle", "Dwindle"),
+    ("right", "Split Right"),
+    ("down", "Split Down"),
+];
 /// The built-in layouts (`BUILTIN_LAYOUTS`); a user layout is picked with
 /// Switch Layout… and shown by name in the row's description.
 pub const LAYOUT_OPTIONS: &[(&str, &str)] = &[
@@ -672,23 +1079,30 @@ pub const DOCK_OPTIONS: &[(&str, &str)] = &[
 
 macro_rules! row {
     ($key:ident, $section:ident, $label:literal, $desc:literal, [$($kw:literal),*], $control:expr) => {
-        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, keywords: &[$($kw),*], control: $control }
+        row!($key, $section, $label, $desc, search: $desc, [$($kw),*], $control)
+    };
+    ($key:ident, $section:ident, $label:literal, $desc:literal, search: $search:literal, [$($kw:literal),*], $control:expr) => {
+        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: None }
+    };
+    ($key:ident, $section:ident, $label:literal, $desc:literal, search: $search:literal, shortcut: $cmd:ident, [$($kw:literal),*], $control:expr) => {
+        SettingRow { key: SettingKey::$key, section: Section::$section, label: $label, description: $desc, search: $search, keywords: &[$($kw),*], control: $control, shortcut: Some(crate::domain::commands::CommandId::$cmd) }
     };
 }
 
 const TOGGLE: Control = Control::Toggle;
 
-/// Rows in dialog order. Labels and descriptions are the WebView's
-/// (`SETTINGS_ROWS`); Zoom, Default View and Preview Pane Position are this
-/// shell's own rows for preferences the WebView sets only by command.
+/// Rows in `SettingsDialog.svelte`'s order, with its labels and the
+/// descriptions it shows; search uses `SETTINGS_ROWS`' terms. Zoom, Default
+/// View and Preview Pane Position are this shell's own rows for preferences
+/// the WebView sets only by command; each closes its section.
 pub const ROWS: &[SettingRow] = &[
     row!(
         Theme,
         Appearance,
         "Theme",
         "Choose the color theme for the app",
-        ["dark mode", "light mode", "appearance"],
-        Control::Select(THEME_OPTIONS)
+        [],
+        Control::ThemeSelect
     ),
     row!(
         Layout,
@@ -713,50 +1127,12 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
-        Translucency,
+        IconTheme,
         Appearance,
-        "Translucency",
-        "Frosted-glass window background (applies to new windows)",
-        [
-            "vibrancy",
-            "acrylic",
-            "mica",
-            "backdrop",
-            "transparency",
-            "blur"
-        ],
-        TOGGLE
-    ),
-    row!(
-        TranslucencyOpacity,
-        Appearance,
-        "Translucency Opacity",
-        "How much of the frosted-glass material the panels hide (lower = more see-through)",
-        [
-            "vibrancy",
-            "transparency",
-            "blur",
-            "acrylic",
-            "mica",
-            "backdrop"
-        ],
-        Control::Number {
-            min: TRANSLUCENCY_OPACITY_RANGE.0,
-            max: TRANSLUCENCY_OPACITY_RANGE.1,
-            step: 1
-        }
-    ),
-    row!(
-        Zoom,
-        Appearance,
-        "Zoom",
-        "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)",
-        ["scale", "font size", "magnify"],
-        Control::Number {
-            min: ZOOM_RANGE.0,
-            max: ZOOM_RANGE.1,
-            step: 10
-        }
+        "Icon Theme",
+        "Choose file icon style",
+        [],
+        Control::Select(ICON_THEME_OPTIONS)
     ),
     row!(
         ThumbnailSize,
@@ -791,6 +1167,49 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
+        IntegratedTitleBar,
+        Appearance,
+        "Integrated Title Bar",
+        "Show tabs in the title bar alongside window controls (requires restart)",
+        [],
+        TOGGLE
+    ),
+    row!(
+        Translucency,
+        Appearance,
+        "Translucency",
+        "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica (applies to new windows)",
+        [
+            "vibrancy",
+            "blur",
+            "acrylic",
+            "mica",
+            "backdrop",
+            "transparency",
+            "frosted glass"
+        ],
+        TOGGLE
+    ),
+    row!(
+        TranslucencyOpacity,
+        Appearance,
+        "Translucency Opacity",
+        "How much of the frosted-glass material the panels hide (lower = more see-through)",
+        [
+            "vibrancy",
+            "transparency",
+            "blur",
+            "acrylic",
+            "mica",
+            "backdrop"
+        ],
+        Control::Slider {
+            min: TRANSLUCENCY_OPACITY_RANGE.0,
+            max: TRANSLUCENCY_OPACITY_RANGE.1,
+            step: 1
+        }
+    ),
+    row!(
         PremiumTheme,
         Appearance,
         "Premium Theme Effects",
@@ -813,6 +1232,18 @@ pub const ROWS: &[SettingRow] = &[
         "Display file info bar at the bottom (Alt+M U)",
         [],
         TOGGLE
+    ),
+    row!(
+        Zoom,
+        Appearance,
+        "Zoom",
+        "Scale the whole interface (Ctrl+= / Ctrl+- / Ctrl+0)",
+        ["scale", "font size", "magnify"],
+        Control::Number {
+            min: ZOOM_RANGE.0,
+            max: ZOOM_RANGE.1,
+            step: 10
+        }
     ),
     row!(
         NavBack,
@@ -850,7 +1281,9 @@ pub const ROWS: &[SettingRow] = &[
         ShowHidden,
         Behavior,
         "Show Hidden Files",
-        "Show files and folders starting with a dot (Ctrl+H)",
+        "Show files and folders starting with a dot{shortcut}",
+        search: "Show files and folders starting with a dot (Ctrl+H)",
+        shortcut: ToggleHidden,
         [],
         TOGGLE
     ),
@@ -895,6 +1328,14 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
+        AutoEnterSingleSubdir,
+        Behavior,
+        "Auto-Enter Single Subfolder",
+        "When a folder contains only one subfolder (and nothing else), descend into it automatically",
+        [],
+        TOGGLE
+    ),
+    row!(
         TabTitleGitRoot,
         Behavior,
         "Git Repo Root in Tab Title",
@@ -903,12 +1344,39 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
-        DefaultView,
+        AutoUpdate,
         Behavior,
-        "Default View",
-        "View mode for new panes and tabs",
-        ["details", "list", "tiles", "layout"],
-        Control::Select(VIEW_OPTIONS)
+        "Install Updates Automatically",
+        "Download new versions in the background and offer to restart into them. When off, or when a system package manager owns the install, you are only notified.",
+        search: "Download new versions in the background and offer to restart into them",
+        ["auto update upgrade release version"],
+        TOGGLE
+    ),
+    row!(
+        DefaultPaneLayout,
+        Behavior,
+        "New Pane Layout",
+        "How the New Pane command places panes: dwindle splits along the longer axis (Hyprland-style), or always right/down",
+        ["split", "pane"],
+        Control::Select(PANE_LAYOUT_OPTIONS)
+    ),
+    row!(
+        WarmWindow,
+        Behavior,
+        "Pre-warm New Windows",
+        "Keep a hidden window ready so opening a new window{shortcut} is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold.",
+        search: "Keep a hidden window ready so opening a new window (Ctrl+N) is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold.",
+        shortcut: NewWindow,
+        ["performance", "speed"],
+        TOGGLE
+    ),
+    row!(
+        ShowManuallyHidden,
+        Behavior,
+        "Show Manually Hidden Items",
+        "Reveal items hidden via the right-click Hide action (shown dimmed)",
+        [],
+        TOGGLE
     ),
     row!(
         GitStatus,
@@ -918,7 +1386,7 @@ pub const ROWS: &[SettingRow] = &[
         [],
         TOGGLE
     ),
-    row!(F5SyncsLocalBranches, Behavior, "F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched \u{2014} they're reported in a toast.", ["git graph", "fetch", "fast-forward", "sync"], TOGGLE),
+    row!(F5SyncsLocalBranches, Behavior, "F5 Syncs Local Branches", "In the git graph, F5 also fetches and fast-forwards any local branch strictly behind its upstream. Diverged branches are reported in a toast, never touched.", search: "In the git graph, F5 also fetches and fast-forwards any local branch that is strictly behind its upstream. Diverged branches are never touched \u{2014} they're reported in a toast.", ["git graph", "fetch", "fast-forward", "sync"], TOGGLE),
     row!(
         RecentItems,
         Behavior,
@@ -940,6 +1408,16 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
+        QuickOpenDebug,
+        Behavior,
+        "QuickOpen Debug Scores",
+        "Show score breakdown (name, frecency, dir bonus) in Quick Open{shortcut} results",
+        search: "Show score breakdown (name, frecency, dir bonus) in Ctrl+P results",
+        shortcut: QuickOpen,
+        [],
+        TOGGLE
+    ),
+    row!(
         ConfirmDelete,
         Behavior,
         "Confirm before deleting",
@@ -948,14 +1426,57 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
+        BackgroundOpacity,
+        Behavior,
+        "Background Opacity",
+        "Window background transparency",
+        [],
+        Control::Slider {
+            min: 20,
+            max: 100,
+            step: 5
+        }
+    ),
+    row!(
+        BackgroundImage,
+        Behavior,
+        "Background Image",
+        "Custom wallpaper path (PNG, JPG, WEBP, SVG)",
+        [],
+        Control::Text {
+            placeholder: "/path/to/image.jpg"
+        }
+    ),
+    row!(
+        WallpaperBlur,
+        Behavior,
+        "Wallpaper Blur",
+        "Blur the background image",
+        [],
+        Control::Slider {
+            min: BACKGROUND_BLUR_RANGE.0,
+            max: BACKGROUND_BLUR_RANGE.1,
+            step: 1
+        }
+    ),
+    row!(
+        TerminalApp,
+        Behavior,
+        "Terminal Application",
+        "Choose an installed terminal (Auto-detect picks the first available)",
+        search: "Command to open terminal (empty = auto-detect)",
+        [],
+        Control::TerminalSelect
+    ),
+    row!(
         PreviewFontSize,
         Behavior,
         "Preview Font Size",
         "Font size for text, code and markdown previews",
         [],
-        Control::Number {
-            min: PREVIEW_FONT_RANGE.0,
-            max: PREVIEW_FONT_RANGE.1,
+        Control::Slider {
+            min: PREVIEW_FONT_SLIDER.0,
+            max: PREVIEW_FONT_SLIDER.1,
             step: 1
         }
     ),
@@ -966,6 +1487,25 @@ pub const ROWS: &[SettingRow] = &[
         "Show the file name, type badge, size and modified date in the preview pane (off = content only)",
         ["preview", "metadata", "auxiliary", "minimal"],
         TOGGLE
+    ),
+    row!(
+        FfmpegPath,
+        Behavior,
+        "FFmpeg Path",
+        "Path to ffmpeg for video/audio thumbnails (empty = auto-detect)",
+        search: "Path to the ffmpeg binary for video/audio thumbnails (leave empty to auto-detect)",
+        ["video", "thumbnail"],
+        Control::Text {
+            placeholder: "e.g. C:\\ffmpeg\\bin\\ffmpeg.exe"
+        }
+    ),
+    row!(
+        DefaultView,
+        Behavior,
+        "Default View",
+        "View mode for new panes and tabs",
+        ["details", "list", "tiles", "layout"],
+        Control::Select(VIEW_OPTIONS)
     ),
     row!(
         PreviewPosition,
@@ -995,7 +1535,8 @@ pub const ROWS: &[SettingRow] = &[
         EnableTerminal,
         Experimental,
         "Integrated Terminal",
-        "Feature flag: the embedded terminal panel and its Alt+M T shortcut",
+        "Enable the embedded terminal panel (Alt+M T)",
+        search: "Feature flag: the embedded terminal panel and its Alt+M T shortcut",
         ["experimental", "feature flag"],
         TOGGLE
     ),
@@ -1003,7 +1544,9 @@ pub const ROWS: &[SettingRow] = &[
         EnableGitGraph,
         Experimental,
         "Git Commit Graph",
-        "Feature flag: the git graph tab and its palette command",
+        "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph{, shortcut})",
+        search: "Feature flag: the git graph tab and its palette command",
+        shortcut: GitShowGraph,
         ["experimental", "feature flag", "git graph"],
         TOGGLE
     ),
@@ -1028,10 +1571,11 @@ pub const SHORTCUTS_TERMS: &[&str] = &[
     "keybindings",
     "hotkeys",
     "Click on a shortcut to change it",
-    // The section also holds the Plugins link.
-    "Plugins",
-    "Open Plugins",
 ];
+
+/// The Plugins section's own search terms; the plugins' names,
+/// descriptions and settings rows come from [`RowContext::plugin_terms`].
+pub const PLUGINS_TERMS: &[&str] = &["Plugins", "install enable disable extensions packages"];
 
 pub fn row(key: SettingKey) -> &'static SettingRow {
     ROWS.iter()
@@ -1060,14 +1604,19 @@ pub fn matches_query(query: &str, terms: &[&str]) -> bool {
     })
 }
 
-/// Whether a row applies on this platform: macOS keeps its traffic lights,
-/// so it has no window-controls row (`{#if !isMac}` in `SettingsDialog`).
-fn on_platform(row: &SettingRow) -> bool {
-    !(cfg!(target_os = "macos") && row.key == SettingKey::ShowWindowControls)
+/// Whether a row applies on this platform (`settingsSectionRows`): macOS
+/// keeps its traffic lights, so it has no window-controls row, and only
+/// macOS has the integrated title bar.
+fn on_platform(row: &SettingRow, is_mac: bool) -> bool {
+    match row.key {
+        SettingKey::ShowWindowControls => !is_mac,
+        SettingKey::IntegratedTitleBar => is_mac,
+        _ => true,
+    }
 }
 
 pub fn row_matches(row: &SettingRow, query: &str) -> bool {
-    let mut terms = vec![row.label, row.description];
+    let mut terms = vec![row.label, row.search];
     terms.extend_from_slice(row.keywords);
     matches_query(query, &terms)
 }
@@ -1078,18 +1627,38 @@ pub fn row_matches(row: &SettingRow, query: &str) -> bool {
 pub fn visible_sections(query: &str) -> Vec<(Section, Vec<&'static SettingRow>)> {
     visible_sections_for(
         query,
-        explorer_platform::translucency::platform_material().is_some(),
-        false,
+        RowContext {
+            is_mac: cfg!(target_os = "macos"),
+            translucency_available: explorer_platform::translucency::platform_material().is_some(),
+            translucency_on: false,
+            has_wallpaper: false,
+            plugin_terms: &[],
+        },
     )
+}
+
+/// What decides whether a conditional row shows (`settingsSectionRows` and
+/// the dialog's `{#if}` blocks).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RowContext {
+    pub is_mac: bool,
+    /// The platform offers a window material (#1757).
+    pub translucency_available: bool,
+    pub translucency_on: bool,
+    /// A background image is set: only then does Wallpaper Blur show.
+    pub has_wallpaper: bool,
+    /// What else finds the Plugins section: every plugin's name and
+    /// description and its settings sections' titles, labels and
+    /// descriptions.
+    pub plugin_terms: &'static [&'static str],
 }
 
 /// [`visible_sections`] with explicit platform translucency availability and
 /// state (`e2e/translucency-opacity.spec.ts`: Linux shows neither row; with
-/// translucency off, the opacity row is hidden).
+/// translucency off, the opacity row is hidden) and wallpaper.
 pub fn visible_sections_for(
     query: &str,
-    translucency_available: bool,
-    translucency_on: bool,
+    ctx: RowContext,
 ) -> Vec<(Section, Vec<&'static SettingRow>)> {
     Section::ALL
         .into_iter()
@@ -1098,12 +1667,13 @@ pub fn visible_sections_for(
                 .iter()
                 .filter(|r| {
                     r.section == section
-                        && on_platform(r)
+                        && on_platform(r, ctx.is_mac)
                         && match r.key {
-                            SettingKey::Translucency => translucency_available,
+                            SettingKey::Translucency => ctx.translucency_available,
                             SettingKey::TranslucencyOpacity => {
-                                translucency_available && translucency_on
+                                ctx.translucency_available && ctx.translucency_on
                             }
+                            SettingKey::WallpaperBlur => ctx.has_wallpaper,
                             _ => true,
                         }
                         && row_matches(r, query)
@@ -1111,6 +1681,8 @@ pub fn visible_sections_for(
                 .collect();
             let shown = if section == Section::Shortcuts {
                 matches_query(query, SHORTCUTS_TERMS)
+            } else if section == Section::Plugins {
+                matches_query(query, &[PLUGINS_TERMS, ctx.plugin_terms].concat())
             } else if section == Section::Ai {
                 matches_query(query, AI_TERMS)
             } else {
@@ -1124,6 +1696,204 @@ pub fn visible_sections_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Item 10: the rows in `SettingsDialog.svelte`'s order (Linux/Windows,
+    /// a window material on, a wallpaper set), this shell's own Zoom,
+    /// Default View and Preview Pane Position closing their sections.
+    #[test]
+    fn rows_follow_the_webview_dialog_order() {
+        let ctx = RowContext {
+            is_mac: false,
+            translucency_available: true,
+            translucency_on: true,
+            has_wallpaper: true,
+            plugin_terms: &[],
+        };
+        let labels: Vec<(Section, Vec<&str>)> = visible_sections_for("", ctx)
+            .into_iter()
+            .filter(|(_, rows)| !rows.is_empty())
+            .map(|(section, rows)| (section, rows.iter().map(|r| r.label).collect()))
+            .collect();
+        let expected: Vec<(Section, Vec<&str>)> = vec![
+            (
+                Section::Appearance,
+                vec![
+                    "Theme",
+                    "Layout",
+                    "Compact",
+                    "Icon Theme",
+                    "Thumbnail Size",
+                    "Thumbnails in Details and List",
+                    "Show Sidebar",
+                    "Show Window Controls",
+                    "Translucency",
+                    "Translucency Opacity",
+                    "Premium Theme Effects",
+                    "Show Address Bar",
+                    "Show Status Bar",
+                    "Zoom",
+                ],
+            ),
+            (Section::NavBar, vec!["Back", "Forward", "Up", "Refresh"]),
+            (
+                Section::Behavior,
+                vec![
+                    "Show Hidden Files",
+                    "Hide Empty Folders in Miller View",
+                    "Yazi-style Navigation",
+                    "Folder Peek",
+                    "Show Folder Peek Carets",
+                    "Use OS Recent Files for Date Opened",
+                    "Auto-Enter Single Subfolder",
+                    "Git Repo Root in Tab Title",
+                    "Install Updates Automatically",
+                    "New Pane Layout",
+                    "Pre-warm New Windows",
+                    "Show Manually Hidden Items",
+                    "Git Status Indicators",
+                    "F5 Syncs Local Branches",
+                    "Recent Items in Sidebar",
+                    "Recycle Bin in Sidebar",
+                    "QuickOpen Debug Scores",
+                    "Confirm before deleting",
+                    "Background Opacity",
+                    "Background Image",
+                    "Wallpaper Blur",
+                    "Terminal Application",
+                    "Preview Font Size",
+                    "Preview Info",
+                    "FFmpeg Path",
+                    "Default View",
+                    "Preview Pane Position",
+                ],
+            ),
+            (
+                Section::Terminal,
+                vec!["Terminal Follows Explorer", "Explorer Follows Terminal"],
+            ),
+            (
+                Section::Experimental,
+                vec!["Integrated Terminal", "Git Commit Graph"],
+            ),
+        ];
+        assert_eq!(labels, expected);
+    }
+
+    /// Item 10: the descriptions the WebView's dialog shows, word for word
+    /// (`SettingsDialog.svelte`, `ExperimentalSettings.svelte`,
+    /// `TranslucencyOpacitySetting.svelte`), command shortcuts as the
+    /// user's bindings name them (`shortcutSuffix`: nothing when unbound).
+    #[test]
+    fn descriptions_are_the_webview_dialogs() {
+        use crate::domain::commands::CommandId;
+        let row = |k: SettingKey| ROWS.iter().find(|r| r.key == k).unwrap();
+        let shown = |k: SettingKey, shortcut: Option<&str>| shown_description(row(k), shortcut);
+        assert_eq!(
+            shown(SettingKey::Translucency, None),
+            "Frosted-glass window material: macOS vibrancy, Windows acrylic or Mica (applies to new windows)"
+        );
+        assert_eq!(
+            shown(SettingKey::ShowHidden, Some("Ctrl+H")),
+            "Show files and folders starting with a dot (Ctrl+H)"
+        );
+        assert_eq!(
+            shown(SettingKey::ShowHidden, None),
+            "Show files and folders starting with a dot"
+        );
+        assert_eq!(
+            shown(SettingKey::QuickOpenDebug, Some("Ctrl+P")),
+            "Show score breakdown (name, frecency, dir bonus) in Quick Open (Ctrl+P) results"
+        );
+        assert_eq!(
+            shown(SettingKey::WarmWindow, Some("Ctrl+Shift+N")),
+            "Keep a hidden window ready so opening a new window (Ctrl+Shift+N) is near-instant. Uses extra memory for one background window. The first new window after enabling still opens cold."
+        );
+        assert_eq!(
+            shown(SettingKey::F5SyncsLocalBranches, None),
+            "In the git graph, F5 also fetches and fast-forwards any local branch strictly behind its upstream. Diverged branches are reported in a toast, never touched."
+        );
+        assert_eq!(
+            shown(SettingKey::EnableTerminal, None),
+            "Enable the embedded terminal panel (Alt+M T)"
+        );
+        assert_eq!(
+            shown(SettingKey::EnableGitGraph, Some("Ctrl+Alt+G")),
+            "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph, Ctrl+Alt+G)"
+        );
+        assert_eq!(
+            shown(SettingKey::EnableGitGraph, None),
+            "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph)"
+        );
+        assert_eq!(
+            row(SettingKey::ShowHidden).shortcut,
+            Some(CommandId::ToggleHidden)
+        );
+        assert_eq!(
+            row(SettingKey::QuickOpenDebug).shortcut,
+            Some(CommandId::QuickOpen)
+        );
+        assert_eq!(
+            row(SettingKey::WarmWindow).shortcut,
+            Some(CommandId::NewWindow)
+        );
+        assert_eq!(
+            row(SettingKey::EnableGitGraph).shortcut,
+            Some(CommandId::GitShowGraph)
+        );
+    }
+
+    /// Item 10: Translucency Opacity is a slider (`<input type="range">`
+    /// 20-100 step 1); search finds rows by `SETTINGS_ROWS`' terms, not by
+    /// words the WebView does not search.
+    #[test]
+    fn translucency_opacity_is_a_slider_and_search_uses_the_webview_terms() {
+        let row = |k: SettingKey| ROWS.iter().find(|r| r.key == k).unwrap();
+        assert_eq!(
+            row(SettingKey::TranslucencyOpacity).control,
+            Control::Slider {
+                min: 20,
+                max: 100,
+                step: 1
+            }
+        );
+        let s = Settings::default();
+        assert_eq!(
+            s.with(SettingKey::TranslucencyOpacity, SettingValue::Number(33.))
+                .translucency_opacity,
+            33
+        );
+        assert!(row_matches(row(SettingKey::Translucency), "frosted glass"));
+        assert!(row_matches(
+            row(SettingKey::TerminalApp),
+            "command to open terminal"
+        ));
+        assert!(row_matches(row(SettingKey::EnableTerminal), "feature flag"));
+        assert!(!row_matches(row(SettingKey::Theme), "dark mode"));
+    }
+
+    /// `isValidNumericSetting`: a persisted number must be a finite JSON
+    /// number, whole where a count is meant, and in range (zero is the
+    /// preview sizes' default); keys without a rule are not judged.
+    #[test]
+    fn persisted_numbers_are_judged_by_their_rule() {
+        use serde_json::json;
+        let ok = |k: &str, v: serde_json::Value| persisted_number_ok(k, &v);
+        assert!(ok("listViewColumns", json!(4)) && ok("listViewColumns", json!(0)));
+        assert!(!ok("listViewColumns", json!(2.5)), "fractional count");
+        assert!(!ok("listViewColumns", json!(7)) && !ok("listViewColumns", json!(-1)));
+        assert!(
+            !ok("listViewColumns", json!("4")),
+            "a string is not a number"
+        );
+        assert!(!ok("zoomLevel", json!(null)));
+        assert!(!ok("zoomLevel", json!(1e308)), "huge");
+        assert!(ok("previewPaneWidth", json!(0)) && !ok("previewPaneWidth", json!(1)));
+        assert!(
+            ok("listColumnMaxWidth", json!(100.5)),
+            "sizes may be fractional"
+        );
+        assert!(ok("theme", json!(42)), "not a numeric key");
+    }
 
     #[test]
     fn the_ai_section_comes_first_and_answers_its_search_terms() {
@@ -1177,21 +1947,32 @@ mod tests {
             .iter()
             .flat_map(|(_, rows)| rows.iter().map(|r| r.key))
             .collect();
-        // As in the WebView (settings-search.ts), whose Layout row's long
-        // description also holds each word as a subsequence.
-        assert_eq!(exact, [SettingKey::Layout, SettingKey::ConfirmDelete]);
+        // As in the WebView (settings-search.ts), whose Layout and Warm
+        // Window search terms also hold each word as a subsequence (Auto-
+        // Update's `SETTINGS_ROWS` terms do not: no "m" after "confirm"'s
+        // "r").
+        assert_eq!(
+            exact,
+            [
+                SettingKey::Layout,
+                SettingKey::WarmWindow,
+                SettingKey::ConfirmDelete
+            ]
+        );
         // Subsequence ("shwhdn") and multi-token queries.
         assert!(row_matches(row(SettingKey::ShowHidden), "shwhdn"));
         assert!(row_matches(row(SettingKey::GitStatus), "git indicators"));
         assert!(!row_matches(row(SettingKey::GitStatus), "git zzz"));
         assert_eq!(visible_sections("").len(), Section::ALL.len());
         assert!(visible_sections("xyznonexistent123").is_empty());
+        // The Warm Window row's long description holds "keybindings" as a
+        // subsequence, in the WebView too.
         assert_eq!(
             visible_sections("keybindings")
                 .iter()
                 .map(|s| s.0)
                 .collect::<Vec<_>>(),
-            [Section::Shortcuts]
+            [Section::Behavior, Section::Shortcuts]
         );
         let flags = visible_sections("feature flag");
         let experimental = flags
@@ -1202,6 +1983,123 @@ mod tests {
             experimental.1.iter().map(|r| r.key).collect::<Vec<_>>(),
             [SettingKey::EnableTerminal, SettingKey::EnableGitGraph]
         );
+    }
+
+    /// RM-25: the WebView's rows for features this shell has not ported
+    /// still read and write the shared file's keys, with its defaults.
+    #[test]
+    fn the_webview_only_rows_round_trip_their_shared_keys() {
+        let d = Settings::default();
+        assert_eq!(
+            (
+                d.icon_theme.as_str(),
+                d.auto_enter_single_subdir,
+                d.auto_update,
+                d.default_pane_layout.as_str(),
+                d.warm_window,
+                d.background_opacity,
+                d.background_blur,
+                d.ffmpeg_path.as_str(),
+            ),
+            ("default", false, true, "dwindle", true, 100., 0., "")
+        );
+        let json = serde_json::json!({
+            "iconTheme": "minimal", "autoEnterSingleSubdir": true, "autoUpdate": false,
+            "defaultPaneLayout": "down", "warmWindow": false, "backgroundOpacity": 60,
+            "backgroundImage": "/w.png", "backgroundBlur": 7, "ffmpegPath": "/opt/ffmpeg",
+            "quickOpenDebug": true, "terminalApp": "foot"
+        });
+        let s: Settings = serde_json::from_value(json.clone()).unwrap();
+        let back = serde_json::to_value(&s).unwrap();
+        for key in json.as_object().unwrap().keys() {
+            assert_eq!(back[key], json[key], "{key}");
+        }
+        use SettingValue::*;
+        let set = |k, v| d.with(k, v);
+        assert_eq!(
+            set(SettingKey::IconTheme, Choice("catppuccin".into())).icon_theme,
+            "catppuccin"
+        );
+        assert_eq!(set(SettingKey::IconTheme, Choice("bogus".into())), d);
+        assert_eq!(
+            set(SettingKey::DefaultPaneLayout, Choice("right".into())).default_pane_layout,
+            "right"
+        );
+        assert_eq!(
+            set(SettingKey::BackgroundOpacity, Number(3.)).background_opacity,
+            20.,
+            "the slider's minimum"
+        );
+        assert_eq!(
+            set(SettingKey::BackgroundOpacity, Number(77.)).background_opacity,
+            75.,
+            "snaps to its 5% step"
+        );
+        assert_eq!(
+            set(SettingKey::TerminalApp, Choice(" kitty ".into())).terminal_app,
+            "kitty"
+        );
+        assert_eq!(
+            set(SettingKey::FfmpegPath, Text(" /usr/bin/ffmpeg ".into())).ffmpeg_path,
+            "/usr/bin/ffmpeg"
+        );
+        let wallpaper = set(SettingKey::BackgroundImage, Text("/w.png".into()))
+            .with(SettingKey::WallpaperBlur, Number(50.));
+        assert_eq!(
+            (
+                wallpaper.background_image.as_str(),
+                wallpaper.background_blur
+            ),
+            ("/w.png", 20.)
+        );
+        let cleared = wallpaper.with(SettingKey::BackgroundImage, Text(String::new()));
+        assert_eq!(
+            (cleared.background_image.as_str(), cleared.background_blur),
+            ("", 0.),
+            "clearing the wallpaper clears its blur"
+        );
+        // Malformed stored values are repaired.
+        let mut bad: Settings = serde_json::from_value(serde_json::json!({
+            "defaultPaneLayout": "sideways", "backgroundOpacity": 900, "backgroundBlur": 99
+        }))
+        .unwrap();
+        bad.sanitize();
+        assert_eq!(
+            (
+                bad.default_pane_layout.as_str(),
+                bad.background_opacity,
+                bad.background_blur
+            ),
+            ("dwindle", 100., 20.)
+        );
+    }
+
+    /// Wallpaper Blur shows only with a background image (the dialog's
+    /// `{#if settingsStore.backgroundImage}`).
+    #[test]
+    fn wallpaper_blur_needs_a_wallpaper() {
+        let keys = |has_wallpaper| -> Vec<SettingKey> {
+            visible_sections_for(
+                "blur",
+                RowContext {
+                    has_wallpaper,
+                    ..RowContext::default()
+                },
+            )
+            .into_iter()
+            .flat_map(|(_, rows)| rows.into_iter().map(|r| r.key))
+            .collect()
+        };
+        assert!(!keys(false).contains(&SettingKey::WallpaperBlur));
+        assert!(keys(true).contains(&SettingKey::WallpaperBlur));
+    }
+
+    #[test]
+    fn toggled_flips_switches_and_ignores_other_rows() {
+        let d = Settings::default();
+        assert!(d.toggled(SettingKey::QuickOpenDebug).quick_open_debug);
+        assert!(!d.toggled(SettingKey::AutoUpdate).auto_update);
+        assert_eq!(d.toggled(SettingKey::Zoom), d);
     }
 
     #[test]
@@ -1222,26 +2120,40 @@ mod tests {
         let on = s.with(SettingKey::ShowHidden, SettingValue::Bool(true));
         assert!(on.show_hidden);
         assert_eq!(on.get(SettingKey::ShowHidden), SettingValue::Bool(true));
-        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(9999));
-        assert_eq!(zoom.zoom_level, 200);
-        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(127));
-        assert_eq!(zoom.zoom_level, 120, "zoom snaps to its step");
-        let recent = s.with(SettingKey::RecentItems, SettingValue::Number(-4));
+        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(9999.));
+        assert_eq!(zoom.zoom_level, 200.);
+        let zoom = s.with(SettingKey::Zoom, SettingValue::Number(127.5));
+        assert_eq!(
+            zoom.zoom_level, 127.5,
+            "zoom keeps the value the WebView keeps"
+        );
+        let nan = s.with(SettingKey::Zoom, SettingValue::Number(f64::NAN));
+        assert_eq!(nan.zoom_level, 100., "not a number changes nothing");
+        let recent = s.with(SettingKey::RecentItems, SettingValue::Number(-4.));
         assert_eq!(recent.recent_items_count, 0);
-        let font = s.with(SettingKey::PreviewFontSize, SettingValue::Number(99));
-        assert_eq!(font.preview_font_size, 28.0);
+        let font = s.with(SettingKey::PreviewFontSize, SettingValue::Number(99.));
+        assert_eq!(font.preview_font_size, 24.0, "the slider's maximum");
         assert_eq!(
             s.with(SettingKey::Theme, SettingValue::Choice("dark".into()))
                 .theme,
             "dark"
         );
         // A choice the row does not offer and a value of the wrong kind are
-        // ignored.
+        // ignored. Any named theme is taken (user themes are files).
         assert_eq!(
-            s.with(SettingKey::Theme, SettingValue::Choice("neon".into())),
+            s.with(SettingKey::Theme, SettingValue::Choice("  ".into())),
             s
         );
-        assert_eq!(s.with(SettingKey::ShowHidden, SettingValue::Number(1)), s);
+        assert_eq!(
+            s.with(SettingKey::Theme, SettingValue::Choice("nord".into()))
+                .theme,
+            "nord"
+        );
+        assert_eq!(
+            s.with(SettingKey::DefaultView, SettingValue::Choice("neon".into())),
+            s
+        );
+        assert_eq!(s.with(SettingKey::ShowHidden, SettingValue::Number(1.)), s);
         let nav = s.with(SettingKey::NavRefresh, SettingValue::Bool(true));
         assert!(nav.nav_bar_buttons.refresh && nav.nav_bar_buttons.back);
     }
@@ -1280,7 +2192,7 @@ mod tests {
     #[test]
     fn sanitize_repairs_out_of_range_values() {
         let mut s = Settings {
-            zoom_level: 9999,
+            zoom_level: 9999.,
             sidebar_width: 5.0,
             recent_items_count: 500,
             view_mode: "grid".into(),
@@ -1293,7 +2205,7 @@ mod tests {
             ..Settings::default()
         };
         s.sanitize();
-        assert_eq!(s.zoom_level, 200);
+        assert_eq!(s.zoom_level, 200.);
         assert_eq!(s.sidebar_width, 180.0);
         assert_eq!(s.recent_items_count, 20);
         assert_eq!(s.view_mode, "details");
@@ -1304,8 +2216,14 @@ mod tests {
         assert_eq!(s.theme, "light");
         assert_eq!(s.thumbnail_size, "small", "an unknown tile size");
         let mut z = Settings::default();
-        z.zoom_by(-100);
-        assert_eq!(z.zoom_level, 50);
+        z.zoom_by(-100.);
+        assert_eq!(z.zoom_level, 50.);
+        z.zoom_level = 125.5;
+        z.zoom_by(10.);
+        assert_eq!(z.zoom_level, 135.5, "zoom steps from where it stands");
+        z.zoom_level = f64::NAN;
+        z.sanitize();
+        assert_eq!(z.zoom_level, 100.);
     }
 
     #[test]

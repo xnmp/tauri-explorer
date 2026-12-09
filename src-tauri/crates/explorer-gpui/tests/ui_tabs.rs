@@ -740,7 +740,7 @@ fn an_overflowing_strip_reveals_the_active_tab_through_every_change(cx: &mut Tes
     assert!(active_visible(cx, &fx), "after a resize");
     assert!(reachable(cx, &fx, "new-tab"));
     assert!(reachable(cx, &fx, "tab-search-button"));
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125.));
     settle(cx, &fx);
     assert!(active_visible(cx, &fx), "after zooming");
     assert!(reachable(cx, &fx, "new-tab"));
@@ -882,7 +882,7 @@ fn tab_search_activates_the_tab_it_listed_after_the_strip_changes(cx: &mut TestA
 fn tab_search_keys_pointer_dismissal_and_placement(cx: &mut TestAppContext) {
     let fx = fixture(cx, 680.);
     open_tabs(cx, &fx, 20);
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 130));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 130.));
     settle(cx, &fx);
     cx.update_window(fx.handle, |_, w, cx| w.click("tab-search-button", cx))
         .unwrap();

@@ -433,7 +433,7 @@ fn scm_diffs_are_contained_in_each_dock(cx: &mut TestAppContext) {
                 s.preview_pane_position = dock;
                 s.preview_pane_width = width;
                 s.preview_pane_height = height;
-                s.zoom_level = zoom;
+                s.zoom_level = f64::from(zoom);
             })
         });
         settle(cx, &fx);
@@ -661,7 +661,7 @@ fn the_scm_panel_draws_and_groups_like_the_webview(cx: &mut TestAppContext) {
 }
 
 fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
     settle(cx, fx);
 }
 

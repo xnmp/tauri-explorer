@@ -66,8 +66,8 @@ pub(super) struct TabStrip {
     revealed: Cell<Option<RevealKey>>,
     drag: Option<DragSession>,
     search: Option<(Entity<TabSearch>, Subscription)>,
-    /// The padding before the first tab this frame (the layout's lead).
-    lead: Cell<f32>,
+    /// The layout's lead before the first tab this frame.
+    lead: Cell<crate::ui::layout::StripLead>,
     /// The active tab and the tab viewport as this frame's prepaint laid
     /// them out, for the island seam painted under them.
     active_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -221,16 +221,31 @@ impl WorkspaceView {
         let count = self.model.tabs().len();
         let room =
             f32::from(self.tabs.area.get().size.width) / scale - NEW_TAB_WIDTH - DRAG_RESERVE;
-        let lead = self.tabs.lead.get();
-        let without_button = room - lead - TAB_BLEED;
+        // `WindowTabBar.svelte`'s `layoutFor`: the tabs' room with the
+        // strip at its floor, and the start it can afford in that room.
+        let (aligned, floor) = match self.tabs.lead.get() {
+            crate::ui::layout::StripLead::Fixed(lead) => (lead, lead),
+            crate::ui::layout::StripLead::Aligned(lead) => {
+                (lead, crate::domain::island_seam::TAB_STRIP_PADDING)
+            }
+        };
+        let at_floor = room - floor - TAB_BLEED;
+        let start =
+            |room: f32| tab_strip::strip_start(aligned, floor, room, count, TAB_ACTIVE_MIN_WIDTH);
         // Judged on the room without the button, so showing it cannot
         // un-crowd the tabs and hide it again; it stays while it is open.
         let search = self.tabs.search.is_some()
             || tab_strip::search_shown(
                 count,
-                &tab_strip::layout(count, without_button, TAB_ACTIVE_MIN_WIDTH),
+                &tab_strip::layout(
+                    count,
+                    at_floor - (start(at_floor) - floor),
+                    TAB_ACTIVE_MIN_WIDTH,
+                ),
             );
-        let space = without_button - if search { SEARCH_WIDTH } else { 0. };
+        let tabs_room = at_floor - if search { SEARCH_WIDTH } else { 0. };
+        let lead = start(tabs_room);
+        let space = tabs_room - (lead - floor);
         let minimum = if space > 0. {
             TAB_ACTIVE_MIN_WIDTH.min(space)
         } else {
@@ -704,7 +719,11 @@ impl WorkspaceView {
         let count = self.model.tabs().len();
         // `canRenameTab`: a lone tab with two or more panes keeps its label.
         let renameable = self.model.active_tab().panes().len() > 1;
-        let held_open = window_chrome::draws_controls(cx);
+        let held_open = titlebar::title_row_held_open(
+            self.integrated_title_bar,
+            AppState::get(cx).settings.show_window_controls,
+            AppState::get(cx).window_os.is_mac(),
+        );
         if !titlebar::show_tab_strip(count, renameable, held_open) {
             self.tabs.drag = None;
             self.tabs.search = None;
@@ -731,7 +750,14 @@ impl WorkspaceView {
         let right_rule = lt.tab.right_rule;
         let show_separator = lt.tab.show_separator;
         let mono_font = lt.chrome_mono.then(|| crate::ui::theme::mono_font(cx));
-        self.tabs.lead.set(crate::ui::layout::strip_lead(&lt));
+        let area_left = if self.integrated_title_bar {
+            crate::domain::titlebar::TRAFFIC_LIGHT_INSET
+        } else {
+            0.0
+        };
+        self.tabs
+            .lead
+            .set(crate::ui::layout::strip_lead(&lt, area_left));
         let g = self.strip_geometry(scale);
         self.reveal_active_tab(&g, scale);
         let labels = self.tab_labels(cx);
@@ -1299,13 +1325,19 @@ impl WorkspaceView {
                 .map(crate::ui::theme::hsla)
                 .unwrap_or(transparent_black())
         };
-        let bar = window_chrome::title_row(tk.px(bar_h), bar_fill, window, cx)
-            .text_color(tk.c(|t| t.text_secondary))
-            .children(seam)
-            .when(!raster && base_row > 0.0, |d| d.child(base))
-            .child(tab_area)
-            .children(window_chrome::controls(tk, window, cx))
-            .test_support();
+        let bar = window_chrome::title_row(
+            tk.px(bar_h),
+            bar_fill,
+            self.integrated_title_bar,
+            window,
+            cx,
+        )
+        .text_color(tk.c(|t| t.text_secondary))
+        .children(seam)
+        .when(!raster && base_row > 0.0, |d| d.child(base))
+        .child(tab_area)
+        .children(window_chrome::controls(tk, window, cx))
+        .test_support();
         Some(
             div()
                 .id("title-row")

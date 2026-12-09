@@ -497,3 +497,227 @@ fn ctrl_v_pastes_clipboard_text_into_the_shell_not_files(cx: &mut TestAppContext
         "sub/ and the file"
     );
 }
+
+fn pane_path(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    })
+}
+
+fn rebind(cx: &mut TestAppContext, fx: &Fixture, pairs: &[(&str, &str)]) {
+    let overrides = pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), Some(v.to_string())))
+        .collect();
+    cx.update(|cx| AppState::set_keybindings(cx, overrides));
+    settle(cx, fx);
+}
+
+/// Toggle Terminal (rebound to Ctrl+Alt+T, as the spec does), then the
+/// first prompt.
+fn open_terminal_with_ctrl_alt_t(cx: &mut TestAppContext, fx: &Fixture) {
+    keys(cx, fx, "ctrl-alt-t");
+    wait_until(cx, fx, "the first prompt", |cx| {
+        painted(cx, fx).iter().any(|l| l.starts_with("READY>"))
+    });
+    assert!(terminal_focused(cx, fx));
+}
+
+/// LB:window-keyboard (`window-keyboard.spec.ts` "terminal ownership
+/// retains the eligible command when Ctrl+P conflicts"): a user binding
+/// that shares Quick Open's keys does not take them from a focused
+/// terminal; Quick Open opens and the folder stays.
+#[gpui_kit::test]
+fn a_user_binding_on_ctrl_p_does_not_take_it_from_a_focused_terminal(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    rebind(
+        cx,
+        &fx,
+        &[
+            ("navigation.goUp", "Ctrl+P"),
+            ("view.toggleTerminal", "Ctrl+Alt+T"),
+        ],
+    );
+    let before = pane_path(cx, &fx);
+    open_terminal_with_ctrl_alt_t(cx, &fx);
+    keys(cx, &fx, "ctrl-p");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_some()),
+        "Quick Open"
+    );
+    assert_eq!(pane_path(cx, &fx), before, "Go Up did not run");
+}
+
+/// LB:window-keyboard ("... when Alt+M T conflicts"): the toggle chord
+/// still hides the panel from a focused terminal when a user binding
+/// shares it.
+#[gpui_kit::test]
+fn a_user_binding_on_the_toggle_chord_does_not_take_it_from_a_focused_terminal(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    rebind(
+        cx,
+        &fx,
+        &[
+            ("navigation.goUp", "Alt+M T"),
+            ("view.toggleTerminal", "Ctrl+Alt+T"),
+        ],
+    );
+    let before = pane_path(cx, &fx);
+    open_terminal_with_ctrl_alt_t(cx, &fx);
+    keys(cx, &fx, "alt-m");
+    keys(cx, &fx, "t");
+    assert!(!visible(cx, &fx), "the chord hid the terminal");
+    assert_eq!(pane_path(cx, &fx), before, "Go Up did not run");
+}
+
+/// LB:window-keyboard ("window blur cancels a chord before the next focus
+/// session"): Alt+M, then leaving and coming back to the window, then T
+/// does not open the terminal; a whole chord afterwards does.
+#[gpui_kit::test]
+fn leaving_the_window_cancels_a_started_chord(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    focus_files(cx, &fx);
+    keys(cx, &fx, "alt-m");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "t");
+    assert!(!visible(cx, &fx), "T alone is not the chord");
+    keys(cx, &fx, "alt-m");
+    keys(cx, &fx, "t");
+    assert!(visible(cx, &fx), "a whole chord still works");
+}
+
+/// As above, from a focused terminal, whose own router tracks the toggle
+/// chord: leaving the window is a focus-out for GPUI, which resets it, so
+/// T is then the shell's and the panel stays.
+#[gpui_kit::test]
+fn leaving_the_window_cancels_a_toggle_chord_started_in_the_terminal(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    open_terminal(cx, &fx);
+    keys(cx, &fx, "alt-m");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "t");
+    assert!(visible(cx, &fx), "T alone went to the shell");
+    assert!(terminal_focused(cx, &fx));
+    keys(cx, &fx, "alt-m");
+    keys(cx, &fx, "t");
+    assert!(!visible(cx, &fx), "a whole chord still hides it");
+}
+
+/// LB:custom-chord-recording (`custom-chord-recording.spec.ts`
+/// "terminal-focused Ctrl+V M / Alt+M Ctrl+V / Alt+ArrowLeft M executes
+/// the configured toggle"): a user's two-step toggle chord runs from a
+/// focused terminal, its first step swallowed (Ctrl+V does not paste).
+#[gpui_kit::test]
+fn a_configured_toggle_chord_runs_from_a_focused_terminal(cx: &mut TestAppContext) {
+    for (shortcut, prefix, suffix) in [
+        ("Ctrl+V M", "ctrl-v", "m"),
+        ("Alt+M Ctrl+V", "alt-m", "ctrl-v"),
+        ("Alt+Left M", "alt-left", "m"),
+    ] {
+        let fx = fixture(cx);
+        let before = pane_path(cx, &fx);
+        open_terminal(cx, &fx);
+        let overrides = [
+            (
+                "general.openTerminal".to_string(),
+                Some(shortcut.to_string()),
+            ),
+            ("edit.paste".to_string(), None),
+        ]
+        .into_iter()
+        .collect();
+        cx.update(|cx| AppState::set_keybindings(cx, overrides));
+        settle(cx, &fx);
+        assert!(terminal_focused(cx, &fx), "{shortcut}");
+        keys(cx, &fx, prefix);
+        assert!(visible(cx, &fx), "{shortcut}: the first step alone");
+        keys(cx, &fx, suffix);
+        assert!(!visible(cx, &fx), "{shortcut}: the chord hid the terminal");
+        assert_eq!(
+            pane_path(cx, &fx),
+            before,
+            "{shortcut}: Alt+Left did not go back"
+        );
+    }
+}
+
+/// LB:window-keyboard (`window-keyboard.spec.ts` "cold terminal import /
+/// deferred terminal layout preserves a newer dialog or filter
+/// interaction"): Quick Open or the filter, opened while the new shell is
+/// still starting, keeps the keyboard when the shell comes up.
+#[gpui_kit::test]
+fn a_dialog_or_filter_opened_while_the_shell_starts_keeps_the_keyboard(cx: &mut TestAppContext) {
+    for destination in ["dialog", "filter"] {
+        let fx = fixture(cx);
+        cx.simulate_keystrokes(fx.handle, "alt-m t");
+        if destination == "filter" {
+            // The panel takes the keyboard as it opens (the WebView's comes
+            // later, once its module loads), so Ctrl+F there would be the
+            // shell's: the user goes back to the files first.
+            focus_files(cx, &fx);
+        }
+        cx.simulate_keystrokes(
+            fx.handle,
+            if destination == "dialog" {
+                "ctrl-p"
+            } else {
+                "ctrl-f"
+            },
+        );
+        wait_until(cx, &fx, "the first prompt", |cx| {
+            painted(cx, &fx).iter().any(|l| l.starts_with("READY>"))
+        });
+        assert!(
+            !terminal_focused(cx, &fx),
+            "{destination}: the shell did not take focus"
+        );
+        type_keys(cx, &fx, "sub");
+        if destination == "dialog" {
+            let picker = fx
+                .ws
+                .read_with(cx, |ws, _| ws.picker())
+                .expect("Quick Open");
+            let labels = picker.read_with(cx, |p, _| p.item_labels());
+            assert!(labels.iter().any(|l| l == "sub"), "{labels:?}");
+            keys(cx, &fx, "escape");
+            assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_none()));
+        } else {
+            let filter = fx.ws.read_with(cx, |ws, cx| {
+                ws.active_pane().read(cx).state.filter().to_string()
+            });
+            assert_eq!(filter, "sub");
+        }
+        assert!(
+            !painted(cx, &fx).iter().any(|l| l.contains("sub")),
+            "{destination}: nothing reached the shell"
+        );
+    }
+}
+
+/// LB:window-keyboard ("legacy Files Sidebar binding does not steal
+/// terminal chord"): a stored binding for a command this shell does not
+/// have (the WebView's retired `view.focusFilesSidebar` on Alt+M T) is
+/// ignored, so the chord still opens the terminal.
+#[gpui_kit::test]
+fn a_stored_binding_for_an_unknown_command_does_not_take_the_terminal_chord(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    rebind(cx, &fx, &[("view.focusFilesSidebar", "Alt+M T")]);
+    open_terminal(cx, &fx);
+    assert!(visible(cx, &fx));
+}

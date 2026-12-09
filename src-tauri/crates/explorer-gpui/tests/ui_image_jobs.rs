@@ -138,11 +138,11 @@ fn setup(cx: &mut TestAppContext, keyed: bool, bridge: Bridge) -> Fx {
         keys.0
             .lock()
             .unwrap()
-            .insert(ImageKind::NanoBanana, "gemini-test-key".into());
+            .insert(ImageKind::NanoBanana.into(), "gemini-test-key".into());
         keys.0
             .lock()
             .unwrap()
-            .insert(ImageKind::Upscale, "fal-test-key".into());
+            .insert(ImageKind::Upscale.into(), "fal-test-key".into());
     }
     let (j, k, b) = (jobs.clone(), keys.clone(), bridge.clone());
     let fx = fixture(
@@ -297,7 +297,7 @@ fn without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing(cx: &mut 
             .0
             .lock()
             .unwrap()
-            .get(&ImageKind::NanoBanana)
+            .get(&ImageKind::NanoBanana.into())
             .cloned(),
         Some("typed-secret-key".to_string())
     );
@@ -317,7 +317,7 @@ fn without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing(cx: &mut 
             .0
             .lock()
             .unwrap()
-            .get(&ImageKind::NanoBanana)
+            .get(&ImageKind::NanoBanana.into())
             .cloned(),
         Some("typed-secret-key".to_string()),
         "an untouched Save erases nothing"
@@ -348,7 +348,7 @@ fn without_a_key_the_dialog_points_to_the_key_field_and_starts_nothing(cx: &mut 
             .0
             .lock()
             .unwrap()
-            .get(&ImageKind::NanoBanana)
+            .get(&ImageKind::NanoBanana.into())
             .cloned(),
         Some(String::new()),
         "Clear removes it"
@@ -877,6 +877,6 @@ fn a_stored_key_is_never_drawn(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     assert!(!all.iter().any(|t| t.contains("gemini-test-key")));
-    let key = futures::executor::block_on(f.keys.key(ImageKind::NanoBanana)).unwrap();
+    let key = futures::executor::block_on(f.keys.key(ImageKind::NanoBanana.into())).unwrap();
     assert_eq!(format!("{key:?}"), "Some(Secret(..))");
 }

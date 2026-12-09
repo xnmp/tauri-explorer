@@ -119,7 +119,7 @@ fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
 }
 
 fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
     settle(cx, fx);
 }
 
@@ -652,6 +652,25 @@ fn translucency_opacity_setting_and_toggle_follow_platform_material(cx: &mut Tes
     run(cx, &fx, CommandId::OpenSettings);
     assert!(find(cx, &fx, "setting-translucency").is_some());
     assert!(find(cx, &fx, "setting-translucency-opacity").is_some());
+    // A 20-100 slider with its value in the description
+    // (`TranslucencyOpacitySetting.svelte`).
+    assert!(
+        find(cx, &fx, "setting-slider-translucency-opacity").is_some(),
+        "a slider, not a stepper"
+    );
+    assert!(find(cx, &fx, "setting-inc-translucency-opacity").is_none());
+    let texts: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(texts.iter().any(|t| {
+        t
+        == "How much of the frosted-glass material the panels hide (55%, lower = more see-through)"
+    }));
     cx.simulate_keystrokes(fx.handle, "escape");
     settle(cx, &fx);
 
@@ -786,7 +805,7 @@ fn compact_density_draws_every_chrome_height(cx: &mut TestAppContext) {
         let fx = fixture_with(cx, 1200., DEFAULT_ID, move |s| {
             s.compact = compact;
             s.show_window_controls = true;
-            s.zoom_level = 100;
+            s.zoom_level = 100.;
         });
         let row = entry(&fx, "notes.md");
         let got = [
@@ -825,7 +844,7 @@ fn compact_density_draws_every_chrome_height(cx: &mut TestAppContext) {
 fn hairline_ledger_draws_its_ruled_square_components(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, 1200., "hairline-ledger", |s| {
         s.show_window_controls = true;
-        s.zoom_level = 100;
+        s.zoom_level = 100.;
         s.theme = "light".into();
     });
     let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
@@ -880,7 +899,7 @@ fn get_id(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Bounds<Pixels> {
 fn soft_cards_draws_card_tabs_and_washed_rows(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, 1200., "soft-cards", |s| {
         s.show_window_controls = true;
-        s.zoom_level = 100;
+        s.zoom_level = 100.;
         s.theme = "dark".into();
     });
     let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
@@ -932,7 +951,7 @@ fn soft_cards_draws_card_tabs_and_washed_rows(cx: &mut TestAppContext) {
 fn premium_breadcrumbs_draw_as_accent_pills(cx: &mut TestAppContext) {
     for premium in [true, false] {
         let fx = fixture_with(cx, 1200., DEFAULT_ID, move |s| {
-            s.zoom_level = 100;
+            s.zoom_level = 100.;
             s.theme = "light".into();
             s.premium_theme = premium;
         });
@@ -1078,7 +1097,7 @@ fn floating_islands_hoists_miller_columns_without_the_sidebar(cx: &mut TestAppCo
     let fx = fixture_with(cx, 1200., FLOATING_ISLANDS_ID, |s| {
         s.show_sidebar = false;
         s.miller_layers = 1;
-        s.zoom_level = 100;
+        s.zoom_level = 100.;
     });
     let island = find(cx, &fx, "miller-island").expect("the Miller island");
     let panes = get(cx, &fx, "pane-column");
@@ -1175,7 +1194,7 @@ fn the_context_menu_opens_at_the_pointer_above_later_islands(cx: &mut TestAppCon
     use gpui_kit::test::ClickOptions;
     use gpui_kit::{point, MouseButton};
     let fx = fixture_with(cx, 1200., FLOATING_ISLANDS_ID, |s| {
-        s.zoom_level = 100;
+        s.zoom_level = 100.;
         s.show_preview_pane = true;
         s.preview_pane_position = "right".into();
     });
@@ -1343,7 +1362,7 @@ fn soft_cards_card_edges_lie_over_the_window_body(cx: &mut TestAppContext) {
     use common::paint::{same, top_paint, Paint};
     use explorer_gpui::domain::layout::over_any;
     let fx = fixture_with(cx, 1200., "soft-cards", |s| {
-        s.zoom_level = 100;
+        s.zoom_level = 100.;
         s.theme = "dark".into();
     });
     let lt = cx
@@ -1371,7 +1390,7 @@ fn soft_cards_card_edges_lie_over_the_window_body(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_hover_pill_follows_the_layout(cx: &mut TestAppContext) {
     for (layout, pill) in [("hairline-ledger", false), (DEFAULT_ID, true)] {
-        let fx = fixture_with(cx, 1200., layout, |s| s.zoom_level = 100);
+        let fx = fixture_with(cx, 1200., layout, |s| s.zoom_level = 100.);
         run(cx, &fx, CommandId::NewTab);
         let tab = common::paint::f32_bounds(get_tab(cx, &fx, 0));
         let inside = |cx: &mut TestAppContext| {

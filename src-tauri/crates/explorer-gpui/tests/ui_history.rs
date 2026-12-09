@@ -1036,3 +1036,31 @@ fn shared_copy_undo_survives_child_close_and_cycles_redo_through_trash(cx: &mut 
         }
     }
 }
+
+/// LB:keyboard (`keyboard.spec.ts` "Ctrl+Z undoes last operation", run in
+/// every view): Ctrl+Z from the focused list undoes through the shared
+/// file history in Details, List and Tiles.
+#[gpui_kit::test]
+fn ctrl_z_undoes_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for (view, stem) in [
+        (CommandId::ViewDetails, "in-details"),
+        (CommandId::ViewList, "in-list"),
+        (CommandId::ViewTiles, "in-tiles"),
+    ] {
+        run(cx, &fx, view);
+        rename(cx, &fx, &fx.root.join("notes.txt"), stem);
+        let renamed = fx.root.join(format!("{stem}.txt"));
+        assert!(renamed.is_file(), "{view:?}");
+        click(cx, &fx, &renamed);
+        keys(cx, &fx, "ctrl-z");
+        assert!(
+            fx.root.join("notes.txt").is_file(),
+            "{view:?}: undone on disk"
+        );
+        assert!(
+            names(cx, &fx).contains(&"notes.txt".to_string()),
+            "{view:?}: and in the listing"
+        );
+    }
+}

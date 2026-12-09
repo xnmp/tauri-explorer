@@ -99,6 +99,11 @@ for mode in ("details", "list", "tiles"):
 
 scene("tabs-3", "Tab strip with three tabs", steps=[("key", "ctrl+t"), ("wait", 1.0), ("key", "ctrl+t"), ("wait", 1.0)],
       notes="Three tabs, the last active, and the New-tab button.")
+# Batch W2 (PS-1b): the strip's start gives its aligned 16px back to the
+# 12px floor as tabs crowd (`tabStripStart`), and the strip shade's colour.
+scene("tabs-crowded", "Tab strip crowded in a narrow window", size=NARROW,
+      steps=[("key", "ctrl+t"), ("wait", 0.6)] * 9 + [("wait", 0.6)],
+      notes="Ten tabs at 900px: the first tab's start (12px once crowded) and the strip shade.")
 
 PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right"}
 scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select("landscape"), final_wait=2.0,

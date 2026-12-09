@@ -32,6 +32,17 @@ fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementI
     fx.settle(cx);
 }
 
+/// Opens the `<select>` `id` and picks its option `ix`.
+fn choose(cx: &mut TestAppContext, fx: &Fixture, id: &'static str, ix: usize) {
+    click(cx, fx, id);
+    click(cx, fx, (id, ix));
+}
+
+fn exists(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementId>) -> bool {
+    let id = id.into();
+    fx.with_window(cx, |w, _| w.try_find(id).is_some())
+}
+
 fn fill(
     cx: &mut TestAppContext,
     fx: &Fixture,
@@ -65,11 +76,11 @@ fn a_custom_connection_saves_its_fields_and_becomes_the_default(cx: &mut TestApp
         .texts_in(cx, "language-models")
         .contains(&"Enable language models".to_string()));
     click(cx, &fx, "lm-add");
-    click(cx, &fx, ("lm-protocol", 2usize)); // OpenAI-compatible Chat Completions
+    choose(cx, &fx, "lm-protocol", 2); // OpenAI-compatible Chat Completions
     fill(cx, &fx, &lm, Field::Name, "DeepSeek custom");
     fill(cx, &fx, &lm, Field::Model, "deepseek-chat");
     fill(cx, &fx, &lm, Field::Root, "https://api.deepseek.com/v1");
-    click(cx, &fx, ("lm-source", 1usize)); // Environment variable
+    choose(cx, &fx, "lm-source", 1); // Environment variable
     fill(cx, &fx, &lm, Field::Env, "DEEPSEEK_API_KEY");
     click(cx, &fx, "lm-save");
     assert_eq!(status(cx, &lm).0.as_deref(), Some(tc::SAVED));
@@ -87,7 +98,7 @@ fn a_custom_connection_saves_its_fields_and_becomes_the_default(cx: &mut TestApp
     assert_eq!(p["credential"]["kind"], "environment");
     assert_eq!(p["credential"]["name"], "DEEPSEEK_API_KEY");
     // The default moves to it and saves at the new revision.
-    click(cx, &fx, ("lm-default", 1usize));
+    choose(cx, &fx, "lm-default", 1);
     click(cx, &fx, "lm-save");
     assert_eq!(
         fx.ai.lock().configuration["defaultProfileId"],
@@ -195,4 +206,77 @@ fn closing_settings_cancels_a_running_test(cx: &mut TestAppContext) {
         "the test is cancelled"
     );
     assert!(owner(), "its owner check reports the closed dialog");
+}
+
+/// LB:language-models-settings (`language-models-settings.spec.ts`): the
+/// form's protocol, source, default and profile pickers are selects. The
+/// closed trigger names the current option; a pick closes the list, and
+/// Escape closes an open list before the settings.
+#[gpui_kit::test]
+fn the_pickers_are_selects_that_show_their_value_and_close_on_escape(cx: &mut TestAppContext) {
+    let (fx, _lm) = settings(cx);
+    click(cx, &fx, "lm-add");
+    assert!(!exists(cx, &fx, ("lm-protocol", 2usize)), "closed at first");
+    choose(cx, &fx, "lm-protocol", 2);
+    assert!(
+        !exists(cx, &fx, ("lm-protocol", 2usize)),
+        "a pick closes it"
+    );
+    assert_eq!(
+        fx.texts_in(cx, "lm-protocol"),
+        vec!["OpenAI-compatible Chat Completions".to_string()]
+    );
+    click(cx, &fx, "lm-source");
+    assert!(exists(cx, &fx, ("lm-source", 1usize)));
+    fx.keys(cx, "escape");
+    assert!(
+        !exists(cx, &fx, ("lm-source", 1usize)),
+        "Escape closes the list"
+    );
+    assert!(
+        exists(cx, &fx, "language-models"),
+        "and leaves the settings open"
+    );
+}
+
+/// `validateTextConfiguration`: enabling language models with no default
+/// profile is refused before anything is sent.
+#[gpui_kit::test]
+fn enabling_without_a_default_profile_is_refused(cx: &mut TestAppContext) {
+    let (fx, lm) = settings(cx);
+    click(cx, &fx, "lm-enabled");
+    click(cx, &fx, "lm-delete");
+    click(cx, &fx, "lm-enabled");
+    let saves = fx.ai.lock().saves.len();
+    click(cx, &fx, "lm-save");
+    assert_eq!(status(cx, &lm).1.as_deref(), Some(tc::NO_DEFAULT));
+    assert_eq!(fx.ai.lock().saves.len(), saves, "nothing is saved");
+    assert!(fx
+        .texts_in(cx, "lm-error")
+        .contains(&tc::NO_DEFAULT.to_string()));
+}
+
+/// The form fits a 320px-wide settings card: no control runs past the
+/// window's right edge.
+#[gpui_kit::test]
+fn the_form_fits_a_narrow_window(cx: &mut TestAppContext) {
+    let (fx, _lm) = settings(cx);
+    click(cx, &fx, "lm-add");
+    VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(gpui_kit::size(gpui_kit::px(320.), gpui_kit::px(3000.)));
+    fx.settle(cx);
+    let right = |cx: &mut TestAppContext, id: &'static str| {
+        fx.with_window(cx, |w, _| w.try_find(id).map(|e| e.bounds().right()))
+            .unwrap_or_else(|| panic!("{id} drawn"))
+    };
+    for id in [
+        "language-models",
+        "lm-protocol",
+        "lm-name",
+        "lm-model",
+        "lm-save",
+        "lm-default",
+    ] {
+        assert!(right(cx, id) <= gpui_kit::px(320.), "{id} fits");
+    }
 }

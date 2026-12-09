@@ -29,6 +29,7 @@ pub mod image_resolution;
 pub mod image_zoom;
 pub mod island_seam;
 pub mod keybindings;
+pub mod launch_routing;
 pub mod layout;
 pub mod layout_css;
 pub mod lazy_cache;

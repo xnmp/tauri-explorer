@@ -335,6 +335,64 @@ fn the_helper_draws_under_lower_inherited_hard_limits() {
     assert!(status.success(), "{status:?}");
 }
 
+/// The helper is served before the shell's single-instance routing: given
+/// a runtime dir and a profile of its own, it draws and leaves no
+/// instance lock or socket, so it never takes the lock from, nor forwards
+/// a launch to, a running shell.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_helper_draws_before_any_single_instance_claim() {
+    let home = tempfile::tempdir().unwrap();
+    let runtime = tempfile::tempdir().unwrap();
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_explorer-gpui"))
+        .arg(MARKER)
+        // No display or session bus: a GUI reached by mistake cannot open.
+        .env_clear()
+        .envs(
+            [
+                "HOME",
+                "XDG_CONFIG_HOME",
+                "XDG_DATA_HOME",
+                "XDG_CACHE_HOME",
+                "XDG_STATE_HOME",
+            ]
+            .map(|key| (key, home.path())),
+        )
+        .env("XDG_RUNTIME_DIR", runtime.path())
+        .env(PARENT_ENV, std::process::id().to_string())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    svg_raster::write_request(&mut stdin, 64, &svg("")).unwrap();
+    drop(stdin);
+    let mut stdout = child.stdout.take().unwrap();
+    let reader = std::thread::spawn(move || svg_raster::read_response(&mut stdout, 64));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let left: Vec<_> = std::fs::read_dir(runtime.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "instance files left: {left:?}");
+    let status = status.expect("the helper exited");
+    assert!(status.success(), "{status:?}");
+    let frame = reader.join().unwrap().expect("answered").expect("drawn");
+    assert_eq!(frame.buffer().dimensions(), (60, 20));
+}
+
 /// A child whose parent is not the one named to it (its parent died, and
 /// it was handed to another) draws nothing.
 #[cfg(unix)]

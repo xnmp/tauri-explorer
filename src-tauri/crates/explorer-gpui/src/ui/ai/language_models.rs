@@ -14,7 +14,7 @@ use gpui_kit::*;
 use crate::domain::text_connections::{self as tc, Draft, Edit, Source, Transport};
 use crate::model::ai::{OwnerCheck, Secret, WindowOwner};
 use crate::ui::app_state::AppState;
-use crate::ui::settings::{text_button, toggle, RADIUS_SM};
+use crate::ui::settings::{dropdown, text_button, toggle, Dropdown};
 use crate::ui::theme::Tokens;
 
 /// The editor's text fields, bound to the selected profile.
@@ -70,6 +70,8 @@ pub struct LanguageModelsView {
     error: Option<String>,
     conflict: bool,
     pending: Option<&'static str>,
+    /// The open `choices` list, by its trigger id.
+    open_choice: Option<&'static str>,
     fields: Vec<(Field, Entity<InputState>)>,
     key: Entity<InputState>,
     caller: String,
@@ -145,6 +147,7 @@ impl LanguageModelsView {
             error: None,
             conflict: false,
             pending: None,
+            open_choice: None,
             fields,
             key,
             caller,
@@ -320,6 +323,14 @@ impl LanguageModelsView {
         let (Some(draft), Some(saved)) = (self.draft.clone(), self.saved.as_ref()) else {
             return;
         };
+        // `validateTextConfiguration`: name every bad field before sending.
+        let errors = tc::validate(&draft);
+        if !errors.is_empty() {
+            self.error = Some(errors.join(" "));
+            self.status = None;
+            cx.notify();
+            return;
+        }
         let save = AppState::get(cx).ai.save(draft.0.clone(), saved.revision());
         self.pending = Some("Saving…");
         cx.notify();
@@ -486,6 +497,16 @@ impl LanguageModelsView {
         .detach();
     }
 
+    /// Closes an open choice list; whether one was open (Escape closes
+    /// it before the settings).
+    pub fn close_choice(&mut self, cx: &mut Context<Self>) -> bool {
+        let was_open = self.open_choice.take().is_some();
+        if was_open {
+            cx.notify();
+        }
+        was_open
+    }
+
     pub fn cancel_test(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.test_request.take() {
             AppState::get(cx).ai.cancel(&self.caller, &id);
@@ -495,44 +516,55 @@ impl LanguageModelsView {
     }
 }
 
-/// A row of choices (`select` in the WebView, a segmented control here).
+/// One of the form's `<select class="settings-select">` controls: a
+/// trigger `id` showing the current option and, while open, a list whose
+/// options are `(id, ix)`.
 fn choices(
     id: &'static str,
     options: Vec<(String, bool)>,
+    open: bool,
     tk: &Tokens,
+    window: &Window,
     cx: &mut Context<LanguageModelsView>,
     pick: impl Fn(&mut LanguageModelsView, usize, &mut Window, &mut Context<LanguageModelsView>)
         + Clone
         + 'static,
 ) -> AnyElement {
-    div()
-        .id(id)
-        .test_support()
-        .flex()
-        .flex_wrap()
-        .gap(tk.px(4.))
-        .children(options.into_iter().enumerate().map(|(ix, (label, on))| {
-            let pick = pick.clone();
-            div()
-                .id((id, ix))
-                .test_support()
-                .px(tk.px(10.))
-                .py(tk.px(4.))
-                .rounded(tk.px(RADIUS_SM))
-                .border_1()
-                .border_color(if on {
-                    tk.c(|t| t.accent)
-                } else {
-                    tk.c(|t| t.control_stroke.over(t.background))
-                })
-                .bg(tk.c(|t| t.control_fill.over(t.background)))
-                .text_size(tk.px(12.))
-                .text_color(tk.c(|t| t.text_primary))
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, w, cx| pick(this, ix, w, cx)))
-                .child(label.clone().test_text(label))
-        }))
-        .into_any_element()
+    let label = options
+        .iter()
+        .find(|(_, on)| *on)
+        .map(|(l, _)| l.clone())
+        .unwrap_or_else(|| "Select…".to_string());
+    dropdown(
+        Dropdown {
+            trigger: id.into(),
+            list: SharedString::from(format!("{id}-options")).into(),
+            options: options
+                .into_iter()
+                .enumerate()
+                .map(|(ix, (label, on))| ((id, ix).into(), label, on))
+                .collect(),
+            label,
+            open,
+            max_width: None,
+        },
+        tk,
+        window,
+        cx,
+        move |this: &mut LanguageModelsView, cx| {
+            this.open_choice = if this.open_choice == Some(id) {
+                None
+            } else {
+                Some(id)
+            };
+            cx.notify();
+        },
+        move |this: &mut LanguageModelsView, ix, window, cx| {
+            this.open_choice = None;
+            pick(this, ix, window, cx);
+            cx.notify();
+        },
+    )
 }
 
 fn caption(text: &str, tk: &Tokens) -> Div {
@@ -559,7 +591,7 @@ fn labelled(label: &'static str, control: impl IntoElement, tk: &Tokens) -> Div 
 }
 
 impl Render for LanguageModelsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let mut body: Vec<AnyElement> = Vec::new();
         let Some(draft) = self.draft.clone() else {
@@ -626,7 +658,9 @@ impl Render for LanguageModelsView {
                             .iter()
                             .map(|p| (p.name.clone(), default.as_deref() == Some(p.id.as_str())))
                             .collect(),
+                        self.open_choice == Some("lm-default"),
                         &tk,
+                        window,
                         cx,
                         move |this, ix, _, cx| {
                             let id = default_ids[ix].clone();
@@ -652,7 +686,9 @@ impl Render for LanguageModelsView {
                                 )
                             })
                             .collect(),
+                        self.open_choice == Some("lm-profiles"),
                         &tk,
+                        window,
                         cx,
                         move |this, ix, w, cx| this.select(&select_ids[ix].clone(), w, cx),
                     ),
@@ -692,7 +728,9 @@ impl Render for LanguageModelsView {
                             .into_iter()
                             .map(|t| (t.label().to_string(), t == p.transport))
                             .collect(),
+                        self.open_choice == Some("lm-protocol"),
                         &tk,
+                        window,
                         cx,
                         move |this, ix, w, cx| {
                             let id = transport_id.clone();
@@ -763,7 +801,9 @@ impl Render for LanguageModelsView {
                                 .iter()
                                 .map(|s| (s.label().to_string(), *s == p.source))
                                 .collect(),
+                            self.open_choice == Some("lm-source"),
                             &tk,
+                            window,
                             cx,
                             move |this, ix, w, cx| {
                                 let id = source_id.clone();

@@ -378,6 +378,147 @@ pub fn cheatsheet(overrides: &Overrides, available: impl Fn(CommandId) -> bool) 
     groups
 }
 
+/// The exported file: the user's overrides in the WebView's persisted
+/// spelling, `null` for an explicit unbinding (`exportKeybindings`).
+pub fn export(overrides: &Overrides) -> String {
+    serde_json::to_string_pretty(overrides).unwrap_or_else(|_| "{}".into())
+}
+
+/// What an import changed and skipped (`importKeybindings`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Imported {
+    /// The overrides after the import.
+    pub next: Overrides,
+    pub applied: usize,
+    /// Unknown command ids and shortcuts that do not parse.
+    pub invalid: Vec<String>,
+    /// Entries that would collide with a binding the import keeps.
+    pub conflicting: Vec<String>,
+    /// Fixed window chords an accepted binding takes over.
+    pub window_overrides: Vec<String>,
+}
+
+impl Imported {
+    /// The editor's `.import-status` line.
+    pub fn status(&self) -> String {
+        let mut parts = vec![format!("Imported {} shortcuts", self.applied)];
+        for (label, list) in [
+            ("skipped invalid entries", &self.invalid),
+            ("skipped conflicting entries", &self.conflicting),
+            ("overrides window shortcuts", &self.window_overrides),
+        ] {
+            if !list.is_empty() {
+                parts.push(format!("{label}: {}", list.join(", ")));
+            }
+        }
+        parts.join("; ")
+    }
+}
+
+pub const IMPORT_NOT_JSON: &str = "Import failed: file is not valid JSON";
+pub const IMPORT_NOT_OBJECT: &str =
+    "Import failed: expected an object mapping command ids to shortcuts";
+
+fn command_for_key(key: &str) -> Option<CommandId> {
+    COMMANDS.iter().find(|c| c.key == key).map(|c| c.id)
+}
+
+/// Validates and plans an imported keybindings file over `current`
+/// (`importKeybindings` + `planShortcutImport`). Entries for unknown
+/// commands or with unparseable shortcuts are skipped as invalid. The
+/// rest are checked against the final map they would produce, so swaps
+/// and cycles import cleanly; an entry that would still collide with
+/// another command's binding is skipped as conflicting, and the check
+/// repeats, since keeping a skipped entry's old binding can collide with
+/// another accepted one. `Err` carries the failure message.
+pub fn import(current: &Overrides, text: &str) -> Result<Imported, &'static str> {
+    let parsed: serde_json::Value = serde_json::from_str(text).map_err(|_| IMPORT_NOT_JSON)?;
+    let serde_json::Value::Object(entries) = parsed else {
+        return Err(IMPORT_NOT_OBJECT);
+    };
+    let mut invalid = Vec::new();
+    // Command, its key, and the imported binding (GPUI spelling).
+    let mut candidates: Vec<(CommandId, String, Option<String>)> = Vec::new();
+    for (key, value) in entries {
+        let binding = match (command_for_key(&key), &value) {
+            (Some(id), serde_json::Value::Null) => Some((id, None)),
+            (Some(id), serde_json::Value::String(s)) => from_webview(s).map(|k| (id, Some(k))),
+            _ => None,
+        };
+        match binding {
+            Some((id, keys)) => candidates.push((id, key, keys)),
+            None => invalid.push(key),
+        }
+    }
+    let mut conflicting = Vec::new();
+    loop {
+        let bound = |id: CommandId| {
+            candidates
+                .iter()
+                .find(|(c, _, _)| *c == id)
+                .map_or_else(|| effective(current, id), |(_, _, k)| k.clone())
+        };
+        let rejected: Vec<CommandId> = candidates
+            .iter()
+            .filter_map(|(id, _, keys)| {
+                let keys = keys.as_deref()?;
+                COMMANDS
+                    .iter()
+                    .any(|other| {
+                        other.id != *id
+                            && same_class(other.id, *id)
+                            && bound(other.id).is_some_and(|k| overlaps(&k, keys))
+                    })
+                    .then_some(*id)
+            })
+            .collect();
+        if rejected.is_empty() {
+            break;
+        }
+        candidates.retain(|(id, key, _)| {
+            let keep = !rejected.contains(id);
+            if !keep {
+                conflicting.push(key.clone());
+            }
+            keep
+        });
+    }
+    let mut next = current.clone();
+    let mut window_overrides: Vec<String> = Vec::new();
+    for (id, key, keys) in &candidates {
+        match keys {
+            Some(k) => {
+                next = assign(&next, *id, k, &[]);
+                for (alt, alt_keys) in ALT_SHORTCUTS {
+                    let label = spec(*alt).label.to_string();
+                    if same_class(*alt, *id)
+                        && overlaps(alt_keys, k)
+                        && !window_overrides.contains(&label)
+                    {
+                        window_overrides.push(label);
+                    }
+                }
+            }
+            None => {
+                next.insert(key.clone(), None);
+            }
+        }
+    }
+    Ok(Imported {
+        next,
+        applied: candidates.len(),
+        invalid,
+        conflicting,
+        window_overrides,
+    })
+}
+
+/// How long a chord recording waits for its second key
+/// (`CHORD_TIMEOUT_MS` in `domain/shortcut-recording.ts`).
+pub const CHORD_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
+/// The status shown when it gives up.
+pub const CHORD_TIMED_OUT: &str = "Chord recording timed out. Try again.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordMode {
     /// One key press ("Press keys...").
@@ -725,5 +866,117 @@ mod tests {
         ] {
             assert!(!types_in_fields(keys), "{keys}");
         }
+    }
+
+    /// `separate-shortcut-settings.spec.ts` / `custom-chord-recording.spec.ts`:
+    /// an export re-imports after Reset All, swaps import without
+    /// intermediate conflicts, and explicit unbindings survive as `null`.
+    #[test]
+    fn exports_reimport_and_swaps_import_without_intermediate_conflicts() {
+        let swapped = ov(&[
+            ("navigation.goUp", Some("Alt+M B")),
+            ("view.toggleSidebar", Some("Ctrl+Alt+Up")),
+            ("edit.paste", None),
+        ]);
+        let text = export(&swapped);
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["navigation.goUp"], "Alt+M B");
+        assert_eq!(parsed["edit.paste"], serde_json::Value::Null);
+        let done = import(&Overrides::new(), &text).unwrap();
+        assert_eq!(done.next, swapped);
+        assert_eq!(done.status(), "Imported 3 shortcuts");
+        assert_eq!(effective(&done.next, GoUp).as_deref(), Some("alt-m b"));
+        assert_eq!(effective(&done.next, Paste), None);
+        // Importing over the same bindings changes nothing.
+        assert_eq!(import(&swapped, &text).unwrap().next, swapped);
+    }
+
+    #[test]
+    fn imports_skip_invalid_and_conflicting_entries_and_report_them() {
+        let text = r#"{
+            "navigation.goUp": "Ctrl+Shift+Y",
+            "no.suchCommand": "Ctrl+Q",
+            "view.toggleSidebar": "Ctrl+Nonsense+",
+            "edit.copy": 42,
+            "edit.paste": "Alt+M T"
+        }"#;
+        let done = import(&Overrides::new(), text).unwrap();
+        assert_eq!(done.applied, 1);
+        assert_eq!(effective(&done.next, GoUp).as_deref(), Some("ctrl-shift-y"));
+        // Alt+M T is Terminal Here's, which the import keeps.
+        assert_eq!(done.conflicting, ["edit.paste"]);
+        assert_eq!(effective(&done.next, Paste).as_deref(), Some("ctrl-v"));
+        let mut invalid = done.invalid.clone();
+        invalid.sort();
+        assert_eq!(
+            invalid,
+            ["edit.copy", "no.suchCommand", "view.toggleSidebar"]
+        );
+        assert!(done
+            .status()
+            .starts_with("Imported 1 shortcuts; skipped invalid entries: "));
+        assert!(done
+            .status()
+            .ends_with("; skipped conflicting entries: edit.paste"));
+    }
+
+    /// Rejecting one entry keeps its old binding, which can then collide
+    /// with another accepted entry: the plan rechecks until it is stable.
+    #[test]
+    fn a_rejected_entry_that_keeps_its_binding_rejects_what_took_it() {
+        // Go Up takes Terminal Here's keys and Terminal Here moves onto
+        // Paste's, which Paste keeps: Terminal Here is rejected, keeps
+        // Alt+M T, so Go Up must be rejected too.
+        let text = r#"{"navigation.goUp": "Alt+M T", "general.openTerminal": "Ctrl+V"}"#;
+        let done = import(&Overrides::new(), text).unwrap();
+        assert_eq!(done.applied, 0);
+        let mut skipped = done.conflicting.clone();
+        skipped.sort();
+        assert_eq!(skipped, ["general.openTerminal", "navigation.goUp"]);
+        assert_eq!(done.next, Overrides::new());
+        // Freeing Paste's keys in the same file lets both through.
+        let text = r#"{"navigation.goUp": "Alt+M T", "general.openTerminal": "Ctrl+V", "edit.paste": null}"#;
+        let done = import(&Overrides::new(), text).unwrap();
+        assert_eq!((done.applied, done.conflicting.len()), (3, 0));
+        assert_eq!(
+            effective(&done.next, OpenTerminal).as_deref(),
+            Some("ctrl-v")
+        );
+    }
+
+    #[test]
+    fn importing_a_window_chord_prefix_says_which_window_shortcut_it_overrides() {
+        let done = import(&Overrides::new(), r#"{"navigation.goUp": "Ctrl+J M"}"#).unwrap();
+        assert_eq!(
+            done.status(),
+            "Imported 1 shortcuts; overrides window shortcuts: Jobs Panel"
+        );
+        // The fixed chord yields to the user's binding.
+        assert!(!bindings(&done.next)
+            .iter()
+            .any(|(id, k)| *id == OpenJobsPanel && k == "ctrl-j"));
+    }
+
+    #[test]
+    fn malformed_import_files_fail_with_the_webviews_messages() {
+        for (text, message) in [
+            ("{not json", IMPORT_NOT_JSON),
+            ("", IMPORT_NOT_JSON),
+            ("[\"Ctrl+P\"]", IMPORT_NOT_OBJECT),
+            ("null", IMPORT_NOT_OBJECT),
+            ("\"Ctrl+P\"", IMPORT_NOT_OBJECT),
+        ] {
+            assert_eq!(import(&Overrides::new(), text), Err(message), "{text:?}");
+        }
+        // A large file of unknown ids is skipped, not applied.
+        let big: String = format!(
+            "{{{}}}",
+            (0..5000)
+                .map(|i| format!("\"x.{i}\": \"Ctrl+Q\""))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let done = import(&Overrides::new(), &big).unwrap();
+        assert_eq!((done.applied, done.invalid.len()), (0, 5000));
     }
 }

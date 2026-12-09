@@ -13,12 +13,13 @@ use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
 use crate::domain::settings::{
-    visible_sections_for, Control, Section, SettingKey, SettingRow, SettingValue, LAYOUT_OPTIONS,
-    THEME_OPTIONS,
+    visible_sections_for, Control, RowContext, Section, SettingKey, SettingRow, SettingValue,
+    Settings, LAYOUT_OPTIONS, ROWS, SYSTEM_THEME,
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 
 /// What a dialog asks of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +204,20 @@ pub struct SettingsView {
     _sub: Subscription,
     /// Settings → AI → Language models.
     language_models: Entity<crate::ui::ai::language_models::LanguageModelsView>,
+    /// The dropdown whose list is open (`.settings-select`).
+    open_select: Option<SettingKey>,
+    /// One slider per range row (`.range-input`).
+    sliders: Vec<(SettingKey, Entity<SliderState>)>,
+    /// One field per text row (`.text-input`), saved on Enter or blur.
+    texts: Vec<(SettingKey, Entity<InputState>)>,
+    /// Installed terminal emulators for the Terminal Application dropdown,
+    /// probed once when the dialog opens (`listInstalledTerminals`).
+    terminals: Vec<String>,
+    /// The settings the sliders and fields last showed: they follow a
+    /// change made elsewhere (a reset, the other shell), never one of their
+    /// own still in flight.
+    shown: Settings,
+    _controls: Vec<Subscription>,
 }
 
 impl EventEmitter<DialogEvent> for SettingsView {}
@@ -231,6 +246,82 @@ impl SettingsView {
         let caller = crate::model::ai::settings_caller(client);
         let language_models = cx
             .new(|cx| crate::ui::ai::language_models::LanguageModelsView::new(caller, window, cx));
+        let current = AppState::get(cx).settings.clone();
+        let mut controls = Vec::new();
+        let mut sliders = Vec::new();
+        let mut texts = Vec::new();
+        for row in ROWS {
+            let key = row.key;
+            match (row.control, current.get(key)) {
+                (Control::Slider { min, max, step }, SettingValue::Number(n)) => {
+                    let state = cx.new(|_| {
+                        SliderState::new()
+                            .min(min as f32)
+                            .max(max as f32)
+                            .step(step as f32)
+                            .default_value(n.clamp(min as f64, max as f64) as f32)
+                    });
+                    controls.push(cx.subscribe_in(
+                        &state,
+                        window,
+                        move |_, _, ev: &SliderEvent, _, cx| {
+                            let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
+                            let n = SettingValue::Number(v.start() as f64);
+                            if AppState::get(cx).settings.get(key) != n {
+                                // A drag steps many times a second: the file
+                                // is written off the UI thread, latest value
+                                // winning (`writeConfigQueued`).
+                                AppState::update_settings_soon(cx, |s| *s = s.with(key, n));
+                                cx.notify();
+                            }
+                        },
+                    ));
+                    sliders.push((key, state));
+                }
+                (Control::Text { placeholder }, SettingValue::Text(t)) => {
+                    let input = cx.new(|cx| {
+                        let mut st = InputState::new(window, cx).placeholder(placeholder);
+                        st.set_value(t, window, cx);
+                        st
+                    });
+                    // `onchange`: a text row saves when the field commits,
+                    // on Enter or when focus leaves it.
+                    controls.push(cx.subscribe_in(
+                        &input,
+                        window,
+                        move |this, input, ev: &InputEvent, window, cx| {
+                            if matches!(ev, InputEvent::PressEnter { .. }) {
+                                let value = input.read(cx).value().to_string();
+                                this.set(key, SettingValue::Text(value), window, cx);
+                            }
+                        },
+                    ));
+                    let handle = input.read(cx).focus_handle(cx);
+                    let field = input.downgrade();
+                    controls.push(cx.on_blur(&handle, window, move |this, window, cx| {
+                        if let Some(field) = field.upgrade() {
+                            let value = field.read(cx).value().to_string();
+                            this.set(key, SettingValue::Text(value), window, cx);
+                        }
+                    }));
+                    texts.push((key, input));
+                }
+                _ => {}
+            }
+        }
+        let probe = crate::model::platform::spawn(
+            explorer_platform::files::external_apps::list_installed_terminals(),
+        );
+        cx.spawn(async move |this, cx| {
+            if let Ok(found) = probe.await {
+                this.update(cx, |this, cx| {
+                    this.terminals = found;
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -238,7 +329,231 @@ impl SettingsView {
             query: String::new(),
             _sub: sub,
             language_models,
+            open_select: None,
+            sliders,
+            texts,
+            terminals: Vec::new(),
+            shown: current,
+            _controls: controls,
         }
+    }
+
+    /// `(value, label)` choices of a dropdown row, in the WebView's order.
+    pub fn options_for(&self, row: &SettingRow, cx: &App) -> Vec<(String, String)> {
+        let owned = |opts: &[(&str, &str)]| -> Vec<(String, String)> {
+            opts.iter()
+                .map(|(v, l)| (v.to_string(), l.to_string()))
+                .collect()
+        };
+        match row.control {
+            Control::Select(opts) => owned(opts),
+            Control::ThemeSelect => AppState::get(cx)
+                .themes
+                .themes()
+                .iter()
+                .map(|t| (t.id.clone(), t.name.clone()))
+                .chain(std::iter::once((
+                    SYSTEM_THEME.0.to_string(),
+                    SYSTEM_THEME.1.to_string(),
+                )))
+                .collect(),
+            Control::TerminalSelect => {
+                // Auto-detect, then a saved custom command the probe did not
+                // find (so it is not lost from the list), then the probe's.
+                let current = AppState::get(cx).settings.terminal_app.clone();
+                let mut out = vec![(String::new(), "Auto-detect".to_string())];
+                if !current.is_empty() && !self.terminals.contains(&current) {
+                    out.push((current.clone(), current));
+                }
+                out.extend(self.terminals.iter().map(|t| (t.clone(), t.clone())));
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether `key`'s dropdown list is open.
+    pub fn select_open(&self) -> Option<SettingKey> {
+        self.open_select
+    }
+
+    /// Reset All Settings (`RM-27`): every setting back to its default,
+    /// after a confirmation whose default is Cancel. Keyboard shortcuts are
+    /// kept (the shortcut editor's Reset All restores those).
+    fn confirm_reset_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity().downgrade();
+        crate::ui::dialogs::confirm_cancel_first(
+            "Reset all settings?".into(),
+            vec!["Every setting returns to its default. Keyboard shortcuts are kept.".into()],
+            "Reset All Settings".into(),
+            window,
+            cx,
+            move |window, cx| {
+                AppState::reset_settings(cx);
+                me.update(cx, |this, cx| {
+                    this.sync_controls(window, cx);
+                    cx.notify();
+                })
+                .ok();
+            },
+        );
+    }
+
+    /// Sliders and text fields show the stored values (after a reset or an
+    /// outside edit); a field being typed in keeps its text.
+    fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = AppState::get(cx).settings.clone();
+        if settings == self.shown {
+            return;
+        }
+        self.shown = settings.clone();
+        for (key, state) in &self.sliders {
+            if let SettingValue::Number(n) = settings.get(*key) {
+                if state.read(cx).value().start() != n as f32 {
+                    state.update(cx, |st, cx| st.set_value(n as f32, window, cx));
+                }
+            }
+        }
+        for (key, input) in &self.texts {
+            if let SettingValue::Text(t) = settings.get(*key) {
+                let focused = input.read(cx).focus_handle(cx).is_focused(window);
+                if !focused && input.read(cx).value() != t.as_str() {
+                    input.update(cx, |st, cx| st.set_value(t, window, cx));
+                }
+            }
+        }
+    }
+
+    fn render_select(
+        &self,
+        row: &SettingRow,
+        current: &str,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = row.key;
+        let id = row.id();
+        let options = self.options_for(row, cx);
+        let label = options
+            .iter()
+            .find(|(v, _)| v == current)
+            .map(|(_, l)| l.clone())
+            .unwrap_or_else(|| current.to_string());
+        let open = self.open_select == Some(key);
+        let values: Vec<String> = options.iter().map(|(v, _)| v.clone()).collect();
+        dropdown(
+            Dropdown {
+                trigger: SharedString::from(format!("setting-select-{id}")).into(),
+                list: SharedString::from(format!("setting-options-{id}")).into(),
+                options: options
+                    .iter()
+                    .map(|(value, label)| {
+                        (
+                            SharedString::from(format!("setting-opt-{id}-{value}")).into(),
+                            label.clone(),
+                            value == current,
+                        )
+                    })
+                    .collect(),
+                label,
+                open,
+                max_width: Some(CONTROL_WIDTH),
+            },
+            tk,
+            window,
+            cx,
+            move |this: &mut Self, cx| {
+                this.open_select = if this.open_select == Some(key) {
+                    None
+                } else {
+                    Some(key)
+                };
+                cx.notify();
+            },
+            move |this: &mut Self, ix, window, cx| {
+                this.open_select = None;
+                if let Some(value) = values.get(ix) {
+                    this.set(key, SettingValue::Choice(value.clone()), window, cx);
+                }
+                cx.notify();
+            },
+        )
+    }
+
+    fn render_text(
+        &self,
+        row: &SettingRow,
+        current: &str,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = row.key;
+        let id = row.id();
+        let Some((_, input)) = self.texts.iter().find(|(k, _)| *k == key) else {
+            return div().into_any_element();
+        };
+        let focused = input.read(cx).focus_handle(cx).is_focused(window);
+        // `.text-input` (the wallpaper field is `.wallpaper-input`: 200px,
+        // 12px text).
+        let wallpaper = key == SettingKey::BackgroundImage;
+        let field = div()
+            .id(SharedString::from(format!("setting-text-{id}")))
+            .test_support()
+            .w(tk.px(if wallpaper { 200. } else { 160. }))
+            .flex_none()
+            .px(tk.px(12.))
+            .py(tk.px(6.))
+            .rounded(tk.px(RADIUS_SM))
+            .border_1()
+            .border_color(if focused {
+                tk.c(|t| t.accent)
+            } else {
+                tk.c(|t| t.control_stroke.over(t.background))
+            })
+            .bg(tk.c(|t| t.control_fill.over(t.background)))
+            .child(Styled::h(
+                Input::new(input)
+                    .appearance(false)
+                    .px(px(0.))
+                    .py(px(0.))
+                    .text_size(tk.px(if wallpaper { 12. } else { 13. })),
+                tk.px(SEARCH_LINE),
+            ));
+        // `.clear-btn`: clears the wallpaper and its blur.
+        let clear = (wallpaper && !current.is_empty()).then(|| {
+            let critical = tk.c(|t| t.critical);
+            div()
+                .id("setting-clear-background-image")
+                .test_support()
+                .flex_none()
+                .size(tk.px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(tk.px(RADIUS_SM))
+                .border_1()
+                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                .bg(tk.c(|t| t.control_fill.over(t.background)))
+                .text_size(tk.px(12.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .cursor_pointer()
+                .hover(move |s| s.bg(critical).text_color(white()).border_color(critical))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set(key, SettingValue::Text(String::new()), window, cx);
+                    this.sync_controls(window, cx);
+                }))
+                .child("\u{2715}")
+        });
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(tk.px(4.))
+            .child(field)
+            .children(clear)
+            .into_any_element()
     }
 
     pub fn language_models(&self) -> &Entity<crate::ui::ai::language_models::LanguageModelsView> {
@@ -307,14 +622,27 @@ impl SettingsView {
             return;
         }
         cx.stop_propagation();
-        if self.query.is_empty() {
+        // An open dropdown closes first, as a native select does.
+        let closed_dropdown = self.open_select.take().is_some()
+            || self
+                .language_models
+                .update(cx, |lm, cx| lm.close_choice(cx));
+        if closed_dropdown {
+            cx.notify();
+        } else if self.query.is_empty() {
             cx.emit(DialogEvent::Close);
         } else {
             self.set_query("", window, cx);
         }
     }
 
-    fn render_control(&self, row: &SettingRow, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_control(
+        &self,
+        row: &SettingRow,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let key = row.key;
         let id = row.id();
         let value = AppState::get(cx).settings.get(key);
@@ -327,45 +655,25 @@ impl SettingsView {
                     }))
                     .into_any_element()
             }
-            (Control::Select(options), SettingValue::Choice(current)) => {
-                // A segmented control in `.settings-select` chrome.
-                let stroke = tk.c(|t| t.control_stroke.over(t.background));
-                let last = options.len().saturating_sub(1);
-                div()
-                    .flex()
-                    .flex_none()
-                    .rounded(tk.px(RADIUS_SM))
-                    .border_1()
-                    .border_color(stroke)
-                    .bg(tk.c(|t| t.control_fill.over(t.background)))
-                    .overflow_hidden()
-                    .children(options.iter().enumerate().map(|(i, (value, label))| {
-                        let selected = current == *value;
-                        let value = value.to_string();
-                        let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
-                        div()
-                            .id(SharedString::from(format!("setting-opt-{id}-{value}")))
-                            .test_support()
-                            .px(tk.px(12.))
-                            .py(tk.px(5.))
-                            .text_size(tk.px(13.))
-                            .cursor_pointer()
-                            .when(i < last, |d| d.border_r_1().border_color(stroke))
-                            .when(selected, |d| {
-                                d.bg(tk.c(|t| t.accent))
-                                    .text_color(tk.c(|t| t.text_on_accent))
-                                    .font_weight(FontWeight::MEDIUM)
-                            })
-                            .when(!selected, |d| {
-                                d.text_color(tk.c(|t| t.text_primary))
-                                    .hover(move |s| s.bg(hover))
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.set(key, SettingValue::Choice(value.clone()), window, cx)
-                            }))
-                            .child(label.test_text(*label))
-                    }))
-                    .into_any_element()
+            (
+                Control::Select(_) | Control::ThemeSelect | Control::TerminalSelect,
+                SettingValue::Choice(current),
+            ) => self.render_select(row, &current, tk, window, cx),
+            (Control::Slider { .. }, SettingValue::Number(_)) => {
+                match self.sliders.iter().find(|(k, _)| *k == key) {
+                    Some((_, state)) => div()
+                        .id(SharedString::from(format!("setting-slider-{id}")))
+                        .test_support()
+                        // `.range-input`: 140px wide.
+                        .w(tk.px(140.))
+                        .flex_none()
+                        .child(Slider::new(state).horizontal())
+                        .into_any_element(),
+                    None => div().into_any_element(),
+                }
+            }
+            (Control::Text { .. }, SettingValue::Text(current)) => {
+                self.render_text(row, &current, tk, window, cx)
             }
             (Control::Number { min, max, step }, SettingValue::Number(n)) => {
                 // `.setting-number` with stepper buttons either side.
@@ -391,7 +699,7 @@ impl SettingsView {
                         .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
                         .when(!enabled, |d| d.opacity(0.4))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            this.set(key, SettingValue::Number(n + delta), window, cx)
+                            this.set(key, SettingValue::Number(n + delta as f64), window, cx)
                         }))
                         .child(Icon::new(glyph).with_size(tk.px(14.)))
                 };
@@ -400,7 +708,7 @@ impl SettingsView {
                     .flex_none()
                     .items_center()
                     .gap(tk.px(4.))
-                    .child(stepper("dec", IconName::Minus, n > min, -step, cx))
+                    .child(stepper("dec", IconName::Minus, n > min as f64, -step, cx))
                     .child(
                         div()
                             .id(SharedString::from(format!("setting-value-{id}")))
@@ -417,7 +725,7 @@ impl SettingsView {
                             .text_color(tk.c(|t| t.text_primary))
                             .child(shown.clone().test_text(shown)),
                     )
-                    .child(stepper("inc", IconName::Plus, n < max, step, cx))
+                    .child(stepper("inc", IconName::Plus, n < max as f64, step, cx))
                     .into_any_element()
             }
             _ => div().into_any_element(),
@@ -429,17 +737,30 @@ impl SettingsView {
         row: &SettingRow,
         last: bool,
         tk: &Tokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut description = row.description.to_string();
+        let shortcut = row.shortcut.and_then(|id| {
+            crate::domain::keybindings::effective(&AppState::get(cx).store.keybindings, id)
+                .map(|keys| crate::domain::commands::display_shortcut(&keys))
+        });
+        let mut description = crate::domain::settings::shown_description(row, shortcut.as_deref());
         // A WebView theme this shell does not offer by name still draws as
         // the light or dark set its scheme matches.
         if row.key == SettingKey::Theme {
             let theme = AppState::get(cx).settings.theme.clone();
-            if !THEME_OPTIONS.iter().any(|(v, _)| *v == theme) {
+            if !self.options_for(row, cx).iter().any(|(v, _)| *v == theme) {
                 let name = AppState::get(cx).themes.resolve(&theme, false).name.clone();
                 description = format!("{description} (current: \u{201c}{name}\u{201d})");
             }
+        }
+        if row.key == SettingKey::BackgroundOpacity {
+            let pct = AppState::get(cx).settings.background_opacity;
+            description = format!("{description} ({pct}%)");
+        }
+        if row.key == SettingKey::WallpaperBlur {
+            let blur = AppState::get(cx).settings.background_blur;
+            description = format!("{description} ({blur}px)");
         }
         // A user layout (from the layouts folder) is chosen by Switch
         // Layout...; the row names it, and says why a broken one falls back,
@@ -489,7 +810,7 @@ impl SettingsView {
                 // under it, right-aligned.
                 .when(layout_fallback, |d| d.flex_col().items_end().gap(tk.px(6.)))
                 .when(!layout_fallback, |d| d.items_center().justify_end())
-                .child(self.render_control(row, tk, cx))
+                .child(self.render_control(row, tk, window, cx))
                 .when(layout_fallback, |d| {
                     d.child(
                         text_button("setting-layout-reset", "Reset to Default", tk)
@@ -515,6 +836,7 @@ impl SettingsView {
         section: Section,
         rows: &[&'static SettingRow],
         tk: &Tokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let title = section.label();
@@ -550,20 +872,20 @@ impl SettingsView {
                     .font_weight(FontWeight::NORMAL)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenKeybindings)))
                     .into_any_element(),
-                text_button("settings-open-plugins", "Open Plugins", tk)
-                    .test_support()
-                    .mt(tk.px(8.))
-                    .px(tk.px(12.))
-                    .py(tk.px(8.))
-                    .font_weight(FontWeight::NORMAL)
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins)))
-                    .into_any_element(),
             ]
+        } else if section == Section::Plugins {
+            vec![text_button("settings-open-plugins", "Open Plugins", tk)
+                .test_support()
+                .px(tk.px(12.))
+                .py(tk.px(8.))
+                .font_weight(FontWeight::NORMAL)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenPlugins)))
+                .into_any_element()]
         } else {
             let n = rows.len();
             rows.iter()
                 .enumerate()
-                .map(|(i, r)| self.render_row(r, i + 1 == n, tk, cx))
+                .map(|(i, r)| self.render_row(r, i + 1 == n, tk, window, cx))
                 .collect()
         };
         div()
@@ -667,10 +989,154 @@ pub fn toggle_colors(
     }
 }
 
+/// A dropdown's contents: the trigger and list ids, each option's id,
+/// label and whether it is the current one, the trigger's label, and
+/// whether the list is open.
+pub(crate) struct Dropdown {
+    pub trigger: ElementId,
+    pub list: ElementId,
+    pub options: Vec<(ElementId, String, bool)>,
+    pub label: String,
+    pub open: bool,
+    pub max_width: Option<f32>,
+}
+
+/// `.settings-select` (`settings-select.css`): the WebView's `<select>`
+/// chrome as a trigger, and its open list under it, kept inside the
+/// window. `toggle` opens or closes it (a press outside closes it too);
+/// `pick` gets the chosen option's index. Settings rows and the language
+/// model form share it.
+pub(crate) fn dropdown<V: 'static>(
+    d: Dropdown,
+    tk: &Tokens,
+    window: &Window,
+    cx: &mut Context<V>,
+    toggle: impl Fn(&mut V, &mut Context<V>) + Clone + 'static,
+    pick: impl Fn(&mut V, usize, &mut Window, &mut Context<V>) + Clone + 'static,
+) -> AnyElement {
+    let Dropdown {
+        trigger: trigger_id,
+        list: list_id,
+        options,
+        label,
+        open,
+        max_width,
+    } = d;
+    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
+    // 6px 28px 6px 12px, control chrome, the chevron 8px from the right;
+    // accent border while open (focus).
+    let on_toggle = toggle.clone();
+    let trigger = div()
+        .id(trigger_id)
+        .test_support()
+        .relative()
+        .flex()
+        .items_center()
+        .when_some(max_width, |d, w| d.max_w(tk.px(w)))
+        .pl(tk.px(12.))
+        .pr(tk.px(28.))
+        .py(tk.px(6.))
+        .rounded(tk.px(RADIUS_SM))
+        .border_1()
+        .border_color(if open {
+            tk.c(|t| t.accent)
+        } else {
+            tk.c(|t| t.control_stroke.over(t.background))
+        })
+        .bg(tk.c(|t| t.control_fill.over(t.background)))
+        .text_size(tk.px(13.))
+        .line_height(tk.px(16.))
+        .text_color(tk.c(|t| t.text_primary))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .on_click(cx.listener(move |this, _, _, cx| on_toggle(this, cx)))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(label.clone().test_text(label)),
+        )
+        .child(
+            div()
+                .absolute()
+                .right(tk.px(8.))
+                .top_0()
+                .bottom_0()
+                .flex()
+                .items_center()
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(Icon::new(IconName::ChevronDown).with_size(tk.px(12.))),
+        );
+    let list = open.then(|| {
+        let selection = tk.c(|t| t.selection().over(t.background));
+        let row_hover = tk.c(|t| t.hover.over(t.background));
+        // Under the trigger, kept inside the window (it shifts up over
+        // the trigger when the window is too short below it).
+        let room = window.viewport_size().height - px(16.);
+        let close = toggle.clone();
+        deferred(
+            anchored().snap_to_window_with_margin(px(8.)).child(
+                div()
+                    .id(list_id)
+                    .test_support()
+                    .occlude()
+                    .mt(tk.px(4.))
+                    .min_w(tk.px(160.))
+                    .max_h(tk.px(440.).min(room))
+                    .overflow_y_scroll()
+                    .p(tk.px(4.))
+                    .rounded(tk.px(RADIUS_SM))
+                    .bg(tk.c(|t| t.background))
+                    .border_1()
+                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                    .shadow_lg()
+                    .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)))
+                    .children(options.into_iter().enumerate().map(
+                        |(ix, (id, label, selected))| {
+                            let pick = pick.clone();
+                            div()
+                                .id(id)
+                                .test_support()
+                                .flex()
+                                .items_center()
+                                .gap(tk.px(8.))
+                                .px(tk.px(10.))
+                                .py(tk.px(5.))
+                                .rounded(tk.px(4.))
+                                .text_size(tk.px(13.))
+                                .text_color(tk.c(|t| t.text_primary))
+                                .whitespace_nowrap()
+                                .cursor_pointer()
+                                .when(selected, |d| {
+                                    d.bg(selection).font_weight(FontWeight::MEDIUM)
+                                })
+                                .when(!selected, |d| d.hover(move |s| s.bg(row_hover)))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    pick(this, ix, window, cx)
+                                }))
+                                .child(label.clone().test_text(label))
+                        },
+                    )),
+            ),
+        )
+        .with_priority(1)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .child(trigger)
+        .children(list)
+        .into_any_element()
+}
+
 /// `SettingToggle.svelte`: a 44×24 switch; off is the secondary control
 /// fill with an 18px secondary-text knob at the left, on is accent with an
 /// on-accent knob at the right.
 pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
+    let knob = SharedString::from(format!("{id}-knob"));
     div()
         .id(id)
         .flex_none()
@@ -694,6 +1160,8 @@ pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
         })
         .child(
             div()
+                .id(knob)
+                .test_support()
                 .size(tk.px(18.))
                 .rounded_full()
                 .bg(crate::ui::theme::hsla(toggle_colors(on, &tk.t).2)),
@@ -702,12 +1170,18 @@ pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_controls(window, cx);
         let tk = Tokens::get(cx);
         let state = AppState::get(cx);
         let sections = visible_sections_for(
             &self.query,
-            state.platform_material.is_some(),
-            state.settings.translucency,
+            RowContext {
+                is_mac: state.window_os.is_mac(),
+                translucency_available: state.platform_material.is_some(),
+                translucency_on: state.settings.translucency,
+                has_wallpaper: !state.settings.background_image.is_empty(),
+                plugin_terms: crate::ui::plugins::settings_terms(),
+            },
         );
         let error = state.settings_error.clone();
         let n = sections.len();
@@ -718,7 +1192,7 @@ impl Render for SettingsView {
                 div()
                     .w_full()
                     .when(i + 1 < n, |d| d.mb(tk.px(24.)))
-                    .child(self.render_section(*section, rows, &tk, cx))
+                    .child(self.render_section(*section, rows, &tk, window, cx))
                     .into_any_element()
             })
             .collect();
@@ -805,6 +1279,25 @@ impl Render for SettingsView {
                             &self.scroll,
                             &tk,
                         )),
+                )
+                // Reset All Settings (`RM-27`), below the scrolling rows.
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_end()
+                        .px(tk.px(20.))
+                        .py(tk.px(12.))
+                        .border_t_1()
+                        .border_color(tk.c(|t| t.divider.over(t.background)))
+                        .child(
+                            text_button("settings-reset-all", "Reset All Settings", &tk)
+                                .test_support()
+                                .font_weight(FontWeight::NORMAL)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm_reset_all(window, cx)
+                                })),
+                        ),
                 ),
         )
     }

@@ -25,7 +25,7 @@ use explorer_gpui::ui::workspace::{Overlay, WorkspaceView};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
-    SharedString, TestAppContext, WindowBounds, WindowOptions,
+    SharedString, TestAppContext, VisualTestContext, WindowBounds, WindowOptions,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -156,9 +156,42 @@ fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
 
 fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
     let id = ElementId::from(SharedString::from(id.to_string()));
+    // A Settings row outside the scrolled body is scrolled into view first,
+    // as a user would scroll to it.
+    let shift = cx
+        .update_window(fx.handle, |_, w, _| {
+            let body = w.find_all("settings-body").first().map(|b| b.bounds())?;
+            let row = w.try_find(id.clone())?.bounds();
+            if row.bottom() > body.bottom() {
+                Some(-(row.bottom() - body.bottom() + px(16.)))
+            } else if row.top() < body.top() {
+                Some(body.top() - row.top() + px(16.))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    if let Some(dy) = shift {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.scroll(
+                "settings-body",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), dy)),
+                cx,
+            )
+        })
+        .unwrap();
+        settle(cx, fx);
+    }
     cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
         .unwrap();
     settle(cx, fx);
+}
+
+/// Picks `value` from the dropdown of the Settings row `row` (opens its
+/// list, then clicks the option).
+fn choose(cx: &mut TestAppContext, fx: &Fixture, row: &str, value: &str) {
+    click(cx, fx, &format!("setting-select-{row}"));
+    click(cx, fx, &format!("setting-opt-{row}-{value}"));
 }
 
 fn exists(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> bool {
@@ -346,14 +379,29 @@ fn the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes(
     type_text(cx, &fx, "xyznonexistent123");
     assert!(texts_in(cx, &fx, "settings-body").contains(&"No settings match".to_string()));
 
-    // The palette's key, pressed in the dialog, replaces it: one modal at a time.
+    // The dialog owns the keyboard (`resolveWindowKey`: a modal passes every
+    // window key but Escape): neither the palette's key nor Ctrl+T runs.
+    let tabs = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    keys(cx, &fx, "ctrl-shift-p");
+    keys(cx, &fx, "ctrl-t");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),
+        "no palette over Settings"
+    );
+    assert_eq!(overlay(cx, &fx), Some("settings"), "Settings stays open");
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+        tabs,
+        "no tab opens behind it"
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
     keys(cx, &fx, "ctrl-shift-p");
     assert!(
         fx.ws.read_with(cx, |ws, _| ws.picker().is_some()),
-        "the palette opened"
+        "the palette opens once Settings is closed"
     );
-    assert_eq!(overlay(cx, &fx), None, "and the dialog closed");
-    assert!(!exists(cx, &fx, "settings"));
 }
 
 #[gpui_kit::test]
@@ -361,7 +409,7 @@ fn theme_and_zoom_rows_restyle_the_window_and_persist(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
     assert!(!cx.read(|cx| Tokens::get(cx).t.dark));
-    click(cx, &fx, "setting-opt-theme-dark");
+    choose(cx, &fx, "theme", "dark");
     assert!(
         cx.read(|cx| Tokens::get(cx).t.dark),
         "the window turns dark"
@@ -373,12 +421,12 @@ fn theme_and_zoom_rows_restyle_the_window_and_persist(cx: &mut TestAppContext) {
     assert_eq!(file["theme"], Value::from("dark"));
     assert_eq!(file["zoomLevel"], Value::from(110));
     // System follows the window's appearance (light in the test platform).
-    click(cx, &fx, "setting-opt-theme-system");
+    choose(cx, &fx, "theme", "system");
     assert!(!cx.read(|cx| Tokens::get(cx).t.dark));
     let restarted = reloaded(&fx).settings;
     assert_eq!(
         (restarted.theme.as_str(), restarted.zoom_level),
-        ("system", 110)
+        ("system", 110.)
     );
 }
 
@@ -408,7 +456,7 @@ fn default_view_applies_to_new_tabs(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
     type_text(cx, &fx, "default view");
-    click(cx, &fx, "setting-opt-default-view-tiles");
+    choose(cx, &fx, "default-view", "tiles");
     keys(cx, &fx, "escape");
     keys(cx, &fx, "escape");
     run(cx, &fx, CommandId::NewTab);
@@ -443,7 +491,7 @@ fn nav_bar_button_rows_add_and_remove_buttons(cx: &mut TestAppContext) {
 fn recent_items_stepper_clamps_to_its_bounds(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
-    type_text(cx, &fx, "recent items");
+    type_text(cx, &fx, "Recent Items in Sidebar");
     assert_eq!(texts_in(cx, &fx, "setting-value-recent-items"), ["6"]);
     for _ in 0..8 {
         click(cx, &fx, "setting-dec-recent-items");
@@ -548,7 +596,7 @@ fn the_webview_settings_file_is_shared_and_its_other_keys_survive(cx: &mut TestA
     assert!(texts_in(cx, &fx, "setting-theme")
         .iter()
         .any(|t| t == "Theme"));
-    click(cx, &fx, "setting-opt-theme-light");
+    choose(cx, &fx, "theme", "light");
     let file = settings_file(&fx);
     assert_eq!(file["theme"], Value::from("light"));
     assert_eq!(
@@ -757,7 +805,7 @@ fn legacy_gpui_state_settings_move_into_settings_json(cx: &mut TestAppContext) {
     )
     .unwrap();
     let state = cx.update(|_| AppState::new(Some(store_path(&config))));
-    assert!(state.settings.show_hidden && state.settings.zoom_level == 120);
+    assert!(state.settings.show_hidden && state.settings.zoom_level == 120.);
     let settings: Value =
         serde_json::from_slice(&fs::read(config.join("settings.json")).unwrap()).unwrap();
     assert_eq!(settings["showHidden"], Value::Bool(true));
@@ -833,6 +881,400 @@ fn settings_rows_span_the_dialog_and_controls_align(cx: &mut TestAppContext) {
         (centre - window.width / 2.).abs() < px(2.),
         "the dialog is centred"
     );
+}
+
+/// RM-26, RM-28 (`new-features.spec.ts` "theme selector shows available
+/// themes"): the Theme row is a dropdown of every theme the picker offers,
+/// and a choice from it restyles the window and persists.
+#[gpui_kit::test]
+fn the_theme_dropdown_offers_every_theme_and_applies_the_choice(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(
+        !exists(cx, &fx, "setting-options-theme"),
+        "closed until clicked"
+    );
+    click(cx, &fx, "setting-select-theme");
+    let offered = texts_in(cx, &fx, "setting-options-theme");
+    let catalog: Vec<String> = cx.read(|cx| {
+        AppState::get(cx)
+            .themes
+            .themes()
+            .iter()
+            .map(|t| t.name.clone())
+            .collect()
+    });
+    assert!(catalog.len() > 3, "{catalog:?}");
+    for name in &catalog {
+        assert!(offered.contains(name), "{name} offered: {offered:?}");
+    }
+    assert!(offered.iter().any(|t| t.to_lowercase().contains("hacker")));
+    click(cx, &fx, "setting-opt-theme-hacker");
+    assert!(
+        !exists(cx, &fx, "setting-options-theme"),
+        "a choice closes the list"
+    );
+    assert_eq!(settings_file(&fx)["theme"], Value::from("hacker"));
+    assert_eq!(reloaded(&fx).settings.theme, "hacker");
+    let shown = texts_in(cx, &fx, "setting-select-theme");
+    assert!(
+        shown.iter().any(|t| t.to_lowercase().contains("hacker")),
+        "{shown:?}"
+    );
+    assert!(
+        cx.read(|cx| Tokens::get(cx).t.dark),
+        "Hacker is a dark theme"
+    );
+}
+
+/// RM-28: choice rows are dropdowns: Escape closes an open list before it
+/// closes the dialog, and an outside click closes it without choosing.
+#[gpui_kit::test]
+fn a_dropdown_closes_on_escape_or_an_outside_click_without_choosing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "default view");
+    click(cx, &fx, "setting-select-default-view");
+    assert_eq!(
+        texts_in(cx, &fx, "setting-options-default-view"),
+        ["Details", "List", "Tiles"]
+    );
+    keys(cx, &fx, "escape");
+    assert!(!exists(cx, &fx, "setting-options-default-view"));
+    assert_eq!(overlay(cx, &fx), Some("settings"), "the dialog stays");
+    click(cx, &fx, "setting-select-default-view");
+    click(cx, &fx, "settings-filter");
+    assert!(!exists(cx, &fx, "setting-options-default-view"));
+    assert_eq!(settings_file_or_empty(&fx).get("viewMode"), None);
+    assert_rows_span_and_align(
+        cx,
+        &fx,
+        "settings-body",
+        &[(
+            "setting-default-view".into(),
+            "setting-control-default-view".into(),
+        )],
+    );
+}
+
+/// Sets the Settings filter (as typing into it would), so a row below the
+/// fold is in view.
+fn filter_settings(cx: &mut TestAppContext, fx: &Fixture, query: &str) {
+    let ws = fx.ws.clone();
+    cx.update_window(fx.handle, |_, w, cx| {
+        if let Some(Overlay::Settings(v)) = ws.read(cx).overlay().cloned() {
+            v.update(cx, |v, cx| v.set_query(query, w, cx));
+        }
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn settings_file_or_empty(fx: &Fixture) -> serde_json::Map<String, Value> {
+    fs::read(fx.config.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// RM-28: Preview Font Size is a slider (8-24, `SettingsDialog.svelte`):
+/// a press on the track sets the size there, the description names it, and
+/// it persists.
+#[gpui_kit::test]
+fn preview_font_size_is_a_slider(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "preview font");
+    let track = bounds(cx, &fx, "setting-slider-preview-font-size").expect("a slider");
+    assert!(
+        (track.size.width - px(140.)).abs() < px(1.),
+        "`.range-input` is 140px: {track:?}"
+    );
+    assert!(
+        !exists(cx, &fx, "setting-inc-preview-font-size"),
+        "not a stepper"
+    );
+    let id = ElementId::from(SharedString::from("setting-slider-preview-font-size"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(track.size.width - px(1.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.preview_font_size),
+        24.0
+    );
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(px(0.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.preview_font_size),
+        8.0
+    );
+    assert!(texts_in(cx, &fx, "setting-preview-font-size")
+        .iter()
+        .any(|t| t.ends_with("(8px)")));
+    assert_eq!(settings_file(&fx)["previewFontSize"], Value::from(8.0));
+}
+
+/// RM-25: every row the WebView's Settings offers appears, rows for
+/// features this shell has not ported included, each wired to its key in
+/// the shared `settings.json`.
+#[gpui_kit::test]
+fn the_webview_only_rows_appear_and_store_their_settings(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    for id in [
+        "icon-theme",
+        "auto-enter-single-subdir",
+        "auto-update",
+        "default-pane-layout",
+        "show-manually-hidden",
+        "quick-open-debug",
+        "warm-window",
+        "background-opacity",
+        "background-image",
+        "terminal-app",
+        "ffmpeg-path",
+    ] {
+        assert!(exists(cx, &fx, &format!("setting-{id}")), "{id} has a row");
+    }
+    // Switches.
+    for (query, id) in [
+        ("Install Updates Automatically", "auto-update"),
+        ("Auto-Enter Single Subfolder", "auto-enter-single-subdir"),
+        ("Pre-warm New Windows", "warm-window"),
+    ] {
+        filter_settings(cx, &fx, query);
+        click(cx, &fx, &format!("setting-toggle-{id}"));
+    }
+    let file = settings_file(&fx);
+    assert_eq!(
+        (
+            &file["autoUpdate"],
+            &file["autoEnterSingleSubdir"],
+            &file["warmWindow"]
+        ),
+        (&Value::Bool(false), &Value::Bool(true), &Value::Bool(false))
+    );
+    // Dropdowns.
+    filter_settings(cx, &fx, "Icon Theme");
+    choose(cx, &fx, "icon-theme", "minimal");
+    assert_eq!(settings_file(&fx)["iconTheme"], Value::from("minimal"));
+    filter_settings(cx, &fx, "Terminal Application");
+    click(cx, &fx, "setting-select-terminal-app");
+    assert_eq!(
+        texts_in(cx, &fx, "setting-options-terminal-app")
+            .first()
+            .map(String::as_str),
+        Some("Auto-detect")
+    );
+    keys(cx, &fx, "escape");
+    // The wallpaper field saves on Enter, then Wallpaper Blur appears; the
+    // clear button empties both.
+    filter_settings(cx, &fx, "Background Image");
+    assert!(!exists(cx, &fx, "setting-wallpaper-blur"));
+    click(cx, &fx, "setting-text-background-image");
+    type_text(cx, &fx, "/pictures/wall.png");
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        settings_file(&fx)["backgroundImage"],
+        Value::from("/pictures/wall.png")
+    );
+    assert!(
+        exists(cx, &fx, "setting-wallpaper-blur"),
+        "blur shows with a wallpaper"
+    );
+    click(cx, &fx, "setting-clear-background-image");
+    assert_eq!(settings_file(&fx)["backgroundImage"], Value::from(""));
+    assert!(!exists(cx, &fx, "setting-wallpaper-blur"));
+    // A field also saves when it loses focus.
+    // Focus and blur reach their listeners only in an active window.
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    filter_settings(cx, &fx, "ffmpeg for video");
+    click(cx, &fx, "setting-text-ffmpeg-path");
+    type_text(cx, &fx, "/opt/ffmpeg");
+    click(cx, &fx, "settings-filter");
+    assert_eq!(settings_file(&fx)["ffmpegPath"], Value::from("/opt/ffmpeg"));
+    let restarted = reloaded(&fx).settings;
+    assert_eq!(
+        (
+            restarted.icon_theme.as_str(),
+            restarted.ffmpeg_path.as_str(),
+            restarted.auto_update
+        ),
+        ("minimal", "/opt/ffmpeg", false)
+    );
+    filter_settings(cx, &fx, "");
+    assert_rows_span_and_align(
+        cx,
+        &fx,
+        "settings-body",
+        &[
+            "icon-theme",
+            "auto-update",
+            "ffmpeg-path",
+            "background-image",
+            "terminal-app",
+        ]
+        .iter()
+        .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
+        .collect::<Vec<_>>(),
+    );
+}
+
+/// The New Pane Layout row decides where New Pane puts the pane (#228):
+/// dwindle splits a wide window sideways, Split Down always stacks.
+#[gpui_kit::test]
+fn the_new_pane_layout_row_places_new_panes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let second = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, _| {
+            let rects = ws.workspace().active_tab().root.rects();
+            let (_, x, y, _, _) = rects[1];
+            (x > 0.01, y > 0.01)
+        })
+    };
+    run(cx, &fx, CommandId::NewPane);
+    assert_eq!(
+        second(cx),
+        (true, false),
+        "dwindle: beside, in a wide window"
+    );
+    run(cx, &fx, CommandId::ClosePane);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "new pane layout");
+    choose(cx, &fx, "default-pane-layout", "down");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(settings_file(&fx)["defaultPaneLayout"], Value::from("down"));
+    run(cx, &fx, CommandId::NewPane);
+    assert_eq!(second(cx), (false, true), "Split Down: below");
+}
+
+/// RM-27 (`new-features.spec.ts` "all settings reset"): Reset All Settings
+/// asks first (Cancel keeps everything), then returns every setting to its
+/// default, in the window and the shared file, keeping custom shortcuts.
+#[gpui_kit::test]
+fn reset_all_settings_restores_the_defaults_after_confirming(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    filter_settings(cx, &fx, "refresh");
+    click(cx, &fx, "setting-toggle-nav-refresh");
+    filter_settings(cx, &fx, "Show Hidden Files");
+    click(cx, &fx, "setting-toggle-show-hidden");
+    filter_settings(cx, &fx, "");
+    choose(cx, &fx, "theme", "dark");
+    cx.update(|cx| {
+        let mut ov = AppState::get(cx).store.keybindings.clone();
+        ov.insert("navigation.goUp".into(), Some("Ctrl+Shift+Y".into()));
+        AppState::set_keybindings(cx, ov);
+    });
+    assert!(names(cx, &fx).contains(&".hidden".to_string()));
+    click(cx, &fx, "settings-reset-all");
+    assert!(exists(cx, &fx, "confirm-ok"), "asks first");
+    click(cx, &fx, "confirm-cancel");
+    assert!(
+        cx.read(|cx| AppState::get(cx).settings.show_hidden),
+        "Cancel keeps it"
+    );
+    click(cx, &fx, "settings-reset-all");
+    click(cx, &fx, "confirm-ok");
+    let now = cx.read(|cx| AppState::get(cx).settings.clone());
+    let mut defaults = explorer_gpui::domain::settings::Settings::default();
+    defaults.sanitize();
+    assert_eq!(now, defaults);
+    assert!(
+        !names(cx, &fx).contains(&".hidden".to_string()),
+        "the listing follows"
+    );
+    assert!(!cx.read(|cx| Tokens::get(cx).t.dark), "back to light");
+    let file = settings_file(&fx);
+    assert_eq!(file["showHidden"], Value::Bool(false));
+    assert_eq!(file["navBarButtons"]["refresh"], Value::Bool(false));
+    assert_eq!(reloaded(&fx).settings, defaults, "survives a restart");
+    assert_eq!(
+        reloaded(&fx).store.keybindings.get("navigation.goUp"),
+        Some(&Some("Ctrl+Shift+Y".to_string())),
+        "shortcuts are not settings"
+    );
+    assert_eq!(overlay(cx, &fx), Some("settings"));
+}
+
+/// A:032, RM-22: every switch in Settings has a palette command, and each
+/// generated toggle flips its setting and persists it.
+#[gpui_kit::test]
+fn palette_toggles_flip_every_generated_setting(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::{setting_toggle, spec};
+    let fx = fixture(cx);
+    let generated = [
+        CommandId::ToggleRowThumbnails,
+        CommandId::ToggleConfirmDelete,
+        CommandId::ToggleRecycleBin,
+        CommandId::ToggleQuickOpenDebug,
+        CommandId::ToggleYaziNavigation,
+        CommandId::ToggleAutoEnterSingleSubdir,
+        CommandId::ToggleTabTitleGitRoot,
+        CommandId::TogglePremiumTheme,
+        CommandId::ToggleTerminalFollowsExplorer,
+        CommandId::ToggleExplorerFollowsTerminal,
+        CommandId::ToggleAutoUpdate,
+        CommandId::ToggleOsRecentSources,
+    ];
+    for id in generated {
+        let key = setting_toggle(id).expect("a settings toggle");
+        let before = cx.read(|cx| AppState::get(cx).settings.get(key));
+        run(cx, &fx, id);
+        let after = cx.read(|cx| AppState::get(cx).settings.get(key));
+        assert_ne!(before, after, "{} flips its setting", spec(id).label);
+        assert_eq!(
+            reloaded(&fx).settings.get(key),
+            after,
+            "{} persists",
+            spec(id).label
+        );
+    }
+    // RM-22: Date opened's OS source is reachable from the palette.
+    run(cx, &fx, CommandId::CommandPalette);
+    type_text(cx, &fx, "os recent files");
+    let rows = fx.ws.read_with(cx, |ws, cx| {
+        ws.picker()
+            .map(|p| p.read(cx).item_labels())
+            .unwrap_or_default()
+    });
+    assert!(
+        rows.iter()
+            .any(|l| l == "Toggle Use OS Recent Files for Date Opened"),
+        "{rows:?}"
+    );
+}
+
+/// C:3b5f07426: QuickOpen Debug Scores is a Settings switch, and it shows
+/// Quick Open's score breakdown.
+#[gpui_kit::test]
+fn the_quick_open_debug_row_shows_the_score_breakdown(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "quickopen debug");
+    click(cx, &fx, "setting-toggle-quick-open-debug");
+    assert_eq!(settings_file(&fx)["quickOpenDebug"], Value::Bool(true));
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "alpha");
+    let lines = texts_in(cx, &fx, "quick-open-debug-0");
+    assert!(lines.iter().any(|l| l.starts_with("name:")), "{lines:?}");
 }
 
 // ── Keyboard Shortcuts editor ─────────────────────────────────────────────
@@ -1152,7 +1594,7 @@ fn ctrl_slash_opens_the_cheatsheet_with_live_bindings(cx: &mut TestAppContext) {
 fn the_cheatsheet_is_80vh_times_the_zoom_and_centred(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     for (zoom, height) in [(100u32, 0.8 * 900.), (140, 0.8 * 900. * 1.4)] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         settle(cx, &fx);
         run(cx, &fx, CommandId::ShortcutCheatsheet);
         let card = bounds(cx, &fx, "cheatsheet").expect("card");
@@ -1266,4 +1708,539 @@ fn a_missing_layout_explains_its_fallback_and_resets_to_default(cx: &mut TestApp
         !exists(cx, &fx, "setting-layout-reset"),
         "nothing left to reset"
     );
+}
+
+/// LB:settings-toggle-styling (`settings-toggle-styling.spec.ts`): the
+/// Premium Theme Effects row's switch is a complete 44x24 track with an
+/// 18px knob 2px inside its border, which moves 20px to the right and
+/// changes colour when turned on; the choice is saved.
+#[gpui_kit::test]
+fn the_premium_theme_switch_is_a_complete_switch_that_slides_on(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    filter_settings(cx, &fx, "Premium Theme Effects");
+    let track = bounds(cx, &fx, "setting-toggle-premium-theme").expect("the switch");
+    let off = bounds(cx, &fx, "setting-toggle-premium-theme-knob").expect("its knob");
+    assert_eq!((track.size.width, track.size.height), (px(44.), px(24.)));
+    assert_eq!((off.size.width, off.size.height), (px(18.), px(18.)));
+    // 1px border, then the WebView's 2px inset.
+    assert_eq!(off.origin.y - track.origin.y, px(3.));
+    assert_eq!(off.origin.x - track.origin.x, px(3.));
+    click(cx, &fx, "setting-toggle-premium-theme");
+    assert_eq!(settings_file(&fx)["premiumTheme"], Value::from(true));
+    let on = bounds(cx, &fx, "setting-toggle-premium-theme-knob").expect("its knob");
+    assert_eq!(on.origin.x - off.origin.x, px(20.), "the knob slides right");
+    assert_eq!((on.size.width, on.size.height), (px(18.), px(18.)));
+}
+
+/// LB:separate-shortcut-settings, LB:custom-chord-recording
+/// (`separate-shortcut-settings.spec.ts` "export, import and reset",
+/// `custom-chord-recording.spec.ts` "exported binding swaps import after
+/// Reset All"): Export saves the overrides as the WebView's JSON, Import
+/// restores them after a reset and reports what it applied or skipped,
+/// and a broken file changes nothing.
+#[gpui_kit::test]
+fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    type_text(cx, &fx, "Go Up");
+    record(cx, &fx, "navigation.goUp", false);
+    keys(cx, &fx, "ctrl-shift-y");
+    assert_eq!(shown_shortcut(cx, &fx, "navigation.goUp"), ["Ctrl+Shift+Y"]);
+    let exported = fx.config.with_file_name("exported.json");
+    click(cx, &fx, "kb-export");
+    let target = exported.clone();
+    cx.simulate_new_path_selection(move |_| Some(target));
+    settle(cx, &fx);
+    let file: Value = serde_json::from_str(&fs::read_to_string(&exported).unwrap()).unwrap();
+    assert_eq!(file, serde_json::json!({"navigation.goUp": "Ctrl+Shift+Y"}));
+
+    click(cx, &fx, "kb-reset-navigation.goUp");
+    assert_eq!(shown_shortcut(cx, &fx, "navigation.goUp"), ["Ctrl+Alt+Up"]);
+    let import = |cx: &mut TestAppContext, path: PathBuf| {
+        click(cx, &fx, "kb-import");
+        assert!(cx.did_prompt_for_paths(), "the picker opened");
+        cx.simulate_path_prompt_response(move |_| Some(vec![path]));
+        settle(cx, &fx);
+    };
+    import(cx, exported.clone());
+    assert_eq!(
+        texts_in(cx, &fx, "kb-import-status"),
+        ["Imported 1 shortcuts"]
+    );
+    assert_eq!(shown_shortcut(cx, &fx, "navigation.goUp"), ["Ctrl+Shift+Y"]);
+    assert_eq!(
+        state_file(&fx)["keybindings"]["navigation.goUp"],
+        Value::from("Ctrl+Shift+Y")
+    );
+
+    // Swapped defaults import after Reset All without a conflict between
+    // the two halves; an unknown id is reported, not applied.
+    click(cx, &fx, "kb-reset-all");
+    let swap = fx.config.with_file_name("swap.json");
+    fs::write(
+        &swap,
+        r#"{"navigation.goUp": "Alt+M B", "view.toggleSidebar": "Ctrl+Alt+Up", "no.such": "Ctrl+Q"}"#,
+    )
+    .unwrap();
+    import(cx, swap);
+    assert_eq!(
+        texts_in(cx, &fx, "kb-import-status"),
+        ["Imported 2 shortcuts; skipped invalid entries: no.such"]
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+    let sidebar = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_sidebar);
+    let before = sidebar(cx);
+    keys(cx, &fx, "ctrl-alt-up");
+    assert_ne!(sidebar(cx), before, "Ctrl+Alt+Up now toggles the sidebar");
+
+    // A file that is not JSON changes nothing.
+    run(cx, &fx, CommandId::OpenKeybindings);
+    let broken = fx.config.with_file_name("broken.json");
+    fs::write(&broken, "{ not json").unwrap();
+    let saved = state_file(&fx)["keybindings"].clone();
+    import(cx, broken);
+    assert_eq!(
+        texts_in(cx, &fx, "kb-import-status"),
+        ["Import failed: file is not valid JSON"]
+    );
+    assert_eq!(state_file(&fx)["keybindings"], saved);
+}
+
+/// LB:custom-chord-recording (`custom-chord-recording.spec.ts` "recorder
+/// timeout, outside focus, and window blur retire unfinished edits"): a
+/// chord's second key has 1.5 s; a click outside the recording row and
+/// leaving the window also cancel, and nothing is saved.
+#[gpui_kit::test]
+fn an_unfinished_chord_times_out_and_outside_clicks_or_blur_cancel_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    run(cx, &fx, CommandId::OpenKeybindings);
+    type_text(cx, &fx, "Go Up");
+    let recording = |cx: &mut TestAppContext| exists(cx, &fx, "kb-status-navigation.goUp");
+
+    record(cx, &fx, "navigation.goUp", true);
+    keys(cx, &fx, "alt-m");
+    assert_eq!(
+        texts_in(cx, &fx, "kb-status-navigation.goUp"),
+        ["Alt+M \u{2014} Press second key\u{2026}"]
+    );
+    cx.executor().advance_clock(Duration::from_millis(1400));
+    settle(cx, &fx);
+    assert!(recording(cx), "still waiting before 1.5 s");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(!recording(cx), "the chord timed out");
+    assert_eq!(
+        texts_in(cx, &fx, "kb-recording-status"),
+        ["Chord recording timed out. Try again."]
+    );
+    // The next key is typing again, not a recording.
+    assert_eq!(editor_query(cx, &fx), "Go Up");
+
+    record(cx, &fx, "navigation.goUp", true);
+    assert!(
+        !exists(cx, &fx, "kb-recording-status"),
+        "a new recording clears it"
+    );
+    keys(cx, &fx, "alt-m");
+    click(cx, &fx, "kb-search");
+    assert!(!recording(cx), "a click outside the row cancels");
+    cx.executor().advance_clock(Duration::from_millis(2000));
+    settle(cx, &fx);
+    assert!(
+        !exists(cx, &fx, "kb-recording-status"),
+        "a cancelled chord never times out"
+    );
+
+    record(cx, &fx, "navigation.goUp", true);
+    keys(cx, &fx, "alt-m");
+    VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    assert!(!recording(cx), "leaving the window cancels");
+    assert_eq!(
+        state_file(&fx)
+            .get("keybindings")
+            .cloned()
+            .unwrap_or_default(),
+        serde_json::json!({})
+    );
+}
+
+/// LB:separate-shortcut-settings (`separate-shortcut-settings.spec.ts`
+/// "dedicated editor stays keyboard accessible in a small window"): at
+/// 640x480 and 150% zoom the editor and Settings each fit the window with
+/// their close buttons showing, open with the search taking keys, and
+/// Settings' link and the cheatsheet's both open the editor.
+#[gpui_kit::test]
+fn the_editor_and_settings_fit_a_small_zoomed_window(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, Some(r#"{"zoomLevel": 150}"#));
+    VisualTestContext::from_window(fx.handle, cx).simulate_resize(size(px(640.), px(480.)));
+    settle(cx, &fx);
+    let window = Bounds {
+        origin: Point::default(),
+        size: size(px(640.), px(480.)),
+    };
+    let inside = |b: Bounds<Pixels>| {
+        b.left() >= px(0.)
+            && b.top() >= px(0.)
+            && b.right() <= window.right()
+            && b.bottom() <= window.bottom()
+    };
+
+    run(cx, &fx, CommandId::OpenKeybindings);
+    let card = bounds(cx, &fx, "keybindings").unwrap();
+    assert!(inside(card), "{card:?}");
+    assert!(inside(bounds(cx, &fx, "kb-reset-all").unwrap()));
+    assert!(inside(bounds(cx, &fx, "keybindings-close").unwrap()));
+    assert!(inside(bounds(cx, &fx, "kb-export").unwrap()));
+    type_text(cx, &fx, "Go Up");
+    assert_eq!(editor_query(cx, &fx), "Go Up", "the search has the keys");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+
+    keys(cx, &fx, "ctrl-,");
+    let card = bounds(cx, &fx, "settings").unwrap();
+    assert!(inside(card), "{card:?}");
+    assert!(inside(bounds(cx, &fx, "settings-close").unwrap()));
+    type_text(cx, &fx, "Keyboard Shortcuts");
+    // Other rows' descriptions match too, as in the WebView: scroll down.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.scroll(
+            "settings-body",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    click(cx, &fx, "settings-open-keybindings");
+    assert_eq!(overlay(cx, &fx), Some("keybindings"));
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+
+    keys(cx, &fx, "ctrl-/");
+    assert_eq!(overlay(cx, &fx), Some("cheatsheet"));
+    click(cx, &fx, "cheatsheet-edit");
+    assert_eq!(overlay(cx, &fx), Some("keybindings"));
+}
+
+/// LB:custom-chord-recording (`custom-chord-recording.spec.ts` "configured
+/// Ctrl+J M navigates instead of opening Jobs"): a chord on the Jobs
+/// Panel's window key is reported when recorded and imported, and once
+/// accepted it navigates instead of opening the panel.
+#[gpui_kit::test]
+fn a_chord_on_a_window_key_says_so_and_then_runs_instead_of_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pane_path = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane().read(cx).state.path().to_string()
+        })
+    };
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let alpha = s(&fx.root.join("alpha"));
+    pane.update(cx, |p, cx| p.navigate(&alpha, cx));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    type_text(cx, &fx, "Go Up");
+    record(cx, &fx, "navigation.goUp", true);
+    keys(cx, &fx, "ctrl-j");
+    keys(cx, &fx, "m");
+    let warning = texts_in(cx, &fx, "kb-conflict-navigation.goUp");
+    assert!(
+        warning.iter().any(|t| t.contains("Jobs Panel")),
+        "{warning:?}"
+    );
+    click(cx, &fx, "kb-cancel-navigation.goUp");
+    assert_eq!(
+        state_file(&fx)
+            .get("keybindings")
+            .cloned()
+            .unwrap_or_default(),
+        serde_json::json!({})
+    );
+
+    let file = fx.config.with_file_name("window-chord.json");
+    fs::write(&file, r#"{"navigation.goUp": "Ctrl+J M"}"#).unwrap();
+    click(cx, &fx, "kb-import");
+    cx.simulate_path_prompt_response(move |_| Some(vec![file]));
+    settle(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "kb-import-status"),
+        ["Imported 1 shortcuts; overrides window shortcuts: Jobs Panel"]
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+    keys(cx, &fx, "ctrl-j");
+    keys(cx, &fx, "m");
+    assert_eq!(pane_path(cx), s(&fx.root), "Go Up ran");
+    assert_eq!(overlay(cx, &fx), None, "the Jobs Panel stayed closed");
+}
+
+/// Review follow-up: Reset All leaves `settings.json` as the WebView's
+/// `reset()` would (every `DEFAULT_SETTINGS` key written, the shell's
+/// unmodelled and rejected values included; `sidebarWidth`, `millerWidth`
+/// and unknown keys kept).
+#[gpui_kit::test]
+fn reset_all_leaves_the_file_as_the_webview_reset_does(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Some(
+            r#"{"zoomLevel": 125.5, "backgroundBlur": 2.5, "pluginsEnabled": {"demo": true},
+                "defaultFileView": "trace", "showHidden": true, "sidebarWidth": 300,
+                "millerWidth": 333, "custom": 1, "settingsVersion": 3}"#,
+        ),
+    );
+    run(cx, &fx, CommandId::OpenSettings);
+    click(cx, &fx, "settings-reset-all");
+    click(cx, &fx, "confirm-ok");
+    let file = settings_file(&fx);
+    assert_eq!(file["zoomLevel"], serde_json::json!(100));
+    assert_eq!(file["backgroundBlur"], serde_json::json!(0));
+    assert_eq!(file["pluginsEnabled"], serde_json::json!({}));
+    assert_eq!(file["defaultFileView"], serde_json::json!(""));
+    assert_eq!(file["showHidden"], serde_json::json!(false));
+    assert_eq!(file["sidebarWidth"], serde_json::json!(300));
+    assert_eq!(file["millerWidth"], serde_json::json!(333));
+    assert_eq!(file["custom"], serde_json::json!(1));
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.sidebar_width),
+        300.0,
+        "the shell keeps the sidebar width too"
+    );
+}
+
+/// Item 8 (RM-25): a zoom, opacity or blur the WebView accepts shows as the
+/// WebView shows it, fraction and all, and Zoom steps from where it stands
+/// (`zoomIn`: 125.5 → 135.5).
+#[gpui_kit::test]
+fn fractional_zoom_opacity_and_blur_show_as_stored(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Some(
+            r#"{"zoomLevel": 125.5, "backgroundOpacity": 33.5, "backgroundImage": "/w.png", "backgroundBlur": 2.5}"#,
+        ),
+    );
+    assert_eq!(cx.read(|cx| Tokens::get(cx).scale), 1.255);
+    run(cx, &fx, CommandId::OpenSettings);
+    assert_eq!(texts_in(cx, &fx, "setting-value-zoom"), ["125.5"]);
+    assert!(texts_in(cx, &fx, "setting-background-opacity")
+        .iter()
+        .any(|t| t.ends_with("(33.5%)")));
+    assert!(texts_in(cx, &fx, "setting-wallpaper-blur")
+        .iter()
+        .any(|t| t.ends_with("(2.5px)")));
+    keys(cx, &fx, "escape");
+    run(cx, &fx, CommandId::ZoomIn);
+    run(cx, &fx, CommandId::OpenSettings);
+    assert_eq!(texts_in(cx, &fx, "setting-value-zoom"), ["135.5"]);
+    assert_eq!(settings_file(&fx)["zoomLevel"], Value::from(135.5));
+    assert_eq!(
+        settings_file(&fx)["backgroundOpacity"],
+        Value::from(33.5),
+        "an untouched fraction stays"
+    );
+}
+
+/// Item 6: a slider step writes `settings.json` off the UI thread, as the
+/// WebView's `writeConfigQueued` does: the press changes the setting at
+/// once and leaves the file as it was; the write lands when the background
+/// work runs.
+#[gpui_kit::test]
+fn a_slider_step_writes_the_file_off_the_ui_thread(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "preview font");
+    let track = bounds(cx, &fx, "setting-slider-preview-font-size").expect("a slider");
+    let before = settings_file_or_empty(&fx).get("previewFontSize").cloned();
+    let id = ElementId::from(SharedString::from("setting-slider-preview-font-size"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(track.size.width - px(1.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.preview_font_size),
+        24.0,
+        "the setting changes at once"
+    );
+    assert_eq!(
+        settings_file_or_empty(&fx).get("previewFontSize").cloned(),
+        before,
+        "the UI thread did not write the file"
+    );
+    settle(cx, &fx);
+    assert_eq!(settings_file(&fx)["previewFontSize"].as_f64(), Some(24.));
+}
+
+/// Item 6: background slider writes are latest-wins against every other
+/// write: steps made in one cycle go out as their last value, and a write
+/// made on the UI thread after a step is not overwritten by that step's
+/// older background write.
+#[gpui_kit::test]
+fn background_settings_writes_never_land_over_newer_ones(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| {
+        for opacity in [40., 45., 50., 55.] {
+            AppState::update_settings_soon(cx, |s| s.background_opacity = opacity);
+        }
+    });
+    settle(cx, &fx);
+    assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(55));
+
+    // The step's write is started (its cycle ended) but has not run yet.
+    cx.update(|cx| AppState::update_settings_soon(cx, |s| s.background_opacity = 30.));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.background_opacity = 70.));
+    assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(70));
+    settle(cx, &fx);
+    assert_eq!(
+        settings_file(&fx)["backgroundOpacity"],
+        Value::from(70),
+        "the older background write did not land over it"
+    );
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.background_opacity),
+        70.
+    );
+
+    // Review A: a step's write started before the WebView's edit was
+    // reloaded never merges the older settings over the adopted edit.
+    cx.update(|cx| AppState::update_settings_soon(cx, |s| s.background_opacity = 35.));
+    let mut on_disk = settings_file(&fx);
+    on_disk["theme"] = Value::from("dark");
+    fs::write(fx.config.join("settings.json"), on_disk.to_string()).unwrap();
+    cx.update(AppState::reload_settings);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.theme.clone()),
+        "dark"
+    );
+    settle(cx, &fx);
+    assert_eq!(settings_file(&fx)["theme"], Value::from("dark"));
+    assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(35));
+
+    // Quitting writes a step still waiting for its background write.
+    cx.update(|cx| {
+        AppState::update_settings_soon(cx, |s| s.background_opacity = 25.);
+        AppState::app_quitting(cx);
+    });
+    assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(25));
+}
+
+fn plugin_active(cx: &mut TestAppContext, id: &str) -> bool {
+    cx.read(|cx| AppState::get(cx).plugins.registry.owner(id).is_some())
+}
+
+/// Item 7: a built-in plugin's switch is stored where the WebView keeps it,
+/// `pluginsEnabled` in `settings.json` (`setPluginEnabled`: the id with its
+/// state, off included), not in this shell's own state file.
+#[gpui_kit::test]
+fn plugin_switches_are_stored_in_settings_json(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("demo", true, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        settings_file(&fx)["pluginsEnabled"],
+        serde_json::json!({"demo": true})
+    );
+    cx.update(|cx| explorer_gpui::ui::plugins::set_enabled("demo", false, cx));
+    settle(cx, &fx);
+    assert_eq!(
+        settings_file(&fx)["pluginsEnabled"],
+        serde_json::json!({"demo": false})
+    );
+    assert!(
+        state_file(&fx)
+            .get("plugins")
+            .is_none_or(|p| p.get("demo").is_none()),
+        "not in gpui-state.json"
+    );
+}
+
+/// Item 7: a switch the WebView (or a hand edit) makes reaches this shell:
+/// read at start, and applied live when `settings.json` changes.
+#[gpui_kit::test]
+fn a_plugin_switched_in_settings_json_applies(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Some(r#"{"pluginsEnabled": {"demo": true, "bad": "yes"}}"#),
+    );
+    assert!(plugin_active(cx, "demo"), "read at start");
+    fs::write(
+        fx.config.join("settings.json"),
+        r#"{"pluginsEnabled": {"demo": false}}"#,
+    )
+    .unwrap();
+    fx.config_watch.changed("settings.json");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(!plugin_active(cx, "demo"), "applied live");
+}
+
+/// Item 7: a choice this shell stored in `gpui-state.json` before moves to
+/// `settings.json` once; a value already in `settings.json` wins.
+#[gpui_kit::test]
+fn legacy_plugin_switches_move_to_settings_json_once(cx: &mut TestAppContext) {
+    let fx = fixture_prepared(
+        cx,
+        Some(r#"{"pluginsEnabled": {"ai-rename": true}}"#),
+        |base| {
+            fs::write(
+                store_path(&base.join("config")),
+                r#"{"plugins": {"demo": true, "ai-rename": false}}"#,
+            )
+            .unwrap()
+        },
+    );
+    assert!(plugin_active(cx, "demo"));
+    assert_eq!(
+        settings_file(&fx)["pluginsEnabled"],
+        serde_json::json!({"demo": true, "ai-rename": true})
+    );
+    assert!(
+        state_file(&fx)
+            .get("plugins")
+            .is_none_or(|p| p.as_object().is_some_and(|m| m.is_empty())),
+        "the old copy is dropped"
+    );
+}
+
+/// Item 10: a description that names a command's shortcut names the
+/// user's binding, and nothing once it is unbound (`shortcutSuffix`).
+#[gpui_kit::test]
+fn row_descriptions_name_the_users_bindings(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let described = |cx: &mut TestAppContext, fx: &Fixture, wanted: &str| {
+        texts_in(cx, fx, "setting-show-hidden")
+            .iter()
+            .any(|t| t == wanted)
+    };
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(described(
+        cx,
+        &fx,
+        "Show files and folders starting with a dot (Ctrl+H)"
+    ));
+    keys(cx, &fx, "escape");
+    cx.update(|cx| {
+        let mut ov = explorer_gpui::domain::keybindings::Overrides::new();
+        ov.insert("view.toggleHidden".into(), Some("Ctrl+Alt+H".into()));
+        ov.insert("git.showGraph".into(), None);
+        AppState::set_keybindings(cx, ov);
+    });
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(described(
+        cx,
+        &fx,
+        "Show files and folders starting with a dot (Ctrl+Alt+H)"
+    ));
+    assert!(texts_in(cx, &fx, "setting-enable-git-graph").iter().any(|t| t
+        == "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph)"));
 }

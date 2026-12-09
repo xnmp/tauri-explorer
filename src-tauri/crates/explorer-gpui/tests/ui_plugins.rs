@@ -87,9 +87,13 @@ fn enabling_the_demo_offers_its_command_and_menu_item_and_disabling_removes_them
         .contains(&"Demo: Greet Selection".to_string()));
     // The choice persists for the next start.
     assert_eq!(
-        cx.update(|cx| AppState::get(cx).store.plugins.get("demo").copied()),
-        None,
-        "off is the demo's default"
+        cx.update(|cx| AppState::get(cx)
+            .settings
+            .plugins_enabled
+            .get("demo")
+            .copied()),
+        Some(false),
+        "recorded off, as the WebView's setPluginEnabled records it"
     );
 }
 
@@ -153,6 +157,71 @@ fn ai_actions_share_one_submenu_and_none_sit_at_the_top_level(cx: &mut TestAppCo
     fx.keys(cx, "escape");
     fx.right_click(cx, "project");
     assert!(!fx.texts_in(cx, "popup-menu").contains(&"AI".to_string()));
+}
+
+/// `671c1abdc`: the file menu and its submenu always appear fully within
+/// the window, however close to its right edge the right-click lands; a
+/// submenu with no room on the right opens on the menu's left rather than
+/// over it.
+#[gpui_kit::test]
+fn the_menu_and_its_submenu_stay_inside_the_window_at_its_corner(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        point, px, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
+    };
+    let fx = notes(cx, Scripted::available());
+    let row = fx.with_window(cx, |w, _| {
+        w.try_find(format!("entry-{}", fx.path("notes.md")))
+            .expect("notes.md listed")
+            .bounds()
+    });
+    let window = fx.with_window(cx, |w, _| w.viewport_size());
+    let at = point(window.width - px(6.), row.center().y);
+    fx.with_window(cx, |w, cx| {
+        w.dispatch_event(
+            MouseDownEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            MouseUpEvent {
+                button: MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    fx.settle(cx);
+    // Up wraps to the last row, AI; Right opens its submenu.
+    fx.keys(cx, "up");
+    fx.keys(cx, "right");
+    let bounds = |cx: &mut TestAppContext, id: &'static str| {
+        fx.with_window(cx, |w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap_or_else(|| panic!("{id} open"))
+    };
+    let (menu, sub) = (bounds(cx, "popup-menu"), bounds(cx, "ai-submenu"));
+    assert!(
+        sub.right() <= menu.left() + px(12.) && sub.left() < menu.left(),
+        "no room on the right: the submenu opens on the menu's left, not over it: {sub:?} {menu:?}"
+    );
+    for id in ["popup-menu", "ai-submenu"] {
+        let b = bounds(cx, id);
+        assert!(
+            b.left() >= px(0.)
+                && b.top() >= px(0.)
+                && b.right() <= window.width
+                && b.bottom() <= window.height,
+            "{id} {b:?} inside the {window:?} window"
+        );
+    }
 }
 
 #[gpui_kit::test]
@@ -366,4 +435,75 @@ fn the_rename_suggestion_request_stops_when_its_window_closes(cx: &mut TestAppCo
         .unwrap();
     cx.run_until_parked();
     assert!(owner(), "the window's close trips the hint's owner check");
+}
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        let st = &ws.active_pane().read(cx).state;
+        st.selection.ordered(&st.rows())
+    })
+}
+
+fn tab_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len())
+}
+
+fn overlay_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, _| ws.overlay().is_some())
+}
+
+/// `modal-input-ownership.spec.ts` `assertInputBlockedThenResumes`: while
+/// the dialog is open, ArrowUp and Ctrl+T reach neither the file list nor
+/// the window; after Escape closes it, both work again.
+fn input_is_blocked_then_resumes(cx: &mut TestAppContext, fx: &Fixture) {
+    assert!(overlay_open(cx, fx));
+    let before = selected(cx, fx);
+    let tabs = tab_count(cx, fx);
+    fx.keys(cx, "up");
+    assert_eq!(selected(cx, fx), before, "the list keeps its selection");
+    fx.keys(cx, "ctrl-t");
+    assert_eq!(tab_count(cx, fx), tabs, "no tab opens behind the dialog");
+    assert_eq!(selected(cx, fx), before, "the list keeps its selection");
+    fx.keys(cx, "escape");
+    assert!(!overlay_open(cx, fx), "Escape closes the dialog");
+    fx.keys(cx, "ctrl-t");
+    assert_eq!(tab_count(cx, fx), tabs + 1);
+    fx.keys(cx, "ctrl-w");
+    assert_eq!(tab_count(cx, fx), tabs);
+    fx.keys(cx, "up");
+    assert_ne!(selected(cx, fx), before, "the list moves again");
+}
+
+fn select_notes(cx: &mut TestAppContext, fx: &Fixture) {
+    let id = format!("entry-{}", fx.path("notes.md"));
+    fx.with_window(cx, |w, cx| w.click(id, cx));
+    fx.settle(cx);
+    assert_eq!(selected(cx, fx), vec![fx.path("notes.md")]);
+}
+
+#[gpui_kit::test]
+fn a_plugin_dialog_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply("1. meeting-notes.md\n2. weekly-sync.md");
+    let fx = notes(cx, ai);
+    select_notes(cx, &fx);
+    assert!(fx
+        .palette(cx, "AI: Suggest Rename")
+        .iter()
+        .any(|r| r.starts_with("AI: Suggest Rename")));
+    fx.keys(cx, "enter");
+    assert!(suggest_phase(cx, &fx).is_some(), "the dialog opens");
+    input_is_blocked_then_resumes(cx, &fx);
+}
+
+#[gpui_kit::test]
+fn shortcut_help_blocks_file_navigation_and_app_shortcuts_until_closed(cx: &mut TestAppContext) {
+    let fx = notes(cx, Scripted::available());
+    select_notes(cx, &fx);
+    fx.keys(cx, "ctrl-/");
+    assert!(fx.ws.read_with(cx, |ws, _| matches!(
+        ws.overlay(),
+        Some(Overlay::Cheatsheet(_))
+    )));
+    input_is_blocked_then_resumes(cx, &fx);
 }

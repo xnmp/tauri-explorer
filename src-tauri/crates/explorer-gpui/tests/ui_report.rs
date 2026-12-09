@@ -928,7 +928,7 @@ fn the_dialog_fits_a_small_window(cx: &mut TestAppContext) {
             ..Default::default()
         },
     );
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125.));
     settle(cx, &fx);
     open(cx, &fx);
     let (header, footer, body, card) = cx
@@ -1022,4 +1022,32 @@ fn closing_during_an_attachment_read_keeps_submit_working(cx: &mut TestAppContex
     keys(cx, &fx, "ctrl-enter");
     assert_eq!(sent(&fx).len(), 1);
     assert_eq!(sent(&fx)[0].attachments.clone().unwrap().len(), 1);
+}
+
+/// A command refused by an open dialog is not run, so it is not recorded
+/// in the trail either (`executeCommand` never sees it); once the dialog
+/// closes, the same command is recorded.
+#[gpui_kit::test]
+fn a_command_refused_by_an_open_dialog_is_not_recorded(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::CommandId;
+    let fx = fixture(cx);
+    let key = "view.toggleStatusBar";
+    keys(cx, &fx, "ctrl-,");
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::actions::Run(CommandId::ToggleStatusBar),
+    );
+    settle(cx, &fx);
+    assert!(
+        !explorer_platform::recent_actions::render().contains(key),
+        "refused under Settings, so not in the trail"
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::actions::Run(CommandId::ToggleStatusBar),
+    );
+    settle(cx, &fx);
+    assert!(explorer_platform::recent_actions::render().contains(key));
 }

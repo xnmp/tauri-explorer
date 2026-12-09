@@ -33,6 +33,7 @@ pub mod files;
 pub mod gemini;
 pub mod git;
 pub mod git_actions;
+pub mod git_avatar;
 pub mod git_badge_status;
 pub mod git_branch_status;
 pub mod git_common;
@@ -43,6 +44,7 @@ pub mod git_index_lock;
 pub mod git_index_reset;
 pub mod git_log;
 pub mod git_scm;
+pub mod github;
 pub mod github_remote;
 pub mod http_timeouts;
 // Crop encoding and thumbnails link the native JPEG/AVIF codecs (C, built

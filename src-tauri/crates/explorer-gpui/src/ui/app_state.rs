@@ -12,18 +12,26 @@ use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
 use crate::model::git_graph_ops::UndoLedger;
-use crate::model::settings_file::{self, Legacy, SettingsFile};
+use crate::model::settings_file::{self, Legacy, SettingsFile, SharedSettingsFile};
 use crate::model::store::Store;
 use crate::model::watch::{DirWatcher, NotifyWatcher};
 
 pub struct AppState {
     /// Live settings, shared with the WebView through `settings.json`.
     pub settings: Settings,
-    settings_file: Option<SettingsFile>,
+    settings_file: Option<SharedSettingsFile>,
+    /// Counts changes of `settings`; a write of an older generation never
+    /// lands over a newer one ([`SharedSettingsFile`]).
+    settings_generation: u64,
+    /// The background settings write ([`AppState::update_settings_soon`]).
+    settings_write: SoonWrite,
     /// Why the last settings save failed (shown in the Settings dialog).
     pub settings_error: Option<String>,
     pub store: Store,
     store_path: Option<PathBuf>,
+    /// `gpui-state.json` was unusable at start: it was moved aside and the
+    /// store started fresh (W-R1). The first window toasts this, once.
+    pub store_notice: Option<String>,
     /// Writes `store` to `store_path` in snapshot order, from any thread.
     store_writer: crate::model::store::Writer,
     /// The generation of the newest snapshot handed to `store_writer`.
@@ -112,6 +120,10 @@ pub struct AppState {
     /// Live explorer window ids in creation order, for deterministic session
     /// persistence (`RM-30`).
     pub(crate) window_order: Vec<u64>,
+    /// Explorer windows in the order they were last focused, most recent
+    /// last: a handed-over `--new-tab` launch goes to the last one
+    /// (`FocusHistory`, #1478).
+    pub(crate) focus_history: Vec<u64>,
     /// Live window registry (`A:182`, #2007): both explorer windows and
     /// non-explorer windows (e.g. pickers) for drop hit-testing and transfer
     /// admission.
@@ -211,6 +223,9 @@ pub struct AppState {
     /// The native window material offered on this platform (macOS vibrancy,
     /// Windows 11 acrylic/Mica, `None` on Linux). Overridable in tests.
     pub platform_material: Option<explorer_platform::translucency::Material>,
+    /// The platform whose window chrome this process draws (`WindowOs::current`);
+    /// tests set another to check its rules on any host.
+    pub window_os: crate::domain::titlebar::WindowOs,
     /// `prefers-reduced-transparency: reduce` (tests may toggle it).
     pub reduced_transparency: bool,
     /// The host text service (`model::ai`): the platform's in the app
@@ -309,6 +324,17 @@ impl Drop for PrivateStorage {
     }
 }
 
+/// The state of [`AppState::update_settings_soon`]'s background write.
+#[derive(Debug, Default)]
+struct SoonWrite {
+    /// A write is deferred to the end of this effect cycle.
+    scheduled: bool,
+    /// A write is running off the UI thread.
+    in_flight: bool,
+    /// Settings changed while it ran: write again when it lands.
+    again: bool,
+}
+
 /// Where [`AppState::spawn_blocking`] runs its job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockingPool {
@@ -363,7 +389,15 @@ impl AppState {
     /// Loads `store_path` (`gpui-state.json`) and the `settings.json` beside
     /// it; `None` keeps everything in memory (tests).
     pub fn new(store_path: Option<PathBuf>) -> Self {
-        let mut store = store_path.as_deref().map(Store::load).unwrap_or_default();
+        let opened = store_path
+            .as_deref()
+            .map(|p| Store::open(p, Self::now_ms()));
+        let store_notice = opened.as_ref().and_then(|o| o.notice());
+        // A file that exists but could not be read is never written over:
+        // this session keeps its state in memory (W-R1).
+        let persist = opened.as_ref().is_none_or(|o| o.persist);
+        let saved_to = store_path.clone().filter(|_| persist);
+        let mut store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;
         if let Some(store_path) = &store_path {
@@ -377,17 +411,19 @@ impl AppState {
                 Legacy::Pending => file.save(&loaded).is_ok(),
                 Legacy::Keep => false,
             };
-            if migrated && store.legacy_settings.take().is_some() {
-                if let Err(e) = store.save(store_path) {
-                    eprintln!("explorer-gpui: failed to save state: {e}");
+            if let (true, Some(saved_to)) = (migrated, &saved_to) {
+                if store.legacy_settings.take().is_some() {
+                    if let Err(e) = store.save(saved_to) {
+                        eprintln!("explorer-gpui: failed to save state: {e}");
+                    }
                 }
             }
             settings = loaded;
-            settings_file = Some(file);
+            settings_file = Some(SharedSettingsFile::new(file));
         }
         let themes_dir = settings_file
             .as_ref()
-            .and_then(|f: &SettingsFile| f.path().parent().map(|d| d.join("themes")));
+            .and_then(|f: &SharedSettingsFile| f.path().parent().map(|d| d.join("themes")));
         let layouts_dir = themes_dir
             .as_ref()
             .and_then(|d| d.parent())
@@ -411,9 +447,12 @@ impl AppState {
         Self {
             settings,
             settings_file,
+            settings_generation: 0,
+            settings_write: SoonWrite::default(),
             settings_error: None,
             store,
-            store_path,
+            store_path: saved_to,
+            store_notice,
             store_writer: Default::default(),
             store_generation: 0,
             session_dirty: false,
@@ -455,6 +494,7 @@ impl AppState {
             attached_crash: None,
             workspaces: Default::default(),
             window_order: Vec::new(),
+            focus_history: Vec::new(),
             windows: Default::default(),
             transfer_registry: Default::default(),
             on_transfer_claim: Default::default(),
@@ -486,6 +526,7 @@ impl AppState {
             layouts_revision: 0,
             layouts_generation: 0,
             platform_material: explorer_platform::translucency::platform_material(),
+            window_os: crate::domain::titlebar::WindowOs::current(),
             reduced_transparency: false,
             ai: Arc::new(crate::model::ai::Refusing),
             plugins: Default::default(),
@@ -694,6 +735,15 @@ impl AppState {
         state.save_store_now();
     }
 
+    /// As [`AppState::update_store`] for frequent changes: the file is
+    /// written off the UI thread, once per effect cycle (the session's
+    /// deferred write), so a preview recording its folder on each
+    /// selection does not stall arrow-key browsing.
+    pub fn update_store_soon(cx: &mut App, f: impl FnOnce(&mut Store)) {
+        f(&mut cx.global_mut::<AppState>().store);
+        Self::schedule_session_write(cx);
+    }
+
     /// Writes the whole store now, on this thread. It carries the latest
     /// session too, so a deferred session write is no longer needed.
     fn save_store_now(&mut self) {
@@ -761,6 +811,8 @@ impl AppState {
         let state = cx.global_mut::<AppState>();
         state.quitting = true;
         state.save_store_now();
+        // A slider step still waiting for its background write.
+        state.save_settings();
     }
 
     /// Allocates the next monotonic close sequence across panes, tabs and
@@ -840,6 +892,16 @@ impl AppState {
     /// Whether `client` is currently registered in the live window registry.
     pub fn has_window(client: u64, cx: &App) -> bool {
         Self::get(cx).windows.contains_key(&client)
+    }
+
+    /// `client` gained focus (`FocusHistory::record`).
+    pub fn window_focused(client: u64, cx: &mut App) {
+        let history = &mut cx.global_mut::<AppState>().focus_history;
+        history.retain(|&id| id != client);
+        history.push(client);
+        if history.len() > 64 {
+            history.remove(0);
+        }
     }
 
     /// Registers a live explorer window in the process window registry (`A:182`, #2007).
@@ -988,6 +1050,7 @@ impl AppState {
             let recorded = state.close_recorded.remove(&client);
             let transferred = state.close_by_transfer.remove(&client);
             state.window_order.retain(|&id| id != client);
+            state.focus_history.retain(|&id| id != client);
             let snapshot = state.live_sessions.remove(&client);
             if state.quitting {
                 return;
@@ -1053,14 +1116,93 @@ impl AppState {
             return;
         }
         state.settings = next;
+        state.settings_generation += 1;
         state.save_settings();
     }
 
-    fn save_settings(&mut self) {
-        let Some(file) = &mut self.settings_file else {
+    /// As [`AppState::update_settings`] for a change made many times a
+    /// second (a slider drag): `settings.json` is written off the UI thread,
+    /// at most one write at a time, with the newest settings (the WebView's
+    /// `writeConfigQueued`, latest wins).
+    pub fn update_settings_soon(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+        let state = cx.global_mut::<AppState>();
+        let mut next = state.settings.clone();
+        f(&mut next);
+        next.sanitize();
+        if next == state.settings {
+            return;
+        }
+        state.settings = next;
+        state.settings_generation += 1;
+        if std::mem::replace(&mut state.settings_write.scheduled, true) {
+            return;
+        }
+        cx.defer(Self::write_settings_soon);
+    }
+
+    /// Starts the background write [`AppState::update_settings_soon`]
+    /// scheduled, or leaves it for the one in flight to start when it lands.
+    fn write_settings_soon(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        state.settings_write.scheduled = false;
+        if state.settings_write.in_flight {
+            state.settings_write.again = true;
+            return;
+        }
+        let Some(file) = state.settings_file.clone() else {
             return;
         };
-        self.settings_error = file.save(&self.settings).err();
+        state.settings_write.in_flight = true;
+        let (settings, generation) = (state.settings.clone(), state.settings_generation);
+        let write = AppState::spawn_blocking(cx, move || file.save(&settings, generation));
+        cx.spawn(async move |cx| {
+            let result = write.await;
+            cx.update(|cx| {
+                let state = cx.global_mut::<AppState>();
+                state.settings_write.in_flight = false;
+                // A newer change reports its own outcome.
+                if generation == state.settings_generation {
+                    state.settings_error = result.err();
+                    if let Some(e) = &state.settings_error {
+                        eprintln!("explorer-gpui: settings not saved: {e}");
+                    }
+                }
+                if std::mem::take(&mut state.settings_write.again) {
+                    Self::write_settings_soon(cx);
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// Reset All Settings (`settingsStore.reset()`): the file ends as the
+    /// WebView's reset leaves it (every `DEFAULT_SETTINGS` key written, the
+    /// rest kept) and the settings read as it.
+    pub fn reset_settings(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        let reset = settings_file::reset_settings(&state.settings);
+        state.settings_generation += 1;
+        let generation = state.settings_generation;
+        match state.settings_file.as_ref().map(|f| f.reset(generation)) {
+            Some(Ok(from_file)) => {
+                state.settings = from_file;
+                state.settings_error = None;
+            }
+            Some(Err(e)) => {
+                eprintln!("explorer-gpui: settings not reset on disk: {e}");
+                state.settings = reset;
+                state.settings_error = Some(e);
+            }
+            None => state.settings = reset,
+        }
+        crate::ui::plugins::apply_enabled(cx);
+    }
+
+    fn save_settings(&mut self) {
+        let Some(file) = &self.settings_file else {
+            return;
+        };
+        self.settings_error = file.save(&self.settings, self.settings_generation).err();
         if let Some(e) = &self.settings_error {
             eprintln!("explorer-gpui: settings not saved: {e}");
         }
@@ -1069,19 +1211,21 @@ impl AppState {
     /// Re-reads `settings.json` after it changed on disk (the other shell or
     /// a hand edit) and adopts it; our own writes read back unchanged.
     pub fn reload_settings(cx: &mut App) {
-        let state = cx.global::<AppState>();
-        let Some(mut file) = state.settings_file.clone() else {
+        let state = cx.global_mut::<AppState>();
+        let Some(file) = state.settings_file.clone() else {
             return;
         };
-        let adopted = file.reload(&state.settings);
-        let state = cx.global_mut::<AppState>();
-        state.settings_file = Some(file);
-        if let Some(settings) = adopted {
+        // An adopted edit is the next generation; the file already counts it
+        // (`SharedSettingsFile::reload`).
+        if let Some(settings) = file.reload(&state.settings, state.settings_generation) {
             state.settings = settings;
+            state.settings_generation += 1;
         }
         // Changes a failed save left pending go out now, if the file is
         // usable again; with none pending this clears the error.
         state.save_settings();
+        // A plugin switched in the file starts or stops here too.
+        crate::ui::plugins::apply_enabled(cx);
     }
 
     /// `settings.json`'s path, for the config watch.

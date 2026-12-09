@@ -1,7 +1,7 @@
 id	source	heading	mechanism	triggers	class	status	severity	feature
 L:1000-tau-aperture-icns	lesson	Render every ICNS representation from the canonical artwork	Pillow ICNS generator enlarged 16px for retina entry	icon,blurry,retina,macOS	N/A-INFRA	-	-	macos
 L:1003-picker-source-navigation	lesson	Picker source window and keyboard ownership	Portal parent handle, type-ahead, modal focus restore, localStorage cache	picker,focus,wayland,type-ahead	N/A-WEBVIEW	-	-	linux-desktop-integration
-L:1006-tab-address-focus	lesson	#1006 — Launch address-bar focus replayed on tab activation	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	FEATURE-NOT-PORTED	-	startup-session
+L:1006-tab-address-focus	lesson	#1006 — Launch address-bar focus replayed on tab activation	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	HONOURED-TESTED	-	startup-session
 L:1007-quick-open-watch-cancellation	lesson	Quick Open watch cancellation and navigation (#1007)	Cancellation flag not passed to recursive watch admission	quick open,cancel,watch,stall	RULE	HONOURED-TESTED	-	quick-open
 L:1010-fullscreen-pdf-arrows	lesson	#1010: fullscreen PDF arrows select rendered pages	PdfPreview owns keys; fullscreen controller delegation	pdf,fullscreen,arrow keys,page	RULE	FEATURE-NOT-PORTED	-	preview
 L:1014-preview-revisit-reload	lesson	#1014: going back to a large image showed the spinner again	No per-pane image cache; latest-only queue wait	preview,spinner,revisit,large image	RULE	UNCLEAR	-	preview
@@ -168,7 +168,7 @@ L:1659-avif-thumbnails	lesson	#1659 — AVIF thumbnails missing in release build
 L:1660-udisks-auth-message	lesson	#1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain`	raw D-Bus error gave no remedy; map to message	mount failed,udisks,polkit,not authorized	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 L:1666-ubuntu-2604-runner-image	lesson	Ubuntu 26.04 runner image: renamed WebKit driver, multicall coreutils	apt package rename and pipefail SIGPIPE in CI script	webkit driver,apt,runner image	N/A-INFRA	-	-	other
 L:1682-release-backtrace-symbols	lesson	Release panic backtraces need the symbol table (#1682)	strip=symbols removed names from backtraces	unknown frames,backtrace,strip,release	N/A-INFRA	-	-	other
-L:1691-appimage-launch-cwd	lesson	#1691 — AppImage launches opened their own mount	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	FEATURE-NOT-PORTED	-	startup-session
+L:1691-appimage-launch-cwd	lesson	#1691 — AppImage launches opened their own mount	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	HONOURED-TESTED	-	startup-session
 L:1699-miller-islands-split-panes	lesson	#1699 — Miller columns jumped between pane and left island in split panes	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
 L:1703-pane-continuity	lesson	1703: pane continuity requires stable DOM ancestry	remount reset scroll; stale focus reactivated old pane after palette	split,scroll reset,palette wrong pane	RULE	UNCLEAR	-	tabs-panes
 L:1704-native-drop-position-scale	lesson	#1704: native drag targets resolved at cursor ÷ scale on HiDPI displays	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
@@ -192,7 +192,7 @@ L:1746-rename-word-punctuation	lesson	#1746 Rename word movement stopped only at
 L:1749-tab-drag-polish	lesson	#1749 — tab drag polish, tab context menu, close activation	closing active tab activates right neighbour, else left	close tab,activation,neighbour	RULE	HONOURED-TESTED	-	tabs-panes
 L:1752-windows-wallpaper-lint	lesson	Windows native smoke failed in Rust lint	dead-code clippy on cfg-gated fn on Windows	clippy,dead_code,windows,CI	N/A-INFRA	-	-	other
 L:1756-macos-duplicate-window-controls	lesson	1756: custom window controls beside macOS traffic lights	custom controls duplicated native traffic lights	window controls,duplicate,macOS,titlebar	RULE	HONOURED-TESTED	-	window-chrome
-L:1757-unified-translucency	lesson	#1757: one Translucency setting across platforms	native side picks Mica/Acrylic/vibrancy material	translucency,mica,acrylic,opacity	RULE	FEATURE-NOT-PORTED	-	window-chrome
+L:1757-unified-translucency	lesson	#1757: one Translucency setting across platforms	native side picks Mica/Acrylic/vibrancy material	translucency,mica,acrylic,opacity	RULE	HONOURED-TESTED	-	window-chrome
 L:1759-macos-pdf-zoom-anchor	lesson	#1759 macOS Native UI lost its zoom anchor when #1756 hid window controls	qualification test anchored on settings-gated chrome	native test,anchor,zoom,macOS	N/A-INFRA	-	-	other
 L:1768-tab-title-fragment-ci	lesson	#1768: a stepped frame must be paused before it is inspected	pixel test needs paused CSS animations	flaky,screenshot,throttle,animation	N/A-INFRA	-	-	other
 L:1769-ci-floating-islands-rollback	lesson	CI recovery: Floating Islands tab rollback	revert PR after flaky pixel test	CI,revert,pixel,tab	N/A-INFRA	-	-	other
@@ -445,7 +445,7 @@ A:028	archive	fix/git-scm-layout-shift-hover (#94): SCM row hover shift	SCM row 
 A:029	archive	fix/git-scm-amend-enter-empty-message (#99): Enter key in commit textarea	Enter in commit textarea must not bubble	commit,enter,textarea,propagation	RULE	HONOURED-TESTED	-	scm
 A:030	archive	fix/disable-git-source-control-option (#92): Fully disable git SCM	Fully disable git SCM when showGitStatus off	git off,scm hidden,diff view,fallback	RULE	HONOURED-UNTESTED	-	scm
 A:031	archive	fix/recent-folders-hover-height (#91): X button overlay on long names	Recents remove button overlay	hover,x button,wrap,recent	N/A-WEBVIEW	-	-	sidebar-bookmarks
-A:032	archive	fix/command-palette-toggle-settings (#87): All toggleable settings in command palette	Every boolean setting needs a palette toggle command	palette,toggle,settings,confirm delete	RULE	FEATURE-NOT-PORTED	-	palette-commands
+A:032	archive	fix/command-palette-toggle-settings (#87): All toggleable settings in command palette	Every boolean setting needs a palette toggle command	palette,toggle,settings,confirm delete	RULE	HONOURED-TESTED	domain::commands::tests::every_settings_switch_has_a_palette_toggle	palette-commands
 A:033	archive	fix/rename-layout-shift (#86): Inline rename input shifts layout	Inline rename input must not shift row height	rename,layout shift,input	N/A-WEBVIEW	-	-	file-list-views
 A:034	archive	fix/recent-folders-stale-entries (#85): Reactive pruning of recent folders	Prune recent folders after file mutations	recent,stale,deleted folder,frecency	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:035	archive	refactor/scm-as-its-own-activity-bar-panel-under-alt-m-g (#74): Two new chorded view-focus commands	Separate focus-files vs focus-SCM view chords	alt+m g,alt+m b,sidebar,scm focus	RULE	HONOURED-UNTESTED	-	keybindings
@@ -686,7 +686,7 @@ C:31fa14a9f	commit	fix: window shortcuts from text fields and Option+punctuation
 C:26a1f9307	commit	fix: no macOS autocorrect bubble in text fields (#1726) (#1740)	WKWebView autocorrect attributes on inputs	macos,autocorrect,text field	N/A-WEBVIEW	-	-	macos
 C:493afa49b	commit	fix: keep light-dark() native in release CSS so user themes work (#1728) (#1737)	Lightning CSS minifier polyfilled light-dark()	user theme blank,release build,css	N/A-WEBVIEW	-	-	themes-zoom
 C:b2cbba118	commit	fix: ignore ResizeObserver loop notices in crash handlers (#1725) (#1736)	benign browser error recorded as crash	false crash notice,resizeobserver	N/A-WEBVIEW	-	-	reports-diagnostics
-C:2af32d350	commit	fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721)	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	FEATURE-NOT-PORTED	-	startup-session
+C:2af32d350	commit	fix: open home, not the AppImage mount, on AppImage launch (#1691) (#1721)	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	HONOURED-TESTED	-	startup-session
 C:d9bb4389d	commit	fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707)	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
 C:353e9c75d	commit	fix: keep pane reveals responsive in large folders (#1711)	pane reveal animation perf on large folders	pane,animation,jank,large folder	N/A-WEBVIEW	-	-	tabs-panes
 C:b4409c7a5	commit	fix: keep Miller columns inline in split panes under Floating Islands (#1699) (#1700)	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
@@ -781,7 +781,7 @@ C:1b66e8852	commit	fix: size panes in CSS so leaving fullscreen Preview never pa
 C:0a9d79785	commit	fix(linux): disable JSC DFG on WebKitGTK 2.52 to stop renderer GC aborts (smoke flake, #1026) (#1136)	disable JSC DFG on WebKitGTK 2.52	renderer,abort,gc,webkit	N/A-WEBVIEW	-	-	linux-desktop-integration
 C:300b5abc2	commit	fix: keep fullscreen text at its docked size and zoom it with the wheel (#1039) (#1127)	CSS zoom cancellation shrinks fullscreen text under app zoom	fullscreen,text,zoom,small	N/A-WEBVIEW	-	-	preview
 C:a0061d800	commit	fix: keep the docked Preview image box independent of Preview info height (#1121)	docked Preview image box sizing CSS	dock,image,height	N/A-WEBVIEW	-	-	preview
-C:3d7a9db1c	commit	fix: add About command showing the running app version (#999)	About command with app version	about,version,palette	RULE	FEATURE-NOT-PORTED	-	palette-commands
+C:3d7a9db1c	commit	fix: add About command showing the running app version (#999)	About command with app version	about,version,palette	RULE	HONOURED-TESTED	ui_workspace::about_shows_the_running_version_and_environment_and_dismisses	palette-commands
 C:d2258202c	commit	fix: position Details column menu correctly under zoom (#1084)	Details column menu position under zoom	menu,zoom,position	N/A-WEBVIEW	-	-	file-list-views
 C:00351b78b	commit	fix: stop false 'crashed last time' notice on every startup (#1056) (#1068)	Unhandled JS rejection recorded as crash; bad event payload	crash report,launch,false positive	N/A-WEBVIEW	-	-	reports-diagnostics
 C:67ee4a970	commit	fix: preserve config watches after nested-root symlink retargets (#1001)	config watch must survive nested-root symlink retargets	config,watch,symlink,settings,reload	RULE	HONOURED-TESTED	-	settings
@@ -799,7 +799,7 @@ C:39435d5dc	commit	fix: generated-theme-contrast — solve Theme from Image text
 C:6958d3d3d	commit	fix: move Create Theme from Image into AI submenu (#1041)	Create Theme from Image menu under AI submenu	theme,image,ai,menu	RULE	FEATURE-NOT-PORTED	-	ai
 C:e1d4b8ad3	commit	fix(plugins): release profile ownership with inherited descriptors (#1037) (#1038)	flock held by forked child's open-file description	plugin,flock,profile,lock	RULE	HONOURED-UNTESTED	-	plugins
 C:6732c4e8f	commit	fix: fullscreen for plugin Preview target images (#1033) (#1034)	fullscreen for plugin Preview target images	plugin,preview,fullscreen	RULE	FEATURE-NOT-PORTED	-	plugins
-C:3122da509	commit	fix: stop replaying address-bar focus on tab activation (#1006) (#1009)	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	FEATURE-NOT-PORTED	-	startup-session
+C:3122da509	commit	fix: stop replaying address-bar focus on tab activation (#1006) (#1009)	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	HONOURED-TESTED	-	startup-session
 C:e0bd2ea42	commit	fix: keep address bar in view when a lone pane is shorter than the pane minimum (#1005)	lone pane min height hides address bar in short window	address bar,short window,scroll	N/A-WEBVIEW	-	-	window-chrome
 C:151002923	commit	fix: discover Codex for desktop-launched image editing (#990)	discover Codex CLI for desktop-launched image editing	codex,path,desktop launch,image editor	RULE	SHARED-BACKEND	-	image-editor
 C:5b9eaf972	commit	fix: skip unchanged Arch frontend rebuilds (#989)	SvelteKit Date.now() dirtied embed crate	slow install,relink,368s	N/A-INFRA	-	-	other
@@ -932,7 +932,7 @@ C:b14241e6d	commit	fix: git graph paints no own background — host explorer pan
 C:0f4a34bc2	commit	fix: e2e-tauri cross-spec localStorage contamination — reset restored graph state in helpers (#447)	test harness reset	e2e,localStorage,flake	N/A-INFRA	-	-	other
 C:7232f77b7	commit	fix: forced git summary fetch no longer adopts pre-mutation in-flight scan (#445)	generation marker on in-flight scan	stale,scm,count,in-flight	RULE	HONOURED-TESTED	-	scm
 C:52bad18f9	commit	fix: git graph visual polish — scroll spinner, HEAD-only branch highlight, no post-F5 focus rings, graph cache	HEAD-only chip, paging	graph,highlight,head,spinner	RULE	HONOURED-TESTED	-	git-graph
-C:7c747ee83	commit	fix: quickopen downvote focus-trap and keyboard regressions, modal focusable query (#438)	modal focus trap with downvote button	downvote,focus,keyboard,quick open	RULE	FEATURE-NOT-PORTED	-	quick-open
+C:7c747ee83	commit	fix: quickopen downvote focus-trap and keyboard regressions, modal focusable query (#438)	modal focus trap with downvote button	downvote,focus,keyboard,quick open	RULE	HONOURED-TESTED	ui_workspace::the_downvote_button_leaves_the_keyboard_in_quick_open	quick-open
 C:86e785922	commit	fix: git graph refresh unification, F5 ownership, remote tracking checkout, F5 branch-sync setting (#432)	single generation-counted reload, F5 command	graph,refresh,F5,race,remote checkout	RULE	HONOURED-TESTED	-	git-graph
 C:34661a8a2	commit	fix: island/SCM panel layout — docked SCM, per-pane visibility, single miller columns (#434)	CSS island layout and settings	island,scm,layout,miller	N/A-WEBVIEW	-	-	window-chrome
 C:feeb7a289	commit	fix: memory leak sweep — dispose per-pane scm stores, panel-resize listeners, tab focus listener, breadcrumb t	Svelte listener/store disposal	leak,listener,dispose	N/A-WEBVIEW	-	-	other
@@ -1040,7 +1040,7 @@ C:b686b6617	commit	fix: more prominent tab fillets — 14px radius (#157)	CSS ra
 C:80a841f83	commit	fix: large file operation hardening (#174)	streamed copy, progress, cancel, symlink recreate	large copy,progress,cancel,partial	SHARED-BACKEND	SHARED	-	file-ops
 C:b31b0b3e5	commit	fix: fillets truly fuse the active tab into the pane (#157)	CSS fillets	tab,fillet	N/A-WEBVIEW	-	-	window-chrome
 C:9c4a90d94	commit	fix: perf-check must use the perf vitest config (#170)	test config	perf,vitest	N/A-INFRA	-	-	other
-C:a04284eb3	commit	fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167)	window-tab session validation	session,restore,tabs,validation	RULE	FEATURE-NOT-PORTED	-	startup-session
+C:a04284eb3	commit	fix: adversarial-review findings — closed graph-tab kind, v2 validation, view keying (#167)	window-tab session validation	session,restore,tabs,validation	RULE	HONOURED-TESTED	-	startup-session
 C:e4276bb70	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
 C:66cb44fa7	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
 C:472672bbe	commit	fix: git panel stability pass + comprehensive E2E coverage (#156)	diff actions plus stateful mock	git panel,diff,stage,mock	RULE	HONOURED-TESTED	-	scm
@@ -1247,7 +1247,7 @@ C:afee8eb26	commit	fix: defer dragState.clear in recent-item dragend for Tauri/W
 C:652c88d0b	commit	fix: hide nav buttons when address bar is hidden (#37 follow-up)	nav buttons live in address bar container	address bar,nav buttons,hidden	RULE	HONOURED-UNTESTED	-	breadcrumbs-address
 C:a3a71e7da	commit	fix: E2E regressions from #38 CSS nesting and #32 mock drive naming	test fixture/CSS fix	e2e,mock,css	N/A-INFRA	-	-	other
 C:832ef0e76	commit	fix: default user-select: none on UI chrome (#38)	CSS user-select	text highlight,selection,chrome	N/A-WEBVIEW	-	-	window-chrome
-C:5ca49d760	commit	fix: keep tab bar visible with one tab when window controls are on (#34)	tab strip hosts window controls	tab bar,window controls,one tab	RULE	FEATURE-NOT-PORTED	-	window-chrome
+C:5ca49d760	commit	fix: keep tab bar visible with one tab when window controls are on (#34)	tab strip hosts window controls	tab bar,window controls,one tab	RULE	HONOURED-TESTED	-	window-chrome
 C:51d4a6e47	commit	fix: normalize bare drive letters in address bar (#33)	e: becomes E:/ before navigation	drive letter,address bar,windows,root	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:af8580336	commit	fix: drop package-lock.json to unbreak cross-platform CI builds	lockfile conflict	ci,lockfile,release	N/A-INFRA	-	-	other
 C:40ba0775f	commit	fix: keep top selection in QuickOpen/palette until mouse moves	mouseMoved guard on mouseenter	hover,selection,palette,quick open	DUP	-	-	quick-open
@@ -1326,7 +1326,7 @@ C:9521811e3	commit	fix: only show nonzero score components in QuickOpen debug	de
 C:39ac230e7	commit	fix: complete score breakdown in QuickOpen debug + fix e2e tests (#fix/quickopen-debug-settings)	debug overlay	quick open,debug,score	DUP	-	-	quick-open
 C:e4bd5fddc	commit	fix: update e2e tests for Quick Access → Bookmarks rename	e2e selectors	e2e,rename,bookmarks	N/A-INFRA	-	-	other
 C:f12b38e34	commit	fix: show base fuzzy score in QuickOpen debug breakdown	debug overlay	quick open,debug,score	DUP	-	-	quick-open
-C:3b5f07426	commit	fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings)	settings toggle showing scores	quick open,debug,score breakdown	RULE	FEATURE-NOT-PORTED	-	quick-open
+C:3b5f07426	commit	fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings)	settings toggle showing scores	quick open,debug,score breakdown	RULE	HONOURED-TESTED	ui_settings::the_quick_open_debug_row_shows_the_score_breakdown	quick-open
 C:4d72bc51a	commit	fix: QuickOpen debug as settings toggle with full score breakdown	duplicate of 3b5f07426	quick open,debug	DUP	-	-	quick-open
 C:da029d102	commit	fix: miller columns reactively respect showHidden setting	miller hidden filter	miller,hidden,setting	RULE	HONOURED-TESTED	-	miller-columns
 C:7d1d8a288	commit	fix: miller columns show only directories (#feat/miller-view)	miller filter	miller,directories only	RULE	HONOURED-TESTED	-	miller-columns
@@ -1378,7 +1378,7 @@ C:5de7413c2	commit	fix: post-edit hook filters type errors to edited file only	a
 C:2005daccb	commit	fix: reload thumbnails when size/quality changes	thumbnail not refetched	thumbnail,size,quality	RULE	HONOURED-TESTED	-	thumbnails
 C:9f7f1f7c9	commit	fix: move waitForTimeout outside command filter perf measurement	e2e perf spec	e2e,perf	N/A-INFRA	-	-	other
 C:f4356f393	commit	fix: scale file icons to fill tile at medium/large sizes	CSS icon sizing	tiles,icon size	N/A-WEBVIEW	-	-	file-list-views
-C:671c1abdc	commit	fix: context menu and submenus always appear fully within the window	menu overflowed viewport near edges	context menu,clamp,edge,submenu	RULE	UNCLEAR	-	window-chrome
+C:671c1abdc	commit	fix: context menu and submenus always appear fully within the window	menu overflowed viewport near edges	context menu,clamp,edge,submenu	RULE	HONOURED-TESTED	-	window-chrome
 C:de9fc6c0d	commit	fix: clamp marquee Y to container height to prevent overflow scrollbars	marquee overflow scrollbar	marquee,scrollbar,overflow	RULE	HONOURED-TESTED	-	marquee
 C:14ebb2e0c	commit	fix: reduce marquee drag lag at medium/large tile sizes	marquee perf	marquee,lag,tiles	RULE	HONOURED-TESTED	-	marquee
 C:b35e26de7	commit	fix: dev.sh default path nukes caches directly instead of via clean-rebuild	dev script	dev script,cache	N/A-INFRA	-	-	other
@@ -1409,7 +1409,7 @@ C:81351127b	commit	fix: restore missing return in getFileExtensionLabel	TS regre
 C:28a01319d	commit	fix: handle long extensions and known extensionless files in icon labels	icon text label	extension label,icon	N/A-WEBVIEW	-	-	file-list-views
 C:8ebb0775a	commit	fix: prevent extensionless filenames from overflowing tile icons	CSS overflow	tiles,icon,overflow	N/A-WEBVIEW	-	-	file-list-views
 C:7654edeb3	commit	fix: prevent tile-item text overflow for long filenames	CSS overflow	tiles,overflow,filename	N/A-WEBVIEW	-	-	file-list-views
-C:0b18a53d8	commit	fix: eliminate navigation race when launched from CLI with stale saved state	saved path raced launch cwd	launch cwd,restore,race	RULE	FEATURE-NOT-PORTED	-	startup-session
+C:0b18a53d8	commit	fix: eliminate navigation race when launched from CLI with stale saved state	saved path raced launch cwd	launch cwd,restore,race	RULE	HONOURED-TESTED	-	startup-session
 C:ed8b42f8e	commit	fix: focus selected item after navigation for arrow key support	DOM focus lost after nav	focus,arrow keys,navigation	RULE	HONOURED-UNTESTED	-	keyboard-focus
 C:de3ac94a2	commit	fix: remove mica overlay and radial gradient due to banding artifacts	CSS gradient banding	mica,gradient,banding	N/A-WEBVIEW	-	-	themes-zoom
 C:2edadeac6	commit	fix: darken Horizon and Rapture theme backgrounds for compositor transparency	theme colours	theme,transparency	N/A-WEBVIEW	-	-	themes-zoom
@@ -1605,9 +1605,9 @@ R:tauri-15	rule	Config watch (`config_watch.rs`; #938, ADR 0004): Config-watch r
 R:tauri-16	rule	GTK drag receiver acknowledgement: Vendored Wry must acknowledge accepted filesystem URI receipt as well as la	ack accepted fs URI after async selection data	gtk drag,stationary release,copy	N/A-WEBVIEW	-	-	dnd
 R:files-01	rule	Files backend rules: `system::open_recycle_bin` (`src-tauri/src/system.rs`) and `search_cache.rs` sit outside 	pointer	pointer,index	N/A-INFRA	-	-	other
 R:files-02	rule	Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): The frontend half (20-r	pointer	pointer	N/A-INFRA	-	-	quick-open
-R:files-03	rule	Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Completed walks are cac	epochs, overlapping root rebuild, coverage transitions	quick open cache,stale results,epoch	RULE	FEATURE-NOT-PORTED	-	quick-open
-R:files-04	rule	Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Quick Open cancellation	pending demand tied to search flag	cancel,recursive watch,quick open	RULE	FEATURE-NOT-PORTED	-	quick-open
-R:files-05	rule	Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Recursive recovery must	live demand check before each registration	recovery,cancel,multi-root	RULE	FEATURE-NOT-PORTED	-	quick-open
+R:files-03	rule	Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Completed walks are cac	epochs, overlapping root rebuild, coverage transitions	quick open cache,stale results,epoch	RULE	HONOURED-TESTED	model::quick_open::tests::coverage::an_external_change_invalidates_the_cached_listing	quick-open
+R:files-04	rule	Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Quick Open cancellation	pending demand tied to search flag	cancel,recursive watch,quick open	RULE	HONOURED-TESTED	model::quick_open::tests::coverage::a_cancelled_search_leaves_a_slow_registration_and_keeps_no_coverage	quick-open
+R:files-05	rule	Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): Recursive recovery must	live demand check before each registration	recovery,cancel,multi-root	SHARED-BACKEND	SHARED	-	quick-open
 R:files-06	rule	Real-watcher timing tests (#1152): Real-watcher timing tests must also wait for the backend watch and frontend	wait backend observation time, arm search watch	watcher test,flaky,timing	N/A-INFRA	-	-	watcher-refresh
 R:files-07	rule	Trash and Recycle Bin (ADR 0019): In-app `trash://` listing and restore: `src/lib/state/CLAUDE.md`.	in-app trash listing and restore	trash,restore,listing	RULE	FEATURE-NOT-PORTED	-	trash
 R:files-08	rule	Trash and Recycle Bin (ADR 0019): - The external Recycle Bin launch (Trash view → "Open in System File Manager	open Recycle Bin via platform-specific launcher	open trash,file manager,recycle bin	RULE	FEATURE-NOT-PORTED	-	trash

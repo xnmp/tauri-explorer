@@ -3213,3 +3213,414 @@ fn open_in_terminal_starts_the_users_terminal_at_the_folder(cx: &mut TestAppCont
         "Open terminal failed: No terminal emulator found".into()
     )));
 }
+
+fn picker_selected(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws
+        .read_with(cx, |ws, cx| ws.picker().map(|p| p.read(cx).selected))
+        .expect("the picker")
+}
+
+/// LB:palette-page-keys (`palette-page-keys.spec.ts`, #1419): PageDown and
+/// PageUp move the highlight ten rows in the command palette and stop at
+/// the ends (the arrows wrap; pages do not).
+#[gpui_kit::test]
+fn palette_page_keys_move_ten_rows_and_clamp(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-p");
+    let count = fx.ws.read_with(cx, |ws, cx| {
+        ws.picker().map(|p| p.read(cx).item_labels().len()).unwrap()
+    });
+    assert!(count > 20, "{count}");
+    assert_eq!(picker_selected(cx, &fx), 0);
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), 10);
+    press(cx, &fx, "pageup");
+    assert_eq!(picker_selected(cx, &fx), 0);
+    press(cx, &fx, "pageup");
+    assert_eq!(picker_selected(cx, &fx), 0, "no wrap at the top");
+    for _ in 0..count / 10 + 1 {
+        press(cx, &fx, "pagedown");
+    }
+    assert_eq!(picker_selected(cx, &fx), count - 1);
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), count - 1, "no wrap at the bottom");
+}
+
+/// LB:quick-open-large-directory, LB:palette-page-keys
+/// (`quick-open-large-directory.spec.ts`, #651; `palette-page-keys.spec.ts`
+/// "quick open"): a broad query in a folder of 5,000 files lists matches
+/// within a second of the debounce, capped at 20 rows, and the page keys
+/// move ten and clamp at row 19.
+#[gpui_kit::test]
+fn quick_open_in_a_huge_folder_is_bounded_and_pages_by_ten(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    let huge = fx.root.join("huge");
+    fs::create_dir(&huge).unwrap();
+    for i in 0..5000 {
+        fs::write(huge.join(format!("file-{i:05}.txt")), "").unwrap();
+    }
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&huge));
+    press(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "file");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    let started = std::time::Instant::now();
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx).len() == 20
+    });
+    // The spec's 1s is the mock backend's budget in a browser. Here a real
+    // 5,000-file walk runs off the UI thread while a parallel suite loads
+    // the machine, so the bound is generous: it catches a walk that blocks
+    // or rescans per keystroke (seconds), not scheduler noise.
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert!(quick_open_labels(cx, &fx)[0].contains("file"));
+    assert_eq!(picker_selected(cx, &fx), 0);
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), 10);
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), 19);
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), 19);
+    press(cx, &fx, "pageup");
+    assert_eq!(picker_selected(cx, &fx), 9);
+    press(cx, &fx, "pageup");
+    press(cx, &fx, "pageup");
+    assert_eq!(picker_selected(cx, &fx), 0);
+}
+
+fn nav_tip(cx: &mut TestAppContext, id: CommandId) -> String {
+    cx.read(|cx| explorer_gpui::ui::workspace::nav_tooltip(cx, id))
+}
+
+/// LB:navigation-shortcut-tooltips (`navigation-shortcut-tooltips.spec.ts`):
+/// the Back and Forward tooltips name the default bindings with the
+/// WebView's arrow glyphs, follow a rebinding (whose keys then navigate),
+/// and name no shortcut once the commands are unbound.
+#[gpui_kit::test]
+fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert_eq!(nav_tip(cx, CommandId::GoBack), "Back (Ctrl+Alt+\u{2190})");
+    assert_eq!(
+        nav_tip(cx, CommandId::GoForward),
+        "Forward (Ctrl+Alt+\u{2192})"
+    );
+
+    let set = |cx: &mut TestAppContext, pairs: &[(&str, Option<&str>)]| {
+        let overrides = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
+            .collect();
+        cx.update(|cx| AppState::set_keybindings(cx, overrides));
+        settle(cx, &fx);
+    };
+    set(
+        cx,
+        &[
+            ("navigation.goBack", Some("Ctrl+Shift+B")),
+            ("navigation.goForward", Some("Ctrl+Shift+G")),
+        ],
+    );
+    assert_eq!(nav_tip(cx, CommandId::GoBack), "Back (Ctrl+Shift+B)");
+    assert_eq!(nav_tip(cx, CommandId::GoForward), "Forward (Ctrl+Shift+G)");
+    let start = path(cx, &fx);
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&fx.root.join("alpha")));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("alpha")));
+    keys(cx, &fx, "ctrl-shift-b");
+    assert_eq!(path(cx, &fx), start, "the rebound Back");
+    keys(cx, &fx, "ctrl-shift-g");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("alpha")),
+        "the rebound Forward"
+    );
+
+    set(
+        cx,
+        &[("navigation.goBack", None), ("navigation.goForward", None)],
+    );
+    assert_eq!(nav_tip(cx, CommandId::GoBack), "Back");
+    assert_eq!(nav_tip(cx, CommandId::GoForward), "Forward");
+}
+
+/// LN:smoke (`e2e-tauri/specs/smoke.spec.ts`): a fresh window shows its
+/// title bar, and Ctrl+Shift+P opens the command palette.
+#[gpui_kit::test]
+fn a_fresh_window_shows_its_title_bar_and_ctrl_shift_p_opens_the_palette(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bar = with_window(cx, &fx, |w, _| w.try_find("title-bar").map(|e| e.bounds()));
+    let bar = bar.expect("the title bar");
+    assert!(bar.size.width > px(0.) && bar.size.height > px(0.));
+    assert_eq!(bar.top(), px(0.));
+    keys(cx, &fx, "ctrl-shift-p");
+    let kind = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.picker().map(|p| p.read(cx).kind));
+    assert_eq!(kind, Some(explorer_gpui::ui::picker::PickerKind::Commands));
+}
+
+/// LB:recent-count-menu (`recent-count-menu.spec.ts` "Recent header menu
+/// opens at the pointer at 120% / 80% zoom", #1945): the menu's corner is
+/// where the right button was pressed, or clamped inside the window.
+#[gpui_kit::test]
+fn the_recent_header_menu_opens_at_the_pointer_at_any_zoom(cx: &mut TestAppContext) {
+    use gpui_kit::test::ClickOptions;
+    let fx = fixture(cx);
+    let d = fx.root.join("recent-dir");
+    fs::create_dir(&d).unwrap();
+    let now = AppState::now_ms();
+    cx.update(|cx| AppState::update_store(cx, |st| st.record_access(&s(&d), now - 60_000)));
+    settle(cx, &fx);
+    for zoom in [120u32, 80] {
+        cx.update(|cx| AppState::update_settings(cx, |st| st.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let header = with_window(cx, &fx, |w, _| w.find("side-header-Recent").bounds());
+        let offset = gpui_kit::point(header.size.width * 0.75, header.size.height / 2.);
+        let pointer = header.origin + offset;
+        with_window(cx, &fx, |w, cx| {
+            w.click_with_options(
+                "side-header-Recent",
+                ClickOptions::new()
+                    .with_offset(offset)
+                    .with_button(gpui_kit::MouseButton::Right),
+                cx,
+            )
+        });
+        settle(cx, &fx);
+        let menu = with_window(cx, &fx, |w, _| w.find("popup-menu").bounds());
+        let viewport = with_window(cx, &fx, |w, _| w.viewport_size());
+        let clamped_y = pointer.y.min(viewport.height - menu.size.height - px(8.));
+        assert!(
+            (menu.origin.x - pointer.x).abs() <= px(2.)
+                && (menu.origin.y - clamped_y).abs() <= px(2.),
+            "zoom {zoom}: menu at {:?}, pointer {pointer:?}",
+            menu.origin
+        );
+        press(cx, &fx, "escape");
+        assert!(with_window(cx, &fx, |w, _| w
+            .try_find("popup-menu")
+            .is_none()));
+    }
+}
+
+/// LB:recent-location-downvote (`recent-location-downvote.spec.ts`, #754),
+/// in every view: dismissing a Recent folder lowers its score and hides
+/// it; browsing into it neither restores it nor changes any score; a file
+/// previewed there brings it back with a higher score, leaving the other
+/// folder's alone.
+#[gpui_kit::test]
+fn a_dismissed_recent_folder_stays_hidden_while_browsed_and_returns_after_a_preview(
+    cx: &mut TestAppContext,
+) {
+    for (n, view) in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let fx = fixture(cx);
+        let target = fx.root.join(format!("project{n}"));
+        let other = target.join("src");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(target.join("README.md"), "# readme").unwrap();
+        let (t, o) = (s(&target), s(&other));
+        let now = AppState::now_ms();
+        cx.update(|cx| {
+            AppState::update_store(cx, |st| {
+                for age in [3, 2, 1, 0] {
+                    st.record_access(&t, now - age * 3_600_000);
+                }
+                st.record_access(&o, now - 4 * 3_600_000);
+                st.record_access(&o, now - 4 * 3_600_000);
+            })
+        });
+        run(cx, &fx, view);
+        let name = format!("project{n}");
+        let scores = |cx: &mut TestAppContext| {
+            cx.read(|cx| {
+                let st = &AppState::get(cx).store;
+                (st.frecency_of(&t, now), st.frecency_of(&o, now))
+            })
+        };
+        assert!(sidebar_recent(cx).contains(&name), "{view:?}");
+        assert!(sidebar_recent(cx).contains(&"src".to_string()));
+        let before = scores(cx);
+
+        // The row's "Remove from Recent" (the WebView's hover button).
+        let row = sidebar_recent(cx).iter().position(|l| *l == name).unwrap();
+        let id = format!("side-Recent-{row}");
+        assert_eq!(texts_in(cx, &fx, &id).first(), Some(&name));
+        with_window(cx, &fx, |w, cx| w.right_click(SharedString::from(id), cx));
+        settle(cx, &fx);
+        with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+        settle(cx, &fx);
+        assert!(!sidebar_recent(cx).contains(&name), "{view:?}: dismissed");
+        let reduced = scores(cx);
+        assert!(
+            reduced.0 > 0. && reduced.0 < before.0,
+            "{view:?}: {before:?} -> {reduced:?}"
+        );
+        assert_eq!(reduced.1, before.1);
+
+        keys(cx, &fx, "ctrl-l");
+        type_text(cx, &fx, &t);
+        press(cx, &fx, "enter");
+        assert_eq!(path(cx, &fx), t);
+        assert!(
+            !sidebar_recent(cx).contains(&name),
+            "{view:?}: browsing keeps it hidden"
+        );
+        assert_eq!(scores(cx), reduced, "{view:?}: browsing records nothing");
+
+        select(cx, &fx, "read");
+        // Past the type-ahead, so Space previews instead of extending it.
+        cx.executor().advance_clock(Duration::from_secs(1));
+        keys(cx, &fx, "space");
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find("preview-pane").is_some()),
+            "{view:?}: the preview opened"
+        );
+        assert!(
+            sidebar_recent(cx).contains(&name),
+            "{view:?}: back after a preview"
+        );
+        let recovered = scores(cx);
+        assert!(recovered.0 > reduced.0, "{view:?}");
+        assert_eq!(recovered.1, reduced.1);
+    }
+}
+
+/// C:7c747ee83 (#438, `quickopen-downvote.spec.ts`): clicking a row's
+/// downvote button keeps the keyboard in Quick Open: the arrows still
+/// move the highlight, typing still filters, Ctrl+Delete still downvotes
+/// and Escape still closes.
+#[gpui_kit::test]
+fn the_downvote_button_leaves_the_keyboard_in_quick_open(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let paths: Vec<String> = ["notes.txt", "zeta.md", "alpha", "beta"]
+        .iter()
+        .map(|n| s(&fx.root.join(n)))
+        .collect();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for p in &paths {
+                st.add_recent(p, !p.ends_with(".txt") && !p.ends_with(".md"));
+            }
+        })
+    });
+    keys(cx, &fx, "ctrl-p");
+    let before = quick_open_labels(cx, &fx).len();
+    with_window(cx, &fx, |w, cx| w.hover(("picker-item", 0usize), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| {
+        w.click(("quick-open-downvote", 0usize), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(quick_open_labels(cx, &fx).len(), before - 1);
+    assert_eq!(picker_selected(cx, &fx), 0);
+    press(cx, &fx, "down");
+    assert_eq!(picker_selected(cx, &fx), 1, "the arrows still move");
+    keys(cx, &fx, "ctrl-delete");
+    assert_eq!(
+        quick_open_labels(cx, &fx).len(),
+        before - 2,
+        "Ctrl+Delete still works"
+    );
+    type_text(cx, &fx, "zeta");
+    assert_eq!(
+        quick_open_labels(cx, &fx).first().map(String::as_str),
+        Some("zeta.md")
+    );
+    press(cx, &fx, "escape");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),
+        "Escape closes"
+    );
+}
+
+/// `OVERLAY_IDS`: Quick Open, the command palette and the theme picker are
+/// modal like the dialogs, so a window command (Ctrl+T) pressed in one
+/// opens no tab behind it; each still works once it closes.
+#[gpui_kit::test]
+fn pickers_own_the_keyboard_like_dialogs(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let tabs = tab_count(cx, &fx);
+    for open in ["ctrl-p", "ctrl-shift-p", "theme"] {
+        if open == "theme" {
+            run(cx, &fx, CommandId::SwitchTheme);
+            assert!(fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_some()));
+        } else {
+            keys(cx, &fx, open);
+            assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_some()), "{open}");
+        }
+        keys(cx, &fx, "ctrl-t");
+        assert_eq!(tab_count(cx, &fx), tabs, "no tab behind {open}");
+        keys(cx, &fx, "escape");
+        assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_none()
+            && ws.theme_picker().is_none()));
+    }
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), tabs + 1);
+}
+
+/// #1960 (`rename-per-pane.spec.ts` "shortcuts with the box focused"): the
+/// focused rename box is an exclusive field, so window shortcuts (Ctrl+T,
+/// Ctrl+W) reach the field, not the window, and the typed name still
+/// commits.
+#[gpui_kit::test]
+fn window_shortcuts_in_the_rename_box_stay_with_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    let tabs = tab_count(cx, &fx);
+    keys(cx, &fx, "f2");
+    keys(cx, &fx, "ctrl-t");
+    keys(cx, &fx, "ctrl-w");
+    assert_eq!(tab_count(cx, &fx), tabs, "no tab opened or closed");
+    type_text(cx, &fx, "renamed");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("renamed.txt").exists(), "the rename went on");
+    assert!(!fx.root.join("notes.txt").exists());
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(
+        tab_count(cx, &fx),
+        tabs + 1,
+        "the list's Ctrl+T still works"
+    );
+}
+
+/// Review C: a command the rename box keeps for itself is not run, so it is
+/// not recorded in the recent-actions trail either (the WebView records
+/// nothing for keys its exclusive field passes).
+#[gpui_kit::test]
+fn a_command_kept_by_the_rename_box_is_not_recorded(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::CommandId;
+    let key = "view.toggleStatusBar";
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    let shown = cx.read(|cx| AppState::get(cx).settings.show_status_bar);
+    cx.dispatch_action(fx.handle, Run(CommandId::ToggleStatusBar));
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.show_status_bar),
+        shown,
+        "the rename box kept it"
+    );
+    assert!(
+        !explorer_platform::recent_actions::render().contains(key),
+        "not run, so not in the trail"
+    );
+    press(cx, &fx, "escape");
+    cx.dispatch_action(fx.handle, Run(CommandId::ToggleStatusBar));
+    settle(cx, &fx);
+    assert!(explorer_platform::recent_actions::render().contains(key));
+}

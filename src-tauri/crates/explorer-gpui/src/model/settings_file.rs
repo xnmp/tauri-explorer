@@ -81,25 +81,30 @@ fn object_of(settings: &Settings) -> Map<String, Value> {
 }
 
 /// Settings from a persisted object, key by key: a value that does not fit
-/// its key keeps that key's default. The result is sanitized.
+/// its key, or a number its rule rejects (`NUMERIC_SETTINGS`), keeps that
+/// key's default. The result is sanitized.
 pub fn settings_from(file: &Map<String, Value>) -> Settings {
     let mut merged = object_of(&Settings::default());
     for (key, value) in file {
         let Some(slot) = merged.get_mut(key) else {
             continue;
         };
+        if !crate::domain::settings::persisted_number_ok(key, value) {
+            continue;
+        }
         let previous = std::mem::replace(slot, value.clone());
         if serde_json::from_value::<Settings>(Value::Object(merged.clone())).is_err() {
             merged.insert(key.clone(), previous);
         }
     }
     let mut settings: Settings = serde_json::from_value(Value::Object(merged)).unwrap_or_default();
-    let stored_version = file
-        .get("settingsVersion")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .map(|v| v.floor() as u64)
-        .unwrap_or(0);
+    let stored_version = crate::domain::settings::stored_version(file);
+    // `settings-migration.ts` v1 (#471/#506): a blob from before it pinned
+    // `tabTitleGitRoot` to false by whole-object persistence; it reads as
+    // the default, as the WebView migrates it.
+    if stored_version < 1 {
+        settings.tab_title_git_root = Settings::default().tab_title_git_root;
+    }
     // Legacy layout migration (`settings-migration.ts` v2,
     // `legacyLayoutThemeId`, #1306): before layout themes existed,
     // `floatingIslands`, `macOsVibrancy` or a non-"off" `windowsBackdrop` all
@@ -141,6 +146,15 @@ pub fn settings_from(file: &Map<String, Value>) -> Settings {
     settings
 }
 
+/// `current` after the WebView's Reset All: every `DEFAULT_SETTINGS` key
+/// at its default, the settings outside it (sidebar and Miller widths, …)
+/// as they were.
+pub fn reset_settings(current: &Settings) -> Settings {
+    let mut map = object_of(current);
+    map.extend(crate::domain::settings::webview_defaults());
+    settings_from(&map)
+}
+
 /// Writes into `target` the parts of `current` that differ from `baseline`,
 /// recursing into objects so a nested change leaves its siblings alone.
 fn merge_changes(
@@ -164,69 +178,85 @@ fn merge_changes(
     }
 }
 
-/// The path writes go to: the end of `path`'s symlink chain, which need not
-/// exist (a dotfile manager's dangling link is populated by the first save),
-/// so the link itself is never replaced by a file (`resolve_write_target` in
-/// `config.rs`).
-fn write_target(path: &Path) -> std::io::Result<PathBuf> {
-    const MAX_SYMLINKS: usize = 40;
-    let mut target = path.to_path_buf();
-    for _ in 0..=MAX_SYMLINKS {
-        match std::fs::symlink_metadata(&target) {
-            Ok(meta) if meta.file_type().is_symlink() => {
-                let next = std::fs::read_link(&target)?;
-                target = match target.parent() {
-                    Some(dir) if next.is_relative() => dir.join(next),
-                    _ => next,
-                };
-            }
-            Ok(_) => return Ok(target),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(target),
-            Err(e) => return Err(e),
-        }
-    }
-    Err(std::io::Error::other(format!(
-        "symlink chain exceeds {MAX_SYMLINKS} links"
-    )))
-}
+static TEMP_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// Atomic write beside the target: an owner-only temp file, then rename
-/// over it. A failure removes the temp file.
+/// Atomic write through any symlink (`explorer_platform::config`'s
+/// writer): the platform resolves the link chain's end, a fresh owner-only
+/// temp file is created beside it (`create_new` with a sequence, never an
+/// existing path), then renamed over it. A failure removes the temp file.
 fn write_atomic(path: &Path, map: &Map<String, Value>) -> std::io::Result<()> {
     use std::io::Write as _;
-    let target = write_target(path)?;
-    if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
+    let target = explorer_platform::config::resolve_write_target(path)?;
+    let dir = target
+        .parent()
+        .ok_or_else(|| std::io::Error::other("settings path has no parent directory"))?;
+    std::fs::create_dir_all(dir)?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("settings path has no file name"))?;
     let mut bytes =
         serde_json::to_vec_pretty(&Value::Object(map.clone())).map_err(std::io::Error::other)?;
     bytes.push(b'\n');
-    let mut tmp_name = std::ffi::OsString::from(".");
-    tmp_name.push(target.file_name().unwrap_or_default());
-    tmp_name.push(format!(".gpui-tmp-{}", std::process::id()));
-    let tmp = target.with_file_name(tmp_name);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let written = options.open(&tmp).and_then(|mut file| {
-        // `mode` applies only to a new file; a leftover temp keeps its own.
+    let (tmp, mut file) = loop {
+        let sequence = TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // Built as an OsString: a non-UTF-8 file name stays exact.
+        let mut temp_name = std::ffi::OsString::from(".");
+        temp_name.push(name);
+        temp_name.push(format!(".tmp-{}-{sequence}", std::process::id()));
+        let candidate = dir.join(temp_name);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt as _;
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
         }
-        file.write_all(&bytes)?;
-        file.flush()
-    });
+        match options.open(&candidate) {
+            Ok(file) => break (candidate, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let written = file.write_all(&bytes).and_then(|()| file.flush());
+    drop(file);
     written
         .and_then(|()| std::fs::rename(&tmp, &target))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
         })
+}
+
+/// Stamps `map` for the WebView's settings migrations: a file stamped
+/// below [`CURRENT_SETTINGS_VERSION`] (or new) gets the values those
+/// migrations would settle on, which this shell already reads them as
+/// (`settings_from`), and the current stamp, so the WebView never migrates
+/// it again and never resets a choice made here. A newer stamp is kept.
+fn stamp(map: &mut Map<String, Value>, current: &Settings) {
+    use crate::domain::settings::{stored_version, CURRENT_SETTINGS_VERSION};
+    let from = stored_version(map);
+    if from >= CURRENT_SETTINGS_VERSION {
+        return;
+    }
+    let now = object_of(current);
+    let mut adopt = |key: &str| {
+        if let Some(v) = now.get(key) {
+            map.insert(key.to_string(), v.clone());
+        }
+    };
+    if from < 1 {
+        adopt("tabTitleGitRoot");
+    }
+    if from < 2 {
+        adopt("layoutTheme");
+    }
+    if from < 3 {
+        adopt("translucency");
+        adopt("translucencyOpacity");
+    }
+    map.insert(
+        "settingsVersion".into(),
+        Value::from(CURRENT_SETTINGS_VERSION),
+    );
 }
 
 /// What to do with the settings an older build kept in `gpui-state.json`.
@@ -266,7 +296,14 @@ impl SettingsFile {
             }
             Err(e) => {
                 let seeded = match (&e, legacy) {
-                    (ReadError::Missing, Some(Value::Object(old))) => Some(settings_from(old)),
+                    // This shell's own old state never went through the
+                    // WebView's whole-object saves that v1 repairs: its
+                    // `tabTitleGitRoot` is a real choice.
+                    (ReadError::Missing, Some(Value::Object(old))) => {
+                        let mut old = old.clone();
+                        old.entry("settingsVersion").or_insert(Value::from(1));
+                        Some(settings_from(&old))
+                    }
                     _ => None,
                 };
                 if !matches!(e, ReadError::Missing) {
@@ -303,9 +340,26 @@ impl SettingsFile {
             Err(e) => return Err(format!("{}: {e}; not overwriting it", self.path.display())),
         };
         merge_changes(&mut map, &object_of(&self.baseline), &object_of(current));
+        stamp(&mut map, current);
         write_atomic(&self.path, &map).map_err(|e| format!("{}: {e}", self.path.display()))?;
         self.baseline = current.clone();
         Ok(())
+    }
+
+    /// Reset All Settings as the WebView's `reset()` leaves the file: every
+    /// `DEFAULT_SETTINGS` key written with its default, modelled here or
+    /// not, and every other key kept. Returns the settings it reads as.
+    pub fn reset(&mut self) -> Result<Settings, String> {
+        let mut map = match read_object(&self.path) {
+            Ok(map) => map,
+            Err(ReadError::Missing) => Map::new(),
+            Err(e) => return Err(format!("{}: {e}; not overwriting it", self.path.display())),
+        };
+        map.extend(crate::domain::settings::webview_defaults());
+        write_atomic(&self.path, &map).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        let settings = settings_from(&map);
+        self.baseline = settings.clone();
+        Ok(settings)
     }
 
     /// Re-reads the file after it changed on disk. Returns the settings to
@@ -328,10 +382,175 @@ impl SettingsFile {
     }
 }
 
+/// A [`SettingsFile`] shared by the UI thread and background writes (the
+/// WebView's `writeConfigQueued`): one operation at a time, and the newest
+/// settings win. Every change of the live settings takes a generation; a
+/// save of an older generation than one already written or reloaded is
+/// dropped, since that newer state carries its changes.
+#[derive(Debug, Clone)]
+pub struct SharedSettingsFile {
+    path: PathBuf,
+    inner: std::sync::Arc<std::sync::Mutex<Guarded>>,
+}
+
+#[derive(Debug)]
+struct Guarded {
+    file: SettingsFile,
+    /// The newest generation the file holds (saved, or reloaded over).
+    current: u64,
+}
+
+impl SharedSettingsFile {
+    pub fn new(file: SettingsFile) -> Self {
+        Self {
+            path: file.path().to_path_buf(),
+            inner: std::sync::Arc::new(std::sync::Mutex::new(Guarded { file, current: 0 })),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Guarded> {
+        // A panic mid-save leaves the file itself consistent (atomic rename).
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// [`SettingsFile::save`] of `current`, generation `generation`; nothing
+    /// when the file already holds a newer one. Safe on any thread.
+    pub fn save(&self, current: &Settings, generation: u64) -> Result<(), String> {
+        let mut guard = self.lock();
+        if generation < guard.current {
+            return Ok(());
+        }
+        guard.file.save(current)?;
+        guard.current = generation;
+        Ok(())
+    }
+
+    /// [`SettingsFile::reset`]; the reset settings are generation `generation`.
+    pub fn reset(&self, generation: u64) -> Result<Settings, String> {
+        let mut guard = self.lock();
+        let reset = guard.file.reset()?;
+        guard.current = guard.current.max(generation);
+        Ok(reset)
+    }
+
+    /// [`SettingsFile::reload`] against `current`, generation `generation`.
+    /// Settings it returns to adopt are generation `generation + 1` (the
+    /// caller counts the adoption as a change): the file holds them from
+    /// here, under the same lock, so a write of `generation` already waiting
+    /// cannot merge the older settings over the adopted edit.
+    pub fn reload(&self, current: &Settings, generation: u64) -> Option<Settings> {
+        let mut guard = self.lock();
+        let adopted = guard.file.reload(current);
+        let held = if adopted.is_some() {
+            generation + 1
+        } else {
+            generation
+        };
+        guard.current = guard.current.max(held);
+        adopted
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Review B: a fraction is kept as the WebView's numbers are (f64), so
+    /// stepping 125.3 by 10 writes 135.3, not single-precision noise.
+    #[test]
+    fn fractional_settings_write_without_float_noise() {
+        let mut s = settings_from(
+            json!({"zoomLevel": 125.3, "backgroundOpacity": 33.3, "backgroundBlur": 0.1})
+                .as_object()
+                .unwrap(),
+        );
+        s.zoom_by(10.);
+        let written = object_of(&s);
+        let text = |k: &str| serde_json::to_string(&written[k]).unwrap();
+        assert_eq!(
+            (
+                text("zoomLevel"),
+                text("backgroundOpacity"),
+                text("backgroundBlur")
+            ),
+            ("135.3".to_string(), "33.3".to_string(), "0.1".to_string())
+        );
+    }
+
+    /// A background save started before the other shell's edit was reloaded
+    /// never writes its older settings over that edit.
+    #[test]
+    fn a_stale_shared_save_never_lands_over_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let (file, loaded, _) = SettingsFile::load(path.clone(), None);
+        let shared = SharedSettingsFile::new(file);
+        let stale = Settings {
+            show_hidden: true,
+            ..loaded.clone()
+        };
+        shared.save(&stale, 1).unwrap();
+        // The other shell turns it off again. The live settings are still
+        // generation 1 when the reload runs (what `AppState::reload_settings`
+        // passes); adopting the edit makes them generation 2.
+        let mut map = read_object(&path).unwrap();
+        map.insert("showHidden".into(), json!(false));
+        write_atomic(&path, &map).unwrap();
+        let adopted = shared.reload(&stale, 1).expect("the edit is adopted");
+        assert!(!adopted.show_hidden);
+        // A step of generation 1, already waiting on the file, arrives late:
+        // it must not merge the older settings over the adopted edit.
+        let late = Settings {
+            zoom_level: 150.,
+            ..stale
+        };
+        shared.save(&late, 1).unwrap();
+        let on_disk = read_object(&path).unwrap();
+        assert_eq!(
+            (
+                on_disk["showHidden"].clone(),
+                on_disk.get("zoomLevel").cloned()
+            ),
+            (json!(false), None)
+        );
+        // The newest settings still go out.
+        shared
+            .save(
+                &Settings {
+                    zoom_level: 150.,
+                    ..adopted
+                },
+                3,
+            )
+            .unwrap();
+        assert_eq!(read_object(&path).unwrap()["zoomLevel"], json!(150));
+    }
+
+    /// `NUMERIC_SETTINGS` accepts any finite zoom in 50..=200 and any
+    /// opacity or blur in range, fractions included (`isValidNumericSetting`);
+    /// the WebView applies and shows them unrounded.
+    #[test]
+    fn webview_valid_zoom_opacity_and_blur_load_as_written() {
+        for (zoom, opacity, blur) in [(125.0, 35.0, 3.0), (125.5, 33.5, 2.5), (50.25, 0.0, 19.75)] {
+            let s = settings_from(
+                json!({"zoomLevel": zoom, "backgroundOpacity": opacity, "backgroundBlur": blur})
+                    .as_object()
+                    .unwrap(),
+            );
+            assert_eq!(
+                (s.zoom_level, s.background_opacity, s.background_blur),
+                (zoom, opacity, blur)
+            );
+            assert_eq!(object_of(&s)["zoomLevel"].as_f64(), Some(zoom));
+        }
+        // Whole numbers are written as integers, as the WebView writes them.
+        assert_eq!(object_of(&Settings::default())["zoomLevel"], json!(100));
+    }
 
     /// `translucency` reads as the platform reads it, legacy keys included
     /// (`legacyTranslucency`); anything else is off.
@@ -380,7 +599,10 @@ mod tests {
         let (mut file, settings, legacy) = SettingsFile::load(path.clone(), None);
         assert_eq!(legacy, Legacy::Obsolete);
         assert!(settings.show_hidden, "valid keys load");
-        assert_eq!(settings.zoom_level, 100, "a mistyped key keeps its default");
+        assert_eq!(
+            settings.zoom_level, 100.,
+            "a mistyped key keeps its default"
+        );
         assert_eq!(settings.theme, "nord");
         assert!(!settings.nav_bar_buttons.back);
         assert_eq!(settings.preview_font_size, 14.0);
@@ -502,7 +724,15 @@ mod tests {
             ..settings
         };
         file.save(&next).unwrap();
-        assert_eq!(read(&path), json!({"showHidden": true}));
+        // With the values the WebView's migrations would settle on and the
+        // stamp, so it never migrates the file.
+        assert_eq!(
+            read(&path),
+            json!({
+                "showHidden": true, "tabTitleGitRoot": true, "layoutTheme": "default",
+                "translucency": false, "translucencyOpacity": 55, "settingsVersion": 3
+            })
+        );
     }
 
     #[cfg(unix)]
@@ -538,11 +768,14 @@ mod tests {
         let (mut file, settings, fate) = SettingsFile::load(path.clone(), Some(&legacy));
         assert_eq!(fate, Legacy::Pending);
         assert!(settings.show_hidden);
-        assert_eq!(settings.zoom_level, 200, "legacy values are sanitized");
+        assert_eq!(
+            settings.zoom_level, 100.,
+            "an out-of-range legacy number keeps its default"
+        );
         file.save(&settings).unwrap();
         let on_disk = read(&path);
         assert_eq!(on_disk["theme"], json!("dark"));
-        assert_eq!(on_disk["zoomLevel"], json!(200));
+        assert_eq!(on_disk.get("zoomLevel"), None, "the default is not written");
         // With no legacy state there is nothing to seed.
         let other = dir.path().join("other.json");
         let (_, s, fate) = SettingsFile::load(other.clone(), None);
@@ -571,9 +804,226 @@ mod tests {
             crate::domain::preview::DockMode::Right
         );
         assert_eq!(repaired.preview_pane_position, "right");
-        assert_eq!(repaired.preview_pane_width, 600.0);
+        assert_eq!(
+            repaired.preview_pane_width, 0.0,
+            "out of range: the default width (strict, as normalizeSettings)"
+        );
         assert_eq!(repaired.preview_pane_height, 0.0, "zero keeps the default");
         assert_eq!(repaired.preview_font_size, 12.0);
+    }
+
+    /// `numeric-settings.spec.ts`: persisted numbers are validated
+    /// strictly (`normalizeSettings` + `isValidNumericSetting`). One that
+    /// is fractional where a count is meant, out of range or not finite
+    /// keeps its default instead of being clamped; valid legacy values
+    /// stay readable.
+    #[test]
+    fn malformed_persisted_numbers_keep_their_defaults() {
+        let from = |v: Value| match v {
+            Value::Object(m) => settings_from(&m),
+            _ => unreachable!(),
+        };
+        let legacy = from(json!({"listViewColumns": 4, "listColumnMaxWidth": 100}));
+        assert_eq!(
+            (legacy.list_view_columns, legacy.list_column_max_width),
+            (4, 100.0)
+        );
+        let bad = from(json!({
+            "listViewColumns": 2.5, "previewPaneWidth": 1, "showPreviewPane": true
+        }));
+        assert_eq!(bad.list_view_columns, 0, "2.5 columns is Auto");
+        assert_eq!(
+            bad.preview_pane_width, 0.0,
+            "a 1px preview is the default width"
+        );
+        assert!(bad.show_preview_pane, "the valid keys beside them stay");
+        let out = from(json!({
+            "listViewColumns": 7, "zoomLevel": 900, "recentItemsCount": 25,
+            "previewPaneWidth": 5000, "millerLayers": 1.5, "terminalPanelHeight": 20
+        }));
+        let d = Settings::default();
+        assert_eq!(
+            (
+                out.list_view_columns,
+                out.zoom_level,
+                out.recent_items_count,
+                out.preview_pane_width,
+                out.miller_layers,
+                out.terminal_panel_height
+            ),
+            (
+                d.list_view_columns,
+                d.zoom_level,
+                d.recent_items_count,
+                d.preview_pane_width,
+                d.miller_layers,
+                d.terminal_panel_height
+            )
+        );
+        // Zero is the preview size's "default" sentinel.
+        assert_eq!(
+            from(json!({"previewPaneHeight": 0})).preview_pane_height,
+            0.0
+        );
+    }
+
+    /// A number the shell rejects keeps its default in memory only: loading
+    /// writes nothing, and a later save merges just the keys that changed
+    /// (`merge_changes` against the loaded baseline), so the file keeps the
+    /// rejected values byte for byte for the WebView (which may accept
+    /// some, such as a fractional zoom the shell's integer field cannot hold).
+    #[test]
+    fn rejected_numbers_are_never_written_back_as_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let original = json!({
+            "listViewColumns": 2.5, "previewPaneWidth": 1, "zoomLevel": 125.5,
+            "recentItemsCount": 25, "showHidden": false
+        });
+        write(&path, original.clone());
+        let before = std::fs::read(&path).unwrap();
+        let (mut file, loaded, _) = SettingsFile::load(path.clone(), None);
+        assert_eq!(loaded.list_view_columns, 0, "the shell uses the default");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "loading writes nothing"
+        );
+        file.save(&loaded).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "an unchanged save writes nothing"
+        );
+        file.save(&Settings {
+            show_hidden: true,
+            ..loaded
+        })
+        .unwrap();
+        let after = read(&path);
+        assert_eq!(after["showHidden"], json!(true));
+        for key in [
+            "listViewColumns",
+            "previewPaneWidth",
+            "zoomLevel",
+            "recentItemsCount",
+        ] {
+            assert_eq!(after[key], original[key], "{key} kept as the file had it");
+        }
+    }
+
+    /// The WebView's defaults read as this shell's: a key modelled here has
+    /// the same default in both, so a reset agrees.
+    #[test]
+    fn the_webview_defaults_read_as_the_shell_defaults() {
+        assert_eq!(
+            settings_from(&crate::domain::settings::webview_defaults()),
+            Settings::default()
+        );
+    }
+
+    /// Reset All leaves the file as the WebView's `reset()` does
+    /// (`{ ...extras, ...DEFAULT_SETTINGS }`): every default key written,
+    /// unmodelled and rejected ones included; keys outside the defaults
+    /// (`sidebarWidth`, `millerWidth`, unknown ones) kept.
+    #[test]
+    fn reset_all_writes_what_the_webview_reset_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let before = json!({
+            "zoomLevel": 125.5, "backgroundOpacity": 50.5, "backgroundBlur": 2.5,
+            "pluginsEnabled": {"ai-rename": false}, "terminalShortcuts": {"x": "y"},
+            "defaultFileView": "trace", "pluginColumnVisibility": {"c": true},
+            "columnVisibility": {"date": false}, "tabTitleGitRoot": false,
+            "showHidden": true, "sidebarWidth": 300, "millerWidth": 333,
+            "customExtra": {"kept": 1}, "settingsVersion": 3
+        });
+        write(&path, before.clone());
+        let (mut file, _, _) = SettingsFile::load(path.clone(), None);
+        let settings = file.reset().unwrap();
+        let after = read(&path);
+        // The WebView's result, from its DEFAULT_SETTINGS.
+        let mut expected = before.as_object().unwrap().clone();
+        expected.extend(crate::domain::settings::webview_defaults());
+        assert_eq!(after, Value::Object(expected));
+        for (key, want) in [
+            ("zoomLevel", json!(100)),
+            ("backgroundOpacity", json!(100)),
+            ("backgroundBlur", json!(0)),
+            ("pluginsEnabled", json!({})),
+            ("terminalShortcuts", json!({})),
+            ("defaultFileView", json!("")),
+            ("tabTitleGitRoot", json!(true)),
+            ("sidebarWidth", json!(300)),
+            ("millerWidth", json!(333)),
+            ("customExtra", json!({"kept": 1})),
+        ] {
+            assert_eq!(after[key], want, "{key}");
+        }
+        assert_eq!(settings.sidebar_width, 300.0, "the shell keeps them too");
+        assert!(!settings.show_hidden);
+        let kept = reset_settings(&Settings {
+            sidebar_width: 300.0,
+            show_hidden: true,
+            ..Settings::default()
+        });
+        assert_eq!((kept.sidebar_width, kept.show_hidden), (300.0, false));
+    }
+
+    /// The WebView migrates a file stamped below `CURRENT_SETTINGS_VERSION`
+    /// (v1 resets `tabTitleGitRoot`), so every file this shell writes
+    /// carries the stamp: a choice made on a fresh profile survives.
+    #[test]
+    fn written_files_carry_the_settings_version() {
+        use crate::domain::settings::{stored_version, CURRENT_SETTINGS_VERSION};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let (mut file, s, _) = SettingsFile::load(path.clone(), None);
+        file.save(&Settings {
+            tab_title_git_root: false,
+            ..s
+        })
+        .unwrap();
+        let on_disk = read(&path);
+        assert_eq!(on_disk["tabTitleGitRoot"], json!(false));
+        assert_eq!(
+            stored_version(on_disk.as_object().unwrap()),
+            CURRENT_SETTINGS_VERSION,
+            "the WebView will not migrate it"
+        );
+        assert!(!SettingsFile::load(path.clone(), None).1.tab_title_git_root);
+
+        // Seeded from this shell's old state: its choice is kept and stamped.
+        let seeded = dir.path().join("seeded").join(FILE_NAME);
+        let legacy = json!({"tabTitleGitRoot": false});
+        let (mut file, s, _) = SettingsFile::load(seeded.clone(), Some(&legacy));
+        assert!(!s.tab_title_git_root);
+        file.save(&s).unwrap();
+        let on_disk = read(&seeded);
+        assert_eq!(on_disk["tabTitleGitRoot"], json!(false));
+        assert_eq!(on_disk["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
+
+        // An unstamped WebView file reads as migrated, and is written so.
+        write(&path, json!({"tabTitleGitRoot": false}));
+        let (mut file, s, _) = SettingsFile::load(path.clone(), None);
+        assert!(s.tab_title_git_root, "v1 resets it, as in the WebView");
+        file.save(&Settings {
+            show_hidden: true,
+            ..s
+        })
+        .unwrap();
+        let on_disk = read(&path);
+        assert_eq!(on_disk["tabTitleGitRoot"], json!(true));
+        assert_eq!(on_disk["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
+        // A newer stamp is never lowered.
+        write(&path, json!({"settingsVersion": 9}));
+        let (mut file, s, _) = SettingsFile::load(path.clone(), None);
+        file.save(&Settings {
+            show_hidden: !s.show_hidden,
+            ..s
+        })
+        .unwrap();
+        assert_eq!(read(&path)["settingsVersion"], json!(9));
     }
 
     #[cfg(unix)]

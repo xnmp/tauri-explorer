@@ -368,10 +368,20 @@ impl PreviewView {
             .as_ref()
             .filter(|_| changed)
             .and_then(|s| self.remembered(s));
+        // `loadPreview`: previewing a file works in its folder, for the
+        // Recent ranking (#754: it also brings back a dismissed row), on a
+        // revisit as on a load.
+        let record = |subject: &PreviewSubject, cx: &mut Context<Self>| {
+            if !subject.is_dir {
+                let (path, now) = (subject.path.clone(), AppState::now_ms());
+                AppState::update_store_soon(cx, |s| s.record_file_action(&path, now));
+            }
+        };
         match (subject, remembered) {
             (Some(subject), Some(content)) => {
                 // A revisit: the picture is at hand, so no load and no
                 // loading frame.
+                record(&subject, cx);
                 self.load_task = None;
                 self.rendition_task = None;
                 self.rendition_wanted = false;
@@ -380,6 +390,7 @@ impl PreviewView {
             }
             (subject, _) => {
                 if let Some(load) = self.state.show(subject) {
+                    record(&load.subject, cx);
                     self.start_load(load, cx);
                 }
             }

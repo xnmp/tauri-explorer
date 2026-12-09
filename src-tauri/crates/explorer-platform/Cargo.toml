@@ -57,6 +57,8 @@ hex = "0.4"
 dunce = "1"
 portable-pty = "0.9"
 base64 = "0.23"
+# Gravatar hashes for opted-in author avatars (git_avatar).
+md5 = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "7"
 rayon = "1"

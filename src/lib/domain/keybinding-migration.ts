@@ -58,6 +58,12 @@ export interface KeybindingMigrationResult {
   readonly changed: boolean;
 }
 
+/** Stored overrides as a map; a corrupt value (null, an array, a string)
+ *  holds no overrides. */
+export function storedBindings(raw: unknown): Record<string, string | null> {
+  return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw as Record<string, string | null> : {};
+}
+
 /** A stored stamp, or 0 when absent or unusable: re-pinning is harmless
  *  (existing overrides win), skipping a pin rebinds the user's keys. */
 export function storedKeybindingsVersion(raw: unknown): number {
@@ -76,11 +82,12 @@ export function migrateKeybindings(
   changes: readonly KeybindingDefaultChange[] = KEYBINDING_DEFAULT_CHANGES,
 ): KeybindingMigrationResult {
   const target = changes.reduce((max, change) => Math.max(max, change.version), 0);
-  if (storedVersion >= target) return { bindings: { ...bindings }, version: storedVersion, changed: false };
+  const usable = storedBindings(bindings);
+  if (storedVersion >= target) return { bindings: { ...usable }, version: storedVersion, changed: false };
   const pinned = existingInstall
     ? Object.fromEntries(changes
-      .filter(change => change.version > storedVersion && !Object.hasOwn(bindings, change.commandId))
+      .filter(change => change.version > storedVersion && !Object.hasOwn(usable, change.commandId))
       .map(change => [change.commandId, change.previous]))
     : {};
-  return { bindings: { ...pinned, ...bindings }, version: target, changed: true };
+  return { bindings: { ...pinned, ...usable }, version: target, changed: true };
 }

@@ -54,6 +54,19 @@ describe("default shortcut changes (#2104)", () => {
     expect(store.getShortcut("general.openQuickOpen")).toBe("Ctrl+P");
   });
 
+  it("treats an install with only a settings cache as existing", async () => {
+    storage.set("explorer-settings", JSON.stringify({ showSidebar: true }));
+    const store = await loadStore(NEW_DEFAULTS);
+    expect(store.getShortcut("view.toggleSidebar")).toBe("Alt+M B");
+  });
+
+  it("survives a corrupt stored keybindings value", async () => {
+    storage.set("explorer-keybindings", "null");
+    const store = await loadStore(NEW_DEFAULTS);
+    expect(store.getShortcut("view.toggleSidebar")).toBe("Alt+M B");
+    expect(store.getShortcut("general.openQuickOpen")).toBe("Ctrl+P");
+  });
+
   it("keeps an existing install's own customizations", async () => {
     storage.set("explorer-keybindings", JSON.stringify({ "view.toggleSidebar": "F9" }));
     const store = await loadStore(NEW_DEFAULTS);

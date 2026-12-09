@@ -14,9 +14,9 @@ import {
   parseChord,
   type ParsedChord,
 } from "$lib/domain/keybinding-parser";
-import { loadPersisted, loadPersistedRaw, savePersisted } from "./persisted";
+import { loadPersisted, loadPersistedRaw, savePersisted, SETTINGS_STORAGE_KEY } from "./persisted";
 import { migrateLegacySidebarBinding } from "$lib/domain/shortcut-import";
-import { KEYBINDINGS_VERSION_KEY, migrateKeybindings, storedKeybindingsVersion } from "$lib/domain/keybinding-migration";
+import { KEYBINDINGS_VERSION_KEY, migrateKeybindings, storedBindings, storedKeybindingsVersion } from "$lib/domain/keybinding-migration";
 import { shortcutsConflict } from "$lib/domain/shortcut-conflicts";
 import { isModifierKey } from "$lib/domain/keyboard";
 import { CHORD_TIMEOUT_MS } from "$lib/domain/shortcut-recording";
@@ -59,10 +59,12 @@ function isSuperKeyEvent(event: KeyboardEvent): boolean {
 
 function loadUserShortcuts(): UserKeybindings {
   // Read before either migration writes its marker. The sidebar flag has been
-  // written on every launch since #1309, so its presence marks an install
-  // that already learned the pre-#2104 defaults.
-  const existingInstall = loadPersistedRaw(STORAGE_KEY) !== null || loadPersistedRaw(MIGRATION_KEY) !== null;
-  const bindings = migrateSidebarOnce(loadPersisted<UserKeybindings>(STORAGE_KEY, {}));
+  // written on every launch since #1309 and the settings cache since long
+  // before; either marks an install that already learned the pre-#2104
+  // defaults. (The site demo seeds settings but also stamps the version.)
+  const existingInstall = [STORAGE_KEY, MIGRATION_KEY, SETTINGS_STORAGE_KEY]
+    .some(key => loadPersistedRaw(key) !== null);
+  const bindings = migrateSidebarOnce(storedBindings(loadPersisted<unknown>(STORAGE_KEY, {})));
   const { bindings: migrated, version, changed } = migrateKeybindings(
     bindings, storedKeybindingsVersion(loadPersisted<unknown>(KEYBINDINGS_VERSION_KEY, 0)), existingInstall,
   );

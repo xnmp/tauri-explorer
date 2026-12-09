@@ -15,6 +15,7 @@ import {
   lastWrittenConfig,
   loadPersisted,
   savePersisted,
+  SETTINGS_STORAGE_KEY,
   writeConfigQueued,
 } from "./persisted";
 import { decideConfigReload, type ConfigReloadReason } from "$lib/domain/config-reload";
@@ -216,7 +217,7 @@ const DEFAULT_SETTINGS: Settings = {
   settingsVersion: CURRENT_SETTINGS_VERSION,
 };
 
-const STORAGE_KEY = "explorer-settings";
+const STORAGE_KEY = SETTINGS_STORAGE_KEY;
 const CONFIG_FILENAME = "settings.json";
 
 /** Keep only values satisfying the existing Settings contract. */

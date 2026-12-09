@@ -42,6 +42,11 @@ describe("migrateKeybindings", () => {
     expect(migrateKeybindings({}, 7, true, ledger)).toEqual({ bindings: {}, version: 7, changed: false });
   });
 
+  it.each([null, [], "Alt+M B", 3])("treats a corrupt stored value %j as no overrides", (stored) => {
+    expect(migrateKeybindings(stored as never, 0, true, ledger).bindings).toEqual({ a: "Alt+M A", b: null, c: "Alt+M C" });
+    expect(migrateKeybindings(stored as never, 2, true, ledger).bindings).toEqual({});
+  });
+
   it("does not mutate its input", () => {
     const input = Object.freeze({ other: "Ctrl+Q" });
     migrateKeybindings(input, 0, true, ledger);
@@ -62,15 +67,5 @@ describe("shipped ledger", () => {
     const keys = KEYBINDING_DEFAULT_CHANGES.map(c => `${c.version}:${c.commandId}`);
     expect(new Set(keys).size).toBe(keys.length);
     expect(CURRENT_KEYBINDINGS_VERSION).toBeGreaterThanOrEqual(1);
-  });
-
-  it("keeps the panel toggles existing users learned", () => {
-    const pinned = migrateKeybindings({}, 0, true).bindings;
-    expect(pinned).toMatchObject({
-      "view.toggleSidebar": "Alt+M B",
-      "general.openTerminal": "Alt+M T",
-      "view.toggleScmPanel": "Alt+M G",
-      "view.toggleMillerColumns": "Alt+M E",
-    });
   });
 });

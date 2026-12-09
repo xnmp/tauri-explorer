@@ -110,6 +110,7 @@ import {
   type Command,
 } from "$lib/state/commands.svelte";
 import { keybindingsStore } from "$lib/state/keybindings.svelte";
+import { KEYBINDING_DEFAULT_CHANGES } from "$lib/domain/keybinding-migration";
 import { dialogStore } from "$lib/state/dialogs.svelte";
 
 beforeEach(() => {
@@ -207,6 +208,26 @@ describe("registerAllCommands", () => {
     expect(
       keybindingsStore.findMatchingCommand({ ...altI, ctrlKey: true } as KeyboardEvent),
     ).not.toBe("help.reportIssue");
+  });
+
+  it("records a real default change for every keybinding ledger entry (#2104)", () => {
+    // The ledger pins `previous` for existing installs; an entry whose command
+    // vanished or whose default equals `previous` again is a stale entry.
+    for (const change of KEYBINDING_DEFAULT_CHANGES) {
+      const command = getCommand(change.commandId);
+      expect(command, `ledger names unknown command ${change.commandId}`).toBeDefined();
+      expect(command?.shortcut ?? null, change.commandId).not.toBe(change.previous);
+    }
+  });
+
+  it("gives fresh installs VSCode's panel shortcuts (#2104)", () => {
+    expect(getCommand("view.toggleSidebar")?.shortcut).toBe("Ctrl+B");
+    expect(getCommand("general.openTerminal")?.shortcut).toBe("Ctrl+`");
+    expect(getCommand("view.toggleScmPanel")?.shortcut).toBe("Ctrl+Shift+G");
+    expect(getCommand("view.toggleMillerColumns")?.shortcut).toBe("Ctrl+Shift+E");
+    expect(getCommand("general.openKeybindings")?.shortcut).toBe("Ctrl+K Ctrl+S");
+    expect(getCommand("view.switchTheme")?.shortcut).toBe("Ctrl+K Ctrl+T");
+    expect(getCommand("recent.openRecent")?.shortcut).toBe("Ctrl+R");
   });
 
   it("has no two palette commands sharing a shortcut without a `when` guard", () => {

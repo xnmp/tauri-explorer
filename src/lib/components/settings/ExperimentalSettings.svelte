@@ -17,7 +17,7 @@
 </script>
 
 <SettingRow label="Integrated Terminal"
-  description="Enable the embedded terminal panel (Ctrl+`)"
+  description="Enable the embedded terminal panel"
   hidden={!matches(...rows.enableTerminal)}>
   <SettingToggle checked={settingsStore.enableTerminal} onchange={() => settingsStore.toggleEnableTerminal()} />
 </SettingRow>

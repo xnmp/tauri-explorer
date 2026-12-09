@@ -1,8 +1,12 @@
-//! The SVG rasteriser's queue (#208, scar A:185): every SVG is drawn by a
-//! child process (`model::svg_raster`) under hard memory and CPU limits,
-//! one at a time, newest first. A slow SVG never holds up the executor that
-//! decodes every other picture, never runs beside another SVG, and can
-//! always be stopped: its child is killed.
+//! The out-of-process helper's queue (#208, scar A:185): every untrusted
+//! document the shell draws (an SVG, a PDF's pages, a Markdown file's
+//! math) is parsed by a child process (`model::svg_raster`) under hard
+//! memory and CPU limits, one at a time, newest first. A slow document
+//! never holds up the executor that decodes every other picture, never
+//! runs beside another, and can always be stopped: its child is killed.
+//! Each kind of document is an [`Exchange`]: what it writes to the child
+//! and how it reads the answer, under the kind's own protocol tag; the
+//! queue, the deadline, the kills and the size ladder are shared.
 //!
 //! A job for a picture its preview moved away from, and that no other
 //! preview shows, is dropped before it starts, or its child killed if it
@@ -14,9 +18,10 @@
 //! memory or answers off the protocol fails it for good ("Cannot preview
 //! image").
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::future::Future;
-use std::io::BufReader;
+use std::io::{self, BufReader, Read, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -27,7 +32,63 @@ use crate::domain::image_budget::SVG_MAX_SIDE;
 use crate::model::picture::NoPicture;
 use crate::model::svg_raster::{self, Helper, Malformed};
 
-type Reply = oneshot::Sender<Result<image::Frame, NoPicture>>;
+type Answer = Box<dyn Any + Send>;
+type Reply = oneshot::Sender<Result<Answer, NoPicture>>;
+
+/// One kind of document the helper draws: the request it writes for a try
+/// at `side` pixels a side, and how it reads the answer. `Ok(None)` is the
+/// child's refusal; a malformed answer fails the job.
+pub trait Exchange: Send + Sync + 'static {
+    type Answer: Send + 'static;
+
+    /// The sides tried, largest first: a child that dies at a resource
+    /// limit is tried again at the next. One entry: no second try.
+    fn sides(&self) -> &[u32];
+
+    fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()>;
+
+    fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<Self::Answer>, Malformed>;
+}
+
+/// An [`Exchange`] with its answer's type erased, for the shared queue.
+trait Erased: Send + Sync {
+    fn sides(&self) -> &[u32];
+    fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()>;
+    fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<Answer>, Malformed>;
+}
+
+impl<E: Exchange> Erased for E {
+    fn sides(&self) -> &[u32] {
+        Exchange::sides(self)
+    }
+
+    fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()> {
+        Exchange::write(self, out, side)
+    }
+
+    fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<Answer>, Malformed> {
+        Ok(Exchange::read(self, input, side)?.map(|a| Box::new(a) as Answer))
+    }
+}
+
+/// An SVG's source, drawn down the [`SIDES`] ladder.
+struct Svg(Vec<u8>);
+
+impl Exchange for Svg {
+    type Answer = image::Frame;
+
+    fn sides(&self) -> &[u32] {
+        &SIDES
+    }
+
+    fn write(&self, mut out: &mut dyn Write, side: u32) -> io::Result<()> {
+        svg_raster::write_request(&mut out, side, &self.0)
+    }
+
+    fn read(&self, mut input: &mut dyn Read, side: u32) -> Result<Option<image::Frame>, Malformed> {
+        svg_raster::read_response(&mut input, side)
+    }
+}
 
 /// How long a child may draw before it is killed.
 pub const DEADLINE: Duration = Duration::from_secs(10);
@@ -75,10 +136,10 @@ impl Outcome {
 }
 
 struct Job {
-    /// The picture's wire path, when a preview shows it (a `data:` image
+    /// The document's wire path, when a preview shows it (a `data:` image
     /// has none and is never superseded).
     path: Option<String>,
-    source: Vec<u8>,
+    exchange: Arc<dyn Erased>,
     reply: Reply,
 }
 
@@ -166,19 +227,30 @@ impl SvgWorker {
         }
     }
 
-    /// Rasterises `source` in a child; resolves to [`NoPicture`] if it
+    /// Rasterises SVG `source` in a child; resolves to [`NoPicture`] if it
     /// fails, or is stopped (the deadline, superseded).
     pub fn render(
         &self,
         path: Option<String>,
         source: Vec<u8>,
     ) -> impl Future<Output = Result<image::Frame, NoPicture>> + Send + 'static {
+        self.run(path, Svg(source))
+    }
+
+    /// Runs `exchange` in a child; resolves to [`NoPicture`] if the child
+    /// refuses it, fails, or is stopped (the deadline, superseded: nobody
+    /// shows `path` any more, or the returned future was dropped).
+    pub fn run<E: Exchange>(
+        &self,
+        path: Option<String>,
+        exchange: E,
+    ) -> impl Future<Output = Result<E::Answer, NoPicture>> + Send + 'static {
         let (reply, answer) = oneshot::channel();
         let start = {
             let mut state = self.shared.state.lock().unwrap();
             state.jobs.push(Job {
                 path,
-                source,
+                exchange: Arc::new(exchange),
                 reply,
             });
             !std::mem::replace(&mut state.driving, true)
@@ -198,7 +270,13 @@ impl SvgWorker {
                 }
             }
         }
-        async move { answer.await.unwrap_or(Err(NoPicture)) }
+        async move {
+            let answer = answer.await.unwrap_or(Err(NoPicture))?;
+            answer
+                .downcast::<E::Answer>()
+                .map(|a| *a)
+                .map_err(|_| NoPicture)
+        }
     }
 
     /// Records that preview `owner` now shows `path` (or nothing). Returns
@@ -264,10 +342,10 @@ fn drive(shared: &Shared) {
     while let Some(job) = next(shared) {
         let Job {
             path,
-            source,
+            exchange,
             reply,
         } = job;
-        let (outcome, frame) = draw(shared, path.as_deref(), source, &reply);
+        let (outcome, frame) = draw(shared, path.as_deref(), exchange, &reply);
         let mut state = shared.state.lock().unwrap();
         state.child = None;
         state.settle(path, outcome);
@@ -302,19 +380,19 @@ fn next(shared: &Shared) -> Option<Job> {
 /// again at the next, halving each time.
 pub const SIDES: [u32; 4] = [SVG_MAX_SIDE as u32, 4096, 2048, 1024];
 
-/// Draws `source` in a child, at a smaller side when one dies at a
+/// Runs `exchange` in a child, at a smaller side when one dies at a
 /// resource limit; killed at the deadline (counted from the first try) or
 /// once nobody wants `path` (or the waiter is gone).
 fn draw(
     shared: &Shared,
     path: Option<&str>,
-    source: Vec<u8>,
+    exchange: Arc<dyn Erased>,
     reply: &Reply,
-) -> (Outcome, Result<image::Frame, NoPicture>) {
-    let source = Arc::new(source);
+) -> (Outcome, Result<Answer, NoPicture>) {
     let started = Instant::now();
-    for side in SIDES {
-        match attempt(shared, path, &source, side, reply, started) {
+    let sides = exchange.sides().to_vec();
+    for side in sides {
+        match attempt(shared, path, &exchange, side, reply, started) {
             Attempt::Ended(outcome, frame) => return (outcome, frame),
             Attempt::HitALimit => {}
         }
@@ -323,16 +401,16 @@ fn draw(
 }
 
 enum Attempt {
-    Ended(Outcome, Result<image::Frame, NoPicture>),
+    Ended(Outcome, Result<Answer, NoPicture>),
     /// The child died at a resource limit.
     HitALimit,
 }
 
-/// One child drawing `source` at most `side` a side.
+/// One child running `exchange` at most `side` a side.
 fn attempt(
     shared: &Shared,
     path: Option<&str>,
-    source: &Arc<Vec<u8>>,
+    exchange: &Arc<dyn Erased>,
     side: u32,
     reply: &Reply,
     started: Instant,
@@ -352,15 +430,15 @@ fn attempt(
     // whatever it blocks on; killing it closes its pipes and ends the
     // exchange.
     let (tx, rx) = mpsc::channel();
-    let request = source.clone();
-    let exchange = std::thread::Builder::new()
+    let request = exchange.clone();
+    let io = std::thread::Builder::new()
         .name("svg-raster-io".into())
         .spawn(move || {
-            let _ = svg_raster::write_request(&mut stdin, side, &request);
+            let _ = request.write(&mut stdin, side);
             drop(stdin);
-            let _ = tx.send(svg_raster::read_response(&mut BufReader::new(stdout), side));
+            let _ = tx.send(request.read(&mut BufReader::new(stdout), side));
         });
-    let Ok(exchange) = exchange else {
+    let Ok(io) = io else {
         stop(child);
         return not_started;
     };
@@ -381,8 +459,8 @@ fn attempt(
     };
     let result = match answer {
         Ok(answer) => match (answer, exit_within(child, EXIT_GRACE)) {
-            (Ok(Some(frame)), Some(status)) if status.success() => {
-                Attempt::Ended(Outcome::Drawn, Ok(frame))
+            (Ok(Some(answer)), Some(status)) if status.success() => {
+                Attempt::Ended(Outcome::Drawn, Ok(answer))
             }
             // It died before it answered, at a memory or CPU limit.
             (Err(Malformed), Some(status)) if svg_raster::hit_a_limit(&status) => {
@@ -395,7 +473,7 @@ fn attempt(
             Attempt::Ended(stopped, Err(NoPicture))
         }
     };
-    let _ = exchange.join();
+    let _ = io.join();
     result
 }
 

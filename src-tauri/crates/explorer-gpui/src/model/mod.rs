@@ -27,6 +27,8 @@ pub mod open_with;
 pub mod pane;
 pub mod peek;
 pub mod picture;
+pub mod math_raster;
+pub mod pdf_raster;
 pub mod platform;
 pub mod plugins;
 pub mod preview;

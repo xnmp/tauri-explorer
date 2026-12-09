@@ -124,6 +124,13 @@ scene("preview-bottom-zoom150", "Preview docked bottom, 600px at 150% (#699)", s
 scene("preview-right-minimum", "Preview docked right at its minimum (160px)",
       settings={**PREVIEW, "previewPaneWidth": 160}, steps=select("notes"), final_wait=2.0,
       notes="Name, badge and info rows truncate inside the pane; frontmatter keys stack over values.")
+scene("preview-right-minimum-zoom150", "Preview docked right at its minimum, 150%",
+      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 150}, steps=select("notes"), final_wait=2.0,
+      notes="preview-containment.spec.ts: frontmatter keys stack over values; name and info stay inside.")
+scene("preview-bottom-minimum-zoom150", "Preview docked bottom at its minimum (120px), 150%",
+      settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 120, "zoomLevel": 150},
+      steps=select("word_c"), final_wait=2.0,
+      notes="preview-containment.spec.ts: the header row and at least two lines of content fit.")
 scene("preview-tiles-image", "Tiles beside an image preview", path="Photography Archive 2026",
       settings=PREVIEW, steps=view("tiles") + [("wait", 1.0), ("key", "Right"), ("wait", 1.5)],
       final_wait=3.0, notes="Tile tracks fill the narrowed surface; the image fits the dock.")

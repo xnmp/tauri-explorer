@@ -366,6 +366,107 @@ fn an_outside_edit_updates_the_diff_shown(cx: &mut TestAppContext) {
     assert!(!lines.contains(&"+/* edited */".to_string()));
 }
 
+// ── Containment (`preview-containment.spec.ts`, SCM diffs) ──────────────
+
+const LONG_DIFF_PATH: &str =
+    "src/main/java/com/example/project/service/impl/UserAccountServiceImplementation.java";
+
+/// The preview's checks for one layout: inside the window, two lines of
+/// content, a readable info column, and nothing out of its region.
+fn assert_preview_contained(cx: &mut TestAppContext, fx: &Fixture, zoom: u32, at: &str) {
+    use common::layout;
+    let z = zoom as f32 / 100.;
+    let window = cx
+        .update_window(fx.handle, |_, w, _| w.viewport_size())
+        .unwrap();
+    let pane = bounds_of(cx, fx, "preview-pane").expect("the preview");
+    assert!(
+        pane.right() <= window.width + px(1.) && pane.bottom() <= window.height + px(1.),
+        "{at}: pane {pane:?} in {window:?}"
+    );
+    let content = bounds_of(cx, fx, "preview-diff-lines").expect("content");
+    assert!(content.size.height >= px(40. * z - 1.), "{at}: {content:?}");
+    let info = bounds_of(cx, fx, "preview-diff-info").expect("info");
+    assert!(info.size.width >= px(96. * z - 1.), "{at}: {info:?}");
+    let rect = layout::Rect::of(pane);
+    let surface = cx
+        .update_window(fx.handle, |_, w, _| layout::preview_surface(w, rect, at))
+        .unwrap();
+    layout::assert_clean(&surface, at);
+}
+
+/// An unstaged diff with a long path and a staged diff stay inside each
+/// dock, at its default and minimum size, at 100% in a wide window and
+/// 150% in a medium one; the info shows the whole path's label.
+#[gpui_kit::test]
+fn scm_diffs_are_contained_in_each_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let long = fx.root.join(LONG_DIFF_PATH);
+    fs::create_dir_all(long.parent().unwrap()).unwrap();
+    fs::write(&long, "class UserAccountServiceImplementation {}\n").unwrap();
+    git(&fx.root, &["add", LONG_DIFF_PATH]);
+    // Only that path: App.tsx stays staged.
+    git(
+        &fx.root,
+        &["commit", "-q", "-m", "long path", "--", LONG_DIFF_PATH],
+    );
+    fs::write(
+        &long,
+        "class UserAccountServiceImplementation { int edited; }\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    // Rows are opened in the default layout (where they are on screen),
+    // then the layout under test is applied: the diff stays shown.
+    let layout = |cx: &mut TestAppContext,
+                  dock: &str,
+                  (width, height): (f32, f32),
+                  viewport: (f32, f32),
+                  zoom: u32| {
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+            .simulate_resize(size(px(viewport.0), px(viewport.1)));
+        let dock = dock.to_string();
+        cx.update(|cx| {
+            AppState::update_settings(cx, |s| {
+                s.preview_pane_position = dock;
+                s.preview_pane_width = width;
+                s.preview_pane_height = height;
+                s.zoom_level = zoom;
+            })
+        });
+        settle(cx, &fx);
+    };
+    let long_row = format!("scm-row-changes-{LONG_DIFF_PATH}");
+    for dock in ["right", "bottom", "top"] {
+        for (size_name, dock_size) in [("default", (0., 0.)), ("minimum", (160., 120.))] {
+            for (viewport, zoom) in [((1100., 720.), 100u32), ((900., 720.), 150)] {
+                let at = format!("{size_name} {dock} dock at {zoom}% in {viewport:?}");
+                layout(cx, "right", (0., 0.), (1400., 900.), 100);
+                click(cx, &fx, SharedString::from(long_row.clone()));
+                layout(cx, dock, dock_size, viewport, zoom);
+                assert_eq!(
+                    texts_in(cx, &fx, "preview-filename"),
+                    ["UserAccountServiceImplementation.java"],
+                    "{at}"
+                );
+                assert_eq!(
+                    texts_in(cx, &fx, "preview-diff-path"),
+                    [LONG_DIFF_PATH],
+                    "{at}"
+                );
+                assert_preview_contained(cx, &fx, zoom, &format!("long-path diff, {at}"));
+                layout(cx, "right", (0., 0.), (1400., 900.), 100);
+                click(cx, &fx, "scm-row-staged-src/App.tsx");
+                layout(cx, dock, dock_size, viewport, zoom);
+                assert!(exists(cx, &fx, "diff-staged"), "{at}");
+                assert_preview_contained(cx, &fx, zoom, &format!("staged diff, {at}"));
+            }
+        }
+    }
+}
+
 // ── Per-file history (#518) ──────────────────────────────────────────────
 
 /// "shows only the selected file's history in the git graph".

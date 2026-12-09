@@ -558,6 +558,92 @@ pub fn assert_clean(s: &Surface, context: &str) {
     );
 }
 
+// ── The preview pane ──────────────────────────────────────────────────────
+
+/// The scrollers inside the preview's content: their texts run along the
+/// axis they scroll.
+pub const PREVIEW_SCROLLERS: [&str; 5] = [
+    "preview-document",
+    "preview-text",
+    "preview-code",
+    "preview-csv",
+    "preview-folder-rows",
+];
+
+/// Scrollers that scroll sideways: wide code blocks, Markdown tables, the
+/// CSV table and an SCM diff's lines (`overflow: auto`).
+pub fn is_sideways_scroller(id: &str) -> bool {
+    id == "preview-csv"
+        || id == "preview-diff-lines"
+        || (id.starts_with("md-table") && !id.starts_with("md-table-col"))
+        || (id.starts_with("md-code") && !id.starts_with("md-code-line"))
+}
+
+/// The preview as last drawn, as a layout surface: its header, info and
+/// content regions are items (contained, never overlapping); what scrolls
+/// inside the content clips; every text lies in its region. Text in a
+/// vertical scroller must lie inside it across (wrapped, not cut off at its
+/// side) and is then left out, since it runs on below the fold.
+pub fn preview_surface(window: &Window, pane: Rect, at: &str) -> Surface {
+    let mut s = {
+        collect(
+            window,
+            "preview",
+            &["preview-pane"],
+            pane,
+            Axis::Y,
+            |id| match id {
+                "preview-filename" | "preview-type" | "preview-info" | "preview-content"
+                | "diff-actions" | "preview-diff-info" => Some(Role::Item),
+                "preview-document"
+                | "preview-text"
+                | "preview-code"
+                | "preview-folder-rows"
+                | "preview-checker" => Some(Role::Clip),
+                _ if is_sideways_scroller(id) => Some(Role::Clip),
+                _ => None,
+            },
+        )
+    };
+    let nodes = s.nodes.clone();
+    let content = nodes
+        .iter()
+        .find(|n| n.id == "preview-content")
+        .map_or(pane, |n| n.rect);
+    for n in nodes.iter().filter(|n| is_sideways_scroller(&n.id)) {
+        let c = content;
+        assert!(
+            n.rect.x0 >= c.x0 - 0.5 && n.rect.x1 <= c.x1 + 0.5,
+            "{at}: the scroller {} {:?} lies inside the content {c:?} (the diff: the pane)",
+            n.id,
+            n.rect
+        );
+    }
+    s.texts.retain(|t| {
+        let Some(owner) = t.owner.map(|o| &nodes[o]) else {
+            return true;
+        };
+        if is_sideways_scroller(&owner.id) {
+            // Clipped by its scroller, which lies inside the content.
+            return false;
+        }
+        if !PREVIEW_SCROLLERS.contains(&owner.id.as_str()) {
+            return true;
+        }
+        {
+            assert!(
+                t.rect.x0 >= owner.rect.x0 - 0.5 && t.rect.x1 <= owner.rect.x1 + 0.5,
+                "{at}: {:?} runs past the side of {} {:?}",
+                t.text.chars().take(40).collect::<String>(),
+                owner.id,
+                owner.rect
+            );
+        }
+        false
+    });
+    s
+}
+
 // ── Collecting from a window ───────────────────────────────────────────────
 
 /// One observed element: its path (as strings) and bounds.

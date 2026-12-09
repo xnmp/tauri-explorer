@@ -2171,6 +2171,174 @@ fn same_shape_images_share_one_rect_in_the_right_dock(cx: &mut TestAppContext) {
     assert_eq!(small.0, large.0, "the picture does not move");
 }
 
+// ── Containment (`preview-containment.spec.ts`) ─────────────────────────
+
+const LONG_NAME: &str =
+    "an-extremely-long-file-name-that-keeps-going-without-any-natural-break-point-at-all.txt";
+const LONG_CHILD: &str =
+    "a-child-folder-whose-name-is-far-wider-than-any-preview-dock-could-ever-be";
+
+/// The spec's formats, by the type-ahead prefix that selects each.
+const FORMATS: [&str; 10] = [
+    "longl", "unb", "mark", "tab", "wid", "tal", "nes", "aver", "bl", "pic1",
+];
+
+fn containment_fixture(cx: &mut TestAppContext) -> Fixture {
+    let fx = fixture(cx);
+    let r = &fx.root;
+    fs::write(
+        r.join("longline.ts"),
+        format!("export const unbroken = \"{}\";\n", "x".repeat(600)),
+    )
+    .unwrap();
+    fs::write(r.join("unbroken.txt"), "x".repeat(2000)).unwrap();
+    let row = (1..=16)
+        .map(|i| format!("cell value {i}"))
+        .collect::<Vec<_>>()
+        .join(" | ");
+    fs::write(
+        r.join("markdown-wide.md"),
+        format!(
+            "---\ntitle: A title long enough to wrap in a narrow dock\ntags: [one, two, three]\n---\n# Heading\n\n| {head} |\n|{sep}|\n| {row} |\n\n```\nconst wide = \"{wide}\";\n```\n",
+            head = (1..=16).map(|i| format!("h{i}")).collect::<Vec<_>>().join(" | "),
+            sep = vec!["---"; 16].join("|"),
+            wide = "y".repeat(300),
+        ),
+    )
+    .unwrap();
+    let header = (1..=16)
+        .map(|i| format!("column{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let line = (1..=16)
+        .map(|i| format!("value{i}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    fs::write(r.join("table.csv"), format!("{header}\n{line}\n{line}\n")).unwrap();
+    image::RgbaImage::new(4000, 300)
+        .save(r.join("wide.png"))
+        .unwrap();
+    image::RgbaImage::new(300, 4000)
+        .save(r.join("tall.png"))
+        .unwrap();
+    fs::create_dir_all(r.join("nested").join(LONG_CHILD)).unwrap();
+    fs::write(r.join("nested/short.txt"), "short content").unwrap();
+    fs::write(r.join(format!("aver{LONG_NAME}")), "short content").unwrap();
+    fx.watcher.changed(r);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    fx
+}
+
+fn preview_surface(cx: &mut TestAppContext, fx: &Fixture, at: &str) -> common::layout::Surface {
+    let pane = common::layout::Rect::of(bounds(cx, fx, "preview-pane"));
+    with_window(cx, fx, |w, _| common::layout::preview_surface(w, pane, at))
+}
+
+/// Every format stays inside the dock and the window, in each dock at its
+/// default and minimum size, at 80/100/150% zoom, in a split window: the
+/// content keeps at least two lines, the info a readable width, nothing
+/// spills out of its region, and frontmatter values keep a usable column.
+#[gpui_kit::test]
+fn every_format_is_contained_in_each_dock_size_and_zoom(cx: &mut TestAppContext) {
+    use common::layout;
+    let fx = containment_fixture(cx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1100.), px(720.)));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::SplitRight);
+    show_preview(cx, &fx);
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    for dock in [Dock::Right, Dock::Bottom, Dock::Top] {
+        for (size_name, width, height) in [("default", 0., 0.), ("minimum", 160., 120.)] {
+            for zoom in [80u32, 100, 150] {
+                update_settings(cx, &fx, |s| {
+                    s.zoom_level = zoom;
+                    s.preview_pane_width = width;
+                    s.preview_pane_height = height;
+                });
+                run(cx, &fx, dock.command());
+                let z = zoom as f32 / 100.;
+                for format in FORMATS {
+                    select(cx, &fx, format);
+                    let at = format!("{format} in a {size_name} {dock:?} dock at {zoom}%");
+                    let pane = bounds(cx, &fx, "preview-pane");
+                    assert!(
+                        pane.right() <= window.width + px(1.)
+                            && pane.bottom() <= window.height + px(1.),
+                        "{at}: pane {pane:?} in {window:?}"
+                    );
+                    let content = bounds(cx, &fx, "preview-content");
+                    assert!(
+                        content.size.height >= px(40. * z - 1.),
+                        "{at}: two lines of content ({content:?})"
+                    );
+                    let info = bounds(cx, &fx, "preview-info");
+                    assert!(
+                        info.size.width >= px(96. * z - 1.),
+                        "{at}: readable metadata ({info:?})"
+                    );
+                    if format == "mark" {
+                        let row = with_window(cx, &fx, |w, _| {
+                            w.find(("preview-property", 0usize)).bounds()
+                        });
+                        let value = with_window(cx, &fx, |w, _| {
+                            w.find(("preview-property-value", 0usize)).bounds()
+                        });
+                        assert!(
+                            value.size.width >= (row.size.width * 0.9).min(px(96. * z)) - px(1.),
+                            "{at}: a usable value column ({value:?} in {row:?})"
+                        );
+                    }
+                    layout::assert_clean(&preview_surface(cx, &fx, &at), &at);
+                }
+            }
+        }
+    }
+}
+
+/// `@container preview-markdown (width < 202px)`: side by side in the
+/// default right dock (at 100% and 150%), stacked in the minimum one.
+#[gpui_kit::test]
+fn frontmatter_sits_side_by_side_by_default_and_stacks_in_the_minimum_dock(
+    cx: &mut TestAppContext,
+) {
+    let fx = containment_fixture(cx);
+    show_preview(cx, &fx);
+    for (width, zoom, stacked) in [(0., 100, false), (0., 150, false), (160., 100, true)] {
+        update_settings(cx, &fx, |s| {
+            s.zoom_level = zoom;
+            s.preview_pane_width = width;
+        });
+        select(cx, &fx, "mark");
+        let key = with_window(cx, &fx, |w, _| {
+            w.find(("preview-property-key", 0usize)).bounds()
+        });
+        let value = with_window(cx, &fx, |w, _| {
+            w.find(("preview-property-value", 0usize)).bounds()
+        });
+        let at = format!("{width} right dock at {zoom}%");
+        if stacked {
+            assert!(
+                value.top() >= key.bottom() - px(1.),
+                "{at}: stacked {key:?} {value:?}"
+            );
+        } else {
+            assert!(
+                value.left() >= key.right() && value.top() < key.bottom(),
+                "{at}: side by side {key:?} {value:?}"
+            );
+            // `minmax(76px, 0.38fr) minmax(0, 1fr)`.
+            let z = zoom as f32 / 100.;
+            let shares = (key.size.width + value.size.width) * (0.38 / 1.38);
+            assert!(
+                (key.size.width - shares.max(px(76. * z))).abs() <= px(1.),
+                "{at}: key column {key:?} beside {value:?}"
+            );
+        }
+    }
+}
+
 // ── Resize contract (`preview-resize-contract.spec.ts`, native
 // `preview-resize.spec.ts`) ──────────────────────────────────────────────
 

@@ -566,6 +566,29 @@ pub struct InfoRow {
     pub value: String,
 }
 
+/// The header column's limit in a top or bottom dock, for a pane `width`
+/// CSS px wide: `fit-content(max(65%, 100% - 16rem))`.
+pub fn vertical_header_limit(width: f32) -> f32 {
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
+    (0.65 * width).max(width - 256.0)
+}
+
+/// The content row's floor in a top or bottom dock, for a pane `height`
+/// CSS px tall: `minmax(min(96px, 40%), 1fr)`, so the chrome yields first
+/// (#792).
+pub fn vertical_content_floor(height: f32) -> f32 {
+    let height = if height.is_finite() {
+        height.max(0.0)
+    } else {
+        0.0
+    };
+    96f32.min(0.4 * height)
+}
+
 /// How long a load runs before the preview shows its spinner
 /// (`PreviewPane.svelte` `showPreviewSpinner`): a quicker load never
 /// flashes one.
@@ -928,6 +951,20 @@ mod tests {
         sort_children(&mut children);
         let names: Vec<_> = children.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["apple", "Éclair", "zed"]);
+    }
+
+    #[test]
+    fn vertical_docks_size_their_header_column_and_content_floor() {
+        // 65% wins in a narrow pane, all but 16rem in a wide one.
+        assert_eq!(vertical_header_limit(400.), 260.);
+        assert_eq!(vertical_header_limit(1000.), 744.);
+        assert_eq!(vertical_header_limit(-5.), 0.);
+        assert_eq!(vertical_header_limit(f32::NAN), 0.);
+        // 40% of a short dock, 96px once the dock passes 240px.
+        assert_eq!(vertical_content_floor(120.), 48.);
+        assert_eq!(vertical_content_floor(240.), 96.);
+        assert_eq!(vertical_content_floor(600.), 96.);
+        assert_eq!(vertical_content_floor(f32::INFINITY), 0.);
     }
 
     #[test]

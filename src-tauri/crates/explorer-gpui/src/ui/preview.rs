@@ -16,7 +16,7 @@ use gpui_kit::*;
 use crate::domain::dock_resize::{self, Commit, DockKey, DockResize, Source, Target};
 use crate::domain::file_types;
 use crate::domain::format::compact_relative_time;
-use crate::domain::frontmatter::Property;
+use crate::domain::frontmatter::{self, Property};
 use crate::domain::image_zoom::{self, ZoomView};
 use crate::domain::preview::{
     self, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition, FullscreenKey,
@@ -135,6 +135,9 @@ pub struct PreviewView {
     spinner: bool,
     /// Arms [`spinner`](Self::spinner) once a load passes the delay.
     spinner_task: Option<Task<()>>,
+    /// The Markdown container's width (design px) as last laid out: narrow,
+    /// its frontmatter stacks each key above its value.
+    markdown_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// Pictures already shown, for an instant revisit (#1014). It decides
     /// which decoded copies GPUI keeps.
     images: PreviewImageCache,
@@ -183,6 +186,7 @@ impl PreviewView {
             drag_ended: false,
             spinner: false,
             spinner_task: None,
+            markdown_width: std::rc::Rc::new(std::cell::Cell::new(f32::NAN)),
             images: PreviewImageCache::default(),
             drawn: Vec::new(),
             evictions: Vec::new(),
@@ -828,6 +832,9 @@ impl PreviewView {
         if properties.is_empty() {
             return self.render_document(view, font, tk);
         }
+        // `@container preview-markdown (width < 202px)`: from the width
+        // laid out last; a change redraws at once.
+        let stacked = frontmatter::stacks(self.markdown_width.get());
         let panel = div()
             .id("preview-properties")
             .test_support()
@@ -871,22 +878,39 @@ impl PreviewView {
                     .aria_label(property.key().to_string())
                     .w_full()
                     .flex()
-                    .gap(tk.px(8.))
+                    .when(stacked, |d| d.flex_col())
+                    .when(!stacked, |d| d.gap(tk.px(8.)))
                     .py(tk.px(3.))
                     .when(i > 0, |d| d.border_t_1().border_color(tk.c(|t| t.divider)))
                     .child(
+                        // `minmax(76px, 0.38fr) minmax(0, 1fr)`: the key
+                        // takes 0.38 of the 1.38 shares, at least 76px.
                         div()
                             .id(("preview-property-key", i))
                             .test_support()
-                            .flex_none()
-                            .w(relative(0.38))
-                            .min_w(tk.px(76.))
+                            .min_w_0()
+                            .when(!stacked, |d| {
+                                d.flex_basis(px(0.))
+                                    .flex_grow(0.38)
+                                    .flex_shrink_0()
+                                    .min_w(tk.px(76.))
+                            })
                             .text_color(tk.c(|t| t.text_tertiary))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(property.key().to_string().test_text(property.key())),
                     )
-                    .child(div().flex_1().min_w_0().child(value))
+                    .child(
+                        div()
+                            .id(("preview-property-value", i))
+                            .test_support()
+                            .min_w_0()
+                            .when(!stacked, |d| d.flex_basis(px(0.)).flex_grow(1.))
+                            .child(value),
+                    )
             }));
+        let width = self.markdown_width.clone();
+        let scale = tk.scale.max(0.01);
+        let padding = 32.;
         div()
             .id("preview-document")
             .test_support()
@@ -895,6 +919,12 @@ impl PreviewView {
             .track_scroll(&self.text_scroll)
             .p(tk.px(16.))
             .text_size(tk.px(font))
+            .on_prepaint(move |bounds, window, _| {
+                let now = f32::from(bounds.size.width) / scale - padding;
+                if frontmatter::stacks(now) != frontmatter::stacks(width.replace(now)) {
+                    window.refresh();
+                }
+            })
             .child(panel)
             .child(view)
             .into_any_element()
@@ -1446,7 +1476,15 @@ impl Render for PreviewView {
         // size set elsewhere) is dropped unsaved.
         self.resize
             .reconcile(&dock_source(&AppState::get(cx).settings, position));
-        let inner = match self.render_diff(&tk, mono, cx) {
+        // A top or bottom dock lays a diff out as one row of chrome; its
+        // floors follow the frame as last laid out (the dock's own size).
+        let vertical = (position.is_vertical() && !self.fullscreen).then(|| {
+            self.frame_bounds.get().unwrap_or(Bounds {
+                origin: Point::default(),
+                size: self.viewport,
+            })
+        });
+        let inner = match self.render_diff(vertical, &tk, mono, cx) {
             Some(diff) => diff,
             None => self.render_file(window, cx).into_any_element(),
         };

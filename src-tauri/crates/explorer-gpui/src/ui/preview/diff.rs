@@ -14,6 +14,7 @@ use gpui_kit::*;
 use super::{DiffRequest, PreviewEvent, PreviewView};
 use crate::domain::diff::{self, LineKind};
 use crate::domain::git::DiffOp;
+use crate::domain::preview;
 use crate::domain::theme::Rgba;
 use crate::model::git::DiffTarget;
 use crate::ui::theme::Tokens;
@@ -110,8 +111,11 @@ impl PreviewView {
         }
     }
 
+    /// `vertical` is the docked frame of a top or bottom dock (None for
+    /// the right dock and fullscreen).
     pub(super) fn render_diff(
         &self,
+        vertical: Option<Bounds<Pixels>>,
         tk: &Tokens,
         mono: SharedString,
         cx: &mut Context<Self>,
@@ -231,114 +235,169 @@ impl PreviewView {
             }
         }
         actions.push(self.action_button("diff-close", "Close", false, DiffRequest::Close, tk, cx));
-        Some(
-            div()
-                .id("preview-pane")
-                .test_support()
-                .size_full()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .bg(tk.c(|t| t.card.over(t.background)))
-                .child(
-                    // `.preview-header`: the name over the side's pill.
+        let name_el = div()
+            .id("preview-filename")
+            .test_support()
+            .max_w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_size(tk.px(14.))
+            .child(name.clone().test_text(name));
+        let badge_el = div()
+            .id(badge_id)
+            .test_support()
+            .px(tk.px(8.))
+            .py(tk.px(3.))
+            .rounded_full()
+            .text_size(tk.px(10.))
+            .line_height(relative(1.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(crate::ui::theme::hsla(badge_fg))
+            .bg(crate::ui::theme::hsla(badge_bg))
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .text_ellipsis()
+            .child(badge.to_uppercase().test_text(badge));
+        // `.diff-actions`: 6px apart in 6px 12px, wrapping.
+        let actions_el = div()
+            .id("diff-actions")
+            .test_support()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .gap(tk.px(6.))
+            .px(tk.px(12.))
+            .py(tk.px(6.))
+            .border_b_1()
+            .border_color(divider)
+            .children(actions);
+        let lines_el = div()
+            .id("preview-diff-lines")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .overflow_scroll()
+            .font_family(mono)
+            .text_size(tk.px(11.))
+            .line_height(tk.px(18.))
+            .children(status.map(|s| {
+                div()
+                    .p(tk.px(32.))
+                    .text_center()
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(s.clone().test_text(s))
+            }))
+            .children(lines);
+        let path_el = div()
+            .id("preview-diff-path")
+            .test_support()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_ellipsis()
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(path.clone().test_text(path));
+        let label_el = div()
+            .flex_none()
+            .text_color(tk.c(|t| t.text_tertiary))
+            .child("Path");
+        let pane = div()
+            .id("preview-pane")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(tk.c(|t| t.card.over(t.background)));
+        if let Some(frame) = vertical {
+            // `.preview-pane.vertical`: the name and badge beside the Path
+            // in one row (the header column at most `max(65%, 100% -
+            // 16rem)`), the actions under them, and the lines keeping a
+            // floor of `min(96px, 40%)` of the dock (#792).
+            let scale = tk.scale.max(0.01);
+            let width = f32::from(frame.size.width) / scale;
+            let height = f32::from(frame.size.height) / scale;
+            return Some(
+                pane.child(
                     div()
                         .flex()
-                        .flex_col()
                         .flex_none()
-                        .items_start()
-                        .gap(tk.px(6.))
-                        .pt(tk.px(16.))
-                        .px(tk.px(16.))
-                        .pb(tk.px(14.))
-                        .border_b_1()
-                        .border_color(divider)
+                        .w_full()
                         .child(
                             div()
-                                .id("preview-filename")
-                                .test_support()
-                                .max_w_full()
+                                .flex()
+                                .flex_shrink_0()
                                 .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_size(tk.px(14.))
-                                .child(name.clone().test_text(name)),
+                                .max_w(tk.px(preview::vertical_header_limit(width)))
+                                .items_center()
+                                .gap(tk.px(8.))
+                                .px(tk.px(12.))
+                                .py(tk.px(8.))
+                                .child(name_el)
+                                .child(div().min_w(tk.px(56.)).flex_shrink_0().child(badge_el)),
                         )
                         .child(
                             div()
-                                .id(badge_id)
+                                .id("preview-diff-info")
                                 .test_support()
-                                .px(tk.px(8.))
-                                .py(tk.px(3.))
-                                .rounded_full()
-                                .text_size(tk.px(10.))
-                                .line_height(relative(1.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(crate::ui::theme::hsla(badge_fg))
-                                .bg(crate::ui::theme::hsla(badge_bg))
-                                .child(badge.to_uppercase().test_text(badge)),
-                        ),
-                )
-                .child(
-                    // `.diff-actions`: 6px apart in 6px 12px, wrapping.
-                    div()
-                        .id("diff-actions")
-                        .test_support()
-                        .flex()
-                        .flex_none()
-                        .flex_wrap()
-                        .gap(tk.px(6.))
-                        .px(tk.px(12.))
-                        .py(tk.px(6.))
-                        .border_b_1()
-                        .border_color(divider)
-                        .children(actions),
-                )
-                .child(
-                    div()
-                        .id("preview-diff-lines")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_scroll()
-                        .font_family(mono)
-                        .text_size(tk.px(11.))
-                        .line_height(tk.px(18.))
-                        .children(status.map(|s| {
-                            div()
-                                .p(tk.px(32.))
-                                .text_center()
-                                .text_color(tk.c(|t| t.text_tertiary))
-                                .child(s.clone().test_text(s))
-                        }))
-                        .children(lines),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .justify_between()
-                        .gap(tk.px(8.))
-                        .px(tk.px(16.))
-                        .py(tk.px(8.))
-                        .text_size(tk.px(11.))
-                        .border_t_1()
-                        .border_color(divider)
-                        .child(div().text_color(tk.c(|t| t.text_tertiary)).child("Path"))
-                        .child(
-                            div()
-                                .id("preview-diff-path")
-                                .test_support()
+                                .flex_1()
                                 .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_ellipsis()
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .child(path.clone().test_text(path)),
+                                .flex()
+                                .items_center()
+                                .gap(tk.px(8.))
+                                .px(tk.px(12.))
+                                .py(tk.px(8.))
+                                .text_size(tk.px(11.))
+                                .border_b_1()
+                                .border_color(divider)
+                                .child(label_el)
+                                .child(path_el),
                         ),
                 )
+                .child(actions_el)
+                .child(lines_el.min_h(tk.px(preview::vertical_content_floor(height))))
                 .into_any_element(),
+            );
+        }
+        Some(
+            pane.child(
+                // `.preview-header`: the name over the side's pill.
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .items_start()
+                    .gap(tk.px(6.))
+                    .pt(tk.px(16.))
+                    .px(tk.px(16.))
+                    .pb(tk.px(14.))
+                    .border_b_1()
+                    .border_color(divider)
+                    .child(name_el)
+                    .child(badge_el),
+            )
+            .child(actions_el)
+            .child(lines_el)
+            .child(
+                div()
+                    .id("preview-diff-info")
+                    .test_support()
+                    .flex()
+                    .flex_none()
+                    .justify_between()
+                    .gap(tk.px(8.))
+                    .px(tk.px(16.))
+                    .py(tk.px(8.))
+                    .text_size(tk.px(11.))
+                    .border_t_1()
+                    .border_color(divider)
+                    .child(label_el)
+                    .child(path_el),
+            )
+            .into_any_element(),
         )
     }
 

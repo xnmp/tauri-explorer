@@ -10,8 +10,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 98 | 152 | 33 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 15 | 34 | 8 | 8 |
+| Browser (`e2e/`) | 320 | 114 | 136 | 33 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 16 | 33 | 8 | 8 |
 
 ## Verified outside the spec triage
 
@@ -275,7 +275,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `plugin-preview-target-fullscreen.spec.ts` | N/A (WebView) | ADR 0033: plugin web UI is not hosted natively (Preview targets are package UI) |
 | `plugin-system.spec.ts` | Partial | Enabling the demo offers Demo: Hello and Demo: Greet Selection, disabling removes them (ui_plugins::enabling_the_demo_offers_its_command_and_menu_item_and_disabling_removes_them); Install Plugin… opens the picker (ui_plugins_dialog::install_plugin_picks_a_package_file_and_lists_it), but a picker failure shows in the dialog, not a toast; the `demo://` folder is not ported |
 | `plugins-installed-packages.spec.ts` | Ported | Rows with name, description, "Version x", a switch and Remove; enable, disable and remove reach the shared lifecycle; the empty state; a start failure on its row (ui_plugins_dialog::*). Every row says its interface runs in the WebView app (ADR 0033) |
-| `plugins-settings-menu.spec.ts` | Partial | Settings → Open Plugins, the palette's Plugins, Escape, the filter, rows inside the dialog at 480-1600px (ui_plugins_dialog::settings_opens_plugins_and_escape_closes_it, the_dialog_keeps_its_rows_inside_it_at_any_width); no Gemini API key rows (the AI built-ins use the default text profile) |
+| `plugins-settings-menu.spec.ts` | Ported | Settings → Open Plugins, the palette's Plugins, Escape, the filter, rows inside the dialog at 480-1600px (ui_plugins_dialog::settings_opens_plugins_and_escape_closes_it, the_dialog_keeps_its_rows_inside_it_at_any_width). The "AI / Destination Suggestions" Gemini API Key rows are Deferred: in the WebView they are plugin-storage settings (plain text in plugin.ai-*.json) read by the AI plugins' own Gemini calls; the shell's AI Rename and AI Organize call the host text service's default profile instead (Settings → AI → Language models, keys write-only in the credential store), so a Gemini row would store a key nothing reads. Porting it needs a decision to restore the direct Gemini path plus plugin-storage writes (shared change) |
 | `preview-auxiliary-info.spec.ts` | Ported | the_palette_toggles_preview_and_preview_info; reload via preview_settings_persist_and_malformed_values_are_repaired |
 | `preview-available-height.spec.ts` | Partial | Dock height clamped 120..600; no cap against available window height |
 | `preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; Miller entries take no keyboard focus, so Enter/Space on one is not ported |

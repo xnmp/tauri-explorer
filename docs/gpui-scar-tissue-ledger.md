@@ -35,10 +35,12 @@ Caveats: the file:line references drift, because another agent is editing the sh
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Lessons (`docs/lessons/`) | 415 | 84 | 89 | 3 | 29 | 102 | 41 | 0 | 55 | 12 |
-| Archive (`lessons_learnt.md`) | 222 | 65 | 19 | 3 | 7 | 72 | 42 | 1 | 10 | 3 |
-| Fix commits on `dev` | 878 | 270 | 148 | 48 | 35 | 176 | 95 | 0 | 101 | 4 |
-| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 3 | 19 | 9 | 0 | 24 | 0 |
-| **Total** | 1705 | 438 | 369 | 57 | 74 | 369 | 187 | 1 | 190 | 19 |
+| Archive (`lessons_learnt.md`) | 222 | 65 | 19 | 3 | 7 | 73 | 42 | 1 | 9 | 3 |
+| Fix commits on `dev` | 878 | 270 | 148 | 48 | 36 | 179 | 95 | 0 | 98 | 4 |
+| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 21 | 9 | 0 | 21 | 0 |
+| **Total** | 1705 | 438 | 369 | 57 | 76 | 375 | 187 | 1 | 183 | 19 |
+
+Batch ST (2026-12-10: Settings, keybindings, palette and Quick Open) moved A:032, `3d7a9db1c`, `7c747ee83`, `3b5f07426`, R:files-03 and R:files-04 from FEATURE-NOT-PORTED to HONOURED-TESTED and R:files-05 to SHARED-BACKEND (per-root demand checks live in the platform's `search_observation`); the table counts `C:151002923`, filed as a RULE row with status SHARED-BACKEND, in the SHARED-BACKEND column.
 
 Counts recomputed from `docs/gpui-lessons-index.tsv` (the authoritative row list) when batches IE, L, GG and L2 were merged on 2026-12-08, and again by batch W2 (2026-12-09), since later batches had updated rows without the table. Batch W2 (2026-12-09: window chrome, title bar, materials, launch and single instance) moved L:1691, `2af32d350`, `0b18a53d8`, L:1006, `3122da509`, L:1757, `a04284eb3` and `5ca49d760` from FEATURE-NOT-PORTED to HONOURED-TESTED and resolved `671c1abdc` (UNCLEAR) as tested; L:1903 and `b0664a76d` stay not ported (GPUI owns `WM_NCACTIVATE`). Batch SC2 (2026-12-09: repository folders, status chips and names, the `showScmPanel` default) moved R:comp-10 and R:comp-11 from FEATURE-NOT-PORTED to HONOURED-TESTED. Batch SC (2026-12-08: SCM discard / remove, archive / Trash / ignore, Initialize Repository, Abort / Continue, the diff view's file and hunk actions, row selection, graph commit diffs in the preview) moved 17 scm rows to tested: the six discard / ignore lessons (#1591, #1604–#1606, #1615, #1616), A:006, A:037, A:041, A:184, `be29c3284`, `472672bbe` and R:comp-24, and synced the index for A:022, A:220, `b6064b392` and `4f366b2ad`, which this ledger already marked tested.
 
@@ -2273,7 +2275,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | R:files-02 (`src-tauri/src/files/CLAUDE.md`) | Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): The frontend half (20-row cap, debounce, stream inva… | N/A-INFRA | - | Pointer |
 | R:files-03 (`src-tauri/src/files/CLAUDE.md`) | cached walks only while invalidation watch is live. | RULE | HONOURED-TESTED | batch ST: Quick Open uses the platform's `SearchCacheWatch` through `model::quick_open::Coverage`: `coverage::an_external_change_invalidates_the_cached_listing`, `a_root_whose_watch_failed_is_not_covered`, `searching_another_root_releases_the_previous_one`, `a_watch_installed_for_a_replaced_root_is_released` |
 | R:files-04 (`src-tauri/src/files/CLAUDE.md`) | cancel releases watch demand. | RULE | HONOURED-TESTED | batch ST: `coverage::a_cancelled_search_leaves_a_slow_registration_and_keeps_no_coverage` (cancellation reaches watch admission: the waiter leaves a blocked registration and the late watch is not kept), `dropping_the_stream_cancels_the_walk` |
-| R:files-05 (`src-tauri/src/files/CLAUDE.md`) | recheck demand per root. | RULE | SHARED-BACKEND | batch ST: per-root demand checks during multi-root recovery live in the platform's `search_observation` (#2046), which the shell uses through `SearchCacheWatch`; the shell's `Coverage` holds one root at a time, so it has no multi-root recovery of its own |
+| R:files-05 (`src-tauri/src/files/CLAUDE.md`) | recheck demand per root. | SHARED-BACKEND | SHARED | batch ST: per-root demand checks during multi-root recovery live in the platform's `search_observation` (#2046), which the shell uses through `SearchCacheWatch`; the shell's `Coverage` holds one root at a time, so it has no multi-root recovery of its own |
 | R:files-06 (`src-tauri/src/files/CLAUDE.md`) | Real-watcher timing tests (#1152): Real-watcher timing tests must also wait for the backend watch and frontend listener to be ready, then a… | N/A-INFRA | - | Test harness plumbing |
 | R:files-07 (`src-tauri/src/files/CLAUDE.md`) | trash:// view lists and restores. | RULE | FEATURE-NOT-PORTED | GPUI has no trash view (only sidebar link to XDG Trash/files) |
 | R:files-08 (`src-tauri/src/files/CLAUDE.md`) | open system trash view per platform via FileManager1. | RULE | FEATURE-NOT-PORTED | No Open-in-System-File-Manager for trash in GPUI |

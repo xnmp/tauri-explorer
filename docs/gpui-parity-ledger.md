@@ -10,8 +10,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 124 | 136 | 23 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 18 | 34 | 5 | 8 |
+| Browser (`e2e/`) | 320 | 128 | 132 | 23 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 19 | 33 | 5 | 8 |
 
 ## Verified outside the spec triage
 
@@ -213,7 +213,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
 | `macos-vibrancy.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`) | Batch W2: the Default layout fades uniformly under the material (tab, strip, navigation bar, header, pane, sidebar coverage; `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`); the kit root no longer paints over the material; real vibrancy is the coordinator's macOS check |
 | `macos-window-controls.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::macos_shows_no_custom_window_controls_even_with_the_setting_on`) | Batch W2: macOS draws no custom controls and Settings offers Integrated Title Bar instead of Show Window Controls (`ui_window_chrome`) |
-| `markdown-math.spec.ts` | Partial | Ported, pixel check pending: KaTeX layout (katex-native) in the out-of-process helper (`tests/ui_markdown_math.rs`; backlog `LB:markdown-math`) |
+| `markdown-math.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending: KaTeX layout (katex-native) in the out-of-process helper (`tests/ui_markdown_math.rs`; backlog `LB:markdown-math`) |
 | `markdown-preview.spec.ts` | Ported | space_toggles_the_preview_which_follows_the_selection (.md takes the Markdown preview, rendered by gpui-component TextView; `screenshots/feat/gpui-migration/gpui-preview-right-markdown.png`), other text stays plain |
 | `markdown-preview-colours.spec.ts` | Partial | Headings take `--accent-light` (h1 1.4167em over a divider, h2 1.25em) through TextView's block hook (`ui/markdown.rs`, `markdown_headings_and_code_blocks_draw_like_the_webview`, headless-verified; pixel check pending); link colours stay TextView's; tables (left-aligned, as `th, td { text-align: left }` makes them), blockquotes (tertiary text on a 3px accent bar) and task lists drawn as the WebView's (`markdown_tables_quotes_and_task_lists_draw_like_the_webview`) |
 | `markdown-preview-navigation.spec.ts` | Partial | Ticketed loads make fast arrowing end on the final file (unit test); revisit typesetting unverified |
@@ -259,9 +259,9 @@ and the List Columns / Tiles Icon Size submenus.
 | `pane-viewport.spec.ts` | N/A (WebView) | CSS fractional-zoom scrollbar fit |
 | `panel-resize-contract.spec.ts` | Partial | The sidebar's edge drags in design pixels at 100% and 150% and saves `sidebarWidth` on release, clamps to 180..400, and takes Left/Right/Home/End once focused without moving the file selection (`tests/ui_chrome.rs` `dragging_the_sidebar_edge_resizes_it_and_saves_the_width`, `the_sidebar_handle_resizes_from_the_keyboard`, 2026-12-07); pane splits resizable. Blur, failed-capture and zoom-change retirement, the SCM/Miller keyboard handles and the inline-panel shrink order are unported |
 | `paste-copy-same-folder.spec.ts` | Ported | copy_paste_duplicates_in_place_and_into_folders |
-| `pdf-fullscreen-arrows.spec.ts` | Partial | Ported, pixel check pending (`tests/ui_pdf_preview.rs` fullscreen arrow tests; backlog `LB:pdf-fullscreen-arrows`) |
-| `pdf-preview.spec.ts` | Partial | Ported, pixel check pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
-| `pdf-preview-narrow-controls.spec.ts` | Partial | Ported, pixel check pending (`tests/ui_pdf_preview.rs::the_toolbar_is_one_row_at_every_width`) |
+| `pdf-fullscreen-arrows.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending (`tests/ui_pdf_preview.rs` fullscreen arrow tests; backlog `LB:pdf-fullscreen-arrows`) |
+| `pdf-preview.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
+| `pdf-preview-narrow-controls.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending (`tests/ui_pdf_preview.rs::the_toolbar_is_one_row_at_every_width`) |
 | `peek-refinements.spec.ts` | Partial | Caretless hover Open action in Details and List; long-title truncation unverified |
 | `performance.spec.ts` | N/A (WebView) | WebView startup and render timing budgets |
 | `plugin-failure-isolation.spec.ts` | Ported | A failing contribution toasts `<Plugin>: <message>` and another plugin still runs (ui_plugins::a_failing_plugin_action_is_reported_under_its_name_and_others_still_work); Theme from Image itself is not ported |
@@ -433,7 +433,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `open-with.spec.ts` | Partial | Cancel launches nothing and a deleted file reports its error (tests/ui_open_with.rs); the real launch receipt and association checks need a real launch, which headless tests never do |
 | `pane-lifetime.spec.ts` | Partial | Panes close/restore; SCM store and watch reclaim not applicable |
 | `panel-layout.spec.ts` | N/A (WebView) | Inline WebView panels and separator keys |
-| `pdf-preview.spec.ts` | Partial | Ported, pixel check pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
+| `pdf-preview.spec.ts` | Ported | Ported, pixel-checked 2026-12-10 (runs 2026-12-10-061539/062313); was pending: hayro in the out-of-process helper (`tests/ui_pdf_preview.rs`; backlog `LB:pdf-preview`/`LN:pdf-preview`) |
 | `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
 | `preview-resize.spec.ts` | Ported | zoomed_pointer_dock_fullscreen_and_keyboard_resizing_keep_the_preview_usable (batch PR1; real files and settings, no mock) |
 | `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |

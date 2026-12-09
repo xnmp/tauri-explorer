@@ -1916,6 +1916,261 @@ fn revisits_draw_the_rendition_docked_and_the_original_fullscreen(cx: &mut TestA
     );
 }
 
+// ── Selection stability (`preview-selection-stability.spec.ts`) ─────────
+
+/// Holds preview loads open until released, so a test sees the pane while
+/// a load runs.
+#[derive(Default)]
+struct HeldLoads {
+    hold: std::sync::atomic::AtomicBool,
+    waiting: std::sync::Mutex<Vec<futures::channel::oneshot::Sender<()>>>,
+}
+
+struct Holding(Arc<HeldLoads>);
+
+impl explorer_gpui::model::preview::Loader for Holding {
+    fn load(
+        &self,
+        subject: explorer_gpui::model::preview::PreviewSubject,
+    ) -> futures::future::BoxFuture<'static, PreviewContent> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        if self.0.hold.load(std::sync::atomic::Ordering::SeqCst) {
+            self.0.waiting.lock().unwrap().push(tx);
+        } else {
+            drop(tx);
+        }
+        Box::pin(async move {
+            let _ = rx.await;
+            explorer_gpui::model::preview::load(&subject)
+        })
+    }
+}
+
+impl HeldLoads {
+    fn install(cx: &mut TestAppContext) -> Arc<Self> {
+        let held = Arc::new(Self::default());
+        let loader = Holding(held.clone());
+        cx.update(|cx| cx.global_mut::<AppState>().preview_loader = Arc::new(loader));
+        held
+    }
+
+    fn hold(&self, on: bool) {
+        self.hold.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn release(&self) {
+        for tx in self.waiting.lock().unwrap().drain(..) {
+            let _ = tx.send(());
+        }
+    }
+}
+
+/// Runs the scheduler and draws without waiting for a held load.
+fn frame(cx: &mut TestAppContext, fx: &Fixture) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+}
+
+fn pixels_row(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    info(cx, fx)
+        .into_iter()
+        .find(|(label, _)| label == "Pixels")
+        .map(|(_, value)| value)
+}
+
+/// A slow next image keeps the previous one in place, shows the spinner
+/// over it only after 150ms, and shows "—" for Pixels rather than the held
+/// image's size; the spinner goes when the image lands.
+#[gpui_kit::test]
+fn a_slow_next_image_keeps_the_previous_one_under_a_late_spinner(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let held = HeldLoads::install(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    let before = preview(cx, &fx, |p| p.image_source().map(str::to_string));
+    let image = bounds(cx, &fx, "preview-image");
+    held.hold(true);
+    cx.simulate_keystrokes(fx.handle, "up");
+    frame(cx, &fx);
+    assert_eq!(
+        preview(cx, &fx, |p| p.subject().map(|s| s.name.clone())),
+        Some("pic1.png".into())
+    );
+    assert!(preview(cx, &fx, |p| p.is_loading()));
+    assert_eq!(
+        preview(cx, &fx, |p| p.image_source().map(str::to_string)),
+        before,
+        "the previous image stays"
+    );
+    assert_eq!(bounds(cx, &fx, "preview-image"), image, "in place");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("\u{2014}"));
+    assert!(!shown(cx, &fx, "preview-loading"), "no spinner yet");
+    cx.executor().advance_clock(Duration::from_millis(149));
+    frame(cx, &fx);
+    assert!(
+        !shown(cx, &fx, "preview-loading"),
+        "a quick load never flashes one"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1));
+    frame(cx, &fx);
+    assert!(shown(cx, &fx, "preview-loading"), "the spinner after 150ms");
+    let spinner = bounds(cx, &fx, "preview-loading");
+    let area = bounds(cx, &fx, "preview-checker");
+    assert!(
+        (spinner.center().x - area.center().x).abs() < px(1.)
+            && (spinner.center().y - area.center().y).abs() < px(1.),
+        "centred over the picture: {spinner:?} in {area:?}"
+    );
+    assert!(shown(cx, &fx, "preview-image"), "over the previous image");
+
+    held.hold(false);
+    held.release();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "preview-loading"));
+    assert!(preview(cx, &fx, |p| p
+        .image_source()
+        .is_some_and(|s| s.ends_with("pic1.png"))));
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("1500 \u{d7} 1000"));
+}
+
+/// The first image after a text file: nothing drawn while it loads, the
+/// Pixels row reserved with "—", the spinner alone after 150ms.
+#[gpui_kit::test]
+fn a_pending_first_image_reserves_pixels_and_shows_a_late_spinner(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let held = HeldLoads::install(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "no");
+    held.hold(true);
+    select_without_waiting(cx, &fx, "pic2");
+    assert!(preview(cx, &fx, |p| p.is_loading()));
+    assert!(!shown(cx, &fx, "preview-image"), "the text is not kept");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("\u{2014}"));
+    assert!(!shown(cx, &fx, "preview-loading"));
+    cx.executor().advance_clock(Duration::from_millis(150));
+    frame(cx, &fx);
+    assert!(shown(cx, &fx, "preview-loading"));
+    held.hold(false);
+    held.release();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "preview-loading"));
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("4 \u{d7} 5"));
+    // Text never keeps the image or its Pixels row.
+    select(cx, &fx, "no");
+    assert!(!shown(cx, &fx, "preview-image"));
+    assert_eq!(pixels_row(cx, &fx), None);
+}
+
+/// Type-ahead without waiting for the preview: each keystroke runs, the
+/// burst lapses (its timer), and held loads stay held.
+fn select_without_waiting(cx: &mut TestAppContext, fx: &Fixture, prefix: &str) {
+    let strokes: Vec<String> = prefix.chars().map(String::from).collect();
+    cx.simulate_keystrokes(fx.handle, &strokes.join(" "));
+    frame(cx, fx);
+}
+
+/// An image that cannot be read replaces the previous one with the error,
+/// and has no Pixels row.
+#[gpui_kit::test]
+fn an_unreadable_next_image_gives_way_to_the_error(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("pic3.png"), b"not a png").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic2");
+    assert!(shown(cx, &fx, "preview-image"));
+    select(cx, &fx, "pic3");
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    assert!(!shown(cx, &fx, "preview-image"));
+    assert_eq!(pixels_row(cx, &fx), None);
+}
+
+// ── Info and image in each dock (`preview-info-vertical-dock.spec.ts`,
+// `preview-image-stable-info.spec.ts`) ───────────────────────────────────
+
+/// The info and the picture share the dock: in a top or bottom dock the
+/// info sits beside the header and the picture follows right after it,
+/// inside the dock (a usable picture even at the 240px default); the right
+/// dock keeps the picture above the info, within its width.
+#[gpui_kit::test]
+fn info_and_picture_share_each_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (dock, size) in [
+        (Dock::Bottom, 480.),
+        (Dock::Top, 480.),
+        (Dock::Bottom, 240.),
+        (Dock::Top, 240.),
+        (Dock::Right, 420.),
+    ] {
+        update_settings(cx, &fx, |s| {
+            s.preview_pane_height = size;
+            s.preview_pane_width = size;
+        });
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let at = format!("{dock:?} {size}");
+        let pane = bounds(cx, &fx, "preview-pane");
+        let header = bounds(cx, &fx, "preview-filename");
+        let info = bounds(cx, &fx, "preview-info");
+        let image = bounds(cx, &fx, "preview-image");
+        assert!(
+            image.size.height > px(0.) && image.size.width > px(0.),
+            "{at}"
+        );
+        assert!(
+            image.bottom() <= pane.bottom() + px(0.5),
+            "{at}: {image:?} in {pane:?}"
+        );
+        assert!(image.right() <= pane.right() + px(0.5), "{at}");
+        if dock == Dock::Right {
+            assert!(image.bottom() <= info.top(), "{at}: picture above the info");
+            assert!(image.top() >= pane.top(), "{at}");
+        } else {
+            assert!(info.left() > header.left(), "{at}: info beside the header");
+            // One grid row ("header info"): the header centred in the info's span.
+            let centre = header.center().y;
+            assert!(
+                centre > info.top() && centre < info.bottom(),
+                "{at}: one row: {info:?} {header:?}"
+            );
+            let chrome = header.bottom().max(info.bottom());
+            assert!(image.top() >= chrome, "{at}: {image:?} under {chrome:?}");
+            assert!(
+                image.top() - chrome <= px(32.),
+                "{at}: no dead space ({image:?} after {chrome:?})"
+            );
+            assert!(image.size.height >= px(48.), "{at}: a usable picture");
+        }
+    }
+}
+
+/// The picture's rect depends only on its shape and the dock: images of one
+/// shape share it, whatever their info says (sizes, pixels).
+#[gpui_kit::test]
+fn same_shape_images_share_one_rect_in_the_right_dock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    image::RgbaImage::from_pixel(3000, 2000, image::Rgba([200, 30, 30, 255]))
+        .save(fx.root.join("pic0.png"))
+        .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    update_settings(cx, &fx, |s| s.preview_pane_width = 380.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pic1");
+    let small = (bounds(cx, &fx, "preview-image"), info(cx, &fx));
+    select(cx, &fx, "pic0");
+    let large = (bounds(cx, &fx, "preview-image"), info(cx, &fx));
+    assert_ne!(small.1, large.1, "the info differs");
+    assert_eq!(small.0, large.0, "the picture does not move");
+}
+
 // ── Resize contract (`preview-resize-contract.spec.ts`, native
 // `preview-resize.spec.ts`) ──────────────────────────────────────────────
 

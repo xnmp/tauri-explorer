@@ -246,6 +246,22 @@ impl PreviewState {
 
 // ── Loading (blocking; run off the UI thread) ─────────────────────────────
 
+/// The preview's reader: [`Native`] reads the file ([`load`]); a test may
+/// hold a load open to see the pane while it runs. The future runs on
+/// GPUI's background executor.
+pub trait Loader: Send + Sync {
+    fn load(&self, subject: PreviewSubject) -> futures::future::BoxFuture<'static, PreviewContent>;
+}
+
+/// Reads previews from disk.
+pub struct Native;
+
+impl Loader for Native {
+    fn load(&self, subject: PreviewSubject) -> futures::future::BoxFuture<'static, PreviewContent> {
+        Box::pin(async move { load(&subject) })
+    }
+}
+
 /// Reads what the preview shows for `subject`.
 pub fn load(subject: &PreviewSubject) -> PreviewContent {
     let path = wire::native(&subject.path);
@@ -372,10 +388,21 @@ fn image_pixels(path: &Path) -> Result<Option<(u32, u32)>, ()> {
                 (size.width().round() as u32, size.height().round() as u32)
             }));
     }
-    Ok(image::ImageReader::open(path)
-        .and_then(|r| r.with_guessed_format())
-        .ok()
-        .and_then(|r| r.into_dimensions().ok()))
+    let Ok(reader) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) else {
+        return Ok(None);
+    };
+    if reader.format().is_none() {
+        // Not a format this build reads: the picture may still draw.
+        return Ok(None);
+    }
+    match reader.into_dimensions() {
+        Ok(pixels) => Ok(Some(pixels)),
+        // A format without its decoder here: unknown size, not an error.
+        Err(image::ImageError::Unsupported(_)) => Ok(None),
+        // A header that does not parse: the picture cannot draw either
+        // (`preview-selection-stability.spec.ts`: the error replaces it).
+        Err(_) => Err(()),
+    }
 }
 
 fn read_children(dir: &Path) -> std::io::Result<Vec<FolderChild>> {
@@ -833,6 +860,13 @@ mod tests {
         };
         assert_eq!(
             load(&missing),
+            PreviewContent::Error("Cannot preview image".into())
+        );
+        // A header that does not parse cannot draw either.
+        let corrupt = dir.path().join("bad.png");
+        fs::write(&corrupt, b"not a png").unwrap();
+        assert_eq!(
+            load(&subject(&corrupt, false)),
             PreviewContent::Error("Cannot preview image".into())
         );
     }

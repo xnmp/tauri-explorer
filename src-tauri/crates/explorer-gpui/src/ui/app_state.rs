@@ -222,6 +222,9 @@ pub struct AppState {
     /// The built-in image jobs (`model::image_jobs`): the platform's job
     /// entry points in the app, a port that refuses otherwise.
     pub image_jobs: Arc<dyn crate::model::image_jobs::ImageJobs>,
+    /// What the preview pane reads (`model::preview::Loader`): the files on
+    /// disk; tests may hold a load to see the pane while it runs.
+    pub preview_loader: Arc<dyn crate::model::preview::Loader>,
     /// The image editor's capture and save (`model::image_crop`).
     pub image_crop: Arc<dyn crate::model::image_crop::ImageCrop>,
     /// Their API keys: the shared plugin storage in the app, memory
@@ -475,6 +478,7 @@ impl AppState {
             plugin_events: None,
             ai_owners: Default::default(),
             image_jobs: Arc::new(crate::model::image_jobs::Unavailable),
+            preview_loader: Arc::new(crate::model::preview::Native),
             image_crop: Arc::new(crate::model::image_crop::Native),
             plugin_keys: Arc::new(crate::model::image_jobs::MemoryKeys::default()),
             package_jobs: Arc::new(crate::model::image_jobs::NoPackageJobs),

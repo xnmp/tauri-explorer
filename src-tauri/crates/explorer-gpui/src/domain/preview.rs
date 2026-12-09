@@ -566,12 +566,20 @@ pub struct InfoRow {
     pub value: String,
 }
 
+/// How long a load runs before the preview shows its spinner
+/// (`PreviewPane.svelte` `showPreviewSpinner`): a quicker load never
+/// flashes one.
+pub const SPINNER_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// The metadata rows under the preview: Size (files), Pixels (images; "—"
-/// while unknown), Modified.
+/// while unknown), Modified. `picture` says whether an image is loading or
+/// shown (`showResolutionRow`): an image that cannot be read has no Pixels
+/// row, and a loading one never borrows the held image's size.
 pub fn info_rows(
     kind: PreviewKind,
     size: u64,
     pixels: Option<(u32, u32)>,
+    picture: bool,
     modified: String,
 ) -> Vec<InfoRow> {
     let mut rows = Vec::with_capacity(3);
@@ -581,7 +589,7 @@ pub fn info_rows(
             value: format_size(size),
         });
     }
-    if kind.is_image() {
+    if kind.is_image() && picture {
         let value = pixels
             .map(|(w, h)| format_resolution(w, h))
             .filter(|v| !v.is_empty())
@@ -934,6 +942,7 @@ mod tests {
                 PreviewKind::Image,
                 2048,
                 Some((1920, 1080)),
+                true,
                 "3h".into()
             )),
             [
@@ -943,15 +952,29 @@ mod tests {
             ]
         );
         assert_eq!(
-            labels(info_rows(PreviewKind::Image, 1, None, "now".into()))[1],
+            labels(info_rows(PreviewKind::Image, 1, None, true, "now".into()))[1],
             ("Pixels", "\u{2014}".to_string())
         );
         assert_eq!(
-            labels(info_rows(PreviewKind::Directory, 0, None, "2d".into())),
+            labels(info_rows(PreviewKind::Image, 1, None, false, "now".into())),
+            [
+                ("Size", "1 byte".to_string()),
+                ("Modified", "now".to_string())
+            ],
+            "an unreadable image has no Pixels row"
+        );
+        assert_eq!(
+            labels(info_rows(
+                PreviewKind::Directory,
+                0,
+                None,
+                false,
+                "2d".into()
+            )),
             [("Modified", "2d".to_string())]
         );
         assert_eq!(
-            info_rows(PreviewKind::Text, 5, Some((1, 1)), "".into()).len(),
+            info_rows(PreviewKind::Text, 5, Some((1, 1)), true, "".into()).len(),
             2
         );
     }

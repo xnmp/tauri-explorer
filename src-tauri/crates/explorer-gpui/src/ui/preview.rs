@@ -32,6 +32,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::markdown;
 use crate::ui::theme::Tokens;
+use gpui_kit::component::spinner::Spinner;
 
 mod diff;
 pub(crate) mod fit;
@@ -130,6 +131,10 @@ pub struct PreviewView {
     drag_ended: bool,
     /// Device pixels per logical pixel where the picture was last drawn.
     image_scale: std::rc::Rc<std::cell::Cell<f32>>,
+    /// A load has run long enough to show the spinner (`showPreviewSpinner`).
+    spinner: bool,
+    /// Arms [`spinner`](Self::spinner) once a load passes the delay.
+    spinner_task: Option<Task<()>>,
     /// Pictures already shown, for an instant revisit (#1014). It decides
     /// which decoded copies GPUI keeps.
     images: PreviewImageCache,
@@ -176,6 +181,8 @@ impl PreviewView {
             zoom: ZoomView::default(),
             drag: None,
             drag_ended: false,
+            spinner: false,
+            spinner_task: None,
             images: PreviewImageCache::default(),
             drawn: Vec::new(),
             evictions: Vec::new(),
@@ -274,15 +281,16 @@ impl PreviewView {
         let Some(s) = self.subject() else {
             return Vec::new();
         };
-        let pixels = match self.content() {
-            PreviewContent::Image { pixels, .. } => *pixels,
-            _ => None,
+        let (pixels, picture) = match self.content() {
+            PreviewContent::Image { pixels, .. } => (*pixels, true),
+            PreviewContent::Loading { .. } => (None, true),
+            _ => (None, false),
         };
         let modified = s
             .mtime_secs
             .map(|secs| compact_relative_time(AppState::now_ms() - secs * 1000))
             .unwrap_or_default();
-        info_rows(s.kind(), s.size, pixels, modified)
+        info_rows(s.kind(), s.size, pixels, picture, modified)
     }
 
     /// Shows `subject` (None for the empty state), loading it if needed.
@@ -320,6 +328,7 @@ impl PreviewView {
             }
         }
         self.track_drawn();
+        self.sync_spinner(cx);
         if changed {
             self.text_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
@@ -409,6 +418,33 @@ impl PreviewView {
         }
     }
 
+    /// Arms the spinner while a load runs (`showPreviewSpinner`): it shows
+    /// once loading has lasted [`preview::SPINNER_DELAY`], so a quick load
+    /// never flashes it, and goes when nothing loads. A load superseding
+    /// another keeps the running delay.
+    fn sync_spinner(&mut self, cx: &mut Context<Self>) {
+        if !self.state.is_loading() {
+            self.spinner = false;
+            self.spinner_task = None;
+            return;
+        }
+        if self.spinner || self.spinner_task.is_some() {
+            return;
+        }
+        let delay = cx.background_executor().timer(preview::SPINNER_DELAY);
+        self.spinner_task = Some(cx.spawn(async move |this, cx| {
+            delay.await;
+            this.update(cx, |this, cx| {
+                this.spinner_task = None;
+                if this.state.is_loading() {
+                    this.spinner = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
     /// The preview was hidden: forget every remembered picture. The
     /// workspace drops their decoded copies at its next render.
     pub fn release_images(&mut self) {
@@ -419,9 +455,8 @@ impl PreviewView {
     fn start_load(&mut self, load: PreviewLoad, cx: &mut Context<Self>) {
         let PreviewLoad { ticket, subject } = load;
         let shown = subject.clone();
-        let job = cx
-            .background_executor()
-            .spawn(async move { model::load(&subject) });
+        let read = AppState::get(cx).preview_loader.load(subject);
+        let job = cx.background_executor().spawn(read);
         let max_edge = self.docked_edge();
         // Fullscreen draws the original (`needsFullResolution`): a rendition
         // would only delay it. Leaving fullscreen fetches one.
@@ -456,6 +491,7 @@ impl PreviewView {
                         this.remember(&shown, source, pixels, variant);
                     }
                     this.track_drawn();
+                    this.sync_spinner(cx);
                     cx.notify();
                 }
             })
@@ -971,6 +1007,7 @@ impl PreviewView {
         &self,
         path: &str,
         pixels: Option<(u32, u32)>,
+        busy: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1187,6 +1224,21 @@ impl PreviewView {
                         ),
                 )
             })
+            // A slow next image: the previous one stays, with the spinner
+            // over it (`.preview-loading-over-image`).
+            .when(busy, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(spinner(tk)),
+                )
+            })
             .into_any_element()
     }
 
@@ -1287,8 +1339,17 @@ impl PreviewView {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
                 held: Some((path, pixels)),
-            } => self.render_image(path, *pixels, tk, cx),
-            PreviewContent::Loading { held: None } => div().flex_1().into_any_element(),
+            } => self.render_image(path, *pixels, self.spinner, tk, cx),
+            // `.preview-loading`: the spinner centred with 24px padding,
+            // once the load is slow enough to read.
+            PreviewContent::Loading { held: None } => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(tk.px(24.))
+                .when(self.spinner, |d| d.child(spinner(tk)))
+                .into_any_element(),
             PreviewContent::Unsupported => self.render_empty("No preview available", tk),
             PreviewContent::Error(message) => div()
                 .id("preview-error")
@@ -1305,7 +1366,7 @@ impl PreviewView {
                 .into_any_element(),
             PreviewContent::Image { pixels, .. } => {
                 let source = self.image_source().unwrap_or_default().to_string();
-                self.render_image(&source, *pixels, tk, cx)
+                self.render_image(&source, *pixels, false, tk, cx)
             }
             PreviewContent::Folder {
                 children,
@@ -1623,6 +1684,15 @@ impl PreviewView {
             cx.remove_asset::<ImgResourceLoader>(&resource);
         }
     }
+}
+
+/// `.spinner`: 20px, in the accent (`PreviewPane.svelte`).
+fn spinner(tk: &Tokens) -> impl IntoElement {
+    div().id("preview-loading").test_support().child(
+        Spinner::new()
+            .with_size(tk.px(20.))
+            .color(tk.c(|t| t.accent)),
+    )
 }
 
 /// The version a remembered picture is keyed by.

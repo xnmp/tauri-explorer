@@ -803,7 +803,10 @@ fn create_branch_and_tag_from_a_row(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);
     let toasts = record_toasts(cx, &fx);
     menu(cx, &fx, &o.init, M_CREATE_BRANCH);
-    assert_eq!(texts_in(cx, &fx, "graph-modal"), ["New branch name"]);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-modal"),
+        ["New branch name", "Create branch", "Cancel"]
+    );
     answer_prompt(cx, &fx, "topic");
     assert!(!exists(cx, &fx, "graph-modal"));
     assert_eq!(rev(&fx.root, "topic"), o.init);
@@ -812,7 +815,10 @@ fn create_branch_and_tag_from_a_row(cx: &mut TestAppContext) {
     assert!(has_toast(&toasts, ToastKind::Success, "Create branch done"));
 
     menu(cx, &fx, &o.second, M_CREATE_TAG);
-    assert_eq!(texts_in(cx, &fx, "graph-modal"), ["New tag name"]);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-modal"),
+        ["New tag name", "Create tag", "Cancel"]
+    );
     answer_prompt(cx, &fx, "v2");
     assert_eq!(rev(&fx.root, "v2^{commit}"), o.second);
     assert!(exists(cx, &fx, "graph-ref-tag-v2"));
@@ -834,7 +840,7 @@ fn rename_a_branch_from_its_row(cx: &mut TestAppContext) {
     menu(cx, &fx, &o.feature, M_RENAME);
     assert_eq!(
         texts_in(cx, &fx, "graph-modal"),
-        ["Rename branch 'feature'"]
+        ["Rename branch 'feature'", "Rename", "Cancel"]
     );
     answer_prompt(cx, &fx, "renamed");
     assert!(!ref_exists(&fx.root, "refs/heads/feature"));
@@ -892,7 +898,16 @@ fn reset_asks_for_a_mode(cx: &mut TestAppContext) {
     menu(cx, &fx, &o.init, M_RESET);
     assert_eq!(
         texts_in(cx, &fx, "graph-modal"),
-        ["Reset current branch to \u{201c}init\u{201d}"]
+        [
+            "Reset current branch to \u{201c}init\u{201d}",
+            "Soft",
+            "keep changes & index",
+            "Mixed",
+            "keep changes, reset index",
+            "Hard",
+            "discard all changes",
+            "Cancel"
+        ]
     );
     click(cx, &fx, "graph-reset-soft");
     assert_eq!(rev(&fx.root, "main"), o.init);
@@ -929,7 +944,14 @@ fn deleting_an_unmerged_branch_needs_force_and_can_be_undone(cx: &mut TestAppCon
     menu(cx, &fx, &o.feature, M_DELETE_FEATURE);
     assert_eq!(
         texts_in(cx, &fx, "graph-modal"),
-        ["Delete branch 'feature'"]
+        [
+            "Delete branch 'feature'",
+            "Delete",
+            "refuse if unmerged",
+            "Force delete",
+            "even if unmerged",
+            "Cancel"
+        ]
     );
     click(cx, &fx, "graph-delete-branch");
     assert_eq!(rev(&fx.root, "feature"), o.feature, "unmerged: refused");

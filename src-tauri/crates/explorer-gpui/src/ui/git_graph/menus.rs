@@ -726,34 +726,42 @@ fn build_commit_menu_items(c: &GraphCommit, chips: &RefChips, scope: &MenuScope)
         MenuScope::Remote(_) | MenuScope::Tag(_) => {}
     }
 
-    let deletable_branches: Vec<String> = match scope {
-        MenuScope::Branch(b) => chips
-            .heads
-            .iter()
-            .filter(|h| !h.active && &h.name == b)
-            .map(|h| h.name.clone())
-            .collect(),
-        MenuScope::Row => chips
-            .heads
-            .iter()
-            .filter(|h| !h.active)
-            .map(|h| h.name.clone())
-            .collect(),
-        MenuScope::Remote(_) | MenuScope::Tag(_) => Vec::new(),
-    };
+    let deletable_branches: Vec<(String, Vec<String>)> = chips
+        .heads
+        .iter()
+        .filter(|h| !h.active)
+        .filter(|h| match scope {
+            MenuScope::Branch(b) => &h.name == b,
+            MenuScope::Row => true,
+            MenuScope::Remote(_) | MenuScope::Tag(_) => false,
+        })
+        .map(|h| (h.name.clone(), h.remotes.clone()))
+        .collect();
     let deletable_tags: Vec<String> = match scope {
         MenuScope::Tag(t) => vec![t.clone()],
         MenuScope::Row => chips.tags.clone(),
         MenuScope::Branch(_) | MenuScope::Remote(_) => Vec::new(),
     };
-
-    if !deletable_branches.is_empty() || !deletable_tags.is_empty() {
+    // Every remote chip of the row, whatever the scope
+    // (`GitGraphCommitMenu.svelte`'s `menuChips.remotes`).
+    let remotes = &chips.remotes;
+    if !deletable_branches.is_empty() || !remotes.is_empty() || !deletable_tags.is_empty() {
         out.push(BuiltItem::Separator);
-        for name in deletable_branches {
+        for (name, remotes) in deletable_branches {
             out.push(BuiltItem::Action {
                 id: None,
                 label: format!("Delete Branch '{name}'\u{2026}"),
-                cmd: MenuCmd::DeleteBranch(name),
+                cmd: MenuCmd::DeleteBranch { name, remotes },
+            });
+        }
+        for remote in remotes {
+            out.push(BuiltItem::Action {
+                id: Some(format!("graph-menu-delete-remote-{}", remote.name)),
+                label: format!("Delete Remote Branch '{}'", remote.name),
+                cmd: MenuCmd::DeleteRemoteBranch {
+                    remote: remote.remote.clone(),
+                    branch: remote.branch.clone(),
+                },
             });
         }
         for tag in deletable_tags {

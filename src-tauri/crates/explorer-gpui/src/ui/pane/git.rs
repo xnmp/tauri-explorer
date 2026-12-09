@@ -14,7 +14,6 @@ use super::{PaneEvent, PaneView};
 use crate::domain::git::{presentation, GitStatusCode, Presentation};
 use crate::domain::wire::native;
 use crate::model::git::{load_badges, scope, GitBadges, PeekBadges};
-use crate::model::git_graph_ops::{self as graph_ops, GraphOp};
 use crate::model::watch::WatchGuard;
 use crate::ui::app_state::AppState;
 use crate::ui::git_graph::{GitGraphView, GraphEvent};
@@ -528,27 +527,41 @@ impl PaneView {
         self.git.graph.as_ref().map(|(g, _)| g.clone())
     }
 
-    /// `git.fetch`: fetch from every remote of the pane's repository (the
-    /// graph runs it when shown, so it reloads too).
+    /// `git.fetch`: fetch from every remote of the pane's repository as the
+    /// cancellable network operation (#528); the graph runs it when shown,
+    /// so it reloads too.
     pub fn git_fetch(&mut self, cx: &mut Context<Self>) {
         if let Some(graph) = self.graph() {
-            graph.update(cx, |g, cx| g.run_op(GraphOp::Fetch, cx));
+            graph.update(cx, |g, cx| g.refresh_with_fetch(cx));
             return;
         }
         let path = self.state.path().to_string();
-        let job = cx.background_executor().spawn(async move {
-            let repo = scope(&path).ok_or_else(|| "Not inside a git repository".to_string())?;
-            graph_ops::run(&repo.root, &GraphOp::Fetch, &AtomicBool::new(false))
-                .map_err(|e| e.to_string())
-        });
+        let find = cx
+            .background_executor()
+            .spawn(async move { scope(&path).map(|repo| repo.root) });
         cx.spawn(async move |this, cx| {
-            let result = job.await;
+            let Some(root) = find.await else {
+                this.update(cx, |_, cx| {
+                    cx.emit(PaneEvent::Toast(
+                        ToastKind::Info,
+                        "Not inside a git repository".into(),
+                    ))
+                })
+                .ok();
+                return;
+            };
+            let result =
+                crate::ui::git_network::run_job(root, crate::ui::git_network::NetJob::Fetch, cx)
+                    .await;
             this.update(cx, |this, cx| {
                 match result {
                     Ok(_) => cx.emit(PaneEvent::Toast(
                         ToastKind::Success,
-                        GraphOp::Fetch.success_message(),
+                        "Fetched from remotes".into(),
                     )),
+                    Err(e) if crate::domain::git_network::is_cancellation(&e) => cx.emit(
+                        PaneEvent::Toast(ToastKind::Info, "Git fetch cancelled".into()),
+                    ),
                     Err(e) => cx.emit(PaneEvent::Toast(ToastKind::Error, e)),
                 }
                 this.refresh_git(cx);

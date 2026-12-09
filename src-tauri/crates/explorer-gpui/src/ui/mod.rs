@@ -13,6 +13,7 @@ pub mod dialogs;
 pub mod drives;
 pub mod file_actions;
 pub mod git_graph;
+pub mod git_network;
 pub mod icons;
 pub mod image_editor;
 pub mod image_jobs;

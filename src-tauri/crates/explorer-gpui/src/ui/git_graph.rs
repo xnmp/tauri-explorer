@@ -39,6 +39,7 @@ use crate::domain::git_graph::{
     RowTraceState, Segment, StretchedEdge, Vertex, AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH,
     DATE_COL_RESIZE, GRAPH_COL_RESIZE, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
+use crate::domain::git_network::{is_cancellation, pull_offer_text};
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
 use crate::domain::wire::native;
 use crate::model::git_graph::{
@@ -48,6 +49,7 @@ use crate::model::git_graph_ops::{self as ops, undo_description, GitUndoAction, 
 use crate::model::watch::WatchGuard;
 use crate::ui::actions::GIT_GRAPH;
 use crate::ui::app_state::{AppState, BlockingPool};
+use crate::ui::git_network::{self, NetJob};
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
 
@@ -157,7 +159,17 @@ pub enum MenuCmd {
         summary: String,
     },
     Rename(String),
-    DeleteBranch(String),
+    /// Delete a local branch; `remotes` track a branch of the same name
+    /// ("Delete + remote", #371).
+    DeleteBranch {
+        name: String,
+        remotes: Vec<String>,
+    },
+    /// `git push <remote> --delete <branch>` for a remote chip (#371).
+    DeleteRemoteBranch {
+        remote: String,
+        branch: String,
+    },
     DeleteTag(String),
     StashApply(String),
     StashPop(String),
@@ -168,6 +180,13 @@ pub enum MenuCmd {
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
 pub struct GraphMenu(pub MenuCmd);
+
+/// What a graph mutation does once it succeeded.
+enum AfterOp {
+    Nothing,
+    /// Offer a pull when `branch`'s upstream is ahead (#377).
+    OfferPull(String),
+}
 
 #[derive(Debug, Clone, PartialEq)]
 enum PromptKind {
@@ -186,9 +205,18 @@ enum Modal {
         oid: String,
         summary: String,
     },
-    DeleteBranch(String),
+    DeleteBranch {
+        name: String,
+        remotes: Vec<String>,
+    },
     DeleteTag(String),
     Undo(GitUndoAction),
+    /// After checking out `branch` whose upstream is `behind` commits ahead
+    /// (#377).
+    PullOffer {
+        branch: String,
+        behind: usize,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,6 +294,8 @@ pub struct GitGraphView {
     ops: Rc<futures::lock::Mutex<()>>,
     fetching: bool,
     _watch: Option<(WatchGuard, Task<()>)>,
+    /// Redraws the network-operation banner (`ui::git_network`).
+    _network: Subscription,
     modal: Option<Modal>,
     overlay_menu: Option<OverlayMenu>,
     filter_open: bool,
@@ -366,6 +396,7 @@ impl GitGraphView {
             ops: Rc::default(),
             fetching: false,
             _watch: None,
+            _network: cx.observe_global::<git_network::GitNetwork>(|_, cx| cx.notify()),
             modal: None,
             overlay_menu: None,
             filter_open: false,
@@ -1113,6 +1144,11 @@ impl GitGraphView {
     /// graph and announces the change (always: a conflicting operation still
     /// mutates the repository).
     pub fn run_op(&mut self, op: GraphOp, cx: &mut Context<Self>) {
+        self.run_op_then(op, AfterOp::Nothing, cx);
+    }
+
+    /// [`Self::run_op`], then `after` once it succeeded.
+    fn run_op_then(&mut self, op: GraphOp, after: AfterOp, cx: &mut Context<Self>) {
         self.modal = None;
         self.overlay_menu = None;
         self.graph.cancel_merge_base();
@@ -1120,14 +1156,12 @@ impl GitGraphView {
         let root = self.graph.root().to_string();
         let ops_lock = self.ops.clone();
         let background = cx.background_executor().clone();
-        let sync_branches =
-            op == GraphOp::Fetch && AppState::get(cx).settings.f5_syncs_local_branches;
         cx.spawn(async move |this, cx| {
             let _turn = ops_lock.lock().await;
             let job_op = op.clone();
             let job_root = root.clone();
             let result = background
-                .spawn(async move { ops::run(&job_root, &job_op, &AtomicBool::new(false)) })
+                .spawn(async move { ops::run(&job_root, &job_op) })
                 .await;
             // The repository changed whether or not the graph is still shown,
             // so the receipt goes to the app-wide ledger regardless.
@@ -1135,58 +1169,33 @@ impl GitGraphView {
                 let receipt = receipt.clone();
                 cx.update(|cx| cx.global_mut::<AppState>().git_undo.record(&root, receipt));
             }
-            // Optional F5 local-branch sync (#432, #1590): fast-forward every
-            // free local branch strictly behind its upstream without touching
-            // branches checked out/rebased/bisected in any worktree.
-            let sync_result = if sync_branches && result.is_ok() {
-                let sync_root = root.clone();
-                Some(
+            // A pull acts on the current branch, so it is offered only after
+            // a successful branch checkout (#377).
+            let behind = match (&result, after) {
+                (Ok(_), AfterOp::OfferPull(branch)) => {
+                    let job_root = root.clone();
+                    let job_branch = branch.clone();
                     background
-                        .spawn(async move { ops::sync_local_branches(&sync_root) })
-                        .await,
-                )
-            } else {
-                None
+                        .spawn(async move { ops::behind_upstream(&job_root, &job_branch) })
+                        .await
+                        .filter(|n| *n > 0)
+                        .map(|n| (branch, n))
+                }
+                _ => None,
             };
             this.update(cx, |this, cx| {
-                match (&result, sync_result) {
-                    (Ok(_), Some(Ok(sync))) => {
-                        if !sync.diverged.is_empty() {
-                            cx.emit(GraphEvent::Toast(
-                                ToastKind::Error,
-                                format!("Diverged (not synced): {}", sync.diverged.join(", ")),
-                            ));
-                        }
-                        if !sync.fast_forwarded.is_empty() {
-                            let n = sync.fast_forwarded.len();
-                            cx.emit(GraphEvent::Toast(
-                                ToastKind::Success,
-                                format!(
-                                    "Fast-forwarded {n} branch{}",
-                                    if n == 1 { "" } else { "es" }
-                                ),
-                            ));
-                        } else {
-                            cx.emit(GraphEvent::Toast(
-                                ToastKind::Success,
-                                "Fetched from remotes".into(),
-                            ));
-                        }
-                    }
-                    (Ok(_), Some(Err(e))) => {
-                        cx.emit(GraphEvent::Toast(ToastKind::Error, e));
-                    }
-                    (Ok(_), None) => {
+                match &result {
+                    Ok(_) => {
                         let kind = match op {
                             GraphOp::Undo(_) => ToastKind::Info,
                             _ => ToastKind::Success,
                         };
                         cx.emit(GraphEvent::Toast(kind, op.success_message()));
                     }
-                    (Err(e), _) => cx.emit(GraphEvent::Toast(ToastKind::Error, e.clone())),
+                    Err(e) => cx.emit(GraphEvent::Toast(ToastKind::Error, e.clone())),
                 }
-                if op == GraphOp::Fetch {
-                    this.fetching = false;
+                if let Some((branch, behind)) = behind {
+                    this.modal = Some(Modal::PullOffer { branch, behind });
                 }
                 this.evict_repo_cache(cx);
                 cx.emit(GraphEvent::RepoChanged);
@@ -1198,19 +1207,190 @@ impl GitGraphView {
         cx.notify();
     }
 
-    /// F5 (#370, #417, #432, #1590): fetch from every remote (and sync local
-    /// branches when `f5SyncsLocalBranches` is on), then reload. Guarded
-    /// against overlap; failures toast git's message and still reload.
+    /// F5 (#370, #417, #432, #1590, #528): fetch from every remote as the
+    /// cancellable network operation (and sync local branches when
+    /// `f5SyncsLocalBranches` is on and the fetch completed), then reload.
+    /// Guarded against overlap; failures toast git's message, a cancel toasts
+    /// "Git fetch cancelled", and both still reload.
     pub fn refresh_with_fetch(&mut self, cx: &mut Context<Self>) {
         if self.fetching {
             return;
         }
         self.fetching = true;
+        self.modal = None;
+        self.overlay_menu = None;
+        self.graph.cancel_merge_base();
         cx.emit(GraphEvent::Toast(
             ToastKind::Info,
             "Refreshing graph\u{2026}".into(),
         ));
-        self.run_op(GraphOp::Fetch, cx);
+        let root = self.graph.root().to_string();
+        let background = cx.background_executor().clone();
+        let sync_branches = AppState::get(cx).settings.f5_syncs_local_branches;
+        cx.spawn(async move |this, cx| {
+            let result = git_network::run_job(root.clone(), NetJob::Fetch, cx).await;
+            // Optional F5 local-branch sync (#432, #1590): fast-forward every
+            // free local branch strictly behind its upstream without touching
+            // branches checked out/rebased/bisected in any worktree. Skipped
+            // after a failed or cancelled fetch.
+            let sync = if sync_branches && result.is_ok() {
+                let sync_root = root.clone();
+                let work = background.spawn(async move { ops::sync_local_branches(&sync_root) });
+                Some(work.await)
+            } else {
+                None
+            };
+            this.update(cx, |this, cx| {
+                let toasts: Vec<(ToastKind, String)> = match (result, sync) {
+                    (Ok(_), Some(Ok(sync))) => {
+                        let mut toasts = Vec::new();
+                        if !sync.diverged.is_empty() {
+                            toasts.push((
+                                ToastKind::Error,
+                                format!("Diverged (not synced): {}", sync.diverged.join(", ")),
+                            ));
+                        }
+                        let n = sync.fast_forwarded.len();
+                        toasts.push(if n > 0 {
+                            (
+                                ToastKind::Success,
+                                format!(
+                                    "Fast-forwarded {n} branch{}",
+                                    if n == 1 { "" } else { "es" }
+                                ),
+                            )
+                        } else {
+                            (ToastKind::Success, "Fetched from remotes".into())
+                        });
+                        toasts
+                    }
+                    (Ok(_), Some(Err(e))) => vec![(ToastKind::Error, e)],
+                    (Ok(_), None) => vec![(ToastKind::Success, "Fetched from remotes".into())],
+                    (Err(e), _) if is_cancellation(&e) => {
+                        vec![(ToastKind::Info, "Git fetch cancelled".into())]
+                    }
+                    (Err(e), _) => vec![(ToastKind::Error, e)],
+                };
+                for (kind, text) in toasts {
+                    cx.emit(GraphEvent::Toast(kind, text));
+                }
+                this.fetching = false;
+                this.evict_repo_cache(cx);
+                cx.emit(GraphEvent::RepoChanged);
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// "Pull" of the post-checkout offer (#377, #528): a fast-forward pull
+    /// of the checked-out branch as the cancellable network operation; its
+    /// undo receipt is recorded even when a cancel came too late to stop it.
+    fn pull(&mut self, cx: &mut Context<Self>) {
+        self.network_mutation(
+            "Pull done".into(),
+            |root, mut cx| async move { git_network::run_job(root, NetJob::Pull, &mut cx).await },
+            cx,
+        );
+    }
+
+    /// "Delete Remote Branch '{remote}/{branch}'" (#371, #528).
+    fn delete_remote_branch(&mut self, remote: String, branch: String, cx: &mut Context<Self>) {
+        let done = format!("Delete {remote}/{branch} done");
+        self.network_mutation(
+            done,
+            |root, mut cx| async move {
+                let job = NetJob::DeleteRemote { remote, branch };
+                git_network::run_job(root, job, &mut cx).await
+            },
+            cx,
+        );
+    }
+
+    /// "Delete + remote" (#371): deletes the local branch (recording its undo
+    /// receipt before any push, so a failed push never strands it), then the
+    /// branch of the same name on each remote, one cancellable push at a time.
+    fn delete_branch_and_remotes(
+        &mut self,
+        name: String,
+        remotes: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let done = format!("Delete branch '{name}' done");
+        let ops_lock = self.ops.clone();
+        let background = cx.background_executor().clone();
+        self.network_mutation(
+            done,
+            move |root, mut cx| async move {
+                let local = {
+                    let _turn = ops_lock.lock().await;
+                    let (job_root, op) = (
+                        root.clone(),
+                        GraphOp::DeleteBranch {
+                            name: name.clone(),
+                            force: false,
+                        },
+                    );
+                    background
+                        .spawn(async move { ops::run(&job_root, &op) })
+                        .await?
+                };
+                if let Some(receipt) = local {
+                    let ledger_root = root.clone();
+                    cx.update(|cx| {
+                        cx.global_mut::<AppState>()
+                            .git_undo
+                            .record(&ledger_root, receipt)
+                    });
+                }
+                for remote in remotes {
+                    let job = NetJob::DeleteRemote {
+                        remote,
+                        branch: name.clone(),
+                    };
+                    git_network::run_job(root.clone(), job, &mut cx).await?;
+                }
+                Ok(None)
+            },
+            cx,
+        );
+    }
+
+    /// Runs `work` (a network mutation of this repository) the way the
+    /// WebView's `run(label)` does: records its undo receipt, toasts `done`
+    /// on success, a cancellation as information and anything else as an
+    /// error, then reloads whatever the outcome.
+    fn network_mutation<F, Fut>(&mut self, done: String, work: F, cx: &mut Context<Self>)
+    where
+        F: FnOnce(String, AsyncApp) -> Fut + 'static,
+        Fut: std::future::Future<Output = Result<Option<GitUndoAction>, String>>,
+    {
+        self.modal = None;
+        self.overlay_menu = None;
+        self.graph.cancel_merge_base();
+        let root = self.graph.root().to_string();
+        cx.spawn(async move |this, cx| {
+            let result = work(root.clone(), cx.clone()).await;
+            if let Ok(Some(receipt)) = &result {
+                let receipt = receipt.clone();
+                cx.update(|cx| cx.global_mut::<AppState>().git_undo.record(&root, receipt));
+            }
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => cx.emit(GraphEvent::Toast(ToastKind::Success, done)),
+                    Err(e) if is_cancellation(&e) => cx.emit(GraphEvent::Toast(ToastKind::Info, e)),
+                    Err(e) => cx.emit(GraphEvent::Toast(ToastKind::Error, e)),
+                }
+                this.evict_repo_cache(cx);
+                cx.emit(GraphEvent::RepoChanged);
+                this.reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     /// `gitGraph.undo` (#513): confirm the newest receipt of this repository.
@@ -1311,9 +1491,14 @@ impl GitGraphView {
             MenuCmd::CreateBranch(oid) => self.open_prompt(PromptKind::Branch { oid }, window, cx),
             MenuCmd::CreateTag(oid) => self.open_prompt(PromptKind::Tag { oid }, window, cx),
             MenuCmd::Rename(old) => self.open_prompt(PromptKind::Rename { old }, window, cx),
-            MenuCmd::Checkout { branch, oid } => {
-                self.run_op(GraphOp::Checkout(branch.unwrap_or(oid)), cx)
-            }
+            MenuCmd::Checkout { branch, oid } => match branch {
+                Some(branch) => self.run_op_then(
+                    GraphOp::Checkout(branch.clone()),
+                    AfterOp::OfferPull(branch),
+                    cx,
+                ),
+                None => self.run_op(GraphOp::Checkout(oid), cx),
+            },
             MenuCmd::CheckoutTracking { remote, branch } => {
                 self.run_op(GraphOp::CheckoutTracking { remote, branch }, cx)
             }
@@ -1324,7 +1509,12 @@ impl GitGraphView {
             MenuCmd::StashApply(s) => self.run_op(GraphOp::StashApply(s), cx),
             MenuCmd::StashPop(s) => self.run_op(GraphOp::StashPop(s), cx),
             MenuCmd::Reset { oid, summary } => self.modal = Some(Modal::Reset { oid, summary }),
-            MenuCmd::DeleteBranch(name) => self.modal = Some(Modal::DeleteBranch(name)),
+            MenuCmd::DeleteBranch { name, remotes } => {
+                self.modal = Some(Modal::DeleteBranch { name, remotes })
+            }
+            MenuCmd::DeleteRemoteBranch { remote, branch } => {
+                self.delete_remote_branch(remote, branch, cx)
+            }
             MenuCmd::DeleteTag(name) => self.modal = Some(Modal::DeleteTag(name)),
             MenuCmd::CopyHash(oid) => {
                 copy(&oid, cx);
@@ -2273,15 +2463,76 @@ impl GitGraphView {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(danger, |d| d.text_color(tk.c(|t| t.critical)))
-                    .child(title),
+                    .child(title.test_text(title)),
             )
             .children(desc.map(|d| {
                 div()
                     .text_size(tk.px(11.))
                     .text_color(tk.c(|t| t.text_secondary))
-                    .child(d)
+                    .child(d.clone().test_text(d))
             }))
             .into_any_element()
+    }
+
+    /// The running network operation of this repository
+    /// (`GitGraphBanners.svelte` `.network-operation-banner`, #528): its
+    /// progress text and, while it can still be stopped, Cancel.
+    fn render_network_banner(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let op = git_network::active(cx).filter(|op| op.repo == self.graph.root())?;
+        let banner = op.banner();
+        let card = tk.c(|t| t.card.over(t.background));
+        let accent = tk.c(|t| t.accent);
+        let button = op.shows_cancel().then(|| {
+            let caption = op.cancel_caption();
+            let cancelling = op.cancelling;
+            div()
+                .id("graph-network-cancel")
+                .test_support()
+                .relative()
+                .min_w(tk.px(64.))
+                .min_h(tk.px(28.))
+                .px(tk.px(10.))
+                .py(tk.px(3.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(tk.px(4.))
+                .border_1()
+                .border_color(tk.c(|t| t.divider))
+                .bg(card)
+                .text_color(tk.c(|t| t.text_primary))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(cancelling, |d| d.opacity(0.65))
+                .when(!cancelling, |d| {
+                    d.cursor_pointer()
+                        .hover(move |s| s.border_color(accent))
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            git_network::cancel_active(cx);
+                        }))
+                })
+                .child(caption.test_text(caption))
+                .into_any_element()
+        });
+        Some(
+            div()
+                .id("graph-network-banner")
+                .test_support()
+                .flex_none()
+                .w_full()
+                .min_h(tk.px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(tk.px(12.))
+                .text_size(tk.px(12.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .bg(tk.c(|t| t.accent.mix(t.card.over(t.background), 9.0)))
+                .border_b_1()
+                .border_color(tk.c(|t| t.accent.mix(t.divider.over(t.background), 32.0)))
+                .child(div().child(banner.clone().test_text(banner)))
+                .children(button)
+                .into_any_element(),
+        )
     }
 
     fn render_modal(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2289,7 +2540,11 @@ impl GitGraphView {
         let cancel = self.modal_button(
             ModalButton {
                 id: "graph-modal-cancel",
-                title: "Cancel",
+                title: if matches!(modal, Modal::PullOffer { .. }) {
+                    "Not now"
+                } else {
+                    "Cancel"
+                },
                 desc: None,
                 danger: false,
             },
@@ -2374,50 +2629,79 @@ impl GitGraphView {
                     body,
                 )
             }
-            Modal::DeleteBranch(name) => {
+            Modal::DeleteBranch { name, remotes } => {
                 let (a, b) = (name.clone(), name.clone());
+                let mut body = vec![
+                    self.modal_button(
+                        ModalButton {
+                            id: "graph-delete-branch",
+                            title: "Delete",
+                            desc: Some("refuse if unmerged".into()),
+                            danger: false,
+                        },
+                        tk,
+                        move |this, _, cx| {
+                            this.run_op(
+                                GraphOp::DeleteBranch {
+                                    name: a.clone(),
+                                    force: false,
+                                },
+                                cx,
+                            )
+                        },
+                        cx,
+                    ),
+                    self.modal_button(
+                        ModalButton {
+                            id: "graph-force-delete-branch",
+                            title: "Force delete",
+                            desc: Some("even if unmerged".into()),
+                            danger: true,
+                        },
+                        tk,
+                        move |this, _, cx| {
+                            this.run_op(
+                                GraphOp::DeleteBranch {
+                                    name: b.clone(),
+                                    force: true,
+                                },
+                                cx,
+                            )
+                        },
+                        cx,
+                    ),
+                ];
+                if !remotes.is_empty() {
+                    let (n, r) = (name.clone(), remotes.clone());
+                    body.push(self.modal_button(
+                        ModalButton {
+                            id: "graph-delete-branch-and-remote",
+                            title: "Delete + remote",
+                            desc: Some(remotes.join(", ")),
+                            danger: true,
+                        },
+                        tk,
+                        move |this, _, cx| this.delete_branch_and_remotes(n.clone(), r.clone(), cx),
+                        cx,
+                    ));
+                }
+                (format!("Delete branch '{name}'"), body)
+            }
+            Modal::PullOffer { branch, behind } => {
+                let text = pull_offer_text(branch, *behind);
                 (
-                    format!("Delete branch '{name}'"),
-                    vec![
-                        self.modal_button(
-                            ModalButton {
-                                id: "graph-delete-branch",
-                                title: "Delete",
-                                desc: Some("refuse if unmerged".into()),
-                                danger: false,
-                            },
-                            tk,
-                            move |this, _, cx| {
-                                this.run_op(
-                                    GraphOp::DeleteBranch {
-                                        name: a.clone(),
-                                        force: false,
-                                    },
-                                    cx,
-                                )
-                            },
-                            cx,
-                        ),
-                        self.modal_button(
-                            ModalButton {
-                                id: "graph-force-delete-branch",
-                                title: "Force delete",
-                                desc: Some("even if unmerged".into()),
-                                danger: true,
-                            },
-                            tk,
-                            move |this, _, cx| {
-                                this.run_op(
-                                    GraphOp::DeleteBranch {
-                                        name: b.clone(),
-                                        force: true,
-                                    },
-                                    cx,
-                                )
-                            },
-                            cx,
-                        ),
-                    ],
+                    text,
+                    vec![self.modal_button(
+                        ModalButton {
+                            id: "graph-pull-confirm",
+                            title: "Pull",
+                            desc: None,
+                            danger: false,
+                        },
+                        tk,
+                        |this, _, cx| this.pull(cx),
+                        cx,
+                    )],
                 )
             }
             Modal::DeleteTag(name) => {
@@ -2982,6 +3266,7 @@ impl Render for GitGraphView {
                 this.notify_scroll_position(cx);
             }))
             .child(measure)
+            .children(self.render_network_banner(&tk, cx))
             .child(
                 div()
                     .relative()

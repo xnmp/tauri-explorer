@@ -60,7 +60,7 @@
 
   const explorer = $derived(paneId ? windowTabsManager.getExplorer(paneId) : undefined);
   const currentDir = $derived(explorer?.currentPath ?? "");
-  const showMiller = $derived((explorer?.millerLayers ?? 1) > 0);
+  const showMiller = $derived((explorer?.millerLayers ?? 0) > 0);
   const viewMode = $derived<ViewMode>(explorer?.viewMode ?? "list");
 
   function toggleSidebar(): void {
@@ -264,7 +264,7 @@
       isFileListingSurface: () => false,
       configure: (exp) => {
         exp.setViewMode("list");
-        exp.setMillerLayers(1);
+        exp.setMillerLayers(0);
         exp.setFileView(null);
         exp.setEntryFilter(pickerEntryFilter);
       },
@@ -470,7 +470,7 @@
   .picker {
     display: flex;
     flex-direction: column;
-    height: 100vh;
+    height: 100%;
     background: color-mix(in srgb, var(--background-mica, var(--background-solid, #1e1e1e)) calc(var(--bg-opacity, 1) * 100%), transparent);
     color: var(--text-primary, #eee);
     font-size: 13px;

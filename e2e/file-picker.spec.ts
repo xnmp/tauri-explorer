@@ -61,17 +61,17 @@ test.describe("File picker mode", () => {
     const bookmark = page.locator(".sidebar .nav-item", { hasText: "My Project" });
     await expect(bookmark).toBeVisible();
 
-    // Locked to 1 ancestor Miller column (/home for /home/user).
-    await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
-    await expect(page.locator('.miller-columns .miller-col[data-path="/home"]')).toBeVisible();
+    // Miller column is collapsed by default.
+    await expect(page.locator(".miller-columns")).toHaveCount(0);
 
     // Select button disabled while a folder is focused (first entry is a directory).
     const select = page.locator(".btn-select");
     await expect(select).toBeDisabled();
 
-    // Clicking the bookmark navigates and keeps exactly 1 Miller column (/home/user/Documents).
+    // Clicking the bookmark navigates cleanly; toggling Miller shows 1 ancestor column (/home/user/Documents).
     await bookmark.click();
     await expect(entryRow(page, "README.md")).toBeVisible();
+    await page.getByRole("button", { name: "Toggle Miller column" }).click();
     await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
     await expect(page.locator('.miller-columns .miller-col[data-path="/home/user/Documents"]')).toBeVisible();
 
@@ -131,21 +131,51 @@ test.describe("File picker mode", () => {
     await expect(sidebarBtn).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".sidebar")).toBeVisible();
 
-    // Collapse & expand Miller column.
-    await expect(millerBtn).toHaveAttribute("aria-pressed", "true");
-    await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
-    await millerBtn.click();
+    // Miller column starts collapsed and toggles on (1 column) & back off.
     await expect(millerBtn).toHaveAttribute("aria-pressed", "false");
     await expect(page.locator(".miller-columns")).toHaveCount(0);
     await millerBtn.click();
     await expect(millerBtn).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
+    await millerBtn.click();
+    await expect(millerBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".miller-columns")).toHaveCount(0);
 
     // Picker toggles must not mutate persisted Explorer settings.
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("explorer-settings")!));
     expect(saved.viewMode).toBe("details");
     expect(saved.showSidebar).toBe(true);
     expect(saved.millerLayers).toBe(0);
+  });
+
+  test("stays within the viewport and scrolls to the bottom under root CSS zoom (#2102)", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 560 });
+    await page.addInitScript(() => {
+      localStorage.setItem("explorer-settings", JSON.stringify({ zoomLevel: 125 }));
+      const now = Date.now();
+      localStorage.setItem("explorer-frecency", JSON.stringify([
+        { path: "/home/user/Recent1", accesses: [now - 1000] },
+        { path: "/home/user/Recent2", accesses: [now - 2000] },
+        { path: "/home/user/Recent3", accesses: [now - 3000] },
+        { path: "/home/user/Recent4", accesses: [now - 4000] },
+        { path: "/home/user/Recent5", accesses: [now - 5000] },
+        { path: "/home/user/Recent6", accesses: [now - 6000] },
+      ]));
+    });
+    await page.goto("/?picker=open&token=zoom&multiple=0&directory=0&folder=%2Fhome%2Fuser%2FDocuments%2Fproject");
+    await expect(entryRow(page, "README.md")).toBeVisible();
+
+    // Picker action bar must stay inside the viewport (not clipped off the bottom by 100vh * zoom).
+    const actionsBox = await page.locator(".picker-actions").boundingBox();
+    expect(actionsBox).not.toBeNull();
+    expect(actionsBox!.y + actionsBox!.height).toBeLessThanOrEqual(560.5);
+
+    // Sidebar scrolls all the way to the 6th Recent item and keeps it visible.
+    const lastRecent = page.locator(".sidebar .recent-item", { hasText: "Recent6" });
+    await lastRecent.scrollIntoViewIfNeeded();
+    const recentBox = await lastRecent.boundingBox();
+    expect(recentBox).not.toBeNull();
+    expect(recentBox!.y + recentBox!.height).toBeLessThanOrEqual(actionsBox!.y + 1);
   });
 
   test("address bar supports BreadcrumbAutocomplete when typing", async ({ page }) => {
@@ -166,8 +196,7 @@ test.describe("File picker mode", () => {
     await input.press("Enter");
 
     await expect(entryRow(page, "notes.md")).toBeVisible();
-    await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
-    await expect(page.locator('.miller-columns .miller-col[data-path="/home/user"]')).toBeVisible();
+    await expect(page.locator(".navigation-bar")).toContainText("Documents");
   });
 
   test("Escape in address bar closes autocomplete before cancelling the picker", async ({ page }) => {
@@ -193,6 +222,7 @@ test.describe("File picker mode", () => {
 
     await entryRow(page, "Documents").dblclick();
     await expect(entryRow(page, "notes.md")).toBeVisible();
+    await page.getByRole("button", { name: "Toggle Miller column" }).click();
     await expect(page.locator(".miller-columns .miller-col")).toHaveCount(1);
     await expect(page.locator('.miller-columns .miller-col[data-path="/home/user"]')).toBeVisible();
 
@@ -282,7 +312,7 @@ test.describe("File picker mode", () => {
     await page.keyboard.press("d");
     await page.keyboard.press("Enter");
     await expect(entryRow(page, "notes.md")).toBeVisible();
-    await expect(page.locator('.miller-columns .miller-col[data-path="/home/user"]')).toBeVisible();
+    await expect(page.locator(".navigation-bar")).toContainText("Documents");
     await page.keyboard.press("n");
     await page.keyboard.press("Enter");
     expect(await readResponse(page)).toMatchObject({ token: "typing", cancelled: false, paths: ["/home/user/Documents/notes.md"] });
@@ -408,7 +438,7 @@ test.describe("File picker mode", () => {
     await expect(overlay.locator(".pqo-result", { hasText: "notes.md" })).toBeVisible();
     await overlay.locator(".pqo-result").filter({ has: page.locator(".pqo-name", { hasText: /^Documents$/ }) }).click();
     await expect(overlay).not.toBeVisible();
-    await expect(page.locator('.miller-columns .miller-col[data-path="/home/user"]')).toBeVisible();
+    await expect(page.locator(".navigation-bar")).toContainText("Documents");
     await expect(entryRow(page, "notes.md")).toBeVisible();
     await page.keyboard.press("Control+p");
     await overlay.locator(".pqo-result", { hasText: "notes.md" }).click();
@@ -441,6 +471,7 @@ test.describe("File picker mode", () => {
       for (const key of [unc, unc.replace(/\\/g, "/")]) mockFiles[key] = [];
     }, [driveFolder, uncFolder]);
 
+    await page.getByRole("button", { name: "Toggle Miller column" }).click();
     const input = await openAddressInput(page);
     await input.fill(driveFolder);
     await input.press("Enter");

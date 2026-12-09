@@ -370,11 +370,22 @@ pub fn read_text(path: &Path) -> Result<String, String> {
 
 /// Header-only dimensions. `Ok(None)` for an image whose size is unknown
 /// but which may still render; `Err` when the file cannot be read at all.
+/// The header size of the image at `path`. An error when it cannot be
+/// read, does not parse, or is too large to decode safely
+/// ([`preview::image_decodable`], #208): the picture would not draw.
 fn image_pixels(path: &Path) -> Result<Option<(u32, u32)>, ()> {
     let meta = std::fs::metadata(path).map_err(|_| ())?;
-    if !meta.is_file() {
+    if !meta.is_file() || !preview::image_decodable(meta.len(), None) {
         return Err(());
     }
+    let pixels = header_pixels(path)?;
+    if !preview::image_decodable(meta.len(), pixels) {
+        return Err(());
+    }
+    Ok(pixels)
+}
+
+fn header_pixels(path: &Path) -> Result<Option<(u32, u32)>, ()> {
     let is_svg = path
         .extension()
         .and_then(|e| e.to_str())
@@ -867,6 +878,74 @@ mod tests {
         fs::write(&corrupt, b"not a png").unwrap();
         assert_eq!(
             load(&subject(&corrupt, false)),
+            PreviewContent::Error("Cannot preview image".into())
+        );
+    }
+
+    /// A PNG claiming `w`x`h` in a valid header (CRCs and all), with no
+    /// pixel data.
+    fn png_header(w: u32, h: u32) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = !0u32;
+            for &b in bytes {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            !crc
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = w.to_be_bytes().to_vec();
+        ihdr.extend(h.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        // The header, then an empty first data chunk: the decoder reads
+        // the header up to there.
+        for (kind, data) in [(&b"IHDR"[..], ihdr), (b"IDAT", vec![]), (b"IEND", vec![])] {
+            let mut chunk = kind.to_vec();
+            chunk.extend(&data);
+            png.extend((data.len() as u32).to_be_bytes());
+            png.extend(&chunk);
+            png.extend(crc32(&chunk).to_be_bytes());
+        }
+        png
+    }
+
+    /// #208 (A:185): a crafted header claiming 65500x65500 would have the
+    /// picture decoder allocate ~16 GB, and an oversized file is read
+    /// whole; neither reaches the decoder.
+    #[test]
+    fn crafted_or_oversized_images_are_refused_before_decoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = dir.path().join("ok.png");
+        fs::write(&ok, png_header(640, 480)).unwrap();
+        assert!(
+            matches!(
+                load(&subject(&ok, false)),
+                PreviewContent::Image {
+                    pixels: Some((640, 480)),
+                    ..
+                }
+            ),
+            "the header alone gives the size"
+        );
+        let bomb = dir.path().join("bomb.png");
+        fs::write(&bomb, png_header(65_500, 65_500)).unwrap();
+        assert_eq!(
+            load(&subject(&bomb, false)),
+            PreviewContent::Error("Cannot preview image".into())
+        );
+        let huge = dir.path().join("huge.png");
+        let file = fs::File::create(&huge).unwrap();
+        // Sparse: no disk is used.
+        file.set_len(explorer_platform::thumbnails::MAX_IMAGE_FILE_BYTES + 1)
+            .unwrap();
+        assert_eq!(
+            load(&subject(&huge, false)),
             PreviewContent::Error("Cannot preview image".into())
         );
     }

@@ -133,7 +133,11 @@ fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
     settle(cx, fx);
 }
 
-fn find(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<SharedString>) -> Option<Bounds<Pixels>> {
+fn find(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: impl Into<SharedString>,
+) -> Option<Bounds<Pixels>> {
     let id = id.into();
     with_window(cx, fx, move |w, _| w.try_find(id).map(|e| e.bounds()))
 }
@@ -303,7 +307,10 @@ fn the_flow_places_entries_column_major_and_draws_only_a_window(cx: &mut TestApp
     assert!(end.len() <= bound);
     assert_eq!(end.last(), Some(&(count - 1)));
     let last = entry(cx, &fx, &name(count - 1)).unwrap();
-    assert!(last.right() <= list_box(cx, &fx).right(), "the last column in view");
+    assert!(
+        last.right() <= list_box(cx, &fx).right(),
+        "the last column in view"
+    );
 }
 
 /// `listWheelStep`: a vertical wheel scrolls the flow sideways once (not
@@ -431,7 +438,10 @@ fn a_short_list_pane_scrolls_down_to_its_fourth_row(cx: &mut TestAppContext) {
     let top = entry(cx, &fx, &name(0)).unwrap().top();
     let sideways = flow_offset(cx, &fx);
     wheel_px(cx, &fx, 0., 60.);
-    assert!(entry(cx, &fx, &name(0)).unwrap().top() < top, "rows moved up");
+    assert!(
+        entry(cx, &fx, &name(0)).unwrap().top() < top,
+        "rows moved up"
+    );
     assert_eq!(flow_offset(cx, &fx), sideways, "columns stayed");
     // Tall again: no vertical scroller and no vertical offset.
     cx.simulate_window_resize(fx.handle, size(px(1100.), px(700.)));
@@ -531,7 +541,11 @@ fn a_tiles_rename_moves_no_tile_and_stays_inside_the_pane(cx: &mut TestAppContex
     keys(cx, &fx, "f2");
     assert!(find(cx, &fx, "rename-editor").is_some(), "the box shows");
     assert_eq!(tops(cx), before, "no tile moved");
-    type_text(cx, &fx, "luca-micheli-r9RW20TrQ0Y-unsplash-a-long-enough-name");
+    type_text(
+        cx,
+        &fx,
+        "luca-micheli-r9RW20TrQ0Y-unsplash-a-long-enough-name",
+    );
     assert_eq!(tops(cx), before, "a long name moves none either");
     let editor = find(cx, &fx, "rename-editor").unwrap();
     let list = list_box(cx, &fx);
@@ -572,7 +586,11 @@ fn panes(cx: &mut TestAppContext, fx: &Fixture) -> Vec<Entity<PaneView>> {
 /// commits there.
 #[gpui_kit::test]
 fn f2_renames_in_the_split_pane_that_asked(cx: &mut TestAppContext) {
-    for view in [CommandId::ViewDetails, CommandId::ViewList, CommandId::ViewTiles] {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
         let fx = fixture(cx, 5, (1300., 700.), |_| {});
         run(cx, &fx, view);
         keys(cx, &fx, "ctrl-shift-d");
@@ -585,11 +603,19 @@ fn f2_renames_in_the_split_pane_that_asked(cx: &mut TestAppContext) {
         settle(cx, &fx);
         // The left pane takes the press and F2.
         let left = both[0].read_with(cx, |p, _| p.id);
-        let center = scoped_entry(cx, &fx, left, &name(2)).expect("in the left pane").center();
+        let center = scoped_entry(cx, &fx, left, &name(2))
+            .expect("in the left pane")
+            .center();
         click(cx, &fx, center);
         keys(cx, &fx, "f2");
-        assert!(draft(cx, &both[0]).is_some(), "{view:?}: the left pane edits");
-        assert!(draft(cx, &both[1]).is_none(), "{view:?}: only the left pane");
+        assert!(
+            draft(cx, &both[0]).is_some(),
+            "{view:?}: the left pane edits"
+        );
+        assert!(
+            draft(cx, &both[1]).is_none(),
+            "{view:?}: only the left pane"
+        );
         assert!(editor_focused(cx, &fx, &both[0]));
         type_text(cx, &fx, "meeting-notes");
         keys(cx, &fx, "enter");
@@ -634,7 +660,10 @@ fn scrolling_the_renaming_row_away_and_back_keeps_the_edit(cx: &mut TestAppConte
             wheel_px(cx, &fx, 0., 3000.);
         }
         assert!(entry(cx, &fx, &name(799)).is_some(), "{label}: at the end");
-        assert!(entry(cx, &fx, &name(50)).is_none(), "{label}: the start is not drawn");
+        assert!(
+            entry(cx, &fx, &name(50)).is_none(),
+            "{label}: the start is not drawn"
+        );
         assert!(editor_focused(cx, &fx, &p), "{label}: still editing");
         type_text(cx, &fx, "-x");
         for _ in 0..60 {
@@ -643,7 +672,10 @@ fn scrolling_the_renaming_row_away_and_back_keeps_the_edit(cx: &mut TestAppConte
             }
             wheel_px(cx, &fx, 0., -3000.);
         }
-        assert!(entry(cx, &fx, &name(1)).is_some(), "{label}: back at the start");
+        assert!(
+            entry(cx, &fx, &name(1)).is_some(),
+            "{label}: back at the start"
+        );
         assert_eq!(draft(cx, &p).as_deref(), Some("draft-name-x.md"), "{label}");
         assert!(editor_focused(cx, &fx, &p), "{label}");
         assert!(fx.root.join(name(0)).exists(), "{label}: nothing committed");
@@ -697,7 +729,11 @@ fn another_tab_on_the_folder_never_cancels_the_rename(cx: &mut TestAppContext) {
 /// closes it. In every view.
 #[gpui_kit::test]
 fn a_failed_rename_keeps_the_editor_usable(cx: &mut TestAppContext) {
-    for view in [CommandId::ViewDetails, CommandId::ViewList, CommandId::ViewTiles] {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
         let fx = fixture(cx, 5, (1100., 700.), |_| {});
         fs::create_dir(fx.root.join("taken.md")).unwrap();
         keys(cx, &fx, "f5");
@@ -708,7 +744,10 @@ fn a_failed_rename_keeps_the_editor_usable(cx: &mut TestAppContext) {
         keys(cx, &fx, "enter");
         let p = pane(cx, &fx);
         let error = p.read_with(cx, |p, _| {
-            p.state.edit.as_ref().and_then(|e| e.error().map(str::to_string))
+            p.state
+                .edit
+                .as_ref()
+                .and_then(|e| e.error().map(str::to_string))
         });
         assert!(error.is_some(), "{view:?}: the failure shows on the box");
         assert!(editor_focused(cx, &fx, &p), "{view:?}: still focused");
@@ -716,7 +755,10 @@ fn a_failed_rename_keeps_the_editor_usable(cx: &mut TestAppContext) {
         type_text(cx, &fx, "retry.md");
         assert_eq!(draft(cx, &p).as_deref(), Some("retry.md"), "{view:?}");
         keys(cx, &fx, "enter");
-        assert!(fx.root.join("retry.md").exists(), "{view:?}: the retry commits");
+        assert!(
+            fx.root.join("retry.md").exists(),
+            "{view:?}: the retry commits"
+        );
         assert!(draft(cx, &p).is_none());
     }
 }
@@ -739,7 +781,10 @@ fn an_old_failure_never_reaches_a_reopened_editor(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_eq!(draft(cx, &p).as_deref(), Some("new-session.md"));
     let error = p.read_with(cx, |p, _| {
-        p.state.edit.as_ref().and_then(|e| e.error().map(str::to_string))
+        p.state
+            .edit
+            .as_ref()
+            .and_then(|e| e.error().map(str::to_string))
     });
     assert_eq!(error, None, "the old failure is not this editor's");
     assert!(editor_focused(cx, &fx, &p));
@@ -753,7 +798,11 @@ fn an_old_failure_never_reaches_a_reopened_editor(cx: &mut TestAppContext) {
 /// commits it and selects the pressed row's pane state cleanly.
 #[gpui_kit::test]
 fn a_rename_commits_on_enter_and_on_a_press_elsewhere(cx: &mut TestAppContext) {
-    for view in [CommandId::ViewDetails, CommandId::ViewList, CommandId::ViewTiles] {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
         let fx = fixture(cx, 5, (1100., 700.), |_| {});
         run(cx, &fx, view);
         let p = start_draft(cx, &fx, &name(1));
@@ -765,8 +814,125 @@ fn a_rename_commits_on_enter_and_on_a_press_elsewhere(cx: &mut TestAppContext) {
         keys(cx, &fx, "ctrl-a");
         type_text(cx, &fx, "click-away.md");
         select_name(cx, &fx, &name(3));
-        assert!(fx.root.join("click-away.md").exists(), "{view:?}: committed");
+        assert!(
+            fx.root.join("click-away.md").exists(),
+            "{view:?}: committed"
+        );
         assert!(!fx.root.join("draft-name.md").exists());
         assert!(draft(cx, &p).is_none(), "{view:?}: no editor left");
+    }
+}
+
+// ── Empty-folder cues after a move (#678) ──────────────────────────────────
+
+fn drawn(cx: &mut TestAppContext, fx: &Fixture, id: String) -> bool {
+    find(cx, fx, id).is_some()
+}
+
+/// Whether `dir`'s icon draws faded (the empty-folder cue) or plain.
+fn cue(cx: &mut TestAppContext, fx: &Fixture, dir: &str) -> Option<bool> {
+    let p = s(&fx.root.join(dir));
+    if drawn(cx, fx, format!("ghost-{p}")) {
+        Some(true)
+    } else if drawn(cx, fx, format!("icon-{p}")) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// `empty-folder-move.spec` and the native `empty-folder-move.spec`: a move
+/// the app makes (here a partial one: one source is missing) lands the file
+/// in the empty Archive, whose cue clears, while its source folder, now
+/// empty, gains one; an untouched empty folder and a hidden-only folder
+/// keep theirs; and showing hidden files clears the hidden-only folder's.
+/// In Details, List and Tiles, with the listing showing the folders
+/// unchanged (no watcher event: the app's own move invalidates the probe).
+#[gpui_kit::test]
+fn a_move_clears_the_destination_cue_and_marks_the_emptied_source(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                for d in ["Source", "Archive", "Hidden-only", "Untouched-empty"] {
+                    fs::create_dir(root.join(d)).unwrap();
+                }
+                fs::write(root.join("Source/proof.txt"), "native move proof\n").unwrap();
+                fs::write(root.join("Hidden-only/.secret"), "hidden").unwrap();
+            },
+            (1100., 700.),
+            |s| s.show_hidden = false,
+        );
+        run(cx, &fx, view);
+        assert_eq!(
+            cue(cx, &fx, "Archive"),
+            Some(true),
+            "{view:?}: Archive empty"
+        );
+        assert_eq!(cue(cx, &fx, "Source"), Some(false), "{view:?}");
+        assert_eq!(cue(cx, &fx, "Untouched-empty"), Some(true), "{view:?}");
+        assert_eq!(cue(cx, &fx, "Hidden-only"), Some(true), "{view:?}");
+        let p = pane(cx, &fx);
+        let sources = vec![
+            fx.root.join("Source/proof.txt"),
+            fx.root.join("Source/missing.txt"),
+        ];
+        let dest = fx.root.join("Archive");
+        cx.update_window(fx.handle, |_, w, cx| {
+            p.update(cx, |p, cx| {
+                p.transfer(
+                    sources,
+                    dest,
+                    explorer_gpui::model::mutations::TransferMode::Move,
+                    w,
+                    cx,
+                )
+            })
+        })
+        .unwrap();
+        settle(cx, &fx);
+        assert_eq!(
+            fs::read_to_string(fx.root.join("Archive/proof.txt")).unwrap(),
+            "native move proof\n"
+        );
+        assert!(!fx.root.join("Source/proof.txt").exists());
+        assert_eq!(
+            cue(cx, &fx, "Archive"),
+            Some(false),
+            "{view:?}: Archive filled"
+        );
+        assert_eq!(
+            cue(cx, &fx, "Source"),
+            Some(true),
+            "{view:?}: Source emptied"
+        );
+        assert_eq!(cue(cx, &fx, "Untouched-empty"), Some(true), "{view:?}");
+        assert_eq!(cue(cx, &fx, "Hidden-only"), Some(true), "{view:?}");
+        run(cx, &fx, CommandId::ToggleHidden);
+        assert_eq!(cue(cx, &fx, "Hidden-only"), Some(false), "{view:?}: shown");
+        run(cx, &fx, CommandId::ToggleHidden);
+        assert_eq!(cue(cx, &fx, "Hidden-only"), Some(true), "{view:?}");
+        // The other views agree at once.
+        for other in [
+            CommandId::ViewDetails,
+            CommandId::ViewList,
+            CommandId::ViewTiles,
+        ] {
+            run(cx, &fx, other);
+            assert_eq!(
+                cue(cx, &fx, "Archive"),
+                Some(false),
+                "{other:?} after {view:?}"
+            );
+            assert_eq!(
+                cue(cx, &fx, "Source"),
+                Some(true),
+                "{other:?} after {view:?}"
+            );
+        }
     }
 }

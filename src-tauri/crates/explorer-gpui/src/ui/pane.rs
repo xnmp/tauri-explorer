@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
-use crate::domain::details_columns::OptionalColumn;
+use crate::domain::details_columns::{width_from_key, OptionalColumn, COLUMN_MAX_WIDTH};
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
@@ -328,6 +328,12 @@ pub struct PaneView {
     /// (set each frame by `hoisted_miller`).
     miller_hoisted: bool,
     column_widths: [f32; COLUMN_COUNT],
+    /// Each column separator's Tab stop (`.column-resize-handle`
+    /// `tabindex=0`), where the arrows, Home and End resize it.
+    column_focus: Vec<FocusHandle>,
+    /// The separator drawing its keyboard ring (`:focus-visible`), set each
+    /// frame. A press never focuses a separator, so only keys show it.
+    separator_ring: Option<usize>,
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
     resize_origin: Option<(usize, f32, f32)>,
@@ -489,6 +495,10 @@ impl PaneView {
             layout: None,
             miller_hoisted: false,
             column_widths: Column::ALL.map(Column::default_width),
+            column_focus: (0..COLUMN_COUNT)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            separator_ring: None,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
             edit_input: None,
@@ -893,6 +903,13 @@ impl PaneView {
     fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
         if view != self.state.view {
             FocusRing::apply(self.client, RowFocusRing::view_switched, cx);
+        }
+        if self.state.view == ViewMode::Details && view != ViewMode::Details {
+            // Leaving Details retires a column drag, and its widths are the
+            // mounted view's own (`useColumnResize` state,
+            // `details-resize-contract.spec` "unmounting Details").
+            self.resize_origin = None;
+            self.column_widths = Column::ALL.map(Column::default_width);
         }
         self.state.view = view;
         AppState::update_settings(cx, |s| s.set_view_mode(view));
@@ -1634,14 +1651,18 @@ impl PaneView {
                 .overflow_hidden()
                 .opacity(0.)
                 .on_prepaint(move |_, _, _| drawn.set((drawn.get().0, true)))
-                .on_action(
-                    cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
+                .on_action(cx.listener(
+                    |this, _: &gpui_kit::component::input::Escape, window, cx| {
                         this.cancel_edit_and_refocus(window, cx);
-                    }),
-                )
+                    },
+                ))
                 .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
                 .on_action(|_: &crate::ui::actions::Run, _, _| {})
-                .child(div().w(px(200.)).child(Input::new(input).small().cleanable(false)))
+                .child(
+                    div()
+                        .w(px(200.))
+                        .child(Input::new(input).small().cleanable(false)),
+                )
                 .into_any_element(),
         )
     }
@@ -1672,6 +1693,24 @@ impl PaneView {
         self.cancel_edit();
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Gives the keyboard to column `i`'s separator (its Tab stop), where
+    /// the arrows, Home and End resize the column.
+    pub fn focus_column_separator(&self, i: usize, window: &mut Window, cx: &mut App) {
+        if let Some(h) = self.column_focus.get(i) {
+            h.focus(window, cx);
+        }
+    }
+
+    /// Retires a column drag (the window lost focus: `blur`).
+    pub fn cancel_column_resize(&mut self) {
+        self.resize_origin = None;
+    }
+
+    /// Column `i`'s width in design pixels.
+    pub fn column_width(&self, i: usize) -> f32 {
+        self.column_widths[i]
     }
 
     /// The open inline editor's text, if one is open.
@@ -3436,6 +3475,38 @@ impl PaneView {
                                     .w(px(1.))
                                     .bg(hsla(header_separator(&tk.t))),
                             )
+                            .track_focus(&self.column_focus[i])
+                            .when(self.separator_ring == Some(i), |el| {
+                                el.child(
+                                    div()
+                                        .id(("col-sep-ring", i))
+                                        .test_support()
+                                        .absolute()
+                                        .inset_0()
+                                        .border(tk.px(2.))
+                                        .border_color(tk.c(|t| t.focus_stroke)),
+                                )
+                            })
+                            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                                let m = &e.keystroke.modifiers;
+                                if m.alt || m.control || m.platform {
+                                    return;
+                                }
+                                let Some(width) = width_from_key(
+                                    this.column_widths[i],
+                                    &e.keystroke.key,
+                                    Column::ALL[i].min_width(),
+                                    COLUMN_MAX_WIDTH,
+                                ) else {
+                                    return;
+                                };
+                                // A key retires any drag first, so its
+                                // samples cannot move this column.
+                                this.resize_origin = None;
+                                this.column_widths[i] = width;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -3573,10 +3644,16 @@ impl PaneView {
             .on_drag_move::<ColumnResize>(cx.listener(
                 |this, e: &DragMoveEvent<ColumnResize>, _, cx| {
                     if let Some((i, start_x, start_w)) = this.resize_origin {
+                        // Hiding the dragged column retires its drag; the
+                        // width it reached stays (`useColumnResize`).
+                        if !this.shown_columns(cx).iter().any(|&(c, _)| c == i) {
+                            this.resize_origin = None;
+                            return;
+                        }
                         let delta = f32::from(e.event.position.x) - start_x;
                         let scale = Tokens::get(cx).scale;
-                        this.column_widths[i] =
-                            (start_w + delta / scale).clamp(Column::ALL[i].min_width(), 4096.0);
+                        this.column_widths[i] = (start_w + delta / scale)
+                            .clamp(Column::ALL[i].min_width(), COLUMN_MAX_WIDTH);
                         cx.notify();
                     }
                 },
@@ -3956,6 +4033,7 @@ impl Render for PaneView {
         // out of view leaves none. Likewise every painted entry and the
         // Details header, for the marquee.
         self.cursor_row.set(None);
+        self.separator_ring = self.column_focus.iter().position(|h| h.is_focused(window));
         self.ring_row = (self.focus.is_focused(window) && FocusRing::shown(self.client, cx))
             .then(|| self.state.selection.cursor().map(str::to_string))
             .flatten();

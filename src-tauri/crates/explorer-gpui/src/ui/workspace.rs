@@ -318,7 +318,10 @@ impl WorkspaceView {
                     // Leaving the window ends any marquee drag, and a
                     // preview resize where it was (`blur` → `owner.cancel`).
                     for pane in this.panes.values() {
-                        pane.update(cx, |p, cx| p.cancel_marquee(cx));
+                        pane.update(cx, |p, cx| {
+                            p.cancel_marquee(cx);
+                            p.cancel_column_resize();
+                        });
                     }
                     this.preview.update(cx, |p, cx| p.end_resize(cx));
                     end_pending_chord(window, cx);

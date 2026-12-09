@@ -619,3 +619,219 @@ fn rows_stop_short_of_the_scrollbar(cx: &mut TestAppContext) {
     let tile = find(cx, &fx, entry(&fx, "notes.txt")).expect("tile");
     assert!(tile.right() <= bar.right() - px(8.), "{tile:?} / {bar:?}");
 }
+
+// ── Column resize contract (`details-resize-contract.spec`) ────────────────
+
+fn width_of(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> f32 {
+    fx.ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).column_width(i))
+}
+
+fn mouse(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(event, cx);
+    });
+    settle(cx, fx);
+}
+
+fn down_at(at: Point<Pixels>) -> gpui_kit::PlatformInput {
+    MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    }
+    .to_platform_input()
+}
+
+fn move_to(at: Point<Pixels>) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseMoveEvent {
+        position: at,
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    }
+    .to_platform_input()
+}
+
+fn up_at(at: Point<Pixels>) -> gpui_kit::PlatformInput {
+    MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    }
+    .to_platform_input()
+}
+
+/// Presses separator `i` and drags it `dx` pixels, leaving the button down.
+fn begin_drag(cx: &mut TestAppContext, fx: &Fixture, i: usize, dx: f32) -> Point<Pixels> {
+    // GPUI starts a drag on the first pressed move and reports
+    // `DragMoveEvent`s from the moves after it, so the drag takes steps.
+    let at = find(cx, fx, id(format!("resize-{i}"))).unwrap().center();
+    let hover = gpui_kit::MouseMoveEvent {
+        position: at,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    };
+    mouse(cx, fx, hover.to_platform_input());
+    mouse(cx, fx, down_at(at));
+    for step in 1..=4 {
+        mouse(
+            cx,
+            fx,
+            move_to(point(at.x + px(dx * step as f32 / 4.), at.y)),
+        );
+    }
+    at
+}
+
+fn focus_separator(cx: &mut TestAppContext, fx: &Fixture, i: usize) {
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    with_window(cx, fx, |w, cx| {
+        pane.update(cx, |p, cx| p.focus_column_separator(i, w, cx))
+    });
+    settle(cx, fx);
+}
+
+/// "column separators resize through keyboard without sorting or changing
+/// selection": Right adds 10px, Home goes to the minimum, End to 4096; the
+/// sort and the selection stay.
+#[gpui_kit::test]
+fn column_separators_resize_from_the_keyboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    keys(cx, &fx, "down");
+    let selected = cursor(cx, &fx);
+    let order = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            let p = ws.active_pane().read(cx);
+            (0..5).map(|i| p.state.path_at(i)).collect::<Vec<_>>()
+        })
+    };
+    let before = order(cx);
+    let name_w = header(cx, &fx, "Name").unwrap().size.width;
+    focus_separator(cx, &fx, 0);
+    // `:focus-visible`: the keyed separator draws the 2px focus ring.
+    let ring = find(cx, &fx, ("col-sep-ring", 0usize)).expect("keyboard ring");
+    let strip = find(cx, &fx, id("resize-0")).unwrap();
+    assert_eq!(ring, strip, "the ring is the strip's own outline");
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 0), 310.);
+    let cell = find(cx, &fx, "col-cell-0").unwrap();
+    assert!(
+        near(cell.size.width, px(310.), 0.5),
+        "drawn: {cell:?} (was {name_w:?})"
+    );
+    assert_eq!(order(cx), before, "no sort");
+    assert_eq!(cursor(cx, &fx), selected, "the selection stays");
+    keys(cx, &fx, "left");
+    assert_eq!(width_of(cx, &fx, 0), 300.);
+    keys(cx, &fx, "home");
+    assert_eq!(width_of(cx, &fx, 0), 150., "Name's minimum");
+    focus_separator(cx, &fx, 1);
+    assert!(
+        find(cx, &fx, ("col-sep-ring", 0usize)).is_none(),
+        "one ring"
+    );
+    assert!(find(cx, &fx, ("col-sep-ring", 1usize)).is_some());
+    keys(cx, &fx, "end");
+    assert_eq!(width_of(cx, &fx, 1), 4096.);
+    keys(cx, &fx, "home");
+    assert_eq!(width_of(cx, &fx, 1), 80.);
+    assert_eq!(
+        width_of(cx, &fx, 0),
+        150.,
+        "the other column kept its width"
+    );
+}
+
+/// "blur retires the column drag before subsequent pointer input": once
+/// the window loses focus, later pointer moves no longer resize.
+#[gpui_kit::test]
+fn a_lost_window_focus_retires_the_column_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let at = begin_drag(cx, &fx, 0, 30.);
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+    assert!(
+        find(cx, &fx, ("col-sep-ring", 0usize)).is_none(),
+        "a pressed separator shows no keyboard ring"
+    );
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    mouse(cx, &fx, move_to(point(at.x + px(80.), at.y)));
+    mouse(cx, &fx, up_at(point(at.x + px(80.), at.y)));
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+}
+
+/// "hiding the dragged column retains only published work and retires
+/// input": the width reached before hiding stays; moves after it do not
+/// apply, and the other columns keep their widths.
+#[gpui_kit::test]
+fn hiding_the_dragged_column_keeps_what_it_reached(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let at = begin_drag(cx, &fx, 1, 30.);
+    assert_eq!(width_of(cx, &fx, 1), 210.);
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::menus::ToggleColumn(
+            explorer_gpui::domain::details_columns::OptionalColumn::Date,
+        ),
+    );
+    settle(cx, &fx);
+    assert!(header(cx, &fx, "Date modified").is_none());
+    mouse(cx, &fx, move_to(point(at.x + px(90.), at.y)));
+    mouse(cx, &fx, up_at(point(at.x + px(90.), at.y)));
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::menus::ToggleColumn(
+            explorer_gpui::domain::details_columns::OptionalColumn::Date,
+        ),
+    );
+    settle(cx, &fx);
+    assert_eq!(width_of(cx, &fx, 1), 210.);
+    assert_eq!(width_of(cx, &fx, 2), 140.);
+}
+
+/// "keying another column retires the old draft before changing the key":
+/// a key on Date's separator mid-drag of Name ends Name's drag.
+#[gpui_kit::test]
+fn keying_another_separator_retires_the_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let at = begin_drag(cx, &fx, 0, 30.);
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+    focus_separator(cx, &fx, 1);
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 1), 190.);
+    mouse(cx, &fx, move_to(point(at.x + px(90.), at.y)));
+    mouse(cx, &fx, up_at(point(at.x + px(90.), at.y)));
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+    assert_eq!(width_of(cx, &fx, 1), 190.);
+}
+
+/// "unmounting Details retires a drag before a new view handles input":
+/// switching to List mid-drag ends it, List takes clicks, and Details comes
+/// back at its default widths (they are the mounted view's own) with its
+/// separators still answering the keyboard.
+#[gpui_kit::test]
+fn leaving_details_retires_the_drag_and_its_widths(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let at = begin_drag(cx, &fx, 0, 30.);
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+    let view = |cx: &mut TestAppContext, id| {
+        cx.dispatch_action(fx.handle, explorer_gpui::ui::actions::Run(id));
+        settle(cx, &fx);
+    };
+    view(cx, explorer_gpui::domain::commands::CommandId::ViewList);
+    mouse(cx, &fx, move_to(point(at.x + px(90.), at.y)));
+    mouse(cx, &fx, up_at(point(at.x + px(90.), at.y)));
+    let notes = find(cx, &fx, entry(&fx, "notes.txt")).unwrap();
+    press(cx, &fx, notes.center(), MouseButton::Left);
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("notes.txt"))));
+    view(cx, explorer_gpui::domain::commands::CommandId::ViewDetails);
+    assert_eq!(width_of(cx, &fx, 0), 300.);
+    focus_separator(cx, &fx, 0);
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 0), 310.);
+}

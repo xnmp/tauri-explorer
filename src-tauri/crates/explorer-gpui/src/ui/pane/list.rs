@@ -220,10 +220,7 @@ impl PaneView {
         let area = self.list_bounds.get().size;
         let gutter = tk.t.scrollbar().gutter;
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
-            (
-                (2.0 * PADDING_X + width) * tk.scale,
-                content_h * tk.scale,
-            ),
+            ((2.0 * PADDING_X + width) * tk.scale, content_h * tk.scale),
             (f32::from(area.width), f32::from(area.height)),
             gutter * tk.scale,
         );

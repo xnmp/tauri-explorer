@@ -104,6 +104,23 @@ impl ColumnVisibility {
     }
 }
 
+/// The widest a Details column grows (`DETAIL_COLUMNS[*].max`).
+pub const COLUMN_MAX_WIDTH: f32 = 4096.0;
+
+/// A column separator's key (`resizeSizeFromKey`): Left/Right step 10px,
+/// Home goes to the column's minimum and End to its maximum, within
+/// `[min, max]`; any other key is not the separator's.
+pub fn width_from_key(width: f32, key: &str, min: f32, max: f32) -> Option<f32> {
+    let bound = |w: f32| w.clamp(min, max);
+    match key {
+        "home" => Some(min),
+        "end" => Some(max),
+        "right" => Some(bound(width + 10.0)),
+        "left" => Some(bound(width - 10.0)),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,5 +151,19 @@ mod tests {
         assert!(!v.shows(OptionalColumn::Opened));
         let json = serde_json::to_value(v).unwrap();
         assert_eq!(json["type"], serde_json::Value::Bool(true), "WebView key");
+    }
+
+    /// `resize-size.ts` `resizeSizeFromKey` (`details-resize-contract.spec`
+    /// "column separators resize through keyboard").
+    #[test]
+    fn separator_keys_step_and_jump_within_the_bounds() {
+        assert_eq!(width_from_key(300.0, "right", 150.0, 4096.0), Some(310.0));
+        assert_eq!(width_from_key(300.0, "left", 150.0, 4096.0), Some(290.0));
+        assert_eq!(width_from_key(155.0, "left", 150.0, 4096.0), Some(150.0));
+        assert_eq!(width_from_key(4090.0, "right", 150.0, 4096.0), Some(4096.0));
+        assert_eq!(width_from_key(300.0, "home", 150.0, 4096.0), Some(150.0));
+        assert_eq!(width_from_key(300.0, "end", 80.0, 4096.0), Some(4096.0));
+        assert_eq!(width_from_key(300.0, "up", 150.0, 4096.0), None);
+        assert_eq!(width_from_key(300.0, "a", 150.0, 4096.0), None);
     }
 }

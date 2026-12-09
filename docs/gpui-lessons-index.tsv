@@ -294,7 +294,7 @@ L:666-csv-preview-table	lesson	CSV preview tables	Parse CSV records before row l
 L:672-linux-trash-uri-dispatch	lesson	Linux trash URI dispatch is not handler success	Launcher exit != handler success	trash:///,xdg-open,FileManager1	DUP	-	-	trash
 L:675-bookmark-file-drop-destination	lesson	Bookmark file-drop destinations	Resolve bookmark row before section; dirs pin	drop on bookmark,pin folder,move	RULE	FEATURE-NOT-PORTED	-	dnd
 L:677-linux-unmounted-volumes	lesson	Linux removable volumes before mounting (#677)	UDisks2 enumerate unmounted volumes	usb drive,unmounted,mount click	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
-L:678-empty-folder-marker-invalidation	lesson	Empty-folder marker invalidation	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	FEATURE-NOT-PORTED	-	file-list-views
+L:678-empty-folder-marker-invalidation	lesson	Empty-folder marker invalidation	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	HONOURED-TESTED	-	file-list-views
 L:680-native-mutation-authority	lesson	Native mutation authority must match its evidence	Batch admission via SQLite coordinator	batch reservation,replacement,admission	SHARED-BACKEND	SHARED	-	file-ops
 L:680-startup-boundaries	lesson	#680 — Startup boundaries and repository cleanup	Vite entry bundle budget, lazy imports	startup bundle,gzip budget,lazy import	N/A-WEBVIEW	-	-	startup-session
 L:681-format-preserving-crop	lesson	#681: format-preserving crop codecs	PNG metadata preserved on crop save	crop,png gamma,icc	RULE	HONOURED-TESTED	-	image-editor
@@ -816,7 +816,7 @@ C:7d079a119	commit	fix: downvote dismissed Recent locations without erasing hist
 C:19d77d85e	commit	fix: record and execute complete custom shortcut chords (#759) (#955)	Chord publishes after second step; modifiers ignored	chord, recording, modifier, conflict	RULE	HONOURED-TESTED	-	keybindings
 C:d9a05427a	commit	fix: omit Google Drive sidebar shortcut without changing mount navigation (#952)	omit Google Drive sidebar shortcut without breaking mount nav	google drive,sidebar,mount	RULE	HONOURED-TESTED	-	gdrive
 C:e72dcecb7	commit	fix: replace HTML shields with web-document icons (#950)	HTML preview icon swap from shields to document icons	icon,html,focus	N/A-WEBVIEW	-	-	preview
-C:b9b1da095	commit	fix: clear stale empty-folder markers after moves (#678)	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	FEATURE-NOT-PORTED	-	file-list-views
+C:b9b1da095	commit	fix: clear stale empty-folder markers after moves (#678)	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	HONOURED-TESTED	-	file-list-views
 C:78f11845c	commit	fix: use current atomic update API for latest stable Clippy (#949) (#951)	fetch_update deprecated, clippy -D warnings	clippy failure,rust 1.99	N/A-INFRA	-	-	other
 C:0b4391a3b	commit	fix: reload a terminated macOS WebContent and gate qualification on recovery (#942) (#944)	reload WKWebView after WebContent termination	blank window,renderer crash,macOS	N/A-WEBVIEW	-	-	macos
 C:5f67c3bbd	commit	fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945)	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	SHARED-BACKEND	SHARED	-	clipboard

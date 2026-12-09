@@ -10,8 +10,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 88 | 148 | 47 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 15 | 31 | 13 | 6 |
+| Browser (`e2e/`) | 320 | 93 | 143 | 47 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 16 | 30 | 13 | 6 |
 
 ## Verified outside the spec triage
 
@@ -277,18 +277,18 @@ and the List Columns / Tiles Icon Size submenus.
 | `plugins-installed-packages.spec.ts` | Ported | Rows with name, description, "Version x", a switch and Remove; enable, disable and remove reach the shared lifecycle; the empty state; a start failure on its row (ui_plugins_dialog::*). Every row says its interface runs in the WebView app (ADR 0033) |
 | `plugins-settings-menu.spec.ts` | Partial | Settings → Open Plugins, the palette's Plugins, Escape, the filter, rows inside the dialog at 480-1600px (ui_plugins_dialog::settings_opens_plugins_and_escape_closes_it, the_dialog_keeps_its_rows_inside_it_at_any_width); no Gemini API key rows (the AI built-ins use the default text profile) |
 | `preview-auxiliary-info.spec.ts` | Ported | the_palette_toggles_preview_and_preview_info; reload via preview_settings_persist_and_malformed_values_are_repaired |
-| `preview-available-height.spec.ts` | Partial | Dock height clamped 120..600; no cap against available window height |
+| `preview-available-height.spec.ts` | Ported | a_vertical_dock_never_starves_the_file_list, a_restored_tall_vertical_dock_leaves_a_usable_file_list_at_150_percent (Details and Tiles; List view's short-pane overflow is backlog DV-PR1-1) |
 | `preview-command.spec.ts` | Partial | space_toggles_the_preview_which_follows_the_selection, space_types_into_the_address_bar_then_toggles_back_in_the_list, space_inside_a_type_ahead_extends_the_name_instead, the_palette_toggles_preview_and_preview_info; Miller entries take no keyboard focus, so Enter/Space on one is not ported |
 | `preview-containment.spec.ts` | Partial | Image fit, bounded text and the frontmatter panel (markdown_frontmatter_shows_as_a_properties_panel); narrow-dock frontmatter stacking, zoom levels and SCM diffs unverified |
 | `preview-content-regressions.spec.ts` | Partial | Plain text in theme colour, Pixels describe the original; shared base size for markdown unverified |
-| `preview-fullscreen-docks.spec.ts` | Partial | clicking_an_image_goes_fullscreen_where_arrows_step_files (overlay covers the window, dock keeps its geometry); window resize during fullscreen untested |
+| `preview-fullscreen-docks.spec.ts` | Ported | fullscreen_covers_the_window_without_the_pane_chrome, a_window_resize_during_fullscreen_lays_the_panes_out_as_if_docked |
 | `preview-image-resolution.spec.ts` | Ported | images_show_with_their_pixel_size (Pixels row from the file header) |
 | `preview-image-revisit.spec.ts` | Partial | A changed file reloads (an_edited_file_reloads_after_the_folder_refreshes); no revisit cache, so a revisit re-reads |
 | `preview-image-stable-info.spec.ts` | Partial | Info sits beside the header in vertical docks; identical image rect and scrollable long info unverified |
 | `preview-info-vertical-dock.spec.ts` | Partial | Info is one row beside the header in Top/Bottom docks; plugin target and too-small-dock cases unported |
 | `preview-lifetime.spec.ts` | Ported | a_stale_load_never_replaces_the_current_selection (unit), images_leave_the_cache_when_the_preview_moves_on; drag listeners are a DOM concern |
-| `preview-pane-position.spec.ts` | Partial | dock_commands_move_the_pane_and_show_it (cycle and direct docks), bottom height drag persists; auto re-dock on window resize untested |
-| `preview-resize-contract.spec.ts` | Partial | Drag commits once on release; keyboard resize, blur/scroll retirement and dock-switch drafts unported |
+| `preview-pane-position.spec.ts` | Ported | dock_commands_move_the_pane_and_show_it, dragging_the_edge_resizes_within_bounds_and_persists, auto_redocks_as_the_window_changes_shape |
+| `preview-resize-contract.spec.ts` | Ported | domain::dock_resize (unit tests) and the ui_preview resize-contract tests (batch PR1): drag at zoom commits once, separator keys, blur/resize/zoom end the drag, dock-switch and external changes discard it, fullscreen and hide keep the published size |
 | `preview-selection-stability.spec.ts` | Partial | Previous image held while the next loads, text never keeps the image (unit test); no spinner |
 | `quick-open-large-directory.spec.ts` | Partial | Walk is explorer-platform streaming search, capped at 20 rows; latency unmeasured |
 | `quick-open-search-debounce.spec.ts` | Ported | tests/ui_workspace.rs quick_open_matches_history_now_and_walks_after_the_debounce, quick_open_keeps_local_rows_while_walking_and_new_input_leaves_the_old_walk |
@@ -360,7 +360,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `tilde-expansion.spec.ts` | Ported | address_bar_navigates_to_a_typed_path; quick_open_path_queries_navigate_directly |
 | `tiles-fullscreen-exit-frames.spec.ts` | N/A (WebView) | Fullscreen preview exit frame sequencing |
 | `tiles-perf-logging.spec.ts` | N/A (WebView) | DOM onscroll handler wiring |
-| `tiles-preview-layout.spec.ts` | Partial | Fullscreen keeps the dock slot as a spacer so panes keep their size; tile-track reflow unverified |
+| `tiles-preview-layout.spec.ts` | Ported | tiles_keep_their_tracks_through_fullscreen_resize_and_preview_toggles |
 | `tiles-rename-no-shift.spec.ts` | Partial | Tiles view and rename exist; layout-shift check unverified |
 | `tiles-scroll-perf.spec.ts` | N/A (WebView) | WebView scroll jank measure |
 | `translucency-opacity.spec.ts` | Ported | Batch L2: `translucencyOpacity` (20–100%, default 55), `domain::vibrancy_opacity`, `domain::material_compensation` (Windows acrylic dark compensation), Settings rows gated on platform material, `Toggle Translucency` (the new-windows toast on Windows only, as `toggleTranslucency`), live coverage resolution in `LayoutTokens`, translucent panel fills (`domain::layout::tests::translucency_opacity_drives_material_coverage_and_acrylic_compensation`, `tests/ui_layouts.rs::translucency_opacity_setting_and_toggle_follow_platform_material`, `domain::layout::tests::material_windows_follow_the_layouts_material_rules`). P (batch L2 run, `screenshots/feat/gpui-migration/parity/layouts-2026-12-08/`): the opaque path's island fills, strokes and shadows pass in islands-main/-dark/-light; the translucent path has no Linux capture (no native material on the harness host) |
@@ -435,7 +435,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `panel-layout.spec.ts` | N/A (WebView) | Inline WebView panels and separator keys |
 | `pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) |
 | `permanent-delete.spec.ts` | Ported | permanent_delete_asks_first_and_escape_cancels; no Undo offered |
-| `preview-resize.spec.ts` | Partial | Pointer resize and fullscreen ported; zoomed pointer and keyboard resizing unported |
+| `preview-resize.spec.ts` | Ported | zoomed_pointer_dock_fullscreen_and_keyboard_resizing_keep_the_preview_usable (batch PR1; real files and settings, no mock) |
 | `scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling |
 | `search-watch-isolation.spec.ts` | Partial | Quick Open now covers its last searched root with `explorer_platform::files::search_watch::SearchCacheWatch` and releases it when another root is searched (`model::quick_open` coverage tests: an external change invalidates the cached listing; a retarget releases the old root); isolation from the directory watches under load is unverified |
 | `session-cancellation.spec.ts` | Gap | No operation cancellation or jobs |

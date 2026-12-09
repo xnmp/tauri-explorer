@@ -211,7 +211,7 @@ pub struct WorkspaceView {
     content_search_open: Option<Subscription>,
     /// The settings this window last applied (theme, panes, git, graph).
     applied: Settings,
-    _settings_subs: [Subscription; 4],
+    _settings_subs: [Subscription; 5],
     /// Sidebar sections the user folded (by title), for this window.
     pub(crate) sidebar_collapsed: std::collections::HashSet<&'static str>,
     /// The sidebar's resize handle: its drag, hover delay and focus.
@@ -310,11 +310,19 @@ impl WorkspaceView {
                 if window.is_window_active() {
                     AppState::request_prune(cx);
                 } else {
-                    // Leaving the window ends any marquee drag.
+                    // Leaving the window ends any marquee drag, and a
+                    // preview resize where it was (`blur` → `owner.cancel`).
                     for pane in this.panes.values() {
                         pane.update(cx, |p, cx| p.cancel_marquee(cx));
                     }
+                    this.preview.update(cx, |p, cx| p.end_resize(cx));
                 }
+            }),
+            // A window resize ends a preview resize where it was.
+            cx.observe_window_bounds(window, |this, window, cx| {
+                let viewport = window.viewport_size();
+                this.preview
+                    .update(cx, |p, cx| p.viewport_changed(viewport, cx));
             }),
         ];
         AppState::request_prune(cx);
@@ -736,6 +744,11 @@ impl WorkspaceView {
             }
             self.focus_active(window, cx);
         }
+        if before.zoom_level != now.zoom_level {
+            // The gesture's pixels per design pixel changed: end it where
+            // it was (the WebView's root-style observer).
+            self.preview.update(cx, |p, cx| p.end_resize(cx));
+        }
         if before.theme != now.theme
             || before.zoom_level != now.zoom_level
             || before.premium_theme != now.premium_theme
@@ -808,6 +821,9 @@ impl WorkspaceView {
                 shown.as_ref(),
             )
         } else {
+            // Hiding the preview ends its resize, keeping the published
+            // size; later input of that pointer goes nowhere.
+            self.preview.update(cx, |p, cx| p.end_resize(cx));
             None
         };
         self.preview.update(cx, |p, cx| p.show(subject, cx));

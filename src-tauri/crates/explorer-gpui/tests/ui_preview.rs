@@ -1803,3 +1803,763 @@ fn images_leave_the_cache_when_the_preview_moves_on(cx: &mut TestAppContext) {
     assert!(labelled(cx, &fx, "Pixels: 8 \u{d7} 6"));
     assert!(image_cached(cx, &pic), "reloaded");
 }
+
+// ── Resize contract (`preview-resize-contract.spec.ts`, native
+// `preview-resize.spec.ts`) ──────────────────────────────────────────────
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Dock {
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Dock {
+    fn command(self) -> CommandId {
+        match self {
+            Dock::Right => CommandId::PreviewPanePositionRight,
+            Dock::Top => CommandId::PreviewPanePositionTop,
+            Dock::Bottom => CommandId::PreviewPanePositionBottom,
+        }
+    }
+
+    /// The pointer travel, in window pixels, that grows the dock by `by`.
+    fn grow(self, from: Point<gpui_kit::Pixels>, by: f32) -> Point<gpui_kit::Pixels> {
+        match self {
+            Dock::Right => point(from.x - px(by), from.y),
+            Dock::Top => point(from.x, from.y + px(by)),
+            Dock::Bottom => point(from.x, from.y - px(by)),
+        }
+    }
+
+    fn default_size(self) -> f32 {
+        if self == Dock::Right {
+            280.
+        } else {
+            240.
+        }
+    }
+}
+
+fn update_settings(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut explorer_gpui::domain::settings::Settings),
+) {
+    cx.update(|cx| AppState::update_settings(cx, f));
+    settle(cx, fx);
+}
+
+/// `(previewPaneWidth, previewPaneHeight)` as stored.
+fn stored_sizes(cx: &mut TestAppContext, fx: &Fixture) -> (f32, f32) {
+    fx.ws.read_with(cx, |_, cx| {
+        let s = &AppState::get(cx).settings;
+        (s.preview_pane_width, s.preview_pane_height)
+    })
+}
+
+/// The dock's size on screen along its resize axis, in window pixels.
+fn dock_len(cx: &mut TestAppContext, fx: &Fixture, dock: Dock) -> f32 {
+    let b = bounds(cx, fx, "preview-dock");
+    f32::from(if dock == Dock::Right {
+        b.size.width
+    } else {
+        b.size.height
+    })
+}
+
+fn handle_centre(cx: &mut TestAppContext, fx: &Fixture) -> Point<gpui_kit::Pixels> {
+    bounds(cx, fx, "preview-resize").center()
+}
+
+/// The preview docked at `dock` with `notes.txt` shown, sizes at their
+/// defaults, at `zoom` percent.
+fn docked(cx: &mut TestAppContext, fx: &Fixture, dock: Dock, zoom: u32) {
+    update_settings(cx, fx, |s| {
+        s.zoom_level = zoom;
+        s.preview_pane_width = 0.;
+        s.preview_pane_height = 0.;
+    });
+    run(cx, fx, dock.command());
+    if !shown(cx, fx, "preview-pane") {
+        run(cx, fx, CommandId::TogglePreviewPane);
+    }
+    select(cx, fx, "no");
+    assert_eq!(selected_name(cx, fx), ["notes.txt"]);
+}
+
+/// Presses the separator and moves the pointer so the dock grows by `by`
+/// window pixels, without releasing. Returns the press point.
+fn press_and_grow(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    dock: Dock,
+    by: f32,
+) -> Point<gpui_kit::Pixels> {
+    let at = handle_centre(cx, fx);
+    input(cx, fx, mouse_down(at));
+    pointer_to(cx, fx, dock.grow(at, by));
+    at
+}
+
+/// A window blur (the test window starts inactive, so it is activated
+/// first).
+fn blur(cx: &mut TestAppContext, fx: &Fixture) {
+    with_window(cx, fx, |w, _| w.activate_window());
+    settle(cx, fx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, fx);
+}
+
+/// Moves the pressed pointer to `to`. GPUI starts a drag on the first move
+/// past its threshold and reports moves from the next one, so a pointer
+/// stream delivers each position more than once; the gesture reads only
+/// the travel from the press.
+fn pointer_to(cx: &mut TestAppContext, fx: &Fixture, to: Point<gpui_kit::Pixels>) {
+    for _ in 0..2 {
+        input(cx, fx, mouse_move(to, Some(gpui_kit::MouseButton::Left)));
+    }
+}
+
+#[gpui_kit::test]
+fn a_dock_drag_follows_the_pointer_at_zoom_and_is_saved_once_released(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for dock in [Dock::Right, Dock::Top, Dock::Bottom] {
+        for zoom in [80u32, 150] {
+            let scale = zoom as f32 / 100.;
+            docked(cx, &fx, dock, zoom);
+            let initial = dock_len(cx, &fx, dock);
+            assert!(
+                (initial - dock.default_size() * scale).abs() < 1.,
+                "{dock:?} at {zoom}%: {initial}"
+            );
+            let at = handle_centre(cx, &fx);
+            input(cx, &fx, mouse_down(at));
+            for delta in [30., 60.] {
+                pointer_to(cx, &fx, dock.grow(at, delta));
+                let grown = dock_len(cx, &fx, dock) - initial;
+                assert!(
+                    (grown - delta).abs() < 1.,
+                    "{dock:?} at {zoom}% follows the pointer: {grown} for {delta}"
+                );
+                assert_eq!(
+                    stored_sizes(cx, &fx),
+                    (0., 0.),
+                    "nothing is saved mid-drag ({dock:?} at {zoom}%)"
+                );
+            }
+            input(cx, &fx, mouse_up(dock.grow(at, 60.)));
+            let expected = dock.default_size() + 60. / scale;
+            let (w, h) = stored_sizes(cx, &fx);
+            let (saved, other) = if dock == Dock::Right { (w, h) } else { (h, w) };
+            assert!(
+                (saved - expected).abs() < 0.01,
+                "{dock:?} at {zoom}% saves design pixels once: {saved} vs {expected}"
+            );
+            assert_eq!(other, 0., "the other dimension is untouched");
+            assert!(
+                (dock_len(cx, &fx, dock) - (initial + 60.)).abs() < 1.,
+                "the saved size shows"
+            );
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_separator_steps_with_its_docks_keys_and_jumps_to_the_bounds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (dock, grow, shrink) in [
+        (Dock::Right, "left", "right"),
+        (Dock::Top, "down", "up"),
+        (Dock::Bottom, "up", "down"),
+    ] {
+        docked(cx, &fx, dock, 100);
+        let saved = |cx: &mut TestAppContext| {
+            let (w, h) = stored_sizes(cx, &fx);
+            if dock == Dock::Right {
+                w
+            } else {
+                h
+            }
+        };
+        // A press without movement focuses the separator and saves nothing.
+        let at = handle_centre(cx, &fx);
+        input(cx, &fx, mouse_down(at));
+        input(cx, &fx, mouse_up(at));
+        assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+        keys(cx, &fx, grow);
+        let expected = dock.default_size() + 10.;
+        assert_eq!(saved(cx), expected, "{dock:?}: {grow} grows the dock");
+        assert!((dock_len(cx, &fx, dock) - expected).abs() < 1.);
+        keys(cx, &fx, shrink);
+        assert_eq!(
+            saved(cx),
+            dock.default_size(),
+            "{dock:?}: {shrink} shrinks it"
+        );
+        keys(cx, &fx, "home");
+        assert_eq!(saved(cx), if dock == Dock::Right { 160. } else { 120. });
+        keys(cx, &fx, "end");
+        assert_eq!(saved(cx), 600.);
+        assert_eq!(
+            selected_name(cx, &fx),
+            ["notes.txt"],
+            "the separator's keys never reach the file list"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_window_blur_ends_the_drag_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    // Before any movement: nothing to save, and later movement is ignored.
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at));
+    blur(cx, &fx);
+    pointer_to(cx, &fx, Dock::Right.grow(at, 60.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 60.)));
+    assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+    assert!((dock_len(cx, &fx, Dock::Right) - 280.).abs() < 1.);
+    // After movement: the published draft is saved, later input ignored.
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    blur(cx, &fx);
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    pointer_to(cx, &fx, Dock::Right.grow(at, 90.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 90.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+#[gpui_kit::test]
+fn a_window_resize_or_zoom_change_ends_the_drag_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1150.), px(780.)));
+    settle(cx, &fx);
+    assert_eq!(
+        stored_sizes(cx, &fx),
+        (310., 0.),
+        "a resize saves the draft"
+    );
+    pointer_to(cx, &fx, Dock::Right.grow(at, 80.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 80.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.), "and ignores later input");
+
+    let at = press_and_grow(cx, &fx, Dock::Right, 20.);
+    update_settings(cx, &fx, |s| s.zoom_level = 150);
+    assert_eq!(
+        stored_sizes(cx, &fx),
+        (330., 0.),
+        "a zoom change saves the draft"
+    );
+    pointer_to(cx, &fx, Dock::Right.grow(at, 80.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 80.)));
+    assert_eq!(stored_sizes(cx, &fx), (330., 0.));
+    assert!((dock_len(cx, &fx, Dock::Right) - 330. * 1.5).abs() < 1.);
+}
+
+#[gpui_kit::test]
+fn an_unrelated_list_scroll_does_not_end_a_top_dock_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Top, 100);
+    let initial = dock_len(cx, &fx, Dock::Top);
+    let at = press_and_grow(cx, &fx, Dock::Top, 30.);
+    let list = bounds(cx, &fx, "pane-1").center();
+    input(cx, &fx, scroll(list, -40., Default::default()));
+    pointer_to(cx, &fx, Dock::Top.grow(at, 60.));
+    assert!((dock_len(cx, &fx, Dock::Top) - initial - 60.).abs() < 1.);
+    assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+    input(cx, &fx, mouse_up(Dock::Top.grow(at, 60.)));
+    assert_eq!(stored_sizes(cx, &fx), (0., 300.));
+}
+
+#[gpui_kit::test]
+fn switching_the_dock_mid_drag_discards_the_draft(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (from, to) in [
+        (Dock::Top, Dock::Bottom),
+        (Dock::Right, Dock::Bottom),
+        (Dock::Top, Dock::Right),
+    ] {
+        docked(cx, &fx, from, 100);
+        let at = press_and_grow(cx, &fx, from, 30.);
+        assert!(
+            (dock_len(cx, &fx, from) - from.default_size() - 30.).abs() < 1.,
+            "{from:?} draft shows"
+        );
+        run(cx, &fx, to.command());
+        assert!(
+            (dock_len(cx, &fx, to) - to.default_size()).abs() < 1.,
+            "{from:?} → {to:?}: the new edge shows its own size"
+        );
+        pointer_to(cx, &fx, point(at.x - px(80.), at.y + px(80.)));
+        input(cx, &fx, mouse_up(point(at.x - px(80.), at.y + px(80.))));
+        assert_eq!(
+            stored_sizes(cx, &fx),
+            (0., 0.),
+            "{from:?} → {to:?}: neither dimension takes the draft"
+        );
+        assert!((dock_len(cx, &fx, to) - to.default_size()).abs() < 1.);
+        assert!(matches!(content(cx, &fx), PreviewContent::Text { .. }));
+    }
+}
+
+#[gpui_kit::test]
+fn an_external_size_change_wins_over_the_draft(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (initial, external) in [(280., 0.), (0., 280.)] {
+        docked(cx, &fx, Dock::Right, 100);
+        update_settings(cx, &fx, |s| s.preview_pane_width = initial);
+        let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+        assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+        update_settings(cx, &fx, |s| s.preview_pane_width = external);
+        pointer_to(cx, &fx, Dock::Right.grow(at, 80.));
+        input(cx, &fx, mouse_up(Dock::Right.grow(at, 80.)));
+        assert_eq!(stored_sizes(cx, &fx).0, external, "{initial} → {external}");
+        assert!((dock_len(cx, &fx, Dock::Right) - 280.).abs() < 1.);
+    }
+}
+
+#[gpui_kit::test]
+fn double_clicking_the_separator_is_not_the_fullscreen_gesture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    with_window(cx, &fx, |w, cx| w.double_click("preview-resize", cx));
+    settle(cx, &fx);
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+    assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+}
+
+#[gpui_kit::test]
+fn fullscreen_ends_the_drag_and_shows_no_separator(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+    // The pane's double-click gesture, without moving the held pointer.
+    let ws = fx.ws.clone();
+    with_window(cx, &fx, |w, cx| {
+        let p = ws.read(cx).preview().clone();
+        p.update(cx, |p, cx| p.set_fullscreen(true, w, cx));
+    });
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    assert!(
+        !shown(cx, &fx, "preview-resize"),
+        "no separator in fullscreen"
+    );
+    pointer_to(cx, &fx, Dock::Right.grow(at, 60.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 60.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    keys(cx, &fx, "escape");
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+#[gpui_kit::test]
+fn hiding_the_preview_keeps_the_published_size_and_ignores_late_input(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(!shown(cx, &fx, "preview-pane"));
+    pointer_to(cx, &fx, Dock::Right.grow(at, 80.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 80.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(matches!(content(cx, &fx), PreviewContent::Text { .. }));
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+/// A vertical dock shrunk by a short window (#699) starts a drag from its
+/// size on screen, so the edge follows the pointer at once (#2005).
+#[gpui_kit::test]
+fn a_shrunk_dock_drag_starts_from_its_size_on_screen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Bottom, 100);
+    update_settings(cx, &fx, |s| s.preview_pane_height = 600.);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1200.), px(520.)));
+    settle(cx, &fx);
+    let shrunk = dock_len(cx, &fx, Dock::Bottom);
+    assert!(shrunk < 590., "the short window caps the dock: {shrunk}");
+    press_and_grow(cx, &fx, Dock::Bottom, -20.);
+    let now = dock_len(cx, &fx, Dock::Bottom);
+    assert!(
+        (shrunk - now - 20.).abs() < 1.,
+        "the edge follows the pointer with no dead zone: {shrunk} → {now}"
+    );
+}
+
+/// `e2e-tauri/specs/preview-resize.spec.ts`: zoomed pointer resizing, a dock
+/// switch during a drag, fullscreen and keyboard resizing, with the real
+/// Markdown preview readable throughout.
+#[gpui_kit::test]
+fn zoomed_pointer_dock_fullscreen_and_keyboard_resizing_keep_the_preview_usable(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 150);
+    select(cx, &fx, "re");
+    let readable = |cx: &mut TestAppContext| {
+        assert!(
+            matches!(content(cx, &fx), PreviewContent::Markdown { ref source, .. } if source.contains("Body")),
+            "the Markdown preview stays readable"
+        );
+    };
+    readable(cx);
+    let pane_before = bounds(cx, &fx, "preview-dock");
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at));
+    pointer_to(cx, &fx, Dock::Right.grow(at, 30.));
+    let first = bounds(cx, &fx, "preview-dock");
+    assert!((f32::from(first.size.width - pane_before.size.width) - 30.).abs() < 1.);
+    assert_eq!(first.size.height, pane_before.size.height);
+    pointer_to(cx, &fx, Dock::Right.grow(at, 60.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 60.)));
+    assert_eq!(
+        stored_sizes(cx, &fx).0,
+        320.,
+        "60 visual pixels are 40 design pixels"
+    );
+    assert!((dock_len(cx, &fx, Dock::Right) - 480.).abs() < 1.);
+    readable(cx);
+
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    assert!(
+        (dock_len(cx, &fx, Dock::Bottom) - 360.).abs() < 1.,
+        "the zero height is 240 design / 360 visual pixels"
+    );
+    let bottom_before = bounds(cx, &fx, "preview-dock");
+    let at = press_and_grow(cx, &fx, Dock::Bottom, 30.);
+    run(cx, &fx, CommandId::PreviewPanePositionRight);
+    assert!((dock_len(cx, &fx, Dock::Right) - 480.).abs() < 1.);
+    pointer_to(cx, &fx, point(at.x, at.y - px(60.)));
+    input(cx, &fx, mouse_up(point(at.x, at.y - px(60.))));
+    assert!(
+        (dock_len(cx, &fx, Dock::Right) - 480.).abs() < 1.,
+        "late bottom-drag input leaves the right width alone"
+    );
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    assert_eq!(
+        bounds(cx, &fx, "preview-dock").size,
+        bottom_before.size,
+        "the interrupted draft did not stick"
+    );
+    readable(cx);
+
+    with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    assert!(!shown(cx, &fx, "preview-resize"));
+    let full = bounds(cx, &fx, "preview-pane");
+    assert_eq!(full.origin, Point::default());
+    assert_eq!(
+        full.size,
+        size(px(1200.), px(800.)),
+        "fullscreen covers the window"
+    );
+    readable(cx);
+    keys(cx, &fx, "escape");
+    assert_eq!(bounds(cx, &fx, "preview-dock").size, bottom_before.size);
+
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at));
+    input(cx, &fx, mouse_up(at));
+    let width = bounds(cx, &fx, "preview-dock").size.width;
+    keys(cx, &fx, "up");
+    assert_eq!(stored_sizes(cx, &fx).1, 250.);
+    let after = bounds(cx, &fx, "preview-dock");
+    assert!((f32::from(after.size.height - bottom_before.size.height) - 15.).abs() < 1.);
+    assert_eq!(after.size.width, width, "only the dock's axis changes");
+    keys(cx, &fx, "home");
+    assert_eq!(stored_sizes(cx, &fx).1, 120.);
+    keys(cx, &fx, "end");
+    assert_eq!(stored_sizes(cx, &fx).1, 600.);
+    readable(cx);
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(!shown(cx, &fx, "preview-pane"));
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    readable(cx);
+}
+
+// ── Available height (`preview-available-height.spec.ts`, #699) ──────────
+
+fn entry_bounds(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    path: &Path,
+) -> Option<Bounds<gpui_kit::Pixels>> {
+    let id = format!("entry-{}", s(path));
+    with_window(cx, fx, move |w, _| {
+        w.try_find(gpui_kit::SharedString::from(id))
+            .map(|e| e.bounds())
+    })
+}
+
+/// A restored 600px top or bottom dock at 150% zoom in a 1280×900 window
+/// leaves every view a file list that is tall enough, scrolls and takes a
+/// click; the dock and its separator stay in the window, and a taller
+/// window gives back the saved height (which never changed).
+#[gpui_kit::test]
+fn a_restored_tall_vertical_dock_leaves_a_usable_file_list_at_150_percent(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for i in 0..40 {
+        fs::write(fx.root.join(format!("f{i:02}.txt")), "x").unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1280.), px(900.)));
+    update_settings(cx, &fx, |s| {
+        s.show_preview_pane = true;
+        s.zoom_level = 150;
+        s.preview_pane_height = 600.;
+    });
+    let last = fx.root.join("readme.md");
+    for dock in [Dock::Bottom, Dock::Top] {
+        run(cx, &fx, dock.command());
+        for view in [
+            CommandId::ViewDetails,
+            CommandId::ViewList,
+            CommandId::ViewTiles,
+        ] {
+            run(cx, &fx, view);
+            let case = format!("{dock:?} dock, {view:?}");
+            let list = bounds(cx, &fx, "pane-1");
+            assert!(
+                list.size.height > px(100.),
+                "{case}: the list keeps room: {list:?}"
+            );
+            let dock_box = bounds(cx, &fx, "preview-dock");
+            let handle = bounds(cx, &fx, "preview-resize");
+            for b in [dock_box, handle] {
+                assert!(
+                    b.top() >= px(0.) && b.bottom() <= px(900.),
+                    "{case}: in the window: {b:?}"
+                );
+            }
+            if view == CommandId::ViewList {
+                // List's column flow keeps a 4-row floor; in a pane this
+                // short it overflows downward with no vertical scroller
+                // (backlog DV, `DV-PR1-1`), so its rows are not checked here.
+                continue;
+            }
+            let ws = fx.ws.clone();
+            let surface = with_window(cx, &fx, move |w, cx| {
+                common::layout::pane_surface(w, ws.read(cx).active_pane().read(cx), cx)
+            });
+            common::layout::assert_clean(&surface, &case);
+            // The list scrolls: the last entry comes into view (a tile can
+            // be taller than the list, so its centre is what must show).
+            let shown_in_list = |cx: &mut TestAppContext, p: &Path| {
+                entry_bounds(cx, &fx, p).is_some_and(|b| {
+                    let c = b.center();
+                    c.y > list.top() && c.y < list.bottom()
+                })
+            };
+            input(cx, &fx, scroll(list.center(), 4000., Default::default()));
+            assert!(
+                !shown_in_list(cx, &last),
+                "{case}: at the top the last entry is out of view"
+            );
+            input(cx, &fx, scroll(list.center(), -4000., Default::default()));
+            assert!(
+                shown_in_list(cx, &last),
+                "{case}: scrolling reaches the last entry"
+            );
+            // A real click on a file selects it and previews it.
+            let at = entry_bounds(cx, &fx, &last)
+                .expect("readme.md in view")
+                .center();
+            input(cx, &fx, mouse_down(at));
+            input(cx, &fx, mouse_up(at));
+            assert_eq!(selected_name(cx, &fx), ["readme.md"], "{case}");
+            assert!(
+                matches!(content(cx, &fx), PreviewContent::Markdown { .. }),
+                "{case}"
+            );
+            // Another selection, so the next view's click is a change.
+            select(cx, &fx, "no");
+        }
+    }
+    assert_eq!(stored_sizes(cx, &fx).1, 600., "the saved height is kept");
+    run(cx, &fx, CommandId::PreviewPanePositionBottom);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1800.), px(1500.)));
+    settle(cx, &fx);
+    assert!(
+        dock_len(cx, &fx, Dock::Bottom) > 890.,
+        "a taller window restores the preferred height"
+    );
+    assert_eq!(stored_sizes(cx, &fx).1, 600.);
+}
+
+// ── Dock position, fullscreen and the panes under it ──────────────────────
+
+/// `preview-pane-position.spec.ts`: Auto follows the window's shape as it
+/// is resized: wide docks right, narrow and tall docks below the files.
+#[gpui_kit::test]
+fn auto_redocks_as_the_window_changes_shape(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "no");
+    let resize = |cx: &mut TestAppContext, w: f32, h: f32| {
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_resize(size(px(w), px(h)));
+        settle(cx, &fx);
+    };
+    resize(cx, 1400., 900.);
+    run(cx, &fx, CommandId::PreviewPanePositionAuto);
+    let (dock, list) = (bounds(cx, &fx, "preview-dock"), bounds(cx, &fx, "pane-1"));
+    assert!(
+        dock.left() > list.left() + list.size.width / 2.,
+        "wide: right"
+    );
+    resize(cx, 700., 900.);
+    let (dock, list) = (bounds(cx, &fx, "preview-dock"), bounds(cx, &fx, "pane-1"));
+    assert!(
+        dock.top() > list.top() + list.size.height / 2.,
+        "narrow: below the files"
+    );
+    assert!(matches!(content(cx, &fx), PreviewContent::Text { .. }));
+    resize(cx, 500., 900.);
+    let (dock, list) = (bounds(cx, &fx, "preview-dock"), bounds(cx, &fx, "pane-1"));
+    assert!(
+        dock.bottom() < list.top() + list.size.height / 2.,
+        "tall: above the files"
+    );
+    assert_eq!(
+        fx.ws.read_with(cx, |_, cx| AppState::get(cx)
+            .settings
+            .preview_pane_position
+            .clone()),
+        "auto",
+        "the mode stays Auto"
+    );
+}
+
+/// `preview-fullscreen-docks.spec.ts`: a window resized while the preview
+/// is fullscreen lays the panes out as if docked, so leaving fullscreen
+/// changes nothing under it; fullscreen covers the resized window.
+#[gpui_kit::test]
+fn a_window_resize_during_fullscreen_lays_the_panes_out_as_if_docked(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for (i, dock) in [Dock::Right, Dock::Bottom, Dock::Top]
+        .into_iter()
+        .enumerate()
+    {
+        let window = size(px(1200. - 100. * i as f32), px(800.));
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_resize(window);
+        settle(cx, &fx);
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let docked = bounds(cx, &fx, "pane-column");
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        settle(cx, &fx);
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{dock:?}");
+        assert_eq!(
+            bounds(cx, &fx, "pane-column"),
+            docked,
+            "{dock:?}: panes kept"
+        );
+        let smaller = size(window.width - px(200.), window.height - px(120.));
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_resize(smaller);
+        settle(cx, &fx);
+        let full = bounds(cx, &fx, "preview-pane");
+        assert_eq!(
+            (full.origin, full.size),
+            (Point::default(), smaller),
+            "{dock:?}: covers"
+        );
+        let resized = bounds(cx, &fx, "pane-column");
+        assert_ne!(resized, docked, "{dock:?}: the panes follow the window");
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        settle(cx, &fx);
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{dock:?}");
+        assert_eq!(
+            bounds(cx, &fx, "pane-column"),
+            resized,
+            "{dock:?}: leaving fullscreen moves no pane"
+        );
+    }
+}
+
+/// `tiles-preview-layout.spec.ts`: fullscreen leaves the Tiles surface at
+/// its docked size (no tile moves on entering or leaving), and the tile
+/// tracks fill the surface after a window resize and after the preview is
+/// hidden or shown.
+#[gpui_kit::test]
+fn tiles_keep_their_tracks_through_fullscreen_resize_and_preview_toggles(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    run(cx, &fx, CommandId::ViewTiles);
+    select(cx, &fx, "pic1");
+    let names = [
+        "data.csv",
+        "long.rs",
+        "notes.txt",
+        "pic1.png",
+        "pic2.png",
+        "readme.md",
+    ];
+    let tiles = |cx: &mut TestAppContext| -> Vec<Option<Bounds<gpui_kit::Pixels>>> {
+        names
+            .iter()
+            .map(|n| entry_bounds(cx, &fx, &fx.root.join(n)))
+            .collect()
+    };
+    let clean = |cx: &mut TestAppContext, case: &str| {
+        let ws = fx.ws.clone();
+        let surface = with_window(cx, &fx, move |w, cx| {
+            common::layout::pane_surface(w, ws.read(cx).active_pane().read(cx), cx)
+        });
+        common::layout::assert_clean(&surface, case);
+    };
+    clean(cx, "docked tiles");
+    for exit in ["escape", "click"] {
+        let before = tiles(cx);
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        settle(cx, &fx);
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+        assert_eq!(tiles(cx), before, "entering fullscreen moves no tile");
+        if exit == "escape" {
+            keys(cx, &fx, "escape");
+        } else {
+            with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+            settle(cx, &fx);
+        }
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+        assert_eq!(tiles(cx), before, "leaving by {exit} moves no tile");
+        assert_eq!(selected_name(cx, &fx), ["pic1.png"]);
+    }
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(900.), px(720.)));
+    settle(cx, &fx);
+    clean(cx, "tiles after a window resize");
+    let docked = tiles(cx);
+    lapse(cx, &fx);
+    keys(cx, &fx, "space");
+    assert!(!shown(cx, &fx, "preview-pane"));
+    clean(cx, "tiles with the preview hidden");
+    assert_ne!(tiles(cx), docked, "the tracks reflow into the freed width");
+    keys(cx, &fx, "space");
+    assert!(shown(cx, &fx, "preview-pane"));
+    clean(cx, "tiles with the preview shown again");
+    assert_eq!(tiles(cx), docked);
+}

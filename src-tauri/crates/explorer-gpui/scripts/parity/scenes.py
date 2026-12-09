@@ -107,6 +107,27 @@ scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=sele
 scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select("word_c"), final_wait=2.0)
 scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"), final_wait=2.0)
 
+# Batch PR1 (preview pane and dock): the dock at each edge, a restored tall
+# vertical dock at 150% in a 1280x900 window (#699), the minimum right dock
+# (frontmatter stacks) and Tiles beside an image preview.
+PR1_SIZE = (1280, 900)
+scene("preview-bottom", "Preview docked bottom: Markdown",
+      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select("notes"), final_wait=2.0,
+      notes="Header and info share one row above the content; the separator on the dock's top edge.")
+scene("preview-top", "Preview docked top: image",
+      settings={**PREVIEW, "previewPanePosition": "top"}, steps=select("landscape"), final_wait=2.0,
+      notes="The image follows the header row and fits the dock.")
+scene("preview-bottom-zoom150", "Preview docked bottom, 600px at 150% (#699)", size=PR1_SIZE,
+      settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 600, "zoomLevel": 150},
+      steps=select("notes"), final_wait=2.0,
+      notes="The dock yields to a 120px file-list floor; the list stays usable.")
+scene("preview-right-minimum", "Preview docked right at its minimum (160px)",
+      settings={**PREVIEW, "previewPaneWidth": 160}, steps=select("notes"), final_wait=2.0,
+      notes="Name, badge and info rows truncate inside the pane; frontmatter keys stack over values.")
+scene("preview-tiles-image", "Tiles beside an image preview", path="Photography Archive 2026",
+      settings=PREVIEW, steps=view("tiles") + [("wait", 1.0), ("key", "Right"), ("wait", 1.5)],
+      final_wait=3.0, notes="Tile tracks fill the narrowed surface; the image fits the dock.")
+
 # Pointer scenes. Neither app opens these by keyboard. The click target is
 # found in each app's own probe capture (`locate`): the row the type-ahead
 # selected, by its selection bar, and the preview image, as the largest
@@ -116,6 +137,10 @@ scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"
 scene("image-fullscreen", "Image preview, fullscreen", settings=PREVIEW,
       steps=select("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
       final_wait=2.0, notes="Clicking the preview image opens it fullscreen.")
+scene("image-fullscreen-bottom", "Image preview fullscreen from the bottom dock",
+      settings={**PREVIEW, "previewPanePosition": "bottom"},
+      steps=select("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
+      final_wait=2.0, notes="Fullscreen covers the window whatever the docked height (#592).")
 scene("context-menu", "File context menu",
       steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
       notes="Right-click on notes.md (selected by type-ahead) in Details.")

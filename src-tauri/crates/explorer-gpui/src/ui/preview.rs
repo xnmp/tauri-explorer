@@ -5,6 +5,7 @@
 //! in its dock slot, or over the whole window while fullscreen.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::HandleEdge;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::text::TextView;
@@ -12,13 +13,14 @@ use gpui_kit::component::{resize_handle, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::dock_resize::{self, Commit, DockKey, DockResize, Source, Target};
 use crate::domain::file_types;
 use crate::domain::format::compact_relative_time;
 use crate::domain::frontmatter::Property;
 use crate::domain::image_zoom::{self, ZoomView};
 use crate::domain::preview::{
-    self, dock_size, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition,
-    FullscreenKey, InfoRow, PreviewKind,
+    self, fullscreen_key, info_rows, visible_children, CsvPreview, DockPosition, FullscreenKey,
+    InfoRow, PreviewKind,
 };
 use crate::domain::settings::Settings;
 use crate::domain::wire;
@@ -100,8 +102,19 @@ pub struct PreviewView {
     focus: FocusHandle,
     text_scroll: ScrollHandle,
     folder_scroll: UniformListScrollHandle,
-    /// Size while the edge is being dragged; persisted on release.
-    draft: Option<f32>,
+    /// The dock's resize gesture (`domain::dock_resize`): a drag's draft,
+    /// saved once when it ends.
+    resize: DockResize,
+    /// The separator's keyboard focus (`role="separator" tabindex="0"`).
+    resize_focus: FocusHandle,
+    /// The viewport when a resize began: a window resize ends it.
+    resize_viewport: Option<Size<Pixels>>,
+    /// The docked frame as last laid out: a drag starts from the size on
+    /// screen when layout shrank the dock below its preference (#2005).
+    frame_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// The window's viewport at the last render: resolves an Auto dock
+    /// where no window is at hand.
+    viewport: Size<Pixels>,
     /// The docked picture area as last laid out: renditions are sized for
     /// it. Fullscreen leaves it alone, so leaving fullscreen finds it.
     docked_area: std::rc::Rc<std::cell::Cell<Size<Pixels>>>,
@@ -148,7 +161,11 @@ impl PreviewView {
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
             folder_scroll: UniformListScrollHandle::new(),
-            draft: None,
+            resize: DockResize::default(),
+            resize_focus: cx.focus_handle().tab_stop(true),
+            resize_viewport: None,
+            frame_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
+            viewport: Size::default(),
             docked_area: std::rc::Rc::new(std::cell::Cell::new(Size::default())),
             image_scale: std::rc::Rc::new(std::cell::Cell::new(1.0)),
             image_center: std::rc::Rc::new(std::cell::Cell::new(Point::default())),
@@ -197,9 +214,44 @@ impl PreviewView {
         self.fullscreen
     }
 
-    /// The size the dock is being dragged to, if a drag is under way.
-    pub fn draft_size(&self) -> Option<f32> {
-        self.draft
+    /// A resize gesture owns the dock (`.preview-pane.resizing`).
+    pub fn is_resizing(&self, settings: &Settings) -> bool {
+        self.resize.is_resizing(&self.dock_source(settings))
+    }
+
+    /// The resize source as the settings read now, at the dock's edge for
+    /// the last drawn viewport.
+    fn dock_source(&self, settings: &Settings) -> Source {
+        let position = settings.dock_mode().resolve(
+            f32::from(self.viewport.width),
+            f32::from(self.viewport.height),
+        );
+        dock_source(settings, position)
+    }
+
+    /// Ends a resize gesture, saving its moved draft (`owner.cancel`): the
+    /// release, a window blur or resize, a zoom change, fullscreen, the
+    /// preview hidden.
+    pub fn end_resize(&mut self, cx: &mut Context<Self>) {
+        let source = self.dock_source(&AppState::get(cx).settings);
+        self.resize_viewport = None;
+        let active = self.resize.is_resizing(&source);
+        if let Some(commit) = self.resize.end(&source) {
+            save_dock_size(commit, cx);
+        }
+        if active {
+            cx.notify();
+        }
+    }
+
+    /// The window was resized: a gesture's coordinates no longer hold.
+    pub fn viewport_changed(&mut self, viewport: Size<Pixels>, cx: &mut Context<Self>) {
+        if self
+            .resize_viewport
+            .is_some_and(|started| started != viewport)
+        {
+            self.end_resize(cx);
+        }
     }
 
     /// Name and type badge of the header.
@@ -306,8 +358,9 @@ impl PreviewView {
         if on == self.fullscreen {
             return;
         }
+        // Entering or leaving fullscreen ends a resize, keeping its draft.
+        self.end_resize(cx);
         self.fullscreen = on;
-        self.draft = None;
         self.zoom = ZoomView::default();
         self.drag = None;
         if on {
@@ -1210,10 +1263,21 @@ impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let mono = crate::ui::theme::mono_font(cx);
-        if let Some(diff) = self.render_diff(&tk, mono, cx) {
-            return diff;
+        self.viewport = window.viewport_size();
+        let position = dock_position(&AppState::get(cx).settings, window);
+        // A gesture whose source changed under it (another dock edge, a
+        // size set elsewhere) is dropped unsaved.
+        self.resize
+            .reconcile(&dock_source(&AppState::get(cx).settings, position));
+        let inner = match self.render_diff(&tk, mono, cx) {
+            Some(diff) => diff,
+            None => self.render_file(window, cx).into_any_element(),
+        };
+        if self.fullscreen {
+            // Fullscreen exposes no dock separator.
+            return inner;
         }
-        self.render_file(window, cx).into_any_element()
+        self.dock_frame(inner, position, window, cx)
     }
 }
 
@@ -1312,12 +1376,6 @@ impl PreviewView {
                 )
                 .into_any_element();
         }
-        let (axis, edge) = match position {
-            DockPosition::Right => (Axis::Horizontal, HandleEdge::Leading),
-            DockPosition::Bottom => (Axis::Vertical, HandleEdge::Leading),
-            DockPosition::Top => (Axis::Vertical, HandleEdge::Trailing),
-        };
-        let scale = tk.scale;
         // The body's divider on its docked edge; a layout may drop it
         // (Floating Islands: the island's own border bounds it).
         let lt = crate::ui::layout::tokens(window, cx);
@@ -1330,34 +1388,113 @@ impl PreviewView {
                     DockPosition::Top => d.border_b_1(),
                 })
         })
-        .child(
-            resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
-                .inside(edge)
-                .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
-                .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
-        )
-        .on_drag_move::<PreviewResize>(cx.listener(
-            move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
-                let (anchor, pointer) = match position {
-                    DockPosition::Right => (e.bounds.right(), e.event.position.x),
-                    DockPosition::Bottom => (e.bounds.bottom(), e.event.position.y),
-                    DockPosition::Top => (e.bounds.top(), e.event.position.y),
-                };
-                this.draft = Some(preview::dock_size_at(
-                    position,
-                    f32::from(anchor) / scale,
-                    f32::from(pointer) / scale,
-                ));
-                cx.notify();
-            },
-        ))
-        .on_mouse_up(MouseButton::Left, cx.listener(Self::commit_resize))
-        .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit_resize))
         .into_any_element()
     }
-}
 
-impl PreviewView {
+    /// The docked pane with its resize separator (`.preview-dock >
+    /// .resize-handle`, `ResizeHandle.svelte`): a drag follows the pointer
+    /// in design pixels and is saved once when it ends; with focus, the
+    /// dock's arrows step 10px and Home/End jump to the bounds. The
+    /// separator sits on the dock, so a diff resizes like a file.
+    fn dock_frame(
+        &mut self,
+        inner: AnyElement,
+        position: DockPosition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tk = Tokens::get(cx);
+        let lt = crate::ui::layout::tokens(window, cx);
+        let (axis, edge) = match position {
+            DockPosition::Right => (Axis::Horizontal, HandleEdge::Leading),
+            DockPosition::Bottom => (Axis::Vertical, HandleEdge::Leading),
+            DockPosition::Top => (Axis::Vertical, HandleEdge::Trailing),
+        };
+        let on_axis = move |p: Point<Pixels>| -> f32 {
+            f32::from(match position {
+                DockPosition::Right => p.x,
+                DockPosition::Bottom | DockPosition::Top => p.y,
+            })
+        };
+        let frame_bounds = self.frame_bounds.clone();
+        div()
+            .id("preview-frame")
+            .size_full()
+            .relative()
+            .on_prepaint(move |b, _, _| frame_bounds.set(Some(b)))
+            .child(inner)
+            .child(
+                resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
+                    .inside(edge)
+                    .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
+                    .track_focus(&self.resize_focus)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            // The separator's own press: never the pane's
+                            // double-click fullscreen gesture.
+                            cx.stop_propagation();
+                            this.resize_focus.focus(window, cx);
+                            if e.click_count > 1 {
+                                return;
+                            }
+                            let scale = Tokens::get(cx).scale;
+                            let rendered = this.frame_bounds.get().map(|b| {
+                                f32::from(match position {
+                                    DockPosition::Right => b.size.width,
+                                    _ => b.size.height,
+                                }) / scale
+                            });
+                            let source = dock_source(&AppState::get(cx).settings, position);
+                            this.resize_viewport = Some(window.viewport_size());
+                            if let Some(commit) =
+                                this.resize
+                                    .start(on_axis(e.position), scale, rendered, &source)
+                            {
+                                save_dock_size(commit, cx);
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                        let m = &e.keystroke.modifiers;
+                        if m.control || m.alt || m.platform {
+                            return;
+                        }
+                        let Some(key) = DockKey::from_key(&e.keystroke.key) else {
+                            return;
+                        };
+                        let source = dock_source(&AppState::get(cx).settings, position);
+                        let Some(commits) = this.resize.key(key, &source) else {
+                            return;
+                        };
+                        this.resize_viewport = None;
+                        for commit in commits {
+                            save_dock_size(commit, cx);
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }))
+                    .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
+            )
+            .on_drag_move::<PreviewResize>(cx.listener(
+                move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
+                    let source = dock_source(&AppState::get(cx).settings, position);
+                    this.resize.drag(on_axis(e.event.position), &source);
+                    cx.notify();
+                },
+            ))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
+            )
+            .into_any_element()
+    }
+
     /// Drops evicted images from the asset cache and the GPU atlas.
     fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for path in std::mem::take(&mut self.evictions) {
@@ -1368,22 +1505,25 @@ impl PreviewView {
             cx.remove_asset::<ImgResourceLoader>(&resource);
         }
     }
+}
 
-    /// Persists a dragged size once, on release.
-    fn commit_resize(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(size) = self.draft.take() else {
-            return;
-        };
-        let position = dock_position(&AppState::get(cx).settings, window);
-        AppState::update_settings(cx, |s| {
-            if position.is_vertical() {
-                s.preview_pane_height = size;
-            } else {
-                s.preview_pane_width = size;
-            }
-        });
-        cx.notify();
-    }
+/// The resize source for `position`: its spec and the raw stored size of
+/// the setting it resizes.
+pub fn dock_source(settings: &Settings, position: DockPosition) -> Source {
+    let spec = dock_resize::spec(position);
+    let stored = match spec.target {
+        Target::Width => settings.preview_pane_width,
+        Target::Height => settings.preview_pane_height,
+    };
+    Source { spec, stored }
+}
+
+/// Saves a dock size a gesture or key committed.
+fn save_dock_size(commit: Commit, cx: &mut App) {
+    AppState::update_settings(cx, |s| match commit.target {
+        Target::Width => s.preview_pane_width = commit.value,
+        Target::Height => s.preview_pane_height = commit.value,
+    });
 }
 
 /// The docked size for the current settings and any drag in progress.
@@ -1392,11 +1532,5 @@ pub fn current_dock_size(
     settings: &Settings,
     position: DockPosition,
 ) -> f32 {
-    preview.draft_size().unwrap_or_else(|| {
-        dock_size(
-            position,
-            settings.preview_pane_width,
-            settings.preview_pane_height,
-        )
-    })
+    preview.resize.value(&dock_source(settings, position))
 }

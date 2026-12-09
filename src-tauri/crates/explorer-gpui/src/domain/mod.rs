@@ -11,6 +11,7 @@ pub mod content_search;
 pub mod contributions;
 pub mod details_columns;
 pub mod diff;
+pub mod dock_resize;
 pub mod file_icons;
 pub mod file_types;
 pub mod focus_ring;

@@ -24,7 +24,7 @@ L:1078-preview-image-click-target	lesson	1078: Preview image click enters fullsc
 L:1079-renderer-env-leak	lesson	1079: app-set WebKitGTK renderer variables leaked to children	Child processes inherit WEBKIT_* env	env,child process,terminal,xdg-open	N/A-WEBVIEW	-	-	linux-desktop-integration
 L:1080-shared-modal-flash	lesson	1080 — shared modal entrances flashed through to the file listing	backdrop-filter animation drops a frame in WebKitGTK	modal,flash,animation,dialog	N/A-WEBVIEW	-	-	other
 L:1081-trunk-aware-branch-status	lesson	#1081 — trunk-aware branch status (merged / squashed / stale)	Patch-id squash detection, trunk resolution, bounded search	git graph,branch,merged,squashed	RULE	HONOURED-TESTED	-	git-graph
-L:1082-pr-action-verification	lesson	#1082: PR mutation verification and suite contention	Hostname-bound PR confirmations; vitest project ordering	pull request,mutation,timeout,vitest	RULE	FEATURE-NOT-PORTED	-	git-graph
+L:1082-pr-action-verification	lesson	#1082: PR mutation verification and suite contention	Hostname-bound PR confirmations; vitest project ordering	pull request,mutation,timeout,vitest	RULE	HONOURED-TESTED	-	git-graph
 L:1099-preview-actions-pane-admission	lesson	1099: shared Preview actions must be admitted against the owning pane	Window-global preview bypassed pane dialog blocking	preview,stage,discard,dialog open	RULE	FEATURE-NOT-PORTED	-	preview
 L:1100-wayland-drag-intent	lesson	GNOME Wayland drag intent needs a fresh source snapshot	Separate wl_keyboard for Ctrl modifier state during native drag	drag,ctrl,copy,wayland	RULE	FEATURE-NOT-PORTED	-	dnd
 L:1101-quick-access-late-native-rejection	lesson	#1101 — Quick Access pin lost when only dragend arrives before a late native rejection	dragend/dropEffect handling around late native rejection	drag,pin,bookmark,quick access	N/A-WEBVIEW	-	-	dnd
@@ -256,10 +256,10 @@ L:496-terminal-app-keybindings	lesson	#496: Terminal applications own non-core E
 L:497-preview-navigation-diagnostics	lesson	Preview and navigation diagnostics	log failures with path/op/error/elapsed	logging,diagnostics,navigation failure	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:502-crash-report-popup-opaque	lesson	Issue 502: Keep crash notices readable	translucent token on crash notice	crash notice,unreadable,translucent	N/A-WEBVIEW	-	-	reports-diagnostics
 L:503-hover-feedback-latency	lesson	#503: CSS transition time is hover latency	80-150ms CSS hover transitions	hover,lag,transition,sluggish	N/A-WEBVIEW	-	-	file-list-views
-L:505-git-graph-tab-cache-capacity	lesson	Git graph tab cache capacity	remount reloads graph, cache too small	git graph,tab switch,reload,slow	RULE	FEATURE-NOT-PORTED	-	git-graph
+L:505-git-graph-tab-cache-capacity	lesson	Git graph tab cache capacity	remount reloads graph, cache too small	git graph,tab switch,reload,slow	RULE	HONOURED-TESTED	-	git-graph
 L:509-settings-toggle-flex-sizing	lesson	Settings toggle flex sizing (#509)	flex shrink collapses toggle	settings,toggle,collapsed,flex	N/A-WEBVIEW	-	-	settings
 L:513-git-graph-session-undo	lesson	Git graph session undo (#513)	undo preconditions rechecked in backend	undo,git,ref,tag,merge	SHARED-BACKEND	SHARED	-	git-graph
-L:514-git-avatar-image-validation	lesson	#514: Avatar cache validation must decode pixel data	truncated PNG accepted into avatar cache	avatar,broken image,cache,truncated	RULE	FEATURE-NOT-PORTED	-	git-graph
+L:514-git-avatar-image-validation	lesson	#514: Avatar cache validation must decode pixel data	truncated PNG accepted into avatar cache	avatar,broken image,cache,truncated	RULE	HONOURED-TESTED	-	git-graph
 L:529-git-graph-file-path-filter	lesson	Git graph file-path filtering (#529)	filter at history producer, literal pathspec	git graph,path filter,wildcard,pagination	SHARED-BACKEND	SHARED	-	git-graph
 L:546-linux-mount-table-drive-enumeration	lesson	Linux mount-table drive enumeration (#546)	scan /media dirs vs mountinfo	drives,usb,removable,missing mount	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 L:554-report-dialog-button-style	lesson	#554: Keep report dialog actions in the shared control language	dialog button CSS class	report dialog,button,style	N/A-WEBVIEW	-	-	reports-diagnostics
@@ -616,7 +616,7 @@ A:199	archive	2026-07-10 fix/pane-split-hotkeys (#244): Super/Cmd bindings never
 A:200	archive	2026-07-10 fix/multi-file-dnd (#253): multi-file drag arrived as one concatenated path	WebKitGTK flattens text/uri-list on in-app drop	drag,multiple files,path not found	RULE	HONOURED-UNTESTED	-	dnd
 A:201	archive	Round: #255–#266 (2026-07-11)	Paint invalidation fails; inline style writes repaint	stale paint,terminal,theme,ghost	N/A-WEBVIEW	-	-	themes-zoom
 A:202	archive	fix/git-graph-refresh-and-remotes (#432): Graph refresh race, F5 ownership, remote checkout	Three uncoordinated reloads; skip-if-loading dropped refresh	graph,pull,stale,refresh,race	RULE	HONOURED-UNTESTED	-	git-graph
-A:203	archive	fix/git-graph-perf (#431): Author scan, coupled status scans, commit-file cache, cursor paging	One git-status-changed triggers several full status scans	git,slow,status scan,duplicate,perf	RULE	VIOLATED	cosmetic	git-graph
+A:203	archive	fix/git-graph-perf (#431): Author scan, coupled status scans, commit-file cache, cursor paging	One git-status-changed triggers several full status scans	git,slow,status scan,duplicate,perf	RULE	HONOURED-TESTED	-	git-graph
 A:204	archive	fix/e2e-tauri-real-backend-regressions (#447): tauri-driver specs share one localStorage	Persisted tab state leaks across specs	e2e,localStorage,graph mode,timeout	N/A-INFRA	-	-	other
 A:205	archive	test/commit-files-lru-nul-escape (#451): literal control bytes make a source file binary	NUL byte in source flips git/grep to binary	nul,binary,git diff,grep	N/A-INFRA	-	-	other
 A:206	archive	fix/git-repo-folder-icon (#463): "missing" icon was never built, not a regression	Backend flags is_git_repo with one stat per directory	git repo icon,folder,listing	SHARED-BACKEND	SHARED	-	git-status
@@ -862,7 +862,7 @@ C:02d4141a1	commit	fix(deps): migrate to git2 0.21 APIs	dependency upgrade API m
 C:b2c81b44d	commit	fix(deps): update lockfile for TypeScript 6	JS lockfile/type fix	typescript,lockfile,build	N/A-INFRA	-	-	other
 C:fda3470c0	commit	fix(ci): attach Windows smoke tests to WebView2	WebDriver attach to WebView2 in CI	windows,webdriver,ci,smoke	N/A-INFRA	-	-	other
 C:6a9033b32	commit	fix: speed up Quick Open in large directories (#653)	bounded cancellable walk plus search cache	slow,large directory,quick open,freeze	RULE	HONOURED-UNTESTED	-	quick-open
-C:f6691c7bf	commit	fix(git-graph): cancel hung network operations (#643)	task-id cancel of fetch/pull/delete child	hung,fetch,pull,cancel,network	RULE	FEATURE-NOT-PORTED	-	git-graph
+C:f6691c7bf	commit	fix(git-graph): cancel hung network operations (#643)	task-id cancel of fetch/pull/delete child	hung,fetch,pull,cancel,network	RULE	HONOURED-TESTED	-	git-graph
 C:9e95a6f6a	commit	fix: theme Git repository badge colour (#646)	per-theme CSS var for git icon	git icon,colour,theme,contrast	RULE	HONOURED-UNTESTED	-	themes-zoom
 C:38d13cc60	commit	fix: give the e2e hooks their own build flag (#457)	WebDriver smoke CI hang on WebView2	ci,windows,webdriver,timeout	N/A-INFRA	-	-	other
 C:bd9ae8a79	commit	fix: build the smoke binary with the frontend embedded (#457)	WebDriver smoke CI hang on WebView2	ci,windows,webdriver,timeout	N/A-INFRA	-	-	other
@@ -922,7 +922,7 @@ C:97e3383cc	commit	fix(git-graph): un-defeatable in-flight commit guard + stale 
 C:ead24ecba	commit	fix(git): reject a nothing-staged commit instead of creating an empty one (#466)	guard empty commit	commit,empty,nothing staged	SHARED-BACKEND	SHARED	-	scm
 C:c2802e606	commit	fix: enable git-root tab decoration by default — git icon on repo tabs (#471)	default flip	tab,git icon,default	RULE	FEATURE-NOT-PORTED	-	tabs-panes
 C:a9327bef4	commit	fix: default the git-repo tab-title decoration on (#471)	default flip	tab,git icon,default	DUP	-	-	tabs-panes
-C:3f6b61ed4	commit	fix: PR details dropdown shows body + comments; Open-on-GitHub beside title; branch row removed (#468)	GitHub PR details UI	PR,details,comments	RULE	FEATURE-NOT-PORTED	-	git-graph
+C:3f6b61ed4	commit	fix: PR details dropdown shows body + comments; Open-on-GitHub beside title; branch row removed (#468)	GitHub PR details UI	PR,details,comments	RULE	HONOURED-TESTED	-	git-graph
 C:ad131aeb7	commit	fix: trim leading blank line from git graph commit messages (#464)	trim_start on summary	commit message,blank line,graph	SHARED-BACKEND	SHARED	-	git-graph
 C:da31e0a88	commit	fix: trim leading blank line from git graph commit messages (#464)	trim_start on summary	commit message,blank line	DUP	-	-	git-graph
 C:247168769	commit	fix: mac_install.sh builds from source locally instead of downloading a release DMG (#462)	install script	macos,install,dmg	N/A-INFRA	-	-	macos
@@ -1549,15 +1549,15 @@ R:comp-32	rule	Previews: HTML previews use a sandboxed `srcdoc` iframe in `HtmlP
 R:gg-01	rule	Git graph rules: These cover the whole feature: `GitGraphView.svelte`, `GitAuthorAvatar.svelte` and this direc	scope paragraph pointing at refresh split	git graph,refresh,scope	N/A-INFRA	-	-	git-graph
 R:gg-02	rule	History and lineage: - Git-graph fork-point lookup uses exact `refs/heads/` or `refs/remotes/` identities in `	git_merge_base with full ref names	fork point,merge base,branch filter	RULE	HONOURED-TESTED	-	git-graph
 R:gg-03	rule	History and lineage: - Git graph lineage is first-parent topology plus the branch paths from `assignLayout`, n	classified rows and path segments in domain layer	lineage,trace,lane,colour recycle	RULE	HONOURED-TESTED	-	git-graph
-R:gg-04	rule	History and lineage: - Base-update merge muting follows an open PR's first-parent chain and checks each non-fi	PR base ref and remote in IPC shape	merge muting,pr,base ref	RULE	FEATURE-NOT-PORTED	-	git-graph
+R:gg-04	rule	History and lineage: - Base-update merge muting follows an open PR's first-parent chain and checks each non-fi	PR base ref and remote in IPC shape	merge muting,pr,base ref	RULE	HONOURED-TESTED	-	git-graph
 R:gg-05	rule	History and lineage: - Graph reference disclosures capture the scroller's actual position when opened. A nativ	compare scroll positions, not every scroll event	ref popover,scroll dismiss	N/A-WEBVIEW	-	-	git-graph
 R:gg-06	rule	Mutations, undo and network operations: - Git-graph undo snapshots come from the Rust mutation command, stay s	Rust snapshot, HEAD unchanged and clean tree, tag OID	undo,merge,tag restore,head moved	SHARED-BACKEND	SHARED	-	git-graph
 R:gg-07	rule	Mutations, undo and network operations: - Git-graph tabs remount on activation once evicted from the retained-	retained tab eviction snapshot cache	tab switch,graph reload,cache	N/A-WEBVIEW	-	-	git-graph
-R:gg-08	rule	Mutations, undo and network operations: - Git-graph fetch, pull, and remote-branch push share one client-ID ne	client-ID lifecycle, atomic fetch, killable phase	fetch,pull,cancel,remote	RULE	FEATURE-NOT-PORTED	-	git-graph
-R:gg-09	rule	GitHub PR mutations (ADR 0005, ADR 0006): Git Graph PR mutations use `git_pr_action` through `gh` with an expl	git_pr_action, repo recheck, badge cache revisions	pull request,merge,gh,confirm	RULE	FEATURE-NOT-PORTED	-	git-graph
-R:gg-10	rule	GitHub PR mutations (ADR 0005, ADR 0006): GitHub PR mutations (#1082): keep `--repo github.com/owner/name` exp	pending work in mutation store, retry needs check	pr failure,retry,uncertain	RULE	FEATURE-NOT-PORTED	-	git-graph
+R:gg-08	rule	Mutations, undo and network operations: - Git-graph fetch, pull, and remote-branch push share one client-ID ne	client-ID lifecycle, atomic fetch, killable phase	fetch,pull,cancel,remote	RULE	HONOURED-TESTED	-	git-graph
+R:gg-09	rule	GitHub PR mutations (ADR 0005, ADR 0006): Git Graph PR mutations use `git_pr_action` through `gh` with an expl	git_pr_action, repo recheck, badge cache revisions	pull request,merge,gh,confirm	RULE	HONOURED-TESTED	-	git-graph
+R:gg-10	rule	GitHub PR mutations (ADR 0005, ADR 0006): GitHub PR mutations (#1082): keep `--repo github.com/owner/name` exp	pending work in mutation store, retry needs check	pr failure,retry,uncertain	RULE	HONOURED-TESTED	-	git-graph
 R:gg-11	rule	GitHub PR mutations (ADR 0005, ADR 0006): PR CLI subprocess tests must execute the checked-in shell launcher, 	ETXTBSY avoidance in fixtures	ETXTBSY,fixture,subprocess	N/A-INFRA	-	-	git-graph
-R:gg-12	rule	Author avatars (ADR 0027): Git Graph author avatars keep display preference separate from third-party consent:	atomic cache publish, fallback on failure	avatar,gravatar,cache,prune panic	RULE	FEATURE-NOT-PORTED	-	git-graph
+R:gg-12	rule	Author avatars (ADR 0027): Git Graph author avatars keep display preference separate from third-party consent:	atomic cache publish, fallback on failure	avatar,gravatar,cache,prune panic	RULE	HONOURED-TESTED	-	git-graph
 R:gg-13	rule	Native tests: Native graph fixtures must wait for the reset view's `.file-list` before their repository is del	async reset navigation before repo delete	fixture,flaky,reset navigation	N/A-INFRA	-	-	git-graph
 R:state-01	rule	State-layer rules: Root `CLAUDE.md` holds the refresh split (WHEN=`refresh-manager`, WHETHER=`pane-watch`, HOW	WHEN/WHETHER/HOW split pointer	refresh,index	N/A-INFRA	-	-	watcher-refresh
 R:state-02	rule	State-layer rules: - `git-graph-*.ts`, `git-pr-*.svelte.ts`, `git-avatar-cache.ts` → `src/lib/components/git-g	pointer	pointer	N/A-INFRA	-	-	git-graph

@@ -260,6 +260,61 @@ impl Default for Settings {
 /// `NUMERIC_SETTINGS` bounds (`domain/settings-numbers.ts`).
 pub const ZOOM_RANGE: (i64, i64) = (50, 200);
 pub const TRANSLUCENCY_OPACITY_RANGE: (i64, i64) = (20, 100);
+/// A persisted number's rule (`NumericSettingRule`, `settings-numbers.ts`).
+#[derive(Debug, Clone, Copy)]
+pub struct NumericRule {
+    pub min: f64,
+    pub max: f64,
+    pub integer: bool,
+    /// Zero stands for "the default size" and is valid outside the range.
+    pub zero_is_default: bool,
+}
+
+const fn rule(min: f64, max: f64, integer: bool, zero_is_default: bool) -> NumericRule {
+    NumericRule {
+        min,
+        max,
+        integer,
+        zero_is_default,
+    }
+}
+
+/// `NUMERIC_SETTINGS`: the persisted numeric keys and their rules.
+pub const NUMERIC_SETTINGS: [(&str, NumericRule); 14] = [
+    ("zoomLevel", rule(50., 200., false, false)),
+    ("backgroundOpacity", rule(0., 100., false, false)),
+    ("backgroundBlur", rule(0., 20., false, false)),
+    ("listViewColumns", rule(0., 6., true, false)),
+    ("listColumnMaxWidth", rule(100., 600., false, false)),
+    ("previewPaneWidth", rule(160., 600., false, true)),
+    ("previewPaneHeight", rule(120., 600., false, true)),
+    ("terminalPanelHeight", rule(96., 800., false, false)),
+    ("recentItemsCount", rule(0., 20., true, false)),
+    ("millerLayers", rule(0., 3., true, false)),
+    ("millerLayersPreferred", rule(1., 3., true, false)),
+    ("translucencyOpacity", rule(20., 100., true, false)),
+    ("previewFontSize", rule(8., 28., false, false)),
+    (
+        "settingsVersion",
+        rule(0., 9_007_199_254_740_991., true, false),
+    ),
+];
+
+/// `isValidNumericSetting` for a persisted value: whether `value` may be
+/// adopted for `key`. Keys without a numeric rule are not judged here.
+/// Persisted numbers are validated strictly (an invalid one keeps its
+/// default); interactive setters clamp instead.
+pub fn persisted_number_ok(key: &str, value: &serde_json::Value) -> bool {
+    let Some((_, rule)) = NUMERIC_SETTINGS.iter().find(|(k, _)| *k == key) else {
+        return true;
+    };
+    let Some(n) = value.as_f64().filter(|n| n.is_finite()) else {
+        return false;
+    };
+    (!rule.integer || n.fract() == 0.0)
+        && ((rule.zero_is_default && n == 0.0) || (rule.min..=rule.max).contains(&n))
+}
+
 pub const RECENT_ITEMS_RANGE: (i64, i64) = (0, 20);
 pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
 /// The Preview Font Size slider's range (`SettingsDialog.svelte`: 8-24; a
@@ -1435,6 +1490,30 @@ pub fn visible_sections_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `isValidNumericSetting`: a persisted number must be a finite JSON
+    /// number, whole where a count is meant, and in range (zero is the
+    /// preview sizes' default); keys without a rule are not judged.
+    #[test]
+    fn persisted_numbers_are_judged_by_their_rule() {
+        use serde_json::json;
+        let ok = |k: &str, v: serde_json::Value| persisted_number_ok(k, &v);
+        assert!(ok("listViewColumns", json!(4)) && ok("listViewColumns", json!(0)));
+        assert!(!ok("listViewColumns", json!(2.5)), "fractional count");
+        assert!(!ok("listViewColumns", json!(7)) && !ok("listViewColumns", json!(-1)));
+        assert!(
+            !ok("listViewColumns", json!("4")),
+            "a string is not a number"
+        );
+        assert!(!ok("zoomLevel", json!(null)));
+        assert!(!ok("zoomLevel", json!(1e308)), "huge");
+        assert!(ok("previewPaneWidth", json!(0)) && !ok("previewPaneWidth", json!(1)));
+        assert!(
+            ok("listColumnMaxWidth", json!(100.5)),
+            "sizes may be fractional"
+        );
+        assert!(ok("theme", json!(42)), "not a numeric key");
+    }
 
     #[test]
     fn the_ai_section_comes_first_and_answers_its_search_terms() {

@@ -81,13 +81,17 @@ fn object_of(settings: &Settings) -> Map<String, Value> {
 }
 
 /// Settings from a persisted object, key by key: a value that does not fit
-/// its key keeps that key's default. The result is sanitized.
+/// its key, or a number its rule rejects (`NUMERIC_SETTINGS`), keeps that
+/// key's default. The result is sanitized.
 pub fn settings_from(file: &Map<String, Value>) -> Settings {
     let mut merged = object_of(&Settings::default());
     for (key, value) in file {
         let Some(slot) = merged.get_mut(key) else {
             continue;
         };
+        if !crate::domain::settings::persisted_number_ok(key, value) {
+            continue;
+        }
         let previous = std::mem::replace(slot, value.clone());
         if serde_json::from_value::<Settings>(Value::Object(merged.clone())).is_err() {
             merged.insert(key.clone(), previous);
@@ -538,11 +542,14 @@ mod tests {
         let (mut file, settings, fate) = SettingsFile::load(path.clone(), Some(&legacy));
         assert_eq!(fate, Legacy::Pending);
         assert!(settings.show_hidden);
-        assert_eq!(settings.zoom_level, 200, "legacy values are sanitized");
+        assert_eq!(
+            settings.zoom_level, 100,
+            "an out-of-range legacy number keeps its default"
+        );
         file.save(&settings).unwrap();
         let on_disk = read(&path);
         assert_eq!(on_disk["theme"], json!("dark"));
-        assert_eq!(on_disk["zoomLevel"], json!(200));
+        assert_eq!(on_disk.get("zoomLevel"), None, "the default is not written");
         // With no legacy state there is nothing to seed.
         let other = dir.path().join("other.json");
         let (_, s, fate) = SettingsFile::load(other.clone(), None);
@@ -571,9 +578,67 @@ mod tests {
             crate::domain::preview::DockMode::Right
         );
         assert_eq!(repaired.preview_pane_position, "right");
-        assert_eq!(repaired.preview_pane_width, 600.0);
+        assert_eq!(
+            repaired.preview_pane_width, 0.0,
+            "out of range: the default width (strict, as normalizeSettings)"
+        );
         assert_eq!(repaired.preview_pane_height, 0.0, "zero keeps the default");
         assert_eq!(repaired.preview_font_size, 12.0);
+    }
+
+    /// `numeric-settings.spec.ts`: persisted numbers are validated
+    /// strictly (`normalizeSettings` + `isValidNumericSetting`). One that
+    /// is fractional where a count is meant, out of range or not finite
+    /// keeps its default instead of being clamped; valid legacy values
+    /// stay readable.
+    #[test]
+    fn malformed_persisted_numbers_keep_their_defaults() {
+        let from = |v: Value| match v {
+            Value::Object(m) => settings_from(&m),
+            _ => unreachable!(),
+        };
+        let legacy = from(json!({"listViewColumns": 4, "listColumnMaxWidth": 100}));
+        assert_eq!(
+            (legacy.list_view_columns, legacy.list_column_max_width),
+            (4, 100.0)
+        );
+        let bad = from(json!({
+            "listViewColumns": 2.5, "previewPaneWidth": 1, "showPreviewPane": true
+        }));
+        assert_eq!(bad.list_view_columns, 0, "2.5 columns is Auto");
+        assert_eq!(
+            bad.preview_pane_width, 0.0,
+            "a 1px preview is the default width"
+        );
+        assert!(bad.show_preview_pane, "the valid keys beside them stay");
+        let out = from(json!({
+            "listViewColumns": 7, "zoomLevel": 900, "recentItemsCount": 25,
+            "previewPaneWidth": 5000, "millerLayers": 1.5, "terminalPanelHeight": 20
+        }));
+        let d = Settings::default();
+        assert_eq!(
+            (
+                out.list_view_columns,
+                out.zoom_level,
+                out.recent_items_count,
+                out.preview_pane_width,
+                out.miller_layers,
+                out.terminal_panel_height
+            ),
+            (
+                d.list_view_columns,
+                d.zoom_level,
+                d.recent_items_count,
+                d.preview_pane_width,
+                d.miller_layers,
+                d.terminal_panel_height
+            )
+        );
+        // Zero is the preview size's "default" sentinel.
+        assert_eq!(
+            from(json!({"previewPaneHeight": 0})).preview_pane_height,
+            0.0
+        );
     }
 
     #[cfg(unix)]

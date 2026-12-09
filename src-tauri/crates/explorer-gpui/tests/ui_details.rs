@@ -930,6 +930,7 @@ fn leaving_details_retires_the_drag_and_its_widths(cx: &mut TestAppContext) {
 /// focused separator draws one), the list itself, or neither.
 #[derive(Debug, PartialEq)]
 enum Stop {
+    Nav(usize),
     Separator(usize),
     List,
     Elsewhere,
@@ -942,16 +943,22 @@ fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
     }) {
         return Stop::List;
     }
+    let nav = (0..explorer_gpui::ui::pane::NAV_BUTTONS)
+        .find(|i| with_window(cx, fx, |w, cx| pane.read(cx).nav_focus(*i).is_focused(w)));
+    if let Some(i) = nav {
+        return Stop::Nav(i);
+    }
     (0..8)
         .find(|i| find(cx, fx, ("col-sep-ring", *i)).is_some())
         .map_or(Stop::Elsewhere, Stop::Separator)
 }
 
-/// The page's Tab order in Details: the header's separators, then the rows
-/// (`DetailsView.svelte`: `role="separator" tabindex="0"`, then the grid
-/// or its focused row). Tab walks through the separators to the list and
-/// Shift+Tab back, so the keyboard never stays among the separators, and
-/// on the list the arrows move the cursor instead of resizing Name.
+/// The page's Tab order in a Details pane: the navigation bar's buttons,
+/// the header's separators, then the rows (`NavigationBar.svelte`'s
+/// `.nav-btn`s; `DetailsView.svelte`: `role="separator" tabindex="0"`,
+/// then the grid or its focused row). Tab walks through them to the list
+/// and Shift+Tab back, so the keyboard never stays among the separators,
+/// and on the list the arrows move the cursor instead of resizing Name.
 #[gpui_kit::test]
 fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
     let fx = fixture(cx, |_| {});
@@ -964,14 +971,23 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
         .take_while(|i| find(cx, &fx, id(format!("resize-{i}"))).is_some())
         .count();
     assert!(separators >= 2, "the header draws separators");
+    let buttons: Vec<usize> = ["back", "forward", "up", "refresh"]
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| find(cx, &fx, id(**b)).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    assert!(!buttons.is_empty(), "the bar draws its buttons");
+    let stops = buttons.len() + separators;
     let mut forward = Vec::new();
-    for _ in 0..=separators {
+    for _ in 0..=stops {
         keys(cx, &fx, "tab");
         forward.push(stop(cx, &fx));
     }
-    let mut want: Vec<Stop> = (0..separators).map(Stop::Separator).collect();
+    let mut want: Vec<Stop> = buttons.iter().map(|i| Stop::Nav(*i)).collect();
+    want.extend((0..separators).map(Stop::Separator));
     want.push(Stop::List);
-    assert_eq!(forward, want, "Tab: the separators, then the rows");
+    assert_eq!(forward, want, "Tab: the bar, the separators, then the rows");
 
     let name_w = width_of(cx, &fx, 0);
     let at = cursor(cx, &fx);
@@ -981,11 +997,12 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
     assert_eq!(width_of(cx, &fx, 0), name_w, "Name was not resized");
 
     let mut back = Vec::new();
-    for _ in 0..=separators {
+    for _ in 0..=stops {
         keys(cx, &fx, "shift-tab");
         back.push(stop(cx, &fx));
     }
     let mut want: Vec<Stop> = (0..separators).rev().map(Stop::Separator).collect();
+    want.extend(buttons.iter().rev().map(|i| Stop::Nav(*i)));
     want.push(Stop::List);
     assert_eq!(back, want, "Shift+Tab: back through them to the rows");
 }

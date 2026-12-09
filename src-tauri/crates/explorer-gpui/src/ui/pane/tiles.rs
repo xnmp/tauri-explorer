@@ -231,6 +231,14 @@ impl PaneView {
 
     /// `InlineNewFolder variant="tiles"`: the create tile in the first cell,
     /// tinted with the accent (15%), the editor under the tile-sized icon.
+    /// Whether tiles draw the selection underline (`.tile-item`), which
+    /// takes its height on every tile, selected or not.
+    fn tile_bar(&self) -> bool {
+        self.layout
+            .as_ref()
+            .is_none_or(|lt| lt.row_style.other_selected.bar)
+    }
+
     fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let layout = self.state.tile_layout;
         let (icon, error) = self.create_parts(layout.icon(), tk);
@@ -247,16 +255,30 @@ impl PaneView {
             .px(tk.px(layout.inset_x))
             .rounded(tk.px(6.))
             .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
-            // A real tile's height: in one column the grid measures its
-            // row pitch from this first row.
-            .min_h(tk.px(layout.height))
+            .when(self.tile_bar(), |d| {
+                d.border_b(tk.px(thumbnails::TILE_SELECTION_BAR))
+                    .border_color(transparent_black())
+            })
+            // A real tile's parts, rounded alike (its icon, then the name
+            // block holding the editor, and the underline's room), so it is a real tile's height at
+            // every zoom: in one column the grid measures its row pitch
+            // from this first row.
             .child(icon)
-            .children(
-                self.edit_input
-                    .as_ref()
-                    .map(|(input, _)| div().w_full().child(self.editor(input, cx))),
+            .child(
+                div()
+                    .id("create-name")
+                    .h(tk.px(thumbnails::TILE_NAME_BLOCK))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .children(
+                        self.edit_input
+                            .as_ref()
+                            .map(|(input, _)| div().w_full().child(self.editor(input, cx))),
+                    )
+                    .children(error.map(|e| Self::create_error(e, tk))),
             )
-            .children(error.map(|e| Self::create_error(e, tk)))
             .into_any_element()
     }
 
@@ -318,10 +340,7 @@ impl PaneView {
                 .into_any_element()
         };
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
-        let draw_bar = self
-            .layout
-            .as_ref()
-            .is_none_or(|lt| lt.row_style.other_selected.bar);
+        let draw_bar = self.tile_bar();
         let tile_radius = if draw_bar { 12.0 } else { row_radius };
         Some(
             self.row_shell(pos, selected, tk, cx)

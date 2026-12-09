@@ -987,6 +987,7 @@ impl WorkspaceView {
                     self.close_filter(cx);
                     self.model.focus_pane(id);
                     self.sync_preview(cx);
+                    cx.notify();
                 }
             }
             // A pane's first folder is a visit too: the WebView's
@@ -2478,6 +2479,7 @@ impl WorkspaceView {
         id: PaneId,
         tk: &Tokens,
         lt: &LayoutTokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pane_id = id;
@@ -2498,6 +2500,12 @@ impl WorkspaceView {
         let btn_size = lt.toolbar.button_size;
         let btn_radius = lt.toolbar.button_radius;
         let btn_border = lt.toolbar.button_border;
+        // `.nav-btn`s are `<button>`s: Tab stops (the pane's own, so focus
+        // there activates it) that Enter and Space press.
+        let stops: Vec<FocusHandle> = (0..crate::ui::pane::NAV_BUTTONS)
+            .map(|i| pane.read(cx).nav_focus(i).clone())
+            .collect();
+        let keyboard = window.last_input_was_keyboard();
         let button = |id: &'static str,
                       icon: &'static str,
                       enabled: bool,
@@ -2505,10 +2513,47 @@ impl WorkspaceView {
                       cmd: CommandId,
                       cx: &mut Context<Self>| {
             let hover = tk.c(|t| t.hover);
+            let stop = &stops[match cmd {
+                CommandId::GoBack => 0,
+                CommandId::GoForward => 1,
+                CommandId::GoUp => 2,
+                _ => 3,
+            }];
+            // `.nav-btn:focus-visible`: a 2px `--focus-stroke-outer`
+            // outline 1px outside the button.
+            let ring = (keyboard && stop.is_focused(window)).then(|| {
+                div()
+                    .id("nav-focus-ring")
+                    .test_support()
+                    .absolute()
+                    .top(-tk.px(3.))
+                    .left(-tk.px(3.))
+                    .right(-tk.px(3.))
+                    .bottom(-tk.px(3.))
+                    .rounded(tk.px(btn_radius + 3.))
+                    .border(tk.px(2.))
+                    .border_color(tk.c(|t| t.focus_stroke))
+            });
             // `.nav-btn`: 28px square, 8px radius (Compact / Ledger: 24px).
             div()
                 .id(id)
                 .test_support()
+                .track_focus(stop)
+                .relative()
+                // A press keeps the keyboard where it was (the list): the
+                // page's pane click hands focus back to it.
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                    let k = &e.keystroke;
+                    if (k.key == "enter" || k.key == "space") && !k.modifiers.modified() {
+                        cx.stop_propagation();
+                        if enabled {
+                            this.activate_pane(pane_id, w, cx);
+                            this.run(cmd, w, cx);
+                        }
+                    }
+                }))
+                .children(ring)
                 .flex_none()
                 .size(tk.px(btn_size))
                 .flex()
@@ -3109,7 +3154,7 @@ impl Render for WorkspaceView {
             for id in &pane_ids {
                 let graph_shown = self.panes[id].read(cx).graph().is_some();
                 if !graph_shown {
-                    let bar = self.render_nav_bar(*id, &tk, &lt, cx);
+                    let bar = self.render_nav_bar(*id, &tk, &lt, window, cx);
                     navs.insert(*id, bar);
                 }
             }

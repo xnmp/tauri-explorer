@@ -420,28 +420,35 @@ fn tab_into_the_list_reveals_the_cursor_and_a_press_does_not(cx: &mut TestAppCon
     let fx = fixture(cx, 400, (1100., 700.), |_| {});
     run(cx, &fx, CommandId::ViewList);
     let r = flow_rows(cx, &fx);
-    let away = |cx: &mut TestAppContext| {
-        keys(cx, &fx, "ctrl-end");
-        assert_eq!(cursor(cx, &fx), Some(399));
-        wheel_px(cx, &fx, 0., -1_000_000.);
-        assert_eq!(flow_offset(cx, &fx), 0.);
-        assert!(entry(cx, &fx, &name(399)).is_none(), "scrolled out of view");
-        with_window(cx, &fx, |w, cx| w.blur(cx));
-        settle(cx, &fx);
-    };
     let focused = |cx: &mut TestAppContext| {
         let p = pane(cx, &fx);
         with_window(cx, &fx, |w, cx| p.read(cx).focus_handle_ref().is_focused(w))
     };
+    let away = |cx: &mut TestAppContext, leave: &str| {
+        keys(cx, &fx, "ctrl-end");
+        assert_eq!(cursor(cx, &fx), Some(399));
+        if leave == "shift-tab" {
+            // Back to the navigation bar's last button.
+            keys(cx, &fx, "shift-tab");
+        }
+        wheel_px(cx, &fx, 0., -1_000_000.);
+        assert_eq!(flow_offset(cx, &fx), 0.);
+        assert!(entry(cx, &fx, &name(399)).is_none(), "scrolled out of view");
+        if leave == "blur" {
+            with_window(cx, &fx, |w, cx| w.blur(cx));
+            settle(cx, &fx);
+        }
+        assert!(!focused(cx), "the keyboard is elsewhere");
+    };
 
-    away(cx);
+    away(cx, "shift-tab");
     keys(cx, &fx, "tab");
     assert!(focused(cx), "Tab reaches the list");
     let last = entry(cx, &fx, &name(399)).expect("Tab reveals the cursor");
     assert!(last.right() <= list_box(cx, &fx).right() + px(1.));
     assert!(flow_offset(cx, &fx) > 0.);
 
-    away(cx);
+    away(cx, "blur");
     let gap = {
         let a = entry(cx, &fx, &name(r)).expect("the second column");
         point(a.left() - px(6.), a.top() + px(4.))
@@ -473,6 +480,115 @@ fn tab_into_the_list_reveals_the_cursor_and_a_press_does_not(cx: &mut TestAppCon
         .to_platform_input(),
     );
     assert_eq!(flow_offset(cx, &fx), 0.);
+}
+
+/// Tab leaves the list for the next stop in the window's order (the
+/// navigation bar's buttons, `NavigationBar.svelte`), in List and Tiles
+/// too, and leaving does not scroll it. With no other stop to go to, Tab
+/// keeps the keyboard on the list and does not snap the scroll back to
+/// the cursor either.
+#[gpui_kit::test]
+fn tab_leaves_the_list_without_snapping_its_scroll(cx: &mut TestAppContext) {
+    for (view, address_bar) in [
+        (CommandId::ViewList, true),
+        (CommandId::ViewTiles, true),
+        (CommandId::ViewList, false),
+        (CommandId::ViewTiles, false),
+    ] {
+        let fx = fixture(cx, 400, (1100., 700.), |s| s.show_address_bar = address_bar);
+        run(cx, &fx, view);
+        let first = entry(cx, &fx, &name(0)).expect("drawn");
+        click(cx, &fx, first.center());
+        assert_eq!(cursor(cx, &fx), Some(0));
+        wheel_px(cx, &fx, 0., 6000.);
+        assert!(
+            entry(cx, &fx, &name(0)).is_none(),
+            "{view:?}: wheeled away from the cursor"
+        );
+        let p = pane(cx, &fx);
+        let on_list = |cx: &mut TestAppContext| {
+            let p = p.clone();
+            with_window(cx, &fx, move |w, cx| {
+                p.read(cx).focus_handle_ref().is_focused(w)
+            })
+        };
+        for key in ["tab", "shift-tab"] {
+            keys(cx, &fx, key);
+            assert_eq!(
+                on_list(cx),
+                !address_bar,
+                "{view:?} {key}: the keyboard left the list for the bar's buttons"
+            );
+            assert!(
+                entry(cx, &fx, &name(0)).is_none(),
+                "{view:?} {key}: the scroll stayed"
+            );
+            if address_bar {
+                // Back onto the list for the next key.
+                let other = if key == "tab" { "shift-tab" } else { "tab" };
+                keys(cx, &fx, other);
+                assert!(on_list(cx), "{view:?}: {other} comes back to the list");
+                wheel_px(cx, &fx, 0., 6000.);
+            }
+        }
+    }
+}
+
+/// The navigation bar's buttons are `<button>`s (`NavigationBar.svelte`):
+/// Tab reaches them, they draw the `:focus-visible` ring, and Enter and
+/// Space press them; a pointer press leaves the keyboard on the list.
+#[gpui_kit::test]
+fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join("sub/in.txt"), "x").unwrap();
+        },
+        (1100., 700.),
+        |_| {},
+    );
+    let p = pane(cx, &fx);
+    let at = |cx: &mut TestAppContext| p.read_with(cx, |p, _| p.state.path().to_string());
+    let root = s(&fx.root);
+    let sub = s(&fx.root.join("sub"));
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+    assert_eq!(at(cx), sub);
+    let on = |cx: &mut TestAppContext, i: usize| {
+        let p = p.clone();
+        with_window(cx, &fx, move |w, cx| p.read(cx).nav_focus(i).is_focused(w))
+    };
+    let on_list = |cx: &mut TestAppContext| {
+        let p = p.clone();
+        with_window(cx, &fx, move |w, cx| {
+            p.read(cx).focus_handle_ref().is_focused(w)
+        })
+    };
+
+    keys(cx, &fx, "tab");
+    assert!(on(cx, 0), "Tab from the list wraps to Back");
+    assert!(
+        find(cx, &fx, "nav-focus-ring").is_some(),
+        "the keyboard ring"
+    );
+    keys(cx, &fx, "enter");
+    assert_eq!(at(cx), root, "Enter pressed Back");
+    assert!(on(cx, 0), "the button keeps the keyboard");
+    keys(cx, &fx, "tab");
+    assert!(on(cx, 1));
+    keys(cx, &fx, "space");
+    assert_eq!(at(cx), sub, "Space pressed Forward");
+
+    // A press runs the button and leaves the keyboard on the list.
+    keys(cx, &fx, "shift-tab");
+    keys(cx, &fx, "shift-tab");
+    assert!(on_list(cx), "Shift+Tab wraps back to the list");
+    let up = find(cx, &fx, "up").expect("the Up button");
+    click(cx, &fx, up.center());
+    assert_eq!(at(cx), root, "the press went up");
+    assert!(on_list(cx), "the list kept the keyboard");
+    assert!(find(cx, &fx, "nav-focus-ring").is_none());
 }
 
 /// "short scrollport keeps four reachable slots" (DV-PR1-1): a List pane
@@ -656,6 +772,99 @@ fn panes(cx: &mut TestAppContext, fx: &Fixture) -> Vec<Entity<PaneView>> {
             .filter_map(|id| ws.pane(id).cloned())
             .collect()
     })
+}
+
+/// Tab across split panes makes the pane it reaches the active one
+/// (`ExplorerPane.svelte`'s `onfocusincapture` → `setActivePane`), so the
+/// arrows, F2 and New Folder all act on the pane the keyboard is in.
+#[gpui_kit::test]
+fn tab_into_the_other_split_pane_makes_it_the_active_one(cx: &mut TestAppContext) {
+    use explorer_gpui::model::pane::InlineEdit;
+    // With the address bar, Tab reaches the other pane's bar first;
+    // without it, its separators or its list.
+    for (view, address_bar) in [
+        (CommandId::ViewDetails, true),
+        (CommandId::ViewList, true),
+        (CommandId::ViewTiles, true),
+        (CommandId::ViewDetails, false),
+        (CommandId::ViewList, false),
+        (CommandId::ViewTiles, false),
+    ] {
+        let fx = fixture(cx, 5, (1300., 700.), |s| s.show_address_bar = address_bar);
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-shift-d");
+        let both = panes(cx, &fx);
+        assert_eq!(both.len(), 2, "{view:?}: split");
+        let root = s(&fx.root);
+        for p in &both {
+            p.update(cx, |p, cx| p.navigate(&root, cx));
+        }
+        settle(cx, &fx);
+        let (left, right) = (both[0].clone(), both[1].clone());
+        let right_id = right.read_with(cx, |p, _| p.id);
+        let at = scoped_entry(cx, &fx, right_id, &name(0))
+            .expect("in the right pane")
+            .center();
+        click(cx, &fx, at);
+        keys(cx, &fx, "end");
+        let right_cursor = right.read_with(cx, |p, _| p.state.cursor());
+        let active = |cx: &mut TestAppContext| {
+            fx.ws
+                .read_with(cx, |ws, _| ws.active_pane())
+                .read_with(cx, |p, _| p.id)
+        };
+        assert_eq!(active(cx), right_id);
+        let in_pane = |cx: &mut TestAppContext, p: &Entity<PaneView>| {
+            let p = p.clone();
+            with_window(cx, &fx, move |w, cx| p.read(cx).holds_focus(w, cx))
+        };
+        let on_list = |cx: &mut TestAppContext, p: &Entity<PaneView>| {
+            let p = p.clone();
+            with_window(cx, &fx, move |w, cx| {
+                p.read(cx).focus_handle_ref().is_focused(w)
+            })
+        };
+        let mut reached = false;
+        for step in 0..24 {
+            keys(cx, &fx, "tab");
+            for p in [&left, &right] {
+                if in_pane(cx, p) {
+                    let id = p.read_with(cx, |p, _| p.id);
+                    assert_eq!(
+                        active(cx),
+                        id,
+                        "{view:?}, Tab {step}: the pane the keyboard is in is active"
+                    );
+                }
+            }
+            if on_list(cx, &left) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "{view:?}: Tab reaches the left list");
+
+        keys(cx, &fx, "down");
+        assert!(
+            left.read_with(cx, |p, _| p.state.cursor()).is_some(),
+            "{view:?}: the arrows move the left cursor"
+        );
+        assert_eq!(right.read_with(cx, |p, _| p.state.cursor()), right_cursor);
+        keys(cx, &fx, "ctrl-shift-n");
+        assert!(
+            matches!(
+                left.read_with(cx, |p, _| p.state.edit.clone()),
+                Some(InlineEdit::Create { .. })
+            ),
+            "{view:?}: New Folder names in the left pane"
+        );
+        assert!(right.read_with(cx, |p, _| p.state.edit.is_none()));
+        keys(cx, &fx, "escape");
+        keys(cx, &fx, "f2");
+        assert!(draft(cx, &left).is_some(), "{view:?}: F2 renames there");
+        assert!(draft(cx, &right).is_none());
+        keys(cx, &fx, "escape");
+    }
 }
 
 /// `rename-per-pane.spec` (#1960): both split panes on one folder; F2
@@ -2317,25 +2526,52 @@ fn a_resize_while_naming_a_new_folder_keeps_its_editor_in_view(cx: &mut TestAppC
     }
 }
 
+fn near(a: Pixels, b: Pixels, tolerance: f32) -> bool {
+    (f32::from(a) - f32::from(b)).abs() <= tolerance
+}
+
 /// Batch DV review: in a one-column Tiles pane the create tile is a real
-/// tile's height, so the grid's measured row pitch (from row 0) still fits
-/// every tile: no tile overlaps another, Folder Peek on and off.
+/// tile's height at every zoom, so the grid's measured row pitch (from row
+/// 0) still fits every tile: the rows keep one pitch and no tile overlaps
+/// another, Folder Peek on and off.
 #[gpui_kit::test]
 fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut TestAppContext) {
-    for width in [330., 380.] {
-        for peek in [true, false] {
-            let fx = fixture(cx, 12, (width, 700.), |s| s.folder_peek = peek);
-            run(cx, &fx, CommandId::ViewTiles);
-            keys(cx, &fx, "ctrl-shift-n");
-            assert!(find(cx, &fx, "create-row").is_some());
-            let p = pane(cx, &fx);
-            let surface = cx
-                .update_window(fx.handle, |_, w, cx| {
-                    common::layout::pane_surface(w, p.read(cx), cx)
-                })
-                .unwrap();
-            common::layout::assert_clean(&surface, &format!("{width}px, peek {peek}, creating"));
-            keys(cx, &fx, "escape");
+    for zoom in [100., 125., 150., 200.] {
+        for width in [330., 380.] {
+            for peek in [true, false] {
+                let tag = format!("{zoom}%, {width}px, peek {peek}");
+                // The same design width at every zoom: a one-column pane.
+                let fx = fixture(cx, 12, (width * zoom as f32 / 100., 700.), |s| {
+                    s.folder_peek = peek;
+                    s.zoom_level = zoom;
+                });
+                run(cx, &fx, CommandId::ViewTiles);
+                keys(cx, &fx, "ctrl-shift-n");
+                let create = find(cx, &fx, "create-row").expect("the create tile");
+                let (a, b) = (
+                    entry(cx, &fx, &name(0)).expect("row 1"),
+                    entry(cx, &fx, &name(1)).expect("row 2"),
+                );
+                assert!(near(a.left(), b.left(), 0.5), "{tag}: one column");
+                assert!(
+                    near(create.size.height, a.size.height, 0.5),
+                    "{tag}: the create tile is {:?} tall, a tile {:?}",
+                    create.size.height,
+                    a.size.height
+                );
+                assert!(
+                    near(a.top() - create.top(), b.top() - a.top(), 0.5),
+                    "{tag}: one pitch: {create:?} {a:?} {b:?}"
+                );
+                let p = pane(cx, &fx);
+                let surface = cx
+                    .update_window(fx.handle, |_, w, cx| {
+                        common::layout::pane_surface(w, p.read(cx), cx)
+                    })
+                    .unwrap();
+                common::layout::assert_clean(&surface, &format!("{tag}, creating"));
+                keys(cx, &fx, "escape");
+            }
         }
     }
 }

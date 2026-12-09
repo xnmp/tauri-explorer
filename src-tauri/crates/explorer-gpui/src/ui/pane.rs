@@ -183,6 +183,10 @@ impl Column {
 pub const DETAILS_INSET: f32 = 16.0;
 pub const SELECTION_BAR: f32 = 3.0;
 
+/// The navigation bar's buttons that take the keyboard: Back, Forward, Up
+/// and Refresh (`NavigationBar.svelte`'s `.nav-btn`s).
+pub const NAV_BUTTONS: usize = 4;
+
 /// Tab or Shift+Tab with the list itself focused: the keyboard moves on
 /// from where the page has the rows, after the Details separators.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -361,9 +365,13 @@ pub struct PaneView {
     /// cannot be that stop; this one is painted last and hands its focus
     /// to the list.
     list_stop: FocusHandle,
-    /// The list stop's focus listener, registered on the first frame (it
-    /// needs the window).
-    list_stop_listener: Option<Subscription>,
+    /// The navigation bar's buttons' Tab stops (Back, Forward, Up,
+    /// Refresh), owned here because the page's bar is part of its pane:
+    /// focus arriving on one activates this pane. The workspace draws them.
+    nav_focus: [FocusHandle; NAV_BUTTONS],
+    /// The focus listeners, registered on the first frame (they need the
+    /// window).
+    focus_listeners: Vec<Subscription>,
     /// The separator drawing its keyboard ring (`:focus-visible`), set each
     /// frame. A press never focuses a separator, so only keys show it.
     separator_ring: Option<usize>,
@@ -534,7 +542,8 @@ impl PaneView {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
             list_stop: cx.focus_handle().tab_stop(true),
-            list_stop_listener: None,
+            nav_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            focus_listeners: Vec::new(),
             separator_ring: None,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
@@ -621,6 +630,7 @@ impl PaneView {
     /// or its graph).
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
+            || self.nav_focus.iter().any(|h| h.is_focused(window))
             || self
                 .graph()
                 .is_some_and(|g| g.read(cx).focus_handle(cx).contains_focused(window, cx))
@@ -1810,11 +1820,17 @@ impl PaneView {
         } else {
             window.focus_next(cx);
         }
+        // No other stop: the keyboard stays on the list, and since focus
+        // did not move, nothing is revealed. Restored before the frame, so
+        // the list stop's listener never sees it.
+        if self.list_stop.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
     }
 
-    /// Registers the list stop's focus listener once a window is at hand.
+    /// Registers the focus listeners once a window is at hand.
     fn listen_for_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.list_stop_listener.is_some() {
+        if !self.focus_listeners.is_empty() {
             return;
         }
         // Only Tab reaches the list's stop (it has no area to press). The
@@ -1823,11 +1839,27 @@ impl PaneView {
         // hand-backs (a press, a tab switch, a closed dialog) leave the
         // scroll where it is: the page focuses rows and panes there with
         // `preventScroll` (`L:trace-virtual-viewport`).
-        self.list_stop_listener = Some(cx.on_focus(&self.list_stop, window, |this, w, cx| {
+        let mut listeners = vec![cx.on_focus(&self.list_stop, window, |this, w, cx| {
             this.focus.focus(w, cx);
             this.reveal_cursor_by_keyboard();
             cx.notify();
+        })];
+        // Focus arriving anywhere in the pane makes it the active one
+        // (`ExplorerPane.svelte`'s `onfocusincapture`: `setActivePane`):
+        // its list, separators, list stop and editors, and its bar's
+        // buttons, drawn by the workspace but the pane's own.
+        listeners.push(cx.on_focus_in(&self.focus, window, |_, _, cx| {
+            cx.emit(PaneEvent::Activated)
         }));
+        for handle in &self.nav_focus {
+            listeners.push(cx.on_focus(handle, window, |_, _, cx| cx.emit(PaneEvent::Activated)));
+        }
+        self.focus_listeners = listeners;
+    }
+
+    /// The Tab stop of the navigation bar's button `i` (see [`NAV_BUTTONS`]).
+    pub fn nav_focus(&self, i: usize) -> &FocusHandle {
+        &self.nav_focus[i]
     }
 
     /// Gives the keyboard to column `i`'s separator (its Tab stop), where

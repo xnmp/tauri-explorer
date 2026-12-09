@@ -21,10 +21,6 @@ const isAvailable = typeof localStorage !== "undefined";
  */
 export const EXPLORER_BG_RGBA_KEY = "explorer-bg-rgba";
 
-/** localStorage key of the settings cache. The keybindings store also reads
- *  its presence as the mark of an existing install (#2104). */
-export const SETTINGS_STORAGE_KEY = "explorer-settings";
-
 /**
  * Load a value from localStorage, returning the default if not found or invalid.
  */

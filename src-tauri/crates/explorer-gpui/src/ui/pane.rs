@@ -1586,6 +1586,14 @@ impl PaneView {
         self.rename_hint = None;
     }
 
+    /// The inline rename/create box has the keyboard: an exclusive field
+    /// (#1960), which keeps every window command for itself.
+    pub fn edit_focused(&self, window: &Window, cx: &App) -> bool {
+        self.edit_input
+            .as_ref()
+            .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     /// Identifies the open editor: a commit result applies only to the
     /// editor that started it, never to one opened since.
     fn editor_id(&self) -> Option<EntityId> {

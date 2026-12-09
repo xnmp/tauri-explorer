@@ -3596,3 +3596,31 @@ fn window_shortcuts_in_the_rename_box_stay_with_it(cx: &mut TestAppContext) {
         "the list's Ctrl+T still works"
     );
 }
+
+/// Review C: a command the rename box keeps for itself is not run, so it is
+/// not recorded in the recent-actions trail either (the WebView records
+/// nothing for keys its exclusive field passes).
+#[gpui_kit::test]
+fn a_command_kept_by_the_rename_box_is_not_recorded(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::CommandId;
+    let key = "view.toggleStatusBar";
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    let shown = cx.read(|cx| AppState::get(cx).settings.show_status_bar);
+    cx.dispatch_action(fx.handle, Run(CommandId::ToggleStatusBar));
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.show_status_bar),
+        shown,
+        "the rename box kept it"
+    );
+    assert!(
+        !explorer_platform::recent_actions::render().contains(key),
+        "not run, so not in the trail"
+    );
+    press(cx, &fx, "escape");
+    cx.dispatch_action(fx.handle, Run(CommandId::ToggleStatusBar));
+    settle(cx, &fx);
+    assert!(explorer_platform::recent_actions::render().contains(key));
+}

@@ -3134,8 +3134,13 @@ impl Render for WorkspaceView {
             // The recent-actions trail (#1688): every command run, by its
             // WebView id only, wherever in the window it is handled; like
             // `executeCommand`, only one whose `when` admits it.
-            .capture_action(cx.listener(|this, a: &Run, _, cx| {
-                if !this.modal_open() && available(a.0, this.availability(cx)) {
+            // A command the rename box keeps (an exclusive field) is not
+            // run, so not recorded either.
+            .capture_action(cx.listener(|this, a: &Run, window, cx| {
+                if !this.modal_open()
+                    && !this.active_pane().read(cx).edit_focused(window, cx)
+                    && available(a.0, this.availability(cx))
+                {
                     explorer_platform::recent_actions::record(
                         crate::domain::commands::spec(a.0).key,
                     )

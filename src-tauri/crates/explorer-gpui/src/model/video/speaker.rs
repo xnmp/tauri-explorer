@@ -71,8 +71,14 @@ fn credit_frames(counter: &AtomicU64, generation: u64, frames: u64) -> bool {
     let tag = tagged(generation, 0) & !FRAMES;
     counter
         .try_update(Ordering::SeqCst, Ordering::SeqCst, |current| {
-            (current & !FRAMES == tag)
-                .then(|| tagged(generation, (current & FRAMES).saturating_add(frames)))
+            // Saturates at 2^40 frames (eight months at 48 kHz) rather
+            // than wrap into the tag.
+            (current & !FRAMES == tag).then(|| {
+                tagged(
+                    generation,
+                    (current & FRAMES).saturating_add(frames).min(FRAMES),
+                )
+            })
         })
         .is_ok()
 }
@@ -125,7 +131,7 @@ impl Shared {
             OutputState::Playing
         } else {
             match ended {
-                Some(true) => OutputState::Failed("The decoded audio could not be played".into()),
+                Some(true) => OutputState::SoundFailed,
                 Some(false) => OutputState::Drained,
                 None => return,
             }
@@ -136,9 +142,13 @@ impl Shared {
         }
     }
 
+    fn progress(&self) -> u64 {
+        self.frames.load(Ordering::SeqCst) & FRAMES
+    }
+
     fn played(&self) -> f64 {
         heard(
-            self.frames.load(Ordering::SeqCst) & FRAMES,
+            self.progress(),
             self.rate.load(Ordering::SeqCst),
             f64::from_bits(self.latency.load(Ordering::SeqCst)),
         )
@@ -187,6 +197,10 @@ impl AudioOutput for Output {
 
     fn played(&self) -> f64 {
         self.shared.played()
+    }
+
+    fn progress(&self) -> u64 {
+        self.shared.progress()
     }
 
     fn state(&self) -> OutputState {
@@ -421,6 +435,16 @@ mod tests {
         assert_eq!(shared.state(), OutputState::Playing);
     }
 
+    /// The frame count saturates; it never carries into the generation.
+    #[test]
+    fn the_frame_count_saturates_below_its_tag() {
+        let counter = AtomicU64::new(tagged(7, FRAMES - 5));
+        assert!(credit_frames(&counter, 7, 10));
+        assert_eq!(counter.load(Ordering::SeqCst), tagged(7, FRAMES));
+        assert!(credit_frames(&counter, 7, 1), "still its generation's");
+        assert!(!credit_frames(&counter, 8, 1));
+    }
+
     /// A sound that fails ends with its generation; a failed device is
     /// final.
     #[test]
@@ -428,7 +452,7 @@ mod tests {
         let shared = Shared::new(1.0);
         let first = shared.next_generation();
         shared.credit(first, 0, Some(true));
-        assert!(matches!(shared.state(), OutputState::Failed(_)));
+        assert_eq!(shared.state(), OutputState::SoundFailed);
         let second = shared.next_generation();
         assert_eq!(shared.state(), OutputState::Starting);
         shared.credit(second, 100, None);

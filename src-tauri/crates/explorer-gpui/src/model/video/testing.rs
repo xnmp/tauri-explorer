@@ -55,6 +55,8 @@ pub struct FakeMedia {
     /// Where the video data ends, before the probed duration (a truncated
     /// file).
     pub data_end: Option<f64>,
+    /// Its sound fails to decode.
+    pub fail_audio: bool,
 }
 
 impl FakeMedia {
@@ -65,6 +67,7 @@ impl FakeMedia {
             fail_decode: false,
             slow_probe: false,
             data_end: None,
+            fail_audio: false,
         }
     }
 
@@ -75,6 +78,7 @@ impl FakeMedia {
             fail_decode: false,
             slow_probe: false,
             data_end: None,
+            fail_audio: false,
         }
     }
 
@@ -85,6 +89,11 @@ impl FakeMedia {
 
     pub fn slow_probe(mut self) -> Self {
         self.slow_probe = true;
+        self
+    }
+
+    pub fn failing_audio(mut self) -> Self {
+        self.fail_audio = true;
         self
     }
 
@@ -208,14 +217,14 @@ impl Decoder for FakeDecoder {
     fn audio(&self, path: &Path, start: f64, format: PcmFormat) -> Box<dyn PcmSource> {
         self.log.lock().unwrap().audio.push(start);
         self.live_audio.fetch_add(1, Ordering::SeqCst);
-        let duration = self
-            .media(path)
-            .and_then(|m| m.probe.ok())
-            .map_or(0.0, |p| p.duration);
+        let media = self.media(path);
+        let fail = media.as_ref().is_some_and(|m| m.fail_audio);
+        let duration = media.and_then(|m| m.probe.ok()).map_or(0.0, |p| p.duration);
         let samples =
             ((duration - start).max(0.0) * format.rate as f64) as u64 * format.channels as u64;
         Box::new(FakePcm {
             remaining: samples,
+            fail,
             live: self.live_audio.clone(),
         })
     }
@@ -267,11 +276,15 @@ impl Drop for FakeFrames {
 
 struct FakePcm {
     remaining: u64,
+    fail: bool,
     live: Arc<AtomicUsize>,
 }
 
 impl PcmSource for FakePcm {
     fn read(&mut self, out: &mut [f32]) -> Pull<usize> {
+        if self.fail {
+            return Pull::Failed;
+        }
         if self.remaining == 0 {
             return Pull::Ended;
         }
@@ -308,6 +321,7 @@ pub struct FakeSink {
     clock: ManualClock,
     stalled: Arc<AtomicBool>,
     failing: Arc<AtomicBool>,
+    drifting: Arc<AtomicBool>,
     outputs: Mutex<Vec<Arc<OutputLog>>>,
 }
 
@@ -317,6 +331,7 @@ impl FakeSink {
             clock,
             stalled: Arc::default(),
             failing: Arc::default(),
+            drifting: Arc::default(),
             outputs: Mutex::default(),
         }
     }
@@ -324,6 +339,12 @@ impl FakeSink {
     /// A stalled device plays nothing (its clock stops).
     pub fn stall(&self, stalled: bool) {
         self.stalled.store(stalled, Ordering::SeqCst);
+    }
+
+    /// The device's latency shrinks a little at every reading: the played
+    /// time creeps up with no sound handed over.
+    pub fn drift(&self, drifting: bool) {
+        self.drifting.store(drifting, Ordering::SeqCst);
     }
 
     /// Devices fail (no device).
@@ -381,6 +402,8 @@ impl AudioSink for FakeSink {
             clock: self.clock.clone(),
             stalled: self.stalled.clone(),
             failing: self.failing.clone(),
+            drifting: self.drifting.clone(),
+            drift: Mutex::new(0.0),
             log,
         })
     }
@@ -399,6 +422,8 @@ struct FakeOutput {
     clock: ManualClock,
     stalled: Arc<AtomicBool>,
     failing: Arc<AtomicBool>,
+    drifting: Arc<AtomicBool>,
+    drift: Mutex<f64>,
     log: Arc<OutputLog>,
 }
 
@@ -463,7 +488,18 @@ impl AudioOutput for FakeOutput {
     }
 
     fn played(&self) -> f64 {
-        self.update().map_or(0.0, |(played, _)| played)
+        let mut drift = self.drift.lock().unwrap();
+        if self.drifting.load(Ordering::SeqCst) {
+            *drift += 1e-4;
+        }
+        self.update().map_or(0.0, |(played, _)| played + *drift)
+    }
+
+    fn progress(&self) -> u64 {
+        // The fake plays in step with the clock: its frames are its time.
+        self.update().map_or(0, |(played, _)| {
+            (played * FAKE_FORMAT.rate as f64).round() as u64
+        })
     }
 
     fn state(&self) -> OutputState {
@@ -471,7 +507,7 @@ impl AudioOutput for FakeOutput {
             return OutputState::Failed("No device".into());
         }
         match self.update() {
-            Some((_, Some(true))) => OutputState::Failed("The sound failed".into()),
+            Some((_, Some(true))) => OutputState::SoundFailed,
             Some((_, Some(false))) => OutputState::Drained,
             Some((played, _)) if played > 0.0 => OutputState::Playing,
             _ => OutputState::Starting,

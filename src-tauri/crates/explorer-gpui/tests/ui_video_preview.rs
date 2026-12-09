@@ -741,7 +741,8 @@ fn sound_plays_from_the_position_and_drives_the_clock(cx: &mut TestAppContext) {
 }
 
 /// A device that never plays is given up after the grace period: "Audio
-/// unavailable", and the picture runs on without it.
+/// unavailable", and the picture runs on without it. The sound stays
+/// ready: once the device plays, the note goes and sound leads again.
 #[gpui_kit::test]
 fn silent_output_falls_back_to_the_monotonic_clock(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -755,7 +756,12 @@ fn silent_output_falls_back_to_the_monotonic_clock(cx: &mut TestAppContext) {
     );
     play_for(cx, &fx, 1.0);
     assert!(video(cx, &fx, |v| v.position()) >= 0.9, "the picture moves");
-    assert_eq!(fx.sink.sounding(), 0);
+    fx.sink.stall(false);
+    // It flows: the sound restarts at the clock, then plays.
+    play_for(cx, &fx, 0.5);
+    play_for(cx, &fx, 0.1);
+    assert_eq!(video(cx, &fx, |v| v.audio_note()), None);
+    assert_eq!(fx.sink.sounding(), 1);
 }
 
 /// The speaker mutes and unmutes (#1425: back to the last audible level),

@@ -138,6 +138,10 @@ pub enum OutputState {
     Playing,
     /// Its source ended and everything was played.
     Drained,
+    /// Its source failed (the sound cannot be decoded from there): this
+    /// sound only; the next start may play.
+    SoundFailed,
+    /// The device failed or there is none: final.
     Failed(String),
 }
 
@@ -153,6 +157,10 @@ pub trait AudioOutput: Send {
     /// Seconds of the current sound heard since it started: the master
     /// clock.
     fn played(&self) -> f64;
+    /// Frames of the current sound handed to the device since it started:
+    /// whether sound flows (unlike [`played`](Self::played), never moved by
+    /// a change in the device's latency).
+    fn progress(&self) -> u64;
     fn state(&self) -> OutputState;
     /// 0 (muted) to 1.
     fn set_gain(&self, gain: f32);
@@ -238,6 +246,10 @@ impl AudioOutput for Silent {
         0.0
     }
 
+    fn progress(&self) -> u64 {
+        0
+    }
+
     fn state(&self) -> OutputState {
         OutputState::Failed("No audio output in this build".into())
     }
@@ -312,13 +324,16 @@ pub struct Playback {
     output: Option<Box<dyn AudioOutput>>,
     /// Sound plays on it.
     sounding: bool,
-    /// When sound started, and when it last moved the clock.
-    audio_opened_at: f64,
-    last_played: f64,
+    /// The frames the sound has handed to the device, and when that last
+    /// grew (or the sound started).
+    last_progress: u64,
     progress_at: f64,
-    /// The audio failed; playback runs on the monotonic clock.
+    /// The device failed: final, playback runs on the monotonic clock.
     audio_failed: bool,
-    /// The sound starved: the monotonic clock runs until it flows again.
+    /// The current sound failed; the next start tries again.
+    sound_failed: bool,
+    /// The sound played nothing for a while: the monotonic clock runs
+    /// until it flows again.
     starved: bool,
     gain: f32,
     /// The video stream failed (or hung) before it showed anything.
@@ -349,10 +364,10 @@ impl Playback {
             tail_frame: None,
             output: None,
             sounding: false,
-            audio_opened_at: 0.0,
-            last_played: 0.0,
+            last_progress: 0,
             progress_at: 0.0,
             audio_failed: false,
+            sound_failed: false,
             starved: false,
             gain,
             failed: false,
@@ -378,7 +393,14 @@ impl Playback {
         self.size
     }
 
-    /// Whether the audio failed (or no device could play it).
+    /// Whether sound is unavailable now: no device, or the current sound
+    /// failed or plays nothing ("Audio unavailable"). Only the device's
+    /// failure is final.
+    pub fn audio_unavailable(&self) -> bool {
+        self.audio_failed || self.sound_failed || self.starved
+    }
+
+    /// Whether the device failed: sound never plays again in this player.
     pub fn audio_failed(&self) -> bool {
         self.audio_failed
     }
@@ -391,6 +413,7 @@ impl Playback {
     /// Sound is starting but has played nothing yet ("Preparing audio…").
     pub fn audio_starting(&self) -> bool {
         self.sounding
+            && !self.starved
             && self
                 .output
                 .as_ref()
@@ -484,14 +507,14 @@ impl Playback {
             .start(factory);
         self.sounding = true;
         let now = self.ports.clock.now();
-        self.audio_opened_at = now;
-        self.last_played = 0.0;
+        self.last_progress = 0;
         self.progress_at = now;
     }
 
     /// Stops the sound (its child is killed); the device stays open.
     fn stop_audio(&mut self) {
         self.starved = false;
+        self.sound_failed = false;
         if std::mem::take(&mut self.sounding) {
             if let Some(output) = &self.output {
                 output.stop();
@@ -667,23 +690,35 @@ impl Playback {
     }
 
     /// Hands the master to the monotonic clock when the sound drained,
-    /// failed, never started or starved; starved sound that flows again
-    /// restarts where the clock stands and takes the master back.
+    /// failed, or plays nothing for [`AUDIO_START_GRACE`] (never started,
+    /// or starved); sound that flows again restarts where the clock stands
+    /// and takes the master back. Only a failed device is final.
     fn check_audio(&mut self, now: f64) {
         let Some(output) = self.output.as_ref().filter(|_| self.sounding) else {
             return;
         };
-        let played = output.played();
-        let flowed = played > self.last_played;
+        let (played, progress) = (output.played(), output.progress());
+        // Judged by frames handed over, never by `played`, which a change
+        // in the device's latency moves.
+        let flowed = progress > self.last_progress;
         if flowed {
-            self.last_played = played;
+            self.last_progress = progress;
             self.progress_at = now;
         }
-        let lost = match output.state() {
-            OutputState::Failed(_) => Some(true),
-            OutputState::Drained => Some(false),
-            OutputState::Starting if played <= 0.0 => {
-                (now - self.audio_opened_at >= AUDIO_START_GRACE).then_some(true)
+        match output.state() {
+            OutputState::Failed(_) => {
+                self.transport.audio_lost(now, played);
+                self.stop_audio();
+                self.audio_failed = true;
+            }
+            OutputState::SoundFailed => {
+                self.transport.audio_lost(now, played);
+                self.stop_audio();
+                self.sound_failed = true;
+            }
+            OutputState::Drained => {
+                self.transport.audio_lost(now, played);
+                self.stop_audio();
             }
             _ if self.starved => {
                 if flowed {
@@ -692,22 +727,15 @@ impl Playback {
                     self.start_audio();
                     self.transport.play(now, self.sounding);
                 }
-                None
             }
-            // Playing, but nothing heard for as long: the picture must
-            // not freeze with it.
+            // Nothing heard for as long (not started, or starving): the
+            // picture must not freeze with it.
             _ => {
                 if now - self.progress_at >= AUDIO_START_GRACE {
                     self.transport.audio_lost(now, played);
                     self.starved = true;
                 }
-                None
             }
-        };
-        if let Some(failed) = lost {
-            self.transport.audio_lost(now, played);
-            self.stop_audio();
-            self.audio_failed |= failed;
         }
     }
 }
@@ -900,9 +928,94 @@ mod tests {
         p.play();
         rig.clock.advance(AUDIO_START_GRACE + 0.1);
         p.tick();
-        assert!(p.audio_failed());
+        assert!(p.audio_unavailable() && !p.audio_failed());
+        assert!(!p.audio_starting(), "not \"Preparing\" once given up");
         rig.clock.advance(1.0);
         assert!((p.position() - 1.0).abs() < 1e-6);
+        // It starts late after all: it restarts at the clock and leads.
+        rig.sink.stall(false);
+        rig.clock.advance(0.1);
+        p.tick();
+        let starts = rig.decoder.audio_starts();
+        assert_eq!(starts.len(), 2, "{starts:?}");
+        assert!((starts[1] - 1.1).abs() < 1e-6, "{starts:?}");
+        assert!(!p.audio_unavailable());
+    }
+
+    /// Sound that starves, flows, and then restarts too slowly falls back
+    /// again, never for good: once it flows it leads again.
+    #[test]
+    fn oscillating_starvation_keeps_sound_recoverable() {
+        let rig = Rig::new();
+        let mut p = rig.playback(60.0, true);
+        p.tick();
+        p.play();
+        rig.clock.advance(1.0);
+        p.tick();
+        for round in 0..3 {
+            rig.sink.stall(true);
+            rig.clock.advance(AUDIO_START_GRACE + 0.1);
+            p.tick();
+            assert!(p.audio_unavailable(), "{round}: falls back");
+            // A moment of sound: the restart at the clock...
+            rig.sink.stall(false);
+            rig.clock.advance(0.05);
+            p.tick();
+            // ...that then cannot start within the grace.
+            rig.sink.stall(true);
+            rig.clock.advance(AUDIO_START_GRACE + 0.1);
+            p.tick();
+            assert!(p.audio_unavailable() && !p.audio_failed(), "{round}");
+            rig.sink.stall(false);
+            rig.clock.advance(0.05);
+            p.tick();
+        }
+        rig.clock.advance(0.5);
+        p.tick();
+        let at = p.position();
+        rig.clock.advance(0.5);
+        p.tick();
+        assert!(!p.audio_unavailable(), "sound again");
+        assert!((p.position() - at - 0.5).abs() < 1e-6, "and it leads");
+        assert!(p.audio_open());
+    }
+
+    /// Sound that fails to decode falls back for that sound only: the
+    /// next play tries again (only a failed device is final).
+    #[test]
+    fn a_failed_sound_is_tried_again_at_the_next_play() {
+        let rig = Rig::new();
+        let mut p = rig.playback_of(FakeMedia::colors(probe(6.0, true)).failing_audio());
+        p.tick();
+        p.play();
+        rig.clock.advance(0.1);
+        p.tick();
+        assert!(p.audio_unavailable() && !p.audio_failed());
+        assert!(!p.audio_open());
+        p.pause();
+        p.play();
+        assert_eq!(rig.decoder.audio_starts().len(), 2, "tried again");
+        assert!(p.audio_open());
+    }
+
+    /// A device whose latency changes while nothing plays has not
+    /// recovered: flow is judged by frames handed over.
+    #[test]
+    fn latency_changes_are_not_sound() {
+        let rig = Rig::new();
+        let mut p = rig.playback(6.0, true);
+        p.tick();
+        p.play();
+        rig.clock.advance(1.0);
+        p.tick();
+        rig.sink.stall(true);
+        rig.sink.drift(true);
+        for _ in 0..40 {
+            rig.clock.advance(0.1);
+            p.tick();
+        }
+        assert!(p.audio_unavailable(), "starved despite the drift");
+        assert_eq!(rig.decoder.audio_starts().len(), 1, "no restart");
     }
 
     #[test]

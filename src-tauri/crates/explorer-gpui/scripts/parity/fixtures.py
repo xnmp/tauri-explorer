@@ -309,7 +309,7 @@ def build(home: Path) -> Path:
     return root
 
 
-# The video folder's fixed slot, older than every other fixture: added
+# The video folder's fixed slots, older than every other fixture: added
 # after the rest, it must not shift their timestamps (each path's slot comes
 # from its place in the sorted tree).
 VIDEO_MTIME = BASE_MTIME - 86400 * 10
@@ -322,6 +322,8 @@ def _fix_mtimes(home: Path) -> None:
     for i, p in enumerate(others):
         t = BASE_MTIME - (i * 7919) % (86400 * 9)
         os.utime(p, (t, t), follow_symlinks=False)
-    for p in videos:
-        os.utime(p, (VIDEO_MTIME, VIDEO_MTIME), follow_symlinks=False)
+    # Distinct, an hour apart, so a date sort has no ties.
+    for i, p in enumerate(videos):
+        t = VIDEO_MTIME - i * 3600
+        os.utime(p, (t, t), follow_symlinks=False)
     os.utime(home, (BASE_MTIME, BASE_MTIME))

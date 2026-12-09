@@ -456,7 +456,7 @@ impl VideoPlayer {
     /// "Preparing audio…" or "Audio unavailable".
     pub fn audio_note(&self) -> Option<&'static str> {
         let playback = self.playback()?;
-        if playback.audio_failed() {
+        if playback.audio_unavailable() {
             Some("Audio unavailable")
         } else if playback.audio_starting() {
             Some("Preparing audio\u{2026}")

@@ -360,6 +360,130 @@ pub struct Segment {
     /// dot immediately so its vertical stretch runs in its destination lane
     /// instead of covering the trunk below the child dot.
     pub merge_edge_first: bool,
+    /// A piece of the Uncommitted Changes row's connector to HEAD
+    /// (`splitUncommittedLine`'s `dirty` part): drawn grey and dashed
+    /// instead of in its line's colour (`GitGraphLanes.svelte`).
+    pub dirty: bool,
+}
+
+/// `GitGraphLanes.svelte`'s uncommitted connector: `stroke="#808080"`.
+pub const UNCOMMITTED_STROKE: u32 = 0x808080;
+/// Its `stroke-dasharray="4 3"`, in design pixels.
+pub const UNCOMMITTED_DASH: [f32; 2] = [4.0, 3.0];
+
+/// How a lane segment strokes: colour, opacity and dashes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SegmentStyle {
+    pub rgb: u32,
+    pub alpha: f32,
+    pub dashed: bool,
+}
+
+/// `GitGraphLanes.svelte`'s strokes: a line's palette colour, or the
+/// uncommitted connector's grey `4 3` dashes (GG3-7); dimmed to 0.16
+/// while a trace is active and does not light it (`lit == Some(false)`).
+/// A lit connector takes its line's colour, since the WebView's trace
+/// overlay paints the lineage over it.
+pub fn segment_style(seg: &Segment, lit: Option<bool>) -> SegmentStyle {
+    let dashed = seg.dirty && lit != Some(true);
+    SegmentStyle {
+        rgb: if dashed {
+            UNCOMMITTED_STROKE
+        } else {
+            palette_color(seg.color)
+        },
+        alpha: if lit == Some(false) { 0.16 } else { 1.0 },
+        dashed,
+    }
+}
+
+/// `splitUncommittedLine` over the line leaving the synthetic row (row 0,
+/// `uncommittedBranch`): its index in `layout.branches` and how many of
+/// its segments, from the top, belong to the dirty connector, which runs
+/// down to HEAD's row (at least one segment, as in the WebView, when HEAD
+/// is not on the line or not loaded). `None` without an Uncommitted
+/// Changes row.
+pub fn uncommitted_connector(
+    layout: &GraphLayout,
+    commits: &[GraphCommit],
+    head_oid: Option<&str>,
+) -> Option<(usize, usize)> {
+    if commits.first()?.oid != UNCOMMITTED_OID {
+        return None;
+    }
+    let line = layout
+        .branches
+        .iter()
+        .position(|b| b.points.first().is_some_and(|p| p.row == 0))?;
+    let head_row = head_oid.and_then(|h| commits.iter().position(|c| c.oid == h));
+    let split = head_row
+        .and_then(|row| {
+            layout.branches[line]
+                .points
+                .iter()
+                .position(|p| p.row == row)
+        })
+        .unwrap_or(0)
+        .max(1);
+    Some((line, split))
+}
+
+/// What fills a commit mark ([`VertexMark`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkFill {
+    /// The line's palette colour.
+    Line,
+    /// `var(--background-card)`.
+    Card,
+    None,
+}
+
+/// One disc of a commit's mark in `GitGraphLanes.svelte`, in design px:
+/// the SVG circle's outer edge (`r` plus half its centred stroke), its
+/// ring width (the stroke) and colours. `stroke: None` is the line colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VertexMark {
+    pub radius: f32,
+    pub ring: f32,
+    pub fill: MarkFill,
+    pub stroke: Option<u32>,
+}
+
+/// `GitGraphLanes.svelte`'s vertex circles: a filled r=4 dot; the
+/// Uncommitted Changes row's open circle (r=4, card fill, 2px `#808080`
+/// stroke, GG3-7); a stash's ring (r=4.5, 2px stroke, no fill) around an
+/// r=2 dot (GG3-9). Painted in order.
+pub fn vertex_marks(synthetic: bool, stash: bool) -> Vec<VertexMark> {
+    if synthetic {
+        vec![VertexMark {
+            radius: 5.0,
+            ring: 2.0,
+            fill: MarkFill::Card,
+            stroke: Some(UNCOMMITTED_STROKE),
+        }]
+    } else if stash {
+        vec![
+            VertexMark {
+                radius: 5.5,
+                ring: 2.0,
+                fill: MarkFill::None,
+                stroke: None,
+            },
+            VertexMark {
+                radius: 2.0,
+                ring: 0.0,
+                fill: MarkFill::Line,
+                stroke: None,
+            },
+        ]
+    } else {
+        vec![VertexMark {
+            radius: 4.0,
+            ring: 0.0,
+            fill: MarkFill::Line,
+            stroke: None,
+        }]
+    }
 }
 
 /// What one virtualized row draws: the line halves entering it from above and
@@ -371,10 +495,15 @@ pub struct RowGeometry {
     pub to_below: Vec<Segment>,
 }
 
-/// Per-row geometry for `layout` over `rows` rows.
-pub fn row_geometry(layout: &GraphLayout, rows: usize) -> Vec<RowGeometry> {
+/// Per-row geometry for `layout` over `rows` rows. `connector` is
+/// [`uncommitted_connector`]'s answer: those segments come out `dirty`.
+pub fn row_geometry(
+    layout: &GraphLayout,
+    rows: usize,
+    connector: Option<(usize, usize)>,
+) -> Vec<RowGeometry> {
     let mut out = vec![RowGeometry::default(); rows];
-    for line in &layout.branches {
+    for (line_ix, line) in layout.branches.iter().enumerate() {
         for (seg_ix, pair) in line.points.windows(2).enumerate() {
             let (a, b) = (pair[0], pair[1]);
             let seg = Segment {
@@ -382,6 +511,7 @@ pub fn row_geometry(layout: &GraphLayout, rows: usize) -> Vec<RowGeometry> {
                 to_lane: b.lane,
                 color: line.color,
                 merge_edge_first: line.merge_edge && seg_ix == 0,
+                dirty: connector.is_some_and(|(l, split)| l == line_ix && seg_ix < split),
             };
             if let Some(g) = out.get_mut(a.row) {
                 g.to_below.push(seg);
@@ -677,6 +807,50 @@ pub const GRAPH_PALETTE: [u32; 12] = [
     0x0085d9, 0xd9008f, 0x00d90a, 0xd98500, 0xa300d9, 0xff0000, 0x00d9cc, 0xe138e8, 0x85d900,
     0xdc5b23, 0x6f24d6, 0xffcc00,
 ];
+
+/// `AVATAR_COLORS` (`domain/git-avatar.ts`).
+pub const AVATAR_COLORS: [u32; 12] = [
+    0x2563eb, 0x7c3aed, 0xc026d3, 0xdb2777, 0xdc2626, 0xea580c, 0xca8a04, 0x16a34a, 0x0891b2,
+    0x4f46e5, 0x9333ea, 0x0d9488,
+];
+
+/// An author's local avatar: an initial on a colour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AvatarFallback {
+    pub initial: String,
+    pub color: u32,
+}
+
+/// `avatarFallback` (`domain/git-avatar.ts`, GG3-8): the deterministic
+/// local avatar the WebView draws before and after any image lookup. The
+/// colour is FNV-1a over the UTF-16 units of `lowercase(trimmed name) NUL
+/// lowercase(trimmed email)`; the initial is the first character of the
+/// trimmed name (else the email) uppercased, or `?`. A name starting
+/// outside the BMP keeps its whole character where JavaScript's `charAt`
+/// would take a lone surrogate.
+pub fn avatar_fallback(name: &str, email: &str) -> AvatarFallback {
+    let name = name.trim();
+    let email = email.trim().to_lowercase();
+    let identity = format!("{}\0{}", name.to_lowercase(), email);
+    let mut hash: u32 = 2_166_136_261;
+    for unit in identity.encode_utf16() {
+        hash ^= u32::from(unit);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    let source = if name.is_empty() {
+        email.as_str()
+    } else {
+        name
+    };
+    let initial = source
+        .chars()
+        .next()
+        .map_or_else(|| "?".to_string(), |c| c.to_uppercase().collect());
+    AvatarFallback {
+        initial,
+        color: AVATAR_COLORS[hash as usize % AVATAR_COLORS.len()],
+    }
+}
 
 pub fn palette_color(slot: usize) -> u32 {
     GRAPH_PALETTE[slot % GRAPH_PALETTE.len()]
@@ -1931,7 +2105,7 @@ mod tests {
         assert_continuous(&l);
         assert!(l.vertices.iter().all(|v| v.lane < l.lane_count));
         // Row geometry covers every line piece exactly twice (both halves).
-        let g = row_geometry(&l, commits.len());
+        let g = row_geometry(&l, commits.len(), None);
         let halves: usize = g
             .iter()
             .map(|r| r.from_above.len() + r.to_below.len())
@@ -1951,7 +2125,7 @@ mod tests {
             ],
             None,
         );
-        let g = row_geometry(&l, 4);
+        let g = row_geometry(&l, 4, None);
         assert!(g[0]
             .to_below
             .iter()
@@ -1961,6 +2135,106 @@ mod tests {
             .iter()
             .any(|s| s.from_lane == 0 && s.to_lane == 1));
         assert!(g[3].to_below.is_empty());
+    }
+
+    /// GG3-7 (`splitUncommittedLine`, `GitGraphLanes.svelte`): the line
+    /// leaving Uncommitted Changes runs grey and dashed down to HEAD's row
+    /// and in its own colour below it; no other line is dirty, and without
+    /// the synthetic row nothing is.
+    #[test]
+    fn the_uncommitted_connector_is_dirty_down_to_head_only() {
+        let mut rows = vec![
+            c("f1", &["base"]),
+            c("head", &["mid"]),
+            c("mid", &["base"]),
+            c("base", &[]),
+        ];
+        rows = with_uncommitted_row(&rows, 2, Some("head"), "", 0);
+        let l = assign_layout(&rows, Some("head"));
+        let connector = uncommitted_connector(&l, &rows, Some("head")).expect("a connector");
+        let line = &l.branches[connector.0];
+        assert_eq!(line.points[0].row, 0, "it leaves the synthetic row");
+        let g = row_geometry(&l, rows.len(), Some(connector));
+        // Rows 0..=2: synthetic, f1, head. HEAD sits at row 2.
+        let dirty_rows: Vec<usize> = (0..rows.len())
+            .filter(|&r| g[r].to_below.iter().any(|s| s.dirty))
+            .collect();
+        assert_eq!(dirty_rows, [0, 1], "pieces from the synthetic row to HEAD");
+        assert!(
+            g[2].from_above.iter().any(|s| s.dirty),
+            "the connector ends at HEAD's dot"
+        );
+        assert!(
+            g[2].to_below.iter().all(|s| !s.dirty) && g[3].to_below.iter().all(|s| !s.dirty),
+            "below HEAD the line takes its colour"
+        );
+        assert!(
+            g[1].to_below.iter().any(|s| !s.dirty),
+            "f1's own line beside the connector is not dirty"
+        );
+
+        // HEAD missing from the rows: the first segment alone (`Math.max(1, -1)`).
+        let (line_ix, split) = uncommitted_connector(&l, &rows, Some("gone")).unwrap();
+        assert_eq!((line_ix, split), (connector.0, 1));
+        // No synthetic row, no connector.
+        let plain = &rows[1..];
+        let l2 = assign_layout(plain, Some("head"));
+        assert_eq!(uncommitted_connector(&l2, plain, Some("head")), None);
+        assert!(row_geometry(&l2, plain.len(), None).iter().all(|r| r
+            .from_above
+            .iter()
+            .chain(&r.to_below)
+            .all(|s| !s.dirty)));
+
+        // Dirty pieces stroke grey and dashed; the rest in their colour.
+        let dirty = g[0].to_below.iter().find(|s| s.dirty).copied().unwrap();
+        let style = segment_style(&dirty, None);
+        assert_eq!(
+            (style.rgb, style.dashed, style.alpha),
+            (0x808080, true, 1.0)
+        );
+        let clean = g[2].to_below[0];
+        assert_eq!(
+            segment_style(&clean, None),
+            SegmentStyle {
+                rgb: palette_color(clean.color),
+                alpha: 1.0,
+                dashed: false
+            }
+        );
+        assert_eq!(segment_style(&dirty, Some(false)).alpha, 0.16, "dimmed");
+        assert!(!segment_style(&dirty, Some(true)).dashed, "a lit connector");
+    }
+
+    /// Golden values from the WebView's `avatarFallback` (run under bun,
+    /// 2026-12-08): the same initial and palette slot for every input.
+    #[test]
+    fn avatar_fallbacks_match_the_webview() {
+        let cases = [
+            ("Parity Bot", "parity@example.com", "P", 0x16a34a),
+            ("  Ada Lovelace ", "ADA@Example.COM", "A", 0x0d9488),
+            ("", "", "?", 0xdb2777),
+            ("", "zoe@x.io", "Z", 0xdb2777),
+            ("Željko Ívan", "z@x", "Ž", 0xc026d3),
+            ("ßeta", "b@x", "SS", 0x0891b2),
+            ("李雷", "li@x", "李", 0x4f46e5),
+            ("Test User", "test@example.com", "T", 0x4f46e5),
+        ];
+        for (name, email, initial, color) in cases {
+            assert_eq!(
+                avatar_fallback(name, email),
+                AvatarFallback {
+                    initial: initial.into(),
+                    color
+                },
+                "{name:?} <{email}>"
+            );
+        }
+        // Huge input: still one initial and a palette colour.
+        let long = "x".repeat(100_000);
+        let a = avatar_fallback(&long, &long);
+        assert_eq!(a.initial, "X");
+        assert!(AVATAR_COLORS.contains(&a.color));
     }
 
     #[test]
@@ -2212,7 +2486,7 @@ mod tests {
             ],
             Some("m"),
         );
-        let g = row_geometry(&l, 4);
+        let g = row_geometry(&l, 4, None);
         let merge_seg = g[0]
             .to_below
             .iter()
@@ -2247,6 +2521,7 @@ mod tests {
             to_lane: 0,
             color: 1,
             merge_edge_first: false,
+            dirty: false,
         };
         assert_eq!(
             stretched_edge(join_seg, 28.0, 120.0),

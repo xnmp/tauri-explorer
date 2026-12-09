@@ -32,12 +32,12 @@ use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::git_graph::{
-    auto_graph_width, detached_head_indicator, format_graph_date_locale, group_ref_chips,
-    minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state, stretched_edge,
-    BranchStatus, GraphColumnWidths, GraphCommit, LineDirection, LineageTrace, OpenPrBase,
-    PaletteAction, RefChips, RowGeometry, RowTraceState, Segment, StretchedEdge, Vertex,
-    AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH, DATE_COL_RESIZE, GRAPH_COL_RESIZE, PARENT_COL_WIDTH,
-    UNCOMMITTED_OID,
+    auto_graph_width, avatar_fallback, detached_head_indicator, format_graph_date_locale,
+    group_ref_chips, minimum_graph_table_width, palette_color, row_text_opacity, row_trace_state,
+    segment_style, stretched_edge, vertex_marks, BranchStatus, GraphColumnWidths, GraphCommit,
+    LineDirection, LineageTrace, MarkFill, OpenPrBase, PaletteAction, RefChips, RowGeometry,
+    RowTraceState, Segment, StretchedEdge, Vertex, AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH,
+    DATE_COL_RESIZE, GRAPH_COL_RESIZE, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
 use crate::domain::wire::native;
@@ -223,6 +223,10 @@ pub struct GitGraphView {
     commit_input: Option<(Entity<TextareaState>, Subscription)>,
     commit_error: Option<String>,
     committing: bool,
+    /// The commit box's height once its grip was dragged (design px).
+    commit_box_height: Option<f32>,
+    /// A commit-box grip drag: the pointer's start y and the height then.
+    commit_grip: Option<(f32, f32)>,
     hovered_oid: Option<String>,
     hydrated_from_cache: bool,
     resize_drag: Option<ResizeDrag>,
@@ -316,6 +320,8 @@ impl GitGraphView {
             commit_input: None,
             commit_error: None,
             committing: false,
+            commit_box_height: None,
+            commit_grip: None,
             hovered_oid: None,
             hydrated_from_cache: hydrated,
             resize_drag: None,
@@ -882,12 +888,7 @@ impl GitGraphView {
                 if self.graph.detail().is_none() {
                     return;
                 }
-                let old = self.graph.selected_row();
-                self.graph.close_detail();
-                if let Some(r) = old {
-                    self.invalidate_row_height(r);
-                }
-                cx.notify();
+                self.close_inline_detail(cx);
                 cx.stop_propagation();
                 return;
             }
@@ -1587,6 +1588,41 @@ impl GitGraphView {
                     )
                     .children(refs_button),
             )
+            // `GitAuthorAvatar`'s local fallback (GG3-8): a 20px circle in
+            // the author's colour with a white 10px bold initial. It is a
+            // flex sibling of the message cell, so at narrow widths it
+            // borrows from the message, never the table minimum.
+            .when(prefs.show_avatars && !synthetic, |d| {
+                let avatar = avatar_fallback(&commit.author_name, &commit.author_email);
+                let initial = avatar.initial.clone();
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("graph-avatar-{}", commit.oid)))
+                        .test_support()
+                        .flex_none()
+                        .size(tk.px(20.))
+                        .rounded_full()
+                        .bg(rgb(avatar.color))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(white())
+                        .text_size(tk.px(10.))
+                        .line_height(tk.px(20.))
+                        .font_weight(FontWeight::BOLD)
+                        .tooltip({
+                            let who: SharedString = if commit.author_name.is_empty() {
+                                commit.author_email.clone().into()
+                            } else {
+                                commit.author_name.clone().into()
+                            };
+                            move |w, cx| {
+                                gpui_kit::component::tooltip::Tooltip::new(who.clone()).build(w, cx)
+                            }
+                        })
+                        .child(initial.clone().test_text(initial)),
+                )
+            })
             .when(prefs.show_author && !synthetic, |d| {
                 d.child(
                     div()
@@ -2507,18 +2543,27 @@ fn render_status_badge(
         .into_any_element()
 }
 
-fn stroke_color(
+/// A segment's stroke ([`segment_style`]) as a colour and whether it dashes.
+fn segment_stroke(
     top_row: usize,
     seg: &Segment,
     lit_edges: Option<&std::collections::HashSet<(usize, usize, usize, usize)>>,
-) -> Hsla {
-    let mut c: Hsla = rgb(palette_color(seg.color)).into();
-    if let Some(lit) = lit_edges {
-        if !lit.contains(&(top_row, seg.from_lane, seg.to_lane, seg.color)) {
-            c.a = 0.16;
-        }
+) -> (Hsla, bool) {
+    let lit = lit_edges.map(|lit| lit.contains(&(top_row, seg.from_lane, seg.to_lane, seg.color)));
+    let style = segment_style(seg, lit);
+    let mut c: Hsla = rgb(style.rgb).into();
+    c.a = style.alpha;
+    (c, style.dashed)
+}
+
+/// A lane stroke 2px wide, dashed `4 3` for the uncommitted connector.
+fn lane_path(tk: &Tokens, dashed: bool) -> PathBuilder {
+    let path = PathBuilder::stroke(tk.px(2.));
+    if dashed {
+        path.dash_array(&UNCOMMITTED_DASH.map(|d| tk.px(d)))
+    } else {
+        path
     }
-    c
 }
 
 /// Paints one row's line halves and its commit dot, clipped to the row so
@@ -2549,9 +2594,10 @@ fn lanes_canvas(
                 let x =
                     |lane: usize| bounds.origin.x + tk.px(4.) + lane_w * lane as f32 + lane_w / 2.;
                 let mid = bounds.origin.y + h / 2.;
-                let stroke = tk.px(2.);
-                let mut draw = |from: Point<Pixels>, to: Point<Pixels>, color: Hsla| {
-                    let mut path = PathBuilder::stroke(stroke);
+                let mut draw = |from: Point<Pixels>,
+                                to: Point<Pixels>,
+                                (color, dashed): (Hsla, bool)| {
+                    let mut path = lane_path(&tk, dashed);
                     path.move_to(from);
                     if from.x == to.x {
                         path.line_to(to);
@@ -2565,7 +2611,7 @@ fn lanes_canvas(
                 };
                 if row_ix > 0 {
                     for s in &geometry.from_above {
-                        let color = stroke_color(row_ix - 1, s, lit_edges);
+                        let color = segment_stroke(row_ix - 1, s, lit_edges);
                         if prev_expanded && s.merge_edge_first && s.from_lane != s.to_lane {
                             // #390: a stretched merge edge already crossed at the
                             // child dot above the expansion, so it enters vertically
@@ -2585,7 +2631,7 @@ fn lanes_canvas(
                     }
                 }
                 for s in &geometry.to_below {
-                    let color = stroke_color(row_ix, s, lit_edges);
+                    let color = segment_stroke(row_ix, s, lit_edges);
                     if expanded && !s.merge_edge_first && s.from_lane != s.to_lane {
                         // #221: non-merge stretched edge stays vertical in its
                         // source lane through the expansion, crossing only at
@@ -2606,24 +2652,32 @@ fn lanes_canvas(
                         );
                     }
                 }
-                let r = tk.px(4.);
-                let dot = Bounds::new(point(x(vertex.lane) - r, mid - r), size(r * 2., r * 2.));
                 let mut color: Hsla = rgb(palette_color(vertex.color)).into();
                 if dot_dimmed {
                     color.a = 0.2;
                 }
-                let hollow = synthetic || stash;
-                let fill_color = if hollow {
-                    tk.c(|t| t.background)
-                } else {
-                    color
-                };
-                window.paint_quad(
-                    fill(dot, fill_color)
-                        .corner_radii(if stash { px(1.) } else { r })
-                        .border_widths(px(if hollow { 2. } else { 0. }))
-                        .border_color(color),
-                );
+                for mark in vertex_marks(synthetic, stash) {
+                    // Unrounded: a 4.5 + 1 ring keeps its half pixel.
+                    let r = px(mark.radius * tk.scale);
+                    let ring = px(mark.ring * tk.scale);
+                    let ink = |c: Option<u32>| -> Hsla {
+                        let mut ink: Hsla = c.map_or(color, |c| rgb(c).into());
+                        ink.a = color.a;
+                        ink
+                    };
+                    let fill_color = match mark.fill {
+                        MarkFill::Line => color,
+                        MarkFill::Card => tk.c(|t| t.card),
+                        MarkFill::None => transparent_black(),
+                    };
+                    let dot = Bounds::new(point(x(vertex.lane) - r, mid - r), size(r * 2., r * 2.));
+                    window.paint_quad(
+                        fill(dot, fill_color)
+                            .corner_radii(r)
+                            .border_widths(ring)
+                            .border_color(ink(mark.stroke)),
+                    );
+                }
             });
         },
     )
@@ -2652,11 +2706,10 @@ fn expanded_lanes_canvas(
                 // top = row_h, expansion bottom = row_h + extra) into canvas
                 // coordinates (where expansion top = bounds.origin.y).
                 let y = |local_y: f32| bounds.origin.y + px(local_y - row_h);
-                let stroke = tk.px(2.);
                 let d = px(row_h * 0.8);
                 for s in &geometry.to_below {
-                    let color = stroke_color(row_ix, s, lit_edges);
-                    let mut path = PathBuilder::stroke(stroke);
+                    let (color, dashed) = segment_stroke(row_ix, s, lit_edges);
+                    let mut path = lane_path(&tk, dashed);
                     match stretched_edge(*s, row_h, extra) {
                         StretchedEdge::Vertical { lane } => {
                             path.move_to(point(x(lane), y(row_h)));
@@ -2815,11 +2868,21 @@ impl Render for GitGraphView {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.commit_grip = None;
                     if this.resize_drag.is_some() {
                         this.commit_resize(cx);
                     }
                 }),
             )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.commit_grip = None),
+            )
+            .on_drag_move::<detail::CommitGrip>(cx.listener(
+                |this, e: &DragMoveEvent<detail::CommitGrip>, _, cx| {
+                    this.drag_commit_grip(f32::from(e.event.position.y), cx)
+                },
+            ))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                 this.notify_scroll_position(cx);
             }))

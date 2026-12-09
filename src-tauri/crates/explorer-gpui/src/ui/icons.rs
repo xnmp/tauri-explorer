@@ -7,10 +7,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gpui_kit::base::TestTextExt as _;
+use gpui_kit::base::{TestSupportExt as _, TestTextExt as _};
 use gpui_kit::{
     div, img, px, size, white, App, DevicePixels, FontWeight, Global, ImageCacheError, ImageSource,
-    IntoElement, ParentElement as _, RenderImage, Styled as _, SvgSize, Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, RenderImage, Styled as _, SvgSize,
+    Window,
 };
 
 use crate::domain::file_icons::{self, FolderDecoration};
@@ -72,10 +73,11 @@ impl Artwork {
         let decoration = FolderDecoration::of(is_symlink, is_git_repo);
         // A repository folder takes the Git badge colour (`--icon-git-badge`,
         // Git red where the theme sets none) and its glyph is knocked out in
-        // the window background (#1490).
-        let fill = match decoration {
-            FolderDecoration::Repository => tokens.t.git_badge,
-            _ => tokens.t.folder,
+        // the window background, or the theme's `--icon-git-badge-glyph`
+        // (#1490).
+        let (fill, knockout) = match decoration {
+            FolderDecoration::Repository => (tokens.t.git_badge, tokens.t.git_badge_glyph),
+            _ => (tokens.t.folder, tokens.t.background),
         };
         // A link or repository keeps its emblem instead of a badge
         // (`resolveSpecialFolderVariant`). The ink is the kind's hue pulled
@@ -91,7 +93,7 @@ impl Artwork {
             large: size > 24.0,
             fill: rgb_hex(fill),
             decoration,
-            knockout: rgb_hex(tokens.t.background),
+            knockout: rgb_hex(knockout),
             badge,
         }
     }
@@ -464,7 +466,27 @@ pub fn entry_icon(
         }
     }
     let art = Artwork::for_entry(tokens, name, is_dir, is_git_repo, is_symlink, size);
-    artwork_image(art, logical).into_any_element()
+    let repository = matches!(
+        art,
+        Artwork::Folder {
+            decoration: FolderDecoration::Repository,
+            ..
+        }
+    );
+    let image = artwork_image(art, logical);
+    if repository {
+        // `.git-repo-folder`: a repository's folder, findable by tests in
+        // every view the way the WebView specs find it.
+        div()
+            .id("git-repo-folder")
+            .test_support()
+            .flex_none()
+            .size(px(logical))
+            .child(image)
+            .into_any_element()
+    } else {
+        image.into_any_element()
+    }
 }
 
 /// `art` drawn `logical` pixels square, rasterised for the window's scale.

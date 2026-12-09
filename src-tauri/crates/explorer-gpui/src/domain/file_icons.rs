@@ -306,6 +306,57 @@ impl FolderDecoration {
     }
 }
 
+/// The branch glyph's nodes in its own units (`REPOSITORY_GLYPH_NODES`):
+/// two on the trunk, one on the branch.
+const REPOSITORY_GLYPH_NODES: [(f32, f32); 3] = [(-4.0, -6.0), (-4.0, 6.0), (4.0, -3.0)];
+
+/// Where a repository folder's branch glyph sits in the folder's viewBox
+/// (`repositoryEmblem('folder', size, 'filled')`): centred on the body and
+/// in its lower half, clear of the bottom-right corner where the Tiles peek
+/// caret is drawn (#1477, #1490).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RepositoryGlyph {
+    /// The glyph's origin in viewBox units.
+    pub cx: f32,
+    pub cy: f32,
+    /// ViewBox units per glyph unit.
+    pub unit: f32,
+    /// Line width in viewBox units.
+    pub stroke: f32,
+    /// Node disc radius in viewBox units.
+    pub dot: f32,
+}
+
+impl RepositoryGlyph {
+    /// The glyph on the 48-unit (Tiles) or 18-unit (Details/List) folder.
+    pub fn of(large: bool) -> Self {
+        if large {
+            RepositoryGlyph {
+                cx: 24.0,
+                cy: 30.6,
+                unit: 1.05,
+                stroke: 3.0,
+                dot: 1.8,
+            }
+        } else {
+            RepositoryGlyph {
+                cx: 9.0,
+                cy: 10.5,
+                unit: 0.37,
+                stroke: 1.05,
+                dot: 0.72,
+            }
+        }
+    }
+
+    /// The three node discs as (centre x, centre y, radius) in viewBox
+    /// units; their union bounds the glyph's painted extent.
+    pub fn nodes(&self) -> [(f32, f32, f32); 3] {
+        REPOSITORY_GLYPH_NODES
+            .map(|(x, y)| (self.cx + x * self.unit, self.cy + y * self.unit, self.dot))
+    }
+}
+
 /// `#rrggbb` for an opaque colour.
 pub fn hex(rgb: (u8, u8, u8)) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
@@ -347,17 +398,21 @@ pub fn folder_svg(
             r##"<path d="M7 12L11 8M11 8H8M11 8V11" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"##
         }),
         FolderDecoration::Repository => {
-            // repositoryEmblem('folder', size, 'filled').
-            let (cx, cy, unit, stroke, dot) = if large {
-                (24.0, 30.6, 1.05, 3.0, 1.8)
-            } else {
-                (9.0, 10.5, 0.37, 1.05, 0.72)
-            };
-            let r = dot / unit;
+            let g = RepositoryGlyph::of(large);
+            let r = g.dot / g.unit;
             svg.push_str(&format!(
-                r#"<g transform="translate({cx} {cy}) scale({unit})" stroke="{knockout}" stroke-width="{sw}" fill="none"><path d="M-4 -6V6M4 -3C4 1.5-4 0-4 2.5"/><circle cx="-4" cy="-6" r="{r}" fill="{knockout}"/><circle cx="-4" cy="6" r="{r}" fill="{knockout}"/><circle cx="4" cy="-3" r="{r}" fill="{knockout}"/></g>"#,
-                sw = stroke / unit,
+                r#"<g class="git-repo-emblem" transform="translate({cx} {cy}) scale({unit})" stroke="{knockout}" stroke-width="{sw}" fill="none"><path d="M-4 -6V6M4 -3C4 1.5-4 0-4 2.5"/>"#,
+                cx = g.cx,
+                cy = g.cy,
+                unit = g.unit,
+                sw = g.stroke / g.unit,
             ));
+            for (x, y) in REPOSITORY_GLYPH_NODES {
+                svg.push_str(&format!(
+                    r#"<circle cx="{x}" cy="{y}" r="{r}" fill="{knockout}"/>"#
+                ));
+            }
+            svg.push_str("</g>");
         }
     }
     svg.push_str("</svg>");
@@ -470,6 +525,48 @@ mod tests {
                 let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
                 assert_eq!(tree.size().width(), if large { 48.0 } else { 18.0 });
             }
+        }
+    }
+
+    /// `git-repository-badge.spec.ts` (R:comp-11): the repository folder
+    /// carries the branch glyph, three node discs knocked out in the
+    /// background ink, centred on the icon (within 6% of its width), left of
+    /// 80% of it, and no corner badge or plate; ordinary folders carry none.
+    #[test]
+    fn the_repository_glyph_is_centred_on_the_body_and_clear_of_the_corner() {
+        for large in [false, true] {
+            let side = if large { 48.0 } else { 18.0 };
+            let svg = folder_svg(
+                large,
+                "#336699",
+                FolderDecoration::Repository,
+                "#fafafa",
+                None,
+            );
+            assert_eq!(svg.matches("<circle").count(), 3, "{svg}");
+            assert_eq!(svg.matches(r##"fill="#fafafa""##).count(), 3);
+            assert!(svg.contains(r##"stroke="#fafafa""##));
+            assert!(!svg.contains("badge") && !svg.contains("plate"));
+            usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
+
+            let nodes = RepositoryGlyph::of(large).nodes();
+            let left = nodes.iter().map(|n| n.0 - n.2).fold(f32::MAX, f32::min);
+            let right = nodes.iter().map(|n| n.0 + n.2).fold(f32::MIN, f32::max);
+            let top = nodes.iter().map(|n| n.1 - n.2).fold(f32::MAX, f32::min);
+            let bottom = nodes.iter().map(|n| n.1 + n.2).fold(f32::MIN, f32::max);
+            assert!(
+                ((left + right) / 2.0 - side / 2.0).abs() < side * 0.06,
+                "{large}"
+            );
+            assert!(right < side * 0.8, "{large}: {right}");
+            // On the folder's front body (below the tab), inside the icon.
+            assert!(
+                top > side * 0.25 && bottom < side,
+                "{large}: {top}..{bottom}"
+            );
+
+            let plain = folder_svg(large, "#336699", FolderDecoration::None, "#fafafa", None);
+            assert!(!plain.contains("<circle") && !plain.contains("git-repo-emblem"));
         }
     }
 

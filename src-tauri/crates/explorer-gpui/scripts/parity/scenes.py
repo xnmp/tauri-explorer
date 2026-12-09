@@ -136,6 +136,9 @@ scene("cheatsheet", "Shortcut cheatsheet", steps=[("key", "ctrl+slash"), ("wait"
 scene("scm", "Source Control panel", path="explorer-demo-repo",
       steps=palette("Toggle Source Control Panel") + [("wait", 2.0)])
 SCM_OPEN = palette("Toggle Source Control Panel") + [("wait", 2.0)]
+scene("scm-setting", "Source Control panel from the showScmPanel setting", path="explorer-demo-repo",
+      settings={"showGitStatus": True, "showScmPanel": True}, final_wait=2.0,
+      notes="activity-bar.spec.ts: the panel shown at launch from settings.json, beside the sidebar's Bookmarks.")
 scene("scm-tree", "Source Control panel, tree view", path="explorer-demo-repo",
       steps=SCM_OPEN + palette("Toggle SCM Tree View") + [("wait", 1.5)],
       notes="Rows grouped under collapsible folders; the palette's Toggle SCM Tree View (polish #42b).")
@@ -164,6 +167,18 @@ scene("git-graph-narrow", "Git graph, narrow window", size=NARROW, path="explore
       settings={"enableGitGraph": True},
       steps=GG_OPEN + gg_click(450, 95),
       notes="Narrow 900x700 layout: header alignment, horizontal scroll, single-line changed-file names.")
+# Batch SC2: status chips and tinted names in the demo repository, and the
+# repository folder (Git colour, branch glyph knocked out in the window
+# background) beside ordinary folders, in every view. Carets are on in the
+# repository scenes so Tiles shows the glyph clear of the peek caret.
+GIT_STATUS = {"showGitStatus": True}
+for mode in ("details", "list", "tiles"):
+    scene(f"git-status-{mode}", f"Git status chips and names, {mode.title()} view", path="explorer-demo-repo",
+          settings=GIT_STATUS, steps=view(mode), final_wait=2.0,
+          notes="README.md M and notes-untracked.txt U: tinted names and chips; docs/src roll up; clean names in the text colour.")
+    scene(f"git-repo-{mode}", f"Repository folder icon, {mode.title()} view",
+          settings={**GIT_STATUS, **PEEK}, steps=view(mode), final_wait=2.0,
+          notes="explorer-demo-repo: the Git-coloured folder with its centred branch glyph; ordinary folders keep theirs.")
 scene("terminal", "Terminal panel", steps=palette("Toggle Terminal") + [("wait", 2.5)])
 
 

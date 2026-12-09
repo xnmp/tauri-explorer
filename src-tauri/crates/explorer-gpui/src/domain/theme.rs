@@ -119,6 +119,11 @@ pub struct ThemeTokens {
     /// themes set it to their accent; a theme that leaves it unset gets
     /// `FolderIcon.svelte`'s fallback, Git red `#f05033`.
     pub git_badge: Rgba,
+    /// `--icon-git-badge-glyph`: the branch glyph knocked out of a
+    /// repository folder (`FolderDecoration.svelte`'s filled ink). No
+    /// bundled theme sets it, so it is `--background-solid` unless a theme
+    /// overrides it.
+    pub git_badge_glyph: Rgba,
     /// `--system-*-text` and `--accent-text`: a status colour's text shade
     /// where a theme sets one, else the status colour itself.
     pub status_text: StatusText,
@@ -256,6 +261,7 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     caution: Rgba::hex(0x9d5d00),
     folder: Rgba::hex(0xe8a800),
     git_badge: Rgba::hex(0x0066cc),
+    git_badge_glyph: Rgba::hex(0xf5f5f7),
     status_text: StatusText {
         critical: Rgba::hex(0xc42b1c),
         success: Rgba::hex(0x0f7b0f),
@@ -302,6 +308,7 @@ pub const DARK: ThemeTokens = ThemeTokens {
     caution: Rgba::hex(0xffd43b),
     folder: Rgba::hex(0xffc83d),
     git_badge: Rgba::hex(0x4cc2f4),
+    git_badge_glyph: Rgba::hex(0x1c1c1e),
     status_text: StatusText {
         critical: Rgba::hex(0xff6b6b),
         success: Rgba::hex(0x69db7c),
@@ -491,6 +498,7 @@ impl ThemeTokens {
         let critical = c("system-critical", base.critical);
         let success = c("system-success", base.success);
         let caution = c("system-caution", base.caution);
+        let background = c("background-solid", base.background);
         ThemeTokens {
             dark: def.dark,
             accent,
@@ -499,7 +507,7 @@ impl ThemeTokens {
             text_secondary: c("text-secondary", base.text_secondary),
             text_tertiary: c("text-tertiary", base.text_tertiary),
             text_on_accent: c("text-on-accent", base.text_on_accent),
-            background: c("background-solid", base.background),
+            background,
             card: c("background-card", base.card),
             card_secondary: c("background-card-secondary", base.card_secondary),
             acrylic: c("background-acrylic", base.acrylic),
@@ -515,6 +523,7 @@ impl ThemeTokens {
             caution,
             folder: c("icon-folder", base.folder),
             git_badge: c("icon-git-badge", GIT_BADGE_FALLBACK),
+            git_badge_glyph: c("icon-git-badge-glyph", background),
             status_text: StatusText {
                 critical: c("system-critical-text", critical),
                 success: c("system-success-text", success),
@@ -722,6 +731,27 @@ mod tests {
             Rgba::hex(0xb877db),
             "horizon.css sets its own"
         );
+    }
+
+    /// R:comp-10: the repository glyph's knockout is the window background
+    /// unless the theme overrides `--icon-git-badge-glyph`, which travels
+    /// with `--icon-git-badge`.
+    #[test]
+    fn the_repository_glyph_is_the_background_unless_a_theme_overrides_it() {
+        let user = vec![(
+            "inked.css".to_string(),
+            r#"[data-theme="inked"] { color-scheme: dark; --theme-name: "Inked"; --icon-git-badge: #336699; --icon-git-badge-glyph: #ffeedd; }"#
+                .to_string(),
+        )];
+        let catalog = ThemeCatalog::new(&user);
+        for name in ["light", "dark", "aurora", "hacker", "horizon"] {
+            let t = catalog.tokens(name, true);
+            assert_eq!(t.git_badge_glyph, t.background, "{name}");
+            assert_ne!(t.git_badge_glyph, t.git_badge, "{name}: the glyph shows");
+        }
+        let inked = catalog.tokens("inked", false);
+        assert_eq!(inked.git_badge, Rgba::hex(0x336699));
+        assert_eq!(inked.git_badge_glyph, Rgba::hex(0xffeedd));
     }
 
     #[test]

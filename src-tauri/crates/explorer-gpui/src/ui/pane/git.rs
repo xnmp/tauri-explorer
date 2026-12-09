@@ -38,7 +38,9 @@ pub(super) struct PaneGit {
     /// the pane's own: a stage or commit there refreshes their statuses.
     peek_watches: std::collections::HashMap<String, (WatchGuard, Task<()>)>,
     scm: Option<(Entity<ScmPanel>, Subscription)>,
-    scm_visible: bool,
+    /// This pane's own Source Control choice (`TabPane.scmPanel`); `None`
+    /// follows the `showScmPanel` setting.
+    scm_choice: Option<bool>,
     /// The commit graph shown in place of the file list.
     graph: Option<(Entity<GitGraphView>, Subscription)>,
     /// The graph was replaced or closed without a window at hand: the next
@@ -68,6 +70,26 @@ impl Drop for PaneGit {
 impl PaneView {
     fn git_enabled(cx: &App) -> bool {
         AppState::get(cx).settings.show_git_status
+    }
+
+    /// `getPaneScmVisible`: the pane's own choice, else `showScmPanel`.
+    fn scm_wanted(&self, cx: &App) -> bool {
+        self.git
+            .scm_choice
+            .unwrap_or(AppState::get(cx).settings.show_scm_panel)
+    }
+
+    /// Creates the panel a pane should show and has not built yet (a new
+    /// pane following `showScmPanel`, or the setting turned on), and drops
+    /// one it should no longer show.
+    pub(super) fn sync_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Self::git_enabled(cx) && self.scm_wanted(cx) {
+            if self.git.scm.is_none() {
+                self.open_scm(window, cx); // the panel loads its folder
+            }
+        } else if !self.scm_wanted(cx) {
+            self.git.scm = None;
+        }
     }
 
     /// Reloads the badges for the pane's folder (and the SCM panel, when
@@ -108,7 +130,11 @@ impl PaneView {
             .ok();
         }));
         if let Some((panel, _)) = &self.git.scm {
-            if self.git.scm_visible {
+            if self
+                .git
+                .scm_choice
+                .unwrap_or(AppState::get(cx).settings.show_scm_panel)
+            {
                 panel.update(cx, |p, cx| p.load(&dir, cx));
             }
         }
@@ -256,8 +282,10 @@ impl PaneView {
 
     /// The Git status indicators setting changed.
     pub fn git_setting_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if Self::git_enabled(cx) && self.git.scm_visible && self.git.scm.is_none() {
+        if Self::git_enabled(cx) && self.scm_wanted(cx) && self.git.scm.is_none() {
             self.open_scm(window, cx);
+        } else if !self.scm_wanted(cx) {
+            self.git.scm = None;
         }
         self.refresh_git(cx);
         cx.notify();
@@ -266,14 +294,17 @@ impl PaneView {
     /// Shows or hides this pane's Source Control panel (`view.toggleScmPanel`
     /// is per pane, #434). Returns whether it is now shown.
     pub fn toggle_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.git.scm_visible = !self.git.scm_visible;
-        if self.git.scm_visible {
-            self.open_scm(window, cx);
+        let shown = !self.scm_wanted(cx);
+        self.git.scm_choice = Some(shown);
+        if shown {
+            if self.git.scm.is_none() {
+                self.open_scm(window, cx);
+            }
         } else {
             self.git.scm = None;
         }
         cx.notify();
-        self.git.scm_visible
+        shown
     }
 
     fn open_scm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -340,7 +371,7 @@ impl PaneView {
 
     /// The SCM panel, when shown (with indicators on, as in the WebView).
     pub fn scm_panel(&self, cx: &App) -> Option<Entity<ScmPanel>> {
-        if !(self.git.scm_visible && Self::git_enabled(cx)) {
+        if !(self.scm_wanted(cx) && Self::git_enabled(cx)) {
             return None;
         }
         self.git.scm.as_ref().map(|(p, _)| p.clone())

@@ -1038,3 +1038,128 @@ fn the_git_root_tab_title_setting_turns_it_off(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_eq!(texts_in(cx, &fx, "tab-strip"), [repo, "sub".to_string()]);
 }
+
+/// Where the window's keyboard focus is, as a comparable handle.
+fn focused(cx: &mut TestAppContext, fx: &Fixture) -> Option<gpui_kit::FocusHandle> {
+    cx.update_window(fx.handle, |_, w, cx| w.focused(cx))
+        .unwrap()
+}
+
+/// Whether the keyboard is inside any pane's SCM panel.
+fn in_scm(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    let ws = fx.ws.clone();
+    cx.update_window(fx.handle, move |_, w, cx| {
+        let ws = ws.read(cx);
+        ws.workspace().active_tab().panes().iter().any(|id| {
+            ws.pane(*id)
+                .and_then(|p| p.read(cx).scm_panel(cx))
+                .is_some_and(|scm| {
+                    use gpui_kit::Focusable as _;
+                    scm.read(cx).focus_handle(cx).contains_focused(w, cx)
+                })
+        })
+    })
+    .unwrap()
+}
+
+fn on_list(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    pane: &Entity<explorer_gpui::ui::pane::PaneView>,
+) -> bool {
+    let pane = pane.clone();
+    cx.update_window(fx.handle, move |_, w, cx| {
+        pane.read(cx).focus_handle_ref().is_focused(w)
+    })
+    .unwrap()
+}
+
+/// The page's commit box and filter never keep Tab (a `<textarea>` and an
+/// `<input>` let it move focus on): with the SCM panel open, Tab and
+/// Shift+Tab walk the whole window's order, every press moving the
+/// keyboard, and come back round to the list. From either split pane.
+#[gpui_kit::test]
+fn tab_walks_through_the_scm_panel_and_back_to_the_list(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    let fx = open_with(cx, dir, root, |s| {
+        s.show_git_status = true;
+        s.show_scm_panel = true;
+    });
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    assert!(exists(cx, &fx, "scm-panel"));
+    for split in [false, true] {
+        if split {
+            keys(cx, &fx, "ctrl-shift-d");
+        }
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        assert!(
+            on_list(cx, &fx, &pane),
+            "split {split}: the list has the keys"
+        );
+        for key in ["tab", "shift-tab"] {
+            let mut seen_scm = false;
+            let mut back = false;
+            for step in 0..60 {
+                let before = focused(cx, &fx);
+                keys(cx, &fx, key);
+                let now = focused(cx, &fx);
+                assert_ne!(
+                    now, before,
+                    "split {split} {key} {step}: the keyboard moved on"
+                );
+                let in_scm = in_scm(cx, &fx);
+                seen_scm |= in_scm;
+                if on_list(cx, &fx, &pane) {
+                    back = true;
+                    break;
+                }
+            }
+            assert!(back, "split {split} {key}: back round to the list");
+            assert!(seen_scm, "split {split} {key}: through the SCM panel");
+        }
+    }
+}
+
+/// Focus arriving in a pane's SCM panel makes that pane the active one
+/// (`ExplorerPane.svelte`'s `<section onfocusincapture>` holds the panel).
+#[gpui_kit::test]
+fn focus_in_a_panes_scm_panel_activates_the_pane(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    let fx = open_with(cx, dir, root, |s| {
+        s.show_git_status = true;
+        s.show_scm_panel = true;
+    });
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "ctrl-shift-d");
+    let panes: Vec<_> = fx.ws.read_with(cx, |ws, _| {
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .iter()
+            .map(|id| ws.pane(*id).unwrap().clone())
+            .collect()
+    });
+    let (left, right) = (panes[0].clone(), panes[1].clone());
+    let active = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, _| ws.active_pane())
+            .read_with(cx, |p, _| p.id)
+    };
+    assert_eq!(active(cx), right.read_with(cx, |p, _| p.id));
+    let filter = left
+        .read_with(cx, |p, cx| p.scm_panel(cx))
+        .expect("the left pane's panel")
+        .read_with(cx, |scm, _| scm.filter_input().clone());
+    cx.update_window(fx.handle, |_, w, cx| {
+        filter.update(cx, |f, cx| f.focus(w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        active(cx),
+        left.read_with(cx, |p, _| p.id),
+        "the pane whose panel took the keyboard is active"
+    );
+}

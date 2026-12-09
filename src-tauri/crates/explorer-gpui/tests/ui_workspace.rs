@@ -2453,9 +2453,10 @@ fn address_enter_opens_what_was_typed_and_escape_keeps_suggestions_closed(cx: &m
     );
 }
 
-/// Quick Open keeps the highlight on the entry the user moved to: the
-/// history prune that runs on open does not reset it, and neither does the
-/// debounced walk landing with more results.
+/// Quick Open keeps the highlighted row index the user moved to: the history
+/// prune that runs on open does not reset it, and neither does the debounced
+/// walk landing with more results (`clampSelection`; the row under it may
+/// change, as in the WebView).
 #[gpui_kit::test]
 fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -2468,29 +2469,22 @@ fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
         keys(cx, &fx, "enter");
         run(cx, &fx, CommandId::GoUp);
     }
-    let highlighted = |cx: &mut TestAppContext| {
-        fx.ws.read_with(cx, |ws, cx| {
-            ws.picker().and_then(|p| p.read(cx).selected_label())
-        })
-    };
     // two.txt vanished: the prune on open drops it from above the
-    // highlighted entry.
+    // highlighted row.
     fs::remove_file(fx.root.join("beta/two.txt")).unwrap();
     for key in ["ctrl-p", "down", "down"] {
         unsettled(cx, &fx, |w, cx| w.press(key, cx));
     }
-    let picked = highlighted(cx);
     let labels = quick_open_labels(cx, &fx);
     let gone = labels.iter().position(|l| l == "two.txt");
-    let kept = labels.iter().position(|l| Some(l) == picked.as_ref());
     assert!(
-        gone < kept,
-        "two.txt is listed above the pick: {labels:?} {picked:?}"
+        gone.is_some_and(|g| g < 2) && labels.len() > 3,
+        "two.txt is listed above the pick: {labels:?}"
     );
-    assert!(picked.is_some());
+    assert_eq!(picker_selected(cx, &fx), 2);
     settle(cx, &fx);
     assert!(!quick_open_labels(cx, &fx).contains(&"two.txt".to_string()));
-    assert_eq!(highlighted(cx), picked, "the prune on open kept it");
+    assert_eq!(picker_selected(cx, &fx), 2, "the prune on open kept it");
     press(cx, &fx, "escape");
 
     cx.executor().allow_parking();
@@ -2498,12 +2492,12 @@ fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
     type_text(cx, &fx, "t");
     keys(cx, &fx, "down");
     let before = quick_open_labels(cx, &fx);
-    let picked = highlighted(cx);
+    assert_eq!(picker_selected(cx, &fx), 1);
     cx.executor().advance_clock(Duration::from_millis(200));
     wait_for(cx, &fx, "the walk", |cx, fx| {
         quick_open_labels(cx, fx) != before
     });
-    assert_eq!(highlighted(cx), picked, "the walk landing kept it");
+    assert_eq!(picker_selected(cx, &fx), 1, "the walk landing kept it");
 }
 
 /// A drop from another application copies: the platform does not report
@@ -3280,15 +3274,8 @@ fn quick_open_in_a_huge_folder_is_bounded_and_pages_by_ten(cx: &mut TestAppConte
         started.elapsed()
     );
     assert!(quick_open_labels(cx, &fx)[0].contains("file"));
-    // The walk streams snapshots: a later one re-ranks the rows and may
-    // move a paged highlight off a row that left them. Page through the
-    // final rows, not whichever snapshot happened to land first.
-    wait_for(cx, &fx, "the walk's final snapshot", |cx, fx| {
-        fx.ws
-            .read_with(cx, |ws, cx| ws.picker().map(|p| !p.read(cx).searching))
-            .unwrap_or(false)
-    });
-    assert_eq!(quick_open_labels(cx, &fx).len(), 20);
+    // Later snapshots may re-rank the rows while paging: the highlight keeps
+    // its index, so the paging below holds mid-walk too.
     assert_eq!(picker_selected(cx, &fx), 0);
     press(cx, &fx, "pagedown");
     assert_eq!(picker_selected(cx, &fx), 10);
@@ -3301,6 +3288,87 @@ fn quick_open_in_a_huge_folder_is_bounded_and_pages_by_ten(cx: &mut TestAppConte
     press(cx, &fx, "pageup");
     press(cx, &fx, "pageup");
     assert_eq!(picker_selected(cx, &fx), 0);
+}
+
+fn requery_picker(cx: &mut TestAppContext, fx: &Fixture) {
+    let picker = fx
+        .ws
+        .read_with(cx, |ws, _| ws.picker())
+        .expect("the picker");
+    picker.update(cx, |p, cx| p.requery(cx));
+    settle(cx, fx);
+}
+
+/// Quick Open keeps the highlighted row index across a re-rank, clamped to
+/// the rows (`quick-open-session.svelte.ts` `clampSelection` in
+/// `publishBackend` and `rerank`): a paged highlight never jumps back to the
+/// top, and it does not chase its old path either.
+#[gpui_kit::test]
+fn quick_open_keeps_the_highlighted_index_across_a_rerank(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    let dir = fx.root.join("many");
+    fs::create_dir(&dir).unwrap();
+    for i in 0..30 {
+        fs::write(dir.join(format!("item-{i:02}.txt")), "").unwrap();
+    }
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&dir));
+    press(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "item");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        fx.ws
+            .read_with(cx, |ws, cx| ws.picker().map(|p| !p.read(cx).searching))
+            .unwrap_or(false)
+    });
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), 10);
+    let before = quick_open_labels(cx, &fx);
+    // A row below the highlight gains frecency and re-ranks above it.
+    let climber = s(&dir.join(&before[15]));
+    let now = AppState::now_ms();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for t in 0..5 {
+                st.record_access(&climber, now - t * 1000);
+            }
+        })
+    });
+    requery_picker(cx, &fx);
+    let after = quick_open_labels(cx, &fx);
+    assert_ne!(after, before, "the rows re-ranked");
+    assert_eq!(picker_selected(cx, &fx), 10, "{after:?}");
+
+    // The Recent list shrinks under a highlight past its end: it clamps.
+    press(cx, &fx, "escape");
+    // The Recent list shows ten rows, as the WebView's `slice(0, 10)`.
+    let recents: Vec<String> = (0..10)
+        .map(|i| s(&dir.join(format!("item-{i:02}.txt"))))
+        .collect();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for r in &recents {
+                st.add_recent(r, false);
+            }
+        })
+    });
+    keys(cx, &fx, "ctrl-p");
+    assert_eq!(quick_open_labels(cx, &fx).len(), 10);
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), 9);
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for r in &recents[..6] {
+                st.remove_recent(r);
+            }
+        })
+    });
+    requery_picker(cx, &fx);
+    let left = quick_open_labels(cx, &fx).len();
+    assert!(left < 9, "the list shrank past the highlight: {left}");
+    assert_eq!(picker_selected(cx, &fx), left - 1);
 }
 
 fn nav_tip(cx: &mut TestAppContext, id: CommandId) -> String {

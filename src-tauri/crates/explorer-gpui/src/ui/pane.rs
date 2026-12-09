@@ -369,9 +369,11 @@ pub struct PaneView {
     /// Refresh), owned here because the page's bar is part of its pane:
     /// focus arriving on one activates this pane. The workspace draws them.
     nav_focus: [FocusHandle; NAV_BUTTONS],
-    /// The focus listeners, registered on the first frame (they need the
-    /// window).
-    focus_listeners: Vec<Subscription>,
+    /// The list stop's focus listener, registered on the first frame (it
+    /// needs the window).
+    list_stop_listener: Option<Subscription>,
+    /// The focus regions watched for focus arriving (`focus_regions`).
+    focus_watch: Vec<(FocusHandle, Subscription)>,
     /// The separator drawing its keyboard ring (`:focus-visible`), set each
     /// frame. A press never focuses a separator, so only keys show it.
     separator_ring: Option<usize>,
@@ -543,7 +545,8 @@ impl PaneView {
                 .collect(),
             list_stop: cx.focus_handle().tab_stop(true),
             nav_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
-            focus_listeners: Vec::new(),
+            list_stop_listener: None,
+            focus_watch: Vec::new(),
             separator_ring: None,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
@@ -1830,31 +1833,44 @@ impl PaneView {
 
     /// Registers the focus listeners once a window is at hand.
     fn listen_for_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focus_listeners.is_empty() {
-            return;
+        if self.list_stop_listener.is_none() {
+            // Only Tab reaches the list's stop (it has no area to press).
+            // The list takes the keys and shows the cursor, as the page's
+            // grid stop does (`handleFocusIn`: `scrollToSelected`,
+            // DV-LCF-1). Other focus hand-backs (a press, a tab switch, a
+            // closed dialog) leave the scroll where it is: the page focuses
+            // rows and panes there with `preventScroll`
+            // (`L:trace-virtual-viewport`).
+            self.list_stop_listener = Some(cx.on_focus(&self.list_stop, window, |this, w, cx| {
+                this.focus.focus(w, cx);
+                this.reveal_cursor_by_keyboard();
+                cx.notify();
+            }));
         }
-        // Only Tab reaches the list's stop (it has no area to press). The
-        // list takes the keys and shows the cursor, as the page's grid stop
-        // does (`handleFocusIn`: `scrollToSelected`, DV-LCF-1). Other focus
-        // hand-backs (a press, a tab switch, a closed dialog) leave the
-        // scroll where it is: the page focuses rows and panes there with
-        // `preventScroll` (`L:trace-virtual-viewport`).
-        let mut listeners = vec![cx.on_focus(&self.list_stop, window, |this, w, cx| {
-            this.focus.focus(w, cx);
-            this.reveal_cursor_by_keyboard();
-            cx.notify();
-        })];
         // Focus arriving anywhere in the pane makes it the active one
-        // (`ExplorerPane.svelte`'s `onfocusincapture`: `setActivePane`):
-        // its list, separators, list stop and editors, and its bar's
-        // buttons, drawn by the workspace but the pane's own.
-        listeners.push(cx.on_focus_in(&self.focus, window, |_, _, cx| {
-            cx.emit(PaneEvent::Activated)
-        }));
-        for handle in &self.nav_focus {
-            listeners.push(cx.on_focus(handle, window, |_, _, cx| cx.emit(PaneEvent::Activated)));
+        // (`ExplorerPane.svelte`'s `onfocusincapture`: `setActivePane`).
+        // The regions come and go with the panel and the graph, so the
+        // watch follows them every frame.
+        let regions = self.focus_regions(cx);
+        self.focus_watch.retain(|(h, _)| regions.contains(h));
+        for region in regions {
+            if !self.focus_watch.iter().any(|(h, _)| *h == region) {
+                let sub = cx.on_focus_in(&region, window, |_, _, cx| cx.emit(PaneEvent::Activated));
+                self.focus_watch.push((region, sub));
+            }
         }
-        self.focus_listeners = listeners;
+    }
+
+    /// Every focus subtree the pane owns: its list (with its separators,
+    /// list stop and editors), its bar's buttons (drawn by the workspace),
+    /// its SCM panel and its commit graph (drawn beside or in place of the
+    /// list, outside its key context).
+    fn focus_regions(&self, cx: &App) -> Vec<FocusHandle> {
+        let mut regions = vec![self.focus.clone()];
+        regions.extend(self.nav_focus.iter().cloned());
+        regions.extend(self.scm_panel(cx).map(|p| p.read(cx).focus_handle(cx)));
+        regions.extend(self.graph().map(|g| g.read(cx).focus_handle(cx)));
+        regions
     }
 
     /// The Tab stop of the navigation bar's button `i` (see [`NAV_BUTTONS`]).

@@ -60,6 +60,18 @@ use crate::ui::workspace::WorkspaceView;
 /// opening a window (tests call it too).
 pub fn init(store: AppState, cx: &mut App) {
     gpui_kit::init(cx);
+    // The page's text fields never keep Tab: a `<textarea>` (the commit
+    // box, the report body) lets Tab and Shift+Tab move focus on, as a
+    // single-line field already does here. Unbinding the kit's indent keys
+    // leaves Tab to the window's order (`Root`).
+    cx.bind_keys([
+        KeyBinding::new("tab", Unbind("input::IndentInline".into()), Some("Input")),
+        KeyBinding::new(
+            "shift-tab",
+            Unbind("input::OutdentInline".into()),
+            Some("Input"),
+        ),
+    ]);
     // `:focus-visible` modality (`domain::focus_ring`): every key press,
     // shortcuts included. An interceptor runs before any handler can
     // consume the key; `capture_key_down` never sees a key a binding took.

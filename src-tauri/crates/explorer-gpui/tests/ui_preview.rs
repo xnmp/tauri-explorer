@@ -1663,17 +1663,143 @@ fn double_clicking_text_goes_fullscreen_and_the_close_button_exits(cx: &mut Test
     assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
 }
 
-/// `preview-resize-contract.spec.ts`: a double click on a Markdown link
-/// is the link's, not the pane's fullscreen gesture. Residual PR1-R2: the
-/// kit's link click never fires in the selectable preview text, so the
-/// double click reaches the pane and goes fullscreen.
+/// The Markdown preview's `linked.md` and where its link "example" is
+/// drawn.
+fn linked_markdown(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<gpui_kit::Pixels> {
+    fs::write(
+        fx.root.join("linked.md"),
+        "Read [example](https://example.com) first.\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, fx);
+    show_preview(cx, fx);
+    select(cx, fx, "li");
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text().contains("example"))
+            .map(|t| t.bounds())
+    })
+    .expect("the link is drawn")
+}
+
+/// A press and release at `at` counting `count` clicks.
+fn click_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<gpui_kit::Pixels>, count: usize) {
+    input(
+        cx,
+        fx,
+        gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: at,
+            modifiers: Default::default(),
+            click_count: count,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    input(
+        cx,
+        fx,
+        gpui_kit::MouseUpEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: at,
+            modifiers: Default::default(),
+            click_count: count,
+        }
+        .to_platform_input(),
+    );
+}
+
+/// A click on a Markdown link opens it (`target="_blank"`), and a click
+/// beside it does not.
 #[gpui_kit::test]
-#[ignore = "PR1-R2: a double click on a Markdown link enters fullscreen (repro)"]
+fn a_click_on_a_markdown_link_opens_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let text = linked_markdown(cx, &fx);
+    let link = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text().contains("example"))
+            .map(|t| t.bounds())
+    })
+    .unwrap();
+    // "Read " precedes the link: a point just inside the text's start is
+    // not on it.
+    let beside = point(text.origin.x + px(4.), text.center().y);
+    input(cx, &fx, mouse_move(beside, None));
+    click_at(cx, &fx, beside, 1);
+    settle(cx, &fx);
+    assert_eq!(cx.opened_url(), None, "beside the link");
+    let _ = link;
+    // "example" starts after "Read " (5 of 23 characters).
+    let on = point(
+        text.origin.x + text.size.width * (8. / 23.),
+        text.center().y,
+    );
+    input(cx, &fx, mouse_move(on, None));
+    click_at(cx, &fx, on, 1);
+    settle(cx, &fx);
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
+    assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+}
+
+/// `markdown.ts` `safeUrl`: a link to another scheme (`javascript:`,
+/// `file:`, `data:`) is drawn as its text and opens nothing, nor does a
+/// relative link; a web link opens.
+#[gpui_kit::test]
+fn a_markdown_link_to_another_scheme_opens_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let links = [
+        ("webone", "https://example.org"),
+        ("filelink", "file:///etc/passwd"),
+        ("scriptlink", "javascript:alert(1)"),
+        ("datalink", "data:text/html,x"),
+        ("relativelink", "other.md"),
+        ("webtwo", "https://example.com"),
+    ];
+    let doc: String = links
+        .iter()
+        .map(|(label, url)| format!("[{label}]({url})\n\n"))
+        .collect();
+    fs::write(fx.root.join("links.md"), doc).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "li");
+    for (label, url) in links {
+        let text = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == label)
+                .map(|t| t.bounds())
+        })
+        .expect("drawn, as a link or as its text");
+        // On its first letters: the text's box spans the line.
+        let on = point(text.origin.x + px(8.), text.center().y);
+        let before = cx.opened_url();
+        input(cx, &fx, mouse_move(on, None));
+        click_at(cx, &fx, on, 1);
+        settle(cx, &fx);
+        let opened = cx.opened_url();
+        if url.starts_with("https:") {
+            assert_eq!(opened.as_deref(), Some(url), "a web link opens");
+        } else {
+            assert_eq!(opened, before, "{url} opens nothing");
+        }
+    }
+}
+
+/// `preview-resize-contract.spec.ts`: a double click on a Markdown link
+/// is the link's (it opens), not the pane's fullscreen gesture.
+#[gpui_kit::test]
 fn double_clicking_a_markdown_link_is_not_the_fullscreen_gesture(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     fs::write(
         fx.root.join("linked.md"),
-        "[example](https://example.com)\n",
+        "[example](https://example.com)\n\nPlain text.\n",
     )
     .unwrap();
     fx.watcher.changed(&fx.root);
@@ -1688,35 +1814,14 @@ fn double_clicking_a_markdown_link_is_not_the_fullscreen_gesture(cx: &mut TestAp
             .map(|t| t.bounds())
     })
     .expect("the link is drawn");
-    // The pointer over the link, then a double click: the second press
-    // counts two.
-    input(cx, &fx, mouse_move(link.center(), None));
+    // On the link's first letters (its text box spans the line), then a
+    // double click: the second press counts two.
+    let at = point(link.origin.x + px(8.), link.center().y);
+    input(cx, &fx, mouse_move(at, None));
     for count in [1, 2] {
-        let at = link.center();
-        input(
-            cx,
-            &fx,
-            gpui_kit::MouseDownEvent {
-                button: gpui_kit::MouseButton::Left,
-                position: at,
-                modifiers: Default::default(),
-                click_count: count,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-        );
-        input(
-            cx,
-            &fx,
-            gpui_kit::MouseUpEvent {
-                button: gpui_kit::MouseButton::Left,
-                position: at,
-                modifiers: Default::default(),
-                click_count: count,
-            }
-            .to_platform_input(),
-        );
+        click_at(cx, &fx, at, count);
     }
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com"));
     assert!(
         !preview(cx, &fx, |p| p.is_fullscreen()),
         "the link kept its double click"

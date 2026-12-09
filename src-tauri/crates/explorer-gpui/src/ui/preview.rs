@@ -33,6 +33,8 @@ use crate::ui::icons::entry_icon;
 use crate::ui::markdown;
 use crate::ui::theme::Tokens;
 use gpui_kit::component::spinner::Spinner;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 mod diff;
 pub(crate) mod fit;
@@ -110,6 +112,8 @@ pub struct PreviewView {
     resize: DockResize,
     /// The separator's keyboard focus (`role="separator" tabindex="0"`).
     resize_focus: FocusHandle,
+    /// The last click on the content opened a link (`remember_link_clicks`).
+    link_clicked: Arc<AtomicBool>,
     /// The viewport when a resize began: a window resize ends it.
     resize_viewport: Option<Size<Pixels>>,
     /// The docked frame as last laid out: a drag starts from the size on
@@ -176,6 +180,7 @@ impl PreviewView {
             folder_scroll: UniformListScrollHandle::new(),
             resize: DockResize::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
+            link_clicked: Arc::default(),
             resize_viewport: None,
             frame_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
             viewport: Size::default(),
@@ -854,7 +859,7 @@ impl PreviewView {
             .w_full()
             .text_color(tk.c(|t| t.text_secondary))
             .line_height(relative(markdown::LINE_HEIGHT))
-            .child(view.selectable(true));
+            .child(self.remember_link_clicks(view).selectable(true));
         if properties.is_empty() {
             return self.render_document(view, font, tk);
         }
@@ -1445,7 +1450,7 @@ impl PreviewView {
                 tk,
             ),
             PreviewContent::Html { source } => self.render_document(
-                TextView::html(id, source.clone()).selectable(true),
+                markdown::links(TextView::html(id, source.clone())).selectable(true),
                 font,
                 tk,
             ),
@@ -1465,7 +1470,12 @@ impl PreviewView {
             .flex()
             .flex_col()
             .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
-                if e.click_count() == 2 {
+                // A double click whose first click opened a link is the
+                // link's (the WebView ignores one inside `a`): the text
+                // view's second press starts a word selection, so only its
+                // first reaches the link.
+                let on_link = this.link_clicked.swap(false, Ordering::Relaxed);
+                if e.click_count() == 2 && !on_link {
                     let on = !this.fullscreen;
                     this.set_fullscreen(on, w, cx);
                 }
@@ -1743,6 +1753,16 @@ impl PreviewView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
             )
             .into_any_element()
+    }
+
+    /// `view` noting when a click opened one of its links, so the pane's
+    /// double-click gesture can leave the link's double click alone.
+    fn remember_link_clicks(&self, view: TextView) -> TextView {
+        let clicked = self.link_clicked.clone();
+        view.on_link_click(move |url, click, _, cx| {
+            clicked.store(true, Ordering::Relaxed);
+            markdown::open_link(url, click, cx);
+        })
     }
 
     /// Drops evicted images from the asset cache and the GPU atlas.

@@ -16,6 +16,7 @@ use gpui_kit::component::text::{markdown_ast as mdast, MarkdownNode, TextView, T
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::preview::{link_target, LinkTarget};
 use crate::domain::syntax::{self, LineTokens};
 use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::ui::theme::{hsla, mono_font, Tokens};
@@ -619,6 +620,26 @@ fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// A document's links as the WebView draws them (`markdown.ts` `safeUrl`):
+/// a link to a refused scheme is drawn as its text, and a click opens only
+/// web and mail links.
+pub fn links(view: TextView) -> TextView {
+    view.link(|link, _| (link_target(&link.url) != LinkTarget::Refused).then(|| link.clone()))
+        .on_link_click(|url, click, _, cx| open_link(url, click, cx))
+}
+
+/// Opens `url` for a primary or middle click (the kit's own rule), if it
+/// is a web or mail link.
+pub fn open_link(url: &str, click: &ClickEvent, cx: &mut App) {
+    let button = match click {
+        ClickEvent::Mouse(m) => matches!(m.up.button, MouseButton::Left | MouseButton::Middle),
+        ClickEvent::Keyboard(_) | ClickEvent::Touch(_) => true,
+    };
+    if button && link_target(url) == LinkTarget::External {
+        cx.open_url(url.trim());
+    }
+}
+
 /// The Markdown document `source` as a `TextView` keyed by `id`, with the
 /// preview's headings and code blocks and its inline-code fill.
 pub fn view(
@@ -632,7 +653,7 @@ pub fn view(
         background_color: Some(tk.c(|t| t.hover)),
         ..Default::default()
     };
-    TextView::markdown(id, source)
+    links(TextView::markdown(id, source))
         .style(
             TextViewStyle::default()
                 .paragraph_gap(rems(BLOCK_GAP / 16.0))

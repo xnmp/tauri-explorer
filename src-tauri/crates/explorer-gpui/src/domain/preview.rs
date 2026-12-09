@@ -589,6 +589,34 @@ pub fn vertical_content_floor(height: f32) -> f32 {
     96f32.min(0.4 * height)
 }
 
+/// What the preview does with a document's link (`markdown.ts` `safeUrl`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// A web or mail link: a click opens it.
+    External,
+    /// No scheme (a relative path or an anchor): drawn as a link. In the
+    /// WebView it resolves against the app's own origin, so it opens no
+    /// file; here a click opens nothing.
+    Relative,
+    /// Any other scheme (`javascript:`, `data:`, `file:` and the rest):
+    /// drawn as its text, never opened.
+    Refused,
+}
+
+pub fn link_target(url: &str) -> LinkTarget {
+    let url = url.trim();
+    let scheme = url.split_once(':').map(|(scheme, _)| scheme).filter(|s| {
+        let mut chars = s.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    });
+    match scheme.map(str::to_ascii_lowercase).as_deref() {
+        None => LinkTarget::Relative,
+        Some("http" | "https" | "mailto") => LinkTarget::External,
+        Some(_) => LinkTarget::Refused,
+    }
+}
+
 /// How long a load runs before the preview shows its spinner
 /// (`PreviewPane.svelte` `showPreviewSpinner`): a quicker load never
 /// flashes one.
@@ -951,6 +979,29 @@ mod tests {
         sort_children(&mut children);
         let names: Vec<_> = children.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["apple", "Éclair", "zed"]);
+    }
+
+    #[test]
+    fn only_web_and_mail_links_open_and_other_schemes_are_refused() {
+        use LinkTarget::*;
+        for (url, want) in [
+            ("https://example.com", External),
+            ("HTTP://example.com", External),
+            (" mailto:a@b.c ", External),
+            ("other.md", Relative),
+            ("#section", Relative),
+            ("../a/b.md", Relative),
+            ("a/b:c", Relative),
+            ("", Relative),
+            ("file:///etc/passwd", Refused),
+            ("javascript:alert(1)", Refused),
+            ("JavaScript:alert(1)", Refused),
+            ("data:text/html,x", Refused),
+            ("vbscript:x", Refused),
+            ("smb://host/share", Refused),
+        ] {
+            assert_eq!(link_target(url), want, "{url:?}");
+        }
     }
 
     #[test]

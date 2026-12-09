@@ -231,6 +231,13 @@ impl PreviewView {
         self.fullscreen
     }
 
+    /// Gives the keyboard to the dock's separator, where its arrows step the
+    /// dock (the WebView's Tab stop; `preview-resize-contract.spec.ts`
+    /// focuses it the same way). A press on it never takes the keyboard.
+    pub fn focus_separator(&self, window: &mut Window, cx: &mut App) {
+        self.resize_focus.focus(window, cx);
+    }
+
     /// A resize gesture owns the dock (`.preview-pane.resizing`).
     pub fn is_resizing(&self, settings: &Settings) -> bool {
         self.resize.is_resizing(&self.dock_source(settings))
@@ -1666,9 +1673,12 @@ impl PreviewView {
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                             // The separator's own press: never the pane's
-                            // double-click fullscreen gesture.
+                            // double-click fullscreen gesture, and it leaves
+                            // the keyboard where it was (`startResize`
+                            // prevents the pointerdown's default, so the
+                            // browser does not focus the separator).
                             cx.stop_propagation();
-                            this.resize_focus.focus(window, cx);
+                            window.prevent_default();
                             if e.click_count > 1 {
                                 return;
                             }
@@ -1713,6 +1723,12 @@ impl PreviewView {
             )
             .on_drag_move::<PreviewResize>(cx.listener(
                 move |this, e: &DragMoveEvent<PreviewResize>, _, cx| {
+                    // The button is no longer held: its release was missed
+                    // (`use-resize-owner` `move`), so the drag ends here.
+                    if e.event.pressed_button != Some(MouseButton::Left) {
+                        this.end_resize(cx);
+                        return;
+                    }
                     let source = dock_source(&AppState::get(cx).settings, position);
                     this.resize.drag(on_axis(e.event.position), &source);
                     cx.notify();

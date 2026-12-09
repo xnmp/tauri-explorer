@@ -2725,6 +2725,14 @@ fn press_and_grow(
     at
 }
 
+fn focus_separator(cx: &mut TestAppContext, fx: &Fixture) {
+    let preview = fx.ws.read_with(cx, |ws, _| ws.preview().clone());
+    with_window(cx, fx, |w, cx| {
+        preview.update(cx, |p, cx| p.focus_separator(w, cx))
+    });
+    settle(cx, fx);
+}
+
 /// A window blur (the test window starts inactive, so it is activated
 /// first).
 fn blur(cx: &mut TestAppContext, fx: &Fixture) {
@@ -2807,11 +2815,13 @@ fn the_separator_steps_with_its_docks_keys_and_jumps_to_the_bounds(cx: &mut Test
                 h
             }
         };
-        // A press without movement focuses the separator and saves nothing.
+        // A press without movement saves nothing; the keyboard reaches the
+        // separator as the spec's `handle.focus()` does.
         let at = handle_centre(cx, &fx);
         input(cx, &fx, mouse_down(at));
         input(cx, &fx, mouse_up(at));
         assert_eq!(stored_sizes(cx, &fx), (0., 0.));
+        focus_separator(cx, &fx);
         keys(cx, &fx, grow);
         let expected = dock.default_size() + 10.;
         assert_eq!(saved(cx), expected, "{dock:?}: {grow} grows the dock");
@@ -2855,6 +2865,62 @@ fn a_window_blur_ends_the_drag_where_it_was(cx: &mut TestAppContext) {
     input(cx, &fx, mouse_up(Dock::Right.grow(at, 90.)));
     assert_eq!(stored_sizes(cx, &fx), (310., 0.));
     assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+/// `use-resize-owner.svelte.ts` `move`: a move with the button no longer
+/// held (its release was missed, outside the window) ends the drag where
+/// it was; later movement changes nothing.
+#[gpui_kit::test]
+fn a_move_without_the_button_ends_the_drag_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    docked(cx, &fx, Dock::Right, 100);
+    let at = press_and_grow(cx, &fx, Dock::Right, 30.);
+    assert!(fx.ws.read_with(cx, |ws, cx| ws
+        .preview()
+        .read(cx)
+        .is_resizing(&AppState::get(cx).settings)));
+    input(cx, &fx, mouse_move(Dock::Right.grow(at, 60.), None));
+    settle(cx, &fx);
+    assert!(!fx.ws.read_with(cx, |ws, cx| ws
+        .preview()
+        .read(cx)
+        .is_resizing(&AppState::get(cx).settings)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.), "saved where it was");
+    pointer_to(cx, &fx, Dock::Right.grow(at, 90.));
+    input(cx, &fx, mouse_up(Dock::Right.grow(at, 90.)));
+    assert_eq!(stored_sizes(cx, &fx), (310., 0.));
+    assert!((dock_len(cx, &fx, Dock::Right) - 310.).abs() < 1.);
+}
+
+/// The separator's press does not take the keyboard (`startResize`
+/// prevents the pointerdown's default, so the browser leaves focus where
+/// it was): after resizing, the arrows still move the selection, in every
+/// dock.
+#[gpui_kit::test]
+fn pressing_the_separator_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for dock in [Dock::Right, Dock::Top, Dock::Bottom] {
+        docked(cx, &fx, dock, 100);
+        let at = handle_centre(cx, &fx);
+        input(cx, &fx, mouse_down(at));
+        input(cx, &fx, mouse_up(at));
+        let at = press_and_grow(cx, &fx, dock, 20.);
+        input(cx, &fx, mouse_up(dock.grow(at, 20.)));
+        let saved = stored_sizes(cx, &fx);
+        keys(cx, &fx, "down");
+        assert_eq!(
+            selected_name(cx, &fx),
+            ["pic1.png"],
+            "{dock:?}: the list has the keys"
+        );
+        assert_eq!(
+            stored_sizes(cx, &fx),
+            saved,
+            "{dock:?}: the dock did not step"
+        );
+    }
 }
 
 #[gpui_kit::test]
@@ -3101,9 +3167,8 @@ fn zoomed_pointer_dock_fullscreen_and_keyboard_resizing_keep_the_preview_usable(
     keys(cx, &fx, "escape");
     assert_eq!(bounds(cx, &fx, "preview-dock").size, bottom_before.size);
 
-    let at = handle_centre(cx, &fx);
-    input(cx, &fx, mouse_down(at));
-    input(cx, &fx, mouse_up(at));
+    // The native spec focuses the separator directly (`handle.focus()`).
+    focus_separator(cx, &fx);
     let width = bounds(cx, &fx, "preview-dock").size.width;
     keys(cx, &fx, "up");
     assert_eq!(stored_sizes(cx, &fx).1, 250.);

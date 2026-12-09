@@ -61,6 +61,12 @@ fn fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
     fs::write(root.join("source.txt"), "<h1>Keep this as source</h1>").unwrap();
     fs::write(root.join("wide.html"), wide_source()).unwrap();
     fs::write(root.join("slow.html"), "<h1>Obsolete preview</h1>").unwrap();
+    let lines: String = (0..300).map(|i| format!("<p>Line {i}</p>")).collect();
+    fs::write(
+        root.join("tall.html"),
+        format!("<!doctype html><html><body>{lines}</body></html>"),
+    )
+    .unwrap();
     let start = explorer_gpui::domain::wire::to_wire(&root);
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
@@ -442,4 +448,112 @@ fn fullscreen_shows_the_page_at_the_window_width(cx: &mut TestAppContext) {
     );
     click(cx, &fx, "html-fullscreen");
     assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
+}
+
+// ── Review round 1 (batch PV-a) ───────────────────────────────────────────
+
+/// The number of the `Line N` paragraph at the page's visible centre.
+fn line_at_centre(cx: &mut TestAppContext, fx: &Fixture) -> i32 {
+    let page = bounds(cx, fx, "preview-html");
+    let y = page.center().y;
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.text().starts_with("Line "))
+            .min_by_key(|t| (f32::from((t.bounds().center().y - y).abs()) * 100.) as i64)
+            .and_then(|t| t.text()[5..].trim().parse().ok())
+            .expect("a line at the centre")
+    })
+}
+
+/// Scrolls the page down by `dy` pixels with the wheel over it.
+fn wheel_down(cx: &mut TestAppContext, fx: &Fixture, dy: f32) {
+    let at = bounds(cx, fx, "preview-html").center();
+    for event in [
+        gpui_kit::MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Default::default(),
+        }
+        .to_platform_input(),
+        gpui_kit::ScrollEvent {
+            position: at,
+            delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-dy))),
+            modifiers: Default::default(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: Default::default(),
+        }
+        .to_platform_input(),
+    ] {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(event, cx);
+        })
+        .unwrap();
+        settle(cx, fx);
+    }
+}
+
+/// Zooming from the middle of a long page keeps the line at the visible
+/// centre there, as the WebView's scaled frame does (#1361).
+#[gpui_kit::test]
+fn zooming_keeps_the_line_at_the_visible_centre(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "t");
+    wheel_down(cx, &fx, 1500.);
+    let before = line_at_centre(cx, &fx);
+    assert!(before > 20, "scrolled into the document: line {before}");
+    for (control, what) in [
+        ("html-zoom-in", "zoomed in"),
+        ("html-actual", "at 100%"),
+        ("html-zoom-out", "zoomed out"),
+        ("html-fit", "back at Fit"),
+    ] {
+        click(cx, &fx, control);
+        let after = line_at_centre(cx, &fx);
+        assert!(
+            (after - before).abs() <= 1,
+            "{what}: line {after}, was {before}"
+        );
+    }
+}
+
+/// The bar's buttons take the keyboard: Enter and Space press the
+/// focused one, as a `<button>` does, and nothing else sees the key.
+#[gpui_kit::test]
+fn the_zoom_bar_buttons_work_from_the_keyboard(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::html::HtmlControl;
+    let fx = fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "wi");
+    let fit = label(cx, &fx);
+    let focus = |cx: &mut TestAppContext, control| {
+        let preview = fx.ws.read_with(cx, |ws, _| ws.preview().clone());
+        with_window(cx, &fx, |w, cx| {
+            preview.update(cx, |p, cx| p.focus_html_control(control, w, cx))
+        });
+        settle(cx, &fx);
+    };
+    focus(cx, HtmlControl::ZoomIn);
+    assert!(
+        with_window(cx, &fx, |w, cx| fx
+            .ws
+            .read(cx)
+            .preview()
+            .read(cx)
+            .html_control_focused(w)),
+        "the button holds the keyboard"
+    );
+    keys(cx, &fx, "enter");
+    let once = label(cx, &fx);
+    assert!(once > fit, "Enter pressed it: {fit}% to {once}%");
+    keys(cx, &fx, "space");
+    assert!(label(cx, &fx) > once, "and Space");
+    assert!(
+        shown(cx, &fx, "preview-pane"),
+        "Space did not close the preview"
+    );
+    focus(cx, HtmlControl::Fit);
+    keys(cx, &fx, "enter");
+    assert_eq!(label(cx, &fx), fit, "Fit from the keyboard");
 }

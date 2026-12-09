@@ -20,7 +20,7 @@ use std::io::{self, Read, Write};
 use std::sync::Arc;
 
 use crate::model::svg_raster::{wire, Malformed};
-use crate::model::svg_worker::Exchange;
+use crate::model::svg_worker::{Exchange, Lane};
 
 pub const INFO_REQUEST: &[u8; 8] = b"TEPDFI1\0";
 pub const PAGE_REQUEST: &[u8; 8] = b"TEPDFP1\0";
@@ -107,6 +107,10 @@ impl std::fmt::Debug for Page {
 pub struct InfoJob(pub Arc<Vec<u8>>);
 
 impl Exchange for InfoJob {
+    fn lane(&self) -> Lane {
+        Lane::Document
+    }
+
     type Answer = Result<Info, String>;
 
     fn sides(&self) -> &[u32] {
@@ -134,6 +138,10 @@ pub struct PageJob {
 }
 
 impl Exchange for PageJob {
+    fn lane(&self) -> Lane {
+        Lane::Document
+    }
+
     type Answer = Result<Page, String>;
 
     fn sides(&self) -> &[u32] {
@@ -300,6 +308,21 @@ pub fn read_page(input: &mut impl Read, side: u32) -> Result<Result<Page, String
         let frame = wire::frame(&mut input, side)?;
         Ok(Page { frame, links })
     })
+}
+
+/// `links` with every page target past a `pages`-page document made
+/// unresolved: the parent never trusts the child's page numbers.
+pub fn checked_links(links: Vec<Link>, pages: u32) -> Vec<Link> {
+    links
+        .into_iter()
+        .map(|link| match link.target {
+            LinkTarget::Page(index) if index >= pages => Link {
+                target: LinkTarget::Unresolved,
+                ..link
+            },
+            _ => link,
+        })
+        .collect()
 }
 
 // ── The child's side ──────────────────────────────────────────────────────
@@ -678,6 +701,85 @@ mod tests {
         let mut zero = INFO_RESPONSE.to_vec();
         zero.extend([0, 0, 0, 0, 0]);
         assert!(read_info(&mut Cursor::new(&zero)).is_err(), "no pages");
+    }
+
+    /// A page answer with `count` links, each to page 0, and a 1x1 frame.
+    fn page_answer(count: u32) -> Vec<u8> {
+        let mut out = PAGE_RESPONSE.to_vec();
+        out.push(0);
+        out.extend(count.to_le_bytes());
+        for _ in 0..count {
+            for v in [1f32, 2., 3., 4.] {
+                out.extend(v.to_bits().to_le_bytes());
+            }
+            out.push(0);
+            out.extend(0u32.to_le_bytes());
+        }
+        let frame = image::Frame::new(image::RgbaImage::new(1, 1));
+        wire::put_frame(&mut out, &frame).unwrap();
+        out
+    }
+
+    #[test]
+    fn a_page_answer_carries_at_most_its_links_limit() {
+        let at = read_page(&mut Cursor::new(page_answer(MAX_LINKS as u32)), 16).unwrap();
+        assert_eq!(at.unwrap().links.len(), MAX_LINKS);
+        assert!(
+            read_page(&mut Cursor::new(page_answer(MAX_LINKS as u32 + 1)), 16).is_err(),
+            "one link past the limit"
+        );
+    }
+
+    #[test]
+    fn page_sizes_must_be_positive_and_finite() {
+        let info = |width: f32, height: f32| {
+            let mut out = INFO_RESPONSE.to_vec();
+            out.push(0);
+            out.extend(1u32.to_le_bytes());
+            out.extend(width.to_bits().to_le_bytes());
+            out.extend(height.to_bits().to_le_bytes());
+            read_info(&mut Cursor::new(out))
+        };
+        assert!(info(40., 50.).is_ok());
+        for (w, h) in [
+            (0., 50.),
+            (40., 0.),
+            (-40., 50.),
+            (40., -50.),
+            (f32::NAN, 50.),
+            (40., f32::INFINITY),
+        ] {
+            assert!(info(w, h).is_err(), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn links_to_pages_past_the_end_are_unresolved() {
+        let link = |target| Link {
+            rect: [0., 0., 1., 1.],
+            target,
+        };
+        let checked = checked_links(
+            vec![
+                link(LinkTarget::Page(0)),
+                link(LinkTarget::Page(2)),
+                link(LinkTarget::Page(3)),
+                link(LinkTarget::Page(u32::MAX)),
+                link(LinkTarget::Url("https://x".into())),
+            ],
+            3,
+        );
+        let targets: Vec<_> = checked.into_iter().map(|l| l.target).collect();
+        assert_eq!(
+            targets,
+            [
+                LinkTarget::Page(0),
+                LinkTarget::Page(2),
+                LinkTarget::Unresolved,
+                LinkTarget::Unresolved,
+                LinkTarget::Url("https://x".into()),
+            ]
+        );
     }
 
     #[test]

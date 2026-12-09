@@ -13,7 +13,7 @@
 //! is never typeset. Pictures are cached per expression (its TeX, style,
 //! size, colour and scale) across files, so going back typesets nothing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::base::TestTextExt as _;
@@ -35,6 +35,10 @@ const ERROR: u32 = 0xcc0000;
 /// The most typeset formulas kept, and their pixels' bytes.
 const MAX_ENTRIES: usize = 4096;
 const MAX_BYTES: u64 = 128 << 20;
+/// The most bytes of pictures one document holds (its working set).
+const MAX_DOCUMENT_BYTES: u64 = 256 << 20;
+/// The note a formula past its document's working set shows.
+const TOO_LARGE: &str = " (too large to display)";
 
 /// What a formula is drawn at: the surrounding text's size (logical
 /// pixels), the window's scale and the text colour.
@@ -103,18 +107,75 @@ pub enum Typeset {
         /// From the top.
         baseline: f32,
     },
-    /// KaTeX's error: the source shows in red.
+    /// KaTeX's error, or the helper's failure: the source shows in red.
     Failed(SharedString),
+    /// Past the document's working set: the source shows, with a note.
+    TooLarge,
 }
 
-/// The typeset formulas every preview shares (`AppState::math`).
+impl Typeset {
+    /// The helper's answer for `key`.
+    fn from_answer(key: &MathKey, answer: math_raster::Typeset) -> Self {
+        let scale = key.scale();
+        match answer {
+            Ok(drawn) => {
+                let (w, h) = drawn.frame.buffer().dimensions();
+                let image = Arc::new(RenderImage::new(vec![drawn.frame]));
+                let height = h as f32 / scale;
+                Typeset::Drawn {
+                    image,
+                    width: w as f32 / scale,
+                    height,
+                    // Within the picture, whose size is rounded: a baseline
+                    // below it would make the text flow drop the picture.
+                    baseline: (drawn.baseline / scale).clamp(0.0, height),
+                }
+            }
+            Err(message) => Typeset::Failed(message.into()),
+        }
+    }
+
+    /// Its pixels' bytes (a little for an error).
+    fn weight(&self) -> u64 {
+        match self {
+            Typeset::Drawn { image, .. } => {
+                let size = image.size(0);
+                u64::from(size.width.0.max(0) as u32) * u64::from(size.height.0.max(0) as u32) * 4
+            }
+            Typeset::Failed(_) | Typeset::TooLarge => 64,
+        }
+    }
+
+    fn image(&self) -> Option<&Arc<RenderImage>> {
+        match self {
+            Typeset::Drawn { image, .. } => Some(image),
+            _ => None,
+        }
+    }
+}
+
+/// Pictures nobody else holds, for a preview to drop from GPUI's atlas.
+fn unheld(typesets: impl IntoIterator<Item = Arc<Typeset>>) -> Vec<Arc<RenderImage>> {
+    typesets
+        .into_iter()
+        .filter(|t| Arc::strong_count(t) == 1)
+        .filter_map(|t| t.image().cloned())
+        .collect()
+}
+
+/// The typeset formulas every preview shares (`AppState::math`). Its
+/// eviction only drops its own reference: a preview holds what it shows
+/// (its working set, [`Wants`]), so nothing on screen is ever typeset again
+/// because the cache let it go.
 pub struct MathCache {
     inner: Mutex<CacheInner>,
+    /// The most bytes one document's working set holds.
+    document_budget: u64,
 }
 
 struct CacheInner {
     formulas: FormulaCache<MathKey, Arc<Typeset>>,
-    /// Pictures evicted, for a preview to drop from GPUI's atlas.
+    /// Pictures no longer held, for a preview to drop from GPUI's atlas.
     retired: Vec<Arc<RenderImage>>,
 }
 
@@ -131,6 +192,15 @@ impl MathCache {
                 formulas: FormulaCache::new(max_entries, max_bytes),
                 retired: Vec::new(),
             }),
+            document_budget: MAX_DOCUMENT_BYTES,
+        }
+    }
+
+    /// The same, with each document's working set at most `bytes`.
+    pub fn with_document_budget(self, bytes: u64) -> Self {
+        Self {
+            document_budget: bytes,
+            ..self
         }
     }
 
@@ -158,32 +228,16 @@ impl MathCache {
         self.len() == 0
     }
 
-    fn store(&self, key: MathKey, answer: math_raster::Typeset) {
-        let scale = key.scale();
-        let (typeset, weight) = match answer {
-            Ok(drawn) => {
-                let (w, h) = drawn.frame.buffer().dimensions();
-                let image = Arc::new(RenderImage::new(vec![drawn.frame]));
-                let height = h as f32 / scale;
-                let typeset = Typeset::Drawn {
-                    image,
-                    width: w as f32 / scale,
-                    height,
-                    // Within the picture, whose size is rounded: a baseline
-                    // below it would make the text flow drop the picture.
-                    baseline: (drawn.baseline / scale).clamp(0.0, height),
-                };
-                (typeset, u64::from(w) * u64::from(h) * 4)
-            }
-            Err(message) => (Typeset::Failed(message.into()), 64),
-        };
+    fn store(&self, key: MathKey, typeset: Arc<Typeset>) {
+        let weight = typeset.weight();
         let mut inner = self.inner.lock().unwrap();
-        let evicted = inner.formulas.insert(key, Arc::new(typeset), weight);
-        for typeset in evicted {
-            if let Typeset::Drawn { image, .. } = &*typeset {
-                inner.retired.push(image.clone());
-            }
-        }
+        let evicted = inner.formulas.insert(key, typeset, weight);
+        let retired = unheld(evicted);
+        inner.retired.extend(retired);
+    }
+
+    fn retire(&self, images: Vec<Arc<RenderImage>>) {
+        self.inner.lock().unwrap().retired.extend(images);
     }
 
     fn take_retired(&self) -> Vec<Arc<RenderImage>> {
@@ -191,7 +245,9 @@ impl MathCache {
     }
 }
 
-/// The formulas one preview asks for, shared with its plugins.
+/// One preview's formulas: what it was given (its working set, which keeps
+/// what it shows whatever the shared cache evicts) and what it asks for.
+/// Shared with its plugins.
 #[derive(Default)]
 pub struct Wants {
     inner: Mutex<WantsInner>,
@@ -200,11 +256,16 @@ pub struct Wants {
 #[derive(Default)]
 struct WantsInner {
     queue: Vec<MathKey>,
+    /// Requests to send as they are: the halves of a request that failed.
+    retries: VecDeque<Vec<MathKey>>,
     /// Queued or being typeset.
     known: HashSet<MathKey>,
-    /// Whose job failed (the helper crashed or was killed at its
-    /// deadline): their source shows, and the next file retries them.
-    failed: HashSet<MathKey>,
+    /// Every formula answered for this document: drawn, failed (its
+    /// source shows; the next file retries it) or past the working set.
+    /// Never asked for again.
+    held: HashMap<MathKey, Arc<Typeset>>,
+    /// The held pictures' bytes.
+    bytes: u64,
     /// A job is due at the next turn of the event loop.
     scheduled: bool,
 }
@@ -213,49 +274,108 @@ impl Wants {
     /// Asks for `key`; whether a job must be scheduled for it.
     fn want(&self, key: &MathKey) -> bool {
         let mut inner = self.inner.lock().unwrap();
-        if inner.failed.contains(key) || !inner.known.insert(key.clone()) {
+        if inner.held.contains_key(key) || !inner.known.insert(key.clone()) {
             return false;
         }
         inner.queue.push(key.clone());
         !std::mem::replace(&mut inner.scheduled, true)
     }
 
-    fn failed(&self, key: &MathKey) -> bool {
-        self.inner.lock().unwrap().failed.contains(key)
+    /// What this document was given for `key`.
+    fn held(&self, key: &MathKey) -> Option<Arc<Typeset>> {
+        self.inner.lock().unwrap().held.get(key).cloned()
     }
 
-    /// The next request: queued formulas of one group, up to
-    /// [`MAX_FORMULAS`], the cached ones dropped.
+    /// Keeps `typeset` for `key` within `budget` bytes in all, or
+    /// [`Typeset::TooLarge`] past it; what is kept. A key already held
+    /// keeps what it has.
+    fn adopt(&self, key: &MathKey, typeset: Arc<Typeset>, budget: u64) -> Arc<Typeset> {
+        self.inner.lock().unwrap().adopt(key, typeset, budget)
+    }
+
+    /// Lets go of everything held; the pictures nobody else holds.
+    fn release(&self) -> Vec<Arc<RenderImage>> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.bytes = 0;
+        unheld(std::mem::take(&mut inner.held).into_values())
+    }
+
+    /// The next request: a retried half, or queued formulas of one group,
+    /// up to [`MAX_FORMULAS`]; those the cache holds are taken from it.
     fn take_batch(&self, cache: &MathCache) -> Vec<MathKey> {
         let mut inner = self.inner.lock().unwrap();
         inner.scheduled = false;
-        let queue = std::mem::take(&mut inner.queue);
-        let (cached, queue): (Vec<_>, Vec<_>) = queue.into_iter().partition(|k| cache.contains(k));
-        for key in &cached {
-            inner.known.remove(key);
+        if let Some(retry) = inner.retries.pop_front() {
+            return retry;
         }
-        let Some(group) = queue.first().map(MathKey::group) else {
-            return Vec::new();
-        };
-        let (mut batch, rest): (Vec<_>, Vec<_>) =
-            queue.into_iter().partition(|k| k.group() == group);
-        let over = batch.split_off(batch.len().min(MAX_FORMULAS));
-        inner.queue = over.into_iter().chain(rest).collect();
+        let queue = std::mem::take(&mut inner.queue);
+        let mut batch: Vec<MathKey> = Vec::new();
+        let mut rest = Vec::new();
+        for key in queue {
+            if let Some(typeset) = cache.get(&key) {
+                inner.known.remove(&key);
+                inner.adopt(&key, typeset, cache.document_budget);
+            } else if batch
+                .first()
+                .is_none_or(|first| first.group() == key.group() && batch.len() < MAX_FORMULAS)
+            {
+                batch.push(key);
+            } else {
+                rest.push(key);
+            }
+        }
+        inner.queue = rest;
         batch
     }
 
-    fn settle(&self, keys: &[MathKey], failed: bool) {
+    /// `keys` were answered (or dropped).
+    fn settle(&self, keys: &[MathKey]) {
         let mut inner = self.inner.lock().unwrap();
         for key in keys {
             inner.known.remove(key);
-            if failed {
-                inner.failed.insert(key.clone());
-            }
         }
     }
 
+    /// A request of `keys` failed as a whole (the helper crashed or was
+    /// killed at its deadline): its halves are sent on their own, so only
+    /// the formula at fault fails, as the WebView typesets each formula by
+    /// itself. A single formula fails.
+    fn split(&self, keys: Vec<MathKey>, budget: u64) {
+        if keys.len() > 1 {
+            let mut first = keys;
+            let second = first.split_off(first.len() / 2);
+            let mut inner = self.inner.lock().unwrap();
+            inner.retries.push_front(second);
+            inner.retries.push_front(first);
+            return;
+        }
+        for key in &keys {
+            let failed = Typeset::Failed("The formula could not be typeset.".into());
+            self.adopt(key, Arc::new(failed), budget);
+        }
+        self.settle(&keys);
+    }
+
     fn is_empty(&self) -> bool {
-        self.inner.lock().unwrap().queue.is_empty()
+        let inner = self.inner.lock().unwrap();
+        inner.queue.is_empty() && inner.retries.is_empty()
+    }
+}
+
+impl WantsInner {
+    fn adopt(&mut self, key: &MathKey, typeset: Arc<Typeset>, budget: u64) -> Arc<Typeset> {
+        if let Some(held) = self.held.get(key) {
+            return held.clone();
+        }
+        let weight = typeset.weight();
+        let kept = if self.bytes.saturating_add(weight) > budget {
+            Arc::new(Typeset::TooLarge)
+        } else {
+            self.bytes += weight;
+            typeset
+        };
+        self.held.insert(key.clone(), kept.clone());
+        kept
     }
 }
 
@@ -273,9 +393,10 @@ pub struct Typesetter {
 
 impl Typesetter {
     /// The preview shows content `generation`: a new one drops the job
-    /// (killing its child) and what the last one asked for.
-    pub fn sync(&mut self, generation: u64) {
+    /// (killing its child), what the last one asked for and what it held.
+    pub fn sync(&mut self, generation: u64, cache: &MathCache) {
         if self.generation != generation {
+            cache.retire(self.wants.release());
             *self = Self {
                 generation,
                 ..Self::default()
@@ -310,6 +431,8 @@ pub enum State {
         ink: bool,
     },
     Failed(String),
+    /// Past the document's working set: its source shows, with a note.
+    TooLarge,
 }
 
 impl PreviewView {
@@ -324,20 +447,29 @@ impl PreviewView {
         cx: &mut Context<Self>,
     ) -> gpui_kit::component::text::TextView {
         let cache = AppState::get(cx).math.clone();
-        for image in cache.take_retired() {
-            cx.drop_image(image, Some(window));
-        }
-        self.math.sync(self.generation);
+        self.math.sync(self.generation, &cache);
         self.math.document = Some((document.clone(), body));
         if self.math.requested != Some(body) {
+            // Another size, scale or colour: what was held is not shown.
+            if self.math.requested.is_some() {
+                cache.retire(self.math.wants.release());
+            }
             self.math.requested = Some(body);
             for found in &document.formulas {
                 let key = MathKey::new(found, body);
-                if !cache.contains(&key) {
-                    self.math.wants.want(&key);
+                match cache.get(&key) {
+                    Some(typeset) => {
+                        self.math.wants.adopt(&key, typeset, cache.document_budget);
+                    }
+                    None => {
+                        self.math.wants.want(&key);
+                    }
                 }
             }
             self.typeset_math(cx);
+        }
+        for image in cache.take_retired() {
+            cx.drop_image(image, Some(window));
         }
         let plugin = |block| MathPlugin {
             block,
@@ -362,6 +494,8 @@ impl PreviewView {
         let cache = state.math.clone();
         let keys = self.math.wants.take_batch(&cache);
         let Some(first) = keys.first() else {
+            // Formulas taken from the cache show at the next frame.
+            cx.notify();
             return;
         };
         let request = Request {
@@ -390,17 +524,19 @@ impl PreviewView {
                 // The selection left the file: what it typeset is dropped,
                 // so a file passed over is never typeset (#1418).
                 if !this.subject().is_some_and(|s| s.path == path) {
-                    wants.settle(&keys, false);
+                    wants.settle(&keys);
                     return;
                 }
                 match answer {
                     Ok(answers) => {
                         for (key, answer) in keys.iter().zip(answers) {
-                            cache.store(key.clone(), answer);
+                            let typeset = Arc::new(Typeset::from_answer(key, answer));
+                            cache.store(key.clone(), typeset.clone());
+                            wants.adopt(key, typeset, cache.document_budget);
                         }
-                        wants.settle(&keys, false);
+                        wants.settle(&keys);
                     }
-                    Err(_) => wants.settle(&keys, true),
+                    Err(_) => wants.split(keys, cache.document_budget),
                 }
                 this.typeset_math(cx);
                 cx.notify();
@@ -415,17 +551,16 @@ impl PreviewView {
     }
 
     /// The shown document's formulas at its body text's size and colour.
-    pub fn math(&self, cx: &App) -> Vec<Shown> {
+    pub fn math(&self, _: &App) -> Vec<Shown> {
         let Some((document, body)) = self.math.document.as_ref() else {
             return Vec::new();
         };
-        let cache = &AppState::get(cx).math;
         document
             .formulas
             .iter()
             .map(|found| {
                 let key = MathKey::new(found, *body);
-                let state = match cache.get(&key).as_deref() {
+                let state = match self.math.wants.held(&key).as_deref() {
                     Some(Typeset::Drawn {
                         image,
                         width,
@@ -439,7 +574,7 @@ impl PreviewView {
                             .is_some_and(|b| b.as_chunks::<4>().0.iter().any(|p| p[3] > 0)),
                     },
                     Some(Typeset::Failed(message)) => State::Failed(message.to_string()),
-                    None if self.math.wants.failed(&key) => State::Failed(String::new()),
+                    Some(Typeset::TooLarge) => State::TooLarge,
                     None => State::Pending,
                 };
                 Shown {
@@ -467,12 +602,14 @@ struct MathPlugin {
 
 impl MathPlugin {
     /// The formula's picture or error, or `None` while it is asked for.
+    /// What the document was given, else the cache's (kept in the
+    /// document's working set from now on), else asked for once.
     fn lookup(&self, key: &MathKey, cx: &mut App) -> Option<Arc<Typeset>> {
-        if let Some(typeset) = self.cache.get(key) {
+        if let Some(typeset) = self.wants.held(key) {
             return Some(typeset);
         }
-        if self.wants.failed(key) {
-            return Some(Arc::new(Typeset::Failed(SharedString::default())));
+        if let Some(typeset) = self.cache.get(key) {
+            return Some(self.wants.adopt(key, typeset, self.cache.document_budget));
         }
         if self.wants.want(key) {
             let owner = self.owner.clone();
@@ -502,6 +639,12 @@ fn source_in_red(tex: &str) -> Div {
     div()
         .text_color(rgb(ERROR))
         .child(tex.clone().test_text(tex))
+}
+
+/// A formula past its document's working set: its source and a note.
+fn too_large(tex: &str) -> Div {
+    let text = SharedString::from(format!("{tex}{TOO_LARGE}"));
+    div().child(text.clone().test_text(text))
 }
 
 impl MarkdownPlugin for MathPlugin {
@@ -566,6 +709,7 @@ impl MarkdownPlugin for MathPlugin {
                 .child(picture(image, *width, *height))
                 .into_any_element(),
             Some(Typeset::Failed(_)) => source_in_red(&found.tex).into_any_element(),
+            Some(Typeset::TooLarge) => too_large(&found.tex).into_any_element(),
             None => div()
                 .child(SharedString::from(found.tex.to_string()))
                 .into_any_element(),
@@ -613,6 +757,7 @@ impl MarkdownPlugin for MathPlugin {
                 .with_baseline(px(*baseline)),
             ),
             Typeset::Failed(_) => Some(InlineElement::new(source_in_red(&found.tex))),
+            Typeset::TooLarge => Some(InlineElement::new(too_large(&found.tex))),
         }
     }
 }
@@ -620,7 +765,7 @@ impl MarkdownPlugin for MathPlugin {
 #[cfg(test)]
 mod tests {
     // Not a glob: GPUI's prelude brings its own `test` attribute.
-    use super::{Found, MathCache, MathKey, Params, Wants, MAX_FORMULAS};
+    use super::{Arc, Found, MathCache, MathKey, Params, Typeset, Wants, MAX_FORMULAS};
 
     fn key(tex: &str, font: f32) -> MathKey {
         let found = Found {
@@ -639,26 +784,34 @@ mod tests {
         )
     }
 
+    fn failed() -> Arc<Typeset> {
+        Arc::new(Typeset::Failed("x".into()))
+    }
+
     #[test]
-    fn a_batch_is_one_size_and_skips_what_is_cached() {
+    fn a_batch_is_one_size_and_takes_what_is_cached() {
         let wants = Wants::default();
         let cache = MathCache::default();
         assert!(wants.want(&key("a", 13.0)), "the first want schedules");
         assert!(!wants.want(&key("b", 13.0)), "one job is scheduled");
         assert!(!wants.want(&key("a", 13.0)), "asked once");
         wants.want(&key("c", 20.0));
-        cache.store(key("b", 13.0), Err("x".into()));
+        cache.store(key("b", 13.0), failed());
         let batch = wants.take_batch(&cache);
         assert_eq!(batch, vec![key("a", 13.0)]);
+        assert!(
+            wants.held(&key("b", 13.0)).is_some(),
+            "taken from the cache"
+        );
         // The heading-sized formula waits for the next job.
         assert_eq!(wants.take_batch(&cache), vec![key("c", 20.0)]);
-        wants.settle(&[key("c", 20.0)], true);
-        assert!(wants.failed(&key("c", 20.0)));
-        assert!(!wants.want(&key("c", 20.0)), "a failure is not retried");
-        assert!(
-            wants.want(&key("b", 13.0)),
-            "a cached key asked again is let through"
-        );
+        wants.split(vec![key("c", 20.0)], u64::MAX);
+        assert!(matches!(
+            wants.held(&key("c", 20.0)).as_deref(),
+            Some(Typeset::Failed(_))
+        ));
+        assert!(!wants.want(&key("c", 20.0)), "a failure is not asked again");
+        assert!(!wants.want(&key("b", 13.0)), "nor what was given");
     }
 
     #[test]
@@ -671,5 +824,29 @@ mod tests {
         assert_eq!(wants.take_batch(&cache).len(), MAX_FORMULAS);
         assert_eq!(wants.take_batch(&cache).len(), 3);
         assert!(wants.is_empty());
+    }
+
+    #[test]
+    fn a_failed_request_is_sent_again_in_halves() {
+        let wants = Wants::default();
+        let cache = MathCache::default();
+        let keys: Vec<_> = (0..5).map(|i| key(&i.to_string(), 13.0)).collect();
+        wants.split(keys.clone(), u64::MAX);
+        assert_eq!(wants.take_batch(&cache), keys[..2]);
+        assert_eq!(wants.take_batch(&cache), keys[2..]);
+        assert!(wants.is_empty());
+    }
+
+    #[test]
+    fn the_working_set_keeps_what_fits_and_marks_the_rest_too_large() {
+        let wants = Wants::default();
+        let a = wants.adopt(&key("a", 13.0), failed(), 100);
+        assert!(matches!(&*a, Typeset::Failed(_)));
+        let b = wants.adopt(&key("b", 13.0), failed(), 100);
+        assert!(matches!(&*b, Typeset::TooLarge), "64 + 64 > 100");
+        let again = wants.adopt(&key("a", 13.0), Arc::new(Typeset::TooLarge), 100);
+        assert!(Arc::ptr_eq(&again, &a), "a held key keeps what it has");
+        assert!(wants.release().is_empty(), "no pictures");
+        assert!(wants.held(&key("a", 13.0)).is_none());
     }
 }

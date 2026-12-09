@@ -25,7 +25,9 @@ use crate::domain::pdf_view::{
     self as dv, Click, Density, PdfKey, PdfView, Pointer, Wheel, FIT, MAX_ZOOM, ZOOM_STEP,
 };
 use crate::domain::toast::ToastKind;
-use crate::model::pdf_raster::{InfoJob, Link, LinkTarget, PageJob, PageSize};
+use crate::model::pdf_raster::{
+    checked_links, InfoJob, Link, LinkTarget, PageJob, PageSize, MAX_SCALE,
+};
 use crate::ui::app_state::AppState;
 use crate::ui::preview::fit;
 use crate::ui::theme::Tokens;
@@ -351,6 +353,11 @@ impl PdfViewer {
         if !(scale.is_finite() && scale > 0.0) {
             return;
         }
+        // The helper draws at most `MAX_SCALE` device pixels a unit (and
+        // `PAGE_SIDES[0]` a side): a small page zoomed past that is drawn at
+        // the cap and shown magnified. `scale` stays what was asked, so the
+        // page is not asked for again while the view holds.
+        let drawn_at = scale.min(MAX_SCALE);
         let index = self.page - 1;
         let close = |(i, s): (u32, f32)| i == index && (s / scale - 1.0).abs() <= REDRAW_TOLERANCE;
         if self.drawing.is_some_and(close)
@@ -366,9 +373,10 @@ impl PdfViewer {
             PageJob {
                 bytes: bytes.clone(),
                 index,
-                scale,
+                scale: drawn_at,
             },
         );
+        let pages = self.page_count();
         self.drawing = Some((index, scale));
         // Replacing the task drops the previous job, killing its child.
         self.draw_task = Some(cx.spawn(async move |this, cx| {
@@ -390,7 +398,7 @@ impl PdfViewer {
                             // is not asked for again at the same scale.
                             scale,
                             image,
-                            links: page.links,
+                            links: checked_links(page.links, pages),
                         });
                     }
                     Ok(Err(message)) => this.error = Some(message),
@@ -437,13 +445,22 @@ impl PdfViewer {
             return;
         };
         self.view = dv::zoom(self.view, next, anchor, page, self.viewport);
-        self.draw(cx);
-        cx.notify();
+        self.redraw(cx);
     }
 
     fn fit(&mut self, cx: &mut Context<Self>) {
         self.view = FIT;
         self.pointer.cancel();
+        self.redraw(cx);
+    }
+
+    /// The view changed on request (a zoom, Fit): a page or link error is
+    /// cleared and the page drawn afresh, so a later good request recovers.
+    fn redraw(&mut self, cx: &mut Context<Self>) {
+        if self.error.take().is_some() {
+            self.drawing = None;
+            self.draw_task = None;
+        }
         self.draw(cx);
         cx.notify();
     }
@@ -653,8 +670,7 @@ impl PdfViewer {
                     page,
                     self.viewport,
                 );
-                self.draw(cx);
-                cx.notify();
+                self.redraw(cx);
             }
             Wheel::Pan(delta) => self.pan(delta, cx),
             Wheel::Page(step) => self.select_page(self.page as i64 + step as i64, cx),
@@ -1048,7 +1064,7 @@ impl PdfViewer {
 }
 
 /// A focus ring of `width` inside its parent's box, which is unchanged.
-fn ring(width: Pixels, radius: Pixels, color: Hsla) -> Div {
+pub(super) fn ring(width: Pixels, radius: Pixels, color: Hsla) -> Div {
     div()
         .absolute()
         .top_0()

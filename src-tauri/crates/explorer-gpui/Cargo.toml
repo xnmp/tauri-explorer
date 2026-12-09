@@ -65,7 +65,7 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Warnings and errors go to the platform's recent-errors ring, which Report
 # Issue offers (`recent_errors::RingLog`).
 log = "0.4"
-# PDF pages, drawn only in the out-of-process helper (`model::raster_helper`):
+# PDF pages, drawn only in the out-of-process helper (`model::svg_raster`):
 # a pure-Rust renderer (no C toolchain, no shipped library), Apache-2.0 OR
 # MIT. Its default features embed substitutes for the 14 standard fonts and
 # the predefined CMaps, as PDF.js ships them for the WebView.
@@ -73,7 +73,9 @@ hayro = "=0.10.0"
 # Markdown math, also only in the helper: KaTeX's own layout (katex-rs, the
 # Rust port of KaTeX) with KaTeX's CSS and fonts applied, drawn as SVG and
 # rasterised by resvg; the WebView typesets with KaTeX. MIT, the embedded
-# KaTeX fonts OFL-1.1 (the WebView already ships them).
+# KaTeX fonts OFL-1.1 (the WebView already ships them). OFL-1.1 and
+# Unicode-3.0 (unicode-normalization's tables, through katex-rs) are outside
+# the crate's default licence list; the maintainer approved both 2026-12-10.
 katex-native = "=0.1.1"
 # The Markdown preview's math delimiters are found on the mdast the
 # TextView parses with (already in the graph through gpui-component).

@@ -39,10 +39,20 @@ struct Fixture {
     scratch: PathBuf,
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
+    /// The root's wire path.
+    start: String,
 }
 
 /// root/{a-first.txt, files…}.
 fn fixture(cx: &mut TestAppContext, files: &[(String, String)]) -> Fixture {
+    fixture_with(cx, files, |_| {})
+}
+
+fn fixture_with(
+    cx: &mut TestAppContext,
+    files: &[(String, String)],
+    configure: impl FnOnce(&mut AppState),
+) -> Fixture {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
@@ -63,28 +73,38 @@ fn fixture(cx: &mut TestAppContext, files: &[(String, String)]) -> Fixture {
         state.watcher = Rc::new(ManualWatcher::default());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         state.svg = Arc::new(SvgWorker::new(Some(helper)));
+        configure(&mut state);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
-        let opts = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(1200.), px(800.)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(opts, cx, move |w, cx| {
-            cx.new(|cx| WorkspaceView::new(start, w, cx))
-        })
-        .expect("window")
+        workspace_window(start.clone(), cx)
     });
     let fx = Fixture {
         _dir: dir,
         scratch,
         handle,
         ws,
+        start,
     };
     settle(cx, &fx);
     fx
+}
+
+fn workspace_window(
+    start: String,
+    cx: &mut gpui_kit::App,
+) -> (AnyWindowHandle, Entity<WorkspaceView>) {
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: Point::default(),
+            size: size(px(1200.), px(800.)),
+        })),
+        ..Default::default()
+    };
+    let (handle, ws) = gpui_kit::open_window(opts, cx, move |w, cx| {
+        cx.new(|cx| WorkspaceView::new(start, w, cx))
+    })
+    .expect("window");
+    (handle, ws)
 }
 
 fn frame(cx: &mut TestAppContext, fx: &Fixture) {
@@ -540,4 +560,168 @@ fn what_the_helper_typeset_for_a_file_already_left_is_dropped(cx: &mut TestAppCo
     }
     settle(cx, &fx);
     assert!(texts(cx, &fx).iter().any(|t| t == "Next"));
+}
+
+// ── Review round 1 (batch PV-a) ───────────────────────────────────────────
+
+/// Another window on the fixture's folder, sharing its app state.
+fn another_window(cx: &mut TestAppContext, fx: &Fixture) -> Fixture {
+    let start = fx.start.clone();
+    let (handle, ws) = cx.update(|cx| workspace_window(start.clone(), cx));
+    Fixture {
+        _dir: tempfile::tempdir().unwrap(),
+        scratch: fx.scratch.clone(),
+        handle,
+        ws,
+        start,
+    }
+}
+
+/// [`settle`] over several windows, drawing each every turn.
+fn settle_all(cx: &mut TestAppContext, windows: &[&Fixture]) {
+    for _ in 0..2000 {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            for fx in windows {
+                frame(cx, fx);
+            }
+        }
+        let mut busy = !cx.read(|cx| AppState::get(cx).svg.is_idle());
+        for fx in windows {
+            busy |= preview(cx, fx, |p, _| p.is_loading() || !p.math_idle());
+        }
+        if !busy {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the windows never settled");
+}
+
+/// `n` formulas, each counting its helper children under `name`.
+fn counted(name: &str, n: usize) -> String {
+    (0..n)
+        .map(|i| format!("Formula {i}: $x_{i} \\text{{te-fault:count:{name}}}$.\n\n"))
+        .collect()
+}
+
+/// A shared cache smaller than the document: what the preview has been
+/// given stays drawn (its working set), so nothing is asked for again
+/// (the review's repro asked 469 times in 8 s).
+#[gpui_kit::test]
+fn a_cache_smaller_than_the_document_settles(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::math::MathCache;
+    let fx = fixture_with(cx, &[("m.md".into(), counted("small", 3))], |s| {
+        s.math = Arc::new(MathCache::new(2, 1 << 30));
+    });
+    open(cx, &fx, "m");
+    let shown = math(cx, &fx);
+    assert_eq!(shown.len(), 3);
+    assert!(shown.iter().all(drawn), "{shown:?}");
+    let starts = started(&fx, "small");
+    assert!((1..=3).contains(&starts), "{starts} helper children");
+    for _ in 0..10 {
+        frame(cx, &fx);
+    }
+    lapse(cx, &fx);
+    assert_eq!(started(&fx, "small"), starts, "nothing asked again");
+    assert!(math(cx, &fx).iter().all(drawn));
+}
+
+/// Two windows whose documents together pass the shared cache's bound
+/// both settle, every formula drawn in each.
+#[gpui_kit::test]
+fn two_windows_over_the_cache_bound_both_settle(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::math::MathCache;
+    let fx = fixture_with(
+        cx,
+        &[
+            ("m-one.md".into(), counted("one", 3)),
+            ("n-two.md".into(), counted("two", 3)),
+        ],
+        |s| s.math = Arc::new(MathCache::new(4, 1 << 30)),
+    );
+    open(cx, &fx, "m");
+    let other = another_window(cx, &fx);
+    settle_all(cx, &[&fx, &other]);
+    open(cx, &other, "n");
+    settle_all(cx, &[&fx, &other]);
+    for _ in 0..10 {
+        frame(cx, &fx);
+        frame(cx, &other);
+    }
+    settle_all(cx, &[&fx, &other]);
+    for (window, name) in [(&fx, "one"), (&other, "two")] {
+        let shown = math(cx, window);
+        assert_eq!(shown.len(), 3, "{name}");
+        assert!(shown.iter().all(drawn), "{name}: {shown:?}");
+        assert!(
+            started(window, name) <= 3,
+            "{name}: {}",
+            started(window, name)
+        );
+    }
+}
+
+/// A document whose pictures pass its working-set bound draws what fits;
+/// the rest show their source with a note, asked for once, never again.
+#[gpui_kit::test]
+fn a_document_past_its_working_set_shows_the_rest_as_source(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::math::MathCache;
+    let document: String = (0..6)
+        .map(|i| {
+            format!("Square {i}: $\\rule{{3em}}{{3em}}\\,{i} \\text{{te-fault:count:big}}$.\n\n")
+        })
+        .collect();
+    // What one formula weighs here, from a preview with room for all.
+    let weight = {
+        let fx = fixture(cx, &[("m.md".into(), document.clone())]);
+        open(cx, &fx, "m");
+        let scale = with_window(cx, &fx, |w, _| w.scale_factor());
+        let shown = math(cx, &fx);
+        assert!(shown.iter().all(drawn), "{shown:?}");
+        shown
+            .iter()
+            .map(|s| match s.state {
+                State::Drawn { width, height, .. } => {
+                    (width * scale).round() * (height * scale).round() * 4.0
+                }
+                _ => 0.0,
+            })
+            .fold(0.0f32, f32::max) as u64
+    };
+    let fx = fixture_with(cx, &[("m.md".into(), document)], |s| {
+        s.math = Arc::new(MathCache::new(4096, 1 << 30).with_document_budget(weight * 5 / 2));
+    });
+    open(cx, &fx, "m");
+    let shown = math(cx, &fx);
+    let fits = shown.iter().filter(|s| drawn(s)).count();
+    let too_large = shown.iter().filter(|s| s.state == State::TooLarge).count();
+    assert_eq!((fits, too_large), (2, 4), "{shown:?}");
+    let text = texts(cx, &fx).join("\n");
+    assert!(text.contains("too large to display"), "{text}");
+    let starts = started(&fx, "big");
+    for _ in 0..10 {
+        frame(cx, &fx);
+    }
+    lapse(cx, &fx);
+    assert_eq!(started(&fx, "big"), starts, "nothing asked again");
+}
+
+/// A formula that crashes the helper fails alone: the batch is retried in
+/// halves, as the WebView typesets each formula by itself.
+#[gpui_kit::test]
+fn one_formula_that_crashes_the_helper_fails_alone(cx: &mut TestAppContext) {
+    let fx = fixture(
+        cx,
+        &[(
+            "m.md".into(),
+            "Good $x^2$ and $y^3$ and bad $z \\text{te-fault:panic}$.\n".into(),
+        )],
+    );
+    open(cx, &fx, "m");
+    let shown = math(cx, &fx);
+    assert_eq!(shown.len(), 3);
+    assert!(drawn(&shown[0]) && drawn(&shown[1]), "{shown:?}");
+    assert!(matches!(shown[2].state, State::Failed(_)), "{shown:?}");
 }

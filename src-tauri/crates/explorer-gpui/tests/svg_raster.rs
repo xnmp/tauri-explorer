@@ -627,3 +627,41 @@ fn markdown_math_is_typeset_in_the_helper() {
         .expect("answered")
         .is_err());
 }
+
+/// Documents (PDF pages, math) and pictures (SVG) have their own lanes: a
+/// PDF page that hangs never holds up an SVG preview, in any window.
+#[test]
+fn a_hung_pdf_page_never_holds_up_an_svg() {
+    use explorer_gpui::model::pdf_raster::PageJob;
+    let scratch = tempfile::tempdir().unwrap();
+    let worker = worker(scratch.path(), LONG);
+    let job = worker.run(
+        Some("doc".into()),
+        PageJob {
+            bytes: faulty_pdf("te-fault:hang").into(),
+            index: 0,
+            scale: 1.0,
+        },
+    );
+    // Polled once, so it is queued; held, so it keeps running.
+    let mut job = Box::pin(job);
+    let waker = futures::task::noop_waker();
+    let _ = job
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(&waker));
+    until("the page's child to start", || worker.child().is_some());
+    let pid = worker.child().unwrap();
+    let started = Instant::now();
+    let drawn = answer(worker.render(None, svg("")), Duration::from_secs(5));
+    assert!(
+        drawn
+            .expect("the SVG is answered while the page hangs")
+            .is_ok(),
+        "drawn"
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(!gone(pid), "the page still hangs in its own lane");
+    drop(job);
+    until("the worker to settle", || worker.is_idle());
+    assert!(gone(pid), "the dropped page's child is killed");
+}

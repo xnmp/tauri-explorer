@@ -1,9 +1,11 @@
 //! The out-of-process helper's queue (#208, scar A:185): every untrusted
 //! document the shell draws (an SVG, a PDF's pages, a Markdown file's
 //! math) is parsed by a child process (`model::svg_raster`) under hard
-//! memory and CPU limits, one at a time, newest first. A slow document
-//! never holds up the executor that decodes every other picture, never
-//! runs beside another, and can always be stopped: its child is killed.
+//! memory and CPU limits, newest first, one at a time in each of two
+//! lanes ([`Lane`]): pictures (SVG previews and thumbnails) and documents
+//! (PDF pages, math), so a slow PDF page never holds up an SVG in any
+//! window. A slow document never holds up the executor that decodes every
+//! other picture, and can always be stopped: its child is killed.
 //! Each kind of document is an [`Exchange`]: what it writes to the child
 //! and how it reads the answer, under the kind's own protocol tag; the
 //! queue, the deadline, the kills and the size ladder are shared.
@@ -35,11 +37,33 @@ use crate::model::svg_raster::{self, Helper, Malformed};
 type Answer = Box<dyn Any + Send>;
 type Reply = oneshot::Sender<Result<Answer, NoPicture>>;
 
+/// The helper's queues: at most one child runs in each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    /// SVG previews and thumbnails.
+    Picture,
+    /// PDF pages and info, Markdown math.
+    Document,
+}
+
+const LANES: [Lane; 2] = [Lane::Picture, Lane::Document];
+
+impl Lane {
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
 /// One kind of document the helper draws: the request it writes for a try
 /// at `side` pixels a side, and how it reads the answer. `Ok(None)` is the
 /// child's refusal; a malformed answer fails the job.
 pub trait Exchange: Send + Sync + 'static {
     type Answer: Send + 'static;
+
+    /// The queue it waits in.
+    fn lane(&self) -> Lane {
+        Lane::Picture
+    }
 
     /// The sides tried, largest first: a child that dies at a resource
     /// limit is tried again at the next. One entry: no second try.
@@ -52,12 +76,17 @@ pub trait Exchange: Send + Sync + 'static {
 
 /// An [`Exchange`] with its answer's type erased, for the shared queue.
 trait Erased: Send + Sync {
+    fn lane(&self) -> Lane;
     fn sides(&self) -> &[u32];
     fn write(&self, out: &mut dyn Write, side: u32) -> io::Result<()>;
     fn read(&self, input: &mut dyn Read, side: u32) -> Result<Option<Answer>, Malformed>;
 }
 
 impl<E: Exchange> Erased for E {
+    fn lane(&self) -> Lane {
+        Exchange::lane(self)
+    }
+
     fn sides(&self) -> &[u32] {
         Exchange::sides(self)
     }
@@ -143,13 +172,19 @@ struct Job {
     reply: Reply,
 }
 
+/// One lane's queue.
 #[derive(Default)]
-struct State {
+struct Queue {
     jobs: Vec<Job>,
     /// A thread drives the queue.
     driving: bool,
     /// The running child's process id.
     child: Option<u32>,
+}
+
+#[derive(Default)]
+struct State {
+    lanes: [Queue; 2],
     /// What each preview (by owner id) shows now.
     wanted: HashMap<u64, String>,
     /// Pictures a preview moved away from, oldest first.
@@ -246,25 +281,28 @@ impl SvgWorker {
         exchange: E,
     ) -> impl Future<Output = Result<E::Answer, NoPicture>> + Send + 'static {
         let (reply, answer) = oneshot::channel();
+        let lane = exchange.lane();
         let start = {
             let mut state = self.shared.state.lock().unwrap();
-            state.jobs.push(Job {
+            let queue = &mut state.lanes[lane.index()];
+            queue.jobs.push(Job {
                 path,
                 exchange: Arc::new(exchange),
                 reply,
             });
-            !std::mem::replace(&mut state.driving, true)
+            !std::mem::replace(&mut queue.driving, true)
         };
         if start {
             let shared = self.shared.clone();
             let spawned = std::thread::Builder::new()
                 .name("svg-raster".into())
-                .spawn(move || drive(&shared));
+                .spawn(move || drive(&shared, lane));
             if spawned.is_err() {
                 // No thread: the waiting jobs end unanswered, to retry.
                 let mut state = self.shared.state.lock().unwrap();
-                state.driving = false;
-                for job in std::mem::take(&mut state.jobs) {
+                let queue = &mut state.lanes[lane.index()];
+                queue.driving = false;
+                for job in std::mem::take(&mut queue.jobs) {
                     state.settle(job.path, Outcome::NotStarted);
                     let _ = job.reply.send(Err(NoPicture));
                 }
@@ -316,12 +354,17 @@ impl SvgWorker {
     /// Whether no job waits or runs.
     pub fn is_idle(&self) -> bool {
         let state = self.shared.state.lock().unwrap();
-        !state.driving && state.jobs.is_empty()
+        state.lanes.iter().all(|q| !q.driving && q.jobs.is_empty())
     }
 
-    /// The running child's process id.
+    /// A running child's process id (the pictures' lane first).
     pub fn child(&self) -> Option<u32> {
-        self.shared.state.lock().unwrap().child
+        LANES.iter().find_map(|lane| self.child_in(*lane))
+    }
+
+    /// The child running in `lane`.
+    pub fn child_in(&self, lane: Lane) -> Option<u32> {
+        self.shared.state.lock().unwrap().lanes[lane.index()].child
     }
 
     /// How the most recent jobs ended, oldest first.
@@ -337,9 +380,9 @@ impl SvgWorker {
     }
 }
 
-/// Runs the queue, newest first, until it is empty.
-fn drive(shared: &Shared) {
-    while let Some(job) = next(shared) {
+/// Runs `lane`'s queue, newest first, until it is empty.
+fn drive(shared: &Shared, lane: Lane) {
+    while let Some(job) = next(shared, lane) {
         let Job {
             path,
             exchange,
@@ -347,7 +390,7 @@ fn drive(shared: &Shared) {
         } = job;
         let (outcome, frame) = draw(shared, path.as_deref(), exchange, &reply);
         let mut state = shared.state.lock().unwrap();
-        state.child = None;
+        state.lanes[lane.index()].child = None;
         state.settle(path, outcome);
         drop(state);
         let _ = reply.send(frame);
@@ -356,11 +399,12 @@ fn drive(shared: &Shared) {
 
 /// The newest job still wanted; superseded ones are dropped on the way.
 /// `None` (and the driver stops) when none waits.
-fn next(shared: &Shared) -> Option<Job> {
+fn next(shared: &Shared, lane: Lane) -> Option<Job> {
     let mut state = shared.state.lock().unwrap();
     loop {
-        let Some(job) = state.jobs.pop() else {
-            state.driving = false;
+        let queue = &mut state.lanes[lane.index()];
+        let Some(job) = queue.jobs.pop() else {
+            queue.driving = false;
             return None;
         };
         if job.reply.is_canceled() {
@@ -421,7 +465,7 @@ fn attempt(
         return not_started;
     };
     let child = &mut confined.child;
-    shared.state.lock().unwrap().child = Some(child.id());
+    shared.state.lock().unwrap().lanes[exchange.lane().index()].child = Some(child.id());
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         stop(child);
         return not_started;

@@ -419,7 +419,10 @@ fn child() -> i32 {
             };
             #[cfg(debug_assertions)]
             fault(&request.bytes);
-            pdf_raster::write_page(&mut out, &pdf_raster::page(&request))
+            let page = pdf_raster::page(&request);
+            #[cfg(debug_assertions)]
+            let page = page_fault(&request.bytes, page);
+            pdf_raster::write_page(&mut out, &page)
         }
         Ok(tag) if &tag == math_raster::REQUEST => {
             let Ok(request) = math_raster::read_request(&mut input) else {
@@ -503,6 +506,48 @@ fn fault(source: &[u8]) {
             std::process::exit(0);
         }
     }
+}
+
+/// Test misbehaviours of a PDF page's answer, in debug builds with
+/// [`FAULTS_ENV`] set only: `te-fault:link-past-end` moves every page link
+/// a thousand pages on; `te-fault:page-error-once:<name>` fails the first
+/// page drawn for `<name>`.
+#[cfg(debug_assertions)]
+fn page_fault(
+    bytes: &[u8],
+    page: Result<pdf_raster::Page, String>,
+) -> Result<pdf_raster::Page, String> {
+    let Some(scratch) = std::env::var_os(FAULTS_ENV) else {
+        return page;
+    };
+    let after = |marker: &str| {
+        let at = bytes
+            .windows(marker.len())
+            .position(|w| w == marker.as_bytes())?;
+        Some(&bytes[at + marker.len()..])
+    };
+    if after("te-fault:link-past-end").is_some() {
+        return page.map(|mut page| {
+            for link in &mut page.links {
+                if let pdf_raster::LinkTarget::Page(index) = &mut link.target {
+                    *index += 1000;
+                }
+            }
+            page
+        });
+    }
+    if let Some(rest) = after("te-fault:page-error-once:") {
+        let name: String = rest
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric())
+            .map(|&b| b as char)
+            .collect();
+        let token = PathBuf::from(scratch).join(format!("page-error-{name}"));
+        if std::fs::File::create_new(token).is_ok() {
+            return Err("An injected page error.".into());
+        }
+    }
+    page
 }
 
 /// The child's hard limits. On Unix it lowers its own before it reads its

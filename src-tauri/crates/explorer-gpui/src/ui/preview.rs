@@ -1651,7 +1651,8 @@ impl PreviewView {
             self.pdf = None;
         }
         // New content drops the last one's math job, killing its child.
-        self.math.sync(self.generation);
+        let math_cache = AppState::get(cx).math.clone();
+        self.math.sync(self.generation, &math_cache);
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
@@ -1724,7 +1725,7 @@ impl PreviewView {
                     .selectable(true)
                     .into_any_element();
                 let path = self.subject().map(|s| s.path.clone());
-                self.render_html(path, view, tk, cx)
+                self.render_html(path, view, tk, window, cx)
             }
             PreviewContent::Pdf { path } => self.render_pdf(path, tk, window, cx),
             PreviewContent::Text { text, .. } => self.render_text(text, None, false, font, tk, cx),

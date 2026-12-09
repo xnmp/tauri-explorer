@@ -992,3 +992,101 @@ fn previewing_every_page_leaves_the_file_unchanged(cx: &mut TestAppContext) {
     assert_eq!(colour(cx, &fx), Some(RED));
     assert_eq!(fs::read(fx.root.join("report.pdf")).unwrap(), LANDMARKS);
 }
+
+// ── Review round 1 (batch PV-a) ───────────────────────────────────────────
+
+/// A one-page PDF `width` by `height` units, filled red, with a PDF comment
+/// after its header carrying `fault` (a test fault, or nothing).
+fn single_page_pdf(width: u32, height: u32, fault: &str) -> Vec<u8> {
+    let content = format!("1 0 0 rg 0 0 {width} {height} re f\n");
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents 4 0 R >>"),
+        format!(
+            "<< /Length {} >>\nstream\n{content}endstream",
+            content.len()
+        ),
+    ];
+    let mut pdf = format!("%PDF-1.7\n%{fault}\n");
+    let mut offsets = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        offsets.push(pdf.len());
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
+    }
+    let xref = pdf.len();
+    pdf.push_str(&format!(
+        "xref\n0 {}\n0000000000 65535 f \n",
+        objects.len() + 1
+    ));
+    for offset in offsets {
+        pdf.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    pdf.into_bytes()
+}
+
+/// A page small enough that its zoomed scale passes what the helper draws
+/// at (16 device pixels a unit) is drawn at the cap and shown magnified,
+/// at 130% app zoom and at 800%.
+#[gpui_kit::test]
+fn a_tiny_page_draws_at_every_zoom(cx: &mut TestAppContext) {
+    let fx = fixture(cx, &single_page_pdf(40, 50, ""));
+    open(cx, &fx, 130.);
+    assert_eq!(page_count(cx, &fx), "1 / 1");
+    assert_eq!(colour(cx, &fx), Some(RED), "at fit");
+    click(cx, &fx, "pdf-fullscreen");
+    for _ in 0..70 {
+        click(cx, &fx, "pdf-zoom-in");
+    }
+    assert_eq!(zoom(cx, &fx), "800%");
+    assert_eq!(pdf(cx, &fx, |v| v.message()), None, "no error at 800%");
+    assert!(pdf(cx, &fx, |v| v.is_ready()), "drawn at 800%");
+    assert_eq!(colour(cx, &fx), Some(RED));
+    let (w, h) = pdf(cx, &fx, |v| v.drawn_pixels()).unwrap();
+    assert!(w <= 4096 && h <= 4096, "{w}x{h}");
+    let page = bounds(cx, &fx, "pdf-page");
+    assert!(
+        f32::from(page.size.width) > w as f32,
+        "the capped picture is shown magnified: {page:?} from {w}px"
+    );
+}
+
+/// A page whose drawing failed recovers on Fit (or any zoom): the error
+/// is cleared and the page asked for again.
+#[gpui_kit::test]
+fn fit_after_a_failed_page_draws_it(cx: &mut TestAppContext) {
+    let fx = fixture(
+        cx,
+        &single_page_pdf(40, 50, "te-fault:page-error-once:tiny"),
+    );
+    update_settings(cx, &fx, |s| s.zoom_level = 130.);
+    select(cx, &fx, "re");
+    lapse(cx, &fx);
+    keys(cx, &fx, "space");
+    let message = pdf(cx, &fx, |v| v.message()).unwrap();
+    assert!(message.starts_with("Cannot preview PDF: "), "{message}");
+    click(cx, &fx, "pdf-fit");
+    assert_eq!(pdf(cx, &fx, |v| v.message()), None);
+    assert_eq!(colour(cx, &fx), Some(RED), "drawn after Fit");
+}
+
+/// A link the helper says goes to a page past the document's end is an
+/// invalid destination, not the last page.
+#[gpui_kit::test]
+fn a_link_past_the_last_page_is_an_invalid_destination(cx: &mut TestAppContext) {
+    let mut bytes = b"%PDF-1.7\n%te-fault:link-past-end".to_vec();
+    bytes.extend(&LANDMARKS[8..]);
+    let fx = fixture(cx, &bytes);
+    open(cx, &fx, 100.);
+    let link = bounds(cx, &fx, ("pdf-link", 0usize));
+    click_at(cx, &fx, link.center());
+    assert_eq!(page_count(cx, &fx), "1 / 3", "no page was selected");
+    assert_eq!(
+        pdf(cx, &fx, |v| v.message()).as_deref(),
+        Some("Cannot preview PDF: Invalid PDF link destination.")
+    );
+}

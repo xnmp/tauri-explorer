@@ -17,7 +17,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::domain::image_budget::RGBA;
 use crate::model::svg_raster::{wire, Malformed};
-use crate::model::svg_worker::Exchange;
+use crate::model::svg_worker::{Exchange, Lane};
 use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
 
 pub const REQUEST: &[u8; 8] = b"TEMATH1\0";
@@ -82,6 +82,10 @@ impl std::fmt::Debug for Drawn {
 pub struct MathJob(pub Arc<Request>);
 
 impl Exchange for MathJob {
+    fn lane(&self) -> Lane {
+        Lane::Document
+    }
+
     type Answer = Vec<Typeset>;
 
     fn sides(&self) -> &[u32] {
@@ -259,7 +263,7 @@ pub fn typeset(
         return Err("formula too long".into());
     }
     let layout = katex_native::layout_with(ctx, &formula.tex, &settings(formula.display))
-        .map_err(|e| e.to_string())?;
+        .map_err(katex_error)?;
     // A tag (`\tag`) is drawn after the formula, not against the pane's
     // edge: the pane places the whole picture.
     let css = format!(
@@ -269,15 +273,38 @@ pub fn typeset(
         color[2],
         f64::from(color[3]) / 255.0
     );
-    let total = |em: f64| em * f64::from(px_per_em);
-    let (w, h) = (
-        total(layout.width + layout.tag.as_ref().map_or(0.0, |t| 1.0 + t.width)),
-        total(layout.height + layout.depth),
-    );
-    if !(w.is_finite() && h.is_finite()) || w > f64::from(MAX_SIDE) || h > f64::from(MAX_SIDE) {
+    let px = f64::from(px_per_em);
+    let tag = layout.tag.as_ref();
+    // The box `to_svg` draws, in ems from the baseline's left end.
+    let width = layout.width + tag.map_or(0.0, |t| 1.0 + t.width);
+    let height = layout.height.max(tag.map_or(0.0, |t| t.height));
+    let depth = layout.depth.max(tag.map_or(0.0, |t| t.depth));
+    let fits = |w: f64, h: f64| {
+        w.is_finite()
+            && h.is_finite()
+            && w * px <= f64::from(MAX_SIDE)
+            && h * px <= f64::from(MAX_SIDE)
+    };
+    if !fits(width, height + depth) {
         return Err("formula too large".into());
     }
-    let source = katex_native::svg::to_svg(&layout, f64::from(px_per_em), &css);
+    let source = katex_native::svg::to_svg(&layout, px, &css);
+    let (source, top) = if width > 0.0 && height + depth > 0.0 {
+        (source, height)
+    } else {
+        // No area (`\rlap`, a negative `\kern`, nothing at all): usvg
+        // refuses the empty canvas, while KaTeX lets the ink overflow its
+        // box. The picture spans the box and the ink; an inkless formula is
+        // an empty box.
+        let [x0, y0, x1, y1] = ink_canvas(&source, [0.0, -height, width.max(0.0), depth])?;
+        if !fits(x1 - x0, y1 - y0) {
+            return Err("formula too large".into());
+        }
+        if x1 - x0 <= 0.0 || y1 - y0 <= 0.0 {
+            return Ok(empty(((x1 - x0) * px, (y1 - y0) * px), -y0 * px));
+        }
+        (reframed(&source, [x0, y0, x1, y1], px)?, -y0)
+    };
     let tree = usvg::Tree::from_str(&source, svg_options()).map_err(|e| e.to_string())?;
     let size = tree.size().to_int_size();
     let (pw, ph) = (size.width().max(1), size.height().max(1));
@@ -300,8 +327,67 @@ pub fn typeset(
     let buffer = image::RgbaImage::from_raw(pw, ph, data).ok_or("formula too large")?;
     Ok(Drawn {
         frame: image::Frame::new(buffer),
-        baseline: (layout.height * f64::from(px_per_em)) as f32,
+        baseline: (top * px) as f32,
     })
+}
+
+/// KaTeX's message for a parse error. katex-rs 0.3.0 drops the error a
+/// macro function raises (`get_expansion` maps it to "no expansion"), so
+/// KaTeX's "Multiple \tag" from `\tag@literal` (the only builtin macro
+/// function that raises one) surfaces as that macro being undefined;
+/// `@` is not a letter in a formula's own source, so nothing else names it.
+fn katex_error(error: impl std::fmt::Display) -> String {
+    let message = error.to_string();
+    if message.starts_with("KaTeX parse error: Undefined control sequence: \\tag@literal") {
+        "KaTeX parse error: Multiple \\tag".into()
+    } else {
+        message
+    }
+}
+
+/// `source` (a `to_svg` picture) with its root's size and view box set to
+/// `view` (ems: left, top, right, bottom) at `px` pixels an em.
+fn reframed(source: &str, view: [f64; 4], px: f64) -> Result<String, String> {
+    let body = source
+        .find('>')
+        .map(|at| &source[at + 1..])
+        .ok_or("formula could not be drawn")?;
+    let [x0, y0, x1, y1] = view;
+    let (w, h) = (x1 - x0, y1 - y0);
+    Ok(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="{x0} {y0} {w} {h}">{body}"#,
+        w * px,
+        h * px
+    ))
+}
+
+/// The union of `bounds` (ems) and the ink of `source`, in ems.
+fn ink_canvas(source: &str, bounds: [f64; 4]) -> Result<[f64; 4], String> {
+    // One pixel an em: the tree's coordinates are ems.
+    let probe = reframed(source, [0.0, 0.0, 1.0, 1.0], 1.0)?;
+    let tree = usvg::Tree::from_str(&probe, svg_options()).map_err(|e| e.to_string())?;
+    let ink = tree.root().abs_bounding_box();
+    let [x0, y0, x1, y1] = bounds;
+    if !tree.root().has_children() || ink.width() <= 0.0 || ink.height() <= 0.0 {
+        return Ok(bounds);
+    }
+    Ok([
+        x0.min(f64::from(ink.left())),
+        y0.min(f64::from(ink.top())),
+        x1.max(f64::from(ink.right())),
+        y1.max(f64::from(ink.bottom())),
+    ])
+}
+
+/// An empty box `size` pixels (at least one a side), its baseline
+/// `baseline` pixels down.
+fn empty(size: (f64, f64), baseline: f64) -> Drawn {
+    let side = |v: f64| (v.round().max(1.0) as u32).min(MAX_SIDE);
+    let (w, h) = (side(size.0), side(size.1));
+    Drawn {
+        frame: image::Frame::new(image::RgbaImage::new(w, h)),
+        baseline: (baseline.max(0.0) as f32).min(h as f32),
+    }
 }
 
 /// Every formula of `request` (child only).
@@ -434,6 +520,60 @@ mod tests {
         many.extend([0, 0, 0, 255]);
         many.extend((MAX_FORMULAS as u32 + 1).to_le_bytes());
         assert!(read_request(&mut Cursor::new(many)).is_err());
+    }
+
+    /// KaTeX draws formulas whose box has no width (or a negative one) as
+    /// it lays them out: the overlapping ink shows, an inkless one is an
+    /// empty box. usvg refuses a zero-sized canvas, so these must not
+    /// become "SVG has an invalid size".
+    #[test]
+    fn zero_and_negative_width_formulas_draw() {
+        // `\char65536` has no KaTeX metrics (no width) and no KaTeX glyph:
+        // the font's missing-glyph box shows, as a browser's fallback does.
+        let inked_cases = [
+            r"\rlap{x}",
+            r"\mathllap{x}",
+            r"\kern-1em x",
+            r"a\mkern-36mu b",
+            r"\char65536",
+        ];
+        let empty_cases = [
+            r"\relax\relax",
+            r"\kern-1em",
+            r"\hspace{-2em}",
+            r"\mkern-18mu",
+        ];
+        for tex in inked_cases {
+            let answer = render(&request(&[(tex, false)])).remove(0);
+            let drawn = answer.unwrap_or_else(|e| panic!("{tex}: {e}"));
+            assert!(inked(&drawn) > 10, "{tex}: its ink shows");
+            let h = drawn.frame.buffer().height() as f32;
+            assert!(drawn.baseline > 0.0 && drawn.baseline <= h, "{tex}");
+        }
+        for tex in empty_cases {
+            let answer = render(&request(&[(tex, false)])).remove(0);
+            let drawn = answer.unwrap_or_else(|e| panic!("{tex}: {e}"));
+            assert_eq!(inked(&drawn), 0, "{tex}: nothing to see");
+            assert!(drawn.frame.buffer().width() <= 1, "{tex}: no width");
+        }
+    }
+
+    /// A second `\tag` is KaTeX's own error, whichever mode.
+    #[test]
+    fn a_second_tag_is_katexs_multiple_tag_error() {
+        for display in [true, false] {
+            let answer = render(&request(&[(r"x\tag{1}\tag{2}", display)])).remove(0);
+            assert_eq!(
+                answer.unwrap_err(),
+                "KaTeX parse error: Multiple \\tag",
+                "display {display}"
+            );
+        }
+        let one = render(&request(&[(r"x\tag{1}", false)])).remove(0);
+        assert_eq!(
+            one.unwrap_err(),
+            "KaTeX parse error: \\tag works only in display equations"
+        );
     }
 
     #[test]

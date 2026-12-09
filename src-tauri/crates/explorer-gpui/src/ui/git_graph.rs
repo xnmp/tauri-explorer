@@ -84,6 +84,40 @@ pub async fn change_floor(
     }
 }
 
+/// Keeps one repository watch per root the snapshot cache holds and lets
+/// go of the others (#505, `git-cache-lifetime`): a cached graph owns its
+/// invalidation, so a remount may paint it without reloading. A change
+/// evicts every snapshot of that repository.
+pub fn lease_cached_repos(cx: &mut App) {
+    let roots = AppState::get(cx).git_graph_cache.roots();
+    let watcher = AppState::get(cx).watcher.clone();
+    let leases = &mut cx.global_mut::<AppState>().git_graph_leases;
+    leases.retain(|root, _| roots.contains(root));
+    let missing: Vec<String> = roots
+        .into_iter()
+        .filter(|root| !leases.contains_key(root))
+        .collect();
+    for root in missing {
+        let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
+            continue;
+        };
+        let watched = root.clone();
+        let task = cx.spawn(async move |cx| {
+            if rx.next().await.is_some() {
+                cx.update(|cx| {
+                    cx.global_mut::<AppState>()
+                        .git_graph_cache
+                        .evict_repo(&watched);
+                    cx.defer(lease_cached_repos);
+                });
+            }
+        });
+        cx.global_mut::<AppState>()
+            .git_graph_leases
+            .insert(root, (guard, task));
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum GraphEvent {
     Toast(ToastKind, String),
@@ -355,11 +389,13 @@ impl GitGraphView {
         view.watch(cx);
         view.load_branch_statuses(cx);
         view.load_branch_authors(cx);
-        // Stale-while-revalidate (#505, git-cache-lifetime): when hydrated from
-        // cache, frame 0 paints cached history immediately without a loading
-        // placeholder AND a background reload always runs so external or SCM
-        // commits made while the graph was hidden are never missed.
-        view.reload(cx);
+        // A valid cached snapshot paints frame 0 and needs no reload (#505):
+        // its repository's watch lease evicted it on any change while no
+        // graph showed it, and every mutation evicts it too.
+        let leased = AppState::get(cx).git_graph_leases.contains_key(root);
+        if !hydrated || !leased {
+            view.reload(cx);
+        }
         view
     }
 
@@ -721,6 +757,7 @@ impl GitGraphView {
                         cx.global_mut::<AppState>()
                             .git_graph_cache
                             .put(&root, &filter, snap);
+                        lease_cached_repos(cx);
                     }
                     cx.emit(GraphEvent::TargetsChanged);
                     cx.notify();

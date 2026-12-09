@@ -170,6 +170,11 @@ impl GraphSnapshotCache {
         self.entries.retain(|(k, _)| k.root != root);
     }
 
+    /// The repositories with a cached snapshot.
+    pub fn roots(&self) -> HashSet<String> {
+        self.entries.iter().map(|(k, _)| k.root.clone()).collect()
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

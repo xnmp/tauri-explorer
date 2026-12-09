@@ -12,14 +12,19 @@ use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
 use crate::model::git_graph_ops::UndoLedger;
-use crate::model::settings_file::{self, Legacy, SettingsFile};
+use crate::model::settings_file::{self, Legacy, SettingsFile, SharedSettingsFile};
 use crate::model::store::Store;
 use crate::model::watch::{DirWatcher, NotifyWatcher};
 
 pub struct AppState {
     /// Live settings, shared with the WebView through `settings.json`.
     pub settings: Settings,
-    settings_file: Option<SettingsFile>,
+    settings_file: Option<SharedSettingsFile>,
+    /// Counts changes of `settings`; a write of an older generation never
+    /// lands over a newer one ([`SharedSettingsFile`]).
+    settings_generation: u64,
+    /// The background settings write ([`AppState::update_settings_soon`]).
+    settings_write: SoonWrite,
     /// Why the last settings save failed (shown in the Settings dialog).
     pub settings_error: Option<String>,
     pub store: Store,
@@ -301,6 +306,17 @@ impl Drop for PrivateStorage {
     }
 }
 
+/// The state of [`AppState::update_settings_soon`]'s background write.
+#[derive(Debug, Default)]
+struct SoonWrite {
+    /// A write is deferred to the end of this effect cycle.
+    scheduled: bool,
+    /// A write is running off the UI thread.
+    in_flight: bool,
+    /// Settings changed while it ran: write again when it lands.
+    again: bool,
+}
+
 /// Where [`AppState::spawn_blocking`] runs its job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockingPool {
@@ -385,11 +401,11 @@ impl AppState {
                 }
             }
             settings = loaded;
-            settings_file = Some(file);
+            settings_file = Some(SharedSettingsFile::new(file));
         }
         let themes_dir = settings_file
             .as_ref()
-            .and_then(|f: &SettingsFile| f.path().parent().map(|d| d.join("themes")));
+            .and_then(|f: &SharedSettingsFile| f.path().parent().map(|d| d.join("themes")));
         let layouts_dir = themes_dir
             .as_ref()
             .and_then(|d| d.parent())
@@ -413,6 +429,8 @@ impl AppState {
         Self {
             settings,
             settings_file,
+            settings_generation: 0,
+            settings_write: SoonWrite::default(),
             settings_error: None,
             store,
             store_path: saved_to,
@@ -772,6 +790,8 @@ impl AppState {
         let state = cx.global_mut::<AppState>();
         state.quitting = true;
         state.save_store_now();
+        // A slider step still waiting for its background write.
+        state.save_settings();
     }
 
     /// Allocates the next monotonic close sequence across panes, tabs and
@@ -1075,7 +1095,63 @@ impl AppState {
             return;
         }
         state.settings = next;
+        state.settings_generation += 1;
         state.save_settings();
+    }
+
+    /// As [`AppState::update_settings`] for a change made many times a
+    /// second (a slider drag): `settings.json` is written off the UI thread,
+    /// at most one write at a time, with the newest settings (the WebView's
+    /// `writeConfigQueued`, latest wins).
+    pub fn update_settings_soon(cx: &mut App, f: impl FnOnce(&mut Settings)) {
+        let state = cx.global_mut::<AppState>();
+        let mut next = state.settings.clone();
+        f(&mut next);
+        next.sanitize();
+        if next == state.settings {
+            return;
+        }
+        state.settings = next;
+        state.settings_generation += 1;
+        if std::mem::replace(&mut state.settings_write.scheduled, true) {
+            return;
+        }
+        cx.defer(Self::write_settings_soon);
+    }
+
+    /// Starts the background write [`AppState::update_settings_soon`]
+    /// scheduled, or leaves it for the one in flight to start when it lands.
+    fn write_settings_soon(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        state.settings_write.scheduled = false;
+        if state.settings_write.in_flight {
+            state.settings_write.again = true;
+            return;
+        }
+        let Some(file) = state.settings_file.clone() else {
+            return;
+        };
+        state.settings_write.in_flight = true;
+        let (settings, generation) = (state.settings.clone(), state.settings_generation);
+        let write = AppState::spawn_blocking(cx, move || file.save(&settings, generation));
+        cx.spawn(async move |cx| {
+            let result = write.await;
+            cx.update(|cx| {
+                let state = cx.global_mut::<AppState>();
+                state.settings_write.in_flight = false;
+                // A newer change reports its own outcome.
+                if generation == state.settings_generation {
+                    state.settings_error = result.err();
+                    if let Some(e) = &state.settings_error {
+                        eprintln!("explorer-gpui: settings not saved: {e}");
+                    }
+                }
+                if std::mem::take(&mut state.settings_write.again) {
+                    Self::write_settings_soon(cx);
+                }
+            })
+        })
+        .detach();
     }
 
     /// Reset All Settings (`settingsStore.reset()`): the file ends as the
@@ -1084,7 +1160,9 @@ impl AppState {
     pub fn reset_settings(cx: &mut App) {
         let state = cx.global_mut::<AppState>();
         let reset = settings_file::reset_settings(&state.settings);
-        match state.settings_file.as_mut().map(|f| f.reset()) {
+        state.settings_generation += 1;
+        let generation = state.settings_generation;
+        match state.settings_file.as_ref().map(|f| f.reset(generation)) {
             Some(Ok(from_file)) => {
                 state.settings = from_file;
                 state.settings_error = None;
@@ -1099,10 +1177,10 @@ impl AppState {
     }
 
     fn save_settings(&mut self) {
-        let Some(file) = &mut self.settings_file else {
+        let Some(file) = &self.settings_file else {
             return;
         };
-        self.settings_error = file.save(&self.settings).err();
+        self.settings_error = file.save(&self.settings, self.settings_generation).err();
         if let Some(e) = &self.settings_error {
             eprintln!("explorer-gpui: settings not saved: {e}");
         }
@@ -1111,15 +1189,13 @@ impl AppState {
     /// Re-reads `settings.json` after it changed on disk (the other shell or
     /// a hand edit) and adopts it; our own writes read back unchanged.
     pub fn reload_settings(cx: &mut App) {
-        let state = cx.global::<AppState>();
-        let Some(mut file) = state.settings_file.clone() else {
+        let state = cx.global_mut::<AppState>();
+        let Some(file) = state.settings_file.clone() else {
             return;
         };
-        let adopted = file.reload(&state.settings);
-        let state = cx.global_mut::<AppState>();
-        state.settings_file = Some(file);
-        if let Some(settings) = adopted {
+        if let Some(settings) = file.reload(&state.settings, state.settings_generation) {
             state.settings = settings;
+            state.settings_generation += 1;
         }
         // Changes a failed save left pending go out now, if the file is
         // usable again; with none pending this clears the error.

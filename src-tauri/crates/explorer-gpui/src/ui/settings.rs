@@ -264,11 +264,15 @@ impl SettingsView {
                     controls.push(cx.subscribe_in(
                         &state,
                         window,
-                        move |this, _, ev: &SliderEvent, window, cx| {
+                        move |_, _, ev: &SliderEvent, _, cx| {
                             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
-                            let n = v.start() as f64;
-                            if AppState::get(cx).settings.get(key) != SettingValue::Number(n) {
-                                this.set(key, SettingValue::Number(n), window, cx);
+                            let n = SettingValue::Number(v.start() as f64);
+                            if AppState::get(cx).settings.get(key) != n {
+                                // A drag steps many times a second: the file
+                                // is written off the UI thread, latest value
+                                // winning (`writeConfigQueued`).
+                                AppState::update_settings_soon(cx, |s| *s = s.with(key, n));
+                                cx.notify();
                             }
                         },
                     ));

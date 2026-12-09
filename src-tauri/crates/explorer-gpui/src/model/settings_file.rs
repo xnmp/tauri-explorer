@@ -382,10 +382,120 @@ impl SettingsFile {
     }
 }
 
+/// A [`SettingsFile`] shared by the UI thread and background writes (the
+/// WebView's `writeConfigQueued`): one operation at a time, and the newest
+/// settings win. Every change of the live settings takes a generation; a
+/// save of an older generation than one already written or reloaded is
+/// dropped, since that newer state carries its changes.
+#[derive(Debug, Clone)]
+pub struct SharedSettingsFile {
+    path: PathBuf,
+    inner: std::sync::Arc<std::sync::Mutex<Guarded>>,
+}
+
+#[derive(Debug)]
+struct Guarded {
+    file: SettingsFile,
+    /// The newest generation the file holds (saved, or reloaded over).
+    current: u64,
+}
+
+impl SharedSettingsFile {
+    pub fn new(file: SettingsFile) -> Self {
+        Self {
+            path: file.path().to_path_buf(),
+            inner: std::sync::Arc::new(std::sync::Mutex::new(Guarded { file, current: 0 })),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Guarded> {
+        // A panic mid-save leaves the file itself consistent (atomic rename).
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// [`SettingsFile::save`] of `current`, generation `generation`; nothing
+    /// when the file already holds a newer one. Safe on any thread.
+    pub fn save(&self, current: &Settings, generation: u64) -> Result<(), String> {
+        let mut guard = self.lock();
+        if generation < guard.current {
+            return Ok(());
+        }
+        guard.file.save(current)?;
+        guard.current = generation;
+        Ok(())
+    }
+
+    /// [`SettingsFile::reset`]; the reset settings are generation `generation`.
+    pub fn reset(&self, generation: u64) -> Result<Settings, String> {
+        let mut guard = self.lock();
+        let reset = guard.file.reset()?;
+        guard.current = guard.current.max(generation);
+        Ok(reset)
+    }
+
+    /// [`SettingsFile::reload`] against `current`, generation `generation`.
+    pub fn reload(&self, current: &Settings, generation: u64) -> Option<Settings> {
+        let mut guard = self.lock();
+        let adopted = guard.file.reload(current);
+        guard.current = guard.current.max(generation);
+        adopted
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A background save started before the other shell's edit was reloaded
+    /// never writes its older settings over that edit.
+    #[test]
+    fn a_stale_shared_save_never_lands_over_a_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let (file, loaded, _) = SettingsFile::load(path.clone(), None);
+        let shared = SharedSettingsFile::new(file);
+        let stale = Settings {
+            show_hidden: true,
+            ..loaded.clone()
+        };
+        shared.save(&stale, 1).unwrap();
+        // The other shell turns it off again; we reload that as generation 2.
+        let mut map = read_object(&path).unwrap();
+        map.insert("showHidden".into(), json!(false));
+        write_atomic(&path, &map).unwrap();
+        let adopted = shared.reload(&stale, 2).expect("the edit is adopted");
+        assert!(!adopted.show_hidden);
+        // A step taken before the reload (generation 1) arrives late.
+        let late = Settings {
+            zoom_level: 150.,
+            ..stale
+        };
+        shared.save(&late, 1).unwrap();
+        let on_disk = read_object(&path).unwrap();
+        assert_eq!(
+            (
+                on_disk["showHidden"].clone(),
+                on_disk.get("zoomLevel").cloned()
+            ),
+            (json!(false), None)
+        );
+        // The newest settings still go out.
+        shared
+            .save(
+                &Settings {
+                    zoom_level: 150.,
+                    ..adopted
+                },
+                3,
+            )
+            .unwrap();
+        assert_eq!(read_object(&path).unwrap()["zoomLevel"], json!(150));
+    }
 
     /// `NUMERIC_SETTINGS` accepts any finite zoom in 50..=200 and any
     /// opacity or blur in range, fractions included (`isValidNumericSetting`);

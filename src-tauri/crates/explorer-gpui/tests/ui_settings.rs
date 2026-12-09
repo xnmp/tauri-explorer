@@ -2020,3 +2020,75 @@ fn fractional_zoom_opacity_and_blur_show_as_stored(cx: &mut TestAppContext) {
         "an untouched fraction stays"
     );
 }
+
+/// Item 6: a slider step writes `settings.json` off the UI thread, as the
+/// WebView's `writeConfigQueued` does: the press changes the setting at
+/// once and leaves the file as it was; the write lands when the background
+/// work runs.
+#[gpui_kit::test]
+fn a_slider_step_writes_the_file_off_the_ui_thread(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "preview font");
+    let track = bounds(cx, &fx, "setting-slider-preview-font-size").expect("a slider");
+    let before = settings_file_or_empty(&fx).get("previewFontSize").cloned();
+    let id = ElementId::from(SharedString::from("setting-slider-preview-font-size"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(track.size.width - px(1.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.preview_font_size),
+        24.0,
+        "the setting changes at once"
+    );
+    assert_eq!(
+        settings_file_or_empty(&fx).get("previewFontSize").cloned(),
+        before,
+        "the UI thread did not write the file"
+    );
+    settle(cx, &fx);
+    assert_eq!(settings_file(&fx)["previewFontSize"].as_f64(), Some(24.));
+}
+
+/// Item 6: background slider writes are latest-wins against every other
+/// write: steps made in one cycle go out as their last value, and a write
+/// made on the UI thread after a step is not overwritten by that step's
+/// older background write.
+#[gpui_kit::test]
+fn background_settings_writes_never_land_over_newer_ones(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| {
+        for opacity in [40., 45., 50., 55.] {
+            AppState::update_settings_soon(cx, |s| s.background_opacity = opacity);
+        }
+    });
+    settle(cx, &fx);
+    assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(55));
+
+    // The step's write is started (its cycle ended) but has not run yet.
+    cx.update(|cx| AppState::update_settings_soon(cx, |s| s.background_opacity = 30.));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.background_opacity = 70.));
+    assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(70));
+    settle(cx, &fx);
+    assert_eq!(
+        settings_file(&fx)["backgroundOpacity"],
+        Value::from(70),
+        "the older background write did not land over it"
+    );
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.background_opacity),
+        70.
+    );
+
+    // Quitting writes a step still waiting for its background write.
+    cx.update(|cx| {
+        AppState::update_settings_soon(cx, |s| s.background_opacity = 25.);
+        AppState::app_quitting(cx);
+    });
+    assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(25));
+}

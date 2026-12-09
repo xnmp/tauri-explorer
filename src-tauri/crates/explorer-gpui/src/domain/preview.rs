@@ -692,6 +692,53 @@ pub fn sibling_file_index(is_dir: &[bool], from: usize, delta: i32) -> Option<us
     Some(files[(at + delta as i64).rem_euclid(n) as usize])
 }
 
+/// Whether `url` is a `data:` URL (without decoding it).
+pub fn is_data_url(url: &str) -> bool {
+    url.trim_start()
+        .get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
+}
+
+/// The bytes a `data:` URL carries (base64, or percent-encoded text);
+/// `None` for any other URL or a malformed one. Its media type is not
+/// trusted: the picture's format is sniffed from the bytes.
+pub fn data_url_bytes(url: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    if !is_data_url(url) {
+        return None;
+    }
+    let rest = &url.trim()[5..];
+    let (meta, data) = rest.split_once(',')?;
+    // A fragment is not data (a literal `#` in the data is `%23`).
+    let data = data.split('#').next().unwrap_or_default();
+    if meta.to_ascii_lowercase().ends_with(";base64") {
+        let compact: Vec<u8> = data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        let compact = String::from_utf8(compact).ok()?;
+        let compact = percent_decode(compact.as_bytes())?;
+        base64::engine::general_purpose::STANDARD
+            .decode(compact.trim_ascii_end())
+            .ok()
+    } else {
+        percent_decode(data.as_bytes())
+    }
+}
+
+fn percent_decode(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(at + 1..at + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1098,5 +1145,33 @@ mod tests {
         assert_eq!(sibling_file_index(&rows, 1, -1), Some(4), "wraps back");
         assert_eq!(sibling_file_index(&rows, 0, 1), None, "from a folder");
         assert_eq!(sibling_file_index(&[], 0, 1), None);
+    }
+
+    #[test]
+    fn data_urls_carry_their_bytes_and_other_urls_none() {
+        assert_eq!(
+            data_url_bytes("data:image/gif;base64,R0lG"),
+            Some(b"GIF".to_vec())
+        );
+        assert_eq!(
+            data_url_bytes("DATA:image/png;BASE64,R0\n lG"),
+            Some(b"GIF".to_vec()),
+            "case and whitespace"
+        );
+        assert_eq!(
+            data_url_bytes("data:image/svg+xml;utf8,%3Csvg%3E<g/>"),
+            Some(b"<svg><g/>".to_vec())
+        );
+        assert_eq!(data_url_bytes("data:,"), Some(Vec::new()));
+        assert_eq!(
+            data_url_bytes("data:image/gif;base64,R0lG#frag"),
+            Some(b"GIF".to_vec()),
+            "a fragment is not data"
+        );
+        assert_eq!(data_url_bytes("pic1.png"), None);
+        assert_eq!(data_url_bytes("https://example.com/a.png"), None);
+        assert_eq!(data_url_bytes("data:image/png;base64,***"), None);
+        assert_eq!(data_url_bytes("data:text/plain,%zz"), None);
+        assert_eq!(data_url_bytes("data:no-comma"), None);
     }
 }

@@ -42,6 +42,11 @@ fn s(p: &Path) -> String {
 /// root/{docs/inner/{a.txt,b.txt}, empty/, bad.csv, blob.bin, bundle.zip,
 /// data.csv, long.rs, my file.txt, notes.txt, pic1.png, pic2.png, readme.md}
 fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |_| {})
+}
+
+/// [`fixture`] with `configure` applied to the app state before it starts.
+fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
     private_cache();
     // Image renditions are made on the platform runtime, in real time.
     cx.executor().allow_parking();
@@ -86,6 +91,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        configure(&mut state);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let opts = WindowOptions {
@@ -3777,4 +3783,237 @@ fn a_short_vertical_dock_scrolls_only_the_section_and_keeps_a_usable_picture(
     assert!(image.size.height >= px(48.), "a usable picture: {image:?}");
     assert!(image.top() >= chrome_bottom(cx, &fx));
     assert!(image.bottom() <= pane.bottom() + px(0.5));
+}
+
+// ── The SVG worker, HTML pictures and decode failures (#208, A:185) ────────
+
+/// Draws until `done` holds, waiting in real time (up to 10 s): SVGs are
+/// rasterised on their own thread.
+fn wait_for(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    for _ in 0..1000 {
+        settle(cx, fx);
+        if done(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+/// The pane's picture as decoded so far: its first frame's size and frame
+/// count, an error, or `None` while it decodes.
+/// A decoded picture's first frame size and frame count.
+type Decoded = ((i32, i32), usize);
+
+fn decoded_now(cx: &mut TestAppContext, fx: &Fixture) -> Option<Result<Decoded, ()>> {
+    use explorer_gpui::ui::preview::picture::PreviewPicture;
+    let source = preview(cx, fx, |p| p.image_source().map(str::to_string))?;
+    let drawn = cx.update(|cx| cx.fetch_asset::<PreviewPicture>(&source))?;
+    Some(
+        drawn
+            .map(|p| {
+                let size = p.size(0);
+                ((size.width.0, size.height.0), p.frame_count())
+            })
+            .map_err(|_| ()),
+    )
+}
+
+fn gif_bytes(w: u16, h: u16, frames: u32) -> Vec<u8> {
+    let mut b = b"GIF89a".to_vec();
+    b.extend(w.to_le_bytes());
+    b.extend(h.to_le_bytes());
+    b.extend([0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+    for _ in 0..frames {
+        b.extend([0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+        b.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0]);
+    }
+    b.push(0x3B);
+    b
+}
+
+fn refresh(cx: &mut TestAppContext, fx: &Fixture) {
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, fx);
+}
+
+/// SVGs rasterise on one dedicated thread: a slow one (a large filter
+/// cannot be cancelled) never holds up the pictures after it, an SVG the
+/// preview moved past before its turn is never drawn, and coming back to
+/// it draws it then rather than serving the dropped job's failure.
+#[gpui_kit::test]
+fn a_slow_svg_never_holds_up_the_next_picture(cx: &mut TestAppContext) {
+    use explorer_gpui::model::svg_worker::{Render, SvgWorker};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Condvar, Mutex};
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let finished = Arc::new(AtomicBool::new(false));
+    let rendered = Arc::new(Mutex::new(Vec::<String>::new()));
+    let (g, done, log) = (gate.clone(), finished.clone(), rendered.clone());
+    let slow: Render = Arc::new(move |source: &[u8]| {
+        let text = String::from_utf8_lossy(source).into_owned();
+        let id = text
+            .split("id=\"")
+            .nth(1)
+            .unwrap_or("")
+            .split('"')
+            .next()
+            .unwrap_or("");
+        log.lock().unwrap().push(id.to_string());
+        if id == "slow" {
+            let (open, wake) = &*g;
+            let guard = open.lock().unwrap();
+            drop(wake.wait_timeout_while(guard, Duration::from_secs(20), |o| !*o));
+            done.store(true, Ordering::SeqCst);
+        }
+        explorer_gpui::model::picture::render_svg(source)
+    });
+    let worker = Arc::new(SvgWorker::new(slow));
+    let installed = worker.clone();
+    let fx = fixture_with(cx, move |s| s.svg = installed);
+    for (name, id, w) in [("sva", "slow", 10), ("svb", "b", 20), ("svc", "c", 30)] {
+        fs::write(
+            fx.root.join(format!("{name}.svg")),
+            format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" id="{id}" width="{w}" height="10"/>"#
+            ),
+        )
+        .unwrap();
+    }
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+
+    select(cx, &fx, "sva");
+    wait_for(cx, &fx, "the slow SVG to start", |_| {
+        rendered.lock().unwrap().len() == 1
+    });
+    select(cx, &fx, "pic2");
+    wait_for(cx, &fx, "the next picture", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((4, 5), 1)))
+    });
+    assert!(
+        !finished.load(Ordering::SeqCst),
+        "drawn while the SVG still runs"
+    );
+
+    select(cx, &fx, "svb");
+    select(cx, &fx, "svc");
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    wait_for(cx, &fx, "the last SVG", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
+    });
+    wait_for(cx, &fx, "the worker to settle", |_| worker.is_idle());
+    assert_eq!(
+        *rendered.lock().unwrap(),
+        ["slow", "c"],
+        "one at a time, and the one passed over is never drawn"
+    );
+
+    select(cx, &fx, "svb");
+    wait_for(cx, &fx, "the passed-over SVG", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((40, 20), 1)))
+    });
+    assert_eq!(*rendered.lock().unwrap(), ["slow", "c", "b"]);
+}
+
+/// The header passed but the decode did not (a broken body): the picture
+/// gives way to "Cannot preview image".
+#[gpui_kit::test]
+fn a_picture_whose_decode_fails_says_so(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(
+        fx.root.join("broken.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect"#,
+    )
+    .unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "bro");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("10 \u{d7} 10"));
+    wait_for(cx, &fx, "the decode to fail", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+}
+
+/// An HTML preview draws only `data:` images (the WebView's sandbox:
+/// `img-src data:`), each decoded within the budget by the preview's own
+/// loader and all of them within one budget for the document; nothing
+/// goes to GPUI's loader.
+#[gpui_kit::test]
+fn html_pictures_are_data_urls_decoded_within_one_document_budget(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use explorer_gpui::ui::preview::picture::DocumentPicture;
+    let fx = fixture(cx);
+    let url = |bytes: &[u8], mime: &str| {
+        format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    };
+    // 100 frames of 1024² would keep 400 MiB.
+    let bomb = url(&gif_bytes(1024, 1024, 100), "image/gif");
+    fs::write(
+        fx.root.join("page.html"),
+        format!(r#"<p>Pictures</p><img src="{bomb}"><img src="pic1.png"><img src="https://example.com/a.png">"#),
+    )
+    .unwrap();
+    // Five of 64 MiB each: four fit the document's 256 MiB.
+    let quarter = url(&gif_bytes(4096, 4096, 1), "image/gif");
+    let quarters: String = (0..5)
+        .map(|i| format!(r#"<img alt="{i}" src="{quarter}#{i}">"#))
+        .collect();
+    fs::write(fx.root.join("quarters.html"), format!("<p>Q</p>{quarters}")).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+
+    let decoded = |cx: &mut TestAppContext, fx: &Fixture| {
+        let keys = preview(cx, fx, |p| p.document_pictures());
+        keys.iter()
+            .map(|key| {
+                cx.update(|cx| cx.fetch_asset::<DocumentPicture>(key))
+                    .map(|drawn| {
+                        drawn.map(|p| {
+                            let size = p.size(0);
+                            ((size.width.0, size.height.0), p.frame_count())
+                        })
+                    })
+            })
+            .collect::<Vec<_>>()
+    };
+    select(cx, &fx, "pag");
+    wait_for(cx, &fx, "the page's picture", |cx| {
+        let d = decoded(cx, &fx);
+        !d.is_empty() && d.iter().all(Option::is_some)
+    });
+    let pictures = decoded(cx, &fx);
+    assert_eq!(pictures.len(), 1, "only the data: image is drawn");
+    assert_eq!(
+        pictures[0].as_ref().unwrap().as_ref().ok(),
+        Some(&((1024, 1024), 1)),
+        "its first frame, still"
+    );
+    for unbounded in [
+        gpui_kit::Resource::from(fx.root.join("pic1.png")),
+        gpui_kit::Resource::Uri("pic1.png".into()),
+        gpui_kit::Resource::Uri(bomb.clone().into()),
+    ] {
+        assert!(!cx.update(|cx| cx.has_asset::<gpui_kit::ImgResourceLoader>(&unbounded)));
+    }
+
+    select(cx, &fx, "qua");
+    wait_for(cx, &fx, "the document's pictures", |cx| {
+        let d = decoded(cx, &fx);
+        d.len() == 5 && d.iter().all(Option::is_some)
+    });
+    let pictures = decoded(cx, &fx);
+    let drawn = pictures.iter().filter(|p| matches!(p, Some(Ok(_)))).count();
+    assert_eq!(drawn, 4, "the fifth is past the document's budget");
 }

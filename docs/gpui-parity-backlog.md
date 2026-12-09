@@ -52,7 +52,7 @@ Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar
 | 8 | **SC** | Source control panel | 6 | 8 | 17 | 31 | T+P |
 | 9 | **SC2** | Git status badges, chips and repository icons | 4 | 0 | 2 | 6 | T+P |
 | 10 | **PR1** | Preview pane and dock | 12 | 3 | 3 | 18 | T+P |
-| 11 | **PR2** | Preview content and thumbnails | 13 | 4 | 4 | 21 | T+P |
+| 11 | **PR2** | Preview content and thumbnails | 13 | 5 | 4 | 22 | T+P |
 | 12 | **FP** | Folder Peek extras | 14 | 4 | 12 | 30 | T+P |
 | 13 | **ST** | Settings, keybindings, palette and Quick Open | 17 | 5 | 7 | 29 | T |
 | 14 | **DD** | Drag and drop, clipboard and conflicts | 7 | 0 | 21 | 28 | T+R |
@@ -76,7 +76,7 @@ Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar
 | 32 | **T6** | Test hardening: plugins, preview, thumbnails | 0 | 0 | 23 | 23 | T |
 | 33 | **T7** | Test hardening: keybindings, scm, palette-commands | 0 | 0 | 23 | 23 | T |
 | 34 | **T8** | Test hardening: quick-open, startup-session, settings | 0 | 0 | 24 | 24 | T |
-| | | **Sum** | 238 | 76 | 455 | 769 | |
+| | | **Sum** | 238 | 77 | 455 | 770 | |
 
 Batch L is already in progress and is first. `W`/`W2` (windows), `IE`, `PV` follow because they are whole missing features. `PX` (polish residuals and the pixel pass) runs last before the test-hardening batches, but its pixel checks should be done by each batch for its own items as it lands.
 
@@ -449,12 +449,12 @@ Scar rows (3):
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
 | `L:1361-html-zoom-reflow` | Deferred (FEATURE-NOT-PORTED: the shell has no HTML preview zoom; HTML draws through gpui-component TextView with no isolated document or fit. The rule (zoom scales a fixed Fit layout of max(1280, pane), never re-lays out at pane / scale) applies when `LB:html-preview` (batch PV) ports the zoom) | preview | #1361 — HTML preview zoom reflowed instead of magnifying |
-| `A:185` | HONOURED-TESTED (batch PR1: the preview's own loader decodes within the budget from one read, format sniffed from the content, frames and SVG scale counted; `model::picture::tests`, `domain::image_budget::tests`, `ui_preview::pictures_are_decoded_within_the_budget`, each failing with its check removed) | preview | 2026-07-05 fix/security-hardening-tier1: audit Tier 1 (#208) |
+| `A:185` | HONOURED-TESTED (batch PR1, review and recheck: one read per decode with the format sniffed from the content; the load reads a bounded header only; a still streams into one buffer converted and oriented in place; an animation's canvas from its decoder, a WebP with two VP8X refused, frames counted as they arrive against a running budget; SVG source capped at 16 MiB, parsed once on a dedicated one-thread rasteriser that drops superseded jobs, filters at 2048 a side; HTML `data:` images through the budgeted loader within one budget per document; `model::picture::tests`, `domain::image_budget::tests`, `model::svg_worker::tests`, `tests/picture_peak.rs`, `ui_preview::{pictures_are_decoded_within_the_budget, a_slow_svg_never_holds_up_the_next_picture, html_pictures_are_data_urls_decoded_within_one_document_budget, a_picture_whose_decode_fails_says_so}`, each failing with its check removed) | preview | 2026-07-05 fix/security-hardening-tier1: audit Tier 1 (#208) |
 | `C:f2f5b3a0c` | Deferred (FEATURE-NOT-PORTED: same fix as L:1361-html-zoom-reflow; no HTML preview zoom until `LB:html-preview`, batch PV) | preview | fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363) |
 
 ### Batch PR2: Preview content and thumbnails
 
-Image, text, code, Markdown, CSV, folder previews; thumbnail cache and loads; folder thumbnails. Items: 13 ledger, 4 polish/README/other, 4 scar. Default proof: **T+P**.
+Image, text, code, Markdown, CSV, folder previews; thumbnail cache and loads; folder thumbnails. Items: 13 ledger, 5 polish/README/other (incl. residual PR2-PR1-1), 4 scar. Default proof: **T+P**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
@@ -475,6 +475,7 @@ Image, text, code, Markdown, CSV, folder previews; thumbnail cache and loads; fo
 | `PS-38` | Markdown tables and task lists (polish #38) | Open | Table cells keep one line (the WebView wraps before scrolling); the task box is not the native checkbox rendering. | T+P |
 | `RM-15` | Thumbnails (README not-ported) | Open | Folder previews' tilted photos and emblems (check against folder-thumbnails, which draws up to three photos). | T+P |
 | `RM-16` | Thumbnails (README not-ported) | Open | Per-folder thumbnail size. | T+P |
+| `PR2-PR1-1` | Markdown images (`src/lib/domain/markdown.ts` image renderer), found by the batch PR1 recheck | Open | The WebView never draws a Markdown `<img>`: a remote image becomes a link placeholder ("alt (image)") and a local one its alt text. Since the PR1 recheck the shell refuses every Markdown image (`ui::markdown::view` `image_source` → `picture::refused`: no file or network read, no decode outside the budget), but draws neither placeholder. | The placeholder link and alt text drawn as the WebView's; T+P |
 
 Scar rows (4):
 

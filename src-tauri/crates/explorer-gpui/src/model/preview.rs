@@ -277,9 +277,10 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
         PreviewKind::Directory => load_folder(&path),
         PreviewKind::Zip => load_zip(&path),
         // The picture itself is decoded when drawn, from its own read and
-        // checked again (`model::picture::decode`); this read gives the
-        // Pixels row, the error, and what the decode will keep.
-        PreviewKind::Image => match picture::read(&path).and_then(|b| picture::probe(&b)) {
+        // within the budget (`model::picture::load_file`); this reads its
+        // header for the Pixels row, the error, and an estimate of what
+        // the decode will keep.
+        PreviewKind::Image => match picture::probe_file(&path) {
             Ok(probe) => PreviewContent::Image {
                 path: subject.path.clone(),
                 pixels: Some(probe.pixels),

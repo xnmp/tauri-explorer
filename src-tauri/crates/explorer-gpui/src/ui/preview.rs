@@ -136,6 +136,10 @@ pub struct PreviewView {
     resize_focus: FocusHandle,
     /// The last click on the content opened a link (`remember_link_clicks`).
     link_clicked: Arc<AtomicBool>,
+    /// The HTML document shown (by load generation) and those gone, whose
+    /// pictures are evicted at the next frame.
+    document: Option<(u64, Arc<picture::Document>)>,
+    retired_documents: Vec<Arc<picture::Document>>,
     /// The plugins' Preview-info sections' own scroll region.
     sections_scroll: ScrollHandle,
     /// The viewport when a resize began: a window resize ends it.
@@ -205,6 +209,8 @@ impl PreviewView {
             resize: DockResize::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
             link_clicked: Arc::default(),
+            document: None,
+            retired_documents: Vec::new(),
             sections_scroll: ScrollHandle::new(),
             resize_viewport: None,
             frame_bounds: std::rc::Rc::new(std::cell::Cell::new(None)),
@@ -337,6 +343,11 @@ impl PreviewView {
 
     /// Shows `subject` (None for the empty state), loading it if needed.
     pub fn show(&mut self, subject: Option<PreviewSubject>, cx: &mut Context<Self>) {
+        let shows = subject
+            .as_ref()
+            .filter(|s| s.kind() == PreviewKind::Image)
+            .map(|s| s.path.clone());
+        picture::shown(cx.entity_id().as_u64(), shows.as_deref(), cx);
         if subject.is_none() {
             // The file went away (deleted, deselected): leave fullscreen
             // and give the keyboard back to the file list.
@@ -903,25 +914,29 @@ impl PreviewView {
                                         .child(text)
                                 },
                             ))
-                            .child(div().flex().flex_col().gap(tk.px(4.)).children(
-                                section.rows.into_iter().map(|(label, value)| {
-                                    div()
-                                        .id(id(format!("-row-{label}")))
-                                        .test_support()
-                                        .aria_label(format!("{label}: {value}"))
-                                        .flex()
-                                        .gap(tk.px(8.))
-                                        .min_w_0()
-                                        .child(
+                            .child(
+                                div().flex().flex_col().gap(tk.px(4.)).children(
+                                    section.rows.into_iter().enumerate().map(
+                                        |(_, (label, value))| {
                                             div()
-                                                .flex_none()
-                                                .w(tk.px(96.))
-                                                .text_color(tk.c(|t| t.text_tertiary))
-                                                .child(label),
-                                        )
-                                        .child(div().flex_1().min_w_0().child(value))
-                                }),
-                            ))
+                                                .id(id(format!("-row-{label}")))
+                                                .test_support()
+                                                .aria_label(format!("{label}: {value}"))
+                                                .flex()
+                                                .gap(tk.px(8.))
+                                                .min_w_0()
+                                                .child(
+                                                    div()
+                                                        .flex_none()
+                                                        .w(tk.px(96.))
+                                                        .text_color(tk.c(|t| t.text_tertiary))
+                                                        .child(label),
+                                                )
+                                                .child(div().flex_1().min_w_0().child(value))
+                                        },
+                                    ),
+                                ),
+                            )
                     })),
             )
             .into_any_element()
@@ -1222,8 +1237,25 @@ impl PreviewView {
         // natural size, its pans and the checkerboard are unscaled.
         let scale = if fullscreen { 1.0 } else { tk.scale };
         let natural = pixels.map(|(pw, ph)| (pw as f32 * scale, ph as f32 * scale));
+        let failed = (tk.c(|t| t.text_tertiary), tk.px(13.));
         let picture = img(picture::source(path))
             .object_fit(ObjectFit::Contain)
+            // The header passed but the decode did not (a broken body, a
+            // budget only the decode can see).
+            .with_fallback(move || {
+                div()
+                    .id("preview-image-error")
+                    .test_support()
+                    .aria_label("Cannot preview image")
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(failed.1)
+                    .text_color(failed.0)
+                    .child("Cannot preview image")
+                    .into_any_element()
+            })
             .id("preview-image")
             .test_support()
             // `.preview-image`: `--radius-sm` and `--shadow-card` docked,
@@ -1528,6 +1560,9 @@ impl PreviewView {
             "preview-doc-{}",
             self.generation
         )));
+        if !matches!(content, PreviewContent::Html { .. }) {
+            self.retire_document();
+        }
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
@@ -1581,11 +1616,16 @@ impl PreviewView {
                 font,
                 tk,
             ),
-            PreviewContent::Html { source } => self.render_document(
-                markdown::links(TextView::html(id, source.clone())).selectable(true),
-                font,
-                tk,
-            ),
+            PreviewContent::Html { source } => {
+                let document = self.document();
+                self.render_document(
+                    markdown::links(TextView::html(id, source.clone()))
+                        .image_source(move |uri| picture::document_source(&document, uri))
+                        .selectable(true),
+                    font,
+                    tk,
+                )
+            }
             PreviewContent::Text { text, .. } => self.render_text(text, None, false, font, tk, cx),
             PreviewContent::Code { text, tokens, .. } => {
                 self.render_text(text, tokens.as_deref(), true, font, tk, cx)
@@ -1927,7 +1967,38 @@ impl PreviewView {
     }
 
     /// Drops evicted images from the asset cache and the GPU atlas.
+    /// The HTML document of this load, its pictures sharing one budget; a
+    /// new load's document retires the last.
+    fn document(&mut self) -> Arc<picture::Document> {
+        match &self.document {
+            Some((generation, document)) if *generation == self.generation => document.clone(),
+            _ => {
+                self.retire_document();
+                let document = picture::Document::new();
+                self.document = Some((self.generation, document.clone()));
+                document
+            }
+        }
+    }
+
+    fn retire_document(&mut self) {
+        if let Some((_, document)) = self.document.take() {
+            self.retired_documents.push(document);
+        }
+    }
+
+    /// The pictures the HTML document shown has decoded (or tried to).
+    pub fn document_pictures(&self) -> Vec<picture::DocumentImage> {
+        self.document
+            .as_ref()
+            .map(|(_, document)| document.pictures())
+            .unwrap_or_default()
+    }
+
     pub fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for document in std::mem::take(&mut self.retired_documents) {
+            picture::evict_document(&document, window, cx);
+        }
         let mut evictions = std::mem::take(&mut self.evictions);
         evictions.dedup();
         for path in evictions {

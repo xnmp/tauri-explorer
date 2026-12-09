@@ -71,6 +71,10 @@ pub struct AppState {
     prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
     /// Where blocking filesystem work (listings, probes, transfers) runs.
     pub blocking: BlockingPool,
+    /// The SVG rasteriser for previewed pictures: one dedicated thread, so
+    /// a slow SVG never holds up the shared executor (#208, A:185). Tests
+    /// install one with a slow renderer.
+    pub svg: Arc<crate::model::svg_worker::SvgWorker>,
     /// Bumped whenever this process changes the trash (delete, restore,
     /// purge); panes showing the Recycle Bin list it again.
     pub trash_revision: u64,
@@ -419,6 +423,7 @@ impl AppState {
             listing_latency: std::time::Duration::ZERO,
             prune: Coalesce::default(),
             blocking: BlockingPool::Platform,
+            svg: Arc::default(),
             trash_revision: 0,
             dir_changes: Vec::new(),
             drives: Vec::new(),

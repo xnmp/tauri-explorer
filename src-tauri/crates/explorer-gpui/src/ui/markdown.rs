@@ -653,7 +653,10 @@ pub fn view(
         background_color: Some(tk.c(|t| t.hover)),
         ..Default::default()
     };
+    // The WebView's Markdown never draws `<img>` (`domain/markdown.ts`):
+    // no file or network read, and no decode outside the budget.
     links(TextView::markdown(id, source))
+        .image_source(|_| crate::ui::preview::picture::refused())
         .style(
             TextViewStyle::default()
                 .paragraph_gap(rems(BLOCK_GAP / 16.0))

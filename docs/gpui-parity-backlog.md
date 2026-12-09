@@ -67,6 +67,7 @@ Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar
 | 23 | **RD** | Reports, diagnostics, crash and updater | 10 | 5 | 15 | 30 | T |
 | 24 | **OS** | OS integration: volumes, Google Drive, Open with, macOS | 9 | 0 | 16 | 25 | T+R |
 | 25 | **WP** | Windows, WSL and path portability | 0 | 0 | 27 | 27 | T+R |
+| 25b | **RN2** | Reopened N/A rows (2026-12-09) | 0 | 14 | 0 | 14 | T |
 | 26 | **PX** | Polish residuals and the pixel-check pass | 1 | 14 | 3 | 18 | P |
 | 27 | **T1** | Test hardening: file-list-views, dnd, marquee | 0 | 0 | 23 | 23 | T |
 | 28 | **T2** | Test hardening: file-ops, selection, miller-columns | 0 | 0 | 23 | 23 | T |
@@ -220,23 +221,23 @@ Scar rows (4):
 
 ### Batch PV: PDF, video, audio and math viewers
 
-Preview viewers the shell lacks. PDF and video are claimed out of scope by the ledger; that claim needs maintainer acceptance (see section 6). Items: 13 ledger, 1 polish/README/other, 19 scar. Default proof: **T+P**.
+Preview viewers the shell lacks. PDF and video are in scope (maintainer decision 2026-12-09: full feature parity). Items: 13 ledger, 1 polish/README/other, 19 scar. Default proof: **T+P**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
 | `LB:html-preview` | `e2e/html-preview.spec.ts` | Partial | HTML source renders through TextView::html; no isolated document, zoom or fit-to-width | Gaps in note Ported; T+P |
 | `LB:markdown-math` | `e2e/markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView | Ported; T+P |
-| `LB:pdf-fullscreen-arrows` | `e2e/pdf-fullscreen-arrows.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) | Ported; T+P |
-| `LB:pdf-preview` | `e2e/pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) | Ported; T+P |
-| `LB:pdf-preview-narrow-controls` | `e2e/pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) | Ported; T+P |
-| `LB:video-click-fullscreen` | `e2e/video-click-fullscreen.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
+| `LB:pdf-fullscreen-arrows` | `e2e/pdf-fullscreen-arrows.spec.ts` | Gap | No PDF viewer (not built yet) | Ported; T+P |
+| `LB:pdf-preview` | `e2e/pdf-preview.spec.ts` | Gap | No PDF viewer (not built yet) | Ported; T+P |
+| `LB:pdf-preview-narrow-controls` | `e2e/pdf-preview-narrow-controls.spec.ts` | Gap | No PDF viewer (not built yet) | Ported; T+P |
+| `LB:video-click-fullscreen` | `e2e/video-click-fullscreen.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
 | `LB:video-indicators` | `e2e/video-indicators.spec.ts` | Gap | No video markers | Ported; T+P |
-| `LB:video-preview` | `e2e/video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
-| `LB:video-preview-resolution` | `e2e/video-preview-resolution.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
-| `LN:pdf-preview` | `e2e-tauri/specs/pdf-preview.spec.ts` | Gap | No PDF viewer (out of scope for the preview port) | Ported; T+P |
-| `LN:video-companion-audio` | `e2e-tauri/specs/video-companion-audio.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
-| `LN:video-preview-lifecycle` | `e2e-tauri/specs/video-preview-lifecycle.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
-| `LN:video-preview` | `e2e-tauri/specs/video-preview.spec.ts` | Gap | No video player (out of scope for the preview port) | Ported; T+P |
+| `LB:video-preview` | `e2e/video-preview.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
+| `LB:video-preview-resolution` | `e2e/video-preview-resolution.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
+| `LN:pdf-preview` | `e2e-tauri/specs/pdf-preview.spec.ts` | Gap | No PDF viewer (not built yet) | Ported; T+P |
+| `LN:video-companion-audio` | `e2e-tauri/specs/video-companion-audio.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
+| `LN:video-preview-lifecycle` | `e2e-tauri/specs/video-preview-lifecycle.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
+| `LN:video-preview` | `e2e-tauri/specs/video-preview.spec.ts` | Gap | No video player (not built yet) | Ported; T+P |
 | `RM-14` | Thumbnails (README not-ported) | Open | Video frames as thumbnails. | T+P |
 
 Scar rows (19):
@@ -305,19 +306,19 @@ Scar rows (7):
 
 ### Batch GG2: Git graph: network, avatars and PR features
 
-Avatars, PR actions and conversation, pull/push with Cancel, graph cache. The ledger calls the PR and avatar features out of scope; that needs maintainer acceptance (section 6). Items: 9 ledger, 2 polish/README/other, 11 scar. Default proof: **T+P**.
+Avatars, PR actions and conversation, pull/push with Cancel, graph cache. The PR, avatar and pull/push features are in scope (maintainer decision 2026-12-09: full feature parity). Items: 9 ledger, 2 polish/README/other, 11 scar. Default proof: **T+P**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
-| `LB:git-graph-author-avatars` | `e2e/git-graph-author-avatars.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
-| `LB:git-graph-avatar-narrow-layout` | `e2e/git-graph-avatar-narrow-layout.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
-| `LB:git-graph-pr-actions` | `e2e/git-graph-pr-actions.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
-| `LB:git-graph-pr-conversation` | `e2e/git-graph-pr-conversation.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
-| `LB:git-graph-pr-mutation-repair` | `e2e/git-graph-pr-mutation-repair.spec.ts` | Gap | Git graph: network avatars and GitHub PR features are out of scope for the port | Ported; T+P |
+| `LB:git-graph-author-avatars` | `e2e/git-graph-author-avatars.spec.ts` | Gap | Git graph: network avatars and GitHub PR features not ported yet | Ported; T+P |
+| `LB:git-graph-avatar-narrow-layout` | `e2e/git-graph-avatar-narrow-layout.spec.ts` | Gap | Git graph: network avatars and GitHub PR features not ported yet | Ported; T+P |
+| `LB:git-graph-pr-actions` | `e2e/git-graph-pr-actions.spec.ts` | Gap | Git graph: network avatars and GitHub PR features not ported yet | Ported; T+P |
+| `LB:git-graph-pr-conversation` | `e2e/git-graph-pr-conversation.spec.ts` | Gap | Git graph: network avatars and GitHub PR features not ported yet | Ported; T+P |
+| `LB:git-graph-pr-mutation-repair` | `e2e/git-graph-pr-mutation-repair.spec.ts` | Gap | Git graph: network avatars and GitHub PR features not ported yet | Ported; T+P |
 | `LB:git-network-cancellation` | `e2e/git-network-cancellation.spec.ts` | Gap | No pull/push and no Cancel UI for graph network operations (fetch is uncancellable from the UI) | Ported; T+P |
-| `LN:git-author-avatar` | `e2e-tauri/specs/git-author-avatar.spec.ts` | Gap | Git graph: no network avatars (out of scope) | Ported; T+P |
+| `LN:git-author-avatar` | `e2e-tauri/specs/git-author-avatar.spec.ts` | Gap | Git graph: no network avatars yet | Ported; T+P |
 | `LN:git-cache-lifetime` | `e2e-tauri/specs/git-cache-lifetime.spec.ts` | Partial | Stale-while-revalidate `GraphSnapshotCache` hydrates frame 0 synchronously and refreshes in background, with eviction on watcher, F5, SCM commit/stage, and graph mutations (`tests/ui_git_graph.rs::reopening_a_hidden_graph_includes_external_and_scm_commits`, `snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5`); hidden-watch lease and pixel check pending | Ported; T+P |
-| `LN:git-graph-pull` | `e2e-tauri/specs/git-graph-pull.spec.ts` | Gap | Git graph: no pull (out of scope) | Ported; T+P |
+| `LN:git-graph-pull` | `e2e-tauri/specs/git-graph-pull.spec.ts` | Gap | Git graph: no pull yet | Ported; T+P |
 | `PS-43a` | Git graph: avatars (polish #43) | Open | Avatars (network); same feature as git-graph-author-avatars. | T+P |
 | `RM-8` | Git graph (README not-ported) | Open | Pull/push and remote branch delete with their Cancel UI (overlaps git-network-cancellation, git-graph-pull). | T+P |
 
@@ -1010,6 +1011,27 @@ Pixel-harness residuals found 2026-12-09 (run `2026-12-09-203053`, theme rapture
 | `PX-H6` | Tiles vertical offset | Open | Reported by the PX-H agent: GPUI tiles sit about 3px higher than the WebView's in the tiles scenes. Measure the grid's top padding and the tile border box against `TilesView`/`FileItem` CSS | Same tile origin; T+P |
 | `PX-H7` | List name-to-chip gap | Open | List's name-to-chip gap is the cell's 10px where `.list-item` uses 8px (from PX-H1) | 8px gap; T+P |
 
+### Batch RN2: Reopened N/A rows (maintainer decision 2026-12-09)
+
+The SUSPICIOUS rows of the section 6 audit, reopened for full feature parity. Each ports the user-visible behaviour its WebView spec protects (focus order, focus traps, modal ownership, motion, outlines, perf budgets), not the DOM mechanism. Items: 14. Default proof: **T** (+P where visible).
+
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `RN-3` | `e2e/file-list-backward-focus.spec.ts` (ledger N/A audit) | Open | Shift+Tab out of the list is real behaviour; see PS-47. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-4` | `e2e/file-list-focus.spec.ts` (ledger N/A audit) | Open | the native keyboard contract is covered, but Tab into/out of the list is not captured (see PS-47). | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-5` | `e2e/git-graph-detail-layout.spec.ts` (ledger N/A audit) | Open | the native detail panel is a different layout (bottom panel vs inline details); a user-visible divergence that needs an accepted reason. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-6` | `e2e/icon-shadow-filter.spec.ts` (ledger N/A audit) | Open | icon drop shadow is visible; check the native icons draw it. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-7` | `e2e/keyboard-traversal.spec.ts` (ledger N/A audit) | Open | Tab order across regions is real behaviour (accessibility); the native shell needs its own tab-order contract. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-8` | `e2e/modal-focus-trap.spec.ts` (ledger N/A audit) | Open | a native modal must also trap focus; needs a test of its own. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-9` | `e2e/modal-hidden-tab-ownership.spec.ts` (ledger N/A audit) | Open | which tab owns a modal is user-visible (delete dialog row `delete-dialog-retained-tab` is Partial for the same reason). | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-10` | `e2e/modal-opening.spec.ts` (ledger N/A audit) | Open | entrance animation is visible motion; accept or build. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-11` | `e2e/pane-creation-motion.spec.ts` (ledger N/A audit) | Open | animated pane reveal is visible motion; accept or build. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-12` | `e2e/pane-dialogs.spec.ts` (ledger N/A audit) | Open | dialog lifetime per pane is user-visible (closing a pane must close its dialog). | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-13` | `e2e/performance.spec.ts` (ledger N/A audit) | Open | startup and render budgets still matter; track as a native perf budget (ADR 0032 gates), not as N/A. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-14` | `e2e/tab-outline-matrix-compact.spec.ts` (ledger N/A audit) | Open | the same matrix for Compact; reopen with Batch L if the native tab outline varies per layout. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-15` | `e2e/tab-outline-matrix-default.spec.ts` (ledger N/A audit) | Open | the default outline is native (tab fillets exist); keep N/A only if the fillet tests cover the matrix cases. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+| `RN-16` | `e2e/tab-outline-matrix-ledger.spec.ts` (ledger N/A audit) | Open | the same matrix for Hairline Ledger; reopen with Batch L. | Native behaviour matching the spec's user-visible outcome; T (+P for visible motion/outline) |
+
 ## 4. Test-hardening batches (HONOURED-UNTESTED scar rows)
 
 The code honours each rule, but no test would catch a regression. Done means a named test that fails if the rule is broken, then the scar ledger row moves to HONOURED-TESTED in the same commit. A rule found broken while writing the test is a defect: fix it and say so.
@@ -1256,7 +1278,7 @@ Items below need code to move into `explorer-core` or `explorer-platform` (a dev
 | 9 | RD (`LB:slow-load-diagnostics`) | `src/lib/domain/load-diagnostics.ts` (watchdog and report formatter) ported to Rust in `explorer-core`/`explorer-platform`, shared with the app's eventual use | ledger `slow-load-diagnostics` | Open: dev PR first |
 | 10 | RD (`LB:auto-update`, `LB:update-notice*`) | An updater service independent of `tauri-plugin-updater` (channel, signature check, install), in `explorer-platform` | ledger `auto-update` | Open: design first |
 | 11 | GG2 (`LB:git-network-cancellation`, `LN:git-graph-pull`, `RM-8`) | Pull/push/remote-branch-delete operations with a cancellable job handle, from the graph Rust commands in `src-tauri` into `explorer-platform` | ledger `git-network-cancellation`, README | Verify, then dev PR |
-| 12 | GG2 (`LB:git-graph-pr-*`, avatars) | GitHub PR reads and mutations and the avatar cache, from `src-tauri` into `explorer-platform` | ledger "out of scope for the port" | Open: scope decision (section 6) |
+| 12 | GG2 (`LB:git-graph-pr-*`, avatars) | GitHub PR reads and mutations and the avatar cache, from `src-tauri` into `explorer-platform` | ledger "out of scope for the port" | Open (in scope, decided 2026-12-09) |
 | 13 | GG (`LB:git-graph-merge-base`, `RM-6`, `LB:git-open-issues`) | Merge-base / fork-point and lineage queries already live in `explorer-platform` (`git_history::{merge_base, branch_authors, commit_file_diff_at}`, `git_branch_status::classify_branches`, `git_actions::git_sync_local_branches`); `LB:git-open-issues` still needs `git_issues_url_for_root`, `selected_remote`, and `parse_github_remote` extracted from `src-tauri/src/github.rs` into `explorer-platform` | ledger `git-graph-merge-base`, `git-open-issues` | Done: `github_remote` landed in #2080 (dev `9ef31a46b`); the rest already in `explorer-platform` |
 | 14 | DV2 (`RM-24`) | Icon-pack data and selection (`default-file-icons`) in `explorer-core` | ledger `default-file-icons` | Open |
 | 15 | DV2 (`RM-21`) | Per-folder sort persistence and the shared sort setting document | README "Selection and history" | Open |
@@ -1269,40 +1291,40 @@ Already moved (no prerequisite left): image providers and AI prompt seams (#2076
 
 ## 6. N/A (WebView) audit list
 
-The ledger marks 48 rows N/A (WebView): 42 Browser and 6 Native. The 8 rows that cite ADR 0033 are in section 7, not here. The maintainer audits the rest: **Verdict** is the agent's suggestion, not a decision. Nothing in this table is open work until the maintainer reopens it.
+The ledger marks 48 rows N/A (WebView): 42 Browser and 6 Native. The 8 rows that cite ADR 0033 are in section 7, not here. The maintainer audits the rest: **Verdict** is the agent's suggestion, not a decision. On 2026-12-09 the maintainer reopened every SUSPICIOUS row (full feature parity); they are batch RN2 in section 3.
 
 | Row | Ledger reason | Verdict |
 |---|---|---|
 | `e2e/context-menu-island-position.spec.ts` | Island layout/material CSS stacking | REOPENED (RN-1): the menu inside the island layout is user-visible. |
 | `e2e/details-virtualization.spec.ts` | DOM row windowing contract | Accept: pure DOM/CSS/JS artefact. |
-| `e2e/file-list-backward-focus.spec.ts` | DOM Shift+Tab focus traversal engine | SUSPICIOUS: Shift+Tab out of the list is real behaviour; see PS-47. |
-| `e2e/file-list-focus.spec.ts` | DOM composite focus and tabindex model | SUSPICIOUS: the native keyboard contract is covered, but Tab into/out of the list is not captured (see PS-47). |
+| `e2e/file-list-backward-focus.spec.ts` | DOM Shift+Tab focus traversal engine | REOPENED (RN-3, maintainer 2026-12-09): Shift+Tab out of the list is real behaviour; see PS-47. |
+| `e2e/file-list-focus.spec.ts` | DOM composite focus and tabindex model | REOPENED (RN-4, maintainer 2026-12-09): the native keyboard contract is covered, but Tab into/out of the list is not captured (see PS-47). |
 | `e2e/folder-peek-renderer.spec.ts` | Lazy renderer focus ownership; the native views are not loaded lazily | Accept: pure DOM/CSS/JS artefact. |
-| `e2e/git-graph-detail-layout.spec.ts` | DOM observer feedback between inline details and rows; GPUI details are a separate bottom panel | SUSPICIOUS: the native detail panel is a different layout (bottom panel vs inline details); a user-visible divergence that needs an accepted reason. |
+| `e2e/git-graph-detail-layout.spec.ts` | DOM observer feedback between inline details and rows; GPUI details are a separate bottom panel | REOPENED (RN-5, maintainer 2026-12-09): the native detail panel is a different layout (bottom panel vs inline details); a user-visible divergence that needs an accepted reason. |
 | `e2e/hover-responsiveness.spec.ts` | CSS animated hover settling | Low: hover settling is visible; the native hover is immediate. Accept with that reason. |
-| `e2e/icon-shadow-filter.spec.ts` | CSS filter on icons | SUSPICIOUS: icon drop shadow is visible; check the native icons draw it. |
+| `e2e/icon-shadow-filter.spec.ts` | CSS filter on icons | REOPENED (RN-6, maintainer 2026-12-09): icon drop shadow is visible; check the native icons draw it. |
 | `e2e/image-preview-pan-performance.spec.ts` | Compositor-backed CSS transform pan | Low: pan smoothness matters natively too; needs a perf measurement, not a CSS test. |
-| `e2e/keyboard-traversal.spec.ts` | DOM Tab order across regions | SUSPICIOUS: Tab order across regions is real behaviour (accessibility); the native shell needs its own tab-order contract. |
+| `e2e/keyboard-traversal.spec.ts` | DOM Tab order across regions | REOPENED (RN-7, maintainer 2026-12-09): Tab order across regions is real behaviour (accessibility); the native shell needs its own tab-order contract. |
 | `e2e/lazy-dialog-failure.spec.ts` | Lazy JS chunk load failure | Accept: pure DOM/CSS/JS artefact. |
 | `e2e/lazy-dialog-lifetime.spec.ts` | Lazy JS chunk dialog teardown | Accept: pure DOM/CSS/JS artefact. |
 | `e2e/lazy-git-graph.spec.ts` | Lazy JS chunk loading of graph | Accept: pure DOM/CSS/JS artefact. |
 | `e2e/marquee-compositor-only-scrollbar.spec.ts` | Band layers sized to a classic-scrollbar client box (Chromium flag); GPUI draws the band as one quad clamped to the list | Accept: pure DOM/CSS/JS artefact. |
-| `e2e/modal-focus-trap.spec.ts` | DOM focus trap primitive | SUSPICIOUS: a native modal must also trap focus; needs a test of its own. |
-| `e2e/modal-hidden-tab-ownership.spec.ts` | WebView modal-ownership across hidden tabs | SUSPICIOUS: which tab owns a modal is user-visible (delete dialog row `delete-dialog-retained-tab` is Partial for the same reason). |
-| `e2e/modal-opening.spec.ts` | Composited CSS entrance animations | SUSPICIOUS: entrance animation is visible motion; accept or build. |
+| `e2e/modal-focus-trap.spec.ts` | DOM focus trap primitive | REOPENED (RN-8, maintainer 2026-12-09): a native modal must also trap focus; needs a test of its own. |
+| `e2e/modal-hidden-tab-ownership.spec.ts` | WebView modal-ownership across hidden tabs | REOPENED (RN-9, maintainer 2026-12-09): which tab owns a modal is user-visible (delete dialog row `delete-dialog-retained-tab` is Partial for the same reason). |
+| `e2e/modal-opening.spec.ts` | Composited CSS entrance animations | REOPENED (RN-10, maintainer 2026-12-09): entrance animation is visible motion; accept or build. |
 | `e2e/overlay-stacking.spec.ts` | DOM layering over title bar | Low: layering over the title bar is visible; cover with a layout test. |
-| `e2e/pane-creation-motion.spec.ts` | Animated reveal coordination in the DOM | SUSPICIOUS: animated pane reveal is visible motion; accept or build. |
+| `e2e/pane-creation-motion.spec.ts` | Animated reveal coordination in the DOM | REOPENED (RN-11, maintainer 2026-12-09): animated pane reveal is visible motion; accept or build. |
 | `e2e/pane-creation-perf.spec.ts` | DOM layout settling during animated pane creation | Accept: pure DOM/CSS/JS artefact. |
-| `e2e/pane-dialogs.spec.ts` | Window child dialog lifetime per pane | SUSPICIOUS: dialog lifetime per pane is user-visible (closing a pane must close its dialog). |
+| `e2e/pane-dialogs.spec.ts` | Window child dialog lifetime per pane | REOPENED (RN-12, maintainer 2026-12-09): dialog lifetime per pane is user-visible (closing a pane must close its dialog). |
 | `e2e/pane-materialization.spec.ts` | DOM initial-paint bounding of 64 panes | Accept: pure DOM/CSS/JS artefact. |
 | `e2e/pane-viewport.spec.ts` | CSS fractional-zoom scrollbar fit | Low: fractional-zoom scrollbar fit; check at 125/150% zoom. |
-| `e2e/performance.spec.ts` | WebView startup and render timing budgets | SUSPICIOUS: startup and render budgets still matter; track as a native perf budget (ADR 0032 gates), not as N/A. |
+| `e2e/performance.spec.ts` | WebView startup and render timing budgets | REOPENED (RN-13, maintainer 2026-12-09): startup and render budgets still matter; track as a native perf budget (ADR 0032 gates), not as N/A. |
 | `e2e/startup-phase-ready.spec.ts` | JS startup phase markers | Accept (JS phase markers) but the native startup measurements need an equivalent. |
 | `e2e/startup-ready.spec.ts` | JS startup readiness reporting | Accept (JS readiness reporting). |
-| `e2e/tab-outline-matrix-compact.spec.ts` | CSS tab outline rendering matrix | SUSPICIOUS: the same matrix for Compact; reopen with Batch L if the native tab outline varies per layout. |
-| `e2e/tab-outline-matrix-default.spec.ts` | CSS tab outline rendering matrix | SUSPICIOUS: the default outline is native (tab fillets exist); keep N/A only if the fillet tests cover the matrix cases. |
+| `e2e/tab-outline-matrix-compact.spec.ts` | CSS tab outline rendering matrix | REOPENED (RN-14, maintainer 2026-12-09): the same matrix for Compact; reopen with Batch L if the native tab outline varies per layout. |
+| `e2e/tab-outline-matrix-default.spec.ts` | CSS tab outline rendering matrix | REOPENED (RN-15, maintainer 2026-12-09): the default outline is native (tab fillets exist); keep N/A only if the fillet tests cover the matrix cases. |
 | `e2e/tab-outline-matrix-islands.spec.ts` | CSS tab outline rendering matrix | REOPENED (RN-2): tab outline in island mode is user-visible. |
-| `e2e/tab-outline-matrix-ledger.spec.ts` | CSS tab outline rendering matrix | SUSPICIOUS: the same matrix for Hairline Ledger; reopen with Batch L. |
+| `e2e/tab-outline-matrix-ledger.spec.ts` | CSS tab outline rendering matrix | REOPENED (RN-16, maintainer 2026-12-09): the same matrix for Hairline Ledger; reopen with Batch L. |
 | `e2e/tab-state-write-coalescing.spec.ts` | localStorage write coalescing | Accept: pure DOM/CSS/JS artefact. |
 | `e2e/theme-no-flash.spec.ts` | Pre-paint theme application in WebView | Low: the native window must open on the theme background; check on a real compositor. |
 | `e2e/tiles-fullscreen-exit-frames.spec.ts` | Fullscreen preview exit frame sequencing | Low: exit flicker is visible; check natively. |
@@ -1314,14 +1336,14 @@ The ledger marks 48 rows N/A (WebView): 42 Browser and 6 Native. The 8 rows that
 | `e2e-tauri/specs/helpers.ts` | Shared WebDriver helper, no tests | Accept: pure DOM/CSS/JS artefact. |
 | `e2e-tauri/specs/panel-layout.spec.ts` | Inline WebView panels and separator keys | Low: "separator keys" are ported for the sidebar (panel_resize.rs); confirm for the other panels. |
 
-### Scope-out claims awaiting maintainer acceptance
+### Scope-out claims (rejected by the maintainer 2026-12-09)
 
-These are open Gap rows whose ledger note says the feature is "out of scope for the port". The goal is full parity, so they stay open until the maintainer accepts the exclusion in writing (record it in the item's status).
+These Gap rows' ledger notes said the feature was "out of scope for the port". On 2026-12-09 the maintainer put all of them in scope ("yes all in scope, remember feature parity"): they are ordinary open work in the batches named below. Ask again only if a feature is genuinely infeasible in GPUI.
 
 | Items | Claim | Where |
 |---|---|---|
-| `LB:pdf-preview`, `LB:pdf-preview-narrow-controls`, `LB:pdf-fullscreen-arrows`, `LN:pdf-preview` | "No PDF viewer (out of scope for the preview port)" | Batch PV |
-| `LB:video-preview`, `LB:video-click-fullscreen`, `LB:video-preview-resolution`, `LN:video-preview`, `LN:video-preview-lifecycle`, `LN:video-companion-audio` | "No video player (out of scope for the preview port)" | Batch PV |
+| `LB:pdf-preview`, `LB:pdf-preview-narrow-controls`, `LB:pdf-fullscreen-arrows`, `LN:pdf-preview` | "No PDF viewer (not built yet)" | Batch PV |
+| `LB:video-preview`, `LB:video-click-fullscreen`, `LB:video-preview-resolution`, `LN:video-preview`, `LN:video-preview-lifecycle`, `LN:video-companion-audio` | "No video player (not built yet)" | Batch PV |
 | `LB:git-graph-author-avatars`, `LB:git-graph-avatar-narrow-layout`, `LB:git-graph-pr-actions`, `LB:git-graph-pr-conversation`, `LB:git-graph-pr-mutation-repair`, `LN:git-author-avatar` | "network avatars and GitHub PR features are out of scope for the port" | Batch GG2 |
 | `LN:git-graph-pull`, `LN:git-cache-lifetime` | "out of scope" | Batch GG2 |
 | `LB:auto-update`, `LB:update-notice`, `LB:update-notice-theme` | "No updater" / "this shell has no release channel" | Batch RD |

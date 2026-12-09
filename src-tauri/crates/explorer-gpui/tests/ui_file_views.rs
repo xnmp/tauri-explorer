@@ -2068,3 +2068,53 @@ fn a_revealed_cursor_stays_in_view_when_the_list_shrinks(cx: &mut TestAppContext
         }
     }
 }
+
+/// Rows per column from the drawn entries, wherever the flow is scrolled.
+fn drawn_rows(cx: &mut TestAppContext, fx: &Fixture, count: usize) -> usize {
+    let shown = drawn_entries(cx, fx, count);
+    let left = shown
+        .iter()
+        .map(|(_, b)| b.left())
+        .fold(px(f32::MAX), |a, b| a.min(b));
+    shown
+        .iter()
+        .filter(|(_, b)| (b.left() - left).abs() < px(2.))
+        .count()
+}
+
+/// "every painted resize frame follows actual scrollport height" and
+/// "hidden-tab resize uses live rows on activation and preserves manual
+/// scroll intent": a bottom dock shrinks the List flow to fewer rows per
+/// column at once; a tab hidden while it opened shows the new rows on
+/// return and keeps its sideways scroll.
+#[gpui_kit::test]
+fn the_flow_follows_the_lists_height_in_shown_and_hidden_tabs(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 600, (1100., 800.), |s| {
+        s.preview_pane_position = "bottom".into();
+        s.preview_pane_height = 300.;
+    });
+    run(cx, &fx, CommandId::ViewList);
+    let tall = drawn_rows(cx, &fx, 600);
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    let short = drawn_rows(cx, &fx, 600);
+    assert!(short < tall, "fewer rows under the dock: {tall} -> {short}");
+    let list = list_box(cx, &fx);
+    for (_, b) in drawn_entries(cx, &fx, 600) {
+        assert!(
+            b.bottom() <= list.bottom() + px(1.),
+            "{b:?} inside {list:?}"
+        );
+    }
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert_eq!(drawn_rows(cx, &fx, 600), tall);
+
+    wheel_px(cx, &fx, 0., 4000.);
+    let offset = flow_offset(cx, &fx);
+    assert!(offset > 2000., "scrolled far sideways: {offset}");
+    keys(cx, &fx, "ctrl-t");
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    keys(cx, &fx, "ctrl-shift-tab");
+    assert_eq!(drawn_rows(cx, &fx, 600), short, "the live rows on return");
+    assert!(flow_offset(cx, &fx) > 2000., "the manual scroll kept");
+    assert!(entry(cx, &fx, &name(0)).is_none(), "still scrolled away");
+}

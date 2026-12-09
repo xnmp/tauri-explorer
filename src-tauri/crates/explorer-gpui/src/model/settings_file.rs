@@ -641,6 +641,51 @@ mod tests {
         );
     }
 
+    /// A number the shell rejects keeps its default in memory only: loading
+    /// writes nothing, and a later save merges just the keys that changed
+    /// (`merge_changes` against the loaded baseline), so the file keeps the
+    /// rejected values byte for byte for the WebView (which may accept
+    /// some, such as a fractional zoom the shell's integer field cannot hold).
+    #[test]
+    fn rejected_numbers_are_never_written_back_as_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let original = json!({
+            "listViewColumns": 2.5, "previewPaneWidth": 1, "zoomLevel": 125.5,
+            "recentItemsCount": 25, "showHidden": false
+        });
+        write(&path, original.clone());
+        let before = std::fs::read(&path).unwrap();
+        let (mut file, loaded, _) = SettingsFile::load(path.clone(), None);
+        assert_eq!(loaded.list_view_columns, 0, "the shell uses the default");
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "loading writes nothing"
+        );
+        file.save(&loaded).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "an unchanged save writes nothing"
+        );
+        file.save(&Settings {
+            show_hidden: true,
+            ..loaded
+        })
+        .unwrap();
+        let after = read(&path);
+        assert_eq!(after["showHidden"], json!(true));
+        for key in [
+            "listViewColumns",
+            "previewPaneWidth",
+            "zoomLevel",
+            "recentItemsCount",
+        ] {
+            assert_eq!(after[key], original[key], "{key} kept as the file had it");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn writes_go_through_a_symlink_to_its_target() {

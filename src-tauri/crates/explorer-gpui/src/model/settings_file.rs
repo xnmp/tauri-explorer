@@ -438,10 +438,19 @@ impl SharedSettingsFile {
     }
 
     /// [`SettingsFile::reload`] against `current`, generation `generation`.
+    /// Settings it returns to adopt are generation `generation + 1` (the
+    /// caller counts the adoption as a change): the file holds them from
+    /// here, under the same lock, so a write of `generation` already waiting
+    /// cannot merge the older settings over the adopted edit.
     pub fn reload(&self, current: &Settings, generation: u64) -> Option<Settings> {
         let mut guard = self.lock();
         let adopted = guard.file.reload(current);
-        guard.current = guard.current.max(generation);
+        let held = if adopted.is_some() {
+            generation + 1
+        } else {
+            generation
+        };
+        guard.current = guard.current.max(held);
         adopted
     }
 }
@@ -464,13 +473,16 @@ mod tests {
             ..loaded.clone()
         };
         shared.save(&stale, 1).unwrap();
-        // The other shell turns it off again; we reload that as generation 2.
+        // The other shell turns it off again. The live settings are still
+        // generation 1 when the reload runs (what `AppState::reload_settings`
+        // passes); adopting the edit makes them generation 2.
         let mut map = read_object(&path).unwrap();
         map.insert("showHidden".into(), json!(false));
         write_atomic(&path, &map).unwrap();
-        let adopted = shared.reload(&stale, 2).expect("the edit is adopted");
+        let adopted = shared.reload(&stale, 1).expect("the edit is adopted");
         assert!(!adopted.show_hidden);
-        // A step taken before the reload (generation 1) arrives late.
+        // A step of generation 1, already waiting on the file, arrives late:
+        // it must not merge the older settings over the adopted edit.
         let late = Settings {
             zoom_level: 150.,
             ..stale

@@ -2111,6 +2111,21 @@ fn background_settings_writes_never_land_over_newer_ones(cx: &mut TestAppContext
         70.
     );
 
+    // Review A: a step's write started before the WebView's edit was
+    // reloaded never merges the older settings over the adopted edit.
+    cx.update(|cx| AppState::update_settings_soon(cx, |s| s.background_opacity = 35.));
+    let mut on_disk = settings_file(&fx);
+    on_disk["theme"] = Value::from("dark");
+    fs::write(fx.config.join("settings.json"), on_disk.to_string()).unwrap();
+    cx.update(AppState::reload_settings);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.theme.clone()),
+        "dark"
+    );
+    settle(cx, &fx);
+    assert_eq!(settings_file(&fx)["theme"], Value::from("dark"));
+    assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(35));
+
     // Quitting writes a step still waiting for its background write.
     cx.update(|cx| {
         AppState::update_settings_soon(cx, |s| s.background_opacity = 25.);

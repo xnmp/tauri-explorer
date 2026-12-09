@@ -1194,6 +1194,8 @@ impl AppState {
         let Some(file) = state.settings_file.clone() else {
             return;
         };
+        // An adopted edit is the next generation; the file already counts it
+        // (`SharedSettingsFile::reload`).
         if let Some(settings) = file.reload(&state.settings, state.settings_generation) {
             state.settings = settings;
             state.settings_generation += 1;

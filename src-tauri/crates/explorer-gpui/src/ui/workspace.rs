@@ -319,6 +319,7 @@ impl WorkspaceView {
                     for pane in this.panes.values() {
                         pane.update(cx, |p, cx| p.cancel_marquee(cx));
                     }
+                    end_pending_chord(window, cx);
                 }
             }),
         ];
@@ -3273,5 +3274,25 @@ impl WorkspaceView {
     /// The window's job rows, as both job surfaces draw them.
     pub fn job_rows(&self, cx: &App) -> Vec<crate::model::background_jobs::Row> {
         self.jobs.model.rows(AppState::clock_ms(cx))
+    }
+}
+
+/// Leaving the window ends a started chord (`window-keyboard.spec.ts`; the
+/// WebView resets its chord on `blur`), so "Alt+M", another window, then
+/// "T" on return does not open the terminal. A chord with no binding of
+/// its own first step never times out, and GPUI ends pending input only
+/// when focus changes, with no public way to drop it; deactivation sends
+/// focus-out events but keeps the window's focus, so the input survives.
+/// Focus therefore leaves and returns to the same element, GPUI's own way
+/// to end it, and only while a chord is pending. (A focused terminal
+/// tracks its toggle chord itself and resets it on that focus-out.)
+fn end_pending_chord(window: &mut Window, cx: &mut App) {
+    if !window.has_pending_keystrokes() {
+        return;
+    }
+    let focused = window.focused(cx);
+    window.blur(cx);
+    if let Some(focused) = focused {
+        focused.focus(window, cx);
     }
 }

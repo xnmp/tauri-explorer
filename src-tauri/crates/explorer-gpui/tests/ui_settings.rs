@@ -25,7 +25,7 @@ use explorer_gpui::ui::workspace::{Overlay, WorkspaceView};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
-    SharedString, TestAppContext, WindowBounds, WindowOptions,
+    SharedString, TestAppContext, VisualTestContext, WindowBounds, WindowOptions,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -1690,4 +1690,253 @@ fn the_premium_theme_switch_is_a_complete_switch_that_slides_on(cx: &mut TestApp
     let on = bounds(cx, &fx, "setting-toggle-premium-theme-knob").expect("its knob");
     assert_eq!(on.origin.x - off.origin.x, px(20.), "the knob slides right");
     assert_eq!((on.size.width, on.size.height), (px(18.), px(18.)));
+}
+
+/// LB:separate-shortcut-settings, LB:custom-chord-recording
+/// (`separate-shortcut-settings.spec.ts` "export, import and reset",
+/// `custom-chord-recording.spec.ts` "exported binding swaps import after
+/// Reset All"): Export saves the overrides as the WebView's JSON, Import
+/// restores them after a reset and reports what it applied or skipped,
+/// and a broken file changes nothing.
+#[gpui_kit::test]
+fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    type_text(cx, &fx, "Go Up");
+    record(cx, &fx, "navigation.goUp", false);
+    keys(cx, &fx, "ctrl-shift-y");
+    assert_eq!(shown_shortcut(cx, &fx, "navigation.goUp"), ["Ctrl+Shift+Y"]);
+    let exported = fx.config.with_file_name("exported.json");
+    click(cx, &fx, "kb-export");
+    let target = exported.clone();
+    cx.simulate_new_path_selection(move |_| Some(target));
+    settle(cx, &fx);
+    let file: Value = serde_json::from_str(&fs::read_to_string(&exported).unwrap()).unwrap();
+    assert_eq!(file, serde_json::json!({"navigation.goUp": "Ctrl+Shift+Y"}));
+
+    click(cx, &fx, "kb-reset-navigation.goUp");
+    assert_eq!(shown_shortcut(cx, &fx, "navigation.goUp"), ["Ctrl+Alt+Up"]);
+    let import = |cx: &mut TestAppContext, path: PathBuf| {
+        click(cx, &fx, "kb-import");
+        assert!(cx.did_prompt_for_paths(), "the picker opened");
+        cx.simulate_path_prompt_response(move |_| Some(vec![path]));
+        settle(cx, &fx);
+    };
+    import(cx, exported.clone());
+    assert_eq!(
+        texts_in(cx, &fx, "kb-import-status"),
+        ["Imported 1 shortcuts"]
+    );
+    assert_eq!(shown_shortcut(cx, &fx, "navigation.goUp"), ["Ctrl+Shift+Y"]);
+    assert_eq!(
+        state_file(&fx)["keybindings"]["navigation.goUp"],
+        Value::from("Ctrl+Shift+Y")
+    );
+
+    // Swapped defaults import after Reset All without a conflict between
+    // the two halves; an unknown id is reported, not applied.
+    click(cx, &fx, "kb-reset-all");
+    let swap = fx.config.with_file_name("swap.json");
+    fs::write(
+        &swap,
+        r#"{"navigation.goUp": "Alt+M B", "view.toggleSidebar": "Ctrl+Alt+Up", "no.such": "Ctrl+Q"}"#,
+    )
+    .unwrap();
+    import(cx, swap);
+    assert_eq!(
+        texts_in(cx, &fx, "kb-import-status"),
+        ["Imported 2 shortcuts; skipped invalid entries: no.such"]
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+    let sidebar = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_sidebar);
+    let before = sidebar(cx);
+    keys(cx, &fx, "ctrl-alt-up");
+    assert_ne!(sidebar(cx), before, "Ctrl+Alt+Up now toggles the sidebar");
+
+    // A file that is not JSON changes nothing.
+    run(cx, &fx, CommandId::OpenKeybindings);
+    let broken = fx.config.with_file_name("broken.json");
+    fs::write(&broken, "{ not json").unwrap();
+    let saved = state_file(&fx)["keybindings"].clone();
+    import(cx, broken);
+    assert_eq!(
+        texts_in(cx, &fx, "kb-import-status"),
+        ["Import failed: file is not valid JSON"]
+    );
+    assert_eq!(state_file(&fx)["keybindings"], saved);
+}
+
+/// LB:custom-chord-recording (`custom-chord-recording.spec.ts` "recorder
+/// timeout, outside focus, and window blur retire unfinished edits"): a
+/// chord's second key has 1.5 s; a click outside the recording row and
+/// leaving the window also cancel, and nothing is saved.
+#[gpui_kit::test]
+fn an_unfinished_chord_times_out_and_outside_clicks_or_blur_cancel_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    run(cx, &fx, CommandId::OpenKeybindings);
+    type_text(cx, &fx, "Go Up");
+    let recording = |cx: &mut TestAppContext| exists(cx, &fx, "kb-status-navigation.goUp");
+
+    record(cx, &fx, "navigation.goUp", true);
+    keys(cx, &fx, "alt-m");
+    assert_eq!(
+        texts_in(cx, &fx, "kb-status-navigation.goUp"),
+        ["Alt+M \u{2014} Press second key\u{2026}"]
+    );
+    cx.executor().advance_clock(Duration::from_millis(1400));
+    settle(cx, &fx);
+    assert!(recording(cx), "still waiting before 1.5 s");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(!recording(cx), "the chord timed out");
+    assert_eq!(
+        texts_in(cx, &fx, "kb-recording-status"),
+        ["Chord recording timed out. Try again."]
+    );
+    // The next key is typing again, not a recording.
+    assert_eq!(editor_query(cx, &fx), "Go Up");
+
+    record(cx, &fx, "navigation.goUp", true);
+    assert!(
+        !exists(cx, &fx, "kb-recording-status"),
+        "a new recording clears it"
+    );
+    keys(cx, &fx, "alt-m");
+    click(cx, &fx, "kb-search");
+    assert!(!recording(cx), "a click outside the row cancels");
+    cx.executor().advance_clock(Duration::from_millis(2000));
+    settle(cx, &fx);
+    assert!(
+        !exists(cx, &fx, "kb-recording-status"),
+        "a cancelled chord never times out"
+    );
+
+    record(cx, &fx, "navigation.goUp", true);
+    keys(cx, &fx, "alt-m");
+    VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    assert!(!recording(cx), "leaving the window cancels");
+    assert_eq!(
+        state_file(&fx)
+            .get("keybindings")
+            .cloned()
+            .unwrap_or_default(),
+        serde_json::json!({})
+    );
+}
+
+/// LB:separate-shortcut-settings (`separate-shortcut-settings.spec.ts`
+/// "dedicated editor stays keyboard accessible in a small window"): at
+/// 640x480 and 150% zoom the editor and Settings each fit the window with
+/// their close buttons showing, open with the search taking keys, and
+/// Settings' link and the cheatsheet's both open the editor.
+#[gpui_kit::test]
+fn the_editor_and_settings_fit_a_small_zoomed_window(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, Some(r#"{"zoomLevel": 150}"#));
+    VisualTestContext::from_window(fx.handle, cx).simulate_resize(size(px(640.), px(480.)));
+    settle(cx, &fx);
+    let window = Bounds {
+        origin: Point::default(),
+        size: size(px(640.), px(480.)),
+    };
+    let inside = |b: Bounds<Pixels>| {
+        b.left() >= px(0.)
+            && b.top() >= px(0.)
+            && b.right() <= window.right()
+            && b.bottom() <= window.bottom()
+    };
+
+    run(cx, &fx, CommandId::OpenKeybindings);
+    let card = bounds(cx, &fx, "keybindings").unwrap();
+    assert!(inside(card), "{card:?}");
+    assert!(inside(bounds(cx, &fx, "kb-reset-all").unwrap()));
+    assert!(inside(bounds(cx, &fx, "keybindings-close").unwrap()));
+    assert!(inside(bounds(cx, &fx, "kb-export").unwrap()));
+    type_text(cx, &fx, "Go Up");
+    assert_eq!(editor_query(cx, &fx), "Go Up", "the search has the keys");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+
+    keys(cx, &fx, "ctrl-,");
+    let card = bounds(cx, &fx, "settings").unwrap();
+    assert!(inside(card), "{card:?}");
+    assert!(inside(bounds(cx, &fx, "settings-close").unwrap()));
+    type_text(cx, &fx, "Keyboard Shortcuts");
+    // Other rows' descriptions match too, as in the WebView: scroll down.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.scroll(
+            "settings-body",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-4000.))),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    click(cx, &fx, "settings-open-keybindings");
+    assert_eq!(overlay(cx, &fx), Some("keybindings"));
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+
+    keys(cx, &fx, "ctrl-/");
+    assert_eq!(overlay(cx, &fx), Some("cheatsheet"));
+    click(cx, &fx, "cheatsheet-edit");
+    assert_eq!(overlay(cx, &fx), Some("keybindings"));
+}
+
+/// LB:custom-chord-recording (`custom-chord-recording.spec.ts` "configured
+/// Ctrl+J M navigates instead of opening Jobs"): a chord on the Jobs
+/// Panel's window key is reported when recorded and imported, and once
+/// accepted it navigates instead of opening the panel.
+#[gpui_kit::test]
+fn a_chord_on_a_window_key_says_so_and_then_runs_instead_of_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pane_path = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane().read(cx).state.path().to_string()
+        })
+    };
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let alpha = s(&fx.root.join("alpha"));
+    pane.update(cx, |p, cx| p.navigate(&alpha, cx));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    type_text(cx, &fx, "Go Up");
+    record(cx, &fx, "navigation.goUp", true);
+    keys(cx, &fx, "ctrl-j");
+    keys(cx, &fx, "m");
+    let warning = texts_in(cx, &fx, "kb-conflict-navigation.goUp");
+    assert!(
+        warning.iter().any(|t| t.contains("Jobs Panel")),
+        "{warning:?}"
+    );
+    click(cx, &fx, "kb-cancel-navigation.goUp");
+    assert_eq!(
+        state_file(&fx)
+            .get("keybindings")
+            .cloned()
+            .unwrap_or_default(),
+        serde_json::json!({})
+    );
+
+    let file = fx.config.with_file_name("window-chord.json");
+    fs::write(&file, r#"{"navigation.goUp": "Ctrl+J M"}"#).unwrap();
+    click(cx, &fx, "kb-import");
+    cx.simulate_path_prompt_response(move |_| Some(vec![file]));
+    settle(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "kb-import-status"),
+        ["Imported 1 shortcuts; overrides window shortcuts: Jobs Panel"]
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+    keys(cx, &fx, "ctrl-j");
+    keys(cx, &fx, "m");
+    assert_eq!(pane_path(cx), s(&fx.root), "Go Up ran");
+    assert_eq!(overlay(cx, &fx), None, "the Jobs Panel stayed closed");
 }

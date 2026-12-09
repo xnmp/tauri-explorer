@@ -2590,10 +2590,11 @@ fn near(a: Pixels, b: Pixels, tolerance: f32) -> bool {
     (f32::from(a) - f32::from(b)).abs() <= tolerance
 }
 
-/// Batch DV review: in a one-column Tiles pane the create tile is a real
-/// tile's height at every zoom, so the grid's measured row pitch (from row
-/// 0) still fits every tile: the rows keep one pitch and no tile overlaps
-/// another, Folder Peek on and off.
+/// Batch DV review: the create tile is `height: fit-content`
+/// (`.tile-inline-new-folder`): its box ends under the editor, shorter than
+/// a tile, while its grid cell keeps a tile's height, so in a one-column
+/// Tiles pane the rows keep one pitch and no tile overlaps another, at
+/// every zoom, Folder Peek on and off.
 #[gpui_kit::test]
 fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut TestAppContext) {
     for zoom in [100., 125., 150., 200.] {
@@ -2613,8 +2614,16 @@ fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut Te
                     entry(cx, &fx, &name(1)).expect("row 2"),
                 );
                 assert!(near(a.left(), b.left(), 0.5), "{tag}: one column");
+                let editor = find(cx, &fx, "rename-editor").expect("the editor");
+                let z = zoom as f32 / 100.;
+                let below = create.bottom() - editor.bottom();
+                let pad = pane(cx, &fx).read_with(cx, |p, _| p.state.tile_layout.pad_bottom);
                 assert!(
-                    near(create.size.height, a.size.height, 0.5),
+                    near(below, px((pad + 3.) * z), 1.0),
+                    "{tag}: the box ends under the editor (fit-content): {below:?}"
+                );
+                assert!(
+                    create.size.height < a.size.height - px(8. * z),
                     "{tag}: the create tile is {:?} tall, a tile {:?}",
                     create.size.height,
                     a.size.height

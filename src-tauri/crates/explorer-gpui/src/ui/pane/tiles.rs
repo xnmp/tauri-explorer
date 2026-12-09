@@ -229,8 +229,6 @@ impl PaneView {
         tile_grid::track(row, self.tile_columns(), self.state.tile_layout.gap)
     }
 
-    /// `InlineNewFolder variant="tiles"`: the create tile in the first cell,
-    /// tinted with the accent (15%), the editor under the tile-sized icon.
     /// Whether tiles draw the selection underline (`.tile-item`), which
     /// takes its height on every tile, selected or not.
     fn tile_bar(&self) -> bool {
@@ -239,46 +237,63 @@ impl PaneView {
             .is_none_or(|lt| lt.row_style.other_selected.bar)
     }
 
-    fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    /// A `.tile-item`'s box, shared by the real tiles and the create tile:
+    /// a centred column, the size's paddings and side inset, the
+    /// icon-to-name gap and the underline's room.
+    fn tile_frame<E: Styled>(&self, el: E, tk: &Tokens) -> E {
         let layout = self.state.tile_layout;
-        let (icon, error) = self.create_parts(layout.icon(), tk);
-        div()
-            .id("create-row")
-            .test_support()
-            .w_full()
-            .flex()
+        el.flex()
             .flex_col()
             .items_center()
-            .gap(tk.px(4.))
             .pt(tk.px(layout.pad_top))
             .pb(tk.px(layout.pad_bottom))
             .px(tk.px(layout.inset_x))
+            .gap(tk.px(thumbnails::TILE_ICON_GAP))
+            .border_b(if self.tile_bar() {
+                tk.px(thumbnails::TILE_SELECTION_BAR)
+            } else {
+                px(0.)
+            })
+    }
+
+    /// `InlineNewFolder variant="tiles"`: the create tile in the first cell,
+    /// tinted with the accent (15%), the editor under the tile-sized icon.
+    /// Its box is `height: fit-content`, ending under the editor (or the
+    /// error), while its cell keeps a real tile's height, as the WebView's
+    /// grid cell does in a row of real tiles: an invisible tile frame of
+    /// the same parts holds it, so in one column the grid's measured row
+    /// pitch (from row 0) is a real row's at every zoom.
+    fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let icon_size = self.state.tile_layout.icon();
+        let (icon, error) = self.create_parts(icon_size, tk);
+        let (spacer_icon, _) = self.create_parts(icon_size, tk);
+        let spacer = self
+            .tile_frame(div(), tk)
+            .border_color(transparent_black())
+            .invisible()
+            .child(spacer_icon)
+            .child(div().h(tk.px(thumbnails::TILE_NAME_BLOCK)));
+        let tile = self
+            .tile_frame(div().id("create-row").test_support(), tk)
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .border_color(transparent_black())
             .rounded(tk.px(6.))
             .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
-            .when(self.tile_bar(), |d| {
-                d.border_b(tk.px(thumbnails::TILE_SELECTION_BAR))
-                    .border_color(transparent_black())
-            })
-            // A real tile's parts, rounded alike (its icon, then the name
-            // block holding the editor, and the underline's room), so it is a real tile's height at
-            // every zoom: in one column the grid measures its row pitch
-            // from this first row.
             .child(icon)
-            .child(
-                div()
-                    .id("create-name")
-                    .h(tk.px(thumbnails::TILE_NAME_BLOCK))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .children(
-                        self.edit_input
-                            .as_ref()
-                            .map(|(input, _)| div().w_full().child(self.editor(input, cx))),
-                    )
-                    .children(error.map(|e| Self::create_error(e, tk))),
+            .children(
+                self.edit_input
+                    .as_ref()
+                    .map(|(input, _)| div().w_full().child(self.editor(input, cx))),
             )
+            .children(error.map(|e| Self::create_error(e, tk)));
+        div()
+            .relative()
+            .w_full()
+            .child(spacer)
+            .child(tile)
             .into_any_element()
     }
 
@@ -343,24 +358,12 @@ impl PaneView {
         let draw_bar = self.tile_bar();
         let tile_radius = if draw_bar { 12.0 } else { row_radius };
         Some(
-            self.row_shell(pos, selected, tk, cx)
-                .flex()
-                .flex_col()
-                .items_center()
-                .pt(tk.px(self.state.tile_layout.pad_top))
-                .pb(tk.px(self.state.tile_layout.pad_bottom))
-                .px(tk.px(self.state.tile_layout.inset_x))
-                .gap(tk.px(4.))
-                // `.tile-item`: the selected edge is an underline, with the
-                // bottom corners nearly square; a tab is square and open on
-                // its panel's side, with no underline there. Soft Cards and
-                // Hairline Ledger clear the bar and use their own ring/radius.
+            // `.tile-item`: the selected edge is an underline, with the
+            // bottom corners nearly square; a tab is square and open on
+            // its panel's side, with no underline there. Soft Cards and
+            // Hairline Ledger clear the bar and use their own ring/radius.
+            self.tile_frame(self.row_shell(pos, selected, tk, cx), tk)
                 .border_l(px(0.))
-                .border_b(if draw_bar {
-                    tk.px(thumbnails::TILE_SELECTION_BAR)
-                } else {
-                    px(0.)
-                })
                 .rounded(tk.px(tile_radius))
                 .when(selected && draw_bar, |d| d.rounded_b(tk.px(2.)))
                 .map(|d| match tab {

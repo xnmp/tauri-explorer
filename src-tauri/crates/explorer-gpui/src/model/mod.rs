@@ -33,6 +33,7 @@ pub mod quick_open;
 pub mod recovery;
 pub mod settings_file;
 pub mod store;
+pub mod svg_raster;
 pub mod svg_worker;
 pub mod terminal;
 pub mod thumbnails;

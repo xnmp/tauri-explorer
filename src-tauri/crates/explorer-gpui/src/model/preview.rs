@@ -277,8 +277,11 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
         PreviewKind::Zip => load_zip(&path),
         // The picture itself is decoded when drawn, from its own read and
         // within the budget (`model::picture::load_file`); this reads its
-        // header for the Pixels row and the error.
-        PreviewKind::Image => match picture::probe_file(&path) {
+        // header for the Pixels row and the error. A codec's panic is
+        // this picture's failure, not a crash.
+        PreviewKind::Image => match crate::model::crash::contained(|| picture::probe_file(&path))
+            .unwrap_or(Err(picture::NoPicture))
+        {
             Ok(probe) => PreviewContent::Image {
                 path: subject.path.clone(),
                 pixels: probe.pixels,

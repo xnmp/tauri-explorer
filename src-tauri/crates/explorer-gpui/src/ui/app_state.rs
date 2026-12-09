@@ -71,13 +71,21 @@ pub struct AppState {
     prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
     /// Where blocking filesystem work (listings, probes, transfers) runs.
     pub blocking: BlockingPool,
-    /// The SVG rasteriser for previewed pictures: one dedicated thread, so
-    /// a slow SVG never holds up the shared executor (#208, A:185). Tests
-    /// install one with a slow renderer.
+    /// The SVG rasteriser for previewed pictures: one child process at a
+    /// time, under hard limits and killed at its deadline (#208, A:185).
+    /// Tests install the shell's binary as its helper.
     pub svg: Arc<crate::model::svg_worker::SvgWorker>,
     /// What each previewed picture GPUI holds decoded to, as its decode
     /// completes: what the revisit cache counts (#208, A:185).
-    pub decoded: Arc<std::sync::Mutex<crate::domain::preview_image_cache::DecodedSizes>>,
+    /// Each also holds a weak handle to what it drew, so an eviction drops
+    /// it from the atlas without fetching (and so starting) a load.
+    pub decoded: Arc<
+        std::sync::Mutex<
+            crate::domain::preview_image_cache::DecodedSizes<
+                std::sync::Weak<gpui_kit::RenderImage>,
+            >,
+        >,
+    >,
     /// Bumped whenever this process changes the trash (delete, restore,
     /// purge); panes showing the Recycle Bin list it again.
     pub trash_revision: u64,

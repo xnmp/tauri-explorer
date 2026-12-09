@@ -2109,6 +2109,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "usvg",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

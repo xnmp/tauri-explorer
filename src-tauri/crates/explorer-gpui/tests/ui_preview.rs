@@ -14,6 +14,8 @@ use std::time::Duration;
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::preview::InfoRow;
 use explorer_gpui::model::preview::PreviewContent;
+use explorer_gpui::model::svg_raster::{Helper, FAULTS_ENV};
+use explorer_gpui::model::svg_worker::{Outcome, SvgWorker};
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
@@ -91,6 +93,7 @@ fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) 
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.svg = Arc::new(SvgWorker::new(Some(svg_helper())));
         configure(&mut state);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -115,6 +118,15 @@ fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) 
     };
     settle(cx, &fx);
     fx
+}
+
+/// The shell's binary as the SVG rasteriser (the test binary is not it),
+/// its debug-only faults armed with a fresh scratch folder.
+fn svg_helper() -> Helper {
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap()
+        .keep();
+    Helper::at(env!("CARGO_BIN_EXE_explorer-gpui")).with_env(FAULTS_ENV, scratch)
 }
 
 /// The shared rendition service writes its cache under `XDG_CACHE_HOME`:
@@ -3882,84 +3894,47 @@ fn refresh(cx: &mut TestAppContext, fx: &Fixture) {
     settle(cx, fx);
 }
 
-/// SVGs rasterise on one dedicated thread: a slow one (a large filter
-/// cannot be cancelled) never holds up the pictures after it, an SVG the
-/// preview moved past before its turn is never drawn, and coming back to
-/// it draws it then rather than serving the dropped job's failure.
+/// SVGs draw in a child process, one at a time: a hung one never holds up
+/// the pictures after it, its child is killed once the preview moves past
+/// it, and coming back to it draws it again rather than serving a failure.
 #[gpui_kit::test]
-fn a_slow_svg_never_holds_up_the_next_picture(cx: &mut TestAppContext) {
-    use explorer_gpui::model::svg_worker::{Render, SvgWorker};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Condvar, Mutex};
-    let gate = Arc::new((Mutex::new(false), Condvar::new()));
-    let finished = Arc::new(AtomicBool::new(false));
-    let rendered = Arc::new(Mutex::new(Vec::<String>::new()));
-    let (g, done, log) = (gate.clone(), finished.clone(), rendered.clone());
-    let slow: Render = Arc::new(move |source: &[u8]| {
-        let text = String::from_utf8_lossy(source).into_owned();
-        let id = text
-            .split("id=\"")
-            .nth(1)
-            .unwrap_or("")
-            .split('"')
-            .next()
-            .unwrap_or("");
-        log.lock().unwrap().push(id.to_string());
-        if id == "slow" {
-            let (open, wake) = &*g;
-            let guard = open.lock().unwrap();
-            drop(wake.wait_timeout_while(guard, Duration::from_secs(20), |o| !*o));
-            done.store(true, Ordering::SeqCst);
-        }
-        explorer_gpui::model::picture::render_svg(source)
-    });
-    let worker = Arc::new(SvgWorker::new(slow));
-    let installed = worker.clone();
-    let fx = fixture_with(cx, move |s| s.svg = installed);
-    for (name, id, w) in [("sva", "slow", 10), ("svb", "b", 20), ("svc", "c", 30)] {
-        fs::write(
-            fx.root.join(format!("{name}.svg")),
-            format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" id="{id}" width="{w}" height="10"/>"#
-            ),
+fn a_hung_svg_never_holds_up_the_next_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let worker = cx.update(|cx| AppState::get(cx).svg.clone());
+    let svg = |fault: &str, w: u32| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="10"><!--te-fault:{fault}--></svg>"#
         )
-        .unwrap();
-    }
+    };
+    fs::write(fx.root.join("sva.svg"), svg("hang-once:sva", 10)).unwrap();
+    fs::write(fx.root.join("svb.svg"), svg("none", 20)).unwrap();
     refresh(cx, &fx);
     show_preview(cx, &fx);
 
     select(cx, &fx, "sva");
-    wait_for(cx, &fx, "the slow SVG to start", |_| {
-        rendered.lock().unwrap().len() == 1
+    wait_for(cx, &fx, "the hung SVG's child", |_| {
+        worker.child().is_some()
     });
+    let hung = worker.child().unwrap();
     select(cx, &fx, "pic2");
     wait_for(cx, &fx, "the next picture", |cx| {
         decoded_now(cx, &fx) == Some(Ok(((4, 5), 1)))
     });
-    assert!(
-        !finished.load(Ordering::SeqCst),
-        "drawn while the SVG still runs"
-    );
-
-    select(cx, &fx, "svb");
-    select(cx, &fx, "svc");
-    *gate.0.lock().unwrap() = true;
-    gate.1.notify_all();
-    wait_for(cx, &fx, "the last SVG", |cx| {
-        decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
+    wait_for(cx, &fx, "the hung child to be killed", |_| {
+        worker.outcomes() == [Outcome::Superseded]
     });
-    wait_for(cx, &fx, "the worker to settle", |_| worker.is_idle());
-    assert_eq!(
-        *rendered.lock().unwrap(),
-        ["slow", "c"],
-        "one at a time, and the one passed over is never drawn"
-    );
+    assert_ne!(worker.child(), Some(hung));
+    #[cfg(target_os = "linux")]
+    assert!(!Path::new(&format!("/proc/{hung}")).exists(), "reaped");
 
     select(cx, &fx, "svb");
-    wait_for(cx, &fx, "the passed-over SVG", |cx| {
+    wait_for(cx, &fx, "the next SVG", |cx| {
         decoded_now(cx, &fx) == Some(Ok(((40, 20), 1)))
     });
-    assert_eq!(*rendered.lock().unwrap(), ["slow", "c", "b"]);
+    select(cx, &fx, "sva");
+    wait_for(cx, &fx, "the passed-over SVG, drawn on its return", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((20, 20), 1)))
+    });
 }
 
 /// The header passed but the decode did not (a broken body): the picture
@@ -4152,23 +4127,19 @@ fn the_revisit_cache_counts_pictures_as_drawn_not_as_their_roots_claim(cx: &mut 
     }
 }
 
-/// A renderer that panics fails that picture alone: it says "Cannot
-/// preview image" and the next SVG still draws.
+/// A rasteriser that panics fails that picture alone: it says "Cannot
+/// preview image", keeps saying so when shown again, and the next SVG
+/// still draws.
 #[gpui_kit::test]
 fn a_panicking_svg_render_fails_only_its_own_picture(cx: &mut TestAppContext) {
-    use explorer_gpui::model::svg_worker::{Render, SvgWorker};
-    let panicking: Render = Arc::new(|source: &[u8]| {
-        if String::from_utf8_lossy(source).contains("boom") {
-            panic!("a renderer bug");
-        }
-        explorer_gpui::model::picture::render_svg(source)
-    });
-    let fx = fixture_with(cx, move |s| s.svg = Arc::new(SvgWorker::new(panicking)));
-    let svg = |id: &str| {
-        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" id="{id}" width="30" height="10"/>"#)
+    let fx = fixture(cx);
+    let svg = |fault: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><!--te-fault:{fault}--></svg>"#
+        )
     };
-    fs::write(fx.root.join("boom.svg"), svg("boom")).unwrap();
-    fs::write(fx.root.join("calm.svg"), svg("calm")).unwrap();
+    fs::write(fx.root.join("boom.svg"), svg("panic")).unwrap();
+    fs::write(fx.root.join("calm.svg"), svg("none")).unwrap();
     refresh(cx, &fx);
     show_preview(cx, &fx);
     select(cx, &fx, "boo");
@@ -4180,57 +4151,52 @@ fn a_panicking_svg_render_fails_only_its_own_picture(cx: &mut TestAppContext) {
     wait_for(cx, &fx, "the next SVG", |cx| {
         decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
     });
+    select(cx, &fx, "boo");
+    wait_for(cx, &fx, "the kept failure", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    let worker = cx.update(|cx| AppState::get(cx).svg.clone());
+    assert_eq!(
+        worker.outcomes(),
+        [Outcome::Failed, Outcome::Drawn],
+        "not drawn again"
+    );
 }
 
-/// A render that never ends in time (no render can be cancelled) is
-/// abandoned once the next picture waits past the deadline: the next one
-/// draws while it still runs.
+/// A child that never answers is killed at its deadline: the picture says
+/// "Cannot preview image" while shown, the next picture draws, and coming
+/// back to it draws it again (a timeout says nothing about the picture).
 #[gpui_kit::test]
-fn an_svg_render_past_its_deadline_gives_way_to_the_next(cx: &mut TestAppContext) {
-    use explorer_gpui::model::svg_worker::{Render, SvgWorker};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Condvar, Mutex};
-    let gate = Arc::new((Mutex::new(false), Condvar::new()));
-    let (started, finished) = (
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicBool::new(false)),
-    );
-    let (g, go, done) = (gate.clone(), started.clone(), finished.clone());
-    let stuck: Render = Arc::new(move |source: &[u8]| {
-        if String::from_utf8_lossy(source).contains("stuck") {
-            go.store(true, Ordering::SeqCst);
-            let (open, wake) = &*g;
-            let guard = open.lock().unwrap();
-            drop(wake.wait_timeout_while(guard, Duration::from_secs(30), |o| !*o));
-            done.store(true, Ordering::SeqCst);
-        }
-        explorer_gpui::model::picture::render_svg(source)
-    });
-    let worker = Arc::new(SvgWorker::with_deadline(stuck, Duration::from_millis(100)));
+fn an_svg_render_past_its_deadline_is_killed_and_retried_on_return(cx: &mut TestAppContext) {
+    let worker = Arc::new(SvgWorker::with_deadline(
+        Some(svg_helper()),
+        Duration::from_millis(300),
+    ));
     let installed = worker.clone();
     let fx = fixture_with(cx, move |s| s.svg = installed);
-    let svg = |id: &str| {
-        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" id="{id}" width="30" height="10"/>"#)
+    let svg = |fault: &str| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="10"><!--te-fault:{fault}--></svg>"#
+        )
     };
-    fs::write(fx.root.join("stuck.svg"), svg("stuck")).unwrap();
-    fs::write(fx.root.join("next.svg"), svg("next")).unwrap();
+    fs::write(fx.root.join("stuck.svg"), svg("hang-once:stuck")).unwrap();
+    fs::write(fx.root.join("next.svg"), svg("none")).unwrap();
     refresh(cx, &fx);
     show_preview(cx, &fx);
     select(cx, &fx, "stu");
-    wait_for(cx, &fx, "the stuck render to start", |_| {
-        started.load(Ordering::SeqCst)
+    wait_for(cx, &fx, "the deadline", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
     });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    assert_eq!(worker.outcomes(), [Outcome::TimedOut]);
     select(cx, &fx, "nex");
     wait_for(cx, &fx, "the next SVG", |cx| {
         decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
     });
-    assert!(
-        !finished.load(Ordering::SeqCst),
-        "drawn while the stuck one runs"
-    );
-    *gate.0.lock().unwrap() = true;
-    gate.1.notify_all();
-    wait_for(cx, &fx, "the worker to settle", |_| worker.is_idle());
+    select(cx, &fx, "stu");
+    wait_for(cx, &fx, "the retry", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
+    });
 }
 
 /// A GIF its decoder could not hold (it keeps a canvas and a partial frame
@@ -4275,6 +4241,51 @@ fn a_closed_preview_is_forgotten_by_the_svg_worker(cx: &mut TestAppContext) {
     drop(preview);
     cx.update(|_| {}); // released as the app flushes its effects
     assert_eq!(svg.remembered().0, before - 1, "its entry went with it");
+}
+
+/// Evicting a picture GPUI never loaded (or already dropped) starts no
+/// load of it: the eviction looks the picture up without fetching it.
+#[gpui_kit::test]
+fn evicting_a_picture_never_loaded_starts_no_load(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::picture;
+    let fx = fixture(cx);
+    let pic = fx.root.join("never.svg");
+    fs::write(
+        &pic,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>"#,
+    )
+    .unwrap();
+    let worker = cx.update(|cx| AppState::get(cx).svg.clone());
+    with_window(cx, &fx, |w, cx| {
+        picture::evict(&s(&pic), w, cx);
+        picture::evict(&s(&pic), w, cx);
+    });
+    for _ in 0..50 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!image_cached(cx, &pic), "nothing cached");
+    assert_eq!(worker.outcomes(), [], "nothing drawn");
+    assert!(worker.is_idle());
+}
+
+/// A document retired before a picture's load starts (an element still
+/// holding its key) draws nothing and keys nothing more.
+#[gpui_kit::test]
+fn a_retired_document_starts_no_picture_load(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use explorer_gpui::ui::preview::picture::{self, DocumentPicture};
+    let fx = fixture(cx);
+    let data = base64::engine::general_purpose::STANDARD.encode(gif_bytes(4, 4, 1));
+    let uri: gpui_kit::SharedUri = format!("data:image/gif;base64,{data}").into();
+    let doc = picture::Document::new();
+    let key = picture::document_image(&doc, &uri).unwrap();
+    with_window(cx, &fx, |w, cx| picture::evict_document(&doc, w, cx));
+    cx.update(|cx| assert!(cx.fetch_asset::<DocumentPicture>(&key).is_none()));
+    cx.run_until_parked();
+    let drawn = cx.update(|cx| cx.fetch_asset::<DocumentPicture>(&key));
+    assert!(matches!(drawn, Some(Err(_))), "draws none");
+    assert!(doc.pictures().is_empty(), "keys none");
 }
 
 /// A document's pictures are keyed as their loads start, so a document

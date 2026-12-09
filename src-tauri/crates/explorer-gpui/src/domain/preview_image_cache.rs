@@ -101,27 +101,37 @@ fn estimate(image: &CachedImage) -> u64 {
 }
 
 /// What each decoded picture the shell holds produced, keyed by its source
-/// (GPUI's asset key): recorded when a decode completes, forgotten when
-/// the picture is dropped. A decode is recorded only while it is the
-/// source's latest: one dropped and started again cannot leave a stale
-/// size behind.
-#[derive(Debug, Default)]
-pub struct DecodedSizes {
+/// (GPUI's asset key): recorded when a decode completes, with a handle to
+/// what it drew (`T`: the shell keeps a weak one, to drop it from the GPU
+/// atlas without fetching the asset), forgotten when the picture is
+/// dropped. A decode is recorded only while it is the source's latest: one
+/// dropped and started again cannot leave a stale size behind.
+#[derive(Debug)]
+pub struct DecodedSizes<T = ()> {
     next: u64,
-    loads: std::collections::HashMap<String, Load>,
+    loads: std::collections::HashMap<String, Load<T>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Load {
+impl<T> Default for DecodedSizes<T> {
+    fn default() -> Self {
+        Self {
+            next: 0,
+            loads: std::collections::HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Load<T> {
     Running(u64),
-    Done(u64),
+    Done { pixels: u64, drawn: Option<T> },
 }
 
 /// A decode [`DecodedSizes::start`] began, to [`DecodedSizes::finish`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Decode(u64);
 
-impl DecodedSizes {
+impl<T> DecodedSizes<T> {
     /// A decode of `source` begins; any earlier one is no longer recorded.
     pub fn start(&mut self, source: &str) -> Decode {
         self.next += 1;
@@ -130,12 +140,12 @@ impl DecodedSizes {
         Decode(self.next)
     }
 
-    /// `decode` of `source` produced `pixels` (0 when it failed): recorded
-    /// if it is still the source's latest.
-    pub fn finish(&mut self, source: &str, decode: Decode, pixels: u64) {
+    /// `decode` of `source` produced `pixels` (0 when it failed) and
+    /// `drawn`: recorded if it is still the source's latest.
+    pub fn finish(&mut self, source: &str, decode: Decode, pixels: u64, drawn: Option<T>) {
         if let Some(load) = self.loads.get_mut(source) {
-            if *load == Load::Running(decode.0) {
-                *load = Load::Done(pixels);
+            if matches!(load, Load::Running(id) if *id == decode.0) {
+                *load = Load::Done { pixels, drawn };
             }
         }
     }
@@ -143,14 +153,18 @@ impl DecodedSizes {
     /// What `source`'s decode produced, once it is done.
     pub fn pixels(&self, source: &str) -> Option<u64> {
         match self.loads.get(source)? {
-            Load::Done(pixels) => Some(*pixels),
+            Load::Done { pixels, .. } => Some(*pixels),
             Load::Running(_) => None,
         }
     }
 
-    /// `source`'s picture was dropped.
-    pub fn forget(&mut self, source: &str) {
-        self.loads.remove(source);
+    /// `source`'s picture was dropped: what its decode drew, if it is
+    /// done.
+    pub fn forget(&mut self, source: &str) -> Option<T> {
+        match self.loads.remove(source)? {
+            Load::Done { drawn, .. } => drawn,
+            Load::Running(_) => None,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -482,12 +496,12 @@ mod tests {
     #[test]
     fn the_bound_counts_what_each_decode_produced() {
         let mut c = PreviewImageCache::default();
-        let mut sizes = DecodedSizes::default();
+        let mut sizes = DecodedSizes::<()>::default();
         for i in 0..4 {
             let path = format!("/spoof{i}.svg");
             c.store(&path, V1, original(&path, 1, 1));
             let decode = sizes.start(&path);
-            sizes.finish(&path, decode, 4000 * 4000);
+            sizes.finish(&path, decode, 4000 * 4000, None);
         }
         assert_eq!(c.len(), 4, "the headers fit");
         let evicted = c.measure(|s| sizes.pixels(s));
@@ -515,15 +529,16 @@ mod tests {
         let mut sizes = DecodedSizes::default();
         let first = sizes.start("/a");
         assert_eq!(sizes.pixels("/a"), None, "running");
-        sizes.forget("/a");
+        assert_eq!(sizes.forget("/a"), None, "nothing drawn yet");
         let second = sizes.start("/a");
-        sizes.finish("/a", first, 1);
+        sizes.finish("/a", first, 1, Some("first"));
         assert_eq!(sizes.pixels("/a"), None, "a dropped decode records nothing");
-        sizes.finish("/a", second, 7);
+        sizes.finish("/a", second, 7, Some("second"));
         assert_eq!(sizes.pixels("/a"), Some(7));
-        sizes.forget("/a");
-        sizes.finish("/a", second, 9);
+        assert_eq!(sizes.forget("/a"), Some("second"), "what it drew");
+        sizes.finish("/a", second, 9, Some("late"));
         assert_eq!(sizes.pixels("/a"), None, "nor after its picture went");
+        assert_eq!(sizes.forget("/a"), None);
         assert!(sizes.is_empty());
     }
 

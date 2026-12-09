@@ -69,6 +69,11 @@ log = "0.4"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The SVG rasteriser's Job object (`model::svg_raster`): a memory and CPU
+# limit, and death with the shell. Already in the graph (0.61).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_Debug"] }
+
 [dev-dependencies]
 # The streaming search's walk gate and phase trace (model::quick_open tests),
 # and the interrupted-replacement seed File recovery's tests restore

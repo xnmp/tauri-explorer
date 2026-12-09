@@ -2003,6 +2003,7 @@ impl PreviewView {
             picture::evict_document(&document, window, cx);
         }
         let mut evictions = std::mem::take(&mut self.evictions);
+        evictions.sort_unstable();
         evictions.dedup();
         for path in evictions {
             picture::evict(&path, window, cx);

@@ -14,8 +14,9 @@
 //! as they arrive, and holds no more than the budget at its peak. A still
 //! decodes straight from the file into one buffer, converted to RGBA and
 //! oriented in place; an SVG's source is capped before it is parsed, it is
-//! parsed once, by the rasterising worker (`model::svg_worker`), and its
-//! filters' work is bounded before it renders. What a decode keeps is
+//! parsed once, in the rasteriser's child process (`model::svg_raster`,
+//! whose hard limits are the guard), and its filters' work is bounded
+//! before it renders, as a first guess. What a decode keeps is
 //! counted from what it produced ([`decoded_pixels`]), never from a
 //! header.
 
@@ -173,7 +174,8 @@ pub fn probe(bytes: &[u8]) -> Result<Probe, NoPicture> {
 
 /// A raster's size from its header, refused when its plan is (the decode
 /// plans again from what it reads, and that plan is the guard). A JPEG's
-/// decoder reads its whole input, so it is given the header alone.
+/// decoder reads its whole input, so its size comes from its frame header
+/// (`SOFn`) instead, found by seeking over the segments before it.
 fn probe_raster<R: BufRead + Seek>(
     head: &[u8],
     len: u64,
@@ -189,12 +191,12 @@ fn probe_raster<R: BufRead + Seek>(
             )
         }
         None if format == ImageFormat::Jpeg => {
-            let decoder = raster_decoder(Cursor::new(head), format)?;
-            let held = jpeg_held(Cursor::new(head), len)?;
-            let canvas = decoder.dimensions();
+            // Its frame header, wherever its metadata puts it.
+            let frame = jpeg_frame(input).ok_or(NoPicture)?;
+            let held = len.saturating_add(frame.coefficient_bytes());
             (
-                canvas,
-                image_budget::plan_still(canvas, decoder.total_bytes(), held),
+                frame.size,
+                image_budget::plan_still(frame.size, frame.native_bytes(), held),
             )
         }
         None => {
@@ -243,19 +245,20 @@ fn probe_svg(head: &[u8]) -> Result<Probe, NoPicture> {
 /// What a JPEG's decoder holds beside the picture, from its frame header
 /// read off `input`: its copy of the `len` bytes it decodes and, when
 /// progressive, its coefficients.
-fn jpeg_held(input: impl Read, len: u64) -> Result<u64, NoPicture> {
+fn jpeg_held(input: impl Read + Seek, len: u64) -> Result<u64, NoPicture> {
     let frame = jpeg_frame(input).ok_or(NoPicture)?;
     Ok(len.saturating_add(frame.coefficient_bytes()))
 }
 
-/// The frame header (`SOFn`) of the JPEG `input` holds, reading its
-/// segments up to it; `None` when there is none before the scan.
-fn jpeg_frame(input: impl Read) -> Option<JpegFrame> {
+/// The frame header (`SOFn`) of the JPEG `input` holds, walking its
+/// segments up to it and seeking over each body (metadata can run to
+/// megabytes); `None` when there is none before the scan.
+fn jpeg_frame(input: impl Read + Seek) -> Option<JpegFrame> {
     fn byte(input: &mut impl Read) -> Option<u8> {
         let mut b = [0u8; 1];
         input.read_exact(&mut b).ok().map(|_| b[0])
     }
-    let mut input = BufReader::new(input);
+    let mut input = BufReader::with_capacity(4096, input);
     if (byte(&mut input)?, byte(&mut input)?) != (0xFF, 0xD8) {
         return None;
     }
@@ -275,22 +278,25 @@ fn jpeg_frame(input: impl Read) -> Option<JpegFrame> {
             0xD9 | 0xDA => return None,
             _ => {}
         }
-        let len = u16::from_be_bytes([byte(&mut input)?, byte(&mut input)?]) as u64;
-        let body = len.checked_sub(2)?;
+        let len = u16::from_be_bytes([byte(&mut input)?, byte(&mut input)?]) as i64;
+        let body = len.checked_sub(2).filter(|b| *b >= 0)?;
         // Segments outside the SOFn range are skipped unread.
         if !(0xC0..=0xCF).contains(&marker) {
-            std::io::copy(&mut (&mut input).take(body), &mut std::io::sink()).ok()?;
+            input.seek_relative(body).ok()?;
             continue;
         }
         let mut payload = Vec::new();
-        (&mut input).take(body).read_to_end(&mut payload).ok()?;
+        (&mut input)
+            .take(body as u64)
+            .read_to_end(&mut payload)
+            .ok()?;
         if let Some(frame) = JpegFrame::parse(marker, &payload) {
             return Some(frame);
         }
     }
 }
 
-// ── The decode: one read, within the budget// ── The decode: one read, within the budget ───────────────────────────────
+// ── The decode: one read, within the budget ───────────────────────────────
 
 /// Reads the picture at `path` once for drawing: a raster decoded within
 /// the budget, or SVG source for [`render_svg`].
@@ -344,7 +350,7 @@ pub fn load_bytes(bytes: Vec<u8>) -> Result<Loaded, NoPicture> {
                 // decoder copies them.
                 let len = bytes.len() as u64;
                 let held = match format {
-                    ImageFormat::Jpeg => len.saturating_add(jpeg_held(bytes.as_slice(), len)?),
+                    ImageFormat::Jpeg => len.saturating_add(jpeg_held(Cursor::new(&bytes), len)?),
                     _ => len,
                 };
                 decode_still(raster_decoder(Cursor::new(&bytes), format)?, held)
@@ -1156,13 +1162,13 @@ mod tests {
     #[test]
     fn a_progressive_jpeg_plans_for_its_coefficients() {
         let bytes = include_bytes!("../../tests/fixtures/progressive-444.jpg");
-        let frame = jpeg_frame(bytes.as_slice()).unwrap();
+        let frame = jpeg_frame(Cursor::new(bytes)).unwrap();
         assert!(frame.progressive);
         assert_eq!(frame.size, (3000, 2000));
         assert_eq!(frame.sampling, [(1, 1); 3]);
         let len = bytes.len() as u64;
         assert_eq!(
-            jpeg_held(bytes.as_slice(), len),
+            jpeg_held(Cursor::new(bytes), len),
             Ok(len + 375 * 250 * 3 * 128)
         );
         let sequential = {
@@ -1172,13 +1178,95 @@ mod tests {
                 .unwrap();
             out
         };
-        assert_eq!(jpeg_held(sequential.as_slice(), 9), Ok(9), "the file only");
         assert_eq!(
-            jpeg_held(&b"\xFF\xD8\xFF\xDA"[..], 4),
+            jpeg_held(Cursor::new(&sequential), 9),
+            Ok(9),
+            "the file only"
+        );
+        assert_eq!(
+            jpeg_held(Cursor::new(b"\xFF\xD8\xFF\xDA"), 4),
             Err(NoPicture),
             "no frame"
         );
-        assert_eq!(jpeg_held(&b"GIF89a"[..], 6), Err(NoPicture));
+        assert_eq!(jpeg_held(Cursor::new(b"GIF89a"), 6), Err(NoPicture));
+    }
+
+    /// A baseline `w`×`h` JPEG with `count` `marker` segments after its
+    /// SOI, each `body` bytes starting with `prefix` (metadata as cameras
+    /// and editors write it).
+    fn jpeg_with(w: u32, h: u32, marker: u8, prefix: &[u8], body: usize, count: usize) -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_pixel(w, h, image::Rgb([200, 10, 10]))
+            .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .unwrap();
+        let mut out = jpeg[..2].to_vec();
+        for i in 0..count {
+            out.extend([0xFF, marker]);
+            out.extend(((body + 2) as u16).to_be_bytes());
+            let mut payload = prefix.to_vec();
+            if prefix.starts_with(b"ICC_PROFILE") {
+                payload.extend([i as u8 + 1, count as u8]);
+            }
+            payload.resize(body, 0x20);
+            out.extend(payload);
+        }
+        out.extend(&jpeg[2..]);
+        out
+    }
+
+    /// Metadata past the first MiB (a long Exif/XMP block, extended XMP,
+    /// a large ICC profile, Photoshop's APP13) leaves the frame header out
+    /// of the probe's head: the probe walks to it, seeking over segment
+    /// bodies rather than reading them, and both the probe and the decode
+    /// see the picture.
+    #[test]
+    fn a_jpeg_whose_metadata_passes_the_head_still_probes_and_decodes() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            (
+                "app1",
+                0xE1,
+                &b"http://ns.adobe.com/xap/1.0/\0"[..],
+                65_533,
+                17,
+            ),
+            (
+                "xmp-extension",
+                0xE1,
+                b"http://ns.adobe.com/xmp/extension/\0",
+                65_533,
+                60,
+            ),
+            ("icc", 0xE2, b"ICC_PROFILE\0", 65_533, 20),
+            ("app13", 0xED, b"Photoshop 3.0\0", 65_533, 18),
+        ];
+        for (name, marker, prefix, body, count) in cases {
+            let bytes = jpeg_with(40, 24, marker, prefix, body, count);
+            assert!(bytes.len() as u64 > HEADER_BYTES, "{name}");
+            let path = dir.path().join(format!("{name}.jpg"));
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(
+                probe_file(&path).map(|p| p.pixels),
+                Ok(Some((40, 24))),
+                "{name}"
+            );
+            let Ok(Loaded::Frames(frames)) = load_file(&path) else {
+                panic!("{name} decodes");
+            };
+            assert_eq!(frames[0].buffer().dimensions(), (40, 24), "{name}");
+
+            let mut counting = Counting {
+                inner: Cursor::new(&bytes),
+                read: 0,
+            };
+            assert!(jpeg_frame(&mut counting).is_some(), "{name}");
+            assert!(
+                counting.read < bytes.len() as u64 / 8,
+                "{name}: read {} bytes of {} to find the frame",
+                counting.read,
+                bytes.len()
+            );
+        }
     }
 
     /// An animated WebP of 64×64 frames: its first `VP8X` names `canvas`,

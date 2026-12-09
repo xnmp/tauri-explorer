@@ -489,6 +489,13 @@ impl JpegFrame {
         })
     }
 
+    /// The bytes its decoder writes: one per pixel for a grey picture,
+    /// else three (RGB; CMYK is converted).
+    pub fn native_bytes(&self) -> u64 {
+        let channels = if self.sampling.len() == 1 { 1 } else { 3 };
+        self.size.0 as u64 * self.size.1 as u64 * channels
+    }
+
     /// The coefficients a progressive decode keeps for the whole picture
     /// before it draws any of it (zune-jpeg: an `i16` per coefficient, 64
     /// per 8×8 block, padded to whole MCUs); none for a sequential one,

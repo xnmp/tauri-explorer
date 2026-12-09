@@ -64,7 +64,7 @@ Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar
 | 20 | **FO2** | Recovery, listing and watcher lifetimes | 14 | 0 | 3 | 17 | T |
 | 21 | **TM** | Terminal | 2 | 4 | 19 | 25 | T+R |
 | 22 | **PL** | Plugins, AI and extensions | 5 | 0 | 13 | 18 | T |
-| 23 | **RD** | Reports, diagnostics, crash and updater | 10 | 5 | 15 | 30 | T |
+| 23 | **RD** | Reports, diagnostics, crash and updater | 10 | 6 | 15 | 31 | T |
 | 24 | **OS** | OS integration: volumes, Google Drive, Open with, macOS | 9 | 0 | 16 | 25 | T+R |
 | 25 | **WP** | Windows, WSL and path portability | 0 | 0 | 27 | 27 | T+R |
 | 25b | **RN2** | Reopened N/A rows (2026-12-09) | 0 | 14 | 0 | 14 | T |
@@ -887,6 +887,7 @@ Report Issue residuals, slow-load diagnostics, crash notice, and the auto-update
 | `PS-50` | Report attachments (polish #50) | Open | The dialog does not re-probe the clipboard while it stays open (the WebView probes on open too). | T |
 | `RM-32` | Reports (README not-ported) | Open | GitHub-token route and Open Logs Folder. | T |
 | `RM-33` | Reports (README not-ported) | Open | Image thumbnails in the attachment list. | T |
+| `RD-R1` | App log file (`tauri_plugin_log`, `<app log dir>/tauri-explorer.log`) | Open | Found in batch W2 (2026-12-09): the GPUI shell has no persistent log. Its only logger is the in-memory Report Issue ring, installed inside `ui::run`, so early messages (the single-instance stuck-owner error) reach stderr only, and nothing survives for Report Issue, crash notices or slow-load diagnostics after exit. Port the WebView's log file: same directory, rotation and levels as the app's `tauri_plugin_log` setup, installed before anything logs; the ring keeps chaining. | Log file written from process start; T |
 
 Scar rows (15):
 

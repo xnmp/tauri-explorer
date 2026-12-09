@@ -1101,7 +1101,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:029 | Enter/Ctrl+Enter commit, no bubbling to list. | RULE | HONOURED-TESTED | tests/ui_git.rs:350 enter_commits_the_staged_changes_with_the_message; scm.rs keeps input outside FILE_LIST. |
 | A:030 | SCM gated by git setting. | RULE | HONOURED-UNTESTED | GPUI opens panel by turning indicators on (ui_git.rs:300 opening_the_panel_turns_the_indicators_on); no SCM-visible-while-off state. |
 | A:031 | fix/recent-folders-hover-height (#91): X button overlay on long names | N/A-WEBVIEW | - | CSS positioning |
-| A:032 | each toggle setting has a command. | RULE | FEATURE-NOT-PORTED | domain/commands.rs lacks confirmDelete/manually-hidden/quickOpenDebug toggles; settings UI in progress. |
+| A:032 | each toggle setting has a command. | RULE | HONOURED-TESTED | batch ST: `domain::commands::tests::every_settings_switch_has_a_palette_toggle` (every switch row has a palette toggle except the WebView's own exemptions), `ui_settings::palette_toggles_flip_every_generated_setting` |
 | A:033 | fix/rename-layout-shift (#86): Inline rename input shifts layout | N/A-WEBVIEW | - | CSS padding/border |
 | A:034 | drop non-existent recents after mutations. | RULE | HONOURED-TESTED | Fixed in `ff0a983d5` (2026-12-06). Guarded by `tests/ui_workspace.rs::recent_follows_file_opens_and_drops_vanished_folders`, `model::store::tests::prune_drops_missing_paths_from_both_histories`; each fails with the fix reverted. Pruned off the UI thread on Quick Open, window activation, startup and after delete/move. Review follow-up `634a45828`: one prune in flight; requests meanwhile share one follow-up run (`domain::coalesce`). |
 | A:035 | Alt+M B sidebar, Alt+M G SCM distinct. | RULE | HONOURED-UNTESTED | domain/commands.rs:345,396 (toggleSidebar, toggleScmPanel). |
@@ -1987,7 +1987,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `39ac230e7` | fix: complete score breakdown in QuickOpen debug + fix e2e tests (#fix/quickopen-debug-settings) | DUP | - | Part of C:3b5f07426. |
 | `e4bd5fddc` | fix: update e2e tests for Quick Access → Bookmarks rename | N/A-INFRA | - | Test update. |
 | `f12b38e34` | fix: show base fuzzy score in QuickOpen debug breakdown | DUP | - | Part of C:3b5f07426. |
-| `3b5f07426` | fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings) | RULE | FEATURE-NOT-PORTED | Diagnostic score breakdown not in GPUI picker (grep none). |
+| `3b5f07426` | fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings) | RULE | HONOURED-TESTED | batch ST: `ui_settings::the_quick_open_debug_row_shows_the_score_breakdown` (the Quick Open Debug setting shows each result's nonzero score components), `ui_workspace::quick_open_alt_d_shows_the_score_breakdown` |
 | `4d72bc51a` | fix: QuickOpen debug as settings toggle with full score breakdown | DUP | - | Same as C:3b5f07426. |
 | `da029d102` | fix: miller columns reactively respect showHidden setting | RULE | HONOURED-TESTED | tests/ui_miller.rs hidden_folders_follow_the_hidden_setting. |
 | `7d1d8a288` | fix: miller columns show only directories (#feat/miller-view) | RULE | HONOURED-TESTED | Same as A:112 (toggling_shows_the_ancestor_columns_left_of_the_list). |

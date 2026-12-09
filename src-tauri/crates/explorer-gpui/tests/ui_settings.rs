@@ -161,6 +161,13 @@ fn click(cx: &mut TestAppContext, fx: &Fixture, id: &str) {
     settle(cx, fx);
 }
 
+/// Picks `value` from the dropdown of the Settings row `row` (opens its
+/// list, then clicks the option).
+fn choose(cx: &mut TestAppContext, fx: &Fixture, row: &str, value: &str) {
+    click(cx, fx, &format!("setting-select-{row}"));
+    click(cx, fx, &format!("setting-opt-{row}-{value}"));
+}
+
 fn exists(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> bool {
     bounds(cx, fx, id).is_some()
 }
@@ -361,7 +368,7 @@ fn theme_and_zoom_rows_restyle_the_window_and_persist(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
     assert!(!cx.read(|cx| Tokens::get(cx).t.dark));
-    click(cx, &fx, "setting-opt-theme-dark");
+    choose(cx, &fx, "theme", "dark");
     assert!(
         cx.read(|cx| Tokens::get(cx).t.dark),
         "the window turns dark"
@@ -373,7 +380,7 @@ fn theme_and_zoom_rows_restyle_the_window_and_persist(cx: &mut TestAppContext) {
     assert_eq!(file["theme"], Value::from("dark"));
     assert_eq!(file["zoomLevel"], Value::from(110));
     // System follows the window's appearance (light in the test platform).
-    click(cx, &fx, "setting-opt-theme-system");
+    choose(cx, &fx, "theme", "system");
     assert!(!cx.read(|cx| Tokens::get(cx).t.dark));
     let restarted = reloaded(&fx).settings;
     assert_eq!(
@@ -408,7 +415,7 @@ fn default_view_applies_to_new_tabs(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
     type_text(cx, &fx, "default view");
-    click(cx, &fx, "setting-opt-default-view-tiles");
+    choose(cx, &fx, "default-view", "tiles");
     keys(cx, &fx, "escape");
     keys(cx, &fx, "escape");
     run(cx, &fx, CommandId::NewTab);
@@ -443,7 +450,7 @@ fn nav_bar_button_rows_add_and_remove_buttons(cx: &mut TestAppContext) {
 fn recent_items_stepper_clamps_to_its_bounds(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
-    type_text(cx, &fx, "recent items");
+    type_text(cx, &fx, "Recent Items in Sidebar");
     assert_eq!(texts_in(cx, &fx, "setting-value-recent-items"), ["6"]);
     for _ in 0..8 {
         click(cx, &fx, "setting-dec-recent-items");
@@ -548,7 +555,7 @@ fn the_webview_settings_file_is_shared_and_its_other_keys_survive(cx: &mut TestA
     assert!(texts_in(cx, &fx, "setting-theme")
         .iter()
         .any(|t| t == "Theme"));
-    click(cx, &fx, "setting-opt-theme-light");
+    choose(cx, &fx, "theme", "light");
     let file = settings_file(&fx);
     assert_eq!(file["theme"], Value::from("light"));
     assert_eq!(
@@ -833,6 +840,400 @@ fn settings_rows_span_the_dialog_and_controls_align(cx: &mut TestAppContext) {
         (centre - window.width / 2.).abs() < px(2.),
         "the dialog is centred"
     );
+}
+
+/// RM-26, RM-28 (`new-features.spec.ts` "theme selector shows available
+/// themes"): the Theme row is a dropdown of every theme the picker offers,
+/// and a choice from it restyles the window and persists.
+#[gpui_kit::test]
+fn the_theme_dropdown_offers_every_theme_and_applies_the_choice(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    assert!(
+        !exists(cx, &fx, "setting-options-theme"),
+        "closed until clicked"
+    );
+    click(cx, &fx, "setting-select-theme");
+    let offered = texts_in(cx, &fx, "setting-options-theme");
+    let catalog: Vec<String> = cx.read(|cx| {
+        AppState::get(cx)
+            .themes
+            .themes()
+            .iter()
+            .map(|t| t.name.clone())
+            .collect()
+    });
+    assert!(catalog.len() > 3, "{catalog:?}");
+    for name in &catalog {
+        assert!(offered.contains(name), "{name} offered: {offered:?}");
+    }
+    assert!(offered.iter().any(|t| t.to_lowercase().contains("hacker")));
+    click(cx, &fx, "setting-opt-theme-hacker");
+    assert!(
+        !exists(cx, &fx, "setting-options-theme"),
+        "a choice closes the list"
+    );
+    assert_eq!(settings_file(&fx)["theme"], Value::from("hacker"));
+    assert_eq!(reloaded(&fx).settings.theme, "hacker");
+    let shown = texts_in(cx, &fx, "setting-select-theme");
+    assert!(
+        shown.iter().any(|t| t.to_lowercase().contains("hacker")),
+        "{shown:?}"
+    );
+    assert!(
+        cx.read(|cx| Tokens::get(cx).t.dark),
+        "Hacker is a dark theme"
+    );
+}
+
+/// RM-28: choice rows are dropdowns: Escape closes an open list before it
+/// closes the dialog, and an outside click closes it without choosing.
+#[gpui_kit::test]
+fn a_dropdown_closes_on_escape_or_an_outside_click_without_choosing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "default view");
+    click(cx, &fx, "setting-select-default-view");
+    assert_eq!(
+        texts_in(cx, &fx, "setting-options-default-view"),
+        ["Details", "List", "Tiles"]
+    );
+    keys(cx, &fx, "escape");
+    assert!(!exists(cx, &fx, "setting-options-default-view"));
+    assert_eq!(overlay(cx, &fx), Some("settings"), "the dialog stays");
+    click(cx, &fx, "setting-select-default-view");
+    click(cx, &fx, "settings-filter");
+    assert!(!exists(cx, &fx, "setting-options-default-view"));
+    assert_eq!(settings_file_or_empty(&fx).get("viewMode"), None);
+    assert_rows_span_and_align(
+        cx,
+        &fx,
+        "settings-body",
+        &[(
+            "setting-default-view".into(),
+            "setting-control-default-view".into(),
+        )],
+    );
+}
+
+/// Sets the Settings filter (as typing into it would), so a row below the
+/// fold is in view.
+fn filter_settings(cx: &mut TestAppContext, fx: &Fixture, query: &str) {
+    let ws = fx.ws.clone();
+    cx.update_window(fx.handle, |_, w, cx| {
+        if let Some(Overlay::Settings(v)) = ws.read(cx).overlay().cloned() {
+            v.update(cx, |v, cx| v.set_query(query, w, cx));
+        }
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn settings_file_or_empty(fx: &Fixture) -> serde_json::Map<String, Value> {
+    fs::read(fx.config.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+/// RM-28: Preview Font Size is a slider (8-24, `SettingsDialog.svelte`):
+/// a press on the track sets the size there, the description names it, and
+/// it persists.
+#[gpui_kit::test]
+fn preview_font_size_is_a_slider(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "preview font");
+    let track = bounds(cx, &fx, "setting-slider-preview-font-size").expect("a slider");
+    assert!(
+        (track.size.width - px(140.)).abs() < px(1.),
+        "`.range-input` is 140px: {track:?}"
+    );
+    assert!(
+        !exists(cx, &fx, "setting-inc-preview-font-size"),
+        "not a stepper"
+    );
+    let id = ElementId::from(SharedString::from("setting-slider-preview-font-size"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(track.size.width - px(1.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.preview_font_size),
+        24.0
+    );
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(px(0.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.preview_font_size),
+        8.0
+    );
+    assert!(texts_in(cx, &fx, "setting-preview-font-size")
+        .iter()
+        .any(|t| t.ends_with("(8px)")));
+    assert_eq!(settings_file(&fx)["previewFontSize"], Value::from(8.0));
+}
+
+/// RM-25: every row the WebView's Settings offers appears, rows for
+/// features this shell has not ported included, each wired to its key in
+/// the shared `settings.json`.
+#[gpui_kit::test]
+fn the_webview_only_rows_appear_and_store_their_settings(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    for id in [
+        "icon-theme",
+        "auto-enter-single-subdir",
+        "auto-update",
+        "default-pane-layout",
+        "show-manually-hidden",
+        "quick-open-debug",
+        "warm-window",
+        "background-opacity",
+        "background-image",
+        "terminal-app",
+        "ffmpeg-path",
+    ] {
+        assert!(exists(cx, &fx, &format!("setting-{id}")), "{id} has a row");
+    }
+    // Switches.
+    for (query, id) in [
+        ("Install Updates Automatically", "auto-update"),
+        ("Auto-Enter Single Subfolder", "auto-enter-single-subdir"),
+        ("Pre-warm New Windows", "warm-window"),
+    ] {
+        filter_settings(cx, &fx, query);
+        click(cx, &fx, &format!("setting-toggle-{id}"));
+    }
+    let file = settings_file(&fx);
+    assert_eq!(
+        (
+            &file["autoUpdate"],
+            &file["autoEnterSingleSubdir"],
+            &file["warmWindow"]
+        ),
+        (&Value::Bool(false), &Value::Bool(true), &Value::Bool(false))
+    );
+    // Dropdowns.
+    filter_settings(cx, &fx, "Icon Theme");
+    choose(cx, &fx, "icon-theme", "minimal");
+    assert_eq!(settings_file(&fx)["iconTheme"], Value::from("minimal"));
+    filter_settings(cx, &fx, "Terminal Application");
+    click(cx, &fx, "setting-select-terminal-app");
+    assert_eq!(
+        texts_in(cx, &fx, "setting-options-terminal-app")
+            .first()
+            .map(String::as_str),
+        Some("Auto-detect")
+    );
+    keys(cx, &fx, "escape");
+    // The wallpaper field saves on Enter, then Wallpaper Blur appears; the
+    // clear button empties both.
+    filter_settings(cx, &fx, "Background Image");
+    assert!(!exists(cx, &fx, "setting-wallpaper-blur"));
+    click(cx, &fx, "setting-text-background-image");
+    type_text(cx, &fx, "/pictures/wall.png");
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        settings_file(&fx)["backgroundImage"],
+        Value::from("/pictures/wall.png")
+    );
+    assert!(
+        exists(cx, &fx, "setting-wallpaper-blur"),
+        "blur shows with a wallpaper"
+    );
+    click(cx, &fx, "setting-clear-background-image");
+    assert_eq!(settings_file(&fx)["backgroundImage"], Value::from(""));
+    assert!(!exists(cx, &fx, "setting-wallpaper-blur"));
+    // A field also saves when it loses focus.
+    // Focus and blur reach their listeners only in an active window.
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    filter_settings(cx, &fx, "ffmpeg for video");
+    click(cx, &fx, "setting-text-ffmpeg-path");
+    type_text(cx, &fx, "/opt/ffmpeg");
+    click(cx, &fx, "settings-filter");
+    assert_eq!(settings_file(&fx)["ffmpegPath"], Value::from("/opt/ffmpeg"));
+    let restarted = reloaded(&fx).settings;
+    assert_eq!(
+        (
+            restarted.icon_theme.as_str(),
+            restarted.ffmpeg_path.as_str(),
+            restarted.auto_update
+        ),
+        ("minimal", "/opt/ffmpeg", false)
+    );
+    filter_settings(cx, &fx, "");
+    assert_rows_span_and_align(
+        cx,
+        &fx,
+        "settings-body",
+        &[
+            "icon-theme",
+            "auto-update",
+            "ffmpeg-path",
+            "background-image",
+            "terminal-app",
+        ]
+        .iter()
+        .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
+        .collect::<Vec<_>>(),
+    );
+}
+
+/// The New Pane Layout row decides where New Pane puts the pane (#228):
+/// dwindle splits a wide window sideways, Split Down always stacks.
+#[gpui_kit::test]
+fn the_new_pane_layout_row_places_new_panes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let second = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, _| {
+            let rects = ws.workspace().active_tab().root.rects();
+            let (_, x, y, _, _) = rects[1];
+            (x > 0.01, y > 0.01)
+        })
+    };
+    run(cx, &fx, CommandId::NewPane);
+    assert_eq!(
+        second(cx),
+        (true, false),
+        "dwindle: beside, in a wide window"
+    );
+    run(cx, &fx, CommandId::ClosePane);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "new pane layout");
+    choose(cx, &fx, "default-pane-layout", "down");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(settings_file(&fx)["defaultPaneLayout"], Value::from("down"));
+    run(cx, &fx, CommandId::NewPane);
+    assert_eq!(second(cx), (false, true), "Split Down: below");
+}
+
+/// RM-27 (`new-features.spec.ts` "all settings reset"): Reset All Settings
+/// asks first (Cancel keeps everything), then returns every setting to its
+/// default, in the window and the shared file, keeping custom shortcuts.
+#[gpui_kit::test]
+fn reset_all_settings_restores_the_defaults_after_confirming(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    filter_settings(cx, &fx, "refresh");
+    click(cx, &fx, "setting-toggle-nav-refresh");
+    filter_settings(cx, &fx, "Show Hidden Files");
+    click(cx, &fx, "setting-toggle-show-hidden");
+    filter_settings(cx, &fx, "");
+    choose(cx, &fx, "theme", "dark");
+    cx.update(|cx| {
+        let mut ov = AppState::get(cx).store.keybindings.clone();
+        ov.insert("navigation.goUp".into(), Some("Ctrl+Shift+Y".into()));
+        AppState::set_keybindings(cx, ov);
+    });
+    assert!(names(cx, &fx).contains(&".hidden".to_string()));
+    click(cx, &fx, "settings-reset-all");
+    assert!(exists(cx, &fx, "confirm-ok"), "asks first");
+    click(cx, &fx, "confirm-cancel");
+    assert!(
+        cx.read(|cx| AppState::get(cx).settings.show_hidden),
+        "Cancel keeps it"
+    );
+    click(cx, &fx, "settings-reset-all");
+    click(cx, &fx, "confirm-ok");
+    let now = cx.read(|cx| AppState::get(cx).settings.clone());
+    let mut defaults = explorer_gpui::domain::settings::Settings::default();
+    defaults.sanitize();
+    assert_eq!(now, defaults);
+    assert!(
+        !names(cx, &fx).contains(&".hidden".to_string()),
+        "the listing follows"
+    );
+    assert!(!cx.read(|cx| Tokens::get(cx).t.dark), "back to light");
+    let file = settings_file(&fx);
+    assert_eq!(file["showHidden"], Value::Bool(false));
+    assert_eq!(file["navBarButtons"]["refresh"], Value::Bool(false));
+    assert_eq!(reloaded(&fx).settings, defaults, "survives a restart");
+    assert_eq!(
+        reloaded(&fx).store.keybindings.get("navigation.goUp"),
+        Some(&Some("Ctrl+Shift+Y".to_string())),
+        "shortcuts are not settings"
+    );
+    assert_eq!(overlay(cx, &fx), Some("settings"));
+}
+
+/// A:032, RM-22: every switch in Settings has a palette command, and each
+/// generated toggle flips its setting and persists it.
+#[gpui_kit::test]
+fn palette_toggles_flip_every_generated_setting(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::{setting_toggle, spec};
+    let fx = fixture(cx);
+    let generated = [
+        CommandId::ToggleRowThumbnails,
+        CommandId::ToggleConfirmDelete,
+        CommandId::ToggleRecycleBin,
+        CommandId::ToggleQuickOpenDebug,
+        CommandId::ToggleYaziNavigation,
+        CommandId::ToggleAutoEnterSingleSubdir,
+        CommandId::ToggleTabTitleGitRoot,
+        CommandId::TogglePremiumTheme,
+        CommandId::ToggleTerminalFollowsExplorer,
+        CommandId::ToggleExplorerFollowsTerminal,
+        CommandId::ToggleAutoUpdate,
+        CommandId::ToggleOsRecentSources,
+    ];
+    for id in generated {
+        let key = setting_toggle(id).expect("a settings toggle");
+        let before = cx.read(|cx| AppState::get(cx).settings.get(key));
+        run(cx, &fx, id);
+        let after = cx.read(|cx| AppState::get(cx).settings.get(key));
+        assert_ne!(before, after, "{} flips its setting", spec(id).label);
+        assert_eq!(
+            reloaded(&fx).settings.get(key),
+            after,
+            "{} persists",
+            spec(id).label
+        );
+    }
+    // RM-22: Date opened's OS source is reachable from the palette.
+    run(cx, &fx, CommandId::CommandPalette);
+    type_text(cx, &fx, "os recent files");
+    let rows = fx.ws.read_with(cx, |ws, cx| {
+        ws.picker()
+            .map(|p| p.read(cx).item_labels())
+            .unwrap_or_default()
+    });
+    assert!(
+        rows.iter()
+            .any(|l| l == "Toggle Use OS Recent Files for Date Opened"),
+        "{rows:?}"
+    );
+}
+
+/// C:3b5f07426: QuickOpen Debug Scores is a Settings switch, and it shows
+/// Quick Open's score breakdown.
+#[gpui_kit::test]
+fn the_quick_open_debug_row_shows_the_score_breakdown(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "quickopen debug");
+    click(cx, &fx, "setting-toggle-quick-open-debug");
+    assert_eq!(settings_file(&fx)["quickOpenDebug"], Value::Bool(true));
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "alpha");
+    let lines = texts_in(cx, &fx, "quick-open-debug-0");
+    assert!(lines.iter().any(|l| l.starts_with("name:")), "{lines:?}");
 }
 
 // ── Keyboard Shortcuts editor ─────────────────────────────────────────────
@@ -1266,4 +1667,27 @@ fn a_missing_layout_explains_its_fallback_and_resets_to_default(cx: &mut TestApp
         !exists(cx, &fx, "setting-layout-reset"),
         "nothing left to reset"
     );
+}
+
+/// LB:settings-toggle-styling (`settings-toggle-styling.spec.ts`): the
+/// Premium Theme Effects row's switch is a complete 44x24 track with an
+/// 18px knob 2px inside its border, which moves 20px to the right and
+/// changes colour when turned on; the choice is saved.
+#[gpui_kit::test]
+fn the_premium_theme_switch_is_a_complete_switch_that_slides_on(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    filter_settings(cx, &fx, "Premium Theme Effects");
+    let track = bounds(cx, &fx, "setting-toggle-premium-theme").expect("the switch");
+    let off = bounds(cx, &fx, "setting-toggle-premium-theme-knob").expect("its knob");
+    assert_eq!((track.size.width, track.size.height), (px(44.), px(24.)));
+    assert_eq!((off.size.width, off.size.height), (px(18.), px(18.)));
+    // 1px border, then the WebView's 2px inset.
+    assert_eq!(off.origin.y - track.origin.y, px(3.));
+    assert_eq!(off.origin.x - track.origin.x, px(3.));
+    click(cx, &fx, "setting-toggle-premium-theme");
+    assert_eq!(settings_file(&fx)["premiumTheme"], Value::from(true));
+    let on = bounds(cx, &fx, "setting-toggle-premium-theme-knob").expect("its knob");
+    assert_eq!(on.origin.x - off.origin.x, px(20.), "the knob slides right");
+    assert_eq!((on.size.width, on.size.height), (px(18.), px(18.)));
 }

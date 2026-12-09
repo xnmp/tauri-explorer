@@ -445,7 +445,7 @@ A:028	archive	fix/git-scm-layout-shift-hover (#94): SCM row hover shift	SCM row 
 A:029	archive	fix/git-scm-amend-enter-empty-message (#99): Enter key in commit textarea	Enter in commit textarea must not bubble	commit,enter,textarea,propagation	RULE	HONOURED-TESTED	-	scm
 A:030	archive	fix/disable-git-source-control-option (#92): Fully disable git SCM	Fully disable git SCM when showGitStatus off	git off,scm hidden,diff view,fallback	RULE	HONOURED-UNTESTED	-	scm
 A:031	archive	fix/recent-folders-hover-height (#91): X button overlay on long names	Recents remove button overlay	hover,x button,wrap,recent	N/A-WEBVIEW	-	-	sidebar-bookmarks
-A:032	archive	fix/command-palette-toggle-settings (#87): All toggleable settings in command palette	Every boolean setting needs a palette toggle command	palette,toggle,settings,confirm delete	RULE	FEATURE-NOT-PORTED	-	palette-commands
+A:032	archive	fix/command-palette-toggle-settings (#87): All toggleable settings in command palette	Every boolean setting needs a palette toggle command	palette,toggle,settings,confirm delete	RULE	HONOURED-TESTED	domain::commands::tests::every_settings_switch_has_a_palette_toggle	palette-commands
 A:033	archive	fix/rename-layout-shift (#86): Inline rename input shifts layout	Inline rename input must not shift row height	rename,layout shift,input	N/A-WEBVIEW	-	-	file-list-views
 A:034	archive	fix/recent-folders-stale-entries (#85): Reactive pruning of recent folders	Prune recent folders after file mutations	recent,stale,deleted folder,frecency	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:035	archive	refactor/scm-as-its-own-activity-bar-panel-under-alt-m-g (#74): Two new chorded view-focus commands	Separate focus-files vs focus-SCM view chords	alt+m g,alt+m b,sidebar,scm focus	RULE	HONOURED-UNTESTED	-	keybindings
@@ -1326,7 +1326,7 @@ C:9521811e3	commit	fix: only show nonzero score components in QuickOpen debug	de
 C:39ac230e7	commit	fix: complete score breakdown in QuickOpen debug + fix e2e tests (#fix/quickopen-debug-settings)	debug overlay	quick open,debug,score	DUP	-	-	quick-open
 C:e4bd5fddc	commit	fix: update e2e tests for Quick Access → Bookmarks rename	e2e selectors	e2e,rename,bookmarks	N/A-INFRA	-	-	other
 C:f12b38e34	commit	fix: show base fuzzy score in QuickOpen debug breakdown	debug overlay	quick open,debug,score	DUP	-	-	quick-open
-C:3b5f07426	commit	fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings)	settings toggle showing scores	quick open,debug,score breakdown	RULE	FEATURE-NOT-PORTED	-	quick-open
+C:3b5f07426	commit	fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings)	settings toggle showing scores	quick open,debug,score breakdown	RULE	HONOURED-TESTED	ui_settings::the_quick_open_debug_row_shows_the_score_breakdown	quick-open
 C:4d72bc51a	commit	fix: QuickOpen debug as settings toggle with full score breakdown	duplicate of 3b5f07426	quick open,debug	DUP	-	-	quick-open
 C:da029d102	commit	fix: miller columns reactively respect showHidden setting	miller hidden filter	miller,hidden,setting	RULE	HONOURED-TESTED	-	miller-columns
 C:7d1d8a288	commit	fix: miller columns show only directories (#feat/miller-view)	miller filter	miller,directories only	RULE	HONOURED-TESTED	-	miller-columns

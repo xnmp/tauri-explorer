@@ -236,7 +236,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `navigation.spec.ts` | Ported | type_ahead_enter_and_up_round_trip; Back/Forward/Up; F5 Refresh bound (untested) |
 | `navigation-hover-feedback.spec.ts` | Partial | Breadcrumbs navigate; CSS hover settling not applicable |
 | `navigation-shortcut-tooltips.spec.ts` | Partial | Nav tooltips show the effective shortcut, so rebound and unbound commands are advertised correctly; unverified by a test |
-| `new-features.spec.ts` | Partial | Status bar, bookmarks and nav buttons covered; nav-button and status-bar rows in Settings (nav_bar_button_rows_add_and_remove_buttons); themes are light/dark/system only and there is no reset-all-settings |
+| `new-features.spec.ts` | Ported | Status bar, bookmarks and nav buttons covered; nav-button and status-bar rows in Settings (nav_bar_button_rows_add_and_remove_buttons); the Theme dropdown offers every theme and persists (ui_settings::the_theme_dropdown_offers_every_theme_and_applies_the_choice); Reset All Settings restores the defaults (reset_all_settings_restores_the_defaults_after_confirming). Hacker monospace font and powerline breadcrumbs: backlog `ST-R3` |
 | `new-features-3.spec.ts` | Partial | Filter bar, Shift+Delete and Space preview toggle covered; Markdown fences are highlighted, plain code previews are not |
 | `new-tab-preview.spec.ts` | Partial | #1729 hold while a listing is pending (unit test); Ctrl+T seeded-selection frames unverified |
 | `new-tab-selection.spec.ts` | Partial | tabs_open_close_and_reopen; per-frame selection retention unverified |
@@ -317,7 +317,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `selection.spec.ts` | Ported | click_modifiers_toggle_and_extend_selection; Ctrl+A/Escape; marquee drag, missed release (buttonless move), release outside the list, blur and right-press cancel (`tests/ui_marquee.rs`) |
 | `separate-shortcut-settings.spec.ts` | Partial | Settings and the shortcut editor are separate dialogs with their own palette commands, linked from Settings (settings_links_to_the_editor_and_editor_rows_align); bindings live in gpui-state.json, so Settings edits cannot clobber them. No export/import; small-window keyboard access unverified |
 | `settings-search.spec.ts` | Ported | Search keeps only matching rows and hides empty sections; Escape clears, then closes (the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes) |
-| `settings-toggle-styling.spec.ts` | Partial | Switches use the WebView's metrics and accent fill, rows span the dialog with aligned controls (settings_rows_span_the_dialog_and_controls_align); the Premium Theme Effects setting itself is not ported |
+| `settings-toggle-styling.spec.ts` | Ported | The Premium Theme Effects switch is a 44x24 track with an 18px knob 2px inside, sliding 20px when on (ui_settings::the_premium_theme_switch_is_a_complete_switch_that_slides_on); rows span the dialog with aligned controls (settings_rows_span_the_dialog_and_controls_align) |
 | `shortcuts-cheatsheet.spec.ts` | Ported | Ctrl+/ and the palette open it with live (rebound) bindings grouped by category (ctrl_slash_opens_the_cheatsheet_with_live_bindings); the card is 80vh times the zoom, as the WebView renders it (the_cheatsheet_is_80vh_times_the_zoom_and_centred); key names as the WebView shows them (Del, Esc, arrows) |
 | `show-hidden-context-menu.spec.ts` | Ported | toggle_hidden_shows_dotfiles_in_every_pane; View menu Show hidden files |
 | `sidebar-recent.spec.ts` | Ported | Recent folders by frecency in sidebar |

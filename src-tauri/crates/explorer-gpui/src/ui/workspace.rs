@@ -1344,10 +1344,19 @@ impl WorkspaceView {
     fn split(&mut self, side: Option<Side>, window: &mut Window, cx: &mut Context<Self>) {
         let source_id = self.model.active_pane();
         let source = self.active_pane();
-        let side = side.unwrap_or_else(|| {
-            let vp = window.viewport_size();
-            Workspace::dwindle_side(f32::from(vp.width), f32::from(vp.height))
-        });
+        // `defaultPaneLayout` (#228): dwindle along the longer axis, or
+        // always right or down.
+        let side =
+            side.unwrap_or_else(
+                || match AppState::get(cx).settings.default_pane_layout.as_str() {
+                    "right" => Side::Right,
+                    "down" => Side::Down,
+                    _ => {
+                        let vp = window.viewport_size();
+                        Workspace::dwindle_side(f32::from(vp.width), f32::from(vp.height))
+                    }
+                },
+            );
         let state = PaneState::split_from(&source.read(cx).state);
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
@@ -1613,10 +1622,15 @@ impl WorkspaceView {
                     crate::ui::mutations::run_history(direction, window, cx);
                 }
             }
-            _ => {
-                let pane = self.active_pane();
-                pane.update(cx, |p, cx| p.run(id, window, cx));
-            }
+            _ => match crate::domain::commands::setting_toggle(id) {
+                // A generated settings toggle (A:032): flip it through the
+                // shared settings, as the Settings switch does.
+                Some(key) => AppState::update_settings(cx, |s| *s = s.toggled(key)),
+                None => {
+                    let pane = self.active_pane();
+                    pane.update(cx, |p, cx| p.run(id, window, cx));
+                }
+            },
         }
         self.sync_preview(cx);
         cx.notify();

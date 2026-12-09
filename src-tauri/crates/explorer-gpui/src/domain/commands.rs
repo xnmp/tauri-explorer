@@ -87,6 +87,19 @@ pub enum CommandId {
     ToggleCompact,
     ToggleIntegratedTitleBar,
     ToggleTranslucency,
+    // Generated settings toggles (`settings-toggles.ts`, A:032).
+    ToggleRowThumbnails,
+    ToggleConfirmDelete,
+    ToggleRecycleBin,
+    ToggleQuickOpenDebug,
+    ToggleYaziNavigation,
+    ToggleAutoEnterSingleSubdir,
+    ToggleTabTitleGitRoot,
+    TogglePremiumTheme,
+    ToggleTerminalFollowsExplorer,
+    ToggleExplorerFollowsTerminal,
+    ToggleAutoUpdate,
+    ToggleOsRecentSources,
     ZoomIn,
     ZoomOut,
     ZoomReset,
@@ -743,6 +756,104 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        ToggleRowThumbnails,
+        "setting.toggle.rowThumbnails",
+        "Toggle Thumbnails in Details and List",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleConfirmDelete,
+        "view.toggleConfirmDelete",
+        "Toggle Confirm on Delete",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleRecycleBin,
+        "setting.toggle.showRecycleBin",
+        "Toggle Recycle Bin in Sidebar",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleQuickOpenDebug,
+        "view.toggleQuickOpenDebug",
+        "Toggle Quick Open Debug Scores",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleYaziNavigation,
+        "setting.toggle.yaziNavigation",
+        "Toggle Yazi Navigation",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleAutoEnterSingleSubdir,
+        "setting.toggle.autoEnterSingleSubdir",
+        "Toggle Auto-Enter Single Subfolder",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleTabTitleGitRoot,
+        "setting.toggle.tabTitleGitRoot",
+        "Toggle Git Repo Root in Tab Title",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        TogglePremiumTheme,
+        "setting.toggle.premiumTheme",
+        "Toggle Premium Theme Effects",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleTerminalFollowsExplorer,
+        "setting.toggle.terminalFollowsExplorer",
+        "Toggle Terminal Follows Explorer",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleExplorerFollowsTerminal,
+        "setting.toggle.explorerFollowsTerminal",
+        "Toggle Explorer Follows Terminal",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleAutoUpdate,
+        "setting.toggle.autoUpdate",
+        "Toggle Install Updates Automatically",
+        General,
+        None,
+        []
+    ),
+    // Not in the WebView's list: the Settings row has no palette
+    // counterpart there (RM-22); the id follows `generateToggleCommands`.
+    cmd!(
+        ToggleOsRecentSources,
+        "setting.toggle.osRecentSources",
+        "Toggle Use OS Recent Files for Date Opened",
+        View,
+        None,
+        []
+    ),
+    cmd!(
         ZoomIn,
         "view.zoomIn",
         "Zoom In",
@@ -1055,6 +1166,51 @@ pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
     (CommandId::OpenSettings, "ctrl-,"),
     (CommandId::OpenJobsPanel, "ctrl-j"),
 ];
+
+/// Palette commands that flip one boolean setting (`TOGGLE_SETTINGS`,
+/// A:032). Commands with an arm of their own in the window's dispatcher run
+/// that; the rest flip the setting through [`setting_toggle`].
+pub const SETTING_TOGGLES: &[(CommandId, crate::domain::settings::SettingKey)] = {
+    use crate::domain::settings::SettingKey as K;
+    use CommandId as C;
+    &[
+        (C::ToggleSidebar, K::ShowSidebar),
+        (C::ToggleHidden, K::ShowHidden),
+        (C::ToggleWindowControls, K::ShowWindowControls),
+        (C::ToggleAddressBar, K::ShowAddressBar),
+        (C::TogglePreviewInfo, K::ShowPreviewInfo),
+        (C::ToggleStatusBar, K::ShowStatusBar),
+        (C::ToggleGitStatus, K::GitStatus),
+        (C::ToggleRowThumbnails, K::RowThumbnails),
+        (C::ToggleCompact, K::Compact),
+        (C::ToggleMillerHideEmpty, K::MillerHideEmpty),
+        (C::ToggleManuallyHidden, K::ShowManuallyHidden),
+        (C::ToggleF5SyncsLocalBranches, K::F5SyncsLocalBranches),
+        (C::ToggleConfirmDelete, K::ConfirmDelete),
+        (C::ToggleRecycleBin, K::RecycleBin),
+        (C::ToggleQuickOpenDebug, K::QuickOpenDebug),
+        (C::ToggleYaziNavigation, K::YaziNavigation),
+        (C::ToggleFolderPeek, K::FolderPeek),
+        (C::ToggleFolderPeekCarets, K::FolderPeekCarets),
+        (C::ToggleAutoEnterSingleSubdir, K::AutoEnterSingleSubdir),
+        (C::ToggleTabTitleGitRoot, K::TabTitleGitRoot),
+        (C::ToggleIntegratedTitleBar, K::IntegratedTitleBar),
+        (C::ToggleTranslucency, K::Translucency),
+        (C::TogglePremiumTheme, K::PremiumTheme),
+        (C::ToggleTerminalFollowsExplorer, K::TerminalFollowsExplorer),
+        (C::ToggleExplorerFollowsTerminal, K::ExplorerFollowsTerminal),
+        (C::ToggleAutoUpdate, K::AutoUpdate),
+        (C::ToggleOsRecentSources, K::OsRecentSources),
+    ]
+};
+
+/// The setting a palette toggle flips, if `id` is one.
+pub fn setting_toggle(id: CommandId) -> Option<crate::domain::settings::SettingKey> {
+    SETTING_TOGGLES
+        .iter()
+        .find(|(c, _)| *c == id)
+        .map(|(_, k)| *k)
+}
 
 /// Commands that exist only while the active pane shows the commit graph
 /// (the WebView's `when: activePaneIsGraph()`); their keys bind in the
@@ -1417,6 +1573,54 @@ pub fn search_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A:032 (#87): every switch in Settings has a palette command that
+    /// flips it. The exceptions are the WebView's own: the nav-bar buttons,
+    /// the Experimental feature flags and Pre-warm New Windows have no
+    /// palette toggle there either.
+    #[test]
+    fn every_settings_switch_has_a_palette_toggle() {
+        use crate::domain::settings::{Control, SettingKey as K, ROWS};
+        let exempt = [
+            K::NavBack,
+            K::NavForward,
+            K::NavUp,
+            K::NavRefresh,
+            K::EnableTerminal,
+            K::EnableGitGraph,
+            K::WarmWindow,
+        ];
+        for row in ROWS.iter().filter(|r| r.control == Control::Toggle) {
+            if exempt.contains(&row.key) {
+                continue;
+            }
+            let commands: Vec<CommandId> = SETTING_TOGGLES
+                .iter()
+                .filter(|(_, k)| *k == row.key)
+                .map(|(c, _)| *c)
+                .collect();
+            assert_eq!(
+                commands.len(),
+                1,
+                "{:?} ({}): {commands:?}",
+                row.key,
+                row.label
+            );
+            assert!(
+                spec(commands[0]).label.starts_with("Toggle")
+                    || spec(commands[0]).label.contains("Toggle")
+            );
+        }
+        for (id, key) in SETTING_TOGGLES {
+            assert_eq!(setting_toggle(*id), Some(*key));
+            assert_eq!(
+                crate::domain::settings::row(*key).control,
+                Control::Toggle,
+                "{id:?} flips a switch"
+            );
+        }
+        assert_eq!(setting_toggle(CommandId::QuickOpen), None);
+    }
 
     #[test]
     fn a_generated_setting_toggle_loses_palette_ties_to_hand_written_commands() {

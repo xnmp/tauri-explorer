@@ -439,7 +439,7 @@ fn check_mode(cx: &mut TestAppContext, mode: Mode, peek: bool, zooms: &[u32], wi
     set_peek(cx, &fx, peek);
     settle(cx, &fx);
     for &zoom in zooms {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         for &width in widths {
             let got = size_panes(cx, &fx, width);
             check_all(
@@ -473,7 +473,7 @@ fn a_stretched_tile_keeps_its_caret_on_the_icon(cx: &mut TestAppContext) {
     let fx = fixture(cx, false, false);
     set_mode(cx, &fx, Mode::Tiles);
     for (zoom, width) in [(100, 300.), (150, 700.), (100, 1000.)] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         size_panes(cx, &fx, width);
         let albums = wire(&fx.root.join("wallpapers").join("albums"));
         let (icon, caret) = cx
@@ -516,7 +516,7 @@ fn list_rows_stop_above_the_horizontal_scrollbar(cx: &mut TestAppContext) {
     let fx = fixture(cx, false, false);
     set_mode(cx, &fx, Mode::List);
     for zoom in [100, 150] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         size_panes(cx, &fx, 300.);
         let width = cx
             .update_window(fx.handle, |_, w, _| f32::from(w.bounds().size.width))
@@ -698,7 +698,7 @@ fn run_case(
         settle(cx, fx);
     }
     if changed(|c| c.zoom.to_string()) {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = case.zoom));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = case.zoom as f64));
     }
     let mode_changed = changed(|c| format!("{:?}", c.mode));
     if mode_changed {

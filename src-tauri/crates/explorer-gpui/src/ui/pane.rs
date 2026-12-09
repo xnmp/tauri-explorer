@@ -1586,6 +1586,14 @@ impl PaneView {
         self.rename_hint = None;
     }
 
+    /// The inline rename/create box has the keyboard: an exclusive field
+    /// (#1960), which keeps every window command for itself.
+    pub fn edit_focused(&self, window: &Window, cx: &App) -> bool {
+        self.edit_input
+            .as_ref()
+            .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     /// Identifies the open editor: a commit result applies only to the
     /// editor that started it, never to one opened since.
     fn editor_id(&self) -> Option<EntityId> {
@@ -1640,6 +1648,11 @@ impl PaneView {
                 }),
             )
             .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
+            // An exclusive field (#1960, `resolveWindowKey`'s
+            // `exclusiveField`): while the box has focus every window
+            // shortcut is the field's, so Ctrl+T / Ctrl+W / Ctrl+Tab never
+            // abandon the typed name in a hidden or closed tab.
+            .on_action(|_: &crate::ui::actions::Run, _, _| {})
             .child(Input::new(input).small().cleanable(false))
             .when_some(hint.zip(self.editor_bounds.get()), |d, (name, at)| {
                 let label = format!("\u{2726} {name}");

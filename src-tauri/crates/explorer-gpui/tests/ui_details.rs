@@ -204,7 +204,7 @@ fn visibility(cx: &mut TestAppContext, fx: &Fixture) -> ColumnVisibility {
 #[gpui_kit::test]
 fn the_column_menu_opens_at_the_pointer_at_any_zoom(cx: &mut TestAppContext) {
     for zoom in [80, 130, 100] {
-        let fx = fixture(cx, |s| s.zoom_level = zoom);
+        let fx = fixture(cx, |s| s.zoom_level = zoom as f64);
         let at = open_menu(cx, &fx, false);
         let menu = find(cx, &fx, "column-menu").unwrap();
         assert!(
@@ -228,7 +228,7 @@ fn the_column_menu_opens_at_the_pointer_at_any_zoom(cx: &mut TestAppContext) {
 /// restores its column's header and every cell; a press outside closes it.
 #[gpui_kit::test]
 fn the_menu_stays_onscreen_and_toggles_each_column(cx: &mut TestAppContext) {
-    let fx = fixture(cx, |s| s.zoom_level = 130);
+    let fx = fixture(cx, |s| s.zoom_level = 130.);
     open_menu(cx, &fx, true);
     let menu = find(cx, &fx, "column-menu").unwrap();
     let window = with_window(cx, &fx, |w, _| w.viewport_size());
@@ -241,7 +241,7 @@ fn the_menu_stays_onscreen_and_toggles_each_column(cx: &mut TestAppContext) {
     );
     // At 100% every cell of the notes.txt row is in view.
     press(cx, &fx, point(px(600.), px(700.)), MouseButton::Left);
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
     settle(cx, &fx);
     let notes = entry(&fx, "notes.txt");
     // The text a column draws in the notes.txt row.
@@ -413,7 +413,7 @@ fn cursor(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
 /// (`details-resolution-scroll`, `details-resolution-virtual-scroll`).
 #[gpui_kit::test]
 fn keyboard_moves_keep_the_grid_scrolled_sideways(cx: &mut TestAppContext) {
-    let fx = fixture(cx, |s| s.zoom_level = 130);
+    let fx = fixture(cx, |s| s.zoom_level = 130.);
     // Rows keep their height when the grid scrolls sideways.
     let first = find(cx, &fx, entry(&fx, "docs")).unwrap();
     let offset = scroll_right(cx, &fx);
@@ -455,7 +455,7 @@ fn keyboard_moves_keep_the_grid_scrolled_sideways(cx: &mut TestAppContext) {
 /// (`details-resolution-focus`, `details-resolution-ring`).
 #[gpui_kit::test]
 fn focusing_a_wide_grid_keeps_the_name_and_ring_in_view(cx: &mut TestAppContext) {
-    let fx = fixture(cx, |s| s.zoom_level = 150);
+    let fx = fixture(cx, |s| s.zoom_level = 150.);
     keys(cx, &fx, "down");
     assert_eq!(h_offset(cx, &fx), 0.0);
     // Focus leaves for the address bar and comes back.

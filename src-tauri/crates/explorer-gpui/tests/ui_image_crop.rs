@@ -689,7 +689,7 @@ fn corner_and_move_drags_save_the_selected_pixels(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_keyboard_reaches_every_control_and_stays_inside(cx: &mut TestAppContext) {
     let fx = fixture_sized(cx, 640., 480.);
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 150));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 150.));
     settle(cx, &fx);
     open(cx, &fx);
     focus_on(cx, &fx, Target::Edge(Edge::Left));
@@ -1043,7 +1043,7 @@ fn the_editor_fits_every_window_and_zoom(cx: &mut TestAppContext) {
         }
     };
     for zoom in [100u32, 150] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         for (w, h) in [(1280., 900.), (640., 480.), (320., 640.)] {
             cx.simulate_window_resize(fx.handle, size(px(w), px(h)));
             settle(cx, &fx);
@@ -1147,7 +1147,7 @@ fn wheel(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>, delta: Point<
 #[gpui_kit::test]
 fn scrolling_during_a_held_drag_keeps_image_coordinates(cx: &mut TestAppContext) {
     let fx = fixture_sized(cx, 640., 480.);
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 150));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 150.));
     settle(cx, &fx);
     open(cx, &fx);
     let handle = bounds(cx, &fx, name("crop-edge-top")).unwrap();

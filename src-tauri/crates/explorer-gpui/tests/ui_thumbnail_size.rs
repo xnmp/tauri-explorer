@@ -230,6 +230,8 @@ fn set_size(cx: &mut TestAppContext, fx: &Fixture, size: ThumbnailSize) {
     // Search for the row: the Appearance section is taller than the window.
     cx.simulate_input(fx.handle, "thumbnail size");
     settle(cx, fx);
+    // A dropdown, as the WebView's `<select>`: open it, then pick.
+    click_id(cx, fx, "setting-select-thumbnail-size");
     click_id(
         cx,
         fx,
@@ -277,7 +279,11 @@ fn near(a: Pixels, b: f32) -> bool {
 fn the_settings_row_offers_four_sizes_and_small_is_the_default(cx: &mut TestAppContext) {
     let fx = fixture(cx, |_| {});
     keys(cx, &fx, "ctrl-,");
-    let mut options = texts_in(cx, &fx, "setting-control-thumbnail-size");
+    cx.simulate_input(fx.handle, "thumbnail size");
+    settle(cx, &fx);
+    // A dropdown, as the WebView's `<select>`: its options list on open.
+    click_id(cx, &fx, "setting-select-thumbnail-size");
+    let mut options = texts_in(cx, &fx, "setting-options-thumbnail-size");
     options.sort_by(|a, b| a.1.total_cmp(&b.1));
     let labels: Vec<&str> = options.iter().map(|(t, _)| t.as_str()).collect();
     assert_eq!(labels, ["Small", "Medium", "Large", "Extra Large"]);

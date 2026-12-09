@@ -212,7 +212,7 @@ fn drag(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pi
 }
 
 fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
     settle(cx, fx);
 }
 
@@ -587,7 +587,7 @@ fn the_chrome_stays_flush_across_widths_zooms_and_docks(cx: &mut TestAppContext)
                 for status in [true, false] {
                     cx.update(|cx| {
                         AppState::update_settings(cx, |s| {
-                            s.zoom_level = zoom;
+                            s.zoom_level = zoom as f64;
                             s.show_preview_pane = preview;
                             s.preview_pane_position = "right".into();
                             s.show_status_bar = status;
@@ -683,7 +683,7 @@ fn the_first_entry_starts_selected_and_the_ring_follows_the_keyboard(cx: &mut Te
     // The user's settings: Folder Peek off, so the bar is the row's edge.
     let fx = fixture(cx, 1200., |s| {
         s.view_mode = "details".into();
-        s.zoom_level = 140;
+        s.zoom_level = 140.;
         s.folder_peek = false;
     });
     let t = tokens(cx);
@@ -944,7 +944,7 @@ fn the_palette_offers_only_commands_that_can_run(cx: &mut TestAppContext) {
 /// navigation buttons. At 900px and 140% the bar's content is ~383px wide.
 #[gpui_kit::test]
 fn a_narrow_navigation_bar_drops_its_buttons(cx: &mut TestAppContext) {
-    let fx = fixture(cx, 1600., |s| s.zoom_level = 140);
+    let fx = fixture(cx, 1600., |s| s.zoom_level = 140.);
     assert!(find(cx, &fx, "nav-controls").is_some(), "1600px: shown");
     assert!(find(cx, &fx, "back").is_some());
     cx.simulate_window_resize(fx.handle, size(px(900.), px(700.)));
@@ -961,7 +961,7 @@ fn a_narrow_navigation_bar_drops_its_buttons(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_narrow_details_view_shows_the_resolution_header_whole(cx: &mut TestAppContext) {
     let fx = fixture(cx, 900., |s| {
-        s.zoom_level = 140;
+        s.zoom_level = 140.;
         s.view_mode = "details".into();
         s.column_visibility.resolution = true;
         s.column_visibility.date = false;
@@ -1007,7 +1007,7 @@ fn a_narrow_details_view_shows_the_resolution_header_whole(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn classic_list_columns_follow_the_webview_at_the_users_zoom(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1600., |s| {
-        s.zoom_level = 140;
+        s.zoom_level = 140.;
         s.folder_peek = false;
         s.view_mode = "list".into();
         s.list_view_columns = 0;

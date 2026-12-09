@@ -138,7 +138,10 @@ fn launch(
     let keys = state.plugin_keys.clone();
     let jobs = state.image_jobs.clone();
     cx.spawn(async move |cx| {
-        let key = keys.key(kind).await?.ok_or_else(|| missing_key(kind))?;
+        let key = keys
+            .key(kind.into())
+            .await?
+            .ok_or_else(|| missing_key(kind))?;
         let sink = ws
             .read_with(cx, |ws, _| ws.jobs.sink.clone())
             .ok()

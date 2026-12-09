@@ -24,6 +24,16 @@ const WIDTH: f32 = 680.;
 pub const WEB_ONLY: &str = "Its interface runs in the WebView app; its services and jobs run here.";
 pub const EMPTY: &str = "No plugin packages installed.";
 
+/// AI Rename's settings rows: label and help.
+pub const RENAME_COUNT: (&str, &str) = (
+    "Number of suggestions",
+    "How many names Suggest rename… offers.",
+);
+pub const RENAME_INLINE: (&str, &str) = (
+    "Inline rename autocomplete",
+    "Suggest a name under the rename box; Tab takes it.",
+);
+
 pub struct PluginsView {
     focus: FocusHandle,
     search: Entity<InputState>,
@@ -266,8 +276,8 @@ impl PluginsView {
                 out.push(
                     row(
                         "ai-rename-count".into(),
-                        "Number of suggestions".into(),
-                        "How many names Suggest rename… offers.".into(),
+                        RENAME_COUNT.0.into(),
+                        RENAME_COUNT.1.into(),
                         tk,
                     )
                     .child(
@@ -308,8 +318,8 @@ impl PluginsView {
                 out.push(
                     row(
                         "ai-rename-inline".into(),
-                        "Inline rename autocomplete".into(),
-                        "Suggest a name under the rename box; Tab takes it.".into(),
+                        RENAME_INLINE.0.into(),
+                        RENAME_INLINE.1.into(),
                         tk,
                     )
                     .child(

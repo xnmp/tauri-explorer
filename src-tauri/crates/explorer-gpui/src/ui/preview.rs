@@ -244,6 +244,12 @@ impl PreviewView {
             self.zoom = ZoomView::default();
         }
         if let Some(load) = self.state.show(subject) {
+            // `loadPreview`: previewing a file works in its folder, for the
+            // Recent ranking (#754: it also brings back a dismissed row).
+            if !load.subject.is_dir {
+                let (path, now) = (load.subject.path.clone(), AppState::now_ms());
+                AppState::update_store_soon(cx, |s| s.record_file_action(&path, now));
+            }
             self.start_load(load, cx);
         }
         if changed {

@@ -2,8 +2,10 @@
 //! `KeybindingsSettings.svelte`): every command with its effective chord,
 //! grouped by category and searchable. Clicking a chord records a new one
 //! (Chord records two steps); a conflict is reported and can be overridden;
-//! Reset and Reset All restore defaults. Changes persist and rebind keys at
-//! once. Rules are `domain/keybindings.rs`.
+//! Reset and Reset All restore defaults; Export and Import save and load the
+//! overrides as JSON. A chord's second key times out after 1.5 s, and a
+//! click outside the recording row or leaving the window cancels. Changes
+//! persist and rebind keys at once. Rules are `domain/keybindings.rs`.
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -44,6 +46,13 @@ pub struct KeybindingsView {
     /// intercepted key to key-down listeners, so the dialog's own Escape
     /// handling and the search field must skip it.
     consumed: bool,
+    /// Cancels a chord whose second key does not come (dropping it stops
+    /// the timer).
+    deadline: Option<Task<()>>,
+    /// "Chord recording timed out. Try again."
+    recording_status: Option<String>,
+    /// The last import's outcome (`.import-status`).
+    import_status: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -89,6 +98,9 @@ impl KeybindingsView {
             pending: None,
             intercept: None,
             consumed: false,
+            deadline: None,
+            recording_status: None,
+            import_status: None,
             _subs: subs,
         }
     }
@@ -119,6 +131,8 @@ impl KeybindingsView {
     ) {
         self.recording = Some(Recording::new(target, mode));
         self.pending = None;
+        self.deadline = None;
+        self.recording_status = None;
         if self.intercept.is_none() {
             let handle = window.window_handle();
             let this = cx.entity().downgrade();
@@ -153,7 +167,13 @@ impl KeybindingsView {
         self.recording = None;
         self.pending = None;
         self.intercept = None;
+        self.deadline = None;
         cx.notify();
+    }
+
+    /// The recording-status line ("Chord recording timed out. Try again.").
+    pub fn recording_status(&self) -> Option<&str> {
+        self.recording_status.as_deref()
     }
 
     fn on_keystroke(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
@@ -176,8 +196,22 @@ impl KeybindingsView {
             (None, None) => return,
         };
         self.pending = None;
+        self.deadline = None;
         match recording.capture(stroke) {
-            Captured::Pending(next) => self.recording = Some(next),
+            Captured::Pending(next) => {
+                self.recording = Some(next);
+                // `createShortcutRecorder`: the second key has 1.5 s.
+                self.deadline = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(keybindings::CHORD_TIMEOUT)
+                        .await;
+                    this.update(cx, |v, cx| {
+                        v.cancel(cx);
+                        v.recording_status = Some(keybindings::CHORD_TIMED_OUT.into());
+                    })
+                    .ok();
+                }));
+            }
             Captured::Complete { target, keys } => {
                 let found = conflicts(&overrides(cx), target, &keys);
                 if found.is_empty() {
@@ -208,6 +242,7 @@ impl KeybindingsView {
         self.recording = None;
         self.pending = None;
         self.intercept = None;
+        self.deadline = None;
         cx.notify();
     }
 
@@ -235,6 +270,76 @@ impl KeybindingsView {
     fn reset_all(&mut self, cx: &mut Context<Self>) {
         self.cancel(cx);
         AppState::set_keybindings(cx, Overrides::new());
+        cx.notify();
+    }
+
+    /// Saves the overrides as `keybindings.json` where the user picks
+    /// (`exportKeybindings`, which downloads it).
+    fn export(&mut self, cx: &mut Context<Self>) {
+        self.cancel(cx);
+        let text = keybindings::export(&overrides(cx));
+        let dir = dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
+        let picked = cx.prompt_for_new_path(&dir, Some("keybindings.json"));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = picked.await else {
+                return;
+            };
+            let write =
+                cx.update(|cx| AppState::spawn_blocking(cx, move || std::fs::write(path, text)));
+            if let Err(e) = write.await {
+                this.update(cx, |v, cx| {
+                    v.import_status = Some(format!("Export failed: {e}"));
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+    }
+
+    /// Picks a keybindings file and imports it (`handleImport`).
+    fn pick_import(&mut self, cx: &mut Context<Self>) {
+        self.cancel(cx);
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import keybindings".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let read =
+                cx.update(|cx| AppState::spawn_blocking(cx, move || std::fs::read_to_string(path)));
+            let text = read.await;
+            this.update(cx, |v, cx| match text {
+                Ok(text) => v.import(&text, cx),
+                Err(_) => {
+                    v.import_status = Some(keybindings::IMPORT_NOT_JSON.into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Applies an imported file's text and reports what was skipped.
+    pub fn import(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.cancel(cx);
+        match keybindings::import(&overrides(cx), text) {
+            Ok(done) => {
+                self.import_status = Some(done.status());
+                AppState::set_keybindings(cx, done.next);
+            }
+            Err(message) => self.import_status = Some(message.to_string()),
+        }
         cx.notify();
     }
 
@@ -392,7 +497,11 @@ impl KeybindingsView {
             .px(tk.px(8.))
             .py(tk.px(6.))
             .rounded(tk.px(RADIUS_SM))
-            .when(active, |d| d.bg(tk.c(|t| t.pressed.over(t.background))))
+            .when(active, |d| {
+                // `handleOutsideRecordingRow`: a press anywhere else ends it.
+                d.bg(tk.c(|t| t.pressed.over(t.background)))
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.cancel(cx)))
+            })
             .when(!active, |d| d.hover(move |s| s.bg(hover)))
             .child(
                 div()
@@ -445,6 +554,25 @@ impl KeybindingsView {
             .children(warning)
             .into_any_element()
     }
+}
+
+/// `.header-btn`: Export and Import beside the search field.
+fn header_button(id: &'static str, label: &'static str, tk: &Tokens) -> Stateful<Div> {
+    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
+    div()
+        .id(id)
+        .flex_none()
+        .px(tk.px(12.))
+        .py(tk.px(8.))
+        .rounded(tk.px(RADIUS_SM))
+        .border_1()
+        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+        .bg(tk.c(|t| t.control_fill.over(t.background)))
+        .text_size(tk.px(12.))
+        .text_color(tk.c(|t| t.text_secondary))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(label.test_text(label))
 }
 
 /// `.cancel-btn` / `.chord-btn`: compact control-chrome buttons.
@@ -605,7 +733,11 @@ impl Render for KeybindingsView {
                         .border_b_1()
                         .border_color(tk.c(|t| t.divider.over(t.background)))
                         .child(
+                            // Wraps in a narrow window, so the close button
+                            // stays inside the card.
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_col()
                                 .gap(tk.px(6.))
@@ -639,7 +771,26 @@ impl Render for KeybindingsView {
                                 .flex_none()
                                 .items_center()
                                 .gap(tk.px(8.))
-                                .child(search_field(&self.search, None, &tk, window, cx))
+                                .child(
+                                    div()
+                                        .id("kb-search")
+                                        .test_support()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(search_field(&self.search, None, &tk, window, cx)),
+                                )
+                                .child(
+                                    header_button("kb-export", "Export", &tk)
+                                        .test_support()
+                                        .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
+                                )
+                                .child(
+                                    header_button("kb-import", "Import", &tk)
+                                        .test_support()
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.pick_import(cx)),
+                                        ),
+                                )
                                 .child(
                                     text_button("kb-reset-all", "Reset All", &tk)
             .test_support()
@@ -650,6 +801,30 @@ impl Render for KeybindingsView {
                                         .text_color(tk.c(|t| t.text_secondary))
                                         .on_click(cx.listener(|this, _, _, cx| this.reset_all(cx))),
                                 ),
+                        )
+                        .children(
+                            [
+                                ("kb-import-status", self.import_status.clone()),
+                                ("kb-recording-status", self.recording_status.clone()),
+                            ]
+                            .into_iter()
+                            .filter_map(|(id, text)| {
+                                let text = text?;
+                                // `.import-status`
+                                Some(
+                                    div()
+                                        .id(id)
+                                        .test_support()
+                                        .flex_none()
+                                        .px(tk.px(12.))
+                                        .py(tk.px(8.))
+                                        .rounded(tk.px(RADIUS_SM))
+                                        .bg(tk.c(|t| t.card_secondary.over(t.background)))
+                                        .text_size(tk.px(12.))
+                                        .text_color(tk.c(|t| t.text_secondary))
+                                        .child(text.clone().test_text(text)),
+                                )
+                            }),
                         )
                         .child(
                             div()

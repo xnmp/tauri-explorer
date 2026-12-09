@@ -22,6 +22,9 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons;
 use crate::ui::theme::{hsla, Tokens};
 
+/// Rows PageUp/PageDown move (`palette-page-keys.spec.ts`).
+pub const PAGE_ROWS: isize = 10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerKind {
     QuickOpen,
@@ -481,6 +484,19 @@ impl Picker {
         cx.notify();
     }
 
+    /// PageUp/PageDown (#1419): ten rows, stopping at the ends instead of
+    /// wrapping as the arrows do.
+    pub fn page_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let n = self.items.len();
+        if n == 0 {
+            return;
+        }
+        self.selected = (self.selected as isize + delta).clamp(0, n as isize - 1) as usize;
+        self.scroll
+            .scroll_to_item(self.selected, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
         self.search_task = None;
         // A query that is a path (`/…`, `~…`) opens that path directly.
@@ -568,8 +584,8 @@ impl Picker {
             "escape" => self.dismiss(cx),
             "down" => self.move_selection(1, cx),
             "up" => self.move_selection(-1, cx),
-            "pagedown" => self.move_selection(8, cx),
-            "pageup" => self.move_selection(-8, cx),
+            "pagedown" => self.page_selection(PAGE_ROWS, cx),
+            "pageup" => self.page_selection(-PAGE_ROWS, cx),
             _ => return,
         }
         cx.stop_propagation();

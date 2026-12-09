@@ -35,10 +35,12 @@ Caveats: the file:line references drift, because another agent is editing the sh
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Lessons (`docs/lessons/`) | 415 | 84 | 89 | 3 | 29 | 102 | 41 | 0 | 55 | 12 |
-| Archive (`lessons_learnt.md`) | 222 | 65 | 19 | 3 | 7 | 72 | 42 | 1 | 10 | 3 |
-| Fix commits on `dev` | 878 | 270 | 148 | 48 | 35 | 176 | 95 | 0 | 101 | 4 |
-| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 3 | 19 | 9 | 0 | 24 | 0 |
-| **Total** | 1705 | 438 | 369 | 57 | 74 | 369 | 187 | 1 | 190 | 19 |
+| Archive (`lessons_learnt.md`) | 222 | 65 | 19 | 3 | 7 | 73 | 42 | 1 | 9 | 3 |
+| Fix commits on `dev` | 878 | 270 | 148 | 48 | 36 | 179 | 95 | 0 | 98 | 4 |
+| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 21 | 9 | 0 | 21 | 0 |
+| **Total** | 1705 | 438 | 369 | 57 | 76 | 375 | 187 | 1 | 183 | 19 |
+
+Batch ST (2026-12-10: Settings, keybindings, palette and Quick Open) moved A:032, `3d7a9db1c`, `7c747ee83`, `3b5f07426`, R:files-03 and R:files-04 from FEATURE-NOT-PORTED to HONOURED-TESTED and R:files-05 to SHARED-BACKEND (per-root demand checks live in the platform's `search_observation`); the table counts `C:151002923`, filed as a RULE row with status SHARED-BACKEND, in the SHARED-BACKEND column.
 
 Counts recomputed from `docs/gpui-lessons-index.tsv` (the authoritative row list) when batches IE, L, GG and L2 were merged on 2026-12-08, and again by batch W2 (2026-12-09), since later batches had updated rows without the table. Batch W2 (2026-12-09: window chrome, title bar, materials, launch and single instance) moved L:1691, `2af32d350`, `0b18a53d8`, L:1006, `3122da509`, L:1757, `a04284eb3` and `5ca49d760` from FEATURE-NOT-PORTED to HONOURED-TESTED and resolved `671c1abdc` (UNCLEAR) as tested; L:1903 and `b0664a76d` stay not ported (GPUI owns `WM_NCACTIVATE`). Batch SC2 (2026-12-09: repository folders, status chips and names, the `showScmPanel` default) moved R:comp-10 and R:comp-11 from FEATURE-NOT-PORTED to HONOURED-TESTED. Batch SC (2026-12-08: SCM discard / remove, archive / Trash / ignore, Initialize Repository, Abort / Continue, the diff view's file and hunk actions, row selection, graph commit diffs in the preview) moved 17 scm rows to tested: the six discard / ignore lessons (#1591, #1604–#1606, #1615, #1616), A:006, A:037, A:041, A:184, `be29c3284`, `472672bbe` and R:comp-24, and synced the index for A:022, A:220, `b6064b392` and `4f366b2ad`, which this ledger already marked tested.
 
@@ -1101,7 +1103,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:029 | Enter/Ctrl+Enter commit, no bubbling to list. | RULE | HONOURED-TESTED | tests/ui_git.rs:350 enter_commits_the_staged_changes_with_the_message; scm.rs keeps input outside FILE_LIST. |
 | A:030 | SCM gated by git setting. | RULE | HONOURED-UNTESTED | GPUI opens panel by turning indicators on (ui_git.rs:300 opening_the_panel_turns_the_indicators_on); no SCM-visible-while-off state. |
 | A:031 | fix/recent-folders-hover-height (#91): X button overlay on long names | N/A-WEBVIEW | - | CSS positioning |
-| A:032 | each toggle setting has a command. | RULE | FEATURE-NOT-PORTED | domain/commands.rs lacks confirmDelete/manually-hidden/quickOpenDebug toggles; settings UI in progress. |
+| A:032 | each toggle setting has a command. | RULE | HONOURED-TESTED | batch ST: `domain::commands::tests::every_settings_switch_has_a_palette_toggle` (every switch row has a palette toggle except the WebView's own exemptions), `ui_settings::palette_toggles_flip_every_generated_setting` |
 | A:033 | fix/rename-layout-shift (#86): Inline rename input shifts layout | N/A-WEBVIEW | - | CSS padding/border |
 | A:034 | drop non-existent recents after mutations. | RULE | HONOURED-TESTED | Fixed in `ff0a983d5` (2026-12-06). Guarded by `tests/ui_workspace.rs::recent_follows_file_opens_and_drops_vanished_folders`, `model::store::tests::prune_drops_missing_paths_from_both_histories`; each fails with the fix reverted. Pruned off the UI thread on Quick Open, window activation, startup and after delete/move. Review follow-up `634a45828`: one prune in flight; requests meanwhile share one follow-up run (`domain::coalesce`). |
 | A:035 | Alt+M B sidebar, Alt+M G SCM distinct. | RULE | HONOURED-UNTESTED | domain/commands.rs:345,396 (toggleSidebar, toggleScmPanel). |
@@ -1442,7 +1444,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `0a9d79785` | fix(linux): disable JSC DFG on WebKitGTK 2.52 to stop renderer GC aborts (smoke flake, #1026) (#1136) | N/A-WEBVIEW | - | WebKitGTK JSC engine bug |
 | `300b5abc2` | fix: keep fullscreen text at its docked size and zoom it with the wheel (#1039) (#1127) | N/A-WEBVIEW | - | Same fix as L:1039-fullscreen-text-zoom. |
 | `a0061d800` | fix: keep the docked Preview image box independent of Preview info height (#1121) | N/A-WEBVIEW | - | CSS layout |
-| `3d7a9db1c` | About command shows running version. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `3d7a9db1c` | About command shows running version. | RULE | HONOURED-TESTED | batch ST: `ui_workspace::about_shows_the_running_version_and_environment_and_dismisses` (the palette's About shows the running build's version) |
 | `d2258202c` | fix: position Details column menu correctly under zoom (#1084) | N/A-WEBVIEW | - | CSS zoom coordinate mismatch |
 | `00351b78b` | fix: stop false 'crashed last time' notice on every startup (#1056) (#1068) | N/A-WEBVIEW | - | Same fix as L:1056-startup-crash-report-false-positive. |
 | `67ee4a970` | config watch follows symlinked settings. | RULE | HONOURED-TESTED | Fixed in `25b49008c` (2026-12-06). Guarded by `tests/ui_settings.rs::a_symlinked_settings_json_reloads_when_its_target_changes`, `model::settings_file::watch_dir_tests::a_link_chain_adds_each_target_folder_once`; each fails with the fix reverted. |
@@ -1593,7 +1595,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `0f4a34bc2` | fix: e2e-tauri cross-spec localStorage contamination — reset restored graph state in helpers (#447) | N/A-INFRA | - | Native e2e harness |
 | `7232f77b7` | post-mutation load never adopts older scan. | RULE | HONOURED-TESTED | src/model/git.rs:374 stale_badge_loads_never_land; ScmState tickets git.rs:211; no summary cache/dedup |
 | `52bad18f9` | only checked-out branch highlighted. | RULE | HONOURED-TESTED | src/domain/git_graph.rs:1123 ref_chips_group_tracking_remotes_and_mark_only_the_checked_out_branch; graph cache not ported |
-| `7c747ee83` | fix: quickopen downvote focus-trap and keyboard regressions, modal focusable query (#438) | RULE | FEATURE-NOT-PORTED | No downvote affordance in GPUI picker |
+| `7c747ee83` | fix: quickopen downvote focus-trap and keyboard regressions, modal focusable query (#438) | RULE | HONOURED-TESTED | batch ST: `ui_workspace::the_downvote_button_leaves_the_keyboard_in_quick_open` (after a click on the downvote button the arrows, typing, Ctrl+Delete and Escape still work), `quick_open_downvotes_drop_a_result_from_the_recent_list` |
 | `86e785922` | one reload path never drops mid-load requests; F5 owned by graph; stash-aware paging. | RULE | HONOURED-TESTED | tests/ui_git_graph.rs:527 an_external_commit_refreshes_the_open_graph, :793 f5_fetches, model/git_graph.rs:772 paging |
 | `34661a8a2` | fix: island/SCM panel layout — docked SCM, per-pane visibility, single miller columns (#434) | N/A-WEBVIEW | - | Island/Mica layout mode is WebView CSS architecture |
 | `feeb7a289` | fix: memory leak sweep — dispose per-pane scm stores, panel-resize listeners, tab focus listener, breadcrumb timer (#439) | N/A-WEBVIEW | - | Svelte store/DOM listener leaks |
@@ -1987,7 +1989,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `39ac230e7` | fix: complete score breakdown in QuickOpen debug + fix e2e tests (#fix/quickopen-debug-settings) | DUP | - | Part of C:3b5f07426. |
 | `e4bd5fddc` | fix: update e2e tests for Quick Access → Bookmarks rename | N/A-INFRA | - | Test update. |
 | `f12b38e34` | fix: show base fuzzy score in QuickOpen debug breakdown | DUP | - | Part of C:3b5f07426. |
-| `3b5f07426` | fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings) | RULE | FEATURE-NOT-PORTED | Diagnostic score breakdown not in GPUI picker (grep none). |
+| `3b5f07426` | fix: QuickOpen debug mode with score breakdown (#fix/quickopen-debug-settings) | RULE | HONOURED-TESTED | batch ST: `ui_settings::the_quick_open_debug_row_shows_the_score_breakdown` (the Quick Open Debug setting shows each result's nonzero score components), `ui_workspace::quick_open_alt_d_shows_the_score_breakdown` |
 | `4d72bc51a` | fix: QuickOpen debug as settings toggle with full score breakdown | DUP | - | Same as C:3b5f07426. |
 | `da029d102` | fix: miller columns reactively respect showHidden setting | RULE | HONOURED-TESTED | tests/ui_miller.rs hidden_folders_follow_the_hidden_setting. |
 | `7d1d8a288` | fix: miller columns show only directories (#feat/miller-view) | RULE | HONOURED-TESTED | Same as A:112 (toggling_shows_the_ancestor_columns_left_of_the_list). |
@@ -2271,9 +2273,9 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | R:tauri-16 (`src-tauri/CLAUDE.md`) | GTK drag receiver acknowledgement: Vendored Wry must acknowledge accepted filesystem URI receipt as well as later motion: GTK delivers sele… | N/A-WEBVIEW | - | Vendored Wry/GTK WebView drag transport |
 | R:files-01 (`src-tauri/src/files/CLAUDE.md`) | Files backend rules: `system::open_recycle_bin` (`src-tauri/src/system.rs`) and `search_cache.rs` sit outside this directory but their rule… | N/A-INFRA | - | Index |
 | R:files-02 (`src-tauri/src/files/CLAUDE.md`) | Quick Open search cache and recursive watches (#600, #651, #1007; ADR 0013, ADR 0014): The frontend half (20-row cap, debounce, stream inva… | N/A-INFRA | - | Pointer |
-| R:files-03 (`src-tauri/src/files/CLAUDE.md`) | cached walks only while invalidation watch is live. | RULE | FEATURE-NOT-PORTED | GPUI quick_open.rs has no cache (brief; no search_cache use) |
-| R:files-04 (`src-tauri/src/files/CLAUDE.md`) | cancel releases watch demand. | RULE | FEATURE-NOT-PORTED | GPUI has no recursive Quick Open watch; only cancel flag on walk (quick_open.rs:81) |
-| R:files-05 (`src-tauri/src/files/CLAUDE.md`) | recheck demand per root. | RULE | FEATURE-NOT-PORTED | No recursive watch recovery in GPUI |
+| R:files-03 (`src-tauri/src/files/CLAUDE.md`) | cached walks only while invalidation watch is live. | RULE | HONOURED-TESTED | batch ST: Quick Open uses the platform's `SearchCacheWatch` through `model::quick_open::Coverage`: `coverage::an_external_change_invalidates_the_cached_listing`, `a_root_whose_watch_failed_is_not_covered`, `searching_another_root_releases_the_previous_one`, `a_watch_installed_for_a_replaced_root_is_released` |
+| R:files-04 (`src-tauri/src/files/CLAUDE.md`) | cancel releases watch demand. | RULE | HONOURED-TESTED | batch ST: `coverage::a_cancelled_search_leaves_a_slow_registration_and_keeps_no_coverage` (cancellation reaches watch admission: the waiter leaves a blocked registration and the late watch is not kept), `dropping_the_stream_cancels_the_walk` |
+| R:files-05 (`src-tauri/src/files/CLAUDE.md`) | recheck demand per root. | SHARED-BACKEND | SHARED | batch ST: per-root demand checks during multi-root recovery live in the platform's `search_observation` (#2046), which the shell uses through `SearchCacheWatch`; the shell's `Coverage` holds one root at a time, so it has no multi-root recovery of its own |
 | R:files-06 (`src-tauri/src/files/CLAUDE.md`) | Real-watcher timing tests (#1152): Real-watcher timing tests must also wait for the backend watch and frontend listener to be ready, then a… | N/A-INFRA | - | Test harness plumbing |
 | R:files-07 (`src-tauri/src/files/CLAUDE.md`) | trash:// view lists and restores. | RULE | FEATURE-NOT-PORTED | GPUI has no trash view (only sidebar link to XDG Trash/files) |
 | R:files-08 (`src-tauri/src/files/CLAUDE.md`) | open system trash view per platform via FileManager1. | RULE | FEATURE-NOT-PORTED | No Open-in-System-File-Manager for trash in GPUI |

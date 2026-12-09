@@ -13,7 +13,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::coalesce::Coalesce;
-use crate::domain::commands::{available, display_shortcut, Availability, CommandId};
+use crate::domain::commands::{available, Availability, CommandId};
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::ExpandedPaths;
 use crate::domain::git_graph::{LineDirection, PaletteTarget};
@@ -319,6 +319,7 @@ impl WorkspaceView {
                     for pane in this.panes.values() {
                         pane.update(cx, |p, cx| p.cancel_marquee(cx));
                     }
+                    end_pending_chord(window, cx);
                 }
             }),
         ];
@@ -683,6 +684,13 @@ impl WorkspaceView {
         &self.suggestions
     }
 
+    /// Whether a modal surface is open (`dialogStore.hasModalOpen` over
+    /// `OVERLAY_IDS`): a dialog, Quick Open, the command palette or the
+    /// theme picker. Fullscreen preview is not one.
+    pub fn modal_open(&self) -> bool {
+        self.overlay.is_some() || self.picker.is_some() || self.theme_picker.is_some()
+    }
+
     pub fn picker(&self) -> Option<Entity<Picker>> {
         self.picker.as_ref().map(|(p, _)| p.clone())
     }
@@ -919,7 +927,7 @@ impl WorkspaceView {
         let pane = self.active_pane();
         // An open dialog or palette keeps the keyboard: the list behind it
         // must not take keys (it gets focus back when the dialog closes).
-        if self.overlay.is_none() && self.picker.is_none() && self.theme_picker.is_none() {
+        if !self.modal_open() {
             let from_outside = !self
                 .panes
                 .values()
@@ -1344,10 +1352,19 @@ impl WorkspaceView {
     fn split(&mut self, side: Option<Side>, window: &mut Window, cx: &mut Context<Self>) {
         let source_id = self.model.active_pane();
         let source = self.active_pane();
-        let side = side.unwrap_or_else(|| {
-            let vp = window.viewport_size();
-            Workspace::dwindle_side(f32::from(vp.width), f32::from(vp.height))
-        });
+        // `defaultPaneLayout` (#228): dwindle along the longer axis, or
+        // always right or down.
+        let side =
+            side.unwrap_or_else(
+                || match AppState::get(cx).settings.default_pane_layout.as_str() {
+                    "right" => Side::Right,
+                    "down" => Side::Down,
+                    _ => {
+                        let vp = window.viewport_size();
+                        Workspace::dwindle_side(f32::from(vp.width), f32::from(vp.height))
+                    }
+                },
+            );
         let state = PaneState::split_from(&source.read(cx).state);
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
@@ -1564,9 +1581,9 @@ impl WorkspaceView {
             About => self.open_overlay(OverlayKind::About, window, cx),
             ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
             ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
-                ZoomIn => s.zoom_by(10),
-                ZoomOut => s.zoom_by(-10),
-                _ => s.zoom_level = 100,
+                ZoomIn => s.zoom_by(10.),
+                ZoomOut => s.zoom_by(-10.),
+                _ => s.zoom_level = 100.,
             }),
             OpenSettings => self.open_overlay(OverlayKind::Settings, window, cx),
             OpenKeybindings => self.open_overlay(OverlayKind::Keybindings, window, cx),
@@ -1613,10 +1630,15 @@ impl WorkspaceView {
                     crate::ui::mutations::run_history(direction, window, cx);
                 }
             }
-            _ => {
-                let pane = self.active_pane();
-                pane.update(cx, |p, cx| p.run(id, window, cx));
-            }
+            _ => match crate::domain::commands::setting_toggle(id) {
+                // A generated settings toggle (A:032): flip it through the
+                // shared settings, as the Settings switch does.
+                Some(key) => AppState::update_settings(cx, |s| *s = s.toggled(key)),
+                None => {
+                    let pane = self.active_pane();
+                    pane.update(cx, |p, cx| p.run(id, window, cx));
+                }
+            },
         }
         self.sync_preview(cx);
         cx.notify();
@@ -2410,15 +2432,10 @@ impl WorkspaceView {
                     f32::from(tk.px(16.)),
                 ))
         };
-        // Tooltips name the effective (possibly rebound) shortcut.
-        let tip = |label: &str, id: CommandId, cx: &App| match actions::shortcut(cx, id) {
-            Some(keys) => format!("{label} ({})", display_shortcut(&keys)),
-            None => label.to_string(),
-        };
-        let back_tip = tip("Back", CommandId::GoBack, cx);
-        let fwd_tip = tip("Forward", CommandId::GoForward, cx);
-        let up_tip = tip("Up", CommandId::GoUp, cx);
-        let refresh_tip = tip("Refresh", CommandId::Refresh, cx);
+        let back_tip = nav_tooltip(cx, CommandId::GoBack);
+        let fwd_tip = nav_tooltip(cx, CommandId::GoForward);
+        let up_tip = nav_tooltip(cx, CommandId::GoUp);
+        let refresh_tip = nav_tooltip(cx, CommandId::Refresh);
         let shown = AppState::get(cx).settings.nav_bar_buttons;
         let filter = self.filter.as_ref().filter(|_| active);
         let address = self.address.as_ref().filter(|_| active);
@@ -3117,14 +3134,28 @@ impl Render for WorkspaceView {
             // The recent-actions trail (#1688): every command run, by its
             // WebView id only, wherever in the window it is handled; like
             // `executeCommand`, only one whose `when` admits it.
-            .capture_action(cx.listener(|this, a: &Run, _, cx| {
-                if available(a.0, this.availability(cx)) {
+            // A command the rename box keeps (an exclusive field) is not
+            // run, so not recorded either.
+            .capture_action(cx.listener(|this, a: &Run, window, cx| {
+                if !this.modal_open()
+                    && !this.active_pane().read(cx).edit_focused(window, cx)
+                    && available(a.0, this.availability(cx))
+                {
                     explorer_platform::recent_actions::record(
                         crate::domain::commands::spec(a.0).key,
                     )
                 }
             }))
-            .on_action(cx.listener(|this, a: &Run, w, cx| this.run(a.0, w, cx)))
+            // An open dialog or picker owns the keyboard
+            // (`admitsCommandDestination`, `resolveWindowKey`'s modal
+            // "pass"): no window command runs, the palette's key included,
+            // until it closes. A dialog's own use of a command (Settings'
+            // Filter key) is handled before it bubbles here.
+            .on_action(cx.listener(|this, a: &Run, w, cx| {
+                if !this.modal_open() {
+                    this.run(a.0, w, cx)
+                }
+            }))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
             .on_action(
                 cx.listener(|this, a: &ShowToast, _, cx| this.show_toast(a.0, a.1.clone(), cx)),
@@ -3259,5 +3290,47 @@ impl WorkspaceView {
     /// The window's job rows, as both job surfaces draw them.
     pub fn job_rows(&self, cx: &App) -> Vec<crate::model::background_jobs::Row> {
         self.jobs.model.rows(AppState::clock_ms(cx))
+    }
+}
+
+/// A navigation button's tooltip (`NavigationBar.svelte`'s titles): its
+/// name and the effective, possibly rebound, shortcut as the WebView shows
+/// it ("Back (Ctrl+Alt+\u{2190})"), or the name alone when unbound. The
+/// WebView's "— right-click for history" suffix waits on that menu
+/// (backlog `ST-R4`).
+pub fn nav_tooltip(cx: &App, id: CommandId) -> String {
+    let label = match id {
+        CommandId::GoBack => "Back",
+        CommandId::GoForward => "Forward",
+        CommandId::GoUp => "Up",
+        CommandId::Refresh => "Refresh",
+        other => crate::domain::commands::spec(other).label,
+    };
+    match actions::shortcut(cx, id) {
+        Some(keys) => format!(
+            "{label} ({})",
+            crate::domain::commands::shortcut_label(&keys)
+        ),
+        None => label.to_string(),
+    }
+}
+
+/// Leaving the window ends a started chord (`window-keyboard.spec.ts`; the
+/// WebView resets its chord on `blur`), so "Alt+M", another window, then
+/// "T" on return does not open the terminal. A chord with no binding of
+/// its own first step never times out, and GPUI ends pending input only
+/// when focus changes, with no public way to drop it; deactivation sends
+/// focus-out events but keeps the window's focus, so the input survives.
+/// Focus therefore leaves and returns to the same element, GPUI's own way
+/// to end it, and only while a chord is pending. (A focused terminal
+/// tracks its toggle chord itself and resets it on that focus-out.)
+fn end_pending_chord(window: &mut Window, cx: &mut App) {
+    if !window.has_pending_keystrokes() {
+        return;
+    }
+    let focused = window.focused(cx);
+    window.blur(cx);
+    if let Some(focused) = focused {
+        focused.focus(window, cx);
     }
 }

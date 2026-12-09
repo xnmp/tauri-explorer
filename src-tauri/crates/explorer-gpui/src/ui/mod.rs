@@ -80,7 +80,7 @@ pub fn init(store: AppState, cx: &mut App) {
     let tokens = store
         .themes
         .tokens_for(&def.id, false, store.settings.premium_theme);
-    let zoom = store.settings.zoom_level;
+    let zoom = store.settings.zoom_level as f32;
     cx.set_global(store);
     cx.set_global(layout::ActiveLayout::default());
     theme::apply(tokens, &def.id, zoom, cx);

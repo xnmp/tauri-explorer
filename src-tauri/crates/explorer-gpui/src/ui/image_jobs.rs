@@ -127,7 +127,7 @@ impl ImageJobView {
     }
 
     fn check_key(&mut self, cx: &mut gpui_kit::Context<Self>) {
-        let read = AppState::get(cx).plugin_keys.key(self.kind);
+        let read = AppState::get(cx).plugin_keys.key(self.kind.into());
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let present = matches!(read.await, Ok(Some(_)));
             this.update(cx, |this, cx| {

@@ -42,7 +42,8 @@ Gemini CLI directly. Every AI request names its window's caller and an
 owner check that trips when that window closes. API keys travel only as
 `model::ai::Secret` from their masked field to the service (the AI
 credential store, or for Nano Banana and Upscale the plugin storage the
-WebView shares, read again at each job start): never keep one in shell
+WebView shares, read again at each job start; AI Rename's and AI
+Organize's Gemini rows write that storage for the WebView only): never keep one in shell
 state, log or render it. Image jobs start through `AppState::image_jobs`,
 their keys come from `AppState::plugin_keys` and package jobs from
 `AppState::package_jobs`; tests install fakes (`tests/ui_image_jobs.rs`). Tests use `tests/common/ai.rs`'s scripted service and

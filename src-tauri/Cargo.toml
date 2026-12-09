@@ -3,7 +3,7 @@ members = [".", "crates/explorer-core", "crates/explorer-platform"]
 
 [package]
 name = "tauri-explorer"
-version = "0.37.5"
+version = "0.37.6"
 description = "A keyboard-first file manager: fuzzy quick-open, ripgrep content search, a command palette for every action"
 authors = ["xnmp"]
 license = "MIT"

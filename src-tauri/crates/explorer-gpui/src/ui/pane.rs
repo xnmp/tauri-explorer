@@ -340,6 +340,9 @@ pub struct PaneView {
     _hint_tab: Option<Subscription>,
     /// Where the editor's field was drawn; the hint sits under it.
     editor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Whether the open editor was drawn last frame by its row (`.0`) or by
+    /// the off-screen host (`.1`, [`PaneView::editor_host`]).
+    editor_drawn: Rc<Cell<(bool, bool)>>,
     pending_select: Vec<String>,
     /// The row drawing the keyboard focus ring this frame: the cursor's,
     /// while this pane has focus and the ring shows ([`FocusRing`]).
@@ -492,6 +495,7 @@ impl PaneView {
             rename_hint: None,
             _hint_tab: None,
             editor_bounds: Default::default(),
+            editor_drawn: Default::default(),
             pending_select: Vec::new(),
             ring_row: None,
             load_task: None,
@@ -1549,7 +1553,12 @@ impl PaneView {
                 // Blur commits a changed, non-empty draft; otherwise cancels.
                 // Switching to another app also blurs (Wayland) — the edit
                 // stays open for when the user comes back.
-                InputEvent::Blur if window.is_window_active() => {
+                // A row scrolled out of the drawn window leaves its box
+                // unpainted for a frame, which GPUI reports as a blur
+                // though the box keeps the focus: not the user's blur.
+                InputEvent::Blur
+                    if window.is_window_active() && !this.editor_keeps_focus(window, cx) =>
+                {
                     this.commit_edit_on_blur(window, cx)
                 }
                 _ => {}
@@ -1592,6 +1601,49 @@ impl PaneView {
         self.edit_input
             .as_ref()
             .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// Whether the window's focus is still the editor's (it went unpainted,
+    /// not elsewhere).
+    fn editor_keeps_focus(&self, window: &Window, cx: &App) -> bool {
+        self.edit_input
+            .as_ref()
+            .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// The open editor drawn off-screen while its row is outside the drawn
+    /// window (a virtual list scrolled away, #1960 "scrolling the renaming
+    /// row far away and back keeps the edit"): it keeps the keyboard, the
+    /// typed text and the field's own Enter/Escape. Placed before the list,
+    /// so the frame its row returns, the row's box (painted later) takes
+    /// the focus and the text input.
+    fn editor_host(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (row, _) = self.editor_drawn.replace((false, false));
+        if row {
+            return None;
+        }
+        let (input, _) = self.edit_input.as_ref()?;
+        let drawn = self.editor_drawn.clone();
+        Some(
+            div()
+                .id("rename-editor-host")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_0()
+                .overflow_hidden()
+                .opacity(0.)
+                .on_prepaint(move |_, _, _| drawn.set((drawn.get().0, true)))
+                .on_action(
+                    cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
+                        this.cancel_edit_and_refocus(window, cx);
+                    }),
+                )
+                .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
+                .on_action(|_: &crate::ui::actions::Run, _, _| {})
+                .child(div().w(px(200.)).child(Input::new(input).small().cleanable(false)))
+                .into_any_element(),
+        )
     }
 
     /// Identifies the open editor: a commit result applies only to the
@@ -1645,10 +1697,20 @@ impl PaneView {
         let hint = self.rename_hint(cx);
         let tk = Tokens::get(cx);
         let bounds = self.editor_bounds.clone();
+        let drawn = self.editor_drawn.clone();
         div()
             .id("rename-editor")
+            .test_support()
             .flex_1()
-            .on_prepaint(move |b, _, _| bounds.set(Some(b)))
+            .on_prepaint(move |b, _, _| {
+                bounds.set(Some(b));
+                drawn.set((true, drawn.get().1));
+            })
+            // A press inside the box is the field's (it places the caret),
+            // never its row's: it neither selects, drags nor, by moving the
+            // focus to the list, commits the edit (`rename-per-pane.spec`).
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_action(
                 cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
                     this.cancel_edit_and_refocus(window, cx);
@@ -4095,8 +4157,25 @@ impl Render for PaneView {
                 .absolute()
                 .size_full(),
             )
+            .children(self.editor_host(cx))
             .child(body)
-            .child(band);
+            .child(band)
+            .child({
+                // A frame that drew the open editor nowhere (its row just
+                // left the drawn window) draws again, so the host takes it.
+                let drawn = self.editor_drawn.clone();
+                let editing = self.edit_input.is_some();
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        if editing && drawn.get() == (false, false) {
+                            window.refresh();
+                        }
+                    },
+                )
+                .absolute()
+                .size_0()
+            });
         // The commit graph replaces the file list while it is shown
         // (`git.showGraph`); the SCM panel stays beside it (#333).
         let main = match self.graph() {

@@ -91,6 +91,10 @@ fn fixture_with(
         })
         .expect("window")
     });
+    // The window has the user's focus: a press elsewhere blurs (and so
+    // commits) an open rename box only in an active window.
+    cx.update_window(handle, |_, w, _| w.activate_window())
+        .unwrap();
     let fx = Fixture {
         _dir: dir,
         root,
@@ -436,4 +440,333 @@ fn a_short_list_pane_scrolls_down_to_its_fourth_row(cx: &mut TestAppContext) {
     assert!(find(cx, &fx, "list-vbar").is_none());
     let list = list_box(cx, &fx);
     assert!(entry(cx, &fx, &name(0)).unwrap().top() >= list.top());
+}
+
+// ── Rename layout and ownership ────────────────────────────────────────────
+
+fn draft(cx: &mut TestAppContext, p: &Entity<PaneView>) -> Option<String> {
+    p.read_with(cx, |p, cx| p.edit_draft(cx))
+}
+
+fn editor_focused(cx: &mut TestAppContext, fx: &Fixture, p: &Entity<PaneView>) -> bool {
+    let p = p.clone();
+    with_window(cx, fx, move |w, cx| p.read(cx).edit_focused(w, cx))
+}
+
+fn select_name(cx: &mut TestAppContext, fx: &Fixture, name: &str) {
+    let at = entry(cx, fx, name)
+        .unwrap_or_else(|| panic!("{name} drawn"))
+        .center();
+    click(cx, fx, at);
+}
+
+const LONG_NAME: &str = "4F7F6867D2195D2B19EEB0C460017958AB54092BD604447A41A6C98250AB9034.jpeg";
+
+/// `list-layout-stable.spec`, column flow and classic List: every entry of
+/// a column has the column's width whatever its name's length, and an open
+/// rename box holding a long name moves no entry in the next column.
+#[gpui_kit::test]
+fn a_long_name_or_an_open_rename_box_moves_no_list_column(cx: &mut TestAppContext) {
+    for peek in [true, false] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::write(root.join(format!("a-{LONG_NAME}")), "x").unwrap();
+                for i in 0..60 {
+                    fs::write(root.join(name(i)), "x").unwrap();
+                }
+            },
+            (1100., 600.),
+            |s| s.folder_peek = peek,
+        );
+        run(cx, &fx, CommandId::ViewList);
+        let case = if peek { "column flow" } else { "classic" };
+        let long = entry(cx, &fx, &format!("a-{LONG_NAME}")).unwrap();
+        let short = entry(cx, &fx, &name(0)).unwrap();
+        // Equal tracks (a flex split may round half a pixel apart).
+        assert!(
+            (long.size.width - short.size.width).abs() <= px(1.),
+            "{case}: equal slots: {long:?} / {short:?}"
+        );
+        let lefts = |cx: &mut TestAppContext| -> Vec<Pixels> {
+            (0..60)
+                .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| b.left()))
+                .collect()
+        };
+        let before = lefts(cx);
+        assert!(
+            before.iter().any(|&l| l > long.left() + px(5.)),
+            "{case}: two columns of entries"
+        );
+        select_name(cx, &fx, &format!("a-{LONG_NAME}"));
+        keys(cx, &fx, "f2");
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, &format!("{LONG_NAME}-{LONG_NAME}"));
+        let p = pane(cx, &fx);
+        assert!(draft(cx, &p).is_some(), "{case}: the box is open");
+        assert_eq!(lefts(cx), before, "{case}: nothing moved");
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// `tiles-rename-no-shift.spec`: starting a rename in Tiles moves no other
+/// tile, and the box of a tile at the pane's left edge is not cropped by
+/// it, even holding a long name.
+#[gpui_kit::test]
+fn a_tiles_rename_moves_no_tile_and_stays_inside_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 30, (720., 640.), |_| {});
+    run(cx, &fx, CommandId::ViewTiles);
+    let tops = |cx: &mut TestAppContext| -> Vec<(Pixels, Pixels)> {
+        (0..30)
+            .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| (b.left(), b.top())))
+            .collect()
+    };
+    let before = tops(cx);
+    let first_top = before[0].1;
+    assert!(
+        before.iter().any(|&(_, t)| t > first_top + px(5.)),
+        "two rows of tiles"
+    );
+    select_name(cx, &fx, &name(0));
+    keys(cx, &fx, "f2");
+    assert!(find(cx, &fx, "rename-editor").is_some(), "the box shows");
+    assert_eq!(tops(cx), before, "no tile moved");
+    type_text(cx, &fx, "luca-micheli-r9RW20TrQ0Y-unsplash-a-long-enough-name");
+    assert_eq!(tops(cx), before, "a long name moves none either");
+    let editor = find(cx, &fx, "rename-editor").unwrap();
+    let list = list_box(cx, &fx);
+    assert!(
+        editor.left() >= list.left() - px(1.) && editor.right() <= list.right() + px(1.),
+        "{editor:?} inside {list:?}"
+    );
+}
+
+/// `name`'s entry inside pane `pane` (several panes may list it).
+fn scoped_entry(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    pane: impl std::fmt::Display,
+    name: &str,
+) -> Option<Bounds<Pixels>> {
+    let scope = SharedString::from(format!("pane-{pane}"));
+    let id = entry_id(fx, name);
+    with_window(cx, fx, move |w, _| {
+        w.within(scope).try_find(id).map(|e| e.bounds())
+    })
+}
+
+/// Every pane of the active tab, in layout order.
+fn panes(cx: &mut TestAppContext, fx: &Fixture) -> Vec<Entity<PaneView>> {
+    fx.ws.read_with(cx, |ws, _| {
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .into_iter()
+            .filter_map(|id| ws.pane(id).cloned())
+            .collect()
+    })
+}
+
+/// `rename-per-pane.spec` (#1960): both split panes on one folder; F2
+/// opens the editor only in the pane that asked, and the typed name
+/// commits there.
+#[gpui_kit::test]
+fn f2_renames_in_the_split_pane_that_asked(cx: &mut TestAppContext) {
+    for view in [CommandId::ViewDetails, CommandId::ViewList, CommandId::ViewTiles] {
+        let fx = fixture(cx, 5, (1300., 700.), |_| {});
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-shift-d");
+        let both = panes(cx, &fx);
+        assert_eq!(both.len(), 2, "{view:?}: split");
+        let root = s(&fx.root);
+        for p in &both {
+            p.update(cx, |p, cx| p.navigate(&root, cx));
+        }
+        settle(cx, &fx);
+        // The left pane takes the press and F2.
+        let left = both[0].read_with(cx, |p, _| p.id);
+        let center = scoped_entry(cx, &fx, left, &name(2)).expect("in the left pane").center();
+        click(cx, &fx, center);
+        keys(cx, &fx, "f2");
+        assert!(draft(cx, &both[0]).is_some(), "{view:?}: the left pane edits");
+        assert!(draft(cx, &both[1]).is_none(), "{view:?}: only the left pane");
+        assert!(editor_focused(cx, &fx, &both[0]));
+        type_text(cx, &fx, "meeting-notes");
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("meeting-notes.md").exists(), "{view:?}");
+        assert!(!fx.root.join(name(2)).exists());
+        assert!(draft(cx, &both[0]).is_none() && draft(cx, &both[1]).is_none());
+    }
+}
+
+/// Opens `name`'s rename and types `draft-name` over its stem.
+fn start_draft(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Entity<PaneView> {
+    select_name(cx, fx, name);
+    keys(cx, fx, "f2");
+    type_text(cx, fx, "draft-name");
+    let p = pane(cx, fx);
+    assert_eq!(draft(cx, &p).as_deref(), Some("draft-name.md"));
+    assert!(editor_focused(cx, fx, &p));
+    p
+}
+
+/// "scrolling the renaming row far away and back keeps the edit", for
+/// Details, the List flow, classic List, Tiles with Folder Peek and classic
+/// Tiles: the box keeps its draft and the keyboard while its row is out of
+/// the drawn window, and nothing commits or cancels behind the user's back.
+#[gpui_kit::test]
+fn scrolling_the_renaming_row_away_and_back_keeps_the_edit(cx: &mut TestAppContext) {
+    for (label, view, peek) in [
+        ("details", CommandId::ViewDetails, true),
+        ("list", CommandId::ViewList, true),
+        ("list-classic", CommandId::ViewList, false),
+        ("tiles", CommandId::ViewTiles, true),
+        ("tiles-classic", CommandId::ViewTiles, false),
+    ] {
+        let fx = fixture(cx, 800, (1100., 700.), |s| s.folder_peek = peek);
+        run(cx, &fx, view);
+        let p = start_draft(cx, &fx, &name(0));
+        // Far away: the end of the folder shows, not its start.
+        for _ in 0..60 {
+            if entry(cx, &fx, &name(799)).is_some() {
+                break;
+            }
+            wheel_px(cx, &fx, 0., 3000.);
+        }
+        assert!(entry(cx, &fx, &name(799)).is_some(), "{label}: at the end");
+        assert!(entry(cx, &fx, &name(50)).is_none(), "{label}: the start is not drawn");
+        assert!(editor_focused(cx, &fx, &p), "{label}: still editing");
+        type_text(cx, &fx, "-x");
+        for _ in 0..60 {
+            if entry(cx, &fx, &name(1)).is_some() {
+                break;
+            }
+            wheel_px(cx, &fx, 0., -3000.);
+        }
+        assert!(entry(cx, &fx, &name(1)).is_some(), "{label}: back at the start");
+        assert_eq!(draft(cx, &p).as_deref(), Some("draft-name-x.md"), "{label}");
+        assert!(editor_focused(cx, &fx, &p), "{label}");
+        assert!(fx.root.join(name(0)).exists(), "{label}: nothing committed");
+        assert!(!fx.root.join("draft-name-x.md").exists(), "{label}");
+    }
+}
+
+/// "switching view mode mid-rename resumes the same edit": the draft and
+/// the keyboard carry into List; Escape then cancels.
+#[gpui_kit::test]
+fn switching_the_view_mid_rename_resumes_the_edit(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    let p = start_draft(cx, &fx, &name(1));
+    cx.update_window(fx.handle, |_, w, cx| {
+        p.update(cx, |p, cx| p.run(CommandId::ViewList, w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "list-flow").is_some(), "List shows");
+    assert_eq!(draft(cx, &p).as_deref(), Some("draft-name.md"));
+    assert!(editor_focused(cx, &fx, &p));
+    assert!(find(cx, &fx, "rename-editor").is_some(), "the box is drawn");
+    keys(cx, &fx, "escape");
+    assert!(draft(cx, &p).is_none());
+    assert!(fx.root.join(name(1)).exists());
+}
+
+/// "a retained tab on the same folder never cancels the visible rename":
+/// another tab on the folder, a press inside the box, and Enter commits.
+#[gpui_kit::test]
+fn another_tab_on_the_folder_never_cancels_the_rename(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    keys(cx, &fx, "ctrl-t");
+    let root = s(&fx.root);
+    let p = pane(cx, &fx);
+    p.update(cx, |p, cx| p.navigate(&root, cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-shift-tab");
+    let p = start_draft(cx, &fx, &name(1));
+    let editor = find(cx, &fx, "rename-editor").unwrap();
+    click(cx, &fx, editor.center());
+    assert_eq!(draft(cx, &p).as_deref(), Some("draft-name.md"));
+    keys(cx, &fx, "enter");
+    assert!(fx.root.join("draft-name.md").exists());
+}
+
+// ── Inline mutation lifetime (`inline-mutation-lifetime.spec`) ─────────────
+
+/// A rename that fails on disk (the name is taken) keeps the editor open,
+/// focused and marked, and a retry is typed straight into it; Escape
+/// closes it. In every view.
+#[gpui_kit::test]
+fn a_failed_rename_keeps_the_editor_usable(cx: &mut TestAppContext) {
+    for view in [CommandId::ViewDetails, CommandId::ViewList, CommandId::ViewTiles] {
+        let fx = fixture(cx, 5, (1100., 700.), |_| {});
+        fs::create_dir(fx.root.join("taken.md")).unwrap();
+        keys(cx, &fx, "f5");
+        run(cx, &fx, view);
+        select_name(cx, &fx, &name(1));
+        keys(cx, &fx, "f2");
+        type_text(cx, &fx, "taken");
+        keys(cx, &fx, "enter");
+        let p = pane(cx, &fx);
+        let error = p.read_with(cx, |p, _| {
+            p.state.edit.as_ref().and_then(|e| e.error().map(str::to_string))
+        });
+        assert!(error.is_some(), "{view:?}: the failure shows on the box");
+        assert!(editor_focused(cx, &fx, &p), "{view:?}: still focused");
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "retry.md");
+        assert_eq!(draft(cx, &p).as_deref(), Some("retry.md"), "{view:?}");
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("retry.md").exists(), "{view:?}: the retry commits");
+        assert!(draft(cx, &p).is_none());
+    }
+}
+
+/// "an old failure cannot disable or overwrite a reopened editor": the
+/// first editor's rename fails after it was closed and the same row's
+/// rename reopened; the new editor keeps its text, focus and no error.
+#[gpui_kit::test]
+fn an_old_failure_never_reaches_a_reopened_editor(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    fs::create_dir(fx.root.join("taken.md")).unwrap();
+    keys(cx, &fx, "f5");
+    select_name(cx, &fx, &name(1));
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "taken");
+    // Enter, Escape and F2 again in one burst: the failure lands after.
+    cx.simulate_keystrokes(fx.handle, "enter escape f2");
+    let p = pane(cx, &fx);
+    type_text(cx, &fx, "new-session");
+    settle(cx, &fx);
+    assert_eq!(draft(cx, &p).as_deref(), Some("new-session.md"));
+    let error = p.read_with(cx, |p, _| {
+        p.state.edit.as_ref().and_then(|e| e.error().map(str::to_string))
+    });
+    assert_eq!(error, None, "the old failure is not this editor's");
+    assert!(editor_focused(cx, &fx, &p));
+    keys(cx, &fx, "escape");
+    assert!(draft(cx, &p).is_none());
+    assert!(fx.root.join(name(1)).exists());
+}
+
+/// "successful rename teardown stays single-owned": Enter commits and
+/// closes the box; a second rename committed by a press on another row
+/// commits it and selects the pressed row's pane state cleanly.
+#[gpui_kit::test]
+fn a_rename_commits_on_enter_and_on_a_press_elsewhere(cx: &mut TestAppContext) {
+    for view in [CommandId::ViewDetails, CommandId::ViewList, CommandId::ViewTiles] {
+        let fx = fixture(cx, 5, (1100., 700.), |_| {});
+        run(cx, &fx, view);
+        let p = start_draft(cx, &fx, &name(1));
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("draft-name.md").exists(), "{view:?}");
+        assert!(draft(cx, &p).is_none(), "{view:?}: closed");
+        select_name(cx, &fx, "draft-name.md");
+        keys(cx, &fx, "f2");
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "click-away.md");
+        select_name(cx, &fx, &name(3));
+        assert!(fx.root.join("click-away.md").exists(), "{view:?}: committed");
+        assert!(!fx.root.join("draft-name.md").exists());
+        assert!(draft(cx, &p).is_none(), "{view:?}: no editor left");
+    }
 }

@@ -15,6 +15,12 @@
 //!   is its time from the start asked for.
 //! - A decode from at or past the last frame writes no frame and exits
 //!   cleanly: the stream ended there, not a failure.
+//! - The last frame (End, or a seek past where a truncated file's data
+//!   stops): first a decode from a moment before the position; if that has
+//!   none, a packet scan (`-c copy -f framecrc`, nothing decoded) finds the
+//!   last keyframes, and a decode from the newest of them gives the last
+//!   frame. Its reader keeps only the newest frame and sends that alone, so
+//!   the search costs one group of pictures, however long the file.
 //!
 //! Each child is started, read, killed and reaped by its reader thread; the
 //! source's owner kills it through the same `Child` handle (never by
@@ -23,15 +29,19 @@
 //! (`PR_SET_PDEATHSIG`); everywhere, a shell that dies closes the pipe, and
 //! ffmpeg exits at its next write.
 
-use std::io::Read;
+use std::collections::VecDeque;
+use std::io::{BufRead as _, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use super::{Decoder, Frame, FrameSource, PcmFormat, PcmSource, ProbeError, Pull, VideoRequest};
+use super::{
+    ready_now, Arrivals, Decoder, Frame, FrameReady, FrameSource, PcmFormat, PcmSource, ProbeError,
+    Pull, VideoRequest,
+};
 use crate::domain::video_player::{parse_probe, Probe};
 
 /// How long a probe may take before its child is killed.
@@ -51,25 +61,51 @@ const READ_BYTES: usize = 16 * 1024;
 /// The fewest samples the sound ring holds: two reads, so a reader always
 /// has room for what it read once the output plays some.
 const MIN_RING_SAMPLES: usize = 2 * READ_BYTES / 4;
+/// Keyframes a search for the last frame keeps from its scan, newest last:
+/// tried newest first, since the very last group may be cut too short to
+/// decode.
+const TAIL_KEYFRAMES: usize = 3;
+
+/// How far back of a position with no frame a search for the last one
+/// first decodes: far enough to hold a frame or two.
+fn tail_back(fps: f64) -> f64 {
+    let frames = if fps.is_finite() && fps > 0.0 {
+        2.0 / fps
+    } else {
+        1.0
+    };
+    frames.max(1.0)
+}
 
 /// ffmpeg as the decoder.
 pub struct Ffmpeg {
     /// A fixed binary (tests); `None` asks the platform each time, so a
     /// changed FFmpeg-path setting applies to the next file.
     binary: Option<PathBuf>,
+    /// Frames read from every child, shown or not.
+    decoded: Arc<AtomicU64>,
 }
 
 impl Ffmpeg {
     /// The binary the platform finds.
     pub fn platform() -> Self {
-        Self { binary: None }
+        Self {
+            binary: None,
+            decoded: Arc::default(),
+        }
     }
 
     /// The binary at `path`.
     pub fn at(path: impl Into<PathBuf>) -> Self {
         Self {
             binary: Some(path.into()),
+            decoded: Arc::default(),
         }
+    }
+
+    /// Frames its children decoded so far, shown or not.
+    pub fn frames_decoded(&self) -> u64 {
+        self.decoded.load(Ordering::SeqCst)
     }
 
     fn binary(&self) -> Option<PathBuf> {
@@ -167,6 +203,10 @@ impl Decoder for Ffmpeg {
         Box::new(self.frames(path, request))
     }
 
+    fn last_frame(&self, path: &Path, request: VideoRequest) -> Box<dyn FrameSource> {
+        Box::new(self.last(path, request))
+    }
+
     fn audio(&self, path: &Path, start: f64, format: PcmFormat) -> Box<dyn PcmSource> {
         Box::new(self.pcm(path, start, format))
     }
@@ -174,46 +214,41 @@ impl Decoder for Ffmpeg {
 
 impl Ffmpeg {
     fn frames(&self, path: &Path, request: VideoRequest) -> Frames {
+        self.stream(path, request, read_frames)
+    }
+
+    fn last(&self, path: &Path, request: VideoRequest) -> Frames {
+        self.stream(path, request, read_last)
+    }
+
+    /// A source whose thread runs `read` with this binary.
+    fn stream(&self, path: &Path, request: VideoRequest, read: ReadFn) -> Frames {
         let (tx, rx) = mpsc::sync_channel(VIDEO_RING);
-        let slot = Slot::new();
-        let Some(binary) = self.binary() else {
-            return Frames {
-                rx,
-                slot,
-                done: true,
-            };
+        let (slot, arrivals) = (Slot::new(), Arc::new(Arrivals::default()));
+        let frames = |done| Frames {
+            rx,
+            slot: slot.clone(),
+            arrivals: arrivals.clone(),
+            done,
         };
-        let mut cmd = command(&binary);
-        cmd.args(["-loglevel", "error", "-ss", &seconds(request.start), "-i"])
-            .arg(path)
-            .args([
-                "-map",
-                "0:v:0",
-                "-an",
-                "-sn",
-                "-dn",
-                "-vf",
-                &format!(
-                    "fps={:.6},scale={}:{}:flags=bilinear",
-                    request.fps, request.width, request.height
-                ),
-                "-pix_fmt",
-                "bgra",
-                "-f",
-                "rawvideo",
-                "pipe:1",
-            ])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let thread_slot = slot.clone();
+        let Some(binary) = self.binary() else {
+            return frames(true);
+        };
+        let reader = Reader {
+            binary,
+            path: path.to_path_buf(),
+            slot: slot.clone(),
+            tx,
+            arrivals: arrivals.clone(),
+            decoded: self.decoded.clone(),
+        };
         let spawned = std::thread::Builder::new()
             .name("video-frames".into())
-            .spawn(move || read_frames(cmd, request, &thread_slot, &tx));
-        Frames {
-            rx,
-            slot,
-            done: spawned.is_err(),
-        }
+            .spawn(move || {
+                read(&reader, request);
+                reader.arrivals.close();
+            });
+        frames(spawned.is_err())
     }
 
     fn pcm(&self, path: &Path, start: f64, format: PcmFormat) -> Pcm {
@@ -356,49 +391,240 @@ enum Message {
     Failed,
 }
 
-fn read_frames(cmd: Command, request: VideoRequest, slot: &Slot, tx: &SyncSender<Message>) {
-    let Some(mut stdout) = slot.start(cmd) else {
-        let _ = tx.send(Message::Failed);
+/// What a frame reader works with.
+struct Reader {
+    binary: PathBuf,
+    path: PathBuf,
+    slot: Slot,
+    tx: SyncSender<Message>,
+    arrivals: Arc<Arrivals>,
+    decoded: Arc<AtomicU64>,
+}
+
+type ReadFn = fn(&Reader, VideoRequest);
+
+impl Reader {
+    /// Frames of the file from `request.start` at its size and rate.
+    fn decode(&self, request: VideoRequest) -> Command {
+        let mut cmd = command(&self.binary);
+        cmd.args(["-loglevel", "error", "-ss", &seconds(request.start), "-i"])
+            .arg(&self.path)
+            .args([
+                "-map",
+                "0:v:0",
+                "-an",
+                "-sn",
+                "-dn",
+                "-vf",
+                &format!(
+                    "fps={:.6},scale={}:{}:flags=bilinear",
+                    request.fps, request.width, request.height
+                ),
+                "-pix_fmt",
+                "bgra",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        cmd
+    }
+
+    /// The video stream's packets as they are, one line each (time base,
+    /// times, flags), nothing decoded.
+    fn scan(&self) -> Command {
+        let mut cmd = command(&self.binary);
+        cmd.args(["-loglevel", "error", "-i"])
+            .arg(&self.path)
+            .args([
+                "-map", "0:v:0", "-an", "-sn", "-dn", "-c", "copy", "-f", "framecrc", "pipe:1",
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        cmd
+    }
+
+    /// Sends `message`; `false` once the owner let go.
+    fn send(&self, message: Message) -> bool {
+        // Blocks while the ring is full; fails once the owner let go.
+        let sent = self.tx.send(message).is_ok();
+        if sent {
+            self.arrivals.sent();
+        }
+        sent
+    }
+
+    /// Runs `cmd`, handing each frame it writes to `each` (which stops the
+    /// read by returning `false`): how many it wrote, and whether it exited
+    /// cleanly. `None` when it could not start or the owner let go.
+    fn frames_of(
+        &self,
+        cmd: Command,
+        request: VideoRequest,
+        mut each: impl FnMut(Frame) -> bool,
+    ) -> Option<(u64, bool)> {
+        let mut stdout = self.slot.start(cmd)?;
+        let bytes = request.width as usize * request.height as usize * 4;
+        let mut index = 0u64;
+        loop {
+            let mut bgra = vec![0u8; bytes];
+            if bytes == 0 || stdout.read_exact(&mut bgra).is_err() {
+                break;
+            }
+            self.decoded.fetch_add(1, Ordering::SeqCst);
+            let frame = Frame {
+                pts: request.start + index as f64 / request.fps.max(1.0),
+                width: request.width,
+                height: request.height,
+                bgra,
+            };
+            index += 1;
+            if !each(frame) {
+                break;
+            }
+        }
+        drop(stdout);
+        let cancelled = self.slot.is_cancelled();
+        let clean = self.slot.reap();
+        (!cancelled).then_some((index, clean))
+    }
+
+    /// The newest frame a decode from `request.start` writes; `None` when
+    /// it writes none (or the owner let go).
+    fn newest(&self, request: VideoRequest) -> Option<Frame> {
+        let mut newest = None;
+        self.frames_of(self.decode(request), request, |frame| {
+            newest = Some(frame);
+            true
+        })?;
+        newest
+    }
+
+    /// The times of the video stream's last [`TAIL_KEYFRAMES`] keyframes,
+    /// from the stream's first packet, oldest first.
+    fn last_keyframes(&self) -> Vec<f64> {
+        let Some(stdout) = self.slot.start(self.scan()) else {
+            return Vec::new();
+        };
+        let mut scan = KeyframeScan::default();
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            scan.line(&line);
+        }
+        self.slot.reap();
+        scan.keyframes.into()
+    }
+}
+
+/// A `framecrc` listing read line by line: its time base and the newest
+/// keyframes' times.
+#[derive(Default)]
+struct KeyframeScan {
+    time_base: Option<f64>,
+    first: Option<i64>,
+    keyframes: VecDeque<f64>,
+}
+
+impl KeyframeScan {
+    fn line(&mut self, line: &str) {
+        // `#tb 0: 1/1000`
+        if let Some(base) = line.strip_prefix("#tb 0:") {
+            let (num, den) = base.trim().split_once('/').unwrap_or(("", ""));
+            if let (Ok(num), Ok(den)) = (num.parse::<f64>(), den.parse::<f64>()) {
+                self.time_base = (den > 0.0).then_some(num / den);
+            }
+            return;
+        }
+        // `0, dts, pts, duration, size, crc[, F=0x0][, side data…]`: no
+        // flags is a keyframe's packet.
+        let fields: Vec<&str> = line.split(',').map(str::trim).collect();
+        if line.starts_with('#') || fields.len() < 6 || fields[0] != "0" {
+            return;
+        }
+        let Some(base) = self.time_base else { return };
+        let Ok(pts) = fields[2]
+            .parse::<i64>()
+            .or_else(|_| fields[1].parse::<i64>())
+        else {
+            return;
+        };
+        let first = *self.first.get_or_insert(pts);
+        let key = fields[6..]
+            .iter()
+            .find_map(|f| f.strip_prefix("F=0x"))
+            .is_none_or(|flags| u32::from_str_radix(flags, 16).is_ok_and(|f| f & 1 == 1));
+        if key {
+            if self.keyframes.len() == TAIL_KEYFRAMES {
+                self.keyframes.pop_front();
+            }
+            self.keyframes
+                .push_back(((pts - first) as f64 * base).max(0.0));
+        }
+    }
+}
+
+fn read_frames(reader: &Reader, request: VideoRequest) {
+    let Some((written, clean)) = reader.frames_of(reader.decode(request), request, |frame| {
+        reader.send(Message::Frame(frame))
+    }) else {
+        if !reader.slot.is_cancelled() {
+            reader.send(Message::Failed);
+        }
         return;
     };
-    let bytes = request.width as usize * request.height as usize * 4;
-    let mut index = 0u64;
-    loop {
-        let mut bgra = vec![0u8; bytes];
-        if bytes == 0 || stdout.read_exact(&mut bgra).is_err() {
-            break;
-        }
-        let frame = Frame {
-            pts: request.start + index as f64 / request.fps.max(1.0),
-            width: request.width,
-            height: request.height,
-            bgra,
-        };
-        index += 1;
-        // Blocks while the ring is full; fails once the owner let go.
-        if tx.send(Message::Frame(frame)).is_err() {
-            break;
+    // From at or past the last frame ffmpeg writes none and exits cleanly:
+    // the stream is over there. From the start, no frame is a file it
+    // cannot play.
+    let ended = written > 0 || (clean && request.start > 0.0);
+    reader.send(if ended {
+        Message::Ended
+    } else {
+        Message::Failed
+    });
+}
+
+/// The last frame at or before `request.start`, sent alone, then the end.
+fn read_last(reader: &Reader, request: VideoRequest) {
+    let near = VideoRequest {
+        start: (request.start - tail_back(request.fps)).max(0.0),
+        ..request
+    };
+    let mut found = reader.newest(near);
+    if found.is_none() {
+        // Nothing near the position: the data stops earlier (a truncated
+        // file). Decode only from the last keyframes the packets show.
+        for keyframe in reader.last_keyframes().into_iter().rev() {
+            if reader.slot.is_cancelled() {
+                return;
+            }
+            if keyframe >= near.start {
+                continue;
+            }
+            found = reader.newest(VideoRequest {
+                start: keyframe,
+                ..request
+            });
+            if found.is_some() {
+                break;
+            }
         }
     }
-    drop(stdout);
-    let cancelled = slot.is_cancelled();
-    let clean = slot.reap();
-    if !cancelled {
-        // From at or past the last frame ffmpeg writes none and exits
-        // cleanly: the stream is over there. From the start, no frame is a
-        // file it cannot play.
-        let ended = index > 0 || (clean && request.start > 0.0);
-        let _ = tx.send(if ended {
-            Message::Ended
-        } else {
-            Message::Failed
-        });
+    if reader.slot.is_cancelled() {
+        return;
     }
+    if let Some(frame) = found {
+        if !reader.send(Message::Frame(frame)) {
+            return;
+        }
+    }
+    reader.send(Message::Ended);
 }
 
 struct Frames {
     rx: Receiver<Message>,
     slot: Slot,
+    arrivals: Arc<Arrivals>,
     done: bool,
 }
 
@@ -407,7 +633,11 @@ impl FrameSource for Frames {
         if self.done {
             return Pull::Ended;
         }
-        match self.rx.try_recv() {
+        let message = self.rx.try_recv();
+        if message.is_ok() {
+            self.arrivals.taken();
+        }
+        match message {
             Ok(Message::Frame(frame)) => Pull::Ready(frame),
             Ok(Message::Ended) => {
                 self.done = true;
@@ -422,6 +652,14 @@ impl FrameSource for Frames {
                 self.done = true;
                 Pull::Ended
             }
+        }
+    }
+
+    fn ready(&self) -> FrameReady {
+        if self.done {
+            ready_now()
+        } else {
+            self.arrivals.ready()
         }
     }
 }
@@ -1021,6 +1259,53 @@ mod tests {
             (seconds - 3.0).abs() < 0.1,
             "{seconds}s of sound from the start"
         );
+    }
+
+    /// A packet listing gives the newest keyframes' times from the first
+    /// packet: flagless packets are keyframes, `F=0x0` ones are not.
+    #[test]
+    fn a_packet_scan_keeps_the_newest_keyframes() {
+        let mut scan = KeyframeScan::default();
+        for line in [
+            "#tb 0: 1/1000",
+            "#media_type 0: video",
+            "0,        500,        500,      100,      916, 0x3f39d02f",
+            "0,        600,        600,      100,      226, 0xf3c56ca7, F=0x0",
+            "0,       1500,       1500,      100,      900, 0x00000000",
+            "0,       2500,       2500,      100,      900, 0x00000000, F=0x1",
+            "0,       3500,       3500,      100,      900, 0x00000000, S=1, 8",
+            "0,       3600,       3600,      100,      900, 0x00000000, F=0x0",
+            "1,       4500,       4500,      100,      900, 0x00000000",
+            "garbage",
+        ] {
+            scan.line(line);
+        }
+        assert_eq!(Vec::from(scan.keyframes), vec![1.0, 2.0, 3.0]);
+    }
+
+    /// A search for the last frame dropped mid-way (a new seek) kills its
+    /// child and starts no other.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_dropped_search_for_the_last_frame_kills_its_child() {
+        let dir = tempfile::tempdir().unwrap();
+        let stalled = stand_in(dir.path(), "stalled-decoder.sh");
+        let video = write(dir.path(), "v.webm", FIXTURE);
+        let source = stalled.last(
+            &video,
+            VideoRequest {
+                start: 6.0,
+                width: 16,
+                height: 16,
+                fps: 10.0,
+            },
+        );
+        let slot = source.slot.clone();
+        let pid = child_of(&slot);
+        drop(source);
+        wait_reaped(pid, "the search's child outlived it");
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(slot.pid(), None, "no further child");
     }
 
     /// The process id of `slot`'s child once it runs.

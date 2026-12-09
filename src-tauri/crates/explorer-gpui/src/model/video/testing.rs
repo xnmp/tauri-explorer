@@ -5,14 +5,55 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{
-    AudioOutput, AudioSink, Decoder, Frame, FrameSource, MediaClock, OutputState, PcmFormat,
-    PcmSource, ProbeError, Pull, SourceFactory, VideoRequest,
+    ready_now, AudioOutput, AudioSink, Decoder, Frame, FrameReady, FrameSource, MediaClock,
+    OutputState, PcmFormat, PcmSource, ProbeError, Pull, SourceFactory, VideoRequest,
 };
+
+/// Seconds between the fake files' keyframes: a search for the last frame
+/// decodes from the last keyframe before it.
+pub const FAKE_GOP: f64 = 2.0;
+
+/// Frames held back (a slow decoder), and who waits for their release.
+#[derive(Default)]
+struct Hold {
+    held: AtomicBool,
+    waiting: Mutex<Vec<std::task::Waker>>,
+}
+
+impl Hold {
+    fn is_held(&self) -> bool {
+        self.held.load(Ordering::SeqCst)
+    }
+
+    fn set(&self, held: bool) {
+        self.held.store(held, Ordering::SeqCst);
+        if !held {
+            for waker in self.waiting.lock().unwrap().drain(..) {
+                waker.wake();
+            }
+        }
+    }
+
+    fn released(self: &Arc<Self>) -> FrameReady {
+        let this = self.clone();
+        Box::pin(std::future::poll_fn(move |cx| {
+            if !this.is_held() {
+                return std::task::Poll::Ready(());
+            }
+            this.waiting.lock().unwrap().push(cx.waker().clone());
+            if this.is_held() {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(())
+            }
+        }))
+    }
+}
 use crate::domain::video_player::Probe;
 
 /// A clock the test moves.
@@ -110,6 +151,8 @@ struct Log {
     cancelled_probes: usize,
     video: Vec<VideoRequest>,
     audio: Vec<f64>,
+    /// Searches for the last frame, from where.
+    tails: Vec<f64>,
 }
 
 /// A scripted decoder. Unknown files probe as unsupported.
@@ -120,7 +163,9 @@ pub struct FakeDecoder {
     live_video: Arc<AtomicUsize>,
     live_audio: Arc<AtomicUsize>,
     /// Frames wait until released (`hold_frames`).
-    held: Arc<AtomicBool>,
+    held: Arc<Hold>,
+    /// Every frame decoded, shown or not.
+    decoded: Arc<AtomicU64>,
 }
 
 impl FakeDecoder {
@@ -164,9 +209,39 @@ impl FakeDecoder {
         self.log.lock().unwrap().audio.clone()
     }
 
+    /// Where each search for the last frame started.
+    pub fn tail_searches(&self) -> Vec<f64> {
+        self.log.lock().unwrap().tails.clone()
+    }
+
+    /// Frames decoded so far, by streams and searches alike.
+    pub fn frames_decoded(&self) -> u64 {
+        self.decoded.load(Ordering::SeqCst)
+    }
+
     /// While held, video streams have no frame ready (a slow decoder).
     pub fn hold_frames(&self, held: bool) {
-        self.held.store(held, Ordering::SeqCst);
+        self.held.set(held);
+    }
+
+    fn frames(&self, path: &Path, request: VideoRequest, tail: bool) -> Box<dyn FrameSource> {
+        self.live_video.fetch_add(1, Ordering::SeqCst);
+        let media = self.media(path);
+        Box::new(FakeFrames {
+            duration: media.as_ref().map_or(0.0, |m| {
+                m.data_end
+                    .or_else(|| m.probe.as_ref().ok().map(|p| p.duration))
+                    .unwrap_or(0.0)
+            }),
+            fail: media.as_ref().is_none_or(|m| m.fail_decode),
+            color: media.map_or(fixture_color, |m| m.color),
+            request,
+            index: 0,
+            tail,
+            live: self.live_video.clone(),
+            held: self.held.clone(),
+            decoded: self.decoded.clone(),
+        })
     }
 }
 
@@ -197,21 +272,12 @@ impl Decoder for FakeDecoder {
 
     fn video(&self, path: &Path, request: VideoRequest) -> Box<dyn FrameSource> {
         self.log.lock().unwrap().video.push(request);
-        self.live_video.fetch_add(1, Ordering::SeqCst);
-        let media = self.media(path);
-        Box::new(FakeFrames {
-            duration: media.as_ref().map_or(0.0, |m| {
-                m.data_end
-                    .or_else(|| m.probe.as_ref().ok().map(|p| p.duration))
-                    .unwrap_or(0.0)
-            }),
-            fail: media.as_ref().is_none_or(|m| m.fail_decode),
-            color: media.map_or(fixture_color, |m| m.color),
-            request,
-            index: 0,
-            live: self.live_video.clone(),
-            held: self.held.clone(),
-        })
+        self.frames(path, request, false)
+    }
+
+    fn last_frame(&self, path: &Path, request: VideoRequest) -> Box<dyn FrameSource> {
+        self.log.lock().unwrap().tails.push(request.start);
+        self.frames(path, request, true)
     }
 
     fn audio(&self, path: &Path, start: f64, format: PcmFormat) -> Box<dyn PcmSource> {
@@ -236,8 +302,25 @@ struct FakeFrames {
     color: fn(f64) -> [u8; 4],
     request: VideoRequest,
     index: u64,
+    /// A search for the last frame: that frame alone, decoded from the
+    /// keyframe before it.
+    tail: bool,
     live: Arc<AtomicUsize>,
-    held: Arc<AtomicBool>,
+    held: Arc<Hold>,
+    decoded: Arc<AtomicU64>,
+}
+
+impl FakeFrames {
+    /// The last frame at or before `at`, on the stream's frame grid.
+    fn last_at(&self, at: f64) -> f64 {
+        let fps = self.request.fps;
+        let end = if self.duration > 0.0 {
+            at.min(self.duration - 1.0 / fps)
+        } else {
+            at
+        };
+        ((end * fps + 1e-6).floor() / fps).max(0.0)
+    }
 }
 
 impl FrameSource for FakeFrames {
@@ -245,16 +328,30 @@ impl FrameSource for FakeFrames {
         if self.fail {
             return Pull::Failed;
         }
-        if self.held.load(Ordering::SeqCst) {
+        if self.held.is_held() {
             return Pull::Waiting;
         }
-        let pts = self.request.start + self.index as f64 / self.request.fps;
-        // The last frame starts a frame before the end, as ffmpeg's do: a
-        // stream from past it has none.
-        let last = self.duration - 1.0 / self.request.fps;
-        if self.duration > 0.0 && pts > last + 1e-9 {
-            return Pull::Ended;
-        }
+        let fps = self.request.fps;
+        let pts = if self.tail {
+            if self.index > 0 {
+                return Pull::Ended;
+            }
+            let last = self.last_at(self.request.start);
+            let keyframe = (last / FAKE_GOP).floor() * FAKE_GOP;
+            let span = ((last - keyframe) * fps).round() as u64;
+            self.decoded.fetch_add(span, Ordering::SeqCst);
+            last
+        } else {
+            let pts = self.request.start + self.index as f64 / fps;
+            // The last frame starts a frame before the end, as ffmpeg's
+            // do: a stream from past it has none.
+            let last = self.duration - 1.0 / fps;
+            if self.duration > 0.0 && pts > last + 1e-9 {
+                return Pull::Ended;
+            }
+            pts
+        };
+        self.decoded.fetch_add(1, Ordering::SeqCst);
         self.index += 1;
         let [r, g, b, a] = (self.color)(pts);
         let (w, h) = (self.request.width, self.request.height);
@@ -265,6 +362,20 @@ impl FrameSource for FakeFrames {
             height: h,
             bgra,
         })
+    }
+
+    fn ready(&self) -> FrameReady {
+        self.ready_impl()
+    }
+}
+
+impl FakeFrames {
+    fn ready_impl(&self) -> FrameReady {
+        if !self.fail && self.held.is_held() {
+            self.held.released()
+        } else {
+            ready_now()
+        }
     }
 }
 

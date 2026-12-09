@@ -90,6 +90,73 @@ pub enum Pull<T> {
 /// Decoded frames, oldest first. Non-blocking. Dropping it kills its child.
 pub trait FrameSource: Send {
     fn pull(&mut self) -> Pull<Frame>;
+    /// Resolves once [`pull`](Self::pull) would give something other than
+    /// `Waiting` (a frame, the end): a paused player waits on it instead of
+    /// ticking.
+    fn ready(&self) -> FrameReady;
+}
+
+/// See [`FrameSource::ready`].
+pub type FrameReady = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+/// A [`FrameReady`] that is ready now.
+pub fn ready_now() -> FrameReady {
+    Box::pin(std::future::ready(()))
+}
+
+/// Something sent between a reader and its source: how many messages went
+/// in and came out, and who waits for the next. The reader counts a message
+/// once it is in the channel, so a waiter that sees `sent > taken` can pull
+/// it.
+#[derive(Default)]
+pub struct Arrivals {
+    sent: std::sync::atomic::AtomicU64,
+    taken: std::sync::atomic::AtomicU64,
+    /// The reader is gone: nothing more will come.
+    closed: AtomicBool,
+    waker: futures::task::AtomicWaker,
+}
+
+impl Arrivals {
+    /// A message went into the channel.
+    pub fn sent(&self) {
+        self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.waker.wake();
+    }
+
+    /// One came out.
+    pub fn taken(&self) {
+        self.taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The reader is done.
+    pub fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.waker.wake();
+    }
+
+    fn pending(&self) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.closed.load(SeqCst) || self.sent.load(SeqCst) > self.taken.load(SeqCst)
+    }
+
+    /// Resolves once a message waits (or the reader is gone).
+    pub fn ready(self: &Arc<Self>) -> FrameReady {
+        let this = self.clone();
+        Box::pin(std::future::poll_fn(move |cx| {
+            if this.pending() {
+                return std::task::Poll::Ready(());
+            }
+            this.waker.register(cx.waker());
+            // Checked again after registering: a message sent in between
+            // woke nobody.
+            if this.pending() {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
+            }
+        }))
+    }
 }
 
 /// Interleaved PCM, `f32`.
@@ -123,6 +190,11 @@ pub trait Decoder: Send + Sync {
     /// [`ProbeError::Cancelled`].
     fn probe(&self, path: &Path, cancelled: &AtomicBool) -> Result<Probe, ProbeError>;
     fn video(&self, path: &Path, request: VideoRequest) -> Box<dyn FrameSource>;
+    /// The last frame the file can show at or before `request.start` (a
+    /// stream from there had none: the end, or data that stops short of
+    /// the duration its header claims), found without decoding the file up
+    /// to it: at most one frame, then the end.
+    fn last_frame(&self, path: &Path, request: VideoRequest) -> Box<dyn FrameSource>;
     fn audio(&self, path: &Path, start: f64, format: PcmFormat) -> Box<dyn PcmSource>;
 }
 
@@ -206,6 +278,10 @@ impl Decoder for NoDecoder {
         Box::new(Nothing)
     }
 
+    fn last_frame(&self, _: &Path, _: VideoRequest) -> Box<dyn FrameSource> {
+        Box::new(Nothing)
+    }
+
     fn audio(&self, _: &Path, _: f64, _: PcmFormat) -> Box<dyn PcmSource> {
         Box::new(Nothing)
     }
@@ -216,6 +292,10 @@ struct Nothing;
 impl FrameSource for Nothing {
     fn pull(&mut self) -> Pull<Frame> {
         Pull::Failed
+    }
+
+    fn ready(&self) -> FrameReady {
+        ready_now()
     }
 }
 
@@ -276,19 +356,6 @@ pub const AUDIO_START_GRACE: f64 = 3.0;
 /// streams (a seek, a new size) keep the last picture and wait.
 pub const FIRST_FRAME_DEADLINE: f64 = 10.0;
 
-/// How far back of a position with no frame the search for the last one
-/// first looks: far enough to hold a frame or two. Each search that finds
-/// none looks twice as far back (a truncated file's data ends well before
-/// its header's duration).
-fn tail_back(fps: f64) -> f64 {
-    let frames = if fps.is_finite() && fps > 0.0 {
-        2.0 / fps
-    } else {
-        1.0
-    };
-    frames.max(1.0)
-}
-
 /// One file's playback: the transport clock, the video stream and its next
 /// frame, the output device and its sound. Dropping it kills every child
 /// and closes the device.
@@ -313,12 +380,9 @@ pub struct Playback {
     /// Where the video stream started, in the file and on the clock.
     stream_from: f64,
     stream_at: f64,
-    /// The stream searches for the last frame (its own from `tail_of`, at
-    /// or past it, had none): it shows the last it decodes once it ends,
-    /// or looks further back than `tail_back`.
+    /// The stream is a search for the last frame (a stream from at or past
+    /// it had none): it shows what it finds once it ends.
     tail: bool,
-    tail_of: f64,
-    tail_back: f64,
     tail_frame: Option<Frame>,
     /// The device, opened the first time sound plays.
     output: Option<Box<dyn AudioOutput>>,
@@ -359,8 +423,6 @@ impl Playback {
             stream_from: 0.0,
             stream_at: 0.0,
             tail: false,
-            tail_of: 0.0,
-            tail_back: 0.0,
             tail_frame: None,
             output: None,
             sounding: false,
@@ -476,16 +538,22 @@ impl Playback {
     }
 
     /// The stream from `stream_from` had no frame (at or past the last):
-    /// decode from a little earlier and show the last frame.
+    /// the decoder finds the last frame before it, the end of the data
+    /// however far back that is, without decoding up to it.
     fn start_tail(&mut self) {
-        let fps = self.probe.video.as_ref().map_or(1.0, |v| v.fps);
-        self.tail_of = self.stream_from;
-        self.tail_back = tail_back(fps);
-        self.search_tail();
-    }
-
-    fn search_tail(&mut self) {
-        self.open_video((self.tail_of - self.tail_back).max(0.0));
+        let Some(stream) = self.probe.video.clone() else {
+            return;
+        };
+        let request = VideoRequest {
+            start: self.stream_from,
+            width: self.size.0,
+            height: self.size.1,
+            fps: stream.fps,
+        };
+        self.video = Some(self.ports.decoder.last_frame(&self.path, request));
+        self.video_done = false;
+        self.awaiting = true;
+        self.stream_at = self.ports.clock.now();
         self.tail = true;
         self.tail_frame = None;
     }
@@ -631,13 +699,7 @@ impl Playback {
                     Pull::Ended => {
                         self.video = None;
                         self.video_done = true;
-                        if self.tail && self.tail_frame.is_none() && self.stream_from > 0.0 {
-                            // Nothing there either (a truncated file):
-                            // look further back.
-                            self.tail_back *= 2.0;
-                            self.search_tail();
-                            continue;
-                        } else if std::mem::take(&mut self.tail) {
+                        if std::mem::take(&mut self.tail) {
                             shown = self.tail_frame.take();
                             self.awaiting = false;
                         } else if self.awaiting && !self.shown_any && self.stream_from > 0.0 {
@@ -742,7 +804,7 @@ impl Playback {
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{FakeDecoder, FakeMedia, FakeSink, ManualClock};
+    use super::testing::{FakeDecoder, FakeMedia, FakeSink, ManualClock, FAKE_GOP};
     use super::*;
     use crate::domain::video_player::VideoStream;
     use std::sync::atomic::AtomicBool;
@@ -1215,6 +1277,80 @@ mod tests {
         }
     }
 
+    /// A half-hour file cut in half, made here by ffmpeg (a keyframe every
+    /// five seconds): End shows the last frame there is within seconds,
+    /// decoding about one group of pictures, never the stretch between.
+    #[test]
+    fn real_ffmpeg_finds_a_long_cut_files_last_frame_quickly() {
+        let Some(binary) = explorer_platform::thumbnails::ffmpeg_path() else {
+            eprintln!("skipped: no ffmpeg on this host");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("long.mkv");
+        let made = std::process::Command::new(&binary)
+            .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+            .arg("testsrc=size=64x36:rate=5:duration=1800")
+            .args(["-c:v", "mpeg4", "-g", "25", "-q:v", "20"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !made {
+            eprintln!("skipped: this ffmpeg cannot make the file");
+            return;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::write(&path, &bytes[..bytes.len() / 2]).unwrap();
+        let decoder = Arc::new(ffmpeg::Ffmpeg::at(binary));
+        let probe = decoder.probe(&path, &AtomicBool::new(false)).unwrap();
+        assert!(probe.duration > 1700.0, "the header keeps its claim");
+        let (frame, decoded, took) = time_the_end(decoder, &path, probe);
+        assert!(frame.pts > 700.0 && frame.pts < 1000.0, "{frame:?}");
+        assert!(decoded <= 60, "{decoded} frames decoded");
+        assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+    }
+
+    /// End on a real file named by `EXPLORER_GPUI_CUT_VIDEO` (a long video
+    /// truncated by hand), timed: skipped without it.
+    #[test]
+    fn real_ffmpeg_finds_a_named_cut_files_last_frame_quickly() {
+        let (Some(binary), Some(path)) = (
+            explorer_platform::thumbnails::ffmpeg_path(),
+            std::env::var_os("EXPLORER_GPUI_CUT_VIDEO").map(PathBuf::from),
+        ) else {
+            return;
+        };
+        let decoder = Arc::new(ffmpeg::Ffmpeg::at(binary));
+        let probe = decoder.probe(&path, &AtomicBool::new(false)).unwrap();
+        let (frame, decoded, took) = time_the_end(decoder, &path, probe);
+        eprintln!(
+            "the last frame at {:.2}s: {decoded} frames in {took:?}",
+            frame.pts
+        );
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+    }
+
+    /// Opens `path`, presses End and waits for the picture: the frame, the
+    /// frames decoded for it and the time it took.
+    fn time_the_end(
+        decoder: Arc<ffmpeg::Ffmpeg>,
+        path: &Path,
+        probe: Probe,
+    ) -> (Frame, u64, std::time::Duration) {
+        let clock = ManualClock::default();
+        let ports = Ports {
+            decoder: decoder.clone(),
+            audio: Arc::new(FakeSink::new(clock.clone())),
+            clock: Arc::new(clock.clone()),
+        };
+        let mut p = Playback::new(path.to_path_buf(), probe, ports, (320, 180), 1.0);
+        real_picture(&mut p);
+        let (before, started) = (decoder.frames_decoded(), std::time::Instant::now());
+        p.seek(p.duration());
+        let frame = real_picture(&mut p);
+        (frame, decoder.frames_decoded() - before, started.elapsed())
+    }
+
     /// Ticks (in real time, the fake device in step) until `until` holds.
     fn real_ticks(p: &mut Playback, clock: &ManualClock, until: impl Fn(&Playback) -> bool) {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -1367,6 +1503,28 @@ mod tests {
         rig.decoder.hold_frames(false);
         let frame = p.tick().expect("the picture at the seek");
         assert!((frame.pts - 3.0).abs() < 1e-9, "{frame:?}");
+    }
+
+    /// A long file cut short (two hours claimed, one held): End finds the
+    /// last frame in one search that decodes from the keyframe before it,
+    /// never the stretch between.
+    #[test]
+    fn the_last_frame_of_a_long_cut_file_costs_a_bounded_decode() {
+        let rig = Rig::new();
+        let mut p = rig.playback_of(FakeMedia::colors(probe(7200.0, false)).truncated(3600.0));
+        p.tick();
+        let before = rig.decoder.frames_decoded();
+        p.seek(7200.0);
+        let frame = (0..3)
+            .find_map(|_| p.tick())
+            .expect("the last frame, at once");
+        assert!((frame.pts - 3599.9).abs() < 1e-6, "{frame:?}");
+        let decoded = rig.decoder.frames_decoded() - before;
+        assert!(
+            decoded <= (FAKE_GOP * 10.0) as u64 + 1,
+            "{decoded} frames decoded"
+        );
+        assert_eq!(rig.decoder.tail_searches(), vec![7200.0], "one search");
     }
 
     /// A truncated file (its header promises more than its data holds):

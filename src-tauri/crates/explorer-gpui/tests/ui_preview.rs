@@ -1661,6 +1661,70 @@ fn double_clicking_text_goes_fullscreen_and_the_close_button_exits(cx: &mut Test
     assert!(!preview(cx, &fx, |p| p.is_fullscreen()));
 }
 
+/// `preview-resize-contract.spec.ts`: a double click on a Markdown link
+/// is the link's, not the pane's fullscreen gesture. Residual PR1-R2: the
+/// kit's link click never fires in the selectable preview text, so the
+/// double click reaches the pane and goes fullscreen.
+#[gpui_kit::test]
+#[ignore = "PR1-R2: a double click on a Markdown link enters fullscreen (repro)"]
+fn double_clicking_a_markdown_link_is_not_the_fullscreen_gesture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(
+        fx.root.join("linked.md"),
+        "[example](https://example.com)\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "li");
+    let link = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text() == "example")
+            .map(|t| t.bounds())
+    })
+    .expect("the link is drawn");
+    // The pointer over the link, then a double click: the second press
+    // counts two.
+    input(cx, &fx, mouse_move(link.center(), None));
+    for count in [1, 2] {
+        let at = link.center();
+        input(
+            cx,
+            &fx,
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: Default::default(),
+                click_count: count,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+        );
+        input(
+            cx,
+            &fx,
+            gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: Default::default(),
+                click_count: count,
+            }
+            .to_platform_input(),
+        );
+    }
+    assert!(
+        !preview(cx, &fx, |p| p.is_fullscreen()),
+        "the link kept its double click"
+    );
+    // The same gesture on the pane's text does go fullscreen.
+    with_window(cx, &fx, |w, cx| w.double_click("preview-content", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+}
+
 // ── Dock position and size ────────────────────────────────────────────────
 
 #[gpui_kit::test]

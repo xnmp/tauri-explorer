@@ -51,12 +51,12 @@ Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar
 | 7b | **GG3** | Git graph: pixel residuals (harness, 2026-12-08) | 0 | 9 | 0 | 9 | T+P |
 | 8 | **SC** | Source control panel | 6 | 8 | 17 | 31 | T+P |
 | 9 | **SC2** | Git status badges, chips and repository icons | 4 | 0 | 2 | 6 | T+P |
-| 10 | **PR1** | Preview pane and dock | 12 | 0 | 3 | 15 | T+P |
+| 10 | **PR1** | Preview pane and dock | 12 | 2 | 3 | 17 | T+P |
 | 11 | **PR2** | Preview content and thumbnails | 13 | 4 | 4 | 21 | T+P |
 | 12 | **FP** | Folder Peek extras | 14 | 4 | 12 | 30 | T+P |
 | 13 | **ST** | Settings, keybindings, palette and Quick Open | 17 | 5 | 7 | 29 | T |
 | 14 | **DD** | Drag and drop, clipboard and conflicts | 7 | 0 | 21 | 28 | T+R |
-| 15 | **DV** | Details, List and Tiles view residuals | 20 | 2 | 7 | 29 | T+P |
+| 15 | **DV** | Details, List and Tiles view residuals | 20 | 3 | 7 | 30 | T+P |
 | 16 | **DV2** | Icons, sorting and Miller columns | 7 | 3 | 0 | 10 | T+P |
 | 17 | **NV** | Navigation, tabs, panes, address bar and zoom | 14 | 5 | 8 | 27 | T |
 | 18 | **NV2** | Sidebar, resize contracts and keyboard focus | 4 | 1 | 9 | 14 | T |
@@ -76,7 +76,7 @@ Biggest user-visible gaps first. Counts are `ledger + polish/README/other + scar
 | 32 | **T6** | Test hardening: plugins, preview, thumbnails | 0 | 0 | 23 | 23 | T |
 | 33 | **T7** | Test hardening: keybindings, scm, palette-commands | 0 | 0 | 23 | 23 | T |
 | 34 | **T8** | Test hardening: quick-open, startup-session, settings | 0 | 0 | 24 | 24 | T |
-| | | **Sum** | 238 | 71 | 455 | 764 | |
+| | | **Sum** | 238 | 74 | 455 | 767 | |
 
 Batch L is already in progress and is first. `W`/`W2` (windows), `IE`, `PV` follow because they are whole missing features. `PX` (polish residuals and the pixel pass) runs last before the test-hardening batches, but its pixel checks should be done by each batch for its own items as it lands.
 
@@ -424,7 +424,7 @@ Scar rows (2):
 
 ### Batch PR1: Preview pane and dock
 
-Preview docking, resize contract, available height, info rows, fullscreen docks, selection stability. Items: 12 ledger, 0 polish/README/other, 3 scar. Default proof: **T+P**.
+Preview docking, resize contract, available height, info rows, fullscreen docks, selection stability. Items: 12 ledger, 2 polish/README/other (residuals PR1-R1, PR1-R2), 3 scar. Default proof: **T+P**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
@@ -440,6 +440,8 @@ Preview docking, resize contract, available height, info rows, fullscreen docks,
 | `LB:preview-selection-stability` | `e2e/preview-selection-stability.spec.ts` | Ported (T: a_slow_next_image_keeps_the_previous_one_under_a_late_spinner) | Host part ported: the previous image stays in place while the next loads, a spinner over it (or alone for a first image) only after 150ms (preview::SPINNER_DELAY), Pixels shows — rather than the held size, an unreadable image gives way to Cannot preview image with no Pixels row, text never keeps the image (a_slow_next_image_keeps_the_previous_one_under_a_late_spinner, a_pending_first_image_reserves_pixels_and_shows_a_late_spinner, an_unreadable_next_image_gives_way_to_the_error, model::preview::tests::images_report_header_dimensions_and_unreadable_files_error). The spec's plugin Preview-info inset tests are residual PR1-R1 | Gaps in note Ported; T+P |
 | `LB:tiles-preview-layout` | `e2e/tiles-preview-layout.spec.ts` | Partial (pixel check pending: coordinator, scenes preview-tiles-image) | Fullscreen keeps the dock slot as a spacer; batch PR1: no tile moves entering or leaving fullscreen (Escape and a click), and the tile tracks fill the surface (layout invariants) after a window resize and with the preview hidden and shown (`ui_preview::tiles_keep_their_tracks_through_fullscreen_resize_and_preview_toggles`) | Gaps in note Ported; T+P |
 | `LN:preview-resize` | `e2e-tauri/specs/preview-resize.spec.ts` | Partial (pixel check pending: coordinator, scenes preview-bottom-zoom150, image-fullscreen-bottom) | T ported (batch PR1): `ui_preview::zoomed_pointer_dock_fullscreen_and_keyboard_resizing_keep_the_preview_usable` runs the native spec's sequence headlessly against real files: at 150% a 60px drag saves 320, Dock Bottom shows 240/360px, a bottom draft interrupted by Dock Right leaves the right width and the bottom height alone, fullscreen covers the window with no separator and Escape restores the dock, Up saves 250 (+15 visual px, width unchanged), Home 120, End 600, the Markdown stays readable throughout and after a hide/show. Judged against the real backend: the shell has no mock layer here (real temp files, real settings writes) | Gaps in note Ported; T+P |
+| `PR1-R1` | Plugin cases of `e2e/preview-selection-stability.spec.ts` ("Plugin Preview-info sections"), `e2e/preview-image-stable-info.spec.ts` (tall info, its scroll region) and `e2e/preview-info-vertical-dock.spec.ts` (plugin Preview target, small dock), found by batch PR1 | Deferred (needs a maintainer decision: plugin Preview-info sections and Preview targets are package UI, which ADR 0033 does not offer natively; either the maintainer records N/A by name or a native data-driven Preview-info section is designed in batch PL) | The host parts of the three specs are ported (see their rows); every remaining case renders a plugin's own Preview-info section or Preview target. | N/A accepted by name, or the sections drawn natively from contribution data; T+P |
+| `PR1-R2` | `e2e/preview-resize-contract.spec.ts` ("markdown links do not trigger the pane fullscreen gesture"), found by batch PR1 | Deferred (kit limitation: in the selectable preview `TextView` the kit's inline link click handler never fires on a press over a link (instrumented: no link callback on the first or second press), so the second press of a double click bubbles to `preview-content` and enters fullscreen; a fix needs gpui-base to deliver link clicks in selectable text, or a link hit-test API the pane can ask. Repro: `ui_preview::double_clicking_a_markdown_link_is_not_the_fullscreen_gesture`, `#[ignore]` until then) | A double click on a Markdown link in the preview enters fullscreen (the WebView ignores a double click whose target is inside `a`). Clicking a Markdown link may not open it either (same root cause; unverified). | The repro test passes un-ignored; T |
 
 Scar rows (3):
 
@@ -607,7 +609,7 @@ Scar rows (21):
 
 ### Batch DV: Details, List and Tiles view residuals
 
-Columns, resolution, ghosting, list flow, tiles rename, layout stability. Items: 20 ledger, 2 polish/README/other, 7 scar. Default proof: **T+P**.
+Columns, resolution, ghosting, list flow, tiles rename, layout stability. Items: 20 ledger, 3 polish/README/other, 7 scar. Default proof: **T+P**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
@@ -633,6 +635,7 @@ Columns, resolution, ghosting, list flow, tiles rename, layout stability. Items:
 | `LN:scaled-marquee` | `e2e-tauri/specs/scaled-marquee.spec.ts` | Partial | Hit testing uses painted window-pixel bounds, so app zoom needs no conversion (headless tests at 150%); no run under real compositor scaling | Gaps in note Ported; T+P |
 | `PS-35c` | Details list (polish #35 notes) | Open | The horizontal scrollbar overlaps the last half row. | T+P |
 | `RM-34` | Context menu (ledger context-menu section) | Open | Not offered: file views in the View section, List Columns and Tiles Icon Size submenus. | T+P |
+| `DV-PR1-1` | List view in a short pane (found by batch PR1, `ui_preview::a_restored_tall_vertical_dock_leaves_a_usable_file_list_at_150_percent`) | Open | List's column flow keeps a 4-row floor (`domain::list_flow::rows_for_height`), so a pane shorter than four rows (a 600px vertical dock at 150% in a 900px window) overflows: rows sit below the pane with no vertical scroller and cannot be reached or clicked. The WebView flows at the measured height (its 4-row floor applies only before the first ResizeObserver delivery, #1388). The PR1 test checks Details and Tiles only. | List rows stay reachable in a pane of any height; add List to that test; T+P |
 
 Scar rows (7):
 

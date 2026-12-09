@@ -48,6 +48,7 @@ use crate::model::git_graph::{
     self as model, GraphFilter, GraphState, MergeBaseState, MoreOutcome,
 };
 use crate::model::git_graph_ops::{self as ops, undo_description, GitUndoAction, GraphOp, Reset};
+use crate::model::mutations::ClientId;
 use crate::model::watch::WatchGuard;
 use crate::ui::actions::GIT_GRAPH;
 use crate::ui::app_state::{AppState, BlockingPool};
@@ -297,6 +298,9 @@ pub struct GitGraphView {
     /// Held by the running mutation; the next one waits for it.
     ops: Rc<futures::lock::Mutex<()>>,
     fetching: bool,
+    /// The window whose toasts report an operation that outlives this view
+    /// (hidden before it ended), as the WebView's window-level toasts do.
+    toast_client: Option<ClientId>,
     _watch: Option<(WatchGuard, Task<()>)>,
     /// Redraws the network-operation banner (`ui::git_network`).
     _network: Subscription,
@@ -339,6 +343,31 @@ impl EventEmitter<GraphEvent> for GitGraphView {}
 impl Focusable for GitGraphView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// Shows an operation's outcome through the graph while it is shown, and
+/// through window `client`'s toasts once it is gone, so "Pull done" or an
+/// error still reaches the user who hid the graph meanwhile.
+fn report(
+    this: &WeakEntity<GitGraphView>,
+    client: Option<ClientId>,
+    toasts: Vec<(ToastKind, String)>,
+    cx: &mut AsyncApp,
+) {
+    let shown = this
+        .update(cx, |_, cx| {
+            for (kind, text) in &toasts {
+                cx.emit(GraphEvent::Toast(*kind, text.clone()));
+            }
+        })
+        .is_ok();
+    if let (false, Some(client)) = (shown, client) {
+        cx.update(|cx| {
+            for (kind, text) in toasts {
+                crate::ui::mutations::toast(client, kind, text, cx);
+            }
+        });
     }
 }
 
@@ -408,6 +437,7 @@ impl GitGraphView {
             merge_base_latency: Duration::ZERO,
             ops: Rc::default(),
             fetching: false,
+            toast_client: None,
             _watch: None,
             _network: cx.observe_global::<git_network::GitNetwork>(|_, cx| cx.notify()),
             pr: pr::PrPanel::new(root, cx),
@@ -683,6 +713,13 @@ impl GitGraphView {
             .clone()
             .or_else(|| self.graph.selected().map(str::to_string));
         self.graph.sync_trace(target.as_deref(), enabled);
+    }
+
+    /// Reports this graph's operation outcomes to window `client` once
+    /// the graph is gone.
+    pub fn with_toast_client(mut self, client: ClientId) -> Self {
+        self.toast_client = Some(client);
+        self
     }
 
     // ── Loading ───────────────────────────────────────────────────────────
@@ -1197,6 +1234,7 @@ impl GitGraphView {
         self.graph.cancel_merge_base();
         self.evict_repo_cache(cx);
         let root = self.graph.root().to_string();
+        let client = self.toast_client;
         let ops_lock = self.ops.clone();
         let background = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
@@ -1226,17 +1264,18 @@ impl GitGraphView {
                 }
                 _ => None,
             };
-            this.update(cx, |this, cx| {
-                match &result {
-                    Ok(_) => {
-                        let kind = match op {
-                            GraphOp::Undo(_) => ToastKind::Info,
-                            _ => ToastKind::Success,
-                        };
-                        cx.emit(GraphEvent::Toast(kind, op.success_message()));
-                    }
-                    Err(e) => cx.emit(GraphEvent::Toast(ToastKind::Error, e.clone())),
+            let toast = match &result {
+                Ok(_) => {
+                    let kind = match op {
+                        GraphOp::Undo(_) => ToastKind::Info,
+                        _ => ToastKind::Success,
+                    };
+                    (kind, op.success_message())
                 }
+                Err(e) => (ToastKind::Error, e.clone()),
+            };
+            report(&this, client, vec![toast], cx);
+            this.update(cx, |this, cx| {
                 if let Some((branch, behind)) = behind {
                     this.modal = Some(Modal::PullOffer { branch, behind });
                 }
@@ -1270,6 +1309,7 @@ impl GitGraphView {
         let root = self.graph.root().to_string();
         let background = cx.background_executor().clone();
         let sync_branches = AppState::get(cx).settings.f5_syncs_local_branches;
+        let client = self.toast_client;
         cx.spawn(async move |this, cx| {
             let result = git_network::run_job(root.clone(), NetJob::Fetch, cx).await;
             // Optional F5 local-branch sync (#432, #1590): fast-forward every
@@ -1283,40 +1323,38 @@ impl GitGraphView {
             } else {
                 None
             };
-            this.update(cx, |this, cx| {
-                let toasts: Vec<(ToastKind, String)> = match (result, sync) {
-                    (Ok(_), Some(Ok(sync))) => {
-                        let mut toasts = Vec::new();
-                        if !sync.diverged.is_empty() {
-                            toasts.push((
-                                ToastKind::Error,
-                                format!("Diverged (not synced): {}", sync.diverged.join(", ")),
-                            ));
-                        }
-                        let n = sync.fast_forwarded.len();
-                        toasts.push(if n > 0 {
-                            (
-                                ToastKind::Success,
-                                format!(
-                                    "Fast-forwarded {n} branch{}",
-                                    if n == 1 { "" } else { "es" }
-                                ),
-                            )
-                        } else {
-                            (ToastKind::Success, "Fetched from remotes".into())
-                        });
-                        toasts
+            let toasts: Vec<(ToastKind, String)> = match (result, sync) {
+                (Ok(_), Some(Ok(sync))) => {
+                    let mut toasts = Vec::new();
+                    if !sync.diverged.is_empty() {
+                        toasts.push((
+                            ToastKind::Error,
+                            format!("Diverged (not synced): {}", sync.diverged.join(", ")),
+                        ));
                     }
-                    (Ok(_), Some(Err(e))) => vec![(ToastKind::Error, e)],
-                    (Ok(_), None) => vec![(ToastKind::Success, "Fetched from remotes".into())],
-                    (Err(e), _) if is_cancellation(&e) => {
-                        vec![(ToastKind::Info, "Git fetch cancelled".into())]
-                    }
-                    (Err(e), _) => vec![(ToastKind::Error, e)],
-                };
-                for (kind, text) in toasts {
-                    cx.emit(GraphEvent::Toast(kind, text));
+                    let n = sync.fast_forwarded.len();
+                    toasts.push(if n > 0 {
+                        (
+                            ToastKind::Success,
+                            format!(
+                                "Fast-forwarded {n} branch{}",
+                                if n == 1 { "" } else { "es" }
+                            ),
+                        )
+                    } else {
+                        (ToastKind::Success, "Fetched from remotes".into())
+                    });
+                    toasts
                 }
+                (Ok(_), Some(Err(e))) => vec![(ToastKind::Error, e)],
+                (Ok(_), None) => vec![(ToastKind::Success, "Fetched from remotes".into())],
+                (Err(e), _) if is_cancellation(&e) => {
+                    vec![(ToastKind::Info, "Git fetch cancelled".into())]
+                }
+                (Err(e), _) => vec![(ToastKind::Error, e)],
+            };
+            report(&this, client, toasts, cx);
+            this.update(cx, |this, cx| {
                 this.fetching = false;
                 this.evict_repo_cache(cx);
                 cx.emit(GraphEvent::RepoChanged);
@@ -1414,18 +1452,20 @@ impl GitGraphView {
         self.overlay_menu = None;
         self.graph.cancel_merge_base();
         let root = self.graph.root().to_string();
+        let client = self.toast_client;
         cx.spawn(async move |this, cx| {
             let result = work(root.clone(), cx.clone()).await;
             if let Ok(Some(receipt)) = &result {
                 let receipt = receipt.clone();
                 cx.update(|cx| cx.global_mut::<AppState>().git_undo.record(&root, receipt));
             }
+            let toast = match result {
+                Ok(_) => (ToastKind::Success, done),
+                Err(e) if is_cancellation(&e) => (ToastKind::Info, e),
+                Err(e) => (ToastKind::Error, e),
+            };
+            report(&this, client, vec![toast], cx);
             this.update(cx, |this, cx| {
-                match result {
-                    Ok(_) => cx.emit(GraphEvent::Toast(ToastKind::Success, done)),
-                    Err(e) if is_cancellation(&e) => cx.emit(GraphEvent::Toast(ToastKind::Info, e)),
-                    Err(e) => cx.emit(GraphEvent::Toast(ToastKind::Error, e)),
-                }
                 this.evict_repo_cache(cx);
                 cx.emit(GraphEvent::RepoChanged);
                 this.reload(cx);

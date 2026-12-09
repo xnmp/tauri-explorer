@@ -17,7 +17,7 @@ use explorer_gpui::domain::git_network::NetworkOperation;
 use explorer_gpui::ui::git_network::{self, GitNetwork};
 use explorer_gpui::ui::pane::ToastKind;
 use futures::channel::oneshot;
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext};
 
 const BANNER: &str = "graph-network-banner";
 const CANCEL: &str = "graph-network-cancel";
@@ -246,6 +246,32 @@ fn a_cancelled_pull_leaves_the_branch_and_no_undo(cx: &mut TestAppContext) {
         ToastKind::Info,
         "Nothing to undo in this git graph"
     ));
+}
+
+/// The WebView's toasts belong to the window: a pull still running when
+/// the graph is hidden still reports "Pull done" there.
+#[gpui_kit::test]
+fn a_pull_outliving_its_graph_still_toasts_in_the_window(cx: &mut TestAppContext) {
+    let (fx, _before, up, _toasts) = checkout_main_behind(cx);
+    let gate = Gate::fetches(&fx.root, "origin");
+    click_now(cx, &fx, "graph-pull-confirm");
+    pump_until(cx, &fx, "the pull to reach the remote", |_| {
+        gate.started.exists()
+    });
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    cx.update_window(fx.handle, |_, w, cx| {
+        pane.update(cx, |p, cx| p.toggle_graph(w, cx))
+    })
+    .unwrap();
+    pump(cx, &fx);
+    assert!(!exists(cx, &fx, "git-graph"));
+    assert!(!texts_in(cx, &fx, "toasts").contains(&"Pull done".to_string()));
+
+    gate.open();
+    settle(cx, &fx);
+    assert_eq!(rev(&fx.root, "main"), up, "the pull landed");
+    let shown = texts_in(cx, &fx, "toasts");
+    assert!(shown.contains(&"Pull done".to_string()), "{shown:?}");
 }
 
 #[gpui_kit::test]

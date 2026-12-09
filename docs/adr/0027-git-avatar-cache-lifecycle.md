@@ -3,6 +3,7 @@
 Status: Accepted.
 
 Governs: `src-tauri/src/git_avatar.rs`,
+`src-tauri/crates/explorer-platform/src/git_avatar.rs`,
 `src/lib/state/git-avatar-cache.ts`.
 
 ## Problem

@@ -1594,7 +1594,7 @@ fn ctrl_slash_opens_the_cheatsheet_with_live_bindings(cx: &mut TestAppContext) {
 fn the_cheatsheet_is_80vh_times_the_zoom_and_centred(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     for (zoom, height) in [(100u32, 0.8 * 900.), (140, 0.8 * 900. * 1.4)] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f32));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         settle(cx, &fx);
         run(cx, &fx, CommandId::ShortcutCheatsheet);
         let card = bounds(cx, &fx, "cheatsheet").expect("card");

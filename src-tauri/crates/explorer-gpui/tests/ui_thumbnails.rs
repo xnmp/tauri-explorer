@@ -311,7 +311,7 @@ fn a_portrait_or_landscape_thumbnail_is_cropped_to_its_square(cx: &mut TestAppCo
     assert_eq!(fx.watcher.changed(&fx.root), 1);
     cx.executor().advance_clock(Duration::from_millis(200));
     for zoom in [100u32, 140] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f32));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         wait_for(cx, &fx, "both thumbnails", |cx| {
             bounds(cx, &fx, ("thumb-img", 2usize)).is_some()
                 && bounds(cx, &fx, ("thumb-img", 3usize)).is_some()

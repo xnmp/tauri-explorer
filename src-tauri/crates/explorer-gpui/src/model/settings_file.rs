@@ -460,6 +460,28 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// Review B: a fraction is kept as the WebView's numbers are (f64), so
+    /// stepping 125.3 by 10 writes 135.3, not single-precision noise.
+    #[test]
+    fn fractional_settings_write_without_float_noise() {
+        let mut s = settings_from(
+            json!({"zoomLevel": 125.3, "backgroundOpacity": 33.3, "backgroundBlur": 0.1})
+                .as_object()
+                .unwrap(),
+        );
+        s.zoom_by(10.);
+        let written = object_of(&s);
+        let text = |k: &str| serde_json::to_string(&written[k]).unwrap();
+        assert_eq!(
+            (
+                text("zoomLevel"),
+                text("backgroundOpacity"),
+                text("backgroundBlur")
+            ),
+            ("135.3".to_string(), "33.3".to_string(), "0.1".to_string())
+        );
+    }
+
     /// A background save started before the other shell's edit was reloaded
     /// never writes its older settings over that edit.
     #[test]
@@ -521,11 +543,7 @@ mod tests {
                     .unwrap(),
             );
             assert_eq!(
-                (
-                    s.zoom_level as f64,
-                    s.background_opacity as f64,
-                    s.background_blur as f64
-                ),
+                (s.zoom_level, s.background_opacity, s.background_blur),
                 (zoom, opacity, blur)
             );
             assert_eq!(object_of(&s)["zoomLevel"].as_f64(), Some(zoom));

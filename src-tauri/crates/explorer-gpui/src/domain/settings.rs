@@ -84,7 +84,7 @@ pub struct Settings {
     pub row_thumbnails: bool,
     /// Percent, any finite 50..=200, fractions included (`zoomLevel`).
     #[serde(serialize_with = "whole_or_fraction")]
-    pub zoom_level: f32,
+    pub zoom_level: f64,
     /// A WebView theme id (`light`, `dark`, `nord`, …) or `system`; see
     /// [`crate::domain::theme::theme_is_dark`].
     pub theme: String,
@@ -183,10 +183,10 @@ pub struct Settings {
     /// Window background opacity in percent (`backgroundOpacity`, 0-100).
     /// Not drawn by this shell yet; the row stores it for the WebView.
     #[serde(serialize_with = "whole_or_fraction")]
-    pub background_opacity: f32,
+    pub background_opacity: f64,
     /// Wallpaper blur in px (`backgroundBlur`, 0-20); the row stores it.
     #[serde(serialize_with = "whole_or_fraction")]
-    pub background_blur: f32,
+    pub background_blur: f64,
     /// The ffmpeg binary for media thumbnails (`ffmpegPath`, empty =
     /// auto-detect); the row stores it for the WebView.
     pub ffmpeg_path: String,
@@ -445,9 +445,9 @@ fn lenient_flags<'de, D: serde::Deserializer<'de>>(
 }
 
 /// `v` within `range`, or `fallback` when it is not a number.
-fn finite_in(v: f32, range: (i64, i64), fallback: f32) -> f32 {
+fn finite_in(v: f64, range: (i64, i64), fallback: f64) -> f64 {
     if v.is_finite() {
-        v.clamp(range.0 as f32, range.1 as f32)
+        v.clamp(range.0 as f64, range.1 as f64)
     } else {
         fallback
     }
@@ -455,11 +455,11 @@ fn finite_in(v: f32, range: (i64, i64), fallback: f32) -> f32 {
 
 /// A whole number as a JSON integer (`125`, as the WebView writes it), a
 /// fraction as itself (`125.5`).
-fn whole_or_fraction<S: serde::Serializer>(v: &f32, s: S) -> Result<S::Ok, S::Error> {
-    if v.fract() == 0.0 && v.abs() <= i32::MAX as f32 {
+fn whole_or_fraction<S: serde::Serializer>(v: &f64, s: S) -> Result<S::Ok, S::Error> {
+    if v.fract() == 0.0 && v.abs() <= i32::MAX as f64 {
         s.serialize_i64(*v as i64)
     } else {
-        s.serialize_f32(*v)
+        s.serialize_f64(*v)
     }
 }
 pub const PREVIEW_FONT_RANGE: (i64, i64) = (8, 28);
@@ -509,8 +509,8 @@ impl Settings {
 
     /// Zoom in or out by `delta` percent within 50..=200, from wherever it
     /// stands (`zoomIn`/`zoomOut`: a stored 125 steps to 135).
-    pub fn zoom_by(&mut self, delta: f32) {
-        self.zoom_level = (self.zoom_level + delta).clamp(ZOOM_RANGE.0 as f32, ZOOM_RANGE.1 as f32);
+    pub fn zoom_by(&mut self, delta: f64) {
+        self.zoom_level = (self.zoom_level + delta).clamp(ZOOM_RANGE.0 as f64, ZOOM_RANGE.1 as f64);
     }
 
     pub fn sanitize(&mut self) {
@@ -625,7 +625,7 @@ impl Settings {
             Translucency => Bool(self.translucency),
             TranslucencyOpacity => Number(self.translucency_opacity as f64),
             PremiumTheme => Bool(self.premium_theme),
-            Zoom => Number(self.zoom_level as f64),
+            Zoom => Number(self.zoom_level),
             ThumbnailSize => Choice(self.thumbnail_size.clone()),
             RowThumbnails => Bool(self.row_thumbnails),
             ShowSidebar => Bool(self.show_sidebar),
@@ -664,9 +664,9 @@ impl Settings {
             ShowManuallyHidden => Bool(self.show_manually_hidden),
             QuickOpenDebug => Bool(self.quick_open_debug),
             WarmWindow => Bool(self.warm_window),
-            BackgroundOpacity => Number(self.background_opacity as f64),
+            BackgroundOpacity => Number(self.background_opacity),
             BackgroundImage => Text(self.background_image.clone()),
-            WallpaperBlur => Number(self.background_blur as f64),
+            WallpaperBlur => Number(self.background_blur),
             TerminalApp => Choice(self.terminal_app.clone()),
             FfmpegPath => Text(self.ffmpeg_path.clone()),
         }
@@ -762,8 +762,8 @@ impl Settings {
                 match key {
                     PreviewFontSize => next.preview_font_size = n as f32,
                     TranslucencyOpacity => next.translucency_opacity = n as u32,
-                    BackgroundOpacity => next.background_opacity = n as f32,
-                    WallpaperBlur => next.background_blur = n as f32,
+                    BackgroundOpacity => next.background_opacity = n,
+                    WallpaperBlur => next.background_blur = n,
                     _ => {}
                 }
             }
@@ -788,7 +788,7 @@ impl Settings {
                 // (`NUMERIC_SETTINGS`).
                 let n = n.clamp(min as f64, max as f64);
                 match key {
-                    Zoom => next.zoom_level = n as f32,
+                    Zoom => next.zoom_level = n,
                     RecentItems => next.recent_items_count = n.round() as usize,
                     _ => {}
                 }
@@ -2221,7 +2221,7 @@ mod tests {
         z.zoom_level = 125.5;
         z.zoom_by(10.);
         assert_eq!(z.zoom_level, 135.5, "zoom steps from where it stands");
-        z.zoom_level = f32::NAN;
+        z.zoom_level = f64::NAN;
         z.sanitize();
         assert_eq!(z.zoom_level, 100.);
     }

@@ -98,12 +98,12 @@ pub fn is_dark(settings: &Settings, window: &Window, cx: &App) -> bool {
 
 /// Applies the theme and zoom of `settings` (no-op when already applied).
 pub fn apply_settings(settings: &Settings, window: &Window, cx: &mut App) {
-    apply_theme(&settings.theme, settings.zoom_level, window, cx);
+    apply_theme(&settings.theme, settings.zoom_level as f32, window, cx);
 }
 
 /// Draws theme `id` without saving it (the theme picker's live preview).
 pub fn preview(id: &str, window: &Window, cx: &mut App) {
-    let zoom = AppState::get(cx).settings.zoom_level;
+    let zoom = AppState::get(cx).settings.zoom_level as f32;
     apply_theme(id, zoom, window, cx);
 }
 

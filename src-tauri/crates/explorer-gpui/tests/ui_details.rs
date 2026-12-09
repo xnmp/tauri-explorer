@@ -204,7 +204,7 @@ fn visibility(cx: &mut TestAppContext, fx: &Fixture) -> ColumnVisibility {
 #[gpui_kit::test]
 fn the_column_menu_opens_at_the_pointer_at_any_zoom(cx: &mut TestAppContext) {
     for zoom in [80, 130, 100] {
-        let fx = fixture(cx, |s| s.zoom_level = zoom as f32);
+        let fx = fixture(cx, |s| s.zoom_level = zoom as f64);
         let at = open_menu(cx, &fx, false);
         let menu = find(cx, &fx, "column-menu").unwrap();
         assert!(

@@ -212,7 +212,7 @@ fn drag(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pi
 }
 
 fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f32));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
     settle(cx, fx);
 }
 
@@ -587,7 +587,7 @@ fn the_chrome_stays_flush_across_widths_zooms_and_docks(cx: &mut TestAppContext)
                 for status in [true, false] {
                     cx.update(|cx| {
                         AppState::update_settings(cx, |s| {
-                            s.zoom_level = zoom as f32;
+                            s.zoom_level = zoom as f64;
                             s.show_preview_pane = preview;
                             s.preview_pane_position = "right".into();
                             s.show_status_bar = status;

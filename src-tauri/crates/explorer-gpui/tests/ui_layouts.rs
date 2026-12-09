@@ -119,7 +119,7 @@ fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
 }
 
 fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
-    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f32));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
     settle(cx, fx);
 }
 

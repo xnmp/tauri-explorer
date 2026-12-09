@@ -1043,7 +1043,7 @@ fn the_editor_fits_every_window_and_zoom(cx: &mut TestAppContext) {
         }
     };
     for zoom in [100u32, 150] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f32));
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
         for (w, h) in [(1280., 900.), (640., 480.), (320., 640.)] {
             cx.simulate_window_resize(fx.handle, size(px(w), px(h)));
             settle(cx, &fx);

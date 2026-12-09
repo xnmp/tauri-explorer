@@ -492,6 +492,7 @@ backend for E2E/browser).
 - `state/deferred-focus.ts`, `state/terminal.svelte.ts` — cancellable terminal-opening focus across lazy loading; new interactions retire obsolete focus requests while queued insertions still arrive.
 - `+page.svelte` — composes the window keyboard owner with active explorer and surface commands
 - `state/keybindings.svelte.ts` — `keybindingsStore`: binding map, resolve
+- `domain/keybinding-migration.ts` — changed-default ledger: existing installs keep the previous default as an override, new installs get the new one (#2104)
 - `domain/keybinding-parser.ts` — parse "Ctrl+Shift+P" ↔ event; capture/runtime share the existing recorder identity (physical Alt letters/shifted digits, Option-replaced non-ASCII punctuation by physical code → US char, logical other keys), with US shifted-digit aliases
 - `domain/shortcut-conflicts.ts`, `domain/shortcut-import.ts` — one-time obsolete Files Sidebar default migration (#1309/#1310), modifier/key overlap and prospective import validation, including swaps/cycles and fallback-default conflicts
 - `domain/shortcut-recording.ts`, `state/shortcut-recorder.ts` — explicit two-step recording, immutable transitions and owned timeout/cancellation; runtime ignores modifiers/repeats without renewing its deadline (#759)

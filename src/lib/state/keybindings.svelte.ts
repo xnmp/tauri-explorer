@@ -14,8 +14,9 @@ import {
   parseChord,
   type ParsedChord,
 } from "$lib/domain/keybinding-parser";
-import { loadPersisted, savePersisted } from "./persisted";
+import { loadPersisted, loadPersistedRaw, savePersisted } from "./persisted";
 import { migrateLegacySidebarBinding } from "$lib/domain/shortcut-import";
+import { KEYBINDINGS_VERSION_KEY, migrateKeybindings, storedKeybindingsVersion } from "$lib/domain/keybinding-migration";
 import { shortcutsConflict } from "$lib/domain/shortcut-conflicts";
 import { isModifierKey } from "$lib/domain/keyboard";
 import { CHORD_TIMEOUT_MS } from "$lib/domain/shortcut-recording";
@@ -57,7 +58,21 @@ function isSuperKeyEvent(event: KeyboardEvent): boolean {
 }
 
 function loadUserShortcuts(): UserKeybindings {
-  const bindings = loadPersisted<UserKeybindings>(STORAGE_KEY, {});
+  // Read before either migration writes its marker. The sidebar flag has been
+  // written on every launch since #1309, so its presence marks an install
+  // that already learned the pre-#2104 defaults.
+  const existingInstall = loadPersistedRaw(STORAGE_KEY) !== null || loadPersistedRaw(MIGRATION_KEY) !== null;
+  const bindings = migrateSidebarOnce(loadPersisted<UserKeybindings>(STORAGE_KEY, {}));
+  const { bindings: migrated, version, changed } = migrateKeybindings(
+    bindings, storedKeybindingsVersion(loadPersisted<unknown>(KEYBINDINGS_VERSION_KEY, 0)), existingInstall,
+  );
+  if (!changed) return bindings;
+  savePersisted(STORAGE_KEY, migrated);
+  savePersisted(KEYBINDINGS_VERSION_KEY, version);
+  return migrated;
+}
+
+function migrateSidebarOnce(bindings: UserKeybindings): UserKeybindings {
   if (loadPersisted(MIGRATION_KEY, false)) return bindings;
   // Before #1218 this separate Files Sidebar command used the terminal's
   // current default. Old exported/customized bindings can retain it even

@@ -183,6 +183,23 @@ impl Column {
 pub const DETAILS_INSET: f32 = 16.0;
 pub const SELECTION_BAR: f32 = 3.0;
 
+/// Tab or Shift+Tab with the list itself focused: the keyboard moves on
+/// from where the page has the rows, after the Details separators.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct TabFromList {
+    pub back: bool,
+}
+
+/// Binds Tab and Shift+Tab on the list. A separator or an editor in the
+/// pane lets them through to the window's own Tab order.
+pub fn bind(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", TabFromList { back: false }, Some(FILE_LIST)),
+        KeyBinding::new("shift-tab", TabFromList { back: true }, Some(FILE_LIST)),
+    ]);
+}
+
 /// Whether a focused pane's cursor row shows the keyboard focus ring
 /// (`:focus-visible`, `row-focus-ring.ts`, #1729, #1351): the window-wide
 /// [`RowFocusRing`] state, fed by the workspace's capture listeners (any
@@ -338,6 +355,15 @@ pub struct PaneView {
     /// Each column separator's Tab stop (`.column-resize-handle`
     /// `tabindex=0`), where the arrows, Home and End resize it.
     column_focus: Vec<FocusHandle>,
+    /// The list's place in the window's Tab order: after the separators,
+    /// where the page has its rows (`file-rows`' fallback tab stop). GPUI
+    /// orders a container ahead of its children, so the pane's own handle
+    /// cannot be that stop; this one is painted last and hands its focus
+    /// to the list.
+    list_stop: FocusHandle,
+    /// The list stop's focus listener, registered on the first frame (it
+    /// needs the window).
+    list_stop_listener: Option<Subscription>,
     /// The separator drawing its keyboard ring (`:focus-visible`), set each
     /// frame. A press never focuses a separator, so only keys show it.
     separator_ring: Option<usize>,
@@ -507,6 +533,8 @@ impl PaneView {
             column_focus: (0..COLUMN_COUNT)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            list_stop: cx.focus_handle().tab_stop(true),
+            list_stop_listener: None,
             separator_ring: None,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
@@ -1747,6 +1775,39 @@ impl PaneView {
         self.cancel_edit();
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Tab from the list steps from its stop (painted after the separators),
+    /// so it goes on past the pane and Shift+Tab goes back to the last
+    /// separator, as from the page's rows.
+    fn tab_from_list(&mut self, a: &TabFromList, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) {
+            return cx.propagate();
+        }
+        self.list_stop.focus(window, cx);
+        if a.back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+    }
+
+    /// Registers the list stop's focus listener once a window is at hand.
+    fn listen_for_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list_stop_listener.is_some() {
+            return;
+        }
+        // Only Tab reaches the list's stop (it has no area to press). The
+        // list takes the keys and shows the cursor, as the page's grid stop
+        // does (`handleFocusIn`: `scrollToSelected`, DV-LCF-1). Other focus
+        // hand-backs (a press, a tab switch, a closed dialog) leave the
+        // scroll where it is: the page focuses rows and panes there with
+        // `preventScroll` (`L:trace-virtual-viewport`).
+        self.list_stop_listener = Some(cx.on_focus(&self.list_stop, window, |this, w, cx| {
+            this.focus.focus(w, cx);
+            this.reveal_cursor_by_keyboard();
+            cx.notify();
+        }));
     }
 
     /// Gives the keyboard to column `i`'s separator (its Tab stop), where
@@ -4233,6 +4294,7 @@ impl Render for PaneView {
         // out of view leaves none. Likewise every painted entry and the
         // Details header, for the marquee.
         self.cursor_row.set(None);
+        self.listen_for_focus(window, cx);
         self.separator_ring = self.column_focus.iter().position(|h| h.is_focused(window));
         // A folder's own Icon Size applies once the pane lists it.
         let tiles = self.wanted_tile_layout(cx);
@@ -4290,6 +4352,7 @@ impl Render for PaneView {
             .on_action(cx.listener(|this, _: &ShowContextMenu, w, cx| {
                 this.open_file_menu_from_keyboard(w, cx)
             }))
+            .on_action(cx.listener(Self::tab_from_list))
             .on_action(cx.listener(|this, a: &Run, w, cx| {
                 // Space continues a type-ahead ("my file") instead of
                 // toggling the preview.
@@ -4477,7 +4540,15 @@ impl Render for PaneView {
                 )
                 .absolute()
                 .size_0()
-            });
+            })
+            // Painted last, so its Tab stop follows the separators.
+            .child(
+                div()
+                    .id("list-stop")
+                    .absolute()
+                    .size_0()
+                    .track_focus(&self.list_stop),
+            );
         // The commit graph replaces the file list while it is shown
         // (`git.showGraph`); the SCM panel stays beside it (#333).
         let main = match self.graph() {

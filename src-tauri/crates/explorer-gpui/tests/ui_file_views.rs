@@ -410,6 +410,71 @@ fn keys_walk_the_flow_and_reveal_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(flow_offset(cx, &fx), 0.);
 }
 
+/// "typeahead and Tab reentry reveal a distant unmounted entry" (DV-LCF-1):
+/// with the cursor wheeled far out of view and the keyboard elsewhere, Tab
+/// back into the list reveals the cursor (`FileList.svelte`'s
+/// `handleFocusIn` on the viewport: `scrollToSelected`), while a pointer
+/// press that brings the keyboard back leaves the scroll where it was.
+#[gpui_kit::test]
+fn tab_into_the_list_reveals_the_cursor_and_a_press_does_not(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 400, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    let r = flow_rows(cx, &fx);
+    let away = |cx: &mut TestAppContext| {
+        keys(cx, &fx, "ctrl-end");
+        assert_eq!(cursor(cx, &fx), Some(399));
+        wheel_px(cx, &fx, 0., -1_000_000.);
+        assert_eq!(flow_offset(cx, &fx), 0.);
+        assert!(entry(cx, &fx, &name(399)).is_none(), "scrolled out of view");
+        with_window(cx, &fx, |w, cx| w.blur(cx));
+        settle(cx, &fx);
+    };
+    let focused = |cx: &mut TestAppContext| {
+        let p = pane(cx, &fx);
+        with_window(cx, &fx, |w, cx| p.read(cx).focus_handle_ref().is_focused(w))
+    };
+
+    away(cx);
+    keys(cx, &fx, "tab");
+    assert!(focused(cx), "Tab reaches the list");
+    let last = entry(cx, &fx, &name(399)).expect("Tab reveals the cursor");
+    assert!(last.right() <= list_box(cx, &fx).right() + px(1.));
+    assert!(flow_offset(cx, &fx) > 0.);
+
+    away(cx);
+    let gap = {
+        let a = entry(cx, &fx, &name(r)).expect("the second column");
+        point(a.left() - px(6.), a.top() + px(4.))
+    };
+    let button = gpui_kit::MouseButton::Left;
+    mouse(
+        cx,
+        &fx,
+        gpui_kit::MouseDownEvent {
+            button,
+            position: gap,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    assert!(focused(cx), "the press brings the keyboard back");
+    assert_eq!(flow_offset(cx, &fx), 0., "a press does not reveal");
+    mouse(
+        cx,
+        &fx,
+        gpui_kit::MouseUpEvent {
+            button,
+            position: gap,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    assert_eq!(flow_offset(cx, &fx), 0.);
+}
+
 /// "short scrollport keeps four reachable slots" (DV-PR1-1): a List pane
 /// under four slots tall keeps its 4-row columns and scrolls down to them:
 /// the arrows reveal the fourth row inside the pane, a vertical wheel

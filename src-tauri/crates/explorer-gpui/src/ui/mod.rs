@@ -89,6 +89,7 @@ pub fn init(store: AppState, cx: &mut App) {
     cx.set_global(layout::ActiveLayout::default());
     theme::apply(tokens, &def.id, zoom, cx);
     actions::bind(cx);
+    pane::bind(cx);
     open_with::bind(cx);
     image_editor::bind(cx);
     watch_settings(cx);

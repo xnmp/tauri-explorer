@@ -925,3 +925,67 @@ fn leaving_details_retires_the_drag_and_its_widths(cx: &mut TestAppContext) {
     keys(cx, &fx, "right");
     assert_eq!(width_of(cx, &fx, 0), 310.);
 }
+
+/// Where the keyboard is: the separator whose ring is drawn (a keyboard
+/// focused separator draws one), the list itself, or neither.
+#[derive(Debug, PartialEq)]
+enum Stop {
+    Separator(usize),
+    List,
+    Elsewhere,
+}
+
+fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    if with_window(cx, fx, |w, cx| {
+        pane.read(cx).focus_handle_ref().is_focused(w)
+    }) {
+        return Stop::List;
+    }
+    (0..8)
+        .find(|i| find(cx, fx, ("col-sep-ring", *i)).is_some())
+        .map_or(Stop::Elsewhere, Stop::Separator)
+}
+
+/// The page's Tab order in Details: the header's separators, then the rows
+/// (`DetailsView.svelte`: `role="separator" tabindex="0"`, then the grid
+/// or its focused row). Tab walks through the separators to the list and
+/// Shift+Tab back, so the keyboard never stays among the separators, and
+/// on the list the arrows move the cursor instead of resizing Name.
+#[gpui_kit::test]
+fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    // Focus events reach an active window only, as a user's keys do.
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "down");
+    assert_eq!(stop(cx, &fx), Stop::List);
+    let separators = (0..8)
+        .take_while(|i| find(cx, &fx, id(format!("resize-{i}"))).is_some())
+        .count();
+    assert!(separators >= 2, "the header draws separators");
+    let mut forward = Vec::new();
+    for _ in 0..=separators {
+        keys(cx, &fx, "tab");
+        forward.push(stop(cx, &fx));
+    }
+    let mut want: Vec<Stop> = (0..separators).map(Stop::Separator).collect();
+    want.push(Stop::List);
+    assert_eq!(forward, want, "Tab: the separators, then the rows");
+
+    let name_w = width_of(cx, &fx, 0);
+    let at = cursor(cx, &fx);
+    keys(cx, &fx, "down");
+    assert_ne!(cursor(cx, &fx), at, "the list has the arrows");
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 0), name_w, "Name was not resized");
+
+    let mut back = Vec::new();
+    for _ in 0..=separators {
+        keys(cx, &fx, "shift-tab");
+        back.push(stop(cx, &fx));
+    }
+    let mut want: Vec<Stop> = (0..separators).rev().map(Stop::Separator).collect();
+    want.push(Stop::List);
+    assert_eq!(back, want, "Shift+Tab: back through them to the rows");
+}

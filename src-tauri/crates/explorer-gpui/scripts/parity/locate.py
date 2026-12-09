@@ -83,6 +83,35 @@ def luminance(rgb: tuple[int, int, int]) -> float:
     return 0.299 * r + 0.587 * g + 0.114 * b
 
 
+ALPHA = re.compile(r"rgba\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*([0-9.]+)\s*\)")
+
+
+def background_colours(vars_: dict[str, str]) -> list[tuple[int, int, int]]:
+    """The theme's `--background*` colours as the eye sees them: each one as
+    written, plus each translucent one composited over each opaque one (a
+    `--background-card` of `rgba(48, 75, 102, 0.3)` over a `#081420` solid
+    paints about `#142435`, which a capture shows, not `#304b66`)."""
+    plain: list[tuple[int, int, int]] = []
+    translucent: list[tuple[tuple[int, int, int], float]] = []
+    opaque: list[tuple[int, int, int]] = []
+    for k, v in vars_.items():
+        if not k.startswith("--background") or (c := hex_rgb(v)) is None:
+            continue
+        plain.append(c)
+        m = ALPHA.search(v)
+        a = float(m.group(1)) if m else 1.0
+        if a >= 0.95:
+            opaque.append(c)
+        else:
+            translucent.append((c, a))
+    mixed = [
+        tuple(int(round(a * f + (1 - a) * b)) for f, b in zip(c, base))
+        for c, a in translucent
+        for base in opaque
+    ]
+    return plain + mixed  # type: ignore[return-value]
+
+
 def check_theme(img: np.ndarray, name: str, vars_: dict[str, str]) -> tuple[bool, str]:
     """Whether the capture shows the theme `name`: its dominant colour is
     light or dark as the theme's `color-scheme` says, and within 12 (max
@@ -94,7 +123,7 @@ def check_theme(img: np.ndarray, name: str, vars_: dict[str, str]) -> tuple[bool
     detail = f"theme {name!r} ({scheme or 'no color-scheme'}), capture dominant #{bytes(dom).hex()}"
     if scheme in ("dark", "light") and dark != (scheme == "dark"):
         return False, detail + f": a {'dark' if dark else 'light'} capture"
-    backgrounds = [c for k, v in vars_.items() if k.startswith("--background") and (c := hex_rgb(v))]
+    backgrounds = background_colours(vars_)
     if backgrounds:
         nearest = min(max(abs(a - b) for a, b in zip(dom, c)) for c in backgrounds)
         if nearest > 12:
@@ -216,6 +245,11 @@ def selftest() -> None:
     nord_like = np.zeros((40, 40, 3), dtype=np.uint8) + np.array((40, 40, 40), dtype=np.uint8)
     ok, why = check_theme(nord_like, "c", {**commented, "color-scheme": "dark"})
     assert not ok and "no --background" in why, "a same-scheme wrong theme fails: " + why
+    rapture = {"color-scheme": "dark", "--background-solid": "#081420",
+               "--background-card": "rgba(48, 75, 102, 0.3)"}
+    card = np.zeros((40, 40, 3), dtype=np.uint8) + np.array((20, 37, 53), dtype=np.uint8)
+    ok, why = check_theme(card, "rapture", rapture)
+    assert ok, "a translucent card over the solid matches: " + why
     dark = np.zeros((100, 100, 3), dtype=np.uint8) + 30
     ok, why = check_theme(dark, "t", vars_)
     assert not ok and "dark capture" in why, why

@@ -243,7 +243,7 @@ impl PaneView {
                 .items_center()
                 .px(tk.px(8.))
                 .text_size(tk.px(13.))
-                .child(self.name_cell_with(pos, &texts, editing, tk, deco, cx))
+                .child(self.name_cell_with(pos, &texts, editing, tk, deco, false, cx))
                 .into_any_element(),
         )
     }

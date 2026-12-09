@@ -2852,26 +2852,112 @@ fn tile_labels_wrap_to_two_lines_inside_their_tile(cx: &mut TestAppContext) {
             label.left() >= tile.left() && label.right() <= tile.right(),
             "{name}: inside its tile: {label:?} in {tile:?}"
         );
-        let text = with_window(cx, &fx, |w, _| {
-            gpui_kit::base::test_support::texts(w)
-                .into_iter()
-                .find(|t| t.visible() && t.text() == name.as_str())
-                .map(|t| t.bounds())
-        })
-        .expect("label drawn");
-        assert!(
-            text.size.height <= px(2. * 13. * 1.4 + 0.5),
-            "{name}: two lines at most: {text:?}"
-        );
-        assert!(
-            text.size.height > px(13. * 1.4 + 0.5),
-            "{name}: it wraps rather than running on: {text:?}"
-        );
-        assert!(
-            text.right() <= tile.right() && text.left() >= tile.left(),
-            "{text:?}"
-        );
+        let lines = label_lines(cx, &fx, &path);
+        assert_eq!(lines.len(), 2, "{name}: two lines: {lines:?}");
+        assert!(lines[1].0.ends_with('…'), "{name}: clamped: {lines:?}");
+        for (text, bounds) in &lines {
+            assert!(
+                bounds.right() <= tile.right() && bounds.left() >= tile.left(),
+                "{name}: {text:?} inside its tile: {bounds:?} in {tile:?}"
+            );
+        }
     }
+}
+
+/// The painted lines of one tile's name, in order, with their bounds.
+fn label_lines(cx: &mut TestAppContext, fx: &Fixture, path: &str) -> Vec<(String, Bounds<Pixels>)> {
+    let want = gpui_kit::ElementId::from(SharedString::from(format!("tile-name-{path}")));
+    with_window(cx, fx, |w, _| {
+        let mut lines: Vec<_> = gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .map(|t| (t.text().to_string(), t.bounds()))
+            .collect();
+        lines.sort_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap());
+        lines
+    })
+}
+
+/// `.name-tiles` (`word-break: break-word`, `-webkit-line-clamp: 2`): the
+/// parity harness found "Photograph|y Archive", "word_count|s.rs" and
+/// "planning d…" in GPUI where the WebView keeps "Photography" whole,
+/// breaks "word_counts|.rs" and ends "planning…". Metrics here are the
+/// test font's, so the assertions are about where lines may break, not
+/// pixel widths; the pure rules are in `domain::tile_label`'s tests.
+#[gpui_kit::test]
+fn tile_labels_break_where_the_webview_breaks_them(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let names = [
+        "Photography Archive 2026",
+        "word_counts.rs",
+        "Quarterly planning documents with an exceptionally long folder name",
+        "An even longer folder name that should be truncated somewhere in every view",
+    ];
+    for n in names {
+        fs::create_dir(fx.root.join(n)).unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let text = |cx: &mut TestAppContext, n: &str| -> Vec<String> {
+        label_lines(cx, &fx, &s(&fx.root.join(n)))
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect()
+    };
+    // The test platform's glyph widths, to tell "fits a line alone" from not.
+    let width_of = |cx: &mut TestAppContext, t: &str| -> f32 {
+        let t = t.to_string();
+        with_window(cx, &fx, move |w, _| {
+            let run = gpui_kit::TextRun {
+                len: t.len(),
+                font: gpui_kit::font(explorer_gpui::ui::theme::UI_FONT),
+                color: gpui_kit::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(w.text_system().layout_line(&t, px(13.), &[run], None).width)
+        })
+    };
+    let path = s(&fx.root.join(names[0]));
+    let label = find_bounds(cx, &fx, SharedString::from(format!("tile-name-{path}")));
+    let room = f32::from(label.size.width);
+    // Never a break inside a word that fits a line of its own.
+    for name in names {
+        let lines = text(cx, name);
+        assert!(lines.len() <= 2, "{name}: {lines:?}");
+        for word in name.split([' ', '-']) {
+            let torn = lines.iter().any(|l| {
+                word.len() > 1 && l.ends_with(&word[..word.len() - 1]) && !l.ends_with(word)
+            });
+            let fits = width_of(cx, word) <= room;
+            assert!(
+                !(torn && fits),
+                "{name}: {word:?} torn though it fits: {lines:?}"
+            );
+        }
+        for l in &lines {
+            assert!(
+                width_of(cx, l) <= room + 0.5,
+                "{name}: {l:?} wider than {room}"
+            );
+        }
+    }
+    // Leftover text ends the natural second line: whole words, then "…".
+    let quarterly = text(cx, names[2]);
+    assert_eq!(quarterly[0], "Quarterly", "{quarterly:?}");
+    assert_eq!(quarterly[1], "planning…", "{quarterly:?}");
+    let even = text(cx, names[3]);
+    assert_eq!(even[0], "An even", "{even:?}");
+    assert!(
+        even[1].starts_with("longer") && even[1].ends_with('…'),
+        "{even:?}"
+    );
+    // A name that is one long word breaks where it overflows.
+    let counts = text(cx, names[1]);
+    assert_eq!(counts.concat(), "word_counts.rs", "{counts:?}");
 }
 
 /// `MaterialFileIcon.svelte`: in Tiles, a file with no artwork of its own

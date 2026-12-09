@@ -2516,6 +2516,7 @@ impl PaneView {
         editing: bool,
         tk: &Tokens,
         deco: NameDeco,
+        chip_at_end: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let metrics = self.state.row_metrics;
@@ -2544,6 +2545,9 @@ impl PaneView {
             .flex()
             .items_center()
             .gap(tk.px(10.))
+            // `.name-cell` is the whole Name column in Details (a grid
+            // cell), so a growing name has spare width to take.
+            .when(chip_at_end, |d| d.w_full())
             .min_w_0()
             .overflow_hidden()
             .pl(tk.px(indent))
@@ -2600,10 +2604,18 @@ impl PaneView {
                 return cell.into_any_element();
             }
         }
+        // Details (`FileItem.svelte` `.name-text { flex: 1 }`): the name
+        // takes the cell's spare width, so the Git chip sits at the cell's
+        // right end with its 8px margin (#1852), unless a peek button
+        // follows the name (`.name-cell:has(.peek-open) .name-text`). List
+        // keeps the chip straight after the name (`GitStatusBadge` after
+        // `[data-drag-name]` in `ListView.svelte`).
+        let name_grows = chip_at_end && trailing.is_none();
         cell = cell
             .child(
                 div()
                     .min_w_0()
+                    .when(name_grows, |d| d.flex_1())
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
@@ -2611,7 +2623,12 @@ impl PaneView {
                     .when(bold, |d| d.font_weight(FontWeight::SEMIBOLD))
                     .child(texts.name.clone().test_text(texts.name.clone())),
             )
-            .children(git_chip(texts, tk))
+            .children(git_chip(texts, tk).map(|chip| {
+                div()
+                    .flex_none()
+                    .when(chip_at_end, |d| d.mr(tk.px(8.)))
+                    .child(chip)
+            }))
             .children(trailing);
         if texts.is_symlink && !texts.is_dir {
             let tip: SharedString = texts
@@ -2988,7 +3005,7 @@ impl PaneView {
                 let mono = cell_mono.then(|| crate::ui::theme::mono_font(cx));
                 deco.fg_override = sel_fg;
                 let indent = deco.indent;
-                let name = self.name_cell_with(pos, &texts, editing, &tk, deco, cx);
+                let name = self.name_cell_with(pos, &texts, editing, &tk, deco, true, cx);
                 let guides = if peek {
                     self.guides(vix, if carets { 30.0 } else { 26.0 }, folder_peek::DETAILS_INDENT, row_h, &tk)
                 } else {

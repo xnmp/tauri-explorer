@@ -1167,10 +1167,6 @@ pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
     (CommandId::OpenJobsPanel, "ctrl-j"),
 ];
 
-/// Commands that exist only while the active pane shows the commit graph
-/// (the WebView's `when: activePaneIsGraph()`); their keys bind in the
-/// graph's key context, where they shadow the window's (F5 refreshes the
-/// graph, not the hidden listing).
 /// Palette commands that flip one boolean setting (`TOGGLE_SETTINGS`,
 /// A:032). Commands with an arm of their own in the window's dispatcher run
 /// that; the rest flip the setting through [`setting_toggle`].
@@ -1216,6 +1212,10 @@ pub fn setting_toggle(id: CommandId) -> Option<crate::domain::settings::SettingK
         .map(|(_, k)| *k)
 }
 
+/// Commands that exist only while the active pane shows the commit graph
+/// (the WebView's `when: activePaneIsGraph()`); their keys bind in the
+/// graph's key context, where they shadow the window's (F5 refreshes the
+/// graph, not the hidden listing).
 pub fn is_git_graph_scoped(id: CommandId) -> bool {
     use CommandId::*;
     matches!(

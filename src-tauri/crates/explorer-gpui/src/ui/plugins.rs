@@ -128,7 +128,6 @@ impl Host {
     }
 }
 
-/// Whether built-in `id` is on: the user's choice, else its default.
 /// What finds the Plugins link in Settings beyond its own terms: every
 /// built-in's name and description, and the Plugins dialog's settings
 /// sections' titles, labels and help (`SettingsDialog.svelte`'s Plugins
@@ -154,6 +153,7 @@ pub fn settings_terms() -> &'static [&'static str] {
     TERMS.as_slice()
 }
 
+/// Whether built-in `id` is on: the user's choice, else its default.
 pub fn is_enabled(plugin: &BuiltIn, cx: &App) -> bool {
     AppState::get(cx)
         .store

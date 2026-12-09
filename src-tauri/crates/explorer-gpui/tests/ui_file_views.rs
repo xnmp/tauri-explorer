@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::model::config_watch::ManualConfigWatcher;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::actions::Run;
@@ -29,10 +30,14 @@ use tempfile::TempDir;
 
 struct Fixture {
     _dir: TempDir,
+    _config_dir: TempDir,
     root: PathBuf,
+    /// The private config folder (`settings.json`, `folder-views.json`).
+    config: PathBuf,
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
     watcher: ManualWatcher,
+    config_watch: ManualConfigWatcher,
 }
 
 fn s(p: &Path) -> String {
@@ -69,11 +74,15 @@ fn fixture_with(
     files(&root);
     let start = s(&root);
     let watcher = ManualWatcher::default();
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = fs::canonicalize(config_dir.path()).unwrap();
+    let config_watch = ManualConfigWatcher::default();
     let (handle, ws) = cx.update(|cx| {
-        let mut state = AppState::new(None);
+        let mut state = AppState::new(Some(config.join("gpui-state.json")));
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
+        state.config_watcher = Rc::new(config_watch.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         settings(&mut state.settings);
         ui::init(state, cx);
@@ -97,10 +106,13 @@ fn fixture_with(
         .unwrap();
     let fx = Fixture {
         _dir: dir,
+        _config_dir: config_dir,
         root,
+        config,
         handle,
         ws,
         watcher,
+        config_watch,
     };
     settle(cx, &fx);
     fx
@@ -934,5 +946,490 @@ fn a_move_clears_the_destination_cue_and_marks_the_emptied_source(cx: &mut TestA
                 "{other:?} after {view:?}"
             );
         }
+    }
+}
+
+// ── View section, tile sizes and the option picker (RM-34, RM-16) ──────────
+
+/// The labelled rows under `scope` (`popup-menu` or a submenu), with the
+/// row index each label sits in.
+fn menu_rows(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<(usize, String)> {
+    let want = gpui_kit::ElementId::from(SharedString::from(scope.to_string()));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .filter_map(|t| {
+                let ix = t.path().iter().rev().find_map(|id| match id {
+                    gpui_kit::ElementId::NamedInteger(name, ix)
+                        if name.as_ref() == "menu-row" || name.as_ref() == "submenu-row" =>
+                    {
+                        Some(*ix as usize)
+                    }
+                    _ => None,
+                })?;
+                Some((ix, t.text().to_string()))
+            })
+            .collect()
+    })
+}
+
+/// The rows' labels under `scope`, without hints or the submenu arrow.
+fn menu_labels(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    menu_rows(cx, fx, scope)
+        .into_iter()
+        .filter(|(ix, _)| seen.insert(*ix))
+        .map(|(_, l)| l)
+        .collect()
+}
+
+/// Every text drawn under `scope` (section labels included).
+fn scope_texts(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
+    let want = gpui_kit::ElementId::from(SharedString::from(scope.to_string()));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+fn row_of(cx: &mut TestAppContext, fx: &Fixture, scope: &str, label: &str) -> usize {
+    menu_rows(cx, fx, scope)
+        .into_iter()
+        .find(|(_, l)| l == label)
+        .unwrap_or_else(|| panic!("{label} in {scope}"))
+        .0
+}
+
+/// The labels of `scope`'s rows that draw the check mark.
+fn checked(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<_> = menu_rows(cx, fx, scope)
+        .into_iter()
+        .filter(|(ix, _)| seen.insert(*ix))
+        .collect();
+    rows.into_iter()
+        .filter(|(ix, _)| {
+            let id = gpui_kit::ElementId::NamedInteger("menu-check".into(), *ix as u64);
+            let scope = SharedString::from(scope.to_string());
+            with_window(cx, fx, |w, _| w.within(scope).try_find(id).is_some())
+        })
+        .map(|(_, l)| l)
+        .collect()
+}
+
+fn background_menu(cx: &mut TestAppContext, fx: &Fixture) {
+    let at = list_box(cx, fx);
+    // Right of the few rows, so the background; high enough that the menu
+    // opens below the pointer, not shifted up under it.
+    let at = point(at.right() - px(30.), at.top() + px(150.));
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, fx);
+    assert!(
+        menu_labels(cx, fx, "popup-menu").contains(&"New folder".to_string()),
+        "the background menu opened"
+    );
+}
+
+fn hover_row(cx: &mut TestAppContext, fx: &Fixture, label: &str) {
+    let ix = row_of(cx, fx, "popup-menu", label);
+    with_window(cx, fx, |w, cx| w.within("popup-menu").hover(ix, cx));
+    settle(cx, fx);
+}
+
+fn click_row(cx: &mut TestAppContext, fx: &Fixture, scope: &str, label: &str) {
+    let ix = row_of(cx, fx, scope, label);
+    let id: gpui_kit::ElementId = if scope == "popup-menu" {
+        ix.into()
+    } else {
+        ("submenu-item", ix).into()
+    };
+    let scope = SharedString::from(scope.to_string());
+    with_window(cx, fx, |w, cx| w.within(scope).click(id, cx));
+    settle(cx, fx);
+}
+
+fn view(cx: &mut TestAppContext, fx: &Fixture) -> explorer_gpui::domain::navigation::ViewMode {
+    pane(cx, fx).read_with(cx, |p, _| p.state.view)
+}
+
+fn folder_tile_size(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> explorer_gpui::domain::thumbnails::ThumbnailSize {
+    pane(cx, fx).read_with(cx, |p, cx| p.wanted_tile_size(cx))
+}
+
+/// The tile width the pane lays out with (`TileLayout`).
+fn tile_layout(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> explorer_gpui::domain::thumbnails::TileLayout {
+    pane(cx, fx).read_with(cx, |p, _| p.state.tile_layout)
+}
+
+fn layout_at(
+    cx: &mut TestAppContext,
+    size: explorer_gpui::domain::thumbnails::ThumbnailSize,
+) -> explorer_gpui::domain::thumbnails::TileLayout {
+    cx.read(|cx| AppState::get(cx).settings.tile_layout_at(size))
+}
+
+fn folder_views_file(fx: &Fixture) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(fx.config.join("folder-views.json")).unwrap()).unwrap()
+}
+
+/// `ContextMenu.svelte`'s View section with Folder Peek off: List opens a
+/// Columns submenu (Auto, 1, 2, 3) and Tiles an Icon Size submenu; hovering
+/// one row opens its submenu and closes the other's. Choosing a count sets
+/// `listViewColumns`; choosing a size sizes this folder's tiles only
+/// (`folder-views.json`) without switching view; choosing the row itself
+/// switches view.
+#[gpui_kit::test]
+fn the_view_section_offers_list_columns_and_this_folders_icon_size(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::navigation::ViewMode;
+    use explorer_gpui::domain::thumbnails::ThumbnailSize::*;
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join("a.txt"), "x").unwrap();
+        },
+        (1100., 700.),
+        |s| s.folder_peek = false,
+    );
+    background_menu(cx, &fx);
+    let texts = scope_texts(cx, &fx, "popup-menu");
+    let at = texts
+        .iter()
+        .position(|l| l == "VIEW")
+        .expect("the View label");
+    let rows = menu_labels(cx, &fx, "popup-menu");
+    let details = rows.iter().position(|l| l == "Details").unwrap();
+    assert_eq!(
+        rows[details..details + 3],
+        ["Details", "List", "Tiles"].map(String::from),
+        "{rows:?}"
+    );
+    assert!(texts[at..].starts_with(&["VIEW".to_string()]));
+    hover_row(cx, &fx, "List");
+    assert_eq!(
+        menu_labels(cx, &fx, "list-submenu"),
+        ["COLUMNS", "Auto", "1", "2", "3"]
+    );
+    assert_eq!(checked(cx, &fx, "list-submenu"), ["Auto"]);
+    hover_row(cx, &fx, "Tiles");
+    assert!(
+        menu_labels(cx, &fx, "list-submenu").is_empty(),
+        "one submenu at a time"
+    );
+    assert_eq!(
+        menu_labels(cx, &fx, "tiles-submenu"),
+        ["ICON SIZE", "Small", "Medium", "Large", "Extra Large"]
+    );
+    assert_eq!(checked(cx, &fx, "tiles-submenu"), ["Small"]);
+    hover_row(cx, &fx, "Show hidden files");
+    assert!(
+        menu_labels(cx, &fx, "tiles-submenu").is_empty(),
+        "leaving the row closes its submenu"
+    );
+    hover_row(cx, &fx, "List");
+    click_row(cx, &fx, "list-submenu", "2");
+    assert!(
+        menu_labels(cx, &fx, "popup-menu").is_empty(),
+        "a choice closes the menu"
+    );
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.list_view_columns),
+        2
+    );
+    assert_eq!(view(cx, &fx), ViewMode::Details, "a count leaves the view");
+
+    background_menu(cx, &fx);
+    hover_row(cx, &fx, "List");
+    assert_eq!(checked(cx, &fx, "list-submenu"), ["2"]);
+    hover_row(cx, &fx, "Tiles");
+    click_row(cx, &fx, "tiles-submenu", "Large");
+    assert_eq!(view(cx, &fx), ViewMode::Details, "a size leaves the view");
+    assert_eq!(folder_tile_size(cx, &fx), Large);
+    assert_eq!(
+        folder_views_file(&fx),
+        serde_json::json!({ s(&fx.root): { "thumbnailSize": "large" } }),
+        "the WebView's file and format"
+    );
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.thumbnail_size()),
+        Small,
+        "the global size stays"
+    );
+
+    // Choosing the row itself switches view, at the folder's size.
+    background_menu(cx, &fx);
+    click_row(cx, &fx, "popup-menu", "Tiles");
+    assert_eq!(view(cx, &fx), ViewMode::Tiles);
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Large));
+    background_menu(cx, &fx);
+    // (Before a submenu opens: its rows' check ids share the menu's scope.)
+    assert_eq!(checked(cx, &fx, "popup-menu"), ["Tiles"]);
+    hover_row(cx, &fx, "Tiles");
+    assert_eq!(checked(cx, &fx, "tiles-submenu"), ["Large"]);
+    keys(cx, &fx, "escape");
+
+    // Another folder keeps the global size; coming back restores Large.
+    run(cx, &fx, CommandId::SelectAll);
+    let sub = entry(cx, &fx, "sub").expect("sub drawn");
+    click(cx, &fx, sub.center());
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        pane(cx, &fx).read_with(cx, |p, _| p.state.path().to_string()),
+        s(&fx.root.join("sub"))
+    );
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Small));
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(
+        pane(cx, &fx).read_with(cx, |p, _| p.state.path().to_string()),
+        s(&fx.root)
+    );
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Large));
+
+    // Folder Peek on: List is a plain choice, with no Columns submenu.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.folder_peek = true));
+    settle(cx, &fx);
+    background_menu(cx, &fx);
+    hover_row(cx, &fx, "List");
+    assert!(menu_labels(cx, &fx, "list-submenu").is_empty());
+    click_row(cx, &fx, "popup-menu", "List");
+    assert_eq!(view(cx, &fx), ViewMode::List);
+}
+
+/// `view.setTileSize` (`palette-icon-view.spec`): "Tile View: Set Size"
+/// opens the option picker on the folder's size; a choice sizes the folder
+/// and switches to Tiles. The picker filters by label, Escape and a press
+/// outside close it unchanged.
+#[gpui_kit::test]
+fn tile_view_set_size_picks_a_size_and_switches_to_tiles(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::navigation::ViewMode;
+    use explorer_gpui::domain::thumbnails::ThumbnailSize::*;
+    let fx = fixture(cx, 3, (1100., 700.), |s| s.thumbnail_size = "large".into());
+    let picker = |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, _| ws.option_picker());
+    run(cx, &fx, CommandId::SetTileSize);
+    let p = picker(cx).expect("the option picker opened");
+    assert_eq!(
+        p.read_with(cx, |p, _| p.labels()),
+        ["Small", "Medium", "Large", "Extra Large"]
+    );
+    assert_eq!(
+        p.read_with(cx, |p, _| p.selected_id()),
+        Some("large".into())
+    );
+    let tags: Vec<String> = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.text() == "current")
+            .map(|t| t.text().to_string())
+            .collect()
+    });
+    assert_eq!(tags.len(), 1, "one option is tagged current");
+    type_text(cx, &fx, "med");
+    assert_eq!(p.read_with(cx, |p, _| p.labels()), ["Medium"]);
+    keys(cx, &fx, "enter");
+    assert!(picker(cx).is_none(), "a choice closes it");
+    assert_eq!(view(cx, &fx), ViewMode::Tiles);
+    assert_eq!(folder_tile_size(cx, &fx), Medium);
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Medium));
+
+    run(cx, &fx, CommandId::ViewDetails);
+    run(cx, &fx, CommandId::SetTileSize);
+    let p = picker(cx).unwrap();
+    assert_eq!(
+        p.read_with(cx, |p, _| p.selected_id()),
+        Some("medium".into())
+    );
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "escape");
+    assert!(picker(cx).is_none());
+    assert_eq!(view(cx, &fx), ViewMode::Details, "Escape changes nothing");
+    assert_eq!(folder_tile_size(cx, &fx), Medium);
+
+    run(cx, &fx, CommandId::SetTileSize);
+    let backdrop = find(cx, &fx, "option-picker-backdrop").unwrap();
+    click(
+        cx,
+        &fx,
+        point(backdrop.left() + px(5.), backdrop.bottom() - px(5.)),
+    );
+    assert!(picker(cx).is_none(), "a press outside closes it");
+    assert_eq!(folder_tile_size(cx, &fx), Medium);
+}
+
+/// `view.setListColumns`: offered only with Folder Peek off; Up and Down
+/// wrap, and Enter sets `listViewColumns`.
+#[gpui_kit::test]
+fn set_list_view_column_count_picks_from_auto_to_four(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 3, (1100., 700.), |s| {
+        s.folder_peek = false;
+        s.list_view_columns = 1;
+    });
+    run(cx, &fx, CommandId::SetListColumns);
+    let p = fx
+        .ws
+        .read_with(cx, |ws, _| ws.option_picker())
+        .expect("opened");
+    assert_eq!(
+        p.read_with(cx, |p, _| p.labels()),
+        ["Auto", "1 Column", "2 Columns", "3 Columns", "4 Columns"]
+    );
+    assert_eq!(p.read_with(cx, |p, _| p.selected_id()), Some("1".into()));
+    keys(cx, &fx, "up");
+    keys(cx, &fx, "up");
+    assert_eq!(
+        p.read_with(cx, |p, _| p.selected_id()),
+        Some("4".into()),
+        "wraps"
+    );
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.list_view_columns),
+        4
+    );
+}
+
+/// `folderViewsStore.reloadFromDisk`: the WebView (or a hand edit) changing
+/// `folder-views.json` applies live.
+#[gpui_kit::test]
+fn an_external_folder_views_edit_applies_live(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::thumbnails::ThumbnailSize::*;
+    let fx = fixture(cx, 3, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewTiles);
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Small));
+    fs::write(
+        fx.config.join("folder-views.json"),
+        serde_json::json!({ s(&fx.root): { "thumbnailSize": "xlarge" } }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(fx.config_watch.changed("folder-views.json"), 1);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(folder_tile_size(cx, &fx), XLarge);
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, XLarge));
+}
+
+// ── Listing revisions (`listing-revisions.spec`) ───────────────────────────
+
+fn status_texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let want = gpui_kit::ElementId::from(SharedString::from("status-bar"));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+/// The listing as drawn: every row's path, in display order.
+fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    pane(cx, fx).read_with(cx, |p, _| {
+        (0..p.state.len()).map(|i| p.state.path_at(i)).collect()
+    })
+}
+
+fn selected_paths(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    pane(cx, fx).read_with(cx, |p, _| {
+        p.state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect()
+    })
+}
+
+fn watcher_refresh(cx: &mut TestAppContext, fx: &Fixture) {
+    assert_eq!(fx.watcher.changed(&fx.root), 1, "the folder is watched");
+    // Past the debounce and the busy-folder cadence (one rescan per 2 s).
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(2500));
+    settle(cx, fx);
+}
+
+/// `listing-revisions.spec`, in Details, List and Tiles. The WebView checks
+/// that an unchanged refresh keeps its listing object; here the listing
+/// reconciles in explorer-core (`reconcile_arena`), and what the user sees
+/// is checked: a refresh that finds the folder unchanged keeps the rows,
+/// their order and the selection; a change adds the new row, which draws,
+/// counts in the status bar and selects on a click.
+#[gpui_kit::test]
+fn an_unchanged_refresh_keeps_the_listing_and_a_change_updates_it(cx: &mut TestAppContext) {
+    for (view, tag) in [
+        (CommandId::ViewDetails, "details"),
+        (CommandId::ViewList, "list"),
+        (CommandId::ViewTiles, "tiles"),
+    ] {
+        let fx = fixture(cx, 3, (1100., 700.), |_| {});
+        run(cx, &fx, view);
+        let first = entry(cx, &fx, &name(1)).expect("drawn");
+        click(cx, &fx, first.center());
+        let before = rows(cx, &fx);
+        watcher_refresh(cx, &fx);
+        assert_eq!(
+            rows(cx, &fx),
+            before,
+            "{tag}: an unchanged folder keeps its rows"
+        );
+        assert_eq!(
+            selected_paths(cx, &fx),
+            [s(&fx.root.join(name(1)))],
+            "{tag}"
+        );
+        let new = format!("revision-{tag}.txt");
+        fs::write(fx.root.join(&new), "").unwrap();
+        watcher_refresh(cx, &fx);
+        assert_eq!(rows(cx, &fx).len(), 4, "{tag}: the new file is listed");
+        assert_eq!(
+            selected_paths(cx, &fx),
+            [s(&fx.root.join(name(1)))],
+            "{tag}: the selection survives the change"
+        );
+        let row = entry(cx, &fx, &new).unwrap_or_else(|| panic!("{tag}: the new row draws"));
+        assert!(
+            status_texts(cx, &fx).iter().any(|t| t.contains("4 items")),
+            "{tag}: {:?}",
+            status_texts(cx, &fx)
+        );
+        click(cx, &fx, row.center());
+        assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(&new))], "{tag}");
+        assert!(
+            status_texts(cx, &fx)
+                .iter()
+                .any(|t| t.contains("1 selected")),
+            "{tag}: {:?}",
+            status_texts(cx, &fx)
+        );
     }
 }

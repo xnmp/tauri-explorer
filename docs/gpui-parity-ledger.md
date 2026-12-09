@@ -59,9 +59,10 @@ Rename, AI Organize, Nano Banana, Upscale), and shows only when an AI
 action applies (ADR 0033). Set as Desktop Background, Hide/Unhide, Extract
 Here, Extract to Folder, Compress to ZIP and Create Symlink are ported
 (second parity run, 2026-12-07; polish spec item 49). Built-in plugins'
-ungrouped actions follow after a divider. Not offered at all: file views
-(Git graph) in the View section, lineage options, Create Theme from Image,
-and the List Columns / Tiles Icon Size submenus.
+ungrouped actions follow after a divider. The View section's List Columns
+and Tiles Icon Size submenus are ported (batch DV, `RM-34`). Not offered at
+all: plugin file views in the View section and lineage options (ADR 0033,
+`DV-RM34-1`), Create Theme from Image.
 
 ## Browser specs (`e2e/*.spec.ts`)
 
@@ -135,7 +136,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `folder-peek-list.spec.ts` | Partial | Cards in the column flow with scroll, guides, +N more, grip resize (remembered), keyboard through cards (`tests/ui_peek.rs` `list_cards_scroll_under_their_folder_and_more_spills_then_less_returns`, `list_arrows_walk_into_a_card_and_stop_at_the_column_end`), fade masks on scrolled edges (`list_card_edges_fade_only_where_rows_are_scrolled_past`; the pane surface fades in over the rows, since GPUI has no alpha mask); no assistive tree, grip untested |
 | `folder-peek-loading.spec.ts` | Partial | Loading only after 150ms, remembered listing while revalidating (`model::peek` unit tests); no UI test |
 | `folder-peek-renderer.spec.ts` | N/A (WebView) | Lazy renderer focus ownership; the native views are not loaded lazily |
-| `folder-peek-setting.spec.ts` | Partial | Setting on: column flow; off: classic row-major List honouring the column count and max width, live (`tests/ui_peek.rs` `folder_peek_off_lays_list_out_row_major`); no List Columns submenu or Set List View Column Count command |
+| `folder-peek-setting.spec.ts` | Partial | Setting on: column flow; off: classic row-major List honouring the column count and max width, live (`tests/ui_peek.rs` `folder_peek_off_lays_list_out_row_major`); the List Columns submenu and Set List View Column Count command are ported (batch DV) |
 | `folder-peek-spring-load.spec.ts` | Gap | Drops into permanent peeks work; temporary spring-open peeks during a drag are not ported |
 | `folder-peek-tiles.spec.ts` | Partial | Tile carets, panels below/above/stacked, kept sides, band split, sized grids, stacked label with Close, spatial arrows (`tests/ui_peek.rs` `tiles_show_an_open_folder_in_a_panel_below_its_tile`, `domain::tile_panels` unit tests); tab-and-page outline with fillets, fading accent and hover emphasis, tab tiles open toward their panel (`an_open_tiles_folder_joins_its_panel_in_one_outline`, `domain::tile_outline` unit tests); the far-edge grip drags the band's height (`a_tile_panels_grip_sits_on_its_far_edge_and_drags_its_height`; no keyboard separator); peeked repositories show their own Git statuses (`a_repository_peeked_from_outside_shows_its_entries_statuses`); no motion, stacked-panel ribbons or parent highlight, panel fade masks, or above-band scroll anchoring |
 | `folder-peek-toggle.spec.ts` | Ported | `tests/ui_peek.rs` `turning_folder_peek_off_restores_the_flat_listing` |
@@ -210,7 +211,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `list-layout-stable.spec.ts` | Partial | List renders; rename layout-shift behaviour unverified |
 | `list-peek-in-place.spec.ts` | Partial | Card, spill with +N more, full flow and Less (`domain::list_flow` unit tests, `tests/ui_peek.rs`); marquee clips card rows to their card (`tests/ui_marquee.rs`); marquee across the spill's column break untested |
 | `list-peek-lineage.spec.ts` | Gap | Folder Peek not implemented |
-| `listing-revisions.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; no revision metadata |
+| `listing-revisions.spec.ts` | Ported (`ui_file_views::an_unchanged_refresh_keeps_the_listing_and_a_change_updates_it`) | Unchanged refresh keeps rows and selection; a change adds the row, counted in the status bar and selectable, in all three views |
 | `macos-vibrancy.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`) | Batch W2: the Default layout fades uniformly under the material (tab, strip, navigation bar, header, pane, sidebar coverage; `ui_window_chrome::the_default_layout_fades_the_window_uniformly_under_vibrancy`); the kit root no longer paints over the material; real vibrancy is the coordinator's macOS check |
 | `macos-window-controls.spec.ts` | Partial (real-compositor check pending: coordinator; T: `ui_window_chrome::macos_shows_no_custom_window_controls_even_with_the_setting_on`) | Batch W2: macOS draws no custom controls and Settings offers Integrated Title Bar instead of Show Window Controls (`ui_window_chrome`) |
 | `markdown-math.spec.ts` | Gap | No KaTeX/math rendering in TextView |
@@ -245,7 +246,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `numeric-settings.spec.ts` | Ported | Number rows clamp to their bounds (recent_items_stepper_clamps_to_its_bounds). Persisted numbers are validated strictly as normalizeSettings does: a fractional column count, an out-of-range size or a non-number keeps its default, so listViewColumns 2.5 is Auto and previewPaneWidth 1 is the default width; legacy listViewColumns 4 / listColumnMaxWidth 100 stay readable (model::settings_file::tests::malformed_persisted_numbers_keep_their_defaults, domain::settings::tests::persisted_numbers_are_judged_by_their_rule). Fixed: such values were clamped (a 1px preview became 160px). Classic List honours the count (ui_peek::folder_peek_off_lays_list_out_row_major); the Set List View Column Count picker is `LB:folder-peek-setting` (Batch FP) |
 | `open-with.spec.ts` | Partial | The WebView's chooser over the platform's catalogue: lists, keyboard, Cancel, list/launch failures, empty catalogue, disabled with a reason for folders and multiple files, input kept during a launch, a late catalogue reopens nothing (tests/ui_open_with.rs); zoom/theme/narrow geometry pending visual check |
 | `overlay-stacking.spec.ts` | N/A (WebView) | DOM layering over title bar |
-| `palette-icon-view.spec.ts` | Partial | Tiles view via palette; no tile-size commands |
+| `palette-icon-view.spec.ts` | Partial (pixel check pending: coordinator, scenes `picker-tile-size`) | "Tile View: Set Size" opens the option picker; a choice sizes the folder (`folder-views.json`) and switches to Tiles (`ui_file_views::tile_view_set_size_picks_a_size_and_switches_to_tiles`) |
 | `palette-page-keys.spec.ts` | Ported | PageUp/PageDown move the highlight ten rows and stop at the ends in the palette and Quick Open (they moved eight and wrapped; fixed); the arrows still wrap |
 | `palette-synonyms.spec.ts` | Ported | "hotkeys" lists Keyboard Shortcuts (ui_workspace::a_palette_synonym_finds_the_keyboard_shortcuts_command); keywords are the WebView's |
 | `pane-creation-motion.spec.ts` | N/A (WebView) | Animated reveal coordination in the DOM |

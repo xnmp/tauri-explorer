@@ -44,8 +44,11 @@ pub enum Reload {
     /// A user layout (`layouts/*.css`): re-read the layout catalog, which
     /// re-applies it live in every window (`docs/layout-themes.md`).
     Layouts,
-    /// A file this shell does not read. The WebView's `bookmarks.json`,
-    /// `folder-views.json` and `ai-connections.json` have no reader here: bookmarks, recent folders and keybinding
+    /// `folder-views.json`, shared with the WebView: re-read the per-folder
+    /// overrides.
+    FolderViews,
+    /// A file this shell does not read. The WebView's `bookmarks.json`
+    /// and `ai-connections.json` have no reader here: bookmarks, recent folders and keybinding
     /// overrides live in this shell's own `gpui-state.json`, which only this
     /// process writes (the platform does not report it).
     Ignored,
@@ -59,6 +62,7 @@ pub fn reload_for(name: &str) -> Reload {
         "themes" => Reload::Themes,
         name if name.starts_with("layouts/") && name.ends_with(".css") => Reload::Layouts,
         "layouts" => Reload::Layouts,
+        crate::ui::app_state::FOLDER_VIEWS_FILE => Reload::FolderViews,
         _ => Reload::Ignored,
     }
 }
@@ -123,15 +127,15 @@ mod tests {
     use super::{reload_for, Reload};
 
     #[test]
-    fn settings_json_user_themes_and_layouts_reload_and_nothing_else() {
+    fn settings_json_user_themes_layouts_and_folder_views_reload_and_nothing_else() {
         assert_eq!(reload_for("settings.json"), Reload::Settings);
         assert_eq!(reload_for("themes/mine.css"), Reload::Themes);
         assert_eq!(reload_for("themes"), Reload::Themes);
         assert_eq!(reload_for("layouts/wide.css"), Reload::Layouts);
         assert_eq!(reload_for("layouts"), Reload::Layouts);
+        assert_eq!(reload_for("folder-views.json"), Reload::FolderViews);
         for other in [
             "bookmarks.json",
-            "folder-views.json",
             "ai-connections.json",
             "themes/readme.txt",
             "layouts/notes.txt",

@@ -28,6 +28,7 @@ pub mod menus;
 pub mod mutations;
 pub mod open_with;
 pub mod opened;
+pub mod option_picker;
 pub mod pane;
 pub mod picker;
 pub mod plugin_keys;
@@ -173,6 +174,9 @@ fn watch_settings(cx: &mut App) {
             }
             if kinds.contains(&Reload::Layouts) {
                 cx.update(AppState::reload_user_layouts);
+            }
+            if kinds.contains(&Reload::FolderViews) {
+                cx.update(AppState::reload_folder_views);
             }
         }
     })

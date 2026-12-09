@@ -317,6 +317,31 @@ layout_scene("default-main", "Default layout (geometry reference)", {"layoutThem
              expect={"rules": ["sidebar|pane", "status bar top"]})
 
 
+# Batch DV (Details, List and Tiles residuals). The background menu opens
+# with a right-click in the empty folder (the same spot in both apps); its
+# first row, Paste, has the keyboard, so Down reaches the View rows and Right
+# opens a row's submenu.
+BACKGROUND_MENU = [("pointer", "move", 900, 420, "click", "right"), ("wait", 1.0)]
+scene("menu-list-columns", "Background menu: List's Columns submenu (Folder Peek off)",
+      path="Empty folder",
+      steps=BACKGROUND_MENU + [("key", "Down")] * 5 + [("key", "Right"), ("wait", 0.8)],
+      notes="RM-34: View section rows with their submenu arrows; COLUMNS, Auto (checked), 1, 2, 3 beside List.")
+scene("menu-tile-size", "Background menu: Tiles' Icon Size submenu",
+      path="Empty folder",
+      steps=BACKGROUND_MENU + [("key", "Down")] * 6 + [("key", "Right"), ("wait", 0.8)],
+      notes="RM-34: ICON SIZE, Small (checked), Medium, Large, Extra Large beside Tiles.")
+scene("picker-tile-size", "Tile View: Set Size option picker",
+      steps=palette("Tile View: Set Size"),
+      notes="LB:palette-icon-view: the option picker (450px, accent '>' prefix, the current size tagged CURRENT).")
+scene("picker-list-columns", "Set List View Column Count option picker",
+      steps=palette("Set List View Column Count"),
+      notes="The option picker over Auto and 1-4 columns, Auto tagged CURRENT.")
+scene("details-hscroll-end", "Details wider than a narrow pane, scrolled to the end (130%)",
+      size=NARROW, settings={"zoomLevel": 130},
+      steps=[("key", "ctrl+End"), ("wait", 1.0)],
+      notes="PS-35c: the last row ends above the horizontal scrollbar, never half under it.")
+
+
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")
     out = []

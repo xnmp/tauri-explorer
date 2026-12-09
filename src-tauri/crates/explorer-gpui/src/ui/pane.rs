@@ -530,8 +530,24 @@ impl PaneView {
         };
         view.state.set_capability(view.wanted_capability(cx));
         view.state.row_metrics = AppState::get(cx).settings.row_metrics();
-        view.state.tile_layout = AppState::get(cx).settings.tile_layout();
+        view.state.tile_layout = view.wanted_tile_layout(cx);
         view
+    }
+
+    /// The Tiles geometry for the listed folder: its Icon Size override
+    /// (`folder-views.json`, `folderTileSize`), else the global size.
+    pub(crate) fn wanted_tile_layout(&self, cx: &App) -> crate::domain::thumbnails::TileLayout {
+        AppState::get(cx)
+            .settings
+            .tile_layout_at(self.wanted_tile_size(cx))
+    }
+
+    /// The size the listed folder's tiles show at (`folderTileSize`).
+    pub fn wanted_tile_size(&self, cx: &App) -> crate::domain::thumbnails::ThumbnailSize {
+        let state = AppState::get(cx);
+        state
+            .folder_views
+            .tile_size(self.state.path(), state.settings.thumbnail_size())
     }
 
     /// Loads a deferred pane on first activation; a no-op once loaded.
@@ -542,7 +558,7 @@ impl PaneView {
         self.loaded = true;
         self.state.set_capability(self.wanted_capability(cx));
         self.state.row_metrics = AppState::get(cx).settings.row_metrics();
-        self.state.tile_layout = AppState::get(cx).settings.tile_layout();
+        self.state.tile_layout = self.wanted_tile_layout(cx);
         let request = self.state.reload();
         self.start_load(request, cx);
     }
@@ -900,7 +916,7 @@ impl PaneView {
         cx.notify();
     }
 
-    fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
+    pub(crate) fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
         if view != self.state.view {
             FocusRing::apply(self.client, RowFocusRing::view_switched, cx);
         }
@@ -4034,6 +4050,12 @@ impl Render for PaneView {
         // Details header, for the marquee.
         self.cursor_row.set(None);
         self.separator_ring = self.column_focus.iter().position(|h| h.is_focused(window));
+        // A folder's own Icon Size applies once the pane lists it.
+        let tiles = self.wanted_tile_layout(cx);
+        if tiles != self.state.tile_layout {
+            self.state.tile_layout = tiles;
+            self.reveal_cursor();
+        }
         self.ring_row = (self.focus.is_focused(window) && FocusRing::shown(self.client, cx))
             .then(|| self.state.selection.cursor().map(str::to_string))
             .flatten();
@@ -4195,6 +4217,18 @@ impl Render for PaneView {
                     cx.notify();
                 }
             }))
+            .on_action(
+                cx.listener(|_, a: &crate::ui::menus::SetListColumns, _, cx| {
+                    let n = a.0;
+                    AppState::update_settings(cx, |s| s.list_view_columns = n);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, a: &crate::ui::menus::SetFolderTileSize, _, cx| {
+                    let folder = this.state.path().to_string();
+                    AppState::set_folder_tile_size(cx, &folder, a.0);
+                }),
+            )
             .on_action(cx.listener(|_, a: &ToggleColumn, _, cx| {
                 let column = a.0;
                 AppState::update_settings(cx, |s| {

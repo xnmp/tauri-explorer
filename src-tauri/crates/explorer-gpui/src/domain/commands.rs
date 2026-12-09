@@ -83,6 +83,8 @@ pub enum CommandId {
     ToggleTheme,
     SwitchTheme,
     SwitchLayout,
+    SetListColumns,
+    SetTileSize,
     ToggleFloatingIslands,
     ToggleCompact,
     ToggleIntegratedTitleBar,
@@ -703,6 +705,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         None,
         ["layout theme", "islands", "appearance"]
     ),
+    cmd!(
+        SetListColumns,
+        "view.setListColumns",
+        "Set List View Column Count",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SetTileSize,
+        "view.setTileSize",
+        "Tile View: Set Size",
+        View,
+        None,
+        []
+    ),
     // Keeps the retired floatingIslands toggle's id, so its keybindings
     // still work; it switches the layout theme (#1306).
     cmd!(
@@ -1263,6 +1281,9 @@ pub struct Availability {
     pub crop_target: bool,
     /// Native window translucency is offered on this platform (macOS/Windows 11).
     pub translucency_available: bool,
+    /// The `folderPeek` setting: its column flow sizes itself, so the
+    /// classic List's column count is not offered.
+    pub folder_peek: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -1281,6 +1302,9 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.git_graph_enabled
     } else if id == CommandId::ToggleTranslucency {
         ctx.translucency_available
+    } else if id == CommandId::SetListColumns {
+        // `when: !settingsStore.folderPeek`.
+        !ctx.folder_peek
     } else if matches!(
         id,
         CommandId::ToggleTerminal | CommandId::InsertPathsIntoTerminal
@@ -1753,6 +1777,21 @@ mod tests {
             ..fresh
         };
         assert!(!available(CommandId::ClearSelection, peekable));
+    }
+
+    /// `view.setListColumns` `when: !settingsStore.folderPeek`; the tile
+    /// size picker is always offered.
+    #[test]
+    fn the_list_column_count_is_offered_only_without_folder_peek() {
+        let classic = Availability::default();
+        let peek = Availability {
+            folder_peek: true,
+            ..classic
+        };
+        assert!(available(CommandId::SetListColumns, classic));
+        assert!(!available(CommandId::SetListColumns, peek));
+        assert!(available(CommandId::SetTileSize, peek));
+        assert!(available(CommandId::SetTileSize, classic));
     }
 
     #[test]

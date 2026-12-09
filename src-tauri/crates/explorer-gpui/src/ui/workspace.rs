@@ -230,6 +230,7 @@ pub struct WorkspaceView {
     terminal: terminal_dock::TerminalDock,
     /// "Switch Theme...".
     theme_picker: Option<(Entity<crate::ui::theme_picker::ThemePicker>, Subscription)>,
+    option_picker: Option<(Entity<crate::ui::option_picker::OptionPicker>, Subscription)>,
     /// The theme catalog revision this window last drew with.
     applied_themes: u64,
     /// The user layouts revision last drawn.
@@ -374,6 +375,7 @@ impl WorkspaceView {
             integrated_title_bar,
             terminal: terminal_dock::TerminalDock::default(),
             theme_picker: None,
+            option_picker: None,
             applied_themes: 0,
             applied_layouts: 0,
             diff_anchor: Default::default(),
@@ -699,7 +701,10 @@ impl WorkspaceView {
     /// `OVERLAY_IDS`): a dialog, Quick Open, the command palette or the
     /// theme picker. Fullscreen preview is not one.
     pub fn modal_open(&self) -> bool {
-        self.overlay.is_some() || self.picker.is_some() || self.theme_picker.is_some()
+        self.overlay.is_some()
+            || self.picker.is_some()
+            || self.theme_picker.is_some()
+            || self.option_picker.is_some()
     }
 
     pub fn picker(&self) -> Option<Entity<Picker>> {
@@ -1569,6 +1574,26 @@ impl WorkspaceView {
             }),
             SwitchTheme => self.open_theme_picker(ThemePickerKind::Color, window, cx),
             SwitchLayout => self.open_theme_picker(ThemePickerKind::Layout, window, cx),
+            SetListColumns => {
+                let current = AppState::get(cx).settings.list_view_columns;
+                self.open_option_picker(
+                    OptionPurpose::ListColumns,
+                    "Select column count",
+                    crate::domain::option_picker::list_column_options(current),
+                    window,
+                    cx,
+                )
+            }
+            SetTileSize => {
+                let current = self.active_pane().read(cx).wanted_tile_size(cx);
+                self.open_option_picker(
+                    OptionPurpose::TileSize,
+                    "Select tile size",
+                    crate::domain::option_picker::tile_size_options(current),
+                    window,
+                    cx,
+                )
+            }
             ToggleFloatingIslands => AppState::update_settings(cx, |s| {
                 use crate::domain::layout::{DEFAULT_ID, FLOATING_ISLANDS_ID};
                 s.layout_theme = if s.layout_theme == FLOATING_ISLANDS_ID {
@@ -1691,6 +1716,62 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// "Set List View Column Count" or "Tile View: Set Size"
+    /// (`dialogStore.openPicker`, `OptionPicker.svelte`).
+    fn open_option_picker(
+        &mut self,
+        purpose: OptionPurpose,
+        title: &str,
+        options: Vec<crate::domain::option_picker::PickerOption>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::option_picker::{OptionPicker, OptionPickerEvent};
+        let picker = cx.new(|cx| OptionPicker::new(title, options, window, cx));
+        let sub = cx.subscribe_in(
+            &picker,
+            window,
+            move |this, _, ev: &OptionPickerEvent, window, cx| {
+                if let OptionPickerEvent::Chosen(id) = ev {
+                    this.option_chosen(purpose, id, cx);
+                }
+                this.option_picker = None;
+                this.focus_active(window, cx);
+                cx.notify();
+            },
+        );
+        self.option_picker = Some((picker, sub));
+        cx.notify();
+    }
+
+    fn option_chosen(&mut self, purpose: OptionPurpose, id: &str, cx: &mut Context<Self>) {
+        match purpose {
+            OptionPurpose::ListColumns => {
+                if let Ok(n) = id.parse::<usize>() {
+                    AppState::update_settings(cx, |s| s.list_view_columns = n);
+                }
+            }
+            OptionPurpose::TileSize => {
+                let Some(size) = crate::domain::thumbnails::ThumbnailSize::parse(id) else {
+                    return;
+                };
+                // The folder takes the size, and a built-in view switches
+                // to Tiles to show it (`view.setTileSize`).
+                let pane = self.active_pane().clone();
+                let folder = pane.read(cx).state.path().to_string();
+                pane.update(cx, |p, cx| {
+                    p.set_view(crate::domain::navigation::ViewMode::Tiles, cx)
+                });
+                AppState::set_folder_tile_size(cx, &folder, size);
+            }
+        }
+    }
+
+    /// The open option picker, if any.
+    pub fn option_picker(&self) -> Option<Entity<crate::ui::option_picker::OptionPicker>> {
+        self.option_picker.as_ref().map(|(p, _)| p.clone())
+    }
+
     /// The open theme picker, if any.
     pub fn theme_picker(&self) -> Option<Entity<crate::ui::theme_picker::ThemePicker>> {
         self.theme_picker.as_ref().map(|(p, _)| p.clone())
@@ -1721,6 +1802,7 @@ impl WorkspaceView {
             split: self.model.active_tab().panes().len() > 1,
             crop_target: self.crop_target(cx).is_some(),
             translucency_available: AppState::get(cx).platform_material.is_some(),
+            folder_peek: AppState::get(cx).settings.folder_peek,
         }
     }
 
@@ -3070,6 +3152,7 @@ impl Render for WorkspaceView {
         let tabs = self.render_title_bar(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
+        let option_picker = self.option_picker.as_ref().map(|(p, _)| p.clone());
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let notice = self.render_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, window, cx);
@@ -3253,12 +3336,23 @@ impl Render for WorkspaceView {
                     .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
             )
             .children(
+                option_picker
+                    .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
+            )
+            .children(
                 overlay.map(|o| deferred(div().absolute().inset_0().child(o)).with_priority(2)),
             )
             .children(notice.map(|n| deferred(n).with_priority(3)))
             .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))
     }
+}
+
+/// What an open option picker's choice sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OptionPurpose {
+    ListColumns,
+    TileSize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

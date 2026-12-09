@@ -613,7 +613,18 @@ struct Case {
     mode: Mode,
     peek: bool,
     width: f32,
+    /// The Tiles size (`thumbnailSize`, or a folder's own Icon Size, which
+    /// lays out the same): every size changes the tile tracks.
+    tiles: explorer_gpui::domain::thumbnails::ThumbnailSize,
+    /// List with Folder Peek off: the classic row-major List at this column
+    /// count (`listViewColumns`, 0 is Auto); `None` keeps Folder Peek's
+    /// column flow.
+    classic: Option<usize>,
 }
+
+/// The classic List's column counts the sweep rotates through, with the
+/// flow (`None`).
+const LIST_STYLES: [Option<usize>; 5] = [None, Some(0), Some(1), Some(2), Some(3)];
 
 /// The sweep's average wall-time budget per configuration, several times a
 /// healthy run's (0.03-0.07 s in a debug build) so a loaded machine passes.
@@ -661,6 +672,14 @@ fn cases(sweep: Sweep, window: usize, core: bool) -> Vec<Case> {
                         if !(every || w == group % WIDTHS.len()) {
                             continue;
                         }
+                        // Tile sizes and List styles rotate with the group,
+                        // like the layouts: every width meets each of them.
+                        let tiles =
+                            explorer_gpui::domain::thumbnails::ThumbnailSize::ALL[(group + w) % 4];
+                        let classic = match mode {
+                            Mode::List => LIST_STYLES[(group + w) % LIST_STYLES.len()],
+                            _ => None,
+                        };
                         for &layout in layouts {
                             out.push(Case {
                                 layout,
@@ -669,6 +688,8 @@ fn cases(sweep: Sweep, window: usize, core: bool) -> Vec<Case> {
                                 mode,
                                 peek,
                                 width,
+                                tiles,
+                                classic,
                             });
                         }
                     }
@@ -700,6 +721,19 @@ fn run_case(
     if changed(|c| c.zoom.to_string()) {
         cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = case.zoom as f64));
     }
+    if changed(|c| format!("{:?}", c.tiles)) {
+        let size = case.tiles.as_str();
+        cx.update(|cx| AppState::update_settings(cx, |s| s.thumbnail_size = size.into()));
+    }
+    if changed(|c| format!("{:?}", c.classic)) {
+        let classic = case.classic;
+        cx.update(|cx| {
+            AppState::update_settings(cx, |s| {
+                s.folder_peek = classic.is_none();
+                s.list_view_columns = classic.unwrap_or(0);
+            })
+        });
+    }
     let mode_changed = changed(|c| format!("{:?}", c.mode));
     if mode_changed {
         set_mode(cx, fx, case.mode);
@@ -708,8 +742,13 @@ fn run_case(
         set_peek(cx, fx, case.peek);
     }
     let got = size_panes(cx, fx, case.width);
+    let style = match (case.mode, case.classic) {
+        (Mode::Tiles, _) => format!(" ({:?} tiles)", case.tiles),
+        (Mode::List, Some(n)) => format!(" (classic, {n} columns)"),
+        _ => String::new(),
+    };
     let context = format!(
-        "{}, {:?}{}, {}, zoom {}%, pane {got:.0}px{label}",
+        "{}, {:?}{}{style}, {}, zoom {}%, pane {got:.0}px{label}",
         case.layout,
         case.mode,
         if case.peek { " + peek" } else { "" },

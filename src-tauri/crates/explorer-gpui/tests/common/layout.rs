@@ -425,10 +425,12 @@ pub fn check(s: &Surface) -> Vec<Violation> {
         }
     }
 
-    // 5. Text.
+    // 5. Text. A label whose nearest node is a scroll port (a `Clip`: the
+    // List flow, the Details port) is cut by that port's edge as it
+    // scrolls, which paints nothing past it; it has no cell of its own.
     for t in &s.texts {
         let Some(o) = t.owner else { continue };
-        if visible[o].is_none() {
+        if visible[o].is_none() || s.nodes[o].role == Role::Clip {
             continue;
         }
         let owner = &s.nodes[o];

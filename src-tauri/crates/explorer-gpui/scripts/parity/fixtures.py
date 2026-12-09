@@ -16,12 +16,14 @@ from PIL import Image, ImageDraw
 ROOT_NAME = "parity-fixtures"
 REPO_NAME = "explorer-demo-repo"
 IMAGES_NAME = "Photography Archive 2026"
+# Batch PV-b: the video player's scenes browse this folder.
+VIDEO_NAME = "Parity video clips"
 LONG_NAMES = (
     "Quarterly planning documents with an exceptionally long folder name",
     "An even longer folder name that should be truncated somewhere in every view",
 )
 # Names the leak monitor looks for in window titles (long, distinctive).
-TITLE_MARKERS = [ROOT_NAME, REPO_NAME, IMAGES_NAME, *LONG_NAMES]
+TITLE_MARKERS = [ROOT_NAME, REPO_NAME, IMAGES_NAME, VIDEO_NAME, *LONG_NAMES]
 
 BASE_MTIME = 1795176000  # 2026-11-20 10:00:00 UTC
 GIT_DATE = "2026-11-18T09:00:00+00:00"
@@ -251,6 +253,22 @@ def _make_repo(repo: Path, home: Path) -> None:
     (repo / "docs/draft-untracked.md").write_text("# Draft\n")
 
 
+# The browser specs' clip (320x180, 10 fps, six seconds, red for three then
+# blue, silent) and the GPUI tests' FLAC with a red 96x64 cover.
+_CRATE = Path(__file__).resolve().parents[2]
+CLIP = _CRATE.parents[2] / "src/lib/api/fixtures/video-preview.webm"
+COVER = _CRATE / "tests/fixtures/cover.flac"
+
+
+def _videos(folder: Path) -> None:
+    """clip.webm plays; broken.webm is no container ffmpeg or a browser
+    reads (the unsupported message); cover.flac is audio with cover art."""
+    folder.mkdir()
+    (folder / "clip.webm").write_bytes(CLIP.read_bytes())
+    (folder / "broken.webm").write_bytes(b"not a video container\n")
+    (folder / "cover.flac").write_bytes(COVER.read_bytes())
+
+
 def build(home: Path) -> Path:
     """Create the fixture tree under `home`; return the fixture root."""
     for d in ("Documents", "Downloads", "Pictures", "Music", "Videos", "Desktop"):
@@ -285,6 +303,7 @@ def build(home: Path) -> Path:
     _image(root / "landscape.jpg", 1800, 1100, 7)
     _image(root / "portrait.png", 900, 1350, 11)
     (root / "archive.bin").write_bytes(zlib.compress(bytes(range(256)) * 64))
+    _videos(root / VIDEO_NAME)
     _make_repo(root / REPO_NAME, home)
     _fix_mtimes(home)
     return root

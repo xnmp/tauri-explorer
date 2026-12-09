@@ -1,55 +1,123 @@
-//! The SVG rasteriser (#208, scar A:185): one dedicated thread at most, so
-//! a slow SVG (a large filter, which no render can cancel) never starves
-//! the shared executor that decodes every other picture, and never runs
-//! beside another SVG.
+//! The SVG rasteriser (#208, scar A:185): one dedicated thread renders at a
+//! time, so a slow SVG (a large filter, which no render can cancel) never
+//! starves the shared executor that decodes every other picture, and never
+//! runs beside another SVG.
 //!
 //! Jobs wait in a stack, newest first. A job for a picture its preview has
 //! moved away from, and that no other preview shows, is dropped before it
 //! starts: its waiter gets [`NoPicture`], and the next [`SvgWorker::want`]
 //! of that picture reports it so the caller can forget that result rather
 //! than serve it.
+//!
+//! A render that panics fails its own job; the worker goes on. A render
+//! that runs past [`DEADLINE`] while newer jobs wait is abandoned: its
+//! waiter gets [`NoPicture`] at once, its thread finishes on its own with
+//! the result discarded, and a fresh thread takes the queue. At most
+//! [`MAX_ABANDONED`] such threads run at once; past that, newer jobs wait.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 
 use crate::model::picture::{self, NoPicture};
 
-/// Draws SVG source to a BGRA frame (`picture::render_svg`; tests inject a
-/// slow one).
+/// Draws SVG source to a BGRA frame (`picture::render_svg`; tests inject
+/// slow and panicking ones).
 pub type Render = Arc<dyn Fn(&[u8]) -> Result<image::Frame, NoPicture> + Send + Sync>;
+
+type Reply = oneshot::Sender<Result<image::Frame, NoPicture>>;
+
+/// How long a render may run while newer jobs wait before it is abandoned.
+pub const DEADLINE: Duration = Duration::from_secs(5);
+
+/// The most abandoned renders still running at once.
+pub const MAX_ABANDONED: usize = 2;
+
+/// The most pictures remembered as released or dropped: past it the
+/// oldest are forgotten (a released one then renders rather than being
+/// dropped; a dropped one shows its failure until it is drawn afresh).
+const MAX_REMEMBERED: usize = 256;
 
 struct Job {
     /// The picture's wire path, when a preview shows it (a `data:` image
     /// has none and is never dropped).
     path: Option<String>,
     source: Vec<u8>,
-    reply: oneshot::Sender<Result<image::Frame, NoPicture>>,
+    reply: Reply,
+}
+
+/// The render the current thread is running.
+struct Running {
+    started: Instant,
+    reply: Option<Reply>,
 }
 
 #[derive(Default)]
 struct State {
     jobs: Vec<Job>,
-    running: bool,
+    /// The thread that takes the queue, if one runs.
+    worker: Option<u64>,
+    next_worker: u64,
+    running: Option<Running>,
+    /// Abandoned renders still running.
+    abandoned: usize,
+    /// A watchdog thread waits on the running render.
+    watching: bool,
     /// What each preview (by owner id) shows now.
     wanted: HashMap<u64, String>,
-    /// Pictures a preview moved away from.
-    released: HashSet<String>,
-    /// Pictures whose job was dropped, until wanted again.
-    dropped: HashSet<String>,
+    /// Pictures a preview moved away from, oldest first.
+    released: Vec<String>,
+    /// Pictures whose job was dropped, until wanted again; oldest first.
+    dropped: Vec<String>,
 }
 
 impl State {
     fn superseded(&self, path: &str) -> bool {
-        self.released.contains(path) && !self.wanted.values().any(|w| w == path)
+        self.released.iter().any(|r| r == path) && !self.wanted.values().any(|w| w == path)
+    }
+
+    /// Whether a job waits that would run (not superseded, still awaited).
+    fn waiting(&self) -> bool {
+        self.jobs.iter().any(|job| {
+            !job.reply.is_canceled() && !job.path.as_deref().is_some_and(|p| self.superseded(p))
+        })
+    }
+
+    fn release(&mut self, path: String) {
+        remember(&mut self.released, path);
     }
 }
 
-pub struct SvgWorker {
-    state: Arc<Mutex<State>>,
+/// Adds `path` to `list` (most recent last), bounded.
+fn remember(list: &mut Vec<String>, path: String) {
+    list.retain(|p| *p != path);
+    list.push(path);
+    if list.len() > MAX_REMEMBERED {
+        list.remove(0);
+    }
+}
+
+/// Removes `path` from `list`; whether it was there.
+fn take(list: &mut Vec<String>, path: &str) -> bool {
+    let before = list.len();
+    list.retain(|p| p != path);
+    list.len() != before
+}
+
+struct Shared {
+    state: Mutex<State>,
+    /// Wakes the watchdog when the running render or the queue changes.
+    changed: Condvar,
     render: Render,
+    deadline: Duration,
+}
+
+pub struct SvgWorker {
+    shared: Arc<Shared>,
 }
 
 impl Default for SvgWorker {
@@ -60,36 +128,44 @@ impl Default for SvgWorker {
 
 impl SvgWorker {
     pub fn new(render: Render) -> Self {
+        Self::with_deadline(render, DEADLINE)
+    }
+
+    /// A worker abandoning renders past `deadline` (tests use a short one).
+    pub fn with_deadline(render: Render, deadline: Duration) -> Self {
         Self {
-            state: Arc::default(),
-            render,
+            shared: Arc::new(Shared {
+                state: Mutex::default(),
+                changed: Condvar::new(),
+                render,
+                deadline,
+            }),
         }
     }
 
     /// Rasterises `source` on the worker; resolves to [`NoPicture`] if it
-    /// fails or is dropped as superseded.
+    /// fails, panics, is abandoned past the deadline or is dropped as
+    /// superseded.
     pub fn render(
         &self,
         path: Option<String>,
         source: Vec<u8>,
     ) -> impl Future<Output = Result<image::Frame, NoPicture>> + Send + 'static {
         let (reply, answer) = oneshot::channel();
-        let start = {
-            let mut state = self.state.lock().unwrap();
+        {
+            let mut state = self.shared.state.lock().unwrap();
             state.jobs.push(Job {
                 path,
                 source,
                 reply,
             });
-            !std::mem::replace(&mut state.running, true)
-        };
-        if start {
-            let (state, render) = (self.state.clone(), self.render.clone());
-            std::thread::Builder::new()
-                .name("svg-raster".into())
-                .spawn(move || run(&state, &render))
-                .expect("spawn the SVG worker");
+            if state.worker.is_none() {
+                spawn_worker(&self.shared, &mut state);
+            } else {
+                watch(&self.shared, &mut state);
+            }
         }
+        self.shared.changed.notify_all();
         async move { answer.await.unwrap_or(Err(NoPicture)) }
     }
 
@@ -97,48 +173,154 @@ impl SvgWorker {
     /// whether `path`'s last job was dropped as superseded: its cached
     /// failure must be forgotten so it is drawn again.
     pub fn want(&self, owner: u64, path: Option<&str>) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.shared.state.lock().unwrap();
         let before = match path {
             Some(path) => state.wanted.insert(owner, path.to_string()),
             None => state.wanted.remove(&owner),
         };
         if let Some(before) = before.filter(|b| Some(b.as_str()) != path) {
-            state.released.insert(before);
+            state.release(before);
         }
         let Some(path) = path else {
             return false;
         };
-        state.released.remove(path);
-        state.dropped.remove(path)
+        take(&mut state.released, path);
+        take(&mut state.dropped, path)
     }
 
-    /// Whether no job waits or runs.
+    /// Preview `owner` is gone: it shows nothing any more.
+    pub fn release(&self, owner: u64) {
+        self.want(owner, None);
+    }
+
+    /// `path`'s picture left the shell's cache: nothing about it matters
+    /// any more.
+    pub fn forget(&self, path: &str) {
+        let mut state = self.shared.state.lock().unwrap();
+        take(&mut state.released, path);
+        take(&mut state.dropped, path);
+    }
+
+    /// Whether no job waits or runs, abandoned renders included.
     pub fn is_idle(&self) -> bool {
-        let state = self.state.lock().unwrap();
-        !state.running && state.jobs.is_empty()
+        let state = self.shared.state.lock().unwrap();
+        state.worker.is_none() && state.jobs.is_empty() && state.abandoned == 0
+    }
+
+    /// How many previews it remembers as showing something, and pictures
+    /// as released or dropped.
+    pub fn remembered(&self) -> (usize, usize, usize) {
+        let state = self.shared.state.lock().unwrap();
+        (
+            state.wanted.len(),
+            state.released.len(),
+            state.dropped.len(),
+        )
     }
 }
 
-fn run(state: &Mutex<State>, render: &Render) {
+fn spawn_worker(shared: &Arc<Shared>, state: &mut State) {
+    state.next_worker += 1;
+    let id = state.next_worker;
+    state.worker = Some(id);
+    let shared = shared.clone();
+    std::thread::Builder::new()
+        .name("svg-raster".into())
+        .spawn(move || run(&shared, id))
+        .expect("spawn the SVG worker");
+}
+
+/// Starts the watchdog if a render runs while jobs wait.
+fn watch(shared: &Arc<Shared>, state: &mut State) {
+    if state.watching || state.running.is_none() {
+        return;
+    }
+    state.watching = true;
+    let shared = shared.clone();
+    std::thread::Builder::new()
+        .name("svg-watchdog".into())
+        .spawn(move || watchdog(&shared))
+        .expect("spawn the SVG watchdog");
+}
+
+fn run(shared: &Arc<Shared>, id: u64) {
     loop {
         let job = {
-            let mut s = state.lock().unwrap();
-            loop {
+            let mut s = shared.state.lock().unwrap();
+            let job = loop {
                 let Some(job) = s.jobs.pop() else {
-                    s.running = false;
+                    s.worker = None;
+                    drop(s);
+                    shared.changed.notify_all();
                     return;
                 };
                 let superseded = job.path.as_deref().is_some_and(|p| s.superseded(p));
                 if superseded {
-                    s.dropped.extend(job.path);
+                    if let Some(path) = job.path {
+                        remember(&mut s.dropped, path);
+                    }
                 } else if !job.reply.is_canceled() {
                     break job;
                 }
+            };
+            s.running = Some(Running {
+                started: Instant::now(),
+                reply: Some(job.reply),
+            });
+            if s.waiting() {
+                watch(shared, &mut s);
             }
+            job.source
         };
-        let frame = render(&job.source);
-        let _ = job.reply.send(frame);
+        shared.changed.notify_all();
+        // A panicking render fails its own job; the worker goes on.
+        let frame =
+            catch_unwind(AssertUnwindSafe(|| (shared.render)(&job))).unwrap_or(Err(NoPicture));
+        let mut s = shared.state.lock().unwrap();
+        if s.worker != Some(id) {
+            // Abandoned: its waiter was answered; this result is dropped.
+            s.abandoned -= 1;
+            drop(s);
+            shared.changed.notify_all();
+            return;
+        }
+        if let Some(reply) = s.running.take().and_then(|r| r.reply) {
+            let _ = reply.send(frame);
+        }
     }
+}
+
+/// Abandons the running render once it passes the deadline while jobs
+/// wait, and hands the queue to a fresh thread; exits when nothing runs or
+/// nothing waits.
+fn watchdog(shared: &Arc<Shared>) {
+    let mut s = shared.state.lock().unwrap();
+    while let Some(started) = s.running.as_ref().map(|r| r.started) {
+        if !s.waiting() {
+            break;
+        }
+        let due = started + shared.deadline;
+        let now = Instant::now();
+        if now < due {
+            s = shared.changed.wait_timeout(s, due - now).unwrap().0;
+            continue;
+        }
+        if s.abandoned >= MAX_ABANDONED {
+            // Newer jobs wait for an abandoned render to end.
+            s = shared.changed.wait_timeout(s, shared.deadline).unwrap().0;
+            continue;
+        }
+        let running = s.running.take().expect("a render runs");
+        if let Some(reply) = running.reply {
+            let _ = reply.send(Err(NoPicture));
+        }
+        s.abandoned += 1;
+        spawn_worker(shared, &mut s);
+        // Every wait is bounded: a wake-up missed between checks costs at
+        // most one deadline.
+        s = shared.changed.wait_timeout(s, shared.deadline).unwrap().0;
+    }
+    s.watching = false;
 }
 
 #[cfg(test)]
@@ -230,5 +412,119 @@ mod tests {
         let block = futures::executor::block_on;
         assert!(block(busy).is_ok());
         assert!(block(shared).is_ok(), "preview 2 still shows it");
+    }
+
+    /// The answer to `job` within `wait`, or `None`: a hang fails the test
+    /// rather than the suite.
+    fn answer(
+        job: impl Future<Output = Result<image::Frame, NoPicture>> + Send + 'static,
+        wait: Duration,
+    ) -> Option<Result<(), NoPicture>> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(futures::executor::block_on(job).map(|_| ()));
+        });
+        rx.recv_timeout(wait).ok()
+    }
+
+    fn by_source(f: impl Fn(&str) + Send + Sync + 'static) -> Render {
+        Arc::new(move |source| {
+            f(std::str::from_utf8(source).unwrap());
+            Ok(image::Frame::new(image::RgbaImage::new(1, 1)))
+        })
+    }
+
+    #[test]
+    fn a_panicking_render_fails_its_own_job_and_the_worker_goes_on() {
+        let worker = SvgWorker::new(by_source(|s| {
+            if s == "boom" {
+                panic!("a renderer bug");
+            }
+        }));
+        let second = Duration::from_secs(10);
+        assert_eq!(
+            answer(worker.render(None, b"boom".to_vec()), second),
+            Some(Err(NoPicture))
+        );
+        assert_eq!(
+            answer(worker.render(None, b"fine".to_vec()), second),
+            Some(Ok(())),
+            "the next SVG still draws"
+        );
+        until(|| worker.is_idle());
+    }
+
+    /// A render that never ends in time (a huge `feMorphology`) is
+    /// abandoned once newer jobs wait past the deadline; at most two such
+    /// renders run on, and newer jobs then wait.
+    #[test]
+    fn a_render_past_the_deadline_is_abandoned_for_the_jobs_behind_it() {
+        let (gate, live, peak) = (
+            Arc::new((Mutex::new(false), Condvar::new())),
+            Arc::new(Mutex::new(0usize)),
+            Arc::new(Mutex::new(0usize)),
+        );
+        let (g, l, p) = (gate.clone(), live.clone(), peak.clone());
+        let worker = SvgWorker::with_deadline(
+            by_source(move |s| {
+                if s.starts_with("slow") {
+                    let now = {
+                        let mut live = l.lock().unwrap();
+                        *live += 1;
+                        *live
+                    };
+                    let mut peak = p.lock().unwrap();
+                    *peak = (*peak).max(now);
+                    drop(peak);
+                    let (open, wake) = &*g;
+                    let guard = open.lock().unwrap();
+                    drop(wake.wait_timeout_while(guard, Duration::from_secs(30), |o| !*o));
+                    *l.lock().unwrap() -= 1;
+                }
+            }),
+            Duration::from_millis(100),
+        );
+        let wait = Duration::from_secs(10);
+        let slow1 = worker.render(None, b"slow1".to_vec());
+        until(|| *live.lock().unwrap() == 1);
+        assert_eq!(
+            answer(worker.render(None, b"next".to_vec()), wait),
+            Some(Ok(())),
+            "drawn while the slow one runs on"
+        );
+        assert_eq!(answer(slow1, wait), Some(Err(NoPicture)), "abandoned");
+        let slow2 = worker.render(None, b"slow2".to_vec());
+        until(|| *live.lock().unwrap() == 2);
+        let slow3 = worker.render(None, b"slow3".to_vec());
+        until(|| *live.lock().unwrap() == 3);
+        assert_eq!(answer(slow2, wait), Some(Err(NoPicture)));
+        let last = worker.render(None, b"last".to_vec());
+        assert_eq!(
+            answer(last, Duration::from_millis(600)),
+            None,
+            "two abandoned renders run: the queue waits"
+        );
+        open(&gate);
+        assert!(answer(slow3, wait).is_some());
+        until(|| worker.is_idle());
+        assert_eq!(*peak.lock().unwrap(), 3, "one running, two abandoned");
+    }
+
+    #[test]
+    fn a_closed_preview_and_dropped_pictures_are_forgotten() {
+        let worker = SvgWorker::new(by_source(|_| {}));
+        worker.want(1, Some("a"));
+        worker.want(1, Some("b"));
+        worker.want(2, Some("c"));
+        worker.release(2);
+        assert_eq!(worker.remembered(), (1, 2, 0), "a and c released");
+        worker.forget("a");
+        worker.forget("c");
+        assert_eq!(worker.remembered(), (1, 0, 0));
+        for i in 0..1000 {
+            worker.want(1, Some(&format!("p{i}")));
+        }
+        let (_, released, dropped) = worker.remembered();
+        assert!(released <= MAX_REMEMBERED && dropped == 0, "{released}");
     }
 }

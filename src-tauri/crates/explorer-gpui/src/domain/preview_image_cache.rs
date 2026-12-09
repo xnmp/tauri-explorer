@@ -19,6 +19,11 @@
 //! source is handed back as stale: GPUI would otherwise keep the old pixels
 //! under the same path. The cache is bounded by entries and by decoded
 //! pixels; the most recent entry (the one on screen) is never evicted.
+//!
+//! An entry's pixels are what its decode produced ([`DecodedSizes`], once
+//! the decode is done and [`PreviewImageCache::measure`] reads it), never
+//! a header's claim: a header can lie (an SVG's root scan, #208). Until
+//! then the header's size stands in.
 
 /// A file version: its size and modification time, in whole seconds and
 /// the nanoseconds past them (lesson 2046: a same-second, same-size
@@ -41,9 +46,6 @@ pub struct CachedImage {
     pub source: String,
     /// The original's pixel size (the info row's Pixels).
     pub pixels: Option<(u32, u32)>,
-    /// Pixels a decode of the original keeps: every animated frame, or an
-    /// SVG's raster (0 when unknown).
-    pub decoded: u64,
     pub variant: Variant,
 }
 
@@ -76,17 +78,17 @@ struct Entry {
     path: String,
     version: Version,
     image: CachedImage,
+    /// The pixels its decode produced, once known; until then its header's
+    /// [`estimate`].
     pixels: u64,
 }
 
-/// The decoded size of `image`: what the original's decode keeps (every
-/// frame of an animation, an SVG's raster), or the rendition's pixels,
-/// scaled to fit its edge (a rendition is one still frame). An unknown
-/// size counts as the most it could be: a full edge square, or the whole
-/// decode budget for an original.
-fn decoded_pixels(image: &CachedImage) -> u64 {
+/// The decoded size `image`'s header suggests, until its decode is
+/// measured: the original's pixels, or the rendition's, scaled to fit its
+/// edge. An unknown size counts as the most it could be: a full edge
+/// square, or the whole decode budget for an original.
+fn estimate(image: &CachedImage) -> u64 {
     match (image.variant, image.pixels) {
-        (Variant::Original, _) if image.decoded > 0 => image.decoded,
         (Variant::Original, Some((w, h))) => w as u64 * h as u64,
         (Variant::Edge(edge), Some((w, h))) => {
             let long = w.max(h).max(1) as f64;
@@ -95,6 +97,68 @@ fn decoded_pixels(image: &CachedImage) -> u64 {
         }
         (Variant::Edge(edge), None) => edge as u64 * edge as u64,
         (Variant::Original, None) => crate::domain::image_budget::MAX_DECODED_PIXELS,
+    }
+}
+
+/// What each decoded picture the shell holds produced, keyed by its source
+/// (GPUI's asset key): recorded when a decode completes, forgotten when
+/// the picture is dropped. A decode is recorded only while it is the
+/// source's latest: one dropped and started again cannot leave a stale
+/// size behind.
+#[derive(Debug, Default)]
+pub struct DecodedSizes {
+    next: u64,
+    loads: std::collections::HashMap<String, Load>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Load {
+    Running(u64),
+    Done(u64),
+}
+
+/// A decode [`DecodedSizes::start`] began, to [`DecodedSizes::finish`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Decode(u64);
+
+impl DecodedSizes {
+    /// A decode of `source` begins; any earlier one is no longer recorded.
+    pub fn start(&mut self, source: &str) -> Decode {
+        self.next += 1;
+        self.loads
+            .insert(source.to_string(), Load::Running(self.next));
+        Decode(self.next)
+    }
+
+    /// `decode` of `source` produced `pixels` (0 when it failed): recorded
+    /// if it is still the source's latest.
+    pub fn finish(&mut self, source: &str, decode: Decode, pixels: u64) {
+        if let Some(load) = self.loads.get_mut(source) {
+            if *load == Load::Running(decode.0) {
+                *load = Load::Done(pixels);
+            }
+        }
+    }
+
+    /// What `source`'s decode produced, once it is done.
+    pub fn pixels(&self, source: &str) -> Option<u64> {
+        match self.loads.get(source)? {
+            Load::Done(pixels) => Some(*pixels),
+            Load::Running(_) => None,
+        }
+    }
+
+    /// `source`'s picture was dropped.
+    pub fn forget(&mut self, source: &str) {
+        self.loads.remove(source);
+    }
+
+    pub fn len(&self) -> usize {
+        self.loads.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.loads.is_empty()
     }
 }
 
@@ -169,24 +233,45 @@ impl PreviewImageCache {
         }) {
             gone.push(self.entries.remove(i));
         }
-        let pixels = decoded_pixels(&image);
+        let pixels = estimate(&image);
         self.entries.push(Entry {
             path: path.to_string(),
             version,
             image,
             pixels,
         });
+        gone.extend(self.past_bounds());
+        stale.dedup();
+        Dropped {
+            stale,
+            evicted: self.unreferenced(gone),
+        }
+    }
+
+    /// Counts each entry as what its source's decode produced, where
+    /// `decoded` knows it, and returns the sources evicted past the bounds
+    /// that no remaining entry draws.
+    pub fn measure(&mut self, decoded: impl Fn(&str) -> Option<u64>) -> Vec<String> {
+        for e in &mut self.entries {
+            if let Some(pixels) = decoded(&e.image.source) {
+                e.pixels = pixels;
+            }
+        }
+        let gone = self.past_bounds();
+        self.unreferenced(gone)
+    }
+
+    /// Evicts the least recent entries while past the bounds, never the
+    /// newest.
+    fn past_bounds(&mut self) -> Vec<Entry> {
+        let mut gone = Vec::new();
         while self.entries.len() > 1
             && (self.entries.len() > self.limits.max_entries
                 || self.total_pixels() > self.limits.max_pixels)
         {
             gone.push(self.entries.remove(0));
         }
-        stale.dedup();
-        Dropped {
-            stale,
-            evicted: self.unreferenced(gone),
-        }
+        gone
     }
 
     /// Whether an entry draws `source`.
@@ -227,14 +312,9 @@ mod tests {
     use super::*;
 
     fn original(path: &str, w: u32, h: u32) -> CachedImage {
-        animation(path, w, h, 1)
-    }
-
-    fn animation(path: &str, w: u32, h: u32, frames: u64) -> CachedImage {
         CachedImage {
             source: path.into(),
             pixels: Some((w, h)),
-            decoded: w as u64 * h as u64 * frames,
             variant: Variant::Original,
         }
     }
@@ -243,7 +323,6 @@ mod tests {
         CachedImage {
             source: source.into(),
             pixels: Some((w, h)),
-            decoded: w as u64 * h as u64,
             variant: Variant::Edge(edge),
         }
     }
@@ -382,47 +461,81 @@ mod tests {
     }
 
     #[test]
-    fn decoded_sizes_follow_the_variant() {
-        assert_eq!(decoded_pixels(&original("/a", 400, 300)), 120_000);
+    fn estimates_follow_the_variant() {
+        assert_eq!(estimate(&original("/a", 400, 300)), 120_000);
+        assert_eq!(estimate(&rendition("/r", 1024, 4096, 2048)), 1024 * 512);
         assert_eq!(
-            decoded_pixels(&rendition("/r", 1024, 4096, 2048)),
-            1024 * 512
-        );
-        assert_eq!(
-            decoded_pixels(&rendition("/r", 1024, 100, 50)),
+            estimate(&rendition("/r", 1024, 100, 50)),
             5_000,
             "never upscaled"
         );
         let unknown = CachedImage {
             source: "/r".into(),
             pixels: None,
-            decoded: 0,
             variant: Variant::Edge(1024),
         };
-        assert_eq!(decoded_pixels(&unknown), 1024 * 1024);
+        assert_eq!(estimate(&unknown), 1024 * 1024);
     }
 
-    /// The bound counts what decodes keep: every frame of an animation,
-    /// and an original of unknown size as the whole decode budget.
+    /// A header's size stands in only until the decode is measured: an SVG
+    /// whose root reads 1×1 (#208) is counted as the 4000² it drew.
     #[test]
-    fn animations_and_unknown_originals_count_what_their_decode_keeps() {
+    fn the_bound_counts_what_each_decode_produced() {
         let mut c = PreviewImageCache::default();
-        // 16 animated GIFs of 1000×1000 × 30 frames: 480M pixels (~1.9 GB)
-        // if each counted one frame.
-        let mut kept = 0;
-        for i in 0..16 {
-            let path = format!("/anim{i}.gif");
-            c.store(&path, V1, animation(&path, 1000, 1000, 30));
-            kept = c.len();
+        let mut sizes = DecodedSizes::default();
+        for i in 0..4 {
+            let path = format!("/spoof{i}.svg");
+            c.store(&path, V1, original(&path, 1, 1));
+            let decode = sizes.start(&path);
+            sizes.finish(&path, decode, 4000 * 4000);
         }
-        assert_eq!(kept, 1, "each 30M-pixel animation evicts the last");
+        assert_eq!(c.len(), 4, "the headers fit");
+        let evicted = c.measure(|s| sizes.pixels(s));
+        assert_eq!(
+            evicted,
+            vec!["/spoof0.svg".to_string()],
+            "48M pixels hold three"
+        );
+        assert_eq!(
+            c.measure(|s| sizes.pixels(s)),
+            Vec::<String>::new(),
+            "within"
+        );
+        // An animation is counted by every frame it kept.
+        let mut c = PreviewImageCache::default();
+        c.store("/a.png", V1, original("/a.png", 1000, 1000));
+        c.store("/anim.gif", V1, original("/anim.gif", 1000, 1000));
+        assert!(c.measure(|_| None).is_empty(), "not yet decoded");
+        let evicted = c.measure(|s| (s == "/anim.gif").then_some(48_000_000));
+        assert_eq!(evicted, vec!["/a.png".to_string()]);
+    }
 
+    #[test]
+    fn a_decode_size_is_recorded_only_while_it_is_the_latest() {
+        let mut sizes = DecodedSizes::default();
+        let first = sizes.start("/a");
+        assert_eq!(sizes.pixels("/a"), None, "running");
+        sizes.forget("/a");
+        let second = sizes.start("/a");
+        sizes.finish("/a", first, 1);
+        assert_eq!(sizes.pixels("/a"), None, "a dropped decode records nothing");
+        sizes.finish("/a", second, 7);
+        assert_eq!(sizes.pixels("/a"), Some(7));
+        sizes.forget("/a");
+        sizes.finish("/a", second, 9);
+        assert_eq!(sizes.pixels("/a"), None, "nor after its picture went");
+        assert!(sizes.is_empty());
+    }
+
+    /// The bound counts what decodes keep, and an original of unknown size
+    /// as the whole decode budget until it is measured.
+    #[test]
+    fn unknown_originals_count_as_the_whole_budget() {
         let mut c = PreviewImageCache::default();
         c.store("/a.png", V1, original("/a.png", 1000, 1000));
         let unknown = CachedImage {
             source: "/u.png".into(),
             pixels: None,
-            decoded: 0,
             variant: Variant::Original,
         };
         let dropped = c.store("/u.png", V1, unknown);

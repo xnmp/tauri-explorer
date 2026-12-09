@@ -9,12 +9,14 @@
 //!
 //! [`PreviewPicture`] draws a file, keyed by its wire path like GPUI's
 //! cache, so the pane's eviction of a stale or released picture works the
-//! same way. [`DocumentPicture`] draws an HTML preview's images: only
-//! `data:` ones, as the WebView's sandbox allows (`img-src data:`), within
-//! one budget for the whole document.
+//! same way; it records what each decode produced (`AppState::decoded`),
+//! which the revisit cache counts. [`DocumentPicture`] draws an HTML
+//! preview's images: only `data:` ones, as the WebView's sandbox allows
+//! (`img-src data:`), within one budget for the whole document, reserved
+//! from what each decode produced.
 
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gpui_kit::{
@@ -60,13 +62,18 @@ impl Asset for PreviewPicture {
         source: Self::Source,
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
-        let svg = AppState::get(cx).svg.clone();
+        let state = AppState::get(cx);
+        let (svg, sizes) = (state.svg.clone(), state.decoded.clone());
+        let decode = sizes.lock().unwrap().start(&source);
         async move {
-            let loaded = picture::load_file(&wire::native(&source)).map_err(cannot_preview)?;
-            let frames = frames(loaded, svg, Some(source))
-                .await
-                .map_err(cannot_preview)?;
-            Ok(Arc::new(RenderImage::new(frames)))
+            let path = wire::native(&source);
+            let drawn = match picture::load_file(&path) {
+                Ok(loaded) => frames(loaded, svg, Some(source.clone())).await,
+                Err(e) => Err(e),
+            };
+            let pixels = drawn.as_deref().map_or(0, picture::decoded_pixels);
+            sizes.lock().unwrap().finish(&source, decode, pixels);
+            Ok(Arc::new(RenderImage::new(drawn.map_err(cannot_preview)?)))
         }
     }
 }
@@ -85,7 +92,16 @@ pub fn evict(path: &str, window: &mut Window, cx: &mut App) {
     if let Some(Ok(image)) = window.get_asset::<PreviewPicture>(&key, cx) {
         cx.drop_image(image, Some(window));
     }
-    cx.remove_asset::<PreviewPicture>(&key);
+    forget(path, cx);
+}
+
+/// Drops `path`'s picture from the asset cache: its size and whether its
+/// SVG job was dropped go with it.
+fn forget(path: &str, cx: &mut App) {
+    cx.remove_asset::<PreviewPicture>(&path.to_string());
+    let state = AppState::get(cx);
+    state.decoded.lock().unwrap().forget(path);
+    state.svg.forget(path);
 }
 
 /// Records that preview `owner` shows picture `path` (or none), so the SVG
@@ -96,9 +112,15 @@ pub fn shown(owner: u64, path: Option<&str>, cx: &mut App) {
     let svg = AppState::get(cx).svg.clone();
     if svg.want(owner, path) {
         if let Some(path) = path {
-            cx.remove_asset::<PreviewPicture>(&path.to_string());
+            forget(path, cx);
         }
     }
+}
+
+/// Preview `owner` is gone (its window closed): it shows nothing, and the
+/// worker forgets it.
+pub fn released(owner: u64, cx: &mut App) {
+    AppState::get(cx).svg.release(owner);
 }
 
 /// A source that draws nothing: an image the preview does not show (the
@@ -117,7 +139,13 @@ pub fn refused() -> ImageSource {
 pub struct Document {
     id: u64,
     budget: Mutex<DocumentBudget>,
+    /// One decode at a time: a decode holds up to the budget before it is
+    /// counted, so the page's pictures never decode side by side.
+    turn: futures::lock::Mutex<()>,
     decoded: Mutex<Vec<SharedUri>>,
+    /// Evicted: it draws nothing more, so nothing is cached under it
+    /// after its eviction.
+    retired: AtomicBool,
 }
 
 impl Document {
@@ -126,7 +154,9 @@ impl Document {
         Arc::new(Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             budget: Mutex::default(),
+            turn: futures::lock::Mutex::new(()),
             decoded: Mutex::default(),
+            retired: AtomicBool::new(false),
         })
     }
 
@@ -166,8 +196,9 @@ impl Hash for DocumentImage {
     }
 }
 
-/// The asset loader for an HTML document's `data:` images: each decode
-/// reserves its estimate from the document's budget first.
+/// The asset loader for an HTML document's `data:` images: each decode,
+/// once done, reserves what it produced from the document's budget, and
+/// one past it is dropped (the earlier ones stay).
 pub enum DocumentPicture {}
 
 impl Asset for DocumentPicture {
@@ -179,47 +210,52 @@ impl Asset for DocumentPicture {
         image: Self::Source,
         cx: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        // Recorded now, so an eviction of the document before this runs
+        // still finds the key.
+        image.doc.decoded.lock().unwrap().push(image.uri.clone());
         let svg = AppState::get(cx).svg.clone();
         async move {
-            image.doc.decoded.lock().unwrap().push(image.uri.clone());
+            let _turn = image.doc.turn.lock().await;
             let bytes = data_url_bytes(&image.uri).ok_or(NoPicture);
-            let bytes = bytes.map_err(cannot_preview)?;
-            let estimate = picture::probe(&bytes).map_err(cannot_preview)?;
-            if !image
-                .doc
-                .budget
-                .lock()
-                .unwrap()
-                .reserve(estimate.decoded_pixels() * RGBA)
-            {
+            let loaded = picture::load_bytes(bytes.map_err(cannot_preview)?);
+            let frames = frames(loaded.map_err(cannot_preview)?, svg, None)
+                .await
+                .map_err(cannot_preview)?;
+            let produced = picture::decoded_pixels(&frames) * RGBA;
+            if !image.doc.budget.lock().unwrap().reserve(produced) {
                 return Err(ImageCacheError::Asset(SharedString::from(
                     "Past the document's picture budget",
                 )));
             }
-            let loaded = picture::load_bytes(bytes).map_err(cannot_preview)?;
-            let frames = frames(loaded, svg, None).await.map_err(cannot_preview)?;
             Ok(Arc::new(RenderImage::new(frames)))
         }
     }
 }
 
-/// The source of image `uri` in HTML document `doc`: a `data:` image
-/// through [`DocumentPicture`], anything else [`refused`].
-pub fn document_source(doc: &Arc<Document>, uri: &SharedUri) -> ImageSource {
-    if !is_data_url(uri) {
-        return refused();
-    }
-    let key = DocumentImage {
+/// Image `uri` of HTML document `doc`, when the document draws it: a
+/// `data:` image of a document not yet evicted.
+pub fn document_image(doc: &Arc<Document>, uri: &SharedUri) -> Option<DocumentImage> {
+    (is_data_url(uri) && !doc.retired.load(Ordering::Relaxed)).then(|| DocumentImage {
         doc: doc.clone(),
         uri: uri.clone(),
+    })
+}
+
+/// The source of image `uri` in HTML document `doc`: a drawn image through
+/// [`DocumentPicture`], anything else [`refused`].
+pub fn document_source(doc: &Arc<Document>, uri: &SharedUri) -> ImageSource {
+    let Some(key) = document_image(doc, uri) else {
+        return refused();
     };
     ImageSource::Custom(Arc::new(move |window: &mut Window, cx: &mut App| {
         window.use_asset::<DocumentPicture>(&key, cx)
     }))
 }
 
-/// Drops every picture `doc` decoded from the asset cache and the atlas.
+/// Drops every picture `doc` decoded from the asset cache and the atlas;
+/// it draws none after.
 pub fn evict_document(doc: &Arc<Document>, window: &mut Window, cx: &mut App) {
+    doc.retired.store(true, Ordering::Relaxed);
     for key in doc.pictures() {
         if let Some(Ok(image)) = window.get_asset::<DocumentPicture>(&key, cx) {
             cx.drop_image(image, Some(window));

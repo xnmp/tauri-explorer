@@ -51,14 +51,13 @@ pub enum PreviewContent {
     /// `path` is the wire path; `pixels` its header dimensions (the
     /// source's, even when a rendition is drawn). `rendition` is a cached
     /// display-sized copy for the docked pane (#1054); fullscreen and a
-    /// failed or skipped rendition draw the original. `decoded` is the
-    /// pixels a decode of the original keeps: every animated frame, or an
-    /// SVG's raster (`model::picture::Probe::decoded_pixels`).
+    /// failed or skipped rendition draw the original. What a decode keeps
+    /// is counted from the decode itself (`ui::preview::picture`), never
+    /// from this header.
     Image {
         path: String,
         pixels: Option<(u32, u32)>,
         rendition: Option<String>,
-        decoded: u64,
     },
     /// A folder's or ZIP's children. `collapsed_root` is the single-folder
     /// chain the preview descended ("a/b").
@@ -278,14 +277,12 @@ pub fn load(subject: &PreviewSubject) -> PreviewContent {
         PreviewKind::Zip => load_zip(&path),
         // The picture itself is decoded when drawn, from its own read and
         // within the budget (`model::picture::load_file`); this reads its
-        // header for the Pixels row, the error, and an estimate of what
-        // the decode will keep.
+        // header for the Pixels row and the error.
         PreviewKind::Image => match picture::probe_file(&path) {
             Ok(probe) => PreviewContent::Image {
                 path: subject.path.clone(),
-                pixels: Some(probe.pixels),
+                pixels: probe.pixels,
                 rendition: None,
-                decoded: probe.decoded_pixels(),
             },
             Err(picture::NoPicture) => PreviewContent::Error("Cannot preview image".into()),
         },
@@ -529,7 +526,6 @@ mod tests {
             path: "/d/b.png".into(),
             pixels: Some((4, 4)),
             rendition: None,
-            decoded: 16,
         };
         st.show_ready(fake("b.png"), remembered.clone());
         assert!(!st.is_loading(), "nothing to wait for");
@@ -550,7 +546,6 @@ mod tests {
             path: p.into(),
             pixels: Some((9000, 9000)),
             rendition: None,
-            decoded: 9000 * 9000,
         };
         assert!(st.apply(load.ticket, img("/d/a.jpg")));
         assert!(
@@ -581,7 +576,6 @@ mod tests {
                 path: "/d/a.png".into(),
                 pixels: Some((2, 2)),
                 rendition: Some("/cache/a.preview.jpg".into()),
-                decoded: 4,
             },
         );
         st.show(Some(fake("b.png")));
@@ -817,7 +811,6 @@ mod tests {
                 path: wire::to_wire(&png),
                 pixels: Some((3, 2)),
                 rendition: None,
-                decoded: 6,
             }
         );
         let svg = dir.path().join("a.svg");
@@ -830,7 +823,6 @@ mod tests {
             load(&subject(&svg, false)),
             PreviewContent::Image {
                 pixels: Some((40, 30)),
-                decoded: 4800, // drawn at twice its size
                 ..
             }
         ));
@@ -956,12 +948,14 @@ mod tests {
         assert_eq!(write("broken.svg", b"<svg width="), refused);
         assert_eq!(write("icon.icns", b"icns\0\0\0\x10it32\0\0\0\x08"), refused);
         assert_eq!(write("photo.avif", b"\0\0\0\x1cftypavif\0\0\0\0"), refused);
-        // 22 KB holding 1000 frames of 8192²: the first frame only.
+        // 22 KB holding 1000 frames of 8192²: its decoder would hold three
+        // canvases past the budget before the first frame.
+        assert_eq!(write("bomb.gif", &gif(8192, 8192, 1000)), refused);
+        // 1000 frames of 4096²: shown (the decode keeps its first frame).
         assert!(matches!(
-            write("bomb.gif", &gif(8192, 8192, 1000)),
+            write("bomb.gif", &gif(4096, 4096, 1000)),
             PreviewContent::Image {
-                pixels: Some((8192, 8192)),
-                decoded: 67_108_864,
+                pixels: Some((4096, 4096)),
                 ..
             }
         ));
@@ -969,20 +963,18 @@ mod tests {
             write("spin.gif", &gif(30, 20, 12)),
             PreviewContent::Image {
                 pixels: Some((30, 20)),
-                decoded: 7200,
                 ..
             }
         ));
         let big_svg =
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="8192" height="8192"></svg>"#;
-        match write("big.svg", big_svg.as_bytes()) {
+        assert!(matches!(
+            write("big.svg", big_svg.as_bytes()),
             PreviewContent::Image {
                 pixels: Some((8192, 8192)),
-                decoded,
                 ..
-            } => assert!(decoded * 4 <= 256 * 1024 * 1024, "{decoded}"),
-            other => panic!("{other:?}"),
-        }
+            }
+        ));
     }
 
     #[test]

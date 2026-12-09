@@ -75,6 +75,9 @@ pub struct AppState {
     /// a slow SVG never holds up the shared executor (#208, A:185). Tests
     /// install one with a slow renderer.
     pub svg: Arc<crate::model::svg_worker::SvgWorker>,
+    /// What each previewed picture GPUI holds decoded to, as its decode
+    /// completes: what the revisit cache counts (#208, A:185).
+    pub decoded: Arc<std::sync::Mutex<crate::domain::preview_image_cache::DecodedSizes>>,
     /// Bumped whenever this process changes the trash (delete, restore,
     /// purge); panes showing the Recycle Bin list it again.
     pub trash_revision: u64,
@@ -424,6 +427,7 @@ impl AppState {
             prune: Coalesce::default(),
             blocking: BlockingPool::Platform,
             svg: Arc::default(),
+            decoded: Arc::default(),
             trash_revision: 0,
             dir_changes: Vec::new(),
             drives: Vec::new(),

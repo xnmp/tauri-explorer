@@ -6,14 +6,18 @@
 //! is no picture.
 //!
 //! The preview's load reads only a bounded header ([`probe_file`]) for the
-//! Pixels row and an estimate of what a decode keeps. The decode does its
-//! own single read ([`load_file`]) and is the guard: it checks the header
-//! of the bytes it decodes, counts animation frames as they arrive, and
-//! holds no more than the budget at its peak. A still decodes straight
-//! from the file into one buffer, converted to RGBA and oriented in place;
-//! an animation's bytes are held while its frames decode and are counted;
-//! an SVG's source is capped before it is parsed, and it is parsed once,
-//! by the rasterising worker (`model::svg_worker`).
+//! Pixels row, and refuses a header no decode could draw. It guards
+//! nothing: the decode does its own single read ([`load_file`]) and is the
+//! guard. It plans from the header of the bytes it decodes what the
+//! decoder holds (a JPEG decoder's copy of the file, a progressive one's
+//! coefficients, an animation decoder's canvases), counts animation frames
+//! as they arrive, and holds no more than the budget at its peak. A still
+//! decodes straight from the file into one buffer, converted to RGBA and
+//! oriented in place; an SVG's source is capped before it is parsed, it is
+//! parsed once, by the rasterising worker (`model::svg_worker`), and its
+//! filters' work is bounded before it renders. What a decode keeps is
+//! counted from what it produced ([`decoded_pixels`]), never from a
+//! header.
 
 use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -22,7 +26,9 @@ use std::sync::{Arc, OnceLock};
 use image::{AnimationDecoder as _, ImageDecoder, ImageFormat};
 use resvg::{tiny_skia, usvg};
 
-use crate::domain::image_budget::{self, FrameBudget, Plan, RGBA, SVG_MAX_SOURCE_BYTES};
+use crate::domain::image_budget::{
+    self, Animated, FilterStep, FilterUse, FrameBudget, JpegFrame, Plan, RGBA, SVG_MAX_SOURCE_BYTES,
+};
 use explorer_platform::thumbnails::{decode_limits, MAX_IMAGE_FILE_BYTES};
 
 /// The bytes hold no picture this build decodes within the budget (or the
@@ -35,21 +41,19 @@ fn fail<E>(_: E) -> NoPicture {
 }
 
 /// What the preview's load shows for a picture: its own size (the Pixels
-/// row) and how many pixels a decode will keep, an estimate the decode
-/// itself enforces.
+/// row), when its header tells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Probe {
-    pub pixels: (u32, u32),
-    decoded: u64,
+    pub pixels: Option<(u32, u32)>,
 }
 
-impl Probe {
-    /// Pixels a decode keeps: every animated frame, or the SVG's raster.
-    /// An animation whose frames lie past the header counts as the most
-    /// any decode may keep.
-    pub fn decoded_pixels(&self) -> u64 {
-        self.decoded
-    }
+/// The pixels decoded `frames` hold: what a picture keeps, counted from
+/// the decode's result.
+pub fn decoded_pixels(frames: &[image::Frame]) -> u64 {
+    frames
+        .iter()
+        .map(|f| f.buffer().as_raw().len() as u64 / RGBA)
+        .sum()
 }
 
 /// How much of a file the load reads for a picture's header.
@@ -126,7 +130,6 @@ fn probe_stream<R: Read + Seek>(mut input: R, len: u64) -> Result<Probe, NoPictu
         .take(HEADER_BYTES)
         .read_to_end(&mut head)
         .map_err(fail)?;
-    let complete = head.len() as u64 >= len;
     match sniff(&head) {
         Sniff::Gzip => {
             input.seek(SeekFrom::Start(0)).map_err(fail)?;
@@ -151,7 +154,7 @@ fn probe_stream<R: Read + Seek>(mut input: R, len: u64) -> Result<Probe, NoPictu
         Sniff::Svg => probe_svg(&head),
         Sniff::Raster(format) => {
             input.seek(SeekFrom::Start(0)).map_err(fail)?;
-            probe_raster(&head, complete, BufReader::new(input), format)
+            probe_raster(&head, len, BufReader::new(input), format)
         }
     }
 }
@@ -162,67 +165,132 @@ pub fn probe(bytes: &[u8]) -> Result<Probe, NoPicture> {
         Sniff::Gzip => probe_svg(&inflate_svg(bytes)?),
         Sniff::Svg if bytes.len() as u64 > SVG_MAX_SOURCE_BYTES => Err(NoPicture),
         Sniff::Svg => probe_svg(bytes),
-        Sniff::Raster(format) => probe_raster(bytes, true, Cursor::new(bytes), format),
+        Sniff::Raster(format) => {
+            probe_raster(bytes, bytes.len() as u64, Cursor::new(bytes), format)
+        }
     }
 }
 
+/// A raster's size from its header, refused when its plan is (the decode
+/// plans again from what it reads, and that plan is the guard). A JPEG's
+/// decoder reads its whole input, so it is given the header alone.
 fn probe_raster<R: BufRead + Seek>(
     head: &[u8],
-    complete: bool,
+    len: u64,
     input: R,
     format: ImageFormat,
 ) -> Result<Probe, NoPicture> {
-    let decoder = raster_decoder(input, format)?;
-    let canvas = decoder.dimensions();
-    let frame = canvas.0 as u64 * canvas.1 as u64 * RGBA;
-    let (plan, decoded) = match walk_frames(head, format)? {
-        None => (
-            image_budget::plan_raster(canvas, decoder.total_bytes(), 1),
-            image_budget::decoded_pixels(canvas, 1),
-        ),
-        Some(frames) if complete => {
-            let plan = image_budget::plan_raster(canvas, frame, frames);
-            (plan, image_budget::decoded_pixels(canvas, plan.frames()))
+    let plan = match walk_frames(head, format)? {
+        Some((kind, frames)) => {
+            let canvas = raster_decoder(input, format)?.dimensions();
+            (
+                canvas,
+                image_budget::plan_animation(kind, canvas, len, frames),
+            )
         }
-        // Frames past the header are not counted here; the decode does.
-        Some(_) => (
-            image_budget::plan_raster(canvas, frame, 1),
-            image_budget::MAX_DECODED_PIXELS,
-        ),
+        None if format == ImageFormat::Jpeg => {
+            let decoder = raster_decoder(Cursor::new(head), format)?;
+            let held = jpeg_held(Cursor::new(head), len)?;
+            let canvas = decoder.dimensions();
+            (
+                canvas,
+                image_budget::plan_still(canvas, decoder.total_bytes(), held),
+            )
+        }
+        None => {
+            let decoder = raster_decoder(input, format)?;
+            let canvas = decoder.dimensions();
+            (
+                canvas,
+                image_budget::plan_still(canvas, decoder.total_bytes(), 0),
+            )
+        }
     };
-    if plan == Plan::Refuse {
-        return Err(NoPicture);
+    match plan {
+        (_, Plan::Refuse) => Err(NoPicture),
+        (canvas, _) => Ok(Probe {
+            pixels: Some(canvas),
+        }),
     }
-    Ok(Probe {
-        pixels: canvas,
-        decoded,
-    })
 }
 
-/// The frames an animation's container names (an estimate: the decode
-/// counts what it yields). `None` for a still picture.
-fn walk_frames(bytes: &[u8], format: ImageFormat) -> Result<Option<u32>, NoPicture> {
+/// An animation's container and the frames it names (an estimate that
+/// plans the decode, which counts what it yields). `None` for a still
+/// picture. A GIF is always an animation, as its decoder reads it.
+fn walk_frames(bytes: &[u8], format: ImageFormat) -> Result<Option<(Animated, u32)>, NoPicture> {
     Ok(match format {
-        ImageFormat::Gif => Some(image_budget::gif_animation(bytes).map_or(0, |a| a.frames)),
+        ImageFormat::Gif => Some((
+            Animated::Gif,
+            image_budget::gif_animation(bytes).map_or(1, |a| a.frames),
+        )),
         ImageFormat::WebP => image_budget::webp_animation(bytes)
             .map_err(fail)?
-            .map(|a| a.frames),
-        ImageFormat::Png => image_budget::apng_animation(bytes).map(|a| a.frames),
+            .map(|a| (Animated::WebP, a.frames)),
+        ImageFormat::Png => image_budget::apng_animation(bytes).map(|a| (Animated::Apng, a.frames)),
         _ => None,
     })
 }
 
-/// An SVG sized from its root element, never parsed here.
+/// An SVG's size from its root element, never parsed here: unknown when
+/// the root does not tell.
 fn probe_svg(head: &[u8]) -> Result<Probe, NoPicture> {
-    let (w, h) = image_budget::svg_root_size(head).ok_or(NoPicture)?;
-    let raster = image_budget::svg_raster((w, h), image_budget::SVG_MAX_SIDE).ok_or(NoPicture)?;
+    let root = image_budget::svg_root(head).ok_or(NoPicture)?;
     Ok(Probe {
-        pixels: (w.round() as u32, h.round() as u32),
-        decoded: image_budget::decoded_pixels(raster, 1),
+        pixels: root.size.map(|(w, h)| (w.round() as u32, h.round() as u32)),
     })
 }
 
-// ── The decode: one read, within the budget ───────────────────────────────
+/// What a JPEG's decoder holds beside the picture, from its frame header
+/// read off `input`: its copy of the `len` bytes it decodes and, when
+/// progressive, its coefficients.
+fn jpeg_held(input: impl Read, len: u64) -> Result<u64, NoPicture> {
+    let frame = jpeg_frame(input).ok_or(NoPicture)?;
+    Ok(len.saturating_add(frame.coefficient_bytes()))
+}
+
+/// The frame header (`SOFn`) of the JPEG `input` holds, reading its
+/// segments up to it; `None` when there is none before the scan.
+fn jpeg_frame(input: impl Read) -> Option<JpegFrame> {
+    fn byte(input: &mut impl Read) -> Option<u8> {
+        let mut b = [0u8; 1];
+        input.read_exact(&mut b).ok().map(|_| b[0])
+    }
+    let mut input = BufReader::new(input);
+    if (byte(&mut input)?, byte(&mut input)?) != (0xFF, 0xD8) {
+        return None;
+    }
+    loop {
+        // A marker is 0xFF, any fill bytes, then its code.
+        if byte(&mut input)? != 0xFF {
+            return None;
+        }
+        let mut marker = byte(&mut input)?;
+        while marker == 0xFF {
+            marker = byte(&mut input)?;
+        }
+        match marker {
+            // Standalone markers carry no length.
+            0x01 | 0xD0..=0xD7 => continue,
+            // The scan (or the end) before any frame header.
+            0xD9 | 0xDA => return None,
+            _ => {}
+        }
+        let len = u16::from_be_bytes([byte(&mut input)?, byte(&mut input)?]) as u64;
+        let body = len.checked_sub(2)?;
+        // Segments outside the SOFn range are skipped unread.
+        if !(0xC0..=0xCF).contains(&marker) {
+            std::io::copy(&mut (&mut input).take(body), &mut std::io::sink()).ok()?;
+            continue;
+        }
+        let mut payload = Vec::new();
+        (&mut input).take(body).read_to_end(&mut payload).ok()?;
+        if let Some(frame) = JpegFrame::parse(marker, &payload) {
+            return Some(frame);
+        }
+    }
+}
+
+// ── The decode: one read, within the budget// ── The decode: one read, within the budget ───────────────────────────────
 
 /// Reads the picture at `path` once for drawing: a raster decoded within
 /// the budget, or SVG source for [`render_svg`].
@@ -244,8 +312,17 @@ pub fn load_file(path: &Path) -> Result<Loaded, NoPicture> {
             if animated {
                 decode_animation(&bounded(file, MAX_IMAGE_FILE_BYTES)?, format)
             } else {
-                // Straight from the file: no copy of its bytes is held.
-                decode_still(raster_decoder(BufReader::new(file), format)?)
+                // Straight from the file: no copy of its bytes is held but
+                // a JPEG decoder's own.
+                let held = match format {
+                    ImageFormat::Jpeg => {
+                        let held = jpeg_held(&mut file, len)?;
+                        file.seek(SeekFrom::Start(0)).map_err(fail)?;
+                        held
+                    }
+                    _ => 0,
+                };
+                decode_still(raster_decoder(BufReader::new(file), format)?, held)
                     .map(|frame| Loaded::Frames(vec![frame]))
             }
         }
@@ -263,7 +340,14 @@ pub fn load_bytes(bytes: Vec<u8>) -> Result<Loaded, NoPicture> {
             if is_animated(Cursor::new(&bytes), format)? {
                 decode_animation(&bytes, format)
             } else {
-                decode_still(raster_decoder(Cursor::new(&bytes), format)?)
+                // The bytes are held while they decode, and a JPEG
+                // decoder copies them.
+                let len = bytes.len() as u64;
+                let held = match format {
+                    ImageFormat::Jpeg => len.saturating_add(jpeg_held(bytes.as_slice(), len)?),
+                    _ => len,
+                };
+                decode_still(raster_decoder(Cursor::new(&bytes), format)?, held)
                     .map(|frame| Loaded::Frames(vec![frame]))
             }
         }
@@ -320,17 +404,18 @@ fn raster_decoder<'a, R: BufRead + Seek + 'a>(
 
 /// An animation's frames within the budget: the canvas is the decoder's
 /// own, the walk plans how many frames to start, and [`FrameBudget`]
-/// counts the bytes held (the file's and each kept frame's) as frames
-/// arrive. Past the budget the first frame alone is kept, as a still.
+/// counts the bytes held (the file's, the decoder's canvases and each kept
+/// frame's) as frames arrive. Past the budget the first frame alone is
+/// kept, as a still.
 fn decode_animation(bytes: &[u8], format: ImageFormat) -> Result<Loaded, NoPicture> {
-    let walked = walk_frames(bytes, format)?.unwrap_or(1);
+    let (kind, walked) = walk_frames(bytes, format)?.ok_or(NoPicture)?;
     let (canvas, frames) = frames_decoder(bytes, format)?;
-    let frame = canvas.0 as u64 * canvas.1 as u64 * RGBA;
-    let plan = image_budget::plan_raster(canvas, frame, walked.max(1));
+    let file = bytes.len() as u64;
+    let plan = image_budget::plan_animation(kind, canvas, file, walked);
     if plan == Plan::Refuse {
         return Err(NoPicture);
     }
-    keep_frames(frames, plan.frames(), FrameBudget::new(bytes.len() as u64)).map(Loaded::Frames)
+    keep_frames(frames, plan.frames(), kind.frame_budget(canvas, file)).map(Loaded::Frames)
 }
 
 /// The frames `frames` yields, at most `planned`, while `budget` admits
@@ -389,11 +474,12 @@ fn frames_decoder(
 
 /// A still picture in one buffer: the decoder writes its own colour type
 /// into it, which is then converted to RGBA8 and oriented in place, so the
-/// peak is the larger of the two (what `plan_raster` checks).
-fn decode_still(mut decoder: impl ImageDecoder) -> Result<image::Frame, NoPicture> {
+/// peak is the larger of the two beside the `held` bytes the decoder and
+/// its input hold (what `plan_still` checks).
+fn decode_still(mut decoder: impl ImageDecoder, held: u64) -> Result<image::Frame, NoPicture> {
     let (w, h) = decoder.dimensions();
     let native = decoder.total_bytes();
-    if image_budget::plan_raster((w, h), native, 1) == Plan::Refuse {
+    if image_budget::plan_still((w, h), native, held) == Plan::Refuse {
         return Err(NoPicture);
     }
     let color = decoder.color_type();
@@ -553,21 +639,18 @@ fn transpose(image: image::RgbaImage) -> image::RgbaImage {
 // ── SVG ───────────────────────────────────────────────────────────────────
 
 /// Draws SVG `source` (within [`SVG_MAX_SOURCE_BYTES`]), parsed once, at
-/// its budgeted raster: [`image_budget::SVG_FILTER_MAX_SIDE`] at most when
-/// it has filter primitives. BGRA with straight alpha.
+/// its budgeted raster: with filter primitives, the largest side whose
+/// filter work fits the budget (`image_budget::svg_plan`), or none. BGRA
+/// with straight alpha.
 pub fn render_svg(source: &[u8]) -> Result<image::Frame, NoPicture> {
     if source.len() as u64 > SVG_MAX_SOURCE_BYTES {
         return Err(NoPicture);
     }
     let tree = svg_tree(source)?;
     let size = tree.size();
-    let max_side = if has_filters(tree.root()) {
-        image_budget::SVG_FILTER_MAX_SIDE
-    } else {
-        image_budget::SVG_MAX_SIDE
-    };
-    let (w, h) =
-        image_budget::svg_raster((size.width(), size.height()), max_side).ok_or(NoPicture)?;
+    let mut uses = Vec::new();
+    filter_uses(tree.root(), Nesting::Canvas, &mut uses);
+    let (w, h) = image_budget::svg_plan((size.width(), size.height()), &uses).ok_or(NoPicture)?;
     let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or(NoPicture)?;
     let scale = tiny_skia::Transform::from_scale(w as f32 / size.width(), h as f32 / size.height());
     resvg::render(&tree, scale, &mut pixmap.as_mut());
@@ -587,19 +670,72 @@ pub fn render_svg(source: &[u8]) -> Result<image::Frame, NoPicture> {
     Ok(image::Frame::new(buffer))
 }
 
-/// Whether drawing `group` runs a filter: its own, a descendant's, or one
-/// inside its clip path, mask or an embedded SVG.
-fn has_filters(group: &usvg::Group) -> bool {
-    !group.filters().is_empty()
-        || group.clip_path().is_some_and(|c| has_filters(c.root()))
-        || group.mask().is_some_and(|m| has_filters(m.root()))
-        || group.children().iter().any(|node| match node {
-            usvg::Node::Group(g) => has_filters(g),
+/// Where a group is drawn: on the canvas, where its region is known, or
+/// inside a clip path, mask or embedded SVG drawn at `scale` canvas units
+/// per unit of its own, where it may cover the whole raster.
+#[derive(Clone, Copy)]
+enum Nesting {
+    Canvas,
+    Inside { scale: f32 },
+}
+
+/// The filters drawing `group` runs: its own, a descendant's, and those
+/// inside its clip path, mask or an embedded SVG, with their regions and
+/// radii in canvas units.
+fn filter_uses(group: &usvg::Group, nesting: Nesting, out: &mut Vec<FilterUse>) {
+    let (sx, sy) = group.abs_transform().get_scale();
+    let (outer, area) = match nesting {
+        Nesting::Canvas => {
+            let region = group.abs_layer_bounding_box();
+            (1.0, region.width() * region.height())
+        }
+        Nesting::Inside { scale } => (scale, f32::INFINITY),
+    };
+    let (sx, sy) = (sx * outer, sy * outer);
+    for filter in group.filters() {
+        let steps = filter
+            .primitives()
+            .iter()
+            .map(|p| match p.kind() {
+                usvg::filter::Kind::Morphology(m) => FilterStep::Morphology {
+                    rx: m.radius_x().get() * sx,
+                    ry: m.radius_y().get() * sy,
+                },
+                usvg::filter::Kind::ConvolveMatrix(c) => FilterStep::Convolve {
+                    cells: c.matrix().columns() * c.matrix().rows(),
+                },
+                usvg::filter::Kind::Turbulence(t) => FilterStep::Turbulence {
+                    octaves: t.num_octaves(),
+                },
+                _ => FilterStep::Other,
+            })
+            .collect();
+        out.push(FilterUse { area, steps });
+    }
+    let inside = Nesting::Inside {
+        scale: outer.max(1.0),
+    };
+    if let Some(clip) = group.clip_path() {
+        filter_uses(clip.root(), inside, out);
+    }
+    if let Some(mask) = group.mask() {
+        filter_uses(mask.root(), inside, out);
+    }
+    for node in group.children() {
+        match node {
+            usvg::Node::Group(g) => filter_uses(g, nesting, out),
             usvg::Node::Image(image) => {
-                matches!(image.kind(), usvg::ImageKind::SVG(tree) if has_filters(tree.root()))
+                if let usvg::ImageKind::SVG(tree) = image.kind() {
+                    let (ix, iy) = image.abs_transform().get_scale();
+                    let fit = (image.size().width() / tree.size().width())
+                        .max(image.size().height() / tree.size().height());
+                    let scale = outer * ix.max(iy) * fit;
+                    filter_uses(tree.root(), Nesting::Inside { scale }, out);
+                }
             }
-            _ => false,
-        })
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -727,7 +863,7 @@ mod tests {
             &[30, 20, 10, 255],
             "BGRA"
         );
-        assert_eq!(probe(&png(3, 2)).unwrap().pixels, (3, 2));
+        assert_eq!(probe(&png(3, 2)).unwrap().pixels, Some((3, 2)));
     }
 
     #[test]
@@ -742,27 +878,39 @@ mod tests {
         assert!(probe(&claimed_png(65_535, 65_535, 8)).is_err());
         assert_eq!(
             probe(&claimed_png(8192, 8192, 8)).unwrap().pixels,
-            (8192, 8192)
+            Some((8192, 8192))
         );
     }
 
     #[test]
     fn a_huge_animation_keeps_only_its_first_frame() {
-        let bomb = gif(8192, 8192, 1000);
+        let bomb = gif(4096, 4096, 1000);
         assert!(bomb.len() < 32 * 1024, "{} bytes", bomb.len());
-        let p = probe(&bomb).unwrap();
-        assert_eq!(p.pixels, (8192, 8192));
-        assert_eq!(p.decoded_pixels(), 8192 * 8192, "one frame");
+        assert_eq!(probe(&bomb).unwrap().pixels, Some((4096, 4096)));
+        let frames = decode(bomb).unwrap();
+        assert_eq!(decoded_pixels(&frames), 4096 * 4096, "one frame");
 
         // Past the budget (20 frames of 2048² = 320 MiB), only one frame
         // is decoded at all.
-        let over = gif(2048, 2048, 20);
-        assert_eq!(probe(&over).unwrap().decoded_pixels(), 2048 * 2048);
-        assert_eq!(decode(over).unwrap().len(), 1);
+        assert_eq!(decode(gif(2048, 2048, 20)).unwrap().len(), 1);
+        let small = decode(gif(30, 20, 12)).unwrap();
+        assert_eq!(small.len(), 12, "a small one animates");
+        assert_eq!(decoded_pixels(&small), 30 * 20 * 12);
+    }
 
-        let small = gif(30, 20, 12);
-        assert_eq!(probe(&small).unwrap().decoded_pixels(), 30 * 20 * 12);
-        assert_eq!(decode(small).unwrap().len(), 12, "a small one animates");
+    /// The probe refuses what the decoder could not hold: a GIF decoder
+    /// keeps its canvas and a partial frame beside the frame it yields, so
+    /// one 8000×8192 frame (250 MiB) cannot decode within 256 MiB.
+    #[test]
+    fn the_probe_and_the_decode_agree_on_a_gif() {
+        for (w, h) in [(8000, 8192), (8192, 8192)] {
+            let one = gif(w, h, 1);
+            assert!(probe(&one).is_err(), "{w}×{h}");
+            assert!(decode(one).is_err());
+        }
+        let largest = gif(4729, 4729, 1);
+        assert_eq!(probe(&largest).unwrap().pixels, Some((4729, 4729)));
+        assert_eq!(decode(largest).unwrap().len(), 1, "what it admits decodes");
     }
 
     #[test]
@@ -779,9 +927,7 @@ mod tests {
 
     #[test]
     fn an_svg_is_drawn_at_its_budgeted_raster() {
-        let p = probe(&svg(100, 50)).unwrap();
-        assert_eq!(p.pixels, (100, 50));
-        assert_eq!(p.decoded_pixels(), 200 * 100, "twice its size");
+        assert_eq!(probe(&svg(100, 50)).unwrap().pixels, Some((100, 50)));
         let frames = decode(svg(100, 50)).unwrap();
         assert_eq!(frames[0].buffer().dimensions(), (200, 100));
         assert_eq!(
@@ -789,14 +935,8 @@ mod tests {
             &[0, 0, 255, 255],
             "red, BGRA"
         );
-
-        let p = probe(&svg(8192, 8192)).unwrap();
-        assert_eq!(p.pixels, (8192, 8192));
-        assert!(
-            p.decoded_pixels() * 4 <= explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES,
-            "{}",
-            p.decoded_pixels()
-        );
+        assert_eq!(decoded_pixels(&frames), 200 * 100, "twice its size");
+        assert_eq!(probe(&svg(8192, 8192)).unwrap().pixels, Some((8192, 8192)));
     }
 
     #[test]
@@ -859,7 +999,7 @@ mod tests {
 
         let svgz = dir.path().join("a.svgz");
         std::fs::write(&svgz, gzip(&svg(10, 10))).unwrap();
-        assert_eq!(probe_file(&svgz).unwrap().pixels, (10, 10));
+        assert_eq!(probe_file(&svgz).unwrap().pixels, Some((10, 10)));
         assert!(matches!(load_file(&svgz), Ok(Loaded::Svg(_))));
 
         // A gzip bomb inflates no further than the SVG source cap.
@@ -903,7 +1043,10 @@ mod tests {
             inner: Cursor::new(bytes),
             read: 0,
         };
-        assert_eq!(probe_stream(&mut input, len).unwrap().pixels, (640, 480));
+        assert_eq!(
+            probe_stream(&mut input, len).unwrap().pixels,
+            Some((640, 480))
+        );
         assert!(
             input.read <= HEADER_BYTES + 64 * 1024,
             "{} bytes",
@@ -923,7 +1066,7 @@ mod tests {
         let path = dir.path().join("a.svg");
         std::fs::write(&path, svg(30, 20)).unwrap();
         let before = parses();
-        assert_eq!(probe_file(&path).unwrap().pixels, (30, 20));
+        assert_eq!(probe_file(&path).unwrap().pixels, Some((30, 20)));
         assert_eq!(parses(), before, "the load reads the root element only");
         let Ok(Loaded::Svg(source)) = load_file(&path) else {
             panic!("SVG source");
@@ -946,28 +1089,96 @@ mod tests {
         usvg::Tree::from_str(svg, &usvg::Options::default()).unwrap()
     }
 
-    /// A filter's cost grows with the raster: an SVG with filter primitives
-    /// anywhere in it draws at 2048 a side at most.
+    fn uses(svg: &str) -> Vec<FilterUse> {
+        let mut out = Vec::new();
+        filter_uses(tree(svg).root(), Nesting::Canvas, &mut out);
+        out
+    }
+
+    /// A filter's cost grows with the raster (and a morphology's with its
+    /// radius too): filters anywhere in an SVG are found, with radii in
+    /// canvas units, and bound the side it draws at.
     #[test]
-    fn an_svg_with_filters_anywhere_draws_at_a_smaller_side() {
+    fn an_svg_with_filters_anywhere_draws_at_a_side_its_filters_afford() {
         let doc = |inner: &str| {
             format!(
-                r##"<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="4096"><defs><filter id="f"><feMorphology radius="200"/></filter><mask id="m"><rect width="9" height="9" fill="white" filter="url(#f)"/></mask></defs>{inner}</svg>"##
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="4096"><defs><filter id="f"><feMorphology radius="40"/></filter><mask id="m"><rect width="9" height="9" fill="white" filter="url(#f)"/></mask></defs>{inner}</svg>"##
             )
         };
-        let plain = tree(&doc(r#"<rect width="9" height="9"/>"#));
-        assert!(!has_filters(plain.root()));
+        assert!(uses(&doc(r#"<rect width="9" height="9"/>"#)).is_empty());
         for filtered in [
             r#"<rect width="9" height="9" filter="url(#f)"/>"#,
             r#"<g><g opacity="0.5"><rect width="9" height="9" filter="url(#f)"/></g></g>"#,
             r#"<rect width="9" height="9" mask="url(#m)"/>"#,
         ] {
-            assert!(has_filters(tree(&doc(filtered)).root()), "{filtered}");
+            assert_eq!(uses(&doc(filtered)).len(), 1, "{filtered}");
         }
+        let masked = uses(&doc(r#"<rect width="9" height="9" mask="url(#m)"/>"#));
+        assert_eq!(masked[0].area, f32::INFINITY, "inside a mask: anywhere");
+        let scaled = uses(&doc(
+            r#"<g transform="scale(4)"><rect width="9" height="9" filter="url(#f)"/></g>"#,
+        ));
+        assert_eq!(
+            scaled[0].steps,
+            vec![FilterStep::Morphology {
+                rx: 160.0,
+                ry: 160.0
+            }],
+            "radii in canvas units"
+        );
+        let everywhere = uses(&doc(
+            r#"<rect width="4096" height="4096" filter="url(#f)"/>"#,
+        ));
+        assert_eq!(
+            image_budget::svg_plan((4096.0, 4096.0), &everywhere),
+            Some((1024, 1024)),
+            "radius 40 over the whole picture"
+        );
         let small = r##"<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="600"><filter id="f"><feFlood flood-color="red"/></filter><rect width="1200" height="600" filter="url(#f)"/></svg>"##;
         let frame = render_svg(small.as_bytes()).unwrap();
         assert_eq!(frame.buffer().dimensions(), (2048, 1024), "not 2400×1200");
         assert_eq!(&frame.buffer().as_raw()[..4], &[0, 0, 255, 255], "drawn");
+    }
+
+    /// `feMorphology radius="200"` ran for minutes at 2048²: past the
+    /// budget even at 512 a side, it is refused before it renders.
+    #[test]
+    fn an_svg_whose_filters_cost_too_much_at_any_side_is_refused() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500"><filter id="f"><feMorphology radius="200"/></filter><rect width="500" height="500" filter="url(#f)"/></svg>"##;
+        let started = std::time::Instant::now();
+        assert!(render_svg(svg.as_bytes()).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    /// A progressive JPEG's decoder holds its coefficients and a copy of
+    /// its input beside the picture: the plan counts both, from the frame
+    /// header past its other segments.
+    #[test]
+    fn a_progressive_jpeg_plans_for_its_coefficients() {
+        let bytes = include_bytes!("../../tests/fixtures/progressive-444.jpg");
+        let frame = jpeg_frame(bytes.as_slice()).unwrap();
+        assert!(frame.progressive);
+        assert_eq!(frame.size, (3000, 2000));
+        assert_eq!(frame.sampling, [(1, 1); 3]);
+        let len = bytes.len() as u64;
+        assert_eq!(
+            jpeg_held(bytes.as_slice(), len),
+            Ok(len + 375 * 250 * 3 * 128)
+        );
+        let sequential = {
+            let mut out = Vec::new();
+            image::RgbImage::new(8, 8)
+                .write_to(&mut Cursor::new(&mut out), ImageFormat::Jpeg)
+                .unwrap();
+            out
+        };
+        assert_eq!(jpeg_held(sequential.as_slice(), 9), Ok(9), "the file only");
+        assert_eq!(
+            jpeg_held(&b"\xFF\xD8\xFF\xDA"[..], 4),
+            Err(NoPicture),
+            "no frame"
+        );
+        assert_eq!(jpeg_held(&b"GIF89a"[..], 6), Err(NoPicture));
     }
 
     /// An animated WebP of 64×64 frames: its first `VP8X` names `canvas`,

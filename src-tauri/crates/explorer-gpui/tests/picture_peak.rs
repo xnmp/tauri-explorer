@@ -158,6 +158,47 @@ fn a_decode_holds_no_more_than_its_kept_pixels_at_its_peak() {
     );
     drop(decoded);
 
+    // A progressive 3000×2000 JPEG at 4:4:4 (cjpeg -progressive -sample
+    // 1x1): its decoder keeps every coefficient (2 bytes each, 64 per 8×8
+    // block, three components) beside the picture until the last scan,
+    // and a copy of the file. The plan counts both (`JpegFrame`).
+    let progressive =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/progressive-444.jpg");
+    let file = std::fs::metadata(&progressive).unwrap().len() as usize;
+    let (decoded, peak) = peak_of(|| frames(&progressive));
+    assert_eq!(decoded[0].buffer().dimensions(), (3000, 2000));
+    let kept = 3000 * 2000 * 4;
+    let coefficients = 375 * 250 * 3 * 128;
+    assert!(
+        peak > kept + kept / 8,
+        "the coefficients are held: {} MiB",
+        peak / MIB
+    );
+    assert!(
+        peak <= kept + coefficients + file + 2 * MIB,
+        "a progressive JPEG peaked at {} MiB for {} MiB kept and {} MiB of coefficients",
+        peak / MIB,
+        kept / MIB,
+        coefficients / MIB
+    );
+    drop(decoded);
+
+    // The same header claiming 7000²: its picture (196 MiB) fits, but not
+    // beside its coefficients (294 MiB), so it is refused before anything
+    // is allocated for it.
+    let mut claimed = std::fs::read(&progressive).unwrap();
+    let sof = claimed.windows(2).position(|w| w == [0xFF, 0xC2]).unwrap();
+    claimed[sof + 5..sof + 9].copy_from_slice(&[0x1B, 0x58, 0x1B, 0x58]);
+    let claimed_path = dir.path().join("claimed.jpg");
+    std::fs::write(&claimed_path, &claimed).unwrap();
+    let (result, peak) = peak_of(|| picture::load_file(&claimed_path).is_err());
+    assert!(result, "refused");
+    assert!(
+        peak <= 4 * MIB,
+        "refused before decoding: {} MiB",
+        peak / MIB
+    );
+
     // 100 frames of 1024² would keep 400 MiB: the first alone is kept.
     let bomb = dir.path().join("bomb.gif");
     std::fs::write(&bomb, gif(1024, 1024, 100)).unwrap();

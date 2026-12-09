@@ -460,7 +460,6 @@ fn images_show_with_their_pixel_size(cx: &mut TestAppContext) {
             // The first image is fitted to the default 2048 edge, which
             // 1500 pixels fit: it is its own original.
             rendition: None,
-            decoded: 1500 * 1000,
         }
     );
     assert!(shown(cx, &fx, "preview-image"));
@@ -4056,4 +4055,249 @@ fn html_pictures_are_data_urls_decoded_within_one_document_budget(cx: &mut TestA
     let pictures = decoded(cx, &fx);
     let drawn = pictures.iter().filter(|p| matches!(p, Some(Ok(_)))).count();
     assert_eq!(drawn, 4, "the fifth is past the document's budget");
+}
+
+/// SVG roots a scan once read small while usvg draws them at their real
+/// size (#208): a size inside another attribute's value, a `>` inside a
+/// value, a size behind an entity. Each draws 2000² at twice its size.
+fn spoofed_svgs() -> [String; 3] {
+    let ns = r#"xmlns="http://www.w3.org/2000/svg""#;
+    [
+        format!(r#"<svg {ns} data-a=' width="1" height="1"' width="2000" height="2000"/>"#),
+        format!(r#"<svg {ns} data-a="a>b" width="2000" height="2000"/>"#),
+        format!(r#"<!DOCTYPE svg [<!ENTITY w "2000">]><svg {ns} width="&w;" height="&w;"/>"#),
+    ]
+}
+
+/// The document's budget counts what each picture's decode produced, not
+/// what its root claims: six SVGs of 64 MiB each, whose roots read 1×1 or
+/// 100×100, fit four to the document's 256 MiB.
+#[gpui_kit::test]
+fn html_pictures_are_counted_as_drawn_not_as_their_roots_claim(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use explorer_gpui::ui::preview::picture::DocumentPicture;
+    let fx = fixture(cx);
+    let images: String = spoofed_svgs()
+        .iter()
+        .flat_map(|svg| [svg.clone(), svg.replace("<svg ", r#"<svg id="twin" "#)])
+        .enumerate()
+        .map(|(i, svg)| {
+            let data = base64::engine::general_purpose::STANDARD.encode(svg);
+            format!(r#"<img alt="{i}" src="data:image/svg+xml;base64,{data}">"#)
+        })
+        .collect();
+    fs::write(fx.root.join("spoofs.html"), format!("<p>S</p>{images}")).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "spo");
+    let decoded = |cx: &mut TestAppContext, fx: &Fixture| {
+        let keys = preview(cx, fx, |p| p.document_pictures());
+        keys.iter()
+            .map(|key| {
+                cx.update(|cx| cx.fetch_asset::<DocumentPicture>(key))
+                    .map(|drawn| drawn.map(|p| p.size(0).width.0))
+            })
+            .collect::<Vec<_>>()
+    };
+    wait_for(cx, &fx, "the document's pictures", |cx| {
+        let d = decoded(cx, &fx);
+        d.len() == 6 && d.iter().all(Option::is_some)
+    });
+    let pictures = decoded(cx, &fx);
+    let drawn: Vec<_> = pictures.iter().filter_map(|p| p.clone()?.ok()).collect();
+    assert_eq!(drawn, [4000; 4], "two are past the document's budget");
+}
+
+/// The revisit cache counts each picture as what its decode produced:
+/// four SVGs of 16M pixels each, whose roots once read 1×1 or 100×100
+/// (and still stand in as 2000², until drawn), are more than its 48M, so
+/// the oldest is let go once the last is drawn. (A root whose size is
+/// behind an entity is unknown and stands in as the whole budget.)
+#[gpui_kit::test]
+fn the_revisit_cache_counts_pictures_as_drawn_not_as_their_roots_claim(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let [a, b, _] = spoofed_svgs();
+    let files = [
+        ("wa", a.clone()),
+        ("xa", b.clone()),
+        ("ya", a.replace("data-a", "data-b")),
+        ("za", b.replace("data-a", "data-b")),
+    ];
+    for (name, svg) in &files {
+        fs::write(fx.root.join(format!("{name}.svg")), svg).unwrap();
+    }
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    // Distinct first letters: typing a name selects no other picture on
+    // the way (a revisit would make it recent).
+    for (name, _) in &files {
+        select(cx, &fx, name);
+        wait_for(cx, &fx, name, |cx| {
+            decoded_now(cx, &fx) == Some(Ok(((4000, 4000), 1)))
+        });
+    }
+    let path = |name: &str| fx.root.join(format!("{name}.svg"));
+    wait_for(cx, &fx, "the oldest to go", |cx| {
+        !image_cached(cx, &path("wa"))
+    });
+    let sizes = cx.update(|cx| AppState::get(cx).decoded.clone());
+    let size = |name: &str| sizes.lock().unwrap().pixels(&s(&path(name)));
+    assert_eq!(size("wa"), None, "forgotten with its picture");
+    assert_eq!(size("za"), Some(16_000_000), "as drawn: 4000²");
+    for name in ["xa", "ya", "za"] {
+        assert!(
+            image_cached(cx, &path(name)),
+            "{name} is kept for a revisit"
+        );
+    }
+}
+
+/// A renderer that panics fails that picture alone: it says "Cannot
+/// preview image" and the next SVG still draws.
+#[gpui_kit::test]
+fn a_panicking_svg_render_fails_only_its_own_picture(cx: &mut TestAppContext) {
+    use explorer_gpui::model::svg_worker::{Render, SvgWorker};
+    let panicking: Render = Arc::new(|source: &[u8]| {
+        if String::from_utf8_lossy(source).contains("boom") {
+            panic!("a renderer bug");
+        }
+        explorer_gpui::model::picture::render_svg(source)
+    });
+    let fx = fixture_with(cx, move |s| s.svg = Arc::new(SvgWorker::new(panicking)));
+    let svg = |id: &str| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" id="{id}" width="30" height="10"/>"#)
+    };
+    fs::write(fx.root.join("boom.svg"), svg("boom")).unwrap();
+    fs::write(fx.root.join("calm.svg"), svg("calm")).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "boo");
+    wait_for(cx, &fx, "the render to fail", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    select(cx, &fx, "cal");
+    wait_for(cx, &fx, "the next SVG", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
+    });
+}
+
+/// A render that never ends in time (no render can be cancelled) is
+/// abandoned once the next picture waits past the deadline: the next one
+/// draws while it still runs.
+#[gpui_kit::test]
+fn an_svg_render_past_its_deadline_gives_way_to_the_next(cx: &mut TestAppContext) {
+    use explorer_gpui::model::svg_worker::{Render, SvgWorker};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Condvar, Mutex};
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (started, finished) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (g, go, done) = (gate.clone(), started.clone(), finished.clone());
+    let stuck: Render = Arc::new(move |source: &[u8]| {
+        if String::from_utf8_lossy(source).contains("stuck") {
+            go.store(true, Ordering::SeqCst);
+            let (open, wake) = &*g;
+            let guard = open.lock().unwrap();
+            drop(wake.wait_timeout_while(guard, Duration::from_secs(30), |o| !*o));
+            done.store(true, Ordering::SeqCst);
+        }
+        explorer_gpui::model::picture::render_svg(source)
+    });
+    let worker = Arc::new(SvgWorker::with_deadline(stuck, Duration::from_millis(100)));
+    let installed = worker.clone();
+    let fx = fixture_with(cx, move |s| s.svg = installed);
+    let svg = |id: &str| {
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" id="{id}" width="30" height="10"/>"#)
+    };
+    fs::write(fx.root.join("stuck.svg"), svg("stuck")).unwrap();
+    fs::write(fx.root.join("next.svg"), svg("next")).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "stu");
+    wait_for(cx, &fx, "the stuck render to start", |_| {
+        started.load(Ordering::SeqCst)
+    });
+    select(cx, &fx, "nex");
+    wait_for(cx, &fx, "the next SVG", |cx| {
+        decoded_now(cx, &fx) == Some(Ok(((60, 20), 1)))
+    });
+    assert!(
+        !finished.load(Ordering::SeqCst),
+        "drawn while the stuck one runs"
+    );
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
+    wait_for(cx, &fx, "the worker to settle", |_| worker.is_idle());
+}
+
+/// A GIF its decoder could not hold (it keeps a canvas and a partial frame
+/// beside the frame it yields) is refused at its header, and one whose
+/// body fails after its header passed gives way to "Cannot preview image":
+/// never a broken drawing.
+#[gpui_kit::test]
+fn a_gif_the_decoder_cannot_draw_says_so(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("huge.gif"), gif_bytes(8000, 8192, 1)).unwrap();
+    let mut broken = gif_bytes(40, 30, 1);
+    // The frame's LZW data: a code size past the GIF limit.
+    let at = broken.len() - 5;
+    broken[at] = 0x0F;
+    fs::write(fx.root.join("cracked.gif"), broken).unwrap();
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "hug");
+    wait_for(cx, &fx, "the refusal", |cx| {
+        content(cx, &fx) == PreviewContent::Error("Cannot preview image".into())
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+    select(cx, &fx, "cra");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("40 \u{d7} 30"));
+    wait_for(cx, &fx, "the decode to fail", |cx| {
+        decoded_now(cx, &fx) == Some(Err(()))
+    });
+    assert!(labelled(cx, &fx, "Cannot preview image"));
+}
+
+/// A closed preview shows nothing: the SVG worker forgets what it showed,
+/// so its picture is no longer held as wanted.
+#[gpui_kit::test]
+fn a_closed_preview_is_forgotten_by_the_svg_worker(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::picture;
+    let _fx = fixture(cx);
+    let preview = cx.new(PreviewView::new);
+    let owner = preview.entity_id().as_u64();
+    cx.update(|cx| picture::shown(owner, Some("/d/icon.svg"), cx));
+    let svg = cx.update(|cx| AppState::get(cx).svg.clone());
+    let before = svg.remembered().0;
+    drop(preview);
+    cx.update(|_| {}); // released as the app flushes its effects
+    assert_eq!(svg.remembered().0, before - 1, "its entry went with it");
+}
+
+/// A document's pictures are keyed as their loads start, so a document
+/// retired and evicted before any load has run still leaves none behind,
+/// and draws none after.
+#[gpui_kit::test]
+fn a_document_evicted_before_its_pictures_load_leaves_none_behind(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    use explorer_gpui::ui::preview::picture::{self, DocumentPicture};
+    let fx = fixture(cx);
+    let data = base64::engine::general_purpose::STANDARD.encode(gif_bytes(4, 4, 1));
+    let uri: gpui_kit::SharedUri = format!("data:image/gif;base64,{data}").into();
+    let doc = picture::Document::new();
+    let key = picture::document_image(&doc, &uri).unwrap();
+    with_window(cx, &fx, |w, cx| {
+        assert!(cx.fetch_asset::<DocumentPicture>(&key).is_none(), "loading");
+        assert_eq!(doc.pictures().len(), 1, "keyed before its load ran");
+        picture::evict_document(&doc, w, cx);
+    });
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| cx.has_asset::<DocumentPicture>(&key)));
+    assert!(
+        picture::document_image(&doc, &uri).is_none(),
+        "draws none after"
+    );
 }

@@ -196,6 +196,10 @@ impl Focusable for PreviewView {
 
 impl PreviewView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        // A closed preview shows nothing: the SVG worker forgets it.
+        let owner = cx.entity_id().as_u64();
+        cx.on_release(move |_, cx| picture::released(owner, cx))
+            .detach();
         Self {
             state: PreviewState::default(),
             load_task: None,
@@ -412,7 +416,6 @@ impl PreviewView {
                 Variant::Edge(_) => Some(hit.source),
                 Variant::Original => None,
             },
-            decoded: hit.decoded,
         })
     }
 
@@ -428,12 +431,13 @@ impl PreviewView {
     }
 
     /// Remembers the picture `subject` shows: `variant` drawn from `source`,
-    /// whose original's decode keeps `decoded` pixels.
+    /// the original `pixels` in size. The cache counts what its decode
+    /// produced once that is done ([`Self::measure_images`]).
     fn remember(
         &mut self,
         subject: &PreviewSubject,
         source: String,
-        (pixels, decoded): (Option<(u32, u32)>, u64),
+        pixels: Option<(u32, u32)>,
         variant: Variant,
     ) {
         let dropped = self.images.store(
@@ -442,7 +446,6 @@ impl PreviewView {
             CachedImage {
                 source,
                 pixels,
-                decoded,
                 variant,
             },
         );
@@ -539,14 +542,13 @@ impl PreviewView {
                         path,
                         pixels,
                         rendition,
-                        decoded,
                     } = this.state.content().clone()
                     {
                         let (source, variant) = match rendition {
                             Some(made) => (made, Variant::Edge(max_edge)),
                             None => (path, Variant::Original),
                         };
-                        this.remember(&shown, source, (pixels, decoded), variant);
+                        this.remember(&shown, source, pixels, variant);
                     }
                     this.track_drawn();
                     this.sync_spinner(cx);
@@ -570,18 +572,11 @@ impl PreviewView {
         if on {
             self.focus.focus(window, cx);
             // Fullscreen draws the original: remember it too.
-            if let (
-                Some(subject),
-                PreviewContent::Image {
-                    path,
-                    pixels,
-                    decoded,
-                    ..
-                },
-            ) = (self.state.subject().cloned(), self.state.content().clone())
+            if let (Some(subject), PreviewContent::Image { path, pixels, .. }) =
+                (self.state.subject().cloned(), self.state.content().clone())
             {
                 if !self.state.is_loading() {
-                    self.remember(&subject, path, (pixels, decoded), Variant::Original);
+                    self.remember(&subject, path, pixels, Variant::Original);
                 }
             }
         } else {
@@ -604,7 +599,6 @@ impl PreviewView {
             path,
             pixels,
             rendition: None,
-            decoded,
         } = self.state.content()
         else {
             return;
@@ -613,7 +607,7 @@ impl PreviewView {
         if !preview::wants_rendition(path, *pixels, max_edge) {
             return;
         }
-        let (path, pixels, decoded) = (path.clone(), *pixels, *decoded);
+        let (path, pixels) = (path.clone(), *pixels);
         let fetch = model::rendition(path.clone(), max_edge);
         self.rendition_task = Some(cx.spawn(async move |this, cx| {
             let made = fetch.await;
@@ -622,12 +616,7 @@ impl PreviewView {
                 if let Some(made) = made {
                     if this.state.add_rendition(&path, made.clone()) {
                         if let Some(subject) = this.state.subject().cloned() {
-                            this.remember(
-                                &subject,
-                                made,
-                                (pixels, decoded),
-                                Variant::Edge(max_edge),
-                            );
+                            this.remember(&subject, made, pixels, Variant::Edge(max_edge));
                         }
                         this.track_drawn();
                         this.generation += 1;
@@ -1966,7 +1955,6 @@ impl PreviewView {
         })
     }
 
-    /// Drops evicted images from the asset cache and the GPU atlas.
     /// The HTML document of this load, its pictures sharing one budget; a
     /// new load's document retires the last.
     fn document(&mut self) -> Arc<picture::Document> {
@@ -1995,7 +1983,22 @@ impl PreviewView {
             .unwrap_or_default()
     }
 
+    /// Counts each remembered picture as what its decode produced, once
+    /// done, evicting past the cache's bounds what the pane no longer
+    /// draws.
+    fn measure_images(&mut self, cx: &App) {
+        let gone = {
+            let sizes = AppState::get(cx).decoded.lock().unwrap();
+            self.images.measure(|source| sizes.pixels(source))
+        };
+        let drawn = &self.drawn;
+        self.evictions
+            .extend(gone.into_iter().filter(|s| !drawn.contains(s)));
+    }
+
+    /// Drops evicted images from the asset cache and the GPU atlas.
     pub fn evict_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.measure_images(cx);
         for document in std::mem::take(&mut self.retired_documents) {
             picture::evict_document(&document, window, cx);
         }

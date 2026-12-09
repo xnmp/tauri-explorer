@@ -10,7 +10,7 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 320 | 123 | 133 | 27 | 37 |
+| Browser (`e2e/`) | 320 | 124 | 132 | 27 | 37 |
 | Native (`e2e-tauri/specs/`) | 65 | 18 | 33 | 6 | 8 |
 
 ## Verified outside the spec triage
@@ -145,7 +145,7 @@ and the List Columns / Tiles Icon Size submenus.
 | `git-command-palette.spec.ts` | Ported | the_palette_offers_live_git_targets_only_with_a_graph (branch checkout/merge, commit checkout/cherry-pick/rebase/jump, stash targets from the shown graph) |
 | `git-graph.spec.ts` | Partial | ui_git_graph.rs: inline detail expansion + metadata + per-file diffs (`inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata`), author filter & branch search (`filter_popover_branch_search_authors_and_persistence`), lineage tracing (`lineage_tracing_lights_first_parent_chain_on_hover_and_select_and_toggles`), F5 local-branch sync (`f5_local_branch_sync_fast_forwards_reports_diverged_and_protects_linked_worktree`), column/gutter resize & Parent column (`gutter_and_column_resize_drag_keyboard_zoom_and_retire`, `header_columns_align_across_zooms_parent_toggle_and_horizontal_scroll`), snapshot cache (`snapshot_cache_hydrates_on_remount_paginates_and_evicts_on_watcher_or_f5`); pixel check pending (`scripts/parity/run.sh --no-build --dry-run` aborted exit 3 `SAFETY ABORT: hyprctl clients failed` in sandbox). PR badges and CI logs: Batch GG2 (`tests/ui_git_graph_pr.rs`) |
 | `git-graph-author-avatars.spec.ts` | Partial | Batch GG2: resolved avatars through `AppState::avatars`, initials fallback on failure or undecodable bytes, separate "Use Gravatar" consent, no lookups while hidden, four lookups at once and cancelled with their view (`tests/ui_git_graph_avatars.rs`); pixel check pending: scenes git-graph, git-graph-column-menu; resolved-image pixels are backlog `GG2-R1` |
-| `git-graph-avatar-narrow-layout.spec.ts` | Partial | Batch GG2: `tests/ui_git_graph_avatars.rs::resolved_avatars_do_not_widen_a_narrow_graph`, `tests/ui_git_graph.rs::author_avatars_draw_the_local_initial_and_borrow_from_the_message`; pixel check pending: scene git-graph-narrow |
+| `git-graph-avatar-narrow-layout.spec.ts` | Ported | Batch GG2: `tests/ui_git_graph_avatars.rs::resolved_avatars_do_not_widen_a_narrow_graph`, `tests/ui_git_graph.rs::author_avatars_draw_the_local_initial_and_borrow_from_the_message`; pixel check pending: scene git-graph-narrow; pixel-checked 2026-12-10 (run 2026-12-10-054442, git-graph-narrow) |
 | `git-graph-base-update-merges.spec.ts` | Partial | Logic + toggle ported (`domain::git_graph::base_update_merge_oids`, `tests/ui_git_graph.rs::base_update_merge_muting_is_independent_and_persists`); inert in production until Batch GG2 supplies open PRs (`R:gg-04` stays `FEATURE-NOT-PORTED`); pixel check pending (`run.sh --dry-run` exit 3 in sandbox) |
 | `git-graph-branch-line-jump.spec.ts` | Partial | `ctrl_up_and_down_follow_the_selected_line`, `branch_line_jump_skips_stashes_noops_at_ends_and_keeps_file_selection` (stash skip, root no-op, palette commands, pane selection preserved); pixel check pending (`run.sh --dry-run` exit 3 in sandbox) |
 | `git-graph-branch-status.spec.ts` | Partial | `branch_status_badges_are_trunk_aware_and_independent_of_merge_muting` (`merged` from real trunk classification + `squashed`/`stale` badges, independent of merge muting); pixel check pending (`run.sh --dry-run` exit 3 in sandbox) |

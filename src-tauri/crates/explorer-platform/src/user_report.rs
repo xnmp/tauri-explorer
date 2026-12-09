@@ -1176,16 +1176,22 @@ mod tests {
         // test's stub server. The held address must stay unclaimable and keep
         // refusing.
         let (_held, refused) = super::refusing_loopback_addr();
-        let rebind = socket2::Socket::new(
-            socket2::Domain::IPV4,
-            socket2::Type::STREAM,
-            Some(socket2::Protocol::TCP),
-        )
-        .unwrap();
-        assert_eq!(
-            rebind.bind(&refused.into()).unwrap_err().kind(),
-            std::io::ErrorKind::AddrInUse
-        );
+        // Windows lets a fresh socket bind next to an established connection,
+        // so the explicit-rebind refusal is POSIX-only. What stubs actually do
+        // (`bind(:0)`) is checked on every OS below.
+        #[cfg(not(windows))]
+        {
+            let rebind = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )
+            .unwrap();
+            assert_eq!(
+                rebind.bind(&refused.into()).unwrap_err().kind(),
+                std::io::ErrorKind::AddrInUse
+            );
+        }
         let others: Vec<_> = (0..64)
             .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
             .collect();

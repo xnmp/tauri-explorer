@@ -3458,6 +3458,62 @@ fn one_repository_change_scans_the_status_once_for_graph_and_scm(cx: &mut TestAp
     }
 }
 
+/// Every watch that hears a repository change invalidates the snapshot
+/// cache when it hears it, never after its debounce: a graph read after
+/// the change was heard stays cached, so the next remount paints from the
+/// cache (L:505). The order is driven, not left to timers: the change is
+/// heard, the graph is reopened (a fresh read), and only then do the
+/// debounces of the pane's, the graph's and the cache's watches expire.
+#[gpui_kit::test]
+fn a_graph_read_after_a_change_was_heard_stays_cached(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_git_status = true));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"));
+    let cached = |cx: &mut TestAppContext, fx: &Fixture| {
+        cx.update(|cx| {
+            AppState::get(cx)
+                .git_graph_cache
+                .roots()
+                .contains(&s(&fx.root))
+        })
+    };
+    assert!(cached(cx, &fx));
+
+    fs::write(fx.root.join("late.txt"), "late\n").unwrap();
+    assert!(
+        fx.watcher.changed(&fx.root) >= 3,
+        "pane, graph and cache watch it"
+    );
+    settle(cx, &fx); // heard everywhere; no debounce has expired
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"));
+    assert!(cached(cx, &fx), "the reopened graph's read is cached");
+
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert!(
+        cached(cx, &fx),
+        "a debounce ending after the read does not discard it"
+    );
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(graph(cx, &fx).read_with(cx, |g, _| g.hydrated_from_cache()));
+
+    // The review's case: the graph stays shown through the change, its own
+    // debounced reload re-caches it, and the remount paints from that.
+    fs::write(fx.root.join("later.txt"), "later\n").unwrap();
+    assert!(fx.watcher.changed(&fx.root) >= 3);
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert!(cached(cx, &fx), "re-cached after the change");
+    run(cx, &fx, CommandId::GitShowGraph);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(graph(cx, &fx).read_with(cx, |g, _| g.hydrated_from_cache()));
+}
+
 /// A change the pane's watch saw while Source Control was hidden does not
 /// linger as the floor of a later refresh: a reload after the panel is
 /// shown scans afresh instead of reusing a scan from before a newer change.

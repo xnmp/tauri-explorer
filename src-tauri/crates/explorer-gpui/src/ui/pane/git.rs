@@ -168,12 +168,16 @@ impl PaneView {
         let watched_root = root.clone();
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
-                let seen = crate::ui::git_graph::change_floor(&mut rx, cx).await;
-                cx.update(|cx| {
-                    cx.global_mut::<AppState>()
-                        .git_graph_cache
-                        .evict_repo(&watched_root);
-                });
+                // The snapshot cache is invalidated as each change is heard,
+                // not after the debounce (`change_floor`).
+                let seen = crate::ui::git_graph::change_floor(&mut rx, cx, |cx| {
+                    cx.update(|cx| {
+                        cx.global_mut::<AppState>()
+                            .git_graph_cache
+                            .evict_repo(&watched_root)
+                    })
+                })
+                .await;
                 if this
                     .update(cx, |this, cx| {
                         this.git.change_seen = Some(seen);

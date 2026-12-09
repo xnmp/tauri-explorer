@@ -69,18 +69,36 @@ const REPO_DEBOUNCE: Duration = Duration::from_millis(300);
 const PATH_DEBOUNCE: Duration = Duration::from_millis(200);
 
 /// Waits out a repository-change burst that began with an event just
-/// received, and returns the floor the refresh's status scan must postdate
+/// received, calling `heard` for that event and for each later one as it
+/// arrives, and returns the floor the refresh's status scan must postdate
 /// (`model::status_scan`, A:203): the first event's arrival, or the end of
 /// the wait when more changes came during it.
+///
+/// `heard` is where a watcher invalidates the graph snapshot cache: on
+/// arrival, never after the wait, so one change invalidates before any
+/// reload reads the cache's generation, and no debounce ending later can
+/// refuse a snapshot read after the change (L:505).
 pub async fn change_floor(
     rx: &mut crate::model::watch::Changes,
     cx: &mut AsyncApp,
+    mut heard: impl FnMut(&mut AsyncApp),
 ) -> std::time::Instant {
+    use futures::FutureExt as _;
     let seen = std::time::Instant::now();
-    cx.background_executor().timer(REPO_DEBOUNCE).await;
+    heard(cx);
     let mut more = false;
-    while rx.try_recv().is_ok() {
-        more = true;
+    let mut wait = cx.background_executor().timer(REPO_DEBOUNCE).fuse();
+    loop {
+        futures::select_biased! {
+            event = rx.next() => match event {
+                Some(()) => {
+                    more = true;
+                    heard(cx);
+                }
+                None => break,
+            },
+            () = wait => break,
+        }
     }
     if more {
         std::time::Instant::now()
@@ -736,19 +754,22 @@ impl GitGraphView {
         };
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
-                // Invalidate at once, not after the debounce: a load in
-                // flight must not cache what it read before this change,
-                // even if the graph is hidden before the reload.
-                if this
-                    .update(cx, |this, cx| this.evict_repo_cache(cx))
-                    .is_err()
-                {
-                    break;
-                }
-                let seen = change_floor(&mut rx, cx).await;
+                // Each change invalidates as it is heard (see
+                // `change_floor`): a load in flight must not cache what it
+                // read before it, even if the graph is hidden before the
+                // reload.
+                let root = this.update(cx, |this, _| this.graph.root().to_string());
+                let Ok(root) = root else { break };
+                let seen = change_floor(&mut rx, cx, |cx| {
+                    cx.update(|cx| {
+                        cx.global_mut::<AppState>()
+                            .git_graph_cache
+                            .evict_repo(&root)
+                    })
+                })
+                .await;
                 if this
                     .update(cx, |this, cx| {
-                        this.evict_repo_cache(cx);
                         this.change_floor = Some(seen);
                         this.reload(cx);
                     })

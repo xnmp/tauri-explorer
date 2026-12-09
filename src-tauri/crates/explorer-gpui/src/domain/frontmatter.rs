@@ -290,9 +290,32 @@ fn flow_sequence(inner: &str) -> Option<Vec<String>> {
     Some(values)
 }
 
+/// The narrowest Markdown container (CSS px) that keeps a property's key
+/// beside its value (`PreviewTextDocument.svelte`, #792): the properties
+/// box's 22px of padding and border, the 76px key column, the 8px gap and
+/// a 96px value. Narrower, the key stacks above its value so the value
+/// keeps a readable width.
+pub const SIDE_BY_SIDE_MIN_WIDTH: f32 = 202.0;
+
+/// Whether properties stack (key above value) in a Markdown container
+/// `width` CSS px wide (`@container preview-markdown (width < 202px)`). An
+/// unmeasured (non-finite) width keeps them side by side.
+pub fn stacks(width: f32) -> bool {
+    width < SIDE_BY_SIDE_MIN_WIDTH
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn properties_stack_below_the_side_by_side_width() {
+        assert!(stacks(201.9));
+        assert!(stacks(0.0));
+        assert!(!stacks(202.0));
+        assert!(!stacks(f32::NAN), "unmeasured stays side by side");
+        assert!(!stacks(f32::INFINITY));
+    }
 
     fn scalar_prop(key: &str, value: &str) -> Property {
         Property::Scalar {

@@ -13,6 +13,7 @@ use crate::domain::preview::{
     MAX_FOLDER_DESCENT, TEXT_READ_LIMIT,
 };
 use crate::domain::{paths, wire};
+use crate::model::picture;
 
 /// The file a preview shows, with the version that keys its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +24,9 @@ pub struct PreviewSubject {
     pub is_dir: bool,
     pub size: u64,
     pub mtime_secs: Option<i64>,
+    /// Nanoseconds past `mtime_secs`: a same-second, same-size rewrite is
+    /// a new version too (lesson 2046).
+    pub mtime_nanos: u32,
 }
 
 impl PreviewSubject {
@@ -47,7 +51,9 @@ pub enum PreviewContent {
     /// `path` is the wire path; `pixels` its header dimensions (the
     /// source's, even when a rendition is drawn). `rendition` is a cached
     /// display-sized copy for the docked pane (#1054); fullscreen and a
-    /// failed or skipped rendition draw the original.
+    /// failed or skipped rendition draw the original. What a decode keeps
+    /// is counted from the decode itself (`ui::preview::picture`), never
+    /// from this header.
     Image {
         path: String,
         pixels: Option<(u32, u32)>,
@@ -185,6 +191,7 @@ impl PreviewState {
                 path,
                 pixels,
                 rendition,
+                ..
             } if next.kind() == PreviewKind::Image => {
                 Some((rendition.clone().unwrap_or_else(|| path.clone()), *pixels))
             }
@@ -200,6 +207,15 @@ impl PreviewState {
             ticket,
             subject: next,
         })
+    }
+
+    /// Shows `next` with content already at hand (a remembered image,
+    /// `domain::preview_image_cache`): no load, and any pending load is
+    /// superseded.
+    pub fn show_ready(&mut self, next: PreviewSubject, content: PreviewContent) {
+        self.pending = None;
+        self.shown = Some(next);
+        self.content = content;
     }
 
     /// Forgets the shown version so the next [`show`](Self::show) reloads
@@ -237,19 +253,41 @@ impl PreviewState {
 
 // ── Loading (blocking; run off the UI thread) ─────────────────────────────
 
+/// The preview's reader: [`Native`] reads the file ([`load`]); a test may
+/// hold a load open to see the pane while it runs. The future runs on
+/// GPUI's background executor.
+pub trait Loader: Send + Sync {
+    fn load(&self, subject: PreviewSubject) -> futures::future::BoxFuture<'static, PreviewContent>;
+}
+
+/// Reads previews from disk.
+pub struct Native;
+
+impl Loader for Native {
+    fn load(&self, subject: PreviewSubject) -> futures::future::BoxFuture<'static, PreviewContent> {
+        Box::pin(async move { load(&subject) })
+    }
+}
+
 /// Reads what the preview shows for `subject`.
 pub fn load(subject: &PreviewSubject) -> PreviewContent {
     let path = wire::native(&subject.path);
     match subject.kind() {
         PreviewKind::Directory => load_folder(&path),
         PreviewKind::Zip => load_zip(&path),
-        PreviewKind::Image => match image_pixels(&path) {
-            Ok(pixels) => PreviewContent::Image {
+        // The picture itself is decoded when drawn, from its own read and
+        // within the budget (`model::picture::load_file`); this reads its
+        // header for the Pixels row and the error. A codec's panic is
+        // this picture's failure, not a crash.
+        PreviewKind::Image => match crate::model::crash::contained(|| picture::probe_file(&path))
+            .unwrap_or(Err(picture::NoPicture))
+        {
+            Ok(probe) => PreviewContent::Image {
                 path: subject.path.clone(),
-                pixels,
+                pixels: probe.pixels,
                 rendition: None,
             },
-            Err(()) => PreviewContent::Error("Cannot preview image".into()),
+            Err(picture::NoPicture) => PreviewContent::Error("Cannot preview image".into()),
         },
         kind if kind.reads_text() => match read_text(&path) {
             Ok(text) => text_content(kind, &subject.name, text),
@@ -343,32 +381,6 @@ pub fn read_text(path: &Path) -> Result<String, String> {
     decode_text(bytes)
 }
 
-/// Header-only dimensions. `Ok(None)` for an image whose size is unknown
-/// but which may still render; `Err` when the file cannot be read at all.
-fn image_pixels(path: &Path) -> Result<Option<(u32, u32)>, ()> {
-    let meta = std::fs::metadata(path).map_err(|_| ())?;
-    if !meta.is_file() {
-        return Err(());
-    }
-    let is_svg = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("svg"));
-    if is_svg {
-        let data = std::fs::read(path).map_err(|_| ())?;
-        return Ok(usvg::Tree::from_data(&data, &usvg::Options::default())
-            .ok()
-            .map(|t| {
-                let size = t.size();
-                (size.width().round() as u32, size.height().round() as u32)
-            }));
-    }
-    Ok(image::ImageReader::open(path)
-        .and_then(|r| r.with_guessed_format())
-        .ok()
-        .and_then(|r| r.into_dimensions().ok()))
-}
-
 fn read_children(dir: &Path) -> std::io::Result<Vec<FolderChild>> {
     let mut children: Vec<FolderChild> = std::fs::read_dir(dir)?
         .flatten()
@@ -460,6 +472,7 @@ mod tests {
             is_dir,
             size: meta.map_or(0, |m| m.len()),
             mtime_secs: Some(1),
+            mtime_nanos: 0,
         }
     }
 
@@ -470,6 +483,7 @@ mod tests {
             is_dir: false,
             size: 1,
             mtime_secs: Some(1),
+            mtime_nanos: 0,
         }
     }
 
@@ -505,6 +519,26 @@ mod tests {
         );
         assert_eq!(st.show(None), None);
         assert_eq!(st.content(), &PreviewContent::Empty);
+    }
+
+    #[test]
+    fn content_at_hand_shows_at_once_and_supersedes_a_pending_load() {
+        let mut st = PreviewState::default();
+        let load = st.show(Some(fake("a.png"))).unwrap();
+        let remembered = PreviewContent::Image {
+            path: "/d/b.png".into(),
+            pixels: Some((4, 4)),
+            rendition: None,
+        };
+        st.show_ready(fake("b.png"), remembered.clone());
+        assert!(!st.is_loading(), "nothing to wait for");
+        assert_eq!(st.content(), &remembered);
+        assert!(
+            !st.apply(load.ticket, PreviewContent::Unsupported),
+            "superseded"
+        );
+        assert_eq!(st.content(), &remembered);
+        assert_eq!(st.show(Some(fake("b.png"))), None, "already shown");
     }
 
     #[test]
@@ -801,11 +835,149 @@ mod tests {
             is_dir: false,
             size: 0,
             mtime_secs: None,
+            mtime_nanos: 0,
         };
         assert_eq!(
             load(&missing),
             PreviewContent::Error("Cannot preview image".into())
         );
+        // A header that does not parse cannot draw either.
+        let corrupt = dir.path().join("bad.png");
+        fs::write(&corrupt, b"not a png").unwrap();
+        assert_eq!(
+            load(&subject(&corrupt, false)),
+            PreviewContent::Error("Cannot preview image".into())
+        );
+    }
+
+    /// A PNG claiming `w`x`h` in a valid header (CRCs and all), with no
+    /// pixel data.
+    fn png_header(w: u32, h: u32) -> Vec<u8> {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let mut crc = !0u32;
+            for &b in bytes {
+                crc ^= b as u32;
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            !crc
+        }
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = w.to_be_bytes().to_vec();
+        ihdr.extend(h.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        // The header, then an empty first data chunk: the decoder reads
+        // the header up to there.
+        for (kind, data) in [(&b"IHDR"[..], ihdr), (b"IDAT", vec![]), (b"IEND", vec![])] {
+            let mut chunk = kind.to_vec();
+            chunk.extend(&data);
+            png.extend((data.len() as u32).to_be_bytes());
+            png.extend(&chunk);
+            png.extend(crc32(&chunk).to_be_bytes());
+        }
+        png
+    }
+
+    /// #208 (A:185): a crafted header claiming 65500x65500 would have the
+    /// picture decoder allocate ~16 GB, and an oversized file is read
+    /// whole; neither reaches the decoder.
+    #[test]
+    fn crafted_or_oversized_images_are_refused_before_decoding() {
+        let dir = tempfile::tempdir().unwrap();
+        let ok = dir.path().join("ok.png");
+        fs::write(&ok, png_header(640, 480)).unwrap();
+        assert!(
+            matches!(
+                load(&subject(&ok, false)),
+                PreviewContent::Image {
+                    pixels: Some((640, 480)),
+                    ..
+                }
+            ),
+            "the header alone gives the size"
+        );
+        let bomb = dir.path().join("bomb.png");
+        fs::write(&bomb, png_header(65_500, 65_500)).unwrap();
+        assert_eq!(
+            load(&subject(&bomb, false)),
+            PreviewContent::Error("Cannot preview image".into())
+        );
+        let huge = dir.path().join("huge.png");
+        let file = fs::File::create(&huge).unwrap();
+        // Sparse: no disk is used.
+        file.set_len(explorer_platform::thumbnails::MAX_IMAGE_FILE_BYTES + 1)
+            .unwrap();
+        assert_eq!(
+            load(&subject(&huge, false)),
+            PreviewContent::Error("Cannot preview image".into())
+        );
+    }
+
+    /// A GIF of `frames` 1×1 images on a `w`×`h` screen.
+    fn gif(w: u16, h: u16, frames: u32) -> Vec<u8> {
+        let mut b = b"GIF89a".to_vec();
+        b.extend(w.to_le_bytes());
+        b.extend(h.to_le_bytes());
+        b.extend([0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+        for _ in 0..frames {
+            b.extend([0x21, 0xF9, 4, 0, 10, 0, 0, 0]);
+            b.extend([0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 1, 0x44, 0]);
+        }
+        b.push(0x3B);
+        b
+    }
+
+    /// The reviewer's bypasses (#208, A:185): the budget comes from the
+    /// content, whatever the name, and counts what the decode keeps.
+    #[test]
+    fn the_image_budget_reads_the_content_not_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            load(&subject(&path, false))
+        };
+        let refused = PreviewContent::Error("Cannot preview image".into());
+        assert_eq!(
+            write("bomb.svg", &gif(65_535, 65_535, 2)),
+            refused,
+            "a GIF named .svg: past 16384 a side"
+        );
+        assert_eq!(write("broken.svg", b"<svg width="), refused);
+        assert_eq!(write("icon.icns", b"icns\0\0\0\x10it32\0\0\0\x08"), refused);
+        assert_eq!(write("photo.avif", b"\0\0\0\x1cftypavif\0\0\0\0"), refused);
+        // 22 KB holding 1000 frames of 8192²: its decoder would hold three
+        // canvases past the budget before the first frame.
+        assert_eq!(write("bomb.gif", &gif(8192, 8192, 1000)), refused);
+        // 1000 frames of 4096²: shown (the decode keeps its first frame).
+        assert!(matches!(
+            write("bomb.gif", &gif(4096, 4096, 1000)),
+            PreviewContent::Image {
+                pixels: Some((4096, 4096)),
+                ..
+            }
+        ));
+        assert!(matches!(
+            write("spin.gif", &gif(30, 20, 12)),
+            PreviewContent::Image {
+                pixels: Some((30, 20)),
+                ..
+            }
+        ));
+        let big_svg =
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8192" height="8192"></svg>"#;
+        assert!(matches!(
+            write("big.svg", big_svg.as_bytes()),
+            PreviewContent::Image {
+                pixels: Some((8192, 8192)),
+                ..
+            }
+        ));
     }
 
     #[test]

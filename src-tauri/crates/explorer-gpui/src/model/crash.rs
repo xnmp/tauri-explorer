@@ -41,13 +41,41 @@ fn payload_message(info: &std::panic::PanicHookInfo) -> String {
     }
 }
 
-/// Persists a report for every panic, then runs the previous hook.
+/// Persists a report for every panic but a [`contained`] one, then runs
+/// the previous hook.
 pub fn install_panic_hook(dir: PathBuf) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = write_report(&dir, info);
+        if !in_contained() {
+            let _ = write_report(&dir, info);
+        }
         previous(info);
     }));
+}
+
+thread_local! {
+    /// How many [`contained`] calls this thread is inside.
+    static CONTAINED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn in_contained() -> bool {
+    CONTAINED.try_with(|c| c.get() > 0).unwrap_or(false)
+}
+
+/// Runs `f`, a panic in it caught as `None` and written to no report: for
+/// work whose failure is its own, such as a codec on an untrusted picture.
+/// The hook runs before any `catch_unwind` returns, so it asks this
+/// thread whether it is inside one. Other threads' panics still report.
+pub fn contained<R>(f: impl FnOnce() -> R) -> Option<R> {
+    struct Scope;
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            CONTAINED.with(|c| c.set(c.get() - 1));
+        }
+    }
+    CONTAINED.with(|c| c.set(c.get() + 1));
+    let _scope = Scope;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
 }
 
 fn write_report(dir: &Path, info: &std::panic::PanicHookInfo) -> std::io::Result<PathBuf> {

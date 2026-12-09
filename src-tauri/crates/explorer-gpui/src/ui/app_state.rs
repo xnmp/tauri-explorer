@@ -89,6 +89,21 @@ pub struct AppState {
     prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
     /// Where blocking filesystem work (listings, probes, transfers) runs.
     pub blocking: BlockingPool,
+    /// The SVG rasteriser for previewed pictures: one child process at a
+    /// time, under hard limits and killed at its deadline (#208, A:185).
+    /// Tests install the shell's binary as its helper.
+    pub svg: Arc<crate::model::svg_worker::SvgWorker>,
+    /// What each previewed picture GPUI holds decoded to, as its decode
+    /// completes: what the revisit cache counts (#208, A:185).
+    /// Each also holds a weak handle to what it drew, so an eviction drops
+    /// it from the atlas without fetching (and so starting) a load.
+    pub decoded: Arc<
+        std::sync::Mutex<
+            crate::domain::preview_image_cache::DecodedSizes<
+                std::sync::Weak<gpui_kit::RenderImage>,
+            >,
+        >,
+    >,
     /// Bumped whenever this process changes the trash (delete, restore,
     /// purge); panes showing the Recycle Bin list it again.
     pub trash_revision: u64,
@@ -256,6 +271,9 @@ pub struct AppState {
     /// The built-in image jobs (`model::image_jobs`): the platform's job
     /// entry points in the app, a port that refuses otherwise.
     pub image_jobs: Arc<dyn crate::model::image_jobs::ImageJobs>,
+    /// What the preview pane reads (`model::preview::Loader`): the files on
+    /// disk; tests may hold a load to see the pane while it runs.
+    pub preview_loader: Arc<dyn crate::model::preview::Loader>,
     /// The image editor's capture and save (`model::image_crop`).
     pub image_crop: Arc<dyn crate::model::image_crop::ImageCrop>,
     /// Their API keys: the shared plugin storage in the app, memory
@@ -477,6 +495,8 @@ impl AppState {
             listing_latency: std::time::Duration::ZERO,
             prune: Coalesce::default(),
             blocking: BlockingPool::Platform,
+            svg: Arc::default(),
+            decoded: Arc::default(),
             trash_revision: 0,
             dir_changes: Vec::new(),
             drives: Vec::new(),
@@ -540,6 +560,7 @@ impl AppState {
             plugin_events: None,
             ai_owners: Default::default(),
             image_jobs: Arc::new(crate::model::image_jobs::Unavailable),
+            preview_loader: Arc::new(crate::model::preview::Native),
             image_crop: Arc::new(crate::model::image_crop::Native),
             plugin_keys: Arc::new(crate::model::image_jobs::MemoryKeys::default()),
             package_jobs: Arc::new(crate::model::image_jobs::NoPackageJobs),

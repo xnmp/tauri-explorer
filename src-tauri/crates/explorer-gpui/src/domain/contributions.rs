@@ -1,6 +1,6 @@
 //! The native contribution registry (ADR 0033): what plugins add to the
-//! shell, as data. Palette commands, file-menu actions and Details columns,
-//! each owned by one plugin. Surfaces read the registry whenever they draw,
+//! shell, as data. Palette commands, file-menu actions, Details columns and
+//! Preview-info sections, each owned by one plugin. Surfaces read the registry whenever they draw,
 //! so a registration made while the palette or a menu is open shows at once
 //! (#1270). Disposing a plugin removes everything it registered, and a
 //! failure is reported against the plugin that caused it (#782, #890).
@@ -77,6 +77,55 @@ impl Applies {
     }
 }
 
+/// Which Preview subjects a Preview-info section describes: the data form of
+/// SDK 2's `PreviewInfoContribution.when` (`plugins/preview-registry.svelte.ts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewFor {
+    Files,
+    Folders,
+    Anything,
+}
+
+impl PreviewFor {
+    pub fn matches(self, is_dir: bool) -> bool {
+        match self {
+            PreviewFor::Files => !is_dir,
+            PreviewFor::Folders => is_dir,
+            PreviewFor::Anything => true,
+        }
+    }
+}
+
+/// A plugin's Preview-info section as data (SDK 2 `registerPreviewInfo`):
+/// a heading, wrapping paragraphs and labelled rows, which the host draws
+/// below its own info rows at its own inset. The WebView hands the plugin a
+/// Svelte component instead; this is the shape its sections draw (the demo's
+/// mirrors a provenance section). `{name}` in a paragraph or a row value
+/// stands for the subject's name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct InfoSection {
+    pub heading: String,
+    pub paragraphs: Vec<String>,
+    pub rows: Vec<(String, String)>,
+}
+
+impl InfoSection {
+    /// The section for a subject named `name`. The name is inserted as
+    /// text: a `{name}` inside it is not expanded again.
+    pub fn for_subject(&self, name: &str) -> InfoSection {
+        let fill = |text: &String| text.replace("{name}", name);
+        InfoSection {
+            heading: self.heading.clone(),
+            paragraphs: self.paragraphs.iter().map(fill).collect(),
+            rows: self
+                .rows
+                .iter()
+                .map(|(label, value)| (label.clone(), fill(value)))
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     /// A palette command, listed under `category`.
@@ -88,6 +137,12 @@ pub enum Kind {
     MenuAction { group: MenuGroup, applies: Applies },
     /// A Details column (`registerDetailColumns`).
     Column { width: f32 },
+    /// A Preview-info section (`registerPreviewInfo`). It runs nothing: the
+    /// host never calls its handler.
+    PreviewInfo {
+        applies: PreviewFor,
+        section: InfoSection,
+    },
 }
 
 /// One registration.
@@ -228,6 +283,20 @@ impl<H: Clone> Registry<H> {
     pub fn columns(&self) -> Vec<&Contribution<H>> {
         self.sorted(|k| matches!(k, Kind::Column { .. }))
     }
+
+    /// The Preview-info sections for a subject (`itemsFor`), by plugin
+    /// position, each filled in for the subject's `name`.
+    pub fn preview_sections(&self, name: &str, is_dir: bool) -> Vec<(String, InfoSection)> {
+        self.sorted(|k| matches!(k, Kind::PreviewInfo { applies, .. } if applies.matches(is_dir)))
+            .into_iter()
+            .filter_map(|c| match &c.kind {
+                Kind::PreviewInfo { section, .. } => {
+                    Some((c.key.clone(), section.for_subject(name)))
+                }
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 /// The toast a failed handler raises (`<Plugin name>: <message>`,
@@ -356,6 +425,69 @@ mod tests {
         assert!(r
             .menu_actions(MenuGroup::Plugin, &[("/a".into(), false)])
             .is_empty());
+    }
+
+    fn section(key: &str, owner: &str, applies: PreviewFor, text: &str) -> Contribution<u8> {
+        Contribution {
+            kind: Kind::PreviewInfo {
+                applies,
+                section: InfoSection {
+                    heading: "H".into(),
+                    paragraphs: vec![text.into()],
+                    rows: vec![("Of".into(), "{name}!".into())],
+                },
+            },
+            ..command(key, owner)
+        }
+    }
+
+    #[test]
+    fn preview_sections_follow_their_subject_rule_and_plugin_order() {
+        let mut r = Registry::default();
+        r.add_owner(owner("late", 2));
+        r.add_owner(owner("early", 1));
+        r.register(section("late.files", "late", PreviewFor::Files, "f"))
+            .unwrap();
+        r.register(section("early.any", "early", PreviewFor::Anything, "a"))
+            .unwrap();
+        r.register(section("early.dirs", "early", PreviewFor::Folders, "d"))
+            .unwrap();
+        r.register(command("early.cmd", "early")).unwrap();
+        let keys = |r: &Registry<u8>, is_dir| -> Vec<String> {
+            r.preview_sections("x", is_dir)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect()
+        };
+        assert_eq!(keys(&r, false), ["early.any", "late.files"]);
+        assert_eq!(keys(&r, true), ["early.any", "early.dirs"]);
+        assert!(r.commands().iter().all(|c| c.key == "early.cmd"));
+        r.dispose("early");
+        assert_eq!(keys(&r, false), ["late.files"]);
+        assert!(keys(&r, true).is_empty());
+    }
+
+    #[test]
+    fn a_section_names_its_subject_without_expanding_the_name() {
+        let mut r = Registry::default();
+        r.add_owner(owner("a", 0));
+        r.register(section(
+            "a.s",
+            "a",
+            PreviewFor::Files,
+            "Info: {name} ({name})",
+        ))
+        .unwrap();
+        let shown = |name: &str| r.preview_sections(name, false).remove(0).1;
+        let s = shown("photo1.jpg");
+        assert_eq!(s.paragraphs, ["Info: photo1.jpg (photo1.jpg)"]);
+        assert_eq!(s.rows, [("Of".to_string(), "photo1.jpg!".to_string())]);
+        assert_eq!(s.heading, "H");
+        assert_eq!(
+            shown("{name}.txt").paragraphs,
+            ["Info: {name}.txt ({name}.txt)"],
+            "a name that looks like a placeholder is text"
+        );
     }
 
     #[test]

@@ -2092,6 +2092,7 @@ dependencies = [
  "dirs 7.0.0",
  "explorer-core",
  "explorer-platform",
+ "flate2",
  "futures",
  "git2",
  "gpui-kit",
@@ -2100,6 +2101,7 @@ dependencies = [
  "log",
  "markdown",
  "notify 8.2.2",
+ "resvg",
  "same-file",
  "serde",
  "serde_json",
@@ -2107,6 +2109,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "usvg",
+ "windows-sys 0.61.2",
  "zip",
 ]
 

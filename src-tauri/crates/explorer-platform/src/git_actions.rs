@@ -62,12 +62,18 @@ where
     T: Send + 'static,
     F: FnOnce(Arc<AtomicBool>) -> Result<T, AppError> + Send + 'static,
 {
-    let cancelled = GIT_NETWORK_OPERATIONS.start_with_id(task_id)?;
-    let joined = crate::executor::spawn_blocking(move || work(cancelled))
-        .await
-        .map_err(|error| AppError::Other(format!("git network task join: {error}")));
-    GIT_NETWORK_OPERATIONS.cleanup(task_id);
-    joined?
+    // The worker owns the registration until its last effect, so it is
+    // released before the result is delivered, on panic unwinding, and when
+    // the caller drops this future while the child still runs: the orphaned
+    // work stays cancellable under its id until it ends (#2089).
+    let registration = GIT_NETWORK_OPERATIONS.register(task_id)?;
+    crate::executor::spawn_blocking(move || {
+        let result = work(registration.flag());
+        drop(registration);
+        result
+    })
+    .await
+    .map_err(|error| AppError::Other(format!("git network task join: {error}")))?
 }
 
 #[cfg(test)]
@@ -111,6 +117,13 @@ async fn run_fetch_all_remotes(repo_path: String, task_id: u64) -> Result<(), Ap
     .await
 }
 
+/// Cancels the pull, fetch or remote delete registered under `task_id`.
+///
+/// Ids must be unique per process and never reused: the registry cannot tell
+/// a cancel that arrives after its operation ended from one that arrives
+/// before the operation registers, so a late cancel leaves a tombstone that
+/// cancels the next operation started with the same id. Callers pick a fresh
+/// random id per operation (the WebView's `runGitNetworkOperation` does).
 pub async fn cancel_git_network_operation(task_id: u64) -> Result<(), AppError> {
     GIT_NETWORK_OPERATIONS.cancel(task_id);
     Ok(())
@@ -921,6 +934,71 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(5),
             "cancel did not terminate the network child promptly"
+        );
+    }
+
+    /// A shell may drop an operation's future (its view closed) while the git
+    /// child still runs. The orphaned work must stay cancellable under its id,
+    /// and the id must be free, not pre-cancelled, once that work ends (#2089).
+    #[test]
+    fn network_operation_dropped_future_stays_cancellable_and_releases_its_id() {
+        let dir = TempDir::new().unwrap();
+        let repo = dir.path().to_string_lossy().into_owned();
+        let task_id = 528_020;
+        #[cfg(not(windows))]
+        let (program, slow, quick): (String, Vec<String>, Vec<String>) = (
+            "sh".into(),
+            vec!["-c".into(), "sleep 30".into()],
+            vec!["-c".into(), "exit 0".into()],
+        );
+        #[cfg(windows)]
+        let (program, slow, quick): (String, Vec<String>, Vec<String>) = (
+            "powershell.exe".into(),
+            vec![
+                "-NoProfile".into(),
+                "-Command".into(),
+                "Start-Sleep -Seconds 30".into(),
+            ],
+            vec!["-NoProfile".into(), "-Command".into(), "exit 0".into()],
+        );
+        let deadline = Duration::from_secs(10);
+
+        let started = Instant::now();
+        let rerun = tokio_test_block(async {
+            let operation = tokio::spawn(run_git_network_with_program(
+                repo.clone(),
+                slow,
+                task_id,
+                program.clone(),
+            ));
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            operation.abort();
+            assert!(operation.await.unwrap_err().is_cancelled());
+            cancel_git_network_operation(task_id).await.unwrap();
+            loop {
+                let result = run_git_network_with_program(
+                    repo.clone(),
+                    quick.clone(),
+                    task_id,
+                    program.clone(),
+                )
+                .await;
+                match result {
+                    Err(error)
+                        if error.to_string().contains("already active")
+                            && started.elapsed() < deadline =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                    other => break other,
+                }
+            }
+        });
+
+        rerun.expect("the id must be released, not pre-cancelled, once the orphaned work ends");
+        assert!(
+            started.elapsed() < deadline,
+            "cancel did not reach the orphaned network child"
         );
     }
 
@@ -1743,7 +1821,7 @@ mod tests {
             rp,
             "origin".into(),
             "topic".into(),
-            528_003,
+            528_004,
         ))
         .unwrap();
         assert!(git_out(dir.path(), &["ls-remote", "origin", "refs/heads/topic"]).is_empty());

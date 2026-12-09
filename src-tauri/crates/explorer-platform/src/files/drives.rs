@@ -903,7 +903,8 @@ mod linux_tests {
 
     #[test]
     fn parses_google_drive_rclone_mount() {
-        let mountinfo = "123 45 0:99 / /home/user/GDrive rw,nosuid,nodev - fuse.rclone gdrive: rw,user_id=1000";
+        let mountinfo =
+            "123 45 0:99 / /home/user/GDrive rw,nosuid,nodev - fuse.rclone gdrive: rw,user_id=1000";
 
         let drives = parse_linux_rclone_mounts(mountinfo);
 

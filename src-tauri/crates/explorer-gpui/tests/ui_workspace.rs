@@ -3280,6 +3280,15 @@ fn quick_open_in_a_huge_folder_is_bounded_and_pages_by_ten(cx: &mut TestAppConte
         started.elapsed()
     );
     assert!(quick_open_labels(cx, &fx)[0].contains("file"));
+    // The walk streams snapshots: a later one re-ranks the rows and may
+    // move a paged highlight off a row that left them. Page through the
+    // final rows, not whichever snapshot happened to land first.
+    wait_for(cx, &fx, "the walk's final snapshot", |cx, fx| {
+        fx.ws
+            .read_with(cx, |ws, cx| ws.picker().map(|p| !p.read(cx).searching))
+            .unwrap_or(false)
+    });
+    assert_eq!(quick_open_labels(cx, &fx).len(), 20);
     assert_eq!(picker_selected(cx, &fx), 0);
     press(cx, &fx, "pagedown");
     assert_eq!(picker_selected(cx, &fx), 10);

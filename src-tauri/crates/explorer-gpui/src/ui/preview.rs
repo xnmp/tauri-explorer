@@ -25,6 +25,7 @@ use crate::domain::preview::{
 };
 use crate::domain::preview_image_cache::{self, CachedImage, PreviewImageCache, Variant};
 use crate::domain::settings::Settings;
+use crate::domain::video_player::KeyTarget;
 use crate::domain::wire;
 use crate::model::preview::{
     self as model, PreviewContent, PreviewLoad, PreviewState, PreviewSubject,
@@ -43,6 +44,7 @@ pub mod html;
 pub mod math;
 pub mod pdf;
 pub mod picture;
+pub mod video;
 
 /// The zoom as a scale factor, never zero.
 fn tk_scale(scale: f32) -> f32 {
@@ -189,6 +191,10 @@ pub struct PreviewView {
     diff_task: Option<Task<()>>,
     /// The PDF viewer of the content shown (by load generation).
     pdf: Option<(u64, Entity<pdf::PdfViewer>, Subscription)>,
+    /// The video player of the content shown (by load generation). It is
+    /// dropped, killing its decoders, as soon as another file (or none) is
+    /// shown: a hidden preview is not drawn, so `render_body` cannot.
+    video: Option<(u64, Entity<video::VideoPlayer>, Subscription)>,
     /// The shown Markdown's math: what it asks the helper for (#1393).
     math: math::Typesetter,
     /// The HTML document's zoom, kept across reloads of one file.
@@ -243,6 +249,7 @@ impl PreviewView {
             diff: Default::default(),
             diff_task: None,
             pdf: None,
+            video: None,
             math: math::Typesetter::default(),
             html: html::HtmlState::default(),
         }
@@ -277,6 +284,11 @@ impl PreviewView {
     /// The PDF viewer shown, if any.
     pub fn pdf(&self) -> Option<&Entity<pdf::PdfViewer>> {
         self.pdf.as_ref().map(|(_, viewer, _)| viewer)
+    }
+
+    /// The video player shown, if any.
+    pub fn video(&self) -> Option<&Entity<video::VideoPlayer>> {
+        self.video.as_ref().map(|(_, player, _)| player)
     }
 
     /// A load (or its rendition) is still running.
@@ -384,6 +396,12 @@ impl PreviewView {
             }
         }
         let changed = self.state.subject() != subject.as_ref();
+        if changed || subject.is_none() {
+            // Another file, or none (deselected, the preview hidden): the
+            // video stops and its decoders are killed now, not at the next
+            // draw, which a hidden preview never gets.
+            self.video = None;
+        }
         if changed {
             // Each picture opens at fit.
             self.zoom = ZoomView::default();
@@ -683,6 +701,19 @@ impl PreviewView {
                     return;
                 }
             } else if viewer.update(cx, |v, cx| v.key(ks, false, cx)) {
+                cx.stop_propagation();
+                return;
+            }
+        }
+        if let Some(player) = self.video().cloned() {
+            // The player's keys come first: fullscreen Left/Right seek, Space
+            // plays. With the keyboard in the player it has had them already;
+            // only Escape is left for the preview.
+            if player.read(cx).contains_focus(window, cx) {
+                if ks.key != "escape" {
+                    return;
+                }
+            } else if player.update(cx, |p, cx| p.key(ks, KeyTarget::Surface, e.is_held, cx)) {
                 cx.stop_propagation();
                 return;
             }
@@ -1550,6 +1581,54 @@ impl PreviewView {
             .into_any_element()
     }
 
+    /// The video player for the content of this load generation, made on
+    /// first draw. Its chrome cancels the app zoom fullscreen.
+    fn render_video(
+        &mut self,
+        path: &str,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let generation = self.generation;
+        if self.video.as_ref().is_none_or(|(g, _, _)| *g != generation) {
+            let name = self
+                .subject()
+                .map(|s| wire::display(&s.name))
+                .unwrap_or_default();
+            let path = path.to_string();
+            let player = cx.new(|cx| video::VideoPlayer::new(path, name, window, cx));
+            let events = cx.subscribe_in(&player, window, |this, player, event, window, cx| {
+                match *event {
+                    video::VideoEvent::ToggleFullscreen => {
+                        let on = !this.fullscreen;
+                        this.set_fullscreen(on, window, cx);
+                        // At once: the second click of a double click reads it.
+                        let on = this.fullscreen;
+                        player.update(cx, |p, _| p.set_fullscreen(on));
+                    }
+                }
+            });
+            self.video = Some((generation, player, events));
+        }
+        let (_, player, _) = self.video.as_ref().expect("made above");
+        let (fullscreen, unit) = (
+            self.fullscreen,
+            if self.fullscreen { 1.0 } else { tk.scale },
+        );
+        player.update(cx, |p, _| {
+            p.set_fullscreen(fullscreen);
+            p.unit = unit;
+        });
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(player.clone())
+            .into_any_element()
+    }
+
     /// `PreviewCsvTable.svelte`: the header row (sticky, on the solid
     /// background over a divider, semibold) above the data rows, both on
     /// one column template (`CsvPreview::column_widths`); no stripes.
@@ -1650,6 +1729,9 @@ impl PreviewView {
         if !matches!(content, PreviewContent::Pdf { .. }) {
             self.pdf = None;
         }
+        if !matches!(content, PreviewContent::Video { .. }) {
+            self.video = None;
+        }
         // New content drops the last one's math job, killing its child.
         let math_cache = AppState::get(cx).math.clone();
         self.math.sync(self.generation, &math_cache);
@@ -1728,6 +1810,7 @@ impl PreviewView {
                 self.render_html(path, view, tk, window, cx)
             }
             PreviewContent::Pdf { path } => self.render_pdf(path, tk, window, cx),
+            PreviewContent::Video { path } => self.render_video(path, tk, window, cx),
             PreviewContent::Text { text, .. } => self.render_text(text, None, false, font, tk, cx),
             PreviewContent::Code { text, tokens, .. } => {
                 self.render_text(text, tokens.as_deref(), true, font, tk, cx)
@@ -1735,9 +1818,33 @@ impl PreviewView {
         };
         let truncated = content.truncated().map(|t| t.note());
         let fullscreen_text = self.fullscreen && kind.is_some_and(|k| k.is_text());
+        let is_video = kind == Some(PreviewKind::Video);
+        let region = self.subject().map(|s| {
+            format!(
+                "Preview of {}{}",
+                wire::display(&s.name),
+                if is_video { " (video)" } else { "" }
+            )
+        });
+        // `.video-preview-marker`: the video badge 8px inside the content's
+        // top right; 52px down fullscreen, clear of the exit button. It
+        // takes no pointer events (it has no listeners).
+        let marker = is_video.then(|| {
+            let (unit, top, right) = if self.fullscreen {
+                (1.0, 52., 12.)
+            } else {
+                (tk.scale, 8. * tk.scale, 8. * tk.scale)
+            };
+            div()
+                .absolute()
+                .top(px(top))
+                .right(px(right))
+                .child(video::indicator("video-preview-marker", unit))
+        });
         div()
             .id("preview-content")
             .test_support()
+            .when_some(region, |d, region| d.aria_label(region))
             .relative()
             .flex_1()
             .min_h_0()
@@ -1755,6 +1862,7 @@ impl PreviewView {
                 }
             }))
             .child(div().flex_1().min_h_0().flex().child(body))
+            .children(marker)
             .when_some(truncated, |d, note| {
                 d.child(
                     div()

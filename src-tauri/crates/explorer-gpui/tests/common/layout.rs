@@ -575,6 +575,8 @@ pub const PREVIEW_SCROLLERS: [&str; 5] = [
 pub fn is_sideways_scroller(id: &str) -> bool {
     id == "preview-csv"
         || id == "preview-diff-lines"
+        // The video player scrolls both ways (`overflow: auto`, #972).
+        || id == "video-preview"
         || (id.starts_with("md-table") && !id.starts_with("md-table-col"))
         || (id.starts_with("md-code") && !id.starts_with("md-code-line"))
 }

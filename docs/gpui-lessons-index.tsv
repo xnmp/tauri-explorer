@@ -16,7 +16,7 @@ L:1053-context-menu-single-scale-fixed-offset	lesson	1053 — context menu opene
 L:1054-large-image-preview-lag	lesson	#1054 — Large wallpapers made the Preview pane lag	Full-res image decode on WebKitGTK main thread	preview,large image,lag,arrow keys	RULE	HONOURED-TESTED	-	preview
 L:1056-startup-crash-report-false-positive	lesson	1056: "crashed last time" on every launch	Unhandled JS rejection recorded as crash; bad event payload	crash report,launch,false positive	N/A-WEBVIEW	-	-	reports-diagnostics
 L:1057-webkit-renderer-repaint-lag	lesson	#1057 — Disabling WebKitGTK compositing made scroll, marquee and menus CPU-bound	WEBKIT_DISABLE_COMPOSITING_MODE env workaround	scroll,lag,Linux,NVIDIA	N/A-WEBVIEW	-	-	linux-desktop-integration
-L:1058-video-click-fullscreen	lesson	Video preview click toggles fullscreen	Click handler on video element	video,click,fullscreen,preview	RULE	FEATURE-NOT-PORTED	-	preview
+L:1058-video-click-fullscreen	lesson	Video preview click toggles fullscreen	Click handler on video element	video,click,fullscreen,preview	RULE	HONOURED-TESTED	-	preview
 L:1059-report-video-attachments	lesson	1059-report-video-attachments.md	Relay attachment caps and clipboard video read	report,attachment,video,clipboard	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:1061-tile-layout-delivery	lesson	Size the pane canvas in CSS, not from a deferred measurement	ResizeObserver one-frame-late geometry flash	tiles,layout,flash,fullscreen exit	N/A-WEBVIEW	-	-	file-list-views
 L:1062-context-menu-double-open	lesson	1062 — context menu appeared to load twice (blinked after opening)	WebKitGTK backdrop-filter compositor glitch	context menu,flicker,blink,backdrop	N/A-WEBVIEW	-	-	file-list-views
@@ -215,7 +215,7 @@ L:1903-windows-backdrop-inactive	lesson	#1903: Windows Acrylic/Mica went solid w
 L:1919-recycle-bin-label	lesson	#1919 — "Trash" shown on Windows instead of "Recycle Bin"	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-UNTESTED	-	trash
 L:1920-thematic-scrollbars	lesson	#1920 — Thematic scrollbars	theme tokens drive ::-webkit-scrollbar; scrollbar-width disables it	scrollbar,theme,unthemed,thin	N/A-WEBVIEW	-	-	themes-zoom
 L:1925-native-pdf-dock-oracle-hit-strip	lesson	#1925 — macOS Native UI failed after the unified resize handle	e2e oracle encoded old handle box	native UI,oracle,resize handle,macOS	N/A-INFRA	-	-	other
-L:1926-fullscreen-video-click	lesson	Fullscreen video click paused nothing and exited fullscreen	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	FEATURE-NOT-PORTED	-	preview
+L:1926-fullscreen-video-click	lesson	Fullscreen video click paused nothing and exited fullscreen	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	HONOURED-TESTED	-	preview
 L:1937-thumbnail-content-version	lesson	#1937 — Edited files kept their stale thumbnail	thumbnail cache key lacked mtime+length version	thumbnail,stale,edited,cache	RULE	HONOURED-TESTED	-	thumbnails
 L:1944-split-pane-island-corner-clip	lesson	#1944 — Square shadow wedges at split-pane island corners	ancestor clip vs rounded box-shadow	shadow,corner,wedge,split pane	N/A-WEBVIEW	-	-	tabs-panes
 L:1945-sidebar-section-menu-zoom	lesson	1945 — sidebar section menus misplaced under zoom	fixed popup coordinates scaled by CSS zoom	menu,zoom,misplaced,pointer	N/A-WEBVIEW	-	-	themes-zoom
@@ -234,7 +234,7 @@ L:1986-settings-write-before-load	lesson	#1986 — a settings write before setti
 L:1995-portal-login-deadlock	lesson	Portal backend must own its name before GTK starts	GTK startup portal call deadlocks xdg-desktop-portal	login,stall,portal,timeout,deadlock	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 L:1996-user-themes-as-stylesheet	lesson	#1996 — user themes vanished when one IPC load failed	themes loaded via swallowed IPC failure	theme,missing,fallback light,user theme	RULE	HONOURED-TESTED	-	themes-zoom
 L:2005-split-panes-shrink-to-fit	lesson	#2005 — Split panes shrink to fit; the workspace never scrolls	pane minima forced container overflow scroll	split,scrollbar,cramped,panes,shadow	RULE	HONOURED-UNTESTED	-	tabs-panes
-L:2010-fullscreen-video-double-click	lesson	#2010 — Double-clicking a fullscreen video leaves fullscreen	dblclick sequence-start fullscreen state	video,fullscreen,double click,exit	RULE	FEATURE-NOT-PORTED	-	preview
+L:2010-fullscreen-video-double-click	lesson	#2010 — Double-clicking a fullscreen video leaves fullscreen	dblclick sequence-start fullscreen state	video,fullscreen,double click,exit	RULE	HONOURED-TESTED	-	preview
 L:2011-webkit-narrow-window-containment	lesson	#2011 — Preview containment asserted a pane floor #2005 removed	e2e assertion vs soft pane minima on WebKit	flaky,webkit,narrow window,containment	N/A-WEBVIEW	-	-	tabs-panes
 L:2020-webkitgtk-254-file-drag	lesson	#2020 — WebKitGTK 2.54.4+ strips `file://` from `text/uri-list` and non-reactive `useDropTarget` epoch	WebKitGTK drag hardening and DOM drop target	drag,drop,webkitgtk,uri-list,highlight	N/A-WEBVIEW	-	-	dnd
 L:2022-gpui-fullscreen-preview-occlusion	lesson	GPUI fullscreen preview: the overlay must occlude the list (#2022)	deferred overlay without occlude() let presses reach the list below	fullscreen,overlay,click through,selection,occlude	RULE	HONOURED-TESTED	-	preview
@@ -279,7 +279,7 @@ L:602-markdown-preview-colours	lesson	Markdown preview theme colours	svelte :glo
 L:604-config-autoreload-symlinks	lesson	#604 — config autoreload follows individual symlink targets	inotify misses writes to symlink targets	symlink,dotfiles,settings,no reload	RULE	HONOURED-TESTED	-	settings
 L:605-config-autoreload-writer-ownership	lesson	#605: config autoreload needs end-to-end ownership and watcher coverage	queued same-writer write vs delayed watcher read	autoreload,revert,interleave,watcher	RULE	HONOURED-UNTESTED	-	settings
 L:606-copy-path-in-context-menu	lesson	Copy path context-menu action	path text to system clipboard, not file clipboard	copy path,clipboard,context menu	RULE	HONOURED-TESTED	-	clipboard
-L:607-video-preview-frame	lesson	Video preview frame (#607)	video frame keyed by path+mtime+size	video,preview,stale frame	RULE	FEATURE-NOT-PORTED	-	preview
+L:607-video-preview-frame	lesson	Video preview frame (#607)	video frame keyed by path+mtime+size	video,preview,stale frame	RULE	HONOURED-TESTED	-	preview
 L:608-terminal-toggle-from-focused-terminal	lesson	#608: Terminal toggle remains reachable from terminal focus	terminal chord exception in key ownership	terminal,toggle chord,stuck	RULE	HONOURED-TESTED	-	terminal
 L:609-validate-git-folder-markers	lesson	Validate Git folder markers	Validate .git via libgit2, not existence	stale .git file,false repo badge	RULE	HONOURED-TESTED	-	git-status
 L:611-scm-dispose-teardown-race	lesson	#611 — teardown must own every async pane lifecycle	Vitest teardown awaits manager dispose	vitest,teardown error,worker RPC	N/A-INFRA	-	-	other
@@ -289,7 +289,7 @@ L:650-themed-update-notice	lesson	#650 — Keep update notices on shared dialog 
 L:651-quick-open-large-directory	lesson	Quick Open in large directories	Bound results; cache walks with watcher invalidation	thousands results,repeat walk,stale cache	RULE	HONOURED-TESTED	-	quick-open
 L:660-linux-recycle-bin-launcher-fallback	lesson	Linux Recycle Bin launcher fallback	Open absolute Trash dir, not trash:/// via gio	open trash,gio,handler rejects	RULE	HONOURED-UNTESTED	-	trash
 L:661-user-report-draft-persistence	lesson	Keep unsent report text outside the dialog	Persist report draft in store	report issue,draft lost,restart	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
-L:664-video-preview-resolution	lesson	664 — Video preview resolution	Preview requests 1024px ffmpeg frame	video thumbnail,128px,blurry preview	RULE	FEATURE-NOT-PORTED	-	preview
+L:664-video-preview-resolution	lesson	664 — Video preview resolution	Preview requests 1024px ffmpeg frame	video thumbnail,128px,blurry preview	RULE	HONOURED-TESTED	-	preview
 L:666-csv-preview-table	lesson	CSV preview tables	Parse CSV records before row limit	quoted newline,csv,corrupt fields	RULE	HONOURED-TESTED	-	preview
 L:672-linux-trash-uri-dispatch	lesson	Linux trash URI dispatch is not handler success	Launcher exit != handler success	trash:///,xdg-open,FileManager1	DUP	-	-	trash
 L:675-bookmark-file-drop-destination	lesson	Bookmark file-drop destinations	Resolve bookmark row before section; dirs pin	drop on bookmark,pin folder,move	RULE	FEATURE-NOT-PORTED	-	dnd
@@ -363,7 +363,7 @@ L:817-linux-webkit-ipc-retention	lesson	#817: Linux child-window churn retained 
 L:819-release-lockfile-version-drift	lesson	#819 — Release builds must keep the cross-platform Bun lockfile	Release workflow deleted bun.lock	lockfile, release, tauri version mismatch	N/A-INFRA	-	-	other
 L:821-html-web-document-icon	lesson	HTML web-document icons	html/htm/uppercase share one glyph	html, icon, uppercase, alias	RULE	HONOURED-UNTESTED	-	file-list-views
 L:822-installed-application-chooser	lesson	#822: installed application choice	GIO app chooser, stale-result guard, modal ownership	open with, GIO, desktop entry, chooser	RULE	HONOURED-TESTED	-	open-with
-L:823-video-frame-indicator	lesson	#823: video frames need an explicit type indicator	Play badge over video thumbnail frames	video, thumbnail, badge, tiles	RULE	FEATURE-NOT-PORTED	-	thumbnails
+L:823-video-frame-indicator	lesson	#823: video frames need an explicit type indicator	Play badge over video thumbnail frames	video, thumbnail, badge, tiles	RULE	HONOURED-TESTED	-	thumbnails
 L:828-config-watch-handover-test-race	lesson	#828: Observe the replacement source before judging watcher handover	Test waited on silence instead of source event	config watch, symlink, flaky test	N/A-INFRA	-	-	watcher-refresh
 L:835-cross-window-clipboard-order-and-cut-ownership	lesson	835 — Cross-window clipboard order and Cut ownership	Process-wide ordered OS clipboard worker, cut token	clipboard, cut, ordering, external manager	RULE	HONOURED-TESTED	-	clipboard
 L:836-browser-final-gate-reliability	lesson	836 — Browser qualification must separate refresh completion from fetch feedback	Playwright test waits on wrong signal	playwright, flake, git graph, F5	N/A-INFRA	-	-	git-graph
@@ -389,8 +389,8 @@ L:938-config-watch-nested-root-retarget	lesson	Config symlink retargets can remo
 L:942-macos-renderer-loss-reload	lesson	#942 — A lost macOS renderer stayed dead, and qualification called it a pass	reload WKWebView after WebContent termination	blank window,renderer crash,macOS	N/A-WEBVIEW	-	-	macos
 L:949-atomic-update-api	lesson	Atomic update API compatibility	fetch_update deprecated, clippy -D warnings	clippy failure,rust 1.99	N/A-INFRA	-	-	other
 L:965-driver-transcript-drain	lesson	#965: Driver exit precedes transcript completion	log finalized on exit not close	lost diagnostics,write after end	N/A-INFRA	-	-	other
-L:970-bounded-native-video-preview	lesson	#970 — native video playback without whole-file buffering	loopback range server with capability	large video,memory,streaming	RULE	FEATURE-NOT-PORTED	-	preview
-L:972-minimum-video-dock-containment	lesson	Minimum video docks must retain reachable controls	controls consumed minimum dock height	clipped controls,zero stage,small dock	RULE	FEATURE-NOT-PORTED	-	preview
+L:970-bounded-native-video-preview	lesson	#970 — native video playback without whole-file buffering	loopback range server with capability	large video,memory,streaming	RULE	HONOURED-TESTED	-	preview
+L:972-minimum-video-dock-containment	lesson	Minimum video docks must retain reachable controls	controls consumed minimum dock height	clipped controls,zero stage,small dock	RULE	HONOURED-TESTED	-	preview
 L:974-search-cache-fixture-event-order	lesson	974 — Separate cache contracts from delayed native notifications	late watcher events invalidate fixture listing	flaky test,extra scan,macOS fsevents	N/A-INFRA	-	-	quick-open
 L:975-fractional-pane-scrollbars	lesson	#975 — Fractional workspace dimensions caused unnecessary scrollbar gutters	clientWidth rounding at fractional zoom	scrollbar gutter,zoom 130%,Tiles	N/A-WEBVIEW	-	-	file-list-views
 L:980-arch-installer-skipped-dependency-preparation	lesson	Arch installer skipped dependency preparation	makepkg -e skipped prepare()	build failure,missing pdfjs-dist	N/A-INFRA	-	-	other
@@ -637,7 +637,7 @@ A:220	archive	feat/517 SCM sidebar fuzzy filter: a filter that hides rows must a
 A:221	archive	fix/515 bulk-hide remote-only branches: a second filter axis, not a rewrite of the first	Remote-only hide must subtract, not rewrite selection	remote-only,branch filter,toggle	RULE	HONOURED-TESTED	-	git-graph
 A:222	archive	feat/524 standing detached-HEAD badge: the flag has to come from the repo, not from a missing branch name	head_branch null also on unborn branch	detached head,badge,unborn,init	RULE	HONOURED-TESTED	-	git-graph
 C:008ad2e29	commit	fix(dnd): restore Linux file drag on WebKitGTK 2.54.4+ and reactive drop-target epoch (#2020) (#2021)	WebKitGTK drag hardening and DOM drop target	drag,drop,webkitgtk,uri-list,highlight	N/A-WEBVIEW	-	-	dnd
-C:547c951a4	commit	fix: double-clicking a fullscreen video leaves fullscreen (#2010) (#2013)	dblclick sequence-start fullscreen state	video,fullscreen,double click,exit	RULE	FEATURE-NOT-PORTED	-	preview
+C:547c951a4	commit	fix: double-clicking a fullscreen video leaves fullscreen (#2010) (#2013)	dblclick sequence-start fullscreen state	video,fullscreen,double click,exit	RULE	HONOURED-TESTED	-	preview
 C:4bacb5aa2	commit	fix: preview containment checks the file-list floor #2005 defines (#2011) (#2012)	e2e assertion vs soft pane minima on WebKit	flaky,webkit,narrow window,containment	N/A-WEBVIEW	-	-	tabs-panes
 C:4c7370e92	commit	fix: split panes shrink to fit; the workspace never scrolls (#2005) (#2006)	pane minima forced container overflow scroll	split,scrollbar,cramped,panes,shadow	RULE	HONOURED-UNTESTED	-	tabs-panes
 C:03c98b5ed	commit	fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997)	GTK startup portal call deadlocks xdg-desktop-portal	login,stall,portal,timeout,deadlock	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
@@ -655,7 +655,7 @@ C:62876c04f	commit	fix: place sidebar section menus at the pointer under zoom (#
 C:3bda72fdb	commit	fix(website): default to the Windows EXE installer (#1948) (#1949)	website default Windows installer download	ci,flake,build,test	N/A-INFRA	-	-	website
 C:2d711c966	commit	fix: square shadow wedges at Floating Islands split-pane corners (#1944) (#1946)	ancestor clip vs rounded box-shadow	shadow,corner,wedge,split pane	N/A-WEBVIEW	-	-	tabs-panes
 C:04e3f64d7	commit	fix: reload a thumbnail when its file's contents change (#1937) (#1938)	thumbnail cache key lacked mtime+length version	thumbnail,stale,edited,cache	RULE	HONOURED-TESTED	-	thumbnails
-C:f8f41aa1b	commit	fix: clicking a fullscreen video pauses it instead of minimizing (#1926) (#1929)	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	FEATURE-NOT-PORTED	-	preview
+C:f8f41aa1b	commit	fix: clicking a fullscreen video pauses it instead of minimizing (#1926) (#1929)	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	HONOURED-TESTED	-	preview
 C:c52d99173	commit	fix: call the trash "Recycle Bin" on Windows (#1919) (#1928)	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-UNTESTED	-	trash
 C:b0664a76d	commit	fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922)	DWM backdrop needs active NCACTIVATE	mica,acrylic,blur,focus loss	RULE	FEATURE-NOT-PORTED	-	window-chrome
 C:fcc2dd9c4	commit	fix: clear plugin start failures once the package is disabled or removed (#1597) (#1915)	module-level failure map never pruned on disable	plugin alert,stale error,disabled,uninstall	RULE	HONOURED-TESTED	-	plugins
@@ -853,7 +853,7 @@ C:ea256aafe	commit	fix: move files onto bookmarked folders (#676)	move files dro
 C:5f3c50619	commit	fix: render CSV previews as tables (#667)	CSV preview as table with bounds and malformed fallback	csv,table,malformed,large	RULE	HONOURED-TESTED	-	preview
 C:3c1a121ad	commit	fix: open Linux recycle bin without trash URI (#673)	open Linux recycle bin without trash URI	trash,recycle bin,uri,open	RULE	FEATURE-NOT-PORTED	-	trash
 C:0f25eb710	commit	fix: render Markdown frontmatter properties (#671)	Markdown frontmatter properties panel	markdown,frontmatter,properties	RULE	HONOURED-TESTED	-	preview
-C:9c699ba77	commit	fix: request preview-sized video frames (#665)	request preview-sized video frames	video,frame,preview,size	RULE	FEATURE-NOT-PORTED	-	preview
+C:9c699ba77	commit	fix: request preview-sized video frames (#665)	request preview-sized video frames	video,frame,preview,size	RULE	HONOURED-TESTED	-	preview
 C:cbfeb3b48	commit	fix: fall back when Linux Recycle Bin URI is unavailable (#662)	fallback when Linux Recycle Bin URI unavailable	trash,uri,fallback	RULE	FEATURE-NOT-PORTED	-	trash
 C:a96550529	commit	fix: persist unsent report text (#663)	persist unsent report text	report,draft,lost text	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 C:beeb9d157	commit	fix(clipboard): await native copy before closing menu	await native copy before closing menu	copy,menu,clipboard,race	RULE	HONOURED-UNTESTED	-	clipboard
@@ -1083,7 +1083,7 @@ C:c7af136e4	commit	fix(windows): gate context-menu zoom fix to the Chromium engi
 C:ed335689d	commit	fix(windows): batch of explorer UX fixes	batch of Windows UX fixes (drive eject, sort, tux)	windows, drive removed, sort, history popup	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:ba7810715	commit	fix(windows): suppress console windows from drive enumeration	CREATE_NO_WINDOW on spawned processes	console window flash, drives, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:24d42625b	commit	fix(windows): make folder thumbnail photo prominent and clearly in the folder	CSS tweak of folder thumbnail	folder thumbnail, photo, prominent	N/A-WEBVIEW	-	-	thumbnails
-C:a284dfade	commit	fix(windows): ffmpeg discovery (winget glob + FFmpeg-path setting) + folder thumbnail tab visible	probe ffmpeg locations plus setting	ffmpeg, winget, thumbnails, video	RULE	FEATURE-NOT-PORTED	-	thumbnails
+C:a284dfade	commit	fix(windows): ffmpeg discovery (winget glob + FFmpeg-path setting) + folder thumbnail tab visible	probe ffmpeg locations plus setting	ffmpeg, winget, thumbnails, video	RULE	HONOURED-TESTED	-	thumbnails
 C:4d8236623	commit	fix(windows): folder thumbnail uses theme folder colour + fullscreen image centred	CSS styling of thumbnail/fullscreen image	folder thumbnail, fullscreen, centred	N/A-WEBVIEW	-	-	thumbnails
 C:dac13840a	commit	fix(windows): round-2 feedback — folder icon, fullscreen symmetry, ffmpeg detection, pointer-based tab drag	CSS tweaks plus pointer tab drag	folder icon, fullscreen, tab drag	N/A-WEBVIEW	-	-	thumbnails
 C:8f9e017a0	commit	fix(windows): address feedback — terminal cwd, fullscreen zoom, folder-in-icon, audio thumbs, miller hidden, G	batch of Windows feedback fixes	terminal cwd, audio thumbs, miller, gdrive	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
@@ -1573,7 +1573,7 @@ R:state-11	rule	Windows: titles, launch and startup: - Native window titles have
 R:state-12	rule	Windows: titles, launch and startup: - New-window address-bar focus likewise has fresh and warm paths: fresh c	launch URL vs warm dispatch after navigation	new window,address bar focus	RULE	HONOURED-TESTED	ui_windows::a_late_first_listing_keeps_what_was_typed	multi-window
 R:state-13	rule	Windows: titles, launch and startup: - Startup marks belong to one owner: `window-session` records `mount`/`se	window-session vs page marks	startup timing,marks	N/A-INFRA	-	-	startup-session
 R:state-14	rule	Previews: Preview file-kind precedence lives only in `domain/preview-kind.ts`. File loaders, image holds/cache	domain/preview-kind owns precedence, untracked reads	preview kind,double request	RULE	HONOURED-UNTESTED	-	preview
-R:state-15	rule	Previews: Video frames in `PreviewPane.svelte` come from `getVideoThumbnailData`, not the tile component. Keep	guard async result by path mtime size	video frame,stale thumbnail	RULE	FEATURE-NOT-PORTED	-	preview
+R:state-15	rule	Previews: Video frames in `PreviewPane.svelte` come from `getVideoThumbnailData`, not the tile component. Keep	guard async result by path mtime size	video frame,stale thumbnail	RULE	HONOURED-TESTED	-	preview
 R:state-16	rule	Previews: Rendering rules for previews (HTML, CSV, PDF, Markdown, image zoom, docks): `src/lib/components/CLAU	pointer	pointer	N/A-INFRA	-	-	preview
 R:domain-01	rule	Domain-layer rules: `domain/` is pure logic with no framework dependencies. Rules for domain modules that live	pure logic, pointers	index	N/A-INFRA	-	-	other
 R:domain-02	rule	Domain-layer rules: - `zoom.ts` (`fixedFromClient`, `fixedFromRect`, `fixedMenuPosition`), `marquee-rect.ts`, 	pointer	pointer	N/A-INFRA	-	-	other

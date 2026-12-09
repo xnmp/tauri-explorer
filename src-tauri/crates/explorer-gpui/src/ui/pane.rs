@@ -318,6 +318,13 @@ pub struct PaneView {
     /// The list's size as last painted, in window pixels. Layout math is
     /// in design pixels: read it through `design_viewport`.
     viewport: Rc<Cell<Size<Pixels>>>,
+    /// The viewport size the last render saw, and the folder in which a
+    /// keyboard reveal still owns the scroll position: while it does, a
+    /// resize (a dock opening, the window shrinking) reveals the cursor
+    /// again; manual wheel or pointer input, a view change and leaving the
+    /// folder release it (`L:trace-virtual-viewport`).
+    seen_viewport: Size<Pixels>,
+    reveal_owner: Option<String>,
     /// The zoom (`Tokens::scale`) and the scrollbar gutter in design
     /// pixels, as of the last render.
     zoom: f32,
@@ -490,6 +497,8 @@ impl PaneView {
             details_header_h: Rc::new(Cell::new(px(0.))),
             flow_scroll: ScrollHandle::new(),
             viewport: Rc::new(Cell::new(size(px(800.), px(600.)))),
+            seen_viewport: size(px(800.), px(600.)),
+            reveal_owner: None,
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).t.scrollbar().gutter,
             layout: None,
@@ -917,6 +926,7 @@ impl PaneView {
     }
 
     pub(crate) fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
+        self.release_reveal();
         if view != self.state.view {
             FocusRing::apply(self.client, RowFocusRing::view_switched, cx);
         }
@@ -965,6 +975,18 @@ impl PaneView {
             .iter()
             .map(|p| native(p))
             .collect()
+    }
+
+    /// A keyboard move revealed the cursor: it keeps it revealed through
+    /// resizes until manual input takes the scroll over.
+    fn reveal_cursor_by_keyboard(&mut self) {
+        self.reveal_owner = Some(self.state.path().to_string());
+        self.reveal_cursor();
+    }
+
+    /// Manual scrolling or pointer input takes the scroll position over.
+    pub(super) fn release_reveal(&mut self) {
+        self.reveal_owner = None;
     }
 
     fn reveal_cursor(&mut self) {
@@ -2298,7 +2320,7 @@ impl PaneView {
                 .is_some()
             {
                 FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
-                self.reveal_cursor();
+                self.reveal_cursor_by_keyboard();
                 cx.notify();
             }
             cx.stop_propagation();
@@ -2388,7 +2410,7 @@ impl PaneView {
                 let mut sel = self.state.selection.clone();
                 sel.move_to(&rows, m.index, m.change);
                 self.state.selection = sel;
-                self.reveal_cursor();
+                self.reveal_cursor_by_keyboard();
                 cx.notify();
                 true
             }
@@ -4190,6 +4212,12 @@ impl Render for PaneView {
         }
         self.zoom = tk.scale;
         self.gutter = tk.t.scrollbar().gutter;
+        if self.viewport.get() != self.seen_viewport {
+            self.seen_viewport = self.viewport.get();
+            if self.reveal_owner.as_deref() == Some(self.state.path()) {
+                self.reveal_cursor();
+            }
+        }
         let viewport = self.viewport.clone();
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
@@ -4231,6 +4259,12 @@ impl Render for PaneView {
             .size_full()
             .relative()
             .on_key_down(cx.listener(Self::key_down))
+            // Pointer and wheel input take the scroll position over from a
+            // keyboard reveal (`L:trace-virtual-viewport`).
+            .capture_any_mouse_down(
+                cx.listener(|this, _: &MouseDownEvent, _, _| this.release_reveal()),
+            )
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, _| this.release_reveal()))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::background_mouse_down))
             // The menu opens after the row or background has settled the
             // selection, and keeps the focus it takes: without

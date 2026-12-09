@@ -762,3 +762,24 @@ fn scrolling_under_a_still_band_reselects(cx: &mut TestAppContext) {
     assert_eq!(after, expected);
     up(cx, &fx, end);
 }
+
+/// `scaled-marquee.spec` (native, `LN:scaled-marquee`): at fractional app
+/// zooms (125 and 150%) and at 200%, in every view and both directions,
+/// the band frames the drag and selects exactly the entries it overlaps.
+/// Hit testing reads the painted window-pixel bounds, so the zoom needs no
+/// conversion; a monitor scale multiplies the same bounds and is not
+/// reproducible headless.
+#[gpui_kit::test]
+fn the_band_selects_exact_entries_at_fractional_and_double_zoom(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        for zoom in [125, 150, 200] {
+            for reverse in [false, true] {
+                acceptance(cx, view, zoom, reverse);
+            }
+        }
+    }
+}

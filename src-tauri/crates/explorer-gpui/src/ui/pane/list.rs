@@ -261,6 +261,9 @@ impl PaneView {
     /// vertical-dominant wheel scrolls sideways in whole pixels; in a short
     /// pane it scrolls the flow down instead, natively.
     fn flow_wheel(&mut self, e: &ScrollEvent, short: bool, cx: &mut Context<Self>) {
+        // The flow's own wheel stops the event, so it releases a keyboard
+        // reveal's hold on the scroll here.
+        self.release_reveal();
         // GPUI's deltas are positive up/left; the DOM's down/right.
         let (dx, dy, lines) = match e.delta {
             ScrollDelta::Pixels(p) => (-f32::from(p.x), -f32::from(p.y), false),

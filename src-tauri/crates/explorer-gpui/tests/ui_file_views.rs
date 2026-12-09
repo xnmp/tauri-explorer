@@ -1962,3 +1962,109 @@ fn a_copied_entry_keeps_its_mark_and_selection_across_views(cx: &mut TestAppCont
         "it is dimmed instead"
     );
 }
+
+/// `linked-folder-tile-size.spec` (#1044): a symlinked folder's tile icon
+/// is a real folder's size at every tile size (48, 64, 96, 128px).
+#[gpui_kit::test]
+fn a_linked_folders_tile_icon_matches_a_real_folders_at_every_size(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::thumbnails::ThumbnailSize;
+    for (size, want) in [
+        (ThumbnailSize::Small, 48.),
+        (ThumbnailSize::Medium, 64.),
+        (ThumbnailSize::Large, 96.),
+        (ThumbnailSize::XLarge, 128.),
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("Real")).unwrap();
+                fs::write(root.join("Real").join("a.md"), "x").unwrap();
+                std::os::unix::fs::symlink(root.join("Real"), root.join("Linked")).unwrap();
+            },
+            (1100., 700.),
+            |s| s.thumbnail_size = size.as_str().into(),
+        );
+        run(cx, &fx, CommandId::ViewTiles);
+        let icon = |cx: &mut TestAppContext, n: &str| {
+            find(cx, &fx, format!("icon-{}", s(&fx.root.join(n))))
+                .unwrap_or_else(|| panic!("{size:?}: {n}'s icon"))
+        };
+        let (real, linked) = (icon(cx, "Real"), icon(cx, "Linked"));
+        assert_eq!(linked.size, real.size, "{size:?}");
+        assert!(
+            (f32::from(real.size.width) - want).abs() < 1.0,
+            "{size:?}: {real:?} is {want}px"
+        );
+    }
+}
+
+/// `L:trace-virtual-viewport`: a cursor revealed by a keyboard jump stays
+/// in view when the list shrinks under it (a preview dock opening below),
+/// in Details, List and Tiles.
+#[gpui_kit::test]
+fn a_revealed_cursor_stays_in_view_when_the_list_shrinks(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture(cx, 300, (1100., 800.), |s| {
+            s.preview_pane_position = "bottom".into();
+            s.preview_pane_height = 380.;
+        });
+        run(cx, &fx, view);
+        let first = entry(cx, &fx, &name(0)).unwrap();
+        click(cx, &fx, first.center());
+        keys(cx, &fx, "ctrl-end");
+        assert_eq!(cursor(cx, &fx), Some(299));
+        let before = list_box(cx, &fx);
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        settle(cx, &fx);
+        let list = list_box(cx, &fx);
+        assert!(
+            list.size.height < before.size.height - px(100.),
+            "{view:?}: the dock shrank the list: {before:?} -> {list:?}"
+        );
+        let last = entry(cx, &fx, &name(299))
+            .unwrap_or_else(|| panic!("{view:?}: the cursor row is drawn"));
+        assert!(
+            last.top() >= list.top() - px(1.) && last.bottom() <= list.bottom() + px(1.),
+            "{view:?}: {last:?} inside {list:?}"
+        );
+        // A deliberate wheel takes the scroll over: the next resize keeps
+        // where the user scrolled to.
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        wheel_px(cx, &fx, 0., -100_000.);
+        assert!(
+            entry(cx, &fx, &name(0)).is_some(),
+            "{view:?}: wheeled to the start"
+        );
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        assert!(
+            entry(cx, &fx, &name(0)).is_some(),
+            "{view:?}: the resize kept the manual scroll"
+        );
+        if view == CommandId::ViewDetails {
+            // So does a pointer: a press on the scrollbar's track.
+            run(cx, &fx, CommandId::TogglePreviewPane);
+            keys(cx, &fx, "ctrl-end");
+            assert!(entry(cx, &fx, &name(0)).is_none());
+            let strip = with_window(cx, &fx, |w, _| {
+                w.within("details-vbar")
+                    .try_find("scrollbar-strip")
+                    .map(|e| e.bounds())
+            })
+            .expect("the rows' scrollbar");
+            click(cx, &fx, point(strip.center().x, strip.top() + px(3.)));
+            assert!(
+                entry(cx, &fx, &name(0)).is_some(),
+                "the track press scrolled up"
+            );
+            run(cx, &fx, CommandId::TogglePreviewPane);
+            assert!(
+                entry(cx, &fx, &name(0)).is_some(),
+                "the resize kept the pointer's scroll"
+            );
+        }
+    }
+}

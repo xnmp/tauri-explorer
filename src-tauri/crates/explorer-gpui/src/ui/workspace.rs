@@ -361,6 +361,10 @@ impl WorkspaceView {
             _retire_on_close: retire_on_close,
         };
         view.load_crash_notice(cx);
+        // An unreadable gpui-state.json was kept aside at start (W-R1).
+        if let Some(notice) = cx.global_mut::<AppState>().store_notice.take() {
+            view.show_toast(crate::domain::toast::ToastKind::Error, notice, cx);
+        }
         if let Some(saved) = restore_window {
             view.next_pane = 1;
             let active_tab = saved.active_tab.min(saved.tabs.len().saturating_sub(1));

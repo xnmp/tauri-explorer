@@ -24,6 +24,9 @@ pub struct AppState {
     pub settings_error: Option<String>,
     pub store: Store,
     store_path: Option<PathBuf>,
+    /// `gpui-state.json` was unusable at start: it was moved aside and the
+    /// store started fresh (W-R1). The first window toasts this, once.
+    pub store_notice: Option<String>,
     /// Writes `store` to `store_path` in snapshot order, from any thread.
     store_writer: crate::model::store::Writer,
     /// The generation of the newest snapshot handed to `store_writer`.
@@ -345,7 +348,11 @@ impl AppState {
     /// Loads `store_path` (`gpui-state.json`) and the `settings.json` beside
     /// it; `None` keeps everything in memory (tests).
     pub fn new(store_path: Option<PathBuf>) -> Self {
-        let mut store = store_path.as_deref().map(Store::load).unwrap_or_default();
+        let opened = store_path
+            .as_deref()
+            .map(|p| Store::open(p, Self::now_ms()));
+        let store_notice = opened.as_ref().and_then(|o| o.notice());
+        let mut store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;
         if let Some(store_path) = &store_path {
@@ -396,6 +403,7 @@ impl AppState {
             settings_error: None,
             store,
             store_path,
+            store_notice,
             store_writer: Default::default(),
             store_generation: 0,
             session_dirty: false,

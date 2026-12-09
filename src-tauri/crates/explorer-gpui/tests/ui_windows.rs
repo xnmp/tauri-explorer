@@ -2804,3 +2804,49 @@ fn measure_new_window_creation_to_first_paint(cx: &mut TestAppContext) {
     );
     assert!(samples_us.len() == 10);
 }
+
+/// W-R1: an unreadable `gpui-state.json` (a write torn by a second shell,
+/// a hand edit) is never silently replaced by defaults. Launch moves it
+/// aside, byte for byte, the first window says where it went, a second
+/// window does not repeat it, and the fresh state saves beside the copy.
+#[gpui_kit::test]
+fn a_corrupt_state_file_is_kept_aside_and_toasted_once(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let store = root.join("gpui-state.json");
+    let torn = br#"{"bookmarks":["/lost/unless/kept"],"recent":[{"pa"#.to_vec();
+    fs::write(&store, &torn).unwrap();
+
+    let opened = launch(cx, &store, &root);
+    let (main, ws) = opened[0].clone();
+    let kept: Vec<PathBuf> = fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().contains("gpui-state.json.corrupt-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "moved aside: {kept:?}");
+    assert_eq!(fs::read(&kept[0]).unwrap(), torn, "byte for byte");
+    let shown = toasts(cx, &ws);
+    assert!(
+        shown.iter().any(|(kind, text)| *kind == ToastKind::Error
+            && text.contains("could not be read")
+            && text.contains(&kept[0].display().to_string())),
+        "{shown:?}"
+    );
+
+    keys(cx, main, "ctrl-n");
+    let (_, second) = new_window(cx, &[main]);
+    assert!(
+        toasts(cx, &second)
+            .iter()
+            .all(|(_, text)| !text.contains("could not be read")),
+        "said once"
+    );
+    // The fresh state is written beside the kept copy, never over it.
+    cx.update(|cx| AppState::update_store(cx, |s| s.bookmarks.push("/fresh".into())));
+    assert_eq!(
+        explorer_gpui::model::store::Store::load(&store).bookmarks,
+        ["/fresh"]
+    );
+    assert_eq!(fs::read(&kept[0]).unwrap(), torn);
+}

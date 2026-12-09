@@ -88,8 +88,10 @@ pub fn init(store: AppState, cx: &mut App) {
     cx.set_global(store);
     cx.set_global(layout::ActiveLayout::default());
     theme::apply(tokens, &def.id, zoom, cx);
-    actions::bind(cx);
+    // Ahead of the command bindings, where `actions::rebind` keeps it, so
+    // a user's own binding on Tab still wins after a rebind as at startup.
     pane::bind(cx);
+    actions::bind(cx);
     open_with::bind(cx);
     image_editor::bind(cx);
     watch_settings(cx);

@@ -2851,6 +2851,46 @@ fn a_corrupt_state_file_is_kept_aside_and_toasted_once(cx: &mut TestAppContext) 
     assert_eq!(fs::read(&kept[0]).unwrap(), torn);
 }
 
+/// W-R1: a state file that exists but cannot be read (here no read
+/// permission) is not corruption. It is not moved aside, the toast says
+/// changes will not be saved, and nothing this session writes replaces it
+/// (a temp file renamed over it would need only the folder's permission).
+#[cfg(unix)]
+#[gpui_kit::test]
+fn an_unreadable_state_file_is_never_saved_over(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        return; // root reads a 000 file; the case cannot be staged
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let store = root.join("gpui-state.json");
+    let saved = br#"{"bookmarks":["/the/users/own"]}"#.to_vec();
+    fs::write(&store, &saved).unwrap();
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o000)).unwrap();
+
+    let opened = launch(cx, &store, &root);
+    let (_, ws) = opened[0].clone();
+    let shown = toasts(cx, &ws);
+    assert!(
+        shown.iter().any(|(kind, text)| *kind == ToastKind::Error
+            && text.contains("could not be read")
+            && text.contains("will not be saved")),
+        "{shown:?}"
+    );
+    cx.update(|cx| AppState::update_store(cx, |s| s.bookmarks.push("/session".into())));
+    cx.run_until_parked();
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read(&store).unwrap(), saved, "left as it was");
+    let names: Vec<String> = fs::read_dir(&root)
+        .unwrap()
+        .filter_map(|e| e.unwrap().file_name().into_string().ok())
+        .filter(|n| n.starts_with("gpui-state.json") || n.starts_with(".gpui-state.json"))
+        .collect();
+    assert_eq!(names, ["gpui-state.json"], "no copy aside, no temp file");
+}
+
 /// Starts the shell on `store` with `launch_dir` as the launch folder.
 fn launch_at(
     cx: &mut TestAppContext,

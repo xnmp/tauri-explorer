@@ -218,16 +218,21 @@ impl Store {
     }
 
     /// Opens the store for this process (`AppState::new`): a missing or
-    /// empty file is a fresh store; a file that cannot be read or parsed is
-    /// moved aside to `<name>.corrupt-<time>` before anything replaces it,
-    /// and [`Opened::set_aside`] says so, for the user to hear (W-R1).
+    /// empty file is a fresh store; a file that does not parse is moved
+    /// aside to `<name>.corrupt-<time>` before anything replaces it, and
+    /// [`Opened::set_aside`] says so, for the user to hear (W-R1). A file
+    /// that cannot be read (permissions, a folder, an I/O error) is no
+    /// evidence of corruption: it stays where it is, and
+    /// [`Opened::persist`] is false so this session never writes over it.
+    /// Temp files a crashed write left behind are swept first.
     pub fn open(path: &Path, now_ms: i64) -> Opened {
+        crate::model::atomic_file::sweep_stale_temps(path);
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Opened::fresh(Store::default());
             }
-            Err(e) => return Opened::corrupt(path, now_ms, e.to_string()),
+            Err(e) => return Opened::unreadable(path, e),
         };
         if bytes.iter().all(u8::is_ascii_whitespace) {
             return Opened::fresh(Store::default());
@@ -452,6 +457,9 @@ pub struct Opened {
     pub set_aside: Option<PathBuf>,
     /// Why the file was unusable, when it was.
     pub problem: Option<String>,
+    /// Whether this session may write the file. False when it exists but
+    /// could not be read: a save would replace contents nobody has seen.
+    pub persist: bool,
 }
 
 impl Opened {
@@ -460,6 +468,7 @@ impl Opened {
             store,
             set_aside: None,
             problem: None,
+            persist: true,
         }
     }
 
@@ -474,23 +483,40 @@ impl Opened {
                 None
             }
         };
+        // Saving is safe once the file is aside; if it could not be moved,
+        // keep it and save nothing, as for an unreadable one.
+        let persist = set_aside.is_some();
         Self {
             store: Store::default(),
             set_aside,
             problem: Some(why),
+            persist,
+        }
+    }
+
+    fn unreadable(path: &Path, e: std::io::Error) -> Self {
+        log::warn!("{} could not be read: {e}", path.display());
+        Self {
+            store: Store::default(),
+            set_aside: None,
+            problem: Some(e.to_string()),
+            persist: false,
         }
     }
 
     /// The toast for an unusable file, if there was one: where its
-    /// contents went, or that they could not be kept.
+    /// contents went, or that the file is untouched and this session's
+    /// changes will not be saved.
     pub fn notice(&self) -> Option<String> {
-        self.problem.as_ref()?;
+        let problem = self.problem.as_ref()?;
         Some(match &self.set_aside {
             Some(to) => format!(
                 "Saved bookmarks, recents and windows could not be read and were reset. The old file was kept as {}",
                 to.display()
             ),
-            None => "Saved bookmarks, recents and windows could not be read and were reset".into(),
+            None => format!(
+                "Saved bookmarks, recents and windows could not be read ({problem}). The file was left as it is, and changes in this session will not be saved"
+            ),
         })
     }
 }
@@ -694,6 +720,64 @@ mod tests {
         // A wrongly typed required field is corrupt too, not a reset.
         std::fs::write(&path, br#"{"bookmarks": 5}"#).unwrap();
         assert!(Store::open(&path, 2).set_aside.is_some());
+    }
+
+    /// An I/O error is not corruption: the file stays where it is, byte
+    /// for byte, and the session must not save over it.
+    #[test]
+    fn an_unreadable_store_is_left_alone_and_not_saved_over() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder where the file should be: reading it fails (EISDIR on
+        // Unix, access denied on Windows), never NotFound.
+        let path = dir.path().join("gpui-state.json");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("inside"), b"kept").unwrap();
+        let opened = Store::open(&path, 7);
+        assert_eq!(opened.store, Store::default());
+        assert!(!opened.persist, "nothing may replace it this session");
+        assert_eq!(opened.set_aside, None, "not moved aside");
+        assert!(path.is_dir());
+        assert_eq!(std::fs::read(path.join("inside")).unwrap(), b"kept");
+        let notice = opened.notice().expect("a notice");
+        assert!(notice.contains("will not be saved"), "{notice}");
+        let siblings: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(siblings, ["gpui-state.json"], "no corrupt copy");
+        // A parse failure still persists once the file is aside.
+        let other = dir.path().join("other.json");
+        std::fs::write(&other, b"{torn").unwrap();
+        assert!(Store::open(&other, 7).persist);
+    }
+
+    /// A write killed between creating its temp file and the rename
+    /// leaves `.<name>.tmp-<pid>-<seq>` behind; the next open sweeps it,
+    /// but never a temp file another process may be writing right now.
+    #[test]
+    fn open_sweeps_temp_files_a_crashed_write_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gpui-state.json");
+        let crashed = dir.path().join(".gpui-state.json.tmp-4242-7");
+        let in_flight = dir.path().join(".gpui-state.json.tmp-4243-1");
+        let unrelated = dir.path().join(".settings.json.tmp-4242-7");
+        for p in [&crashed, &in_flight, &unrelated] {
+            std::fs::write(p, b"{half").unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for p in [&crashed, &unrelated] {
+            std::fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        let opened = Store::open(&path, 0);
+        assert!(opened.persist && opened.notice().is_none());
+        assert!(!crashed.exists(), "an old temp file of this store goes");
+        assert!(in_flight.exists(), "a fresh one may be another writer's");
+        assert!(unrelated.exists(), "another file's temp files are not ours");
     }
 
     #[test]

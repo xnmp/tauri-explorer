@@ -359,6 +359,10 @@ impl AppState {
             .as_deref()
             .map(|p| Store::open(p, Self::now_ms()));
         let store_notice = opened.as_ref().and_then(|o| o.notice());
+        // A file that exists but could not be read is never written over:
+        // this session keeps its state in memory (W-R1).
+        let persist = opened.as_ref().is_none_or(|o| o.persist);
+        let saved_to = store_path.clone().filter(|_| persist);
         let mut store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;
@@ -373,9 +377,11 @@ impl AppState {
                 Legacy::Pending => file.save(&loaded).is_ok(),
                 Legacy::Keep => false,
             };
-            if migrated && store.legacy_settings.take().is_some() {
-                if let Err(e) = store.save(store_path) {
-                    eprintln!("explorer-gpui: failed to save state: {e}");
+            if let (true, Some(saved_to)) = (migrated, &saved_to) {
+                if store.legacy_settings.take().is_some() {
+                    if let Err(e) = store.save(saved_to) {
+                        eprintln!("explorer-gpui: failed to save state: {e}");
+                    }
                 }
             }
             settings = loaded;
@@ -409,7 +415,7 @@ impl AppState {
             settings_file,
             settings_error: None,
             store,
-            store_path,
+            store_path: saved_to,
             store_notice,
             store_writer: Default::default(),
             store_generation: 0,

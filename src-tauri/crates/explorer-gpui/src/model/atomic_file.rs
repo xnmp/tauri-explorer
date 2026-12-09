@@ -53,6 +53,45 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         })
 }
 
+/// How old a temp file must be before [`sweep_stale_temps`] takes it for
+/// a crashed write's: a live write holds its temp file for milliseconds,
+/// and another process (macOS and Windows have no single instance) may be
+/// writing one now.
+pub const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Removes the temp files [`write`] left for `path` (`.<name>.tmp-*`)
+/// when a crash stopped it before the rename, once they are older than
+/// [`STALE_TEMP_AGE`]. Best effort: an error leaves the file.
+pub fn sweep_stale_temps(path: &Path) {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return;
+    };
+    let prefix = suffixed(".", name, ".tmp-");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !starts_with(&entry.file_name(), &prefix) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE_TEMP_AGE);
+        if stale && entry.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether `name` begins with `prefix`, byte for byte on Unix.
+fn starts_with(name: &std::ffi::OsStr, prefix: &std::ffi::OsStr) -> bool {
+    name.as_encoded_bytes()
+        .starts_with(prefix.as_encoded_bytes())
+}
+
 /// Moves the unusable file at `path` aside to `<name>.corrupt-<unix ms>`
 /// (a numbered suffix if that exists) and returns where it went.
 pub fn set_aside(path: &Path, now_ms: i64) -> std::io::Result<PathBuf> {

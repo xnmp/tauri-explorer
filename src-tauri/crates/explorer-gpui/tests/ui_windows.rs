@@ -699,6 +699,45 @@ fn closing_a_window_retires_its_session_while_its_view_is_still_held(cx: &mut Te
     assert!(!owner.active(), "the closed window's session retired");
 }
 
+/// A view that outlives its closed window and records its session late
+/// (what `WorkspaceView::persist_session` does on a pane event) does not put
+/// the dead window back: the next launch restores only the open window.
+#[gpui_kit::test]
+fn a_closed_windows_late_session_record_does_not_revive_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let beta = root.join("beta");
+    fs::create_dir(&beta).unwrap();
+    let store = root.join("gpui-state.json");
+    let first = launch(cx, &store, &root);
+    let (main, main_ws) = first[0].clone();
+    keys(cx, main, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[main]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    navigate(cx, child, &child_ws, &beta);
+    let main_client = main_ws.read_with(cx, |ws, _| ws.client_id());
+
+    // `main_ws` is a strong handle: the view outlives its window.
+    cx.update_window(main, |_, w, _| w.remove_window()).unwrap();
+    settle(cx, child);
+    cx.update(|cx| {
+        let late = main_ws.read(cx).capture_window(cx);
+        AppState::record_window_session(main_client, late, cx);
+    });
+    settle(cx, child);
+
+    let saved = explorer_gpui::model::store::Store::load(&store);
+    assert_eq!(saved.session.len(), 1, "only the open window is kept");
+    assert_eq!(saved.session[0].active_path(), s(&beta));
+    drop(child_ws);
+    cx.update(|cx| cx.shutdown());
+    let mut next = cx.new_app();
+    let restored = launch(&mut next, &store, &root);
+    assert_eq!(restored.len(), 1);
+    assert_eq!(path_of(&mut next, &restored[0].1), s(&beta));
+}
+
 /// The keyboard focus ring's modality is each window's own, as each
 /// WebView window keeps its own `:focus-visible` state: moving the cursor
 /// from the keyboard in one window shows the ring there, not in the other.
@@ -1025,8 +1064,9 @@ fn session_restores_multiple_windows_and_child_windows_skip_restore(cx: &mut Tes
     assert_eq!(saved.session[1].tabs.len(), 1);
     assert_eq!(saved.session[1].active_path(), s(&beta));
 
-    // Snapshot the file before tearing down test windows (simulating app quit
-    // while both windows were open, vs closing window 1 individually first).
+    // Copies of the two-window store for the restore half below; the real
+    // quit path is `quitting_keeps_every_window_for_the_next_launch_...`.
+    // Here the windows close one by one, as the user closes them.
     let quit_store = root.join("gpui-state-quit.json");
     let cli_store = root.join("gpui-state-cli.json");
     fs::copy(&store_path, &quit_store).unwrap();
@@ -1107,6 +1147,200 @@ fn session_restores_multiple_windows_and_child_windows_skip_restore(cx: &mut Tes
             .read_with(cx, |ws, _| ws.workspace().tabs().len()),
         2
     );
+}
+
+/// Starts the shell on `store` the way `ui::run` does: a fresh `AppState`
+/// over that `gpui-state.json`, then every saved window.
+fn launch(
+    cx: &mut TestAppContext,
+    store: &Path,
+    home: &Path,
+) -> Vec<(AnyWindowHandle, Entity<WorkspaceView>)> {
+    cx.executor().allow_parking();
+    let opened = cx.update(|cx| {
+        let mut state = AppState::new(Some(store.to_path_buf()));
+        state.blocking = BlockingPool::Executor;
+        state.home = s(home);
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(None, cx)
+    });
+    for (h, _) in &opened {
+        settle(cx, *h);
+    }
+    opened
+}
+
+fn closed_stack_len(cx: &mut TestAppContext) -> usize {
+    cx.update(|cx| AppState::get(cx).closed_tabs.records().len())
+}
+
+/// Quitting (`App::shutdown`, which releases every window in turn) keeps
+/// every open window for the next launch and reopens none of them through
+/// Ctrl+Shift+T: the WebView saves each window's tabs on its way out
+/// (`saveStateNow`) and snapshots a closed tab only on Ctrl+W
+/// (`window-tabs.svelte.ts` `removeTab`), never on quit.
+#[gpui_kit::test]
+fn quitting_keeps_every_window_for_the_next_launch_and_pushes_no_closed_window(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let (alpha, beta) = (root.join("alpha"), root.join("beta"));
+    fs::create_dir(&alpha).unwrap();
+    fs::create_dir(&beta).unwrap();
+    let store = root.join("gpui-state.json");
+
+    let first = launch(cx, &store, &root);
+    let (main, main_ws) = first[0].clone();
+    run(cx, main, CommandId::NewTab);
+    navigate(cx, main, &main_ws, &alpha);
+    keys(cx, main, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[main]);
+    settle(cx, child);
+    press(cx, child, "escape");
+    navigate(cx, child, &child_ws, &beta);
+    drop((main_ws, child_ws));
+
+    cx.update(|cx| cx.shutdown());
+    cx.run_until_parked();
+
+    let saved = explorer_gpui::model::store::Store::load(&store);
+    assert_eq!(saved.session.len(), 2, "both windows kept for next launch");
+    assert_eq!(saved.session[0].tabs.len(), 2);
+    assert_eq!(saved.session[0].active_path(), s(&alpha));
+    assert_eq!(saved.session[1].active_path(), s(&beta));
+    assert!(saved.closed_tabs.is_empty(), "quitting closed no window");
+
+    let mut next = cx.new_app();
+    let restored = launch(&mut next, &store, &root);
+    assert_eq!(restored.len(), 2, "next launch restored both windows");
+    assert_eq!(path_of(&mut next, &restored[0].1), s(&alpha));
+    assert_eq!(path_of(&mut next, &restored[1].1), s(&beta));
+    assert_eq!(closed_stack_len(&mut next), 0);
+    let tabs_before = restored[0]
+        .1
+        .read_with(&mut next, |ws, _| ws.workspace().tabs().len());
+    keys(&mut next, restored[0].0, "ctrl-shift-t");
+    assert_eq!(
+        next.windows().len(),
+        2,
+        "Ctrl+Shift+T reopened no duplicate"
+    );
+    assert_eq!(
+        restored[0]
+            .1
+            .read_with(&mut next, |ws, _| ws.workspace().tabs().len()),
+        tabs_before
+    );
+}
+
+/// Session changes (every navigation and tab switch) are not written on
+/// the UI thread as they happen; a late deferred write never undoes a newer
+/// save of the same file, and quitting writes the last change before the
+/// process ends (`window-tabs.svelte.ts` coalesces its tab-state writes the
+/// same way, with `saveStateNow` on the way out).
+#[gpui_kit::test]
+fn session_writes_leave_the_ui_thread_in_order_and_quitting_writes_the_last(
+    cx: &mut TestAppContext,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let (alpha, beta, gamma) = (root.join("alpha"), root.join("beta"), root.join("gamma"));
+    for d in [&alpha, &beta, &gamma] {
+        fs::create_dir(d).unwrap();
+    }
+    let store = root.join("gpui-state.json");
+    let first = launch(cx, &store, &root);
+    let (main, ws) = first[0].clone();
+    navigate(cx, main, &ws, &alpha);
+    let on_disk = |p: &Path| explorer_gpui::model::store::Store::load(p);
+    assert_eq!(on_disk(&store).session[0].active_path(), s(&alpha));
+
+    let client = ws.read_with(cx, |ws, _| ws.client_id());
+    let snapshot = |cx: &mut TestAppContext, path: &Path| {
+        let path = s(path);
+        ws.read_with(cx, |ws, cx| ws.capture_window(cx).with_override_path(&path))
+    };
+    let at_beta = snapshot(cx, &beta);
+    cx.update(|cx| AppState::record_window_session(client, at_beta, cx));
+    assert_eq!(
+        on_disk(&store).session[0].active_path(),
+        s(&alpha),
+        "the session change was not written on the UI thread"
+    );
+    // A synchronous save lands before that deferred write runs.
+    let bookmark = s(&gamma);
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            st.add_bookmark(&bookmark);
+        })
+    });
+    cx.run_until_parked();
+    let saved = on_disk(&store);
+    assert!(saved.is_bookmarked(&bookmark), "the newer save survived");
+    assert_eq!(saved.session[0].active_path(), s(&beta));
+
+    // Quitting right after a change still writes it.
+    let at_gamma = snapshot(cx, &gamma);
+    drop(ws);
+    cx.update(|cx| {
+        AppState::record_window_session(client, at_gamma, cx);
+        cx.shutdown();
+    });
+    // Written before shutdown returned, not by a task the exit would race.
+    let saved = on_disk(&store);
+    assert_eq!(saved.session.len(), 1);
+    assert_eq!(saved.session[0].active_path(), s(&gamma));
+    assert!(saved.is_bookmarked(&bookmark));
+}
+
+/// Closing the last window, by its close button or by Ctrl+W on its last
+/// tab, leaves it restorable exactly once: the next launch reopens it from
+/// the session, so it is not also on the closed-window stack where
+/// Ctrl+Shift+T would open it a second time.
+#[gpui_kit::test]
+fn closing_the_last_window_leaves_it_restorable_once(cx: &mut TestAppContext) {
+    for how in ["close button", "ctrl-w"] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let alpha = root.join("alpha");
+        fs::create_dir(&alpha).unwrap();
+        let store = root.join("gpui-state.json");
+
+        let mut app = cx.new_app();
+        let first = launch(&mut app, &store, &root);
+        let (main, main_ws) = first[0].clone();
+        navigate(&mut app, main, &main_ws, &alpha);
+        if how == "ctrl-w" {
+            app.simulate_keystrokes(main, "ctrl-w");
+        } else {
+            app.update_window(main, |_, w, _| w.remove_window())
+                .unwrap();
+        }
+        drop(main_ws);
+        app.run_until_parked();
+        assert!(app.windows().is_empty(), "{how}: the window closed");
+        app.update(|cx| cx.shutdown());
+
+        let saved = explorer_gpui::model::store::Store::load(&store);
+        assert_eq!(saved.session.len(), 1, "{how}: kept for next launch");
+        assert_eq!(saved.session[0].active_path(), s(&alpha));
+        assert!(
+            saved.closed_tabs.is_empty(),
+            "{how}: not also on the closed-window stack"
+        );
+
+        let mut next = cx.new_app();
+        let restored = launch(&mut next, &store, &root);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(path_of(&mut next, &restored[0].1), s(&alpha));
+        keys(&mut next, restored[0].0, "ctrl-shift-t");
+        assert_eq!(next.windows().len(), 1, "{how}: no duplicate window");
+        next.update(|cx| cx.shutdown());
+    }
 }
 
 /// `A:122`: closing a tab in window A is immediately visible and restorable

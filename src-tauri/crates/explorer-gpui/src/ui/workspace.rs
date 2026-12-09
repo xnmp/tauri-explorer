@@ -998,23 +998,28 @@ impl WorkspaceView {
 
     /// Snapshots and closes tab `index`; closes the window when it was the
     /// last tab, marking the record `from_closed_window = true` (`d9c8e661a`).
+    /// The last tab of the last window is not pushed: closing it ends the
+    /// app, and the next launch restores it from the session
+    /// ([`AppState::window_closed`]), so Ctrl+Shift+T must not reopen it too.
     fn close_tab_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((saved, peeks)) = self.capture_tab(index, cx) else {
             return;
         };
         let is_last = self.model.tabs().len() <= 1;
-        let seq = AppState::next_close_seq(cx);
-        AppState::push_closed_tab(
-            ClosedTabRecord {
-                tab: saved,
-                closed_at: index,
-                from_closed_window: is_last,
-                window_tabs: None,
-                closed_seq: seq,
-            },
-            peeks,
-            cx,
-        );
+        if !is_last || AppState::other_windows_open(self.client, cx) {
+            let seq = AppState::next_close_seq(cx);
+            AppState::push_closed_tab(
+                ClosedTabRecord {
+                    tab: saved,
+                    closed_at: index,
+                    from_closed_window: is_last,
+                    window_tabs: None,
+                    closed_seq: seq,
+                },
+                peeks,
+                cx,
+            );
+        }
         if is_last {
             AppState::mark_window_closing(self.client, cx);
             cx.global_mut::<AppState>()

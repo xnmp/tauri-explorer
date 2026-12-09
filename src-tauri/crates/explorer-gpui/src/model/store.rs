@@ -225,15 +225,12 @@ impl Store {
 
     /// Atomic write (temp file + rename).
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(
-            &tmp,
-            serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?,
-        )?;
-        std::fs::rename(tmp, path)
+        write_atomic(path, &self.to_bytes()?)
+    }
+
+    /// The file's contents for this state.
+    pub fn to_bytes(&self) -> std::io::Result<Vec<u8>> {
+        serde_json::to_vec_pretty(self).map_err(std::io::Error::other)
     }
 
     pub fn is_bookmarked(&self, path: &str) -> bool {
@@ -404,6 +401,38 @@ impl Store {
             .take(recent_count)
             .map(|(_, p)| p.to_string())
             .collect()
+    }
+}
+
+/// Temp file + rename, so a reader never sees half a file.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(tmp, path)
+}
+
+/// Writes snapshots of `gpui-state.json` in the order they were taken,
+/// from whichever thread: a snapshot older than the one already on disk is
+/// dropped, so a deferred write finishing late never undoes a newer one.
+/// Callers number snapshots with increasing generations.
+#[derive(Clone, Default)]
+pub struct Writer {
+    written: std::sync::Arc<std::sync::Mutex<u64>>,
+}
+
+impl Writer {
+    /// Writes `bytes` unless a newer generation is already on disk.
+    pub fn write(&self, path: &Path, bytes: &[u8], generation: u64) -> std::io::Result<()> {
+        let mut written = self.written.lock().unwrap_or_else(|e| e.into_inner());
+        if generation <= *written {
+            return Ok(());
+        }
+        write_atomic(path, bytes)?;
+        *written = generation;
+        Ok(())
     }
 }
 
@@ -599,5 +628,28 @@ mod tests {
         assert_eq!(rows[0].1, "/home/u/Downloads");
         assert!(s.add_bookmark("/p") && !s.add_bookmark("/p"));
         assert!(s.remove_bookmark("/p") && !s.remove_bookmark("/p"));
+    }
+
+    #[test]
+    fn writer_never_replaces_a_newer_snapshot_with_an_older_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("gpui-state.json");
+        let w = Writer::default();
+        w.write(&path, b"two", 2).unwrap();
+        w.write(&path, b"one", 1).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"two",
+            "late older write dropped"
+        );
+        w.write(&path, b"two again", 2).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        w.clone().write(&path, b"three", 3).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"three",
+            "clones share order"
+        );
+        assert!(!path.with_extension("json.tmp").exists());
     }
 }

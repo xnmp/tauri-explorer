@@ -24,6 +24,17 @@ pub struct AppState {
     pub settings_error: Option<String>,
     pub store: Store,
     store_path: Option<PathBuf>,
+    /// Writes `store` to `store_path` in snapshot order, from any thread.
+    store_writer: crate::model::store::Writer,
+    /// The generation of the newest snapshot handed to `store_writer`.
+    store_generation: u64,
+    /// `store.session` changed since the file last got it: a deferred write
+    /// is scheduled ([`AppState::record_window_session`]).
+    session_dirty: bool,
+    /// The app is quitting (`App::shutdown` ran the quit observers): the
+    /// windows it now releases are not closed by the user, so they stay in
+    /// the session and none enters the closed-window stack.
+    pub(crate) quitting: bool,
     pub home: String,
     /// The file clipboard as last observed (`ui::clipboard` keeps it).
     pub clipboard: crate::domain::clipboard::Mirror,
@@ -385,6 +396,10 @@ impl AppState {
             settings_error: None,
             store,
             store_path,
+            store_writer: Default::default(),
+            store_generation: 0,
+            session_dirty: false,
+            quitting: false,
             home,
             clipboard: Default::default(),
             image_pastes: Default::default(),
@@ -655,11 +670,76 @@ impl AppState {
     pub fn update_store(cx: &mut App, f: impl FnOnce(&mut Store)) {
         let state = cx.global_mut::<AppState>();
         f(&mut state.store);
-        if let Some(path) = &state.store_path {
-            if let Err(e) = state.store.save(path) {
-                eprintln!("explorer-gpui: failed to save state: {e}");
-            }
+        state.save_store_now();
+    }
+
+    /// Writes the whole store now, on this thread. It carries the latest
+    /// session too, so a deferred session write is no longer needed.
+    fn save_store_now(&mut self) {
+        let Some(path) = self.store_path.clone() else {
+            return;
+        };
+        self.session_dirty = false;
+        self.store_generation += 1;
+        let written = self.store.to_bytes().and_then(|bytes| {
+            self.store_writer
+                .write(&path, &bytes, self.store_generation)
+        });
+        if let Err(e) = written {
+            eprintln!("explorer-gpui: failed to save state: {e}");
         }
+    }
+
+    /// Writes the session changes recorded during this effect cycle off the
+    /// UI thread, once: navigation and tab switches record the session
+    /// often, and a whole-file write each time stalled the UI thread. The
+    /// snapshot is taken here, so a newer one written meanwhile (any
+    /// [`AppState::update_store`], or quitting) is never overwritten by it.
+    fn schedule_session_write(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        if state.session_dirty || state.store_path.is_none() {
+            state.session_dirty = true;
+            return;
+        }
+        state.session_dirty = true;
+        cx.defer(|cx| {
+            let state = cx.global_mut::<AppState>();
+            if !std::mem::take(&mut state.session_dirty) {
+                return; // a synchronous save already carried it
+            }
+            let Some(path) = state.store_path.clone() else {
+                return;
+            };
+            let bytes = match state.store.to_bytes() {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    eprintln!("explorer-gpui: failed to save state: {e}");
+                    return;
+                }
+            };
+            state.store_generation += 1;
+            let generation = state.store_generation;
+            let writer = state.store_writer.clone();
+            AppState::spawn_blocking(cx, move || {
+                if let Err(e) = writer.write(&path, &bytes, generation) {
+                    eprintln!("explorer-gpui: failed to save state: {e}");
+                }
+            })
+            .detach();
+        });
+    }
+
+    /// The app is quitting (an `on_app_quit` observer, which runs before
+    /// GPUI releases the windows): from now on window closes keep the
+    /// session as it is and push nothing onto the closed-window stack, and
+    /// the latest session is written before the process ends.
+    pub fn app_quitting(cx: &mut App) {
+        if !cx.has_global::<AppState>() {
+            return;
+        }
+        let state = cx.global_mut::<AppState>();
+        state.quitting = true;
+        state.save_store_now();
     }
 
     /// Allocates the next monotonic close sequence across panes, tabs and
@@ -698,12 +778,18 @@ impl AppState {
 
     /// Updates window `client`'s session snapshot and persists all live
     /// windows to `store.session`.
+    /// A view that outlives its window (a strong handle elsewhere) is
+    /// ignored once the window has closed, so it cannot put the dead window
+    /// back into the session; so is everything after quitting began.
     pub fn record_window_session(
         client: u64,
         snapshot: crate::domain::window_session::SavedWindow,
         cx: &mut App,
     ) {
         let state = cx.global_mut::<AppState>();
+        if state.quitting || !state.windows.contains_key(&client) {
+            return;
+        }
         if !state.window_order.contains(&client) {
             state.window_order.push(client);
         }
@@ -715,12 +801,19 @@ impl AppState {
             .collect();
         if !session.is_empty() && state.store.session != session {
             state.store.session = session;
-            if let Some(path) = &state.store_path {
-                if let Err(e) = state.store.save(path) {
-                    eprintln!("explorer-gpui: failed to save state: {e}");
-                }
-            }
+            AppState::schedule_session_write(cx);
         }
+    }
+
+    /// Whether an explorer window other than `client` is open and not
+    /// closing: when none is, `client` closing ends the app, and the next
+    /// launch restores it from the session rather than the closed stack.
+    pub fn other_windows_open(client: u64, cx: &App) -> bool {
+        let state = Self::get(cx);
+        state
+            .window_order
+            .iter()
+            .any(|&id| id != client && state.windows.get(&id).is_some_and(|e| !e.closing))
     }
 
     /// Whether `client` is currently registered in the live window registry.
@@ -850,15 +943,19 @@ impl AppState {
             });
         }
         match current {
-            Some((source, _)) => crate::domain::tab_transfer::release_target(&rects, source, sx, sy),
+            Some((source, _)) => {
+                crate::domain::tab_transfer::release_target(&rects, source, sx, sy)
+            }
             None => crate::domain::tab_transfer::window_at_screen_pos(&rects, sx, sy),
         }
     }
 
     /// Retires window `client` from the live session registry when it closes.
-    /// Pushes a closed-window snapshot unless already recorded or closed due
-    /// to a last-tab transfer. Preserves `store.session` when the last window
-    /// closes so reopening the app restores it.
+    /// While other windows stay open, pushes a closed-window snapshot (unless
+    /// already recorded, or closed by a last-tab transfer) and drops the
+    /// window from `store.session`. The last window to close stays in the
+    /// session for the next launch and is not pushed, so it is restorable
+    /// once; quitting (which releases every window) changes neither.
     pub fn window_closed(client: u64, cx: &mut App) {
         if !cx.has_global::<AppState>() {
             return;
@@ -871,12 +968,16 @@ impl AppState {
             let transferred = state.close_by_transfer.remove(&client);
             state.window_order.retain(|&id| id != client);
             let snapshot = state.live_sessions.remove(&client);
+            if state.quitting {
+                return;
+            }
             let remaining: Vec<_> = state
                 .window_order
                 .iter()
                 .filter_map(|id| state.live_sessions.get(id).cloned())
                 .collect();
-            (snapshot, !recorded && !transferred, remaining)
+            let last = remaining.is_empty();
+            (snapshot, !recorded && !transferred && !last, remaining)
         };
         if should_record {
             if let Some(win) = snapshot {

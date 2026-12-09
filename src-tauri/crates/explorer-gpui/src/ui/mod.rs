@@ -92,6 +92,13 @@ pub fn init(store: AppState, cx: &mut App) {
     recovery::start(cx);
     plugins::start(cx);
     drain_plugin_events(cx);
+    // Before GPUI releases the windows on quit: they are not being closed
+    // by the user (`AppState::window_closed`).
+    cx.on_app_quit(|cx| {
+        AppState::app_quitting(cx);
+        async {}
+    })
+    .detach();
 }
 
 /// The plugin host's events (`installed_plugins::PluginHost`): a package

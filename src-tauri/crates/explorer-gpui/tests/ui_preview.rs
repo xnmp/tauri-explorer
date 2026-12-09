@@ -1997,6 +1997,63 @@ fn a_revisited_image_shows_at_once_until_the_preview_hides(cx: &mut TestAppConte
     assert!(image_cached(cx, &pic2), "reloaded");
 }
 
+/// Writes a `w`×`h` 32-bit BMP (`w`·`h` = 20 keeps the file size) to
+/// `path`, modified `nanos` past one fixed second.
+fn same_second_bmp(path: &Path, (w, h): (u32, u32), nanos: u32) {
+    image::RgbaImage::from_pixel(w, h, image::Rgba([200, 30, 30, 255]))
+        .save_with_format(path, image::ImageFormat::Bmp)
+        .unwrap();
+    let at = std::time::UNIX_EPOCH + Duration::new(1_700_000_000, nanos);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(at)
+        .unwrap();
+}
+
+/// Lesson 2046: a rewrite in the same second that keeps the file's size is
+/// still a new version. The pane shows it, whether the file is on screen or
+/// revisited from the cache.
+#[gpui_kit::test]
+fn a_same_second_same_size_rewrite_shows_the_new_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bmp = fx.root.join("same.bmp");
+    same_second_bmp(&bmp, (4, 5), 100_000_000);
+    let first = fs::metadata(&bmp).unwrap().len();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "same");
+    assert_eq!(pixels_row(cx, &fx).as_deref(), Some("4 \u{d7} 5"));
+
+    // Revisited after the rewrite.
+    select(cx, &fx, "pic2");
+    same_second_bmp(&bmp, (5, 4), 900_000_000);
+    assert_eq!(fs::metadata(&bmp).unwrap().len(), first, "same size");
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    select(cx, &fx, "same");
+    assert_eq!(
+        pixels_row(cx, &fx).as_deref(),
+        Some("5 \u{d7} 4"),
+        "the revisit is the new version"
+    );
+
+    // Rewritten while shown.
+    same_second_bmp(&bmp, (4, 5), 500_000_000);
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        pixels_row(cx, &fx).as_deref(),
+        Some("4 \u{d7} 5"),
+        "the shown file reloads"
+    );
+}
+
 /// `preview-image-revisit.spec.ts`: a revisit draws what was shown, with no
 /// busy frame: the docked rendition docked, the original fullscreen (also
 /// when fullscreen steps back to it), and the rendition again once docked.

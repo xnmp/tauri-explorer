@@ -1735,7 +1735,7 @@ fn spinner(tk: &Tokens) -> impl IntoElement {
 
 /// The version a remembered picture is keyed by.
 fn image_version(subject: &PreviewSubject) -> preview_image_cache::Version {
-    (subject.size, subject.mtime_secs)
+    (subject.size, subject.mtime_secs, subject.mtime_nanos)
 }
 
 /// The resize source for `position`: its spec and the raw stored size of

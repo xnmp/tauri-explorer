@@ -1075,6 +1075,7 @@ impl PaneState {
                         is_dir: row.is_dir(),
                         size: row.size(),
                         mtime_secs: row.mtime_secs(),
+                        mtime_nanos: row.mtime_subsec_nanos(),
                         path: p,
                     }))
                 })

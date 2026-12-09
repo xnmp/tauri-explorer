@@ -23,6 +23,9 @@ pub struct PreviewSubject {
     pub is_dir: bool,
     pub size: u64,
     pub mtime_secs: Option<i64>,
+    /// Nanoseconds past `mtime_secs`: a same-second, same-size rewrite is
+    /// a new version too (lesson 2046).
+    pub mtime_nanos: u32,
 }
 
 impl PreviewSubject {
@@ -507,6 +510,7 @@ mod tests {
             is_dir,
             size: meta.map_or(0, |m| m.len()),
             mtime_secs: Some(1),
+            mtime_nanos: 0,
         }
     }
 
@@ -517,6 +521,7 @@ mod tests {
             is_dir: false,
             size: 1,
             mtime_secs: Some(1),
+            mtime_nanos: 0,
         }
     }
 
@@ -868,6 +873,7 @@ mod tests {
             is_dir: false,
             size: 0,
             mtime_secs: None,
+            mtime_nanos: 0,
         };
         assert_eq!(
             load(&missing),

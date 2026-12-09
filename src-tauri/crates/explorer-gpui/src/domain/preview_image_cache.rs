@@ -20,8 +20,10 @@
 //! under the same path. The cache is bounded by entries and by decoded
 //! pixels; the most recent entry (the one on screen) is never evicted.
 
-/// A file version: its size and modification time.
-pub type Version = (u64, Option<i64>);
+/// A file version: its size and modification time, in whole seconds and
+/// the nanoseconds past them (lesson 2046: a same-second, same-size
+/// rewrite is a new version).
+pub type Version = (u64, Option<i64>, u32);
 
 /// Which picture of a file an entry holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,8 +235,8 @@ mod tests {
         }
     }
 
-    const V1: Version = (100, Some(1));
-    const V2: Version = (120, Some(2));
+    const V1: Version = (100, Some(1), 0);
+    const V2: Version = (120, Some(2), 0);
 
     #[test]
     fn a_remembered_picture_hits_for_its_version_only() {
@@ -252,6 +254,11 @@ mod tests {
             c.lookup("/a.png", V2, &[Variant::Original]),
             None,
             "changed file"
+        );
+        assert_eq!(
+            c.lookup("/a.png", (100, Some(1), 900), &[Variant::Original]),
+            None,
+            "a same-second, same-size rewrite (lesson 2046)"
         );
         assert_eq!(c.lookup("/b.png", V1, &[Variant::Original]), None);
     }

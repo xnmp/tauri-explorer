@@ -293,21 +293,25 @@ mod tests {
             let coverage = Arc::new(coverage);
             let (entered, release) = native.block_successful_watch_once(root.path());
             let cancelled = Arc::new(AtomicBool::new(false));
-            let waiter = std::thread::spawn({
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            std::thread::spawn({
                 let (coverage, cancelled) = (coverage.clone(), cancelled.clone());
                 let path = root.path().to_path_buf();
-                move || coverage.ensure_watched_cancellable(&path, cancelled)
+                move || {
+                    let _ = done_tx.send(coverage.ensure_watched_cancellable(&path, cancelled));
+                }
             });
             entered
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("the registration started");
             cancelled.store(true, Ordering::Release);
-            let started = std::time::Instant::now();
-            // Still blocked: the cancelled waiter must not wait for it.
-            let covered = waiter.join().unwrap();
-            assert!(!covered, "a cancelled search is not covered");
-            assert!(started.elapsed() < std::time::Duration::from_secs(5));
+            // Still blocked: the cancelled waiter must not wait for it. A
+            // bounded wait, so a waiter that does fails the test instead of
+            // hanging it (the gate is released either way).
+            let returned = done_rx.recv_timeout(std::time::Duration::from_secs(5));
             release.send(()).unwrap();
+            let covered = returned.expect("a cancelled waiter returns without the registration");
+            assert!(!covered, "a cancelled search is not covered");
             // Let the observation's worker finish the late registration.
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             while std::time::Instant::now() < deadline && coverage.is_watched(root.path()) {

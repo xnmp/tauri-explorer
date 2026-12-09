@@ -1222,7 +1222,7 @@ fn quitting_keeps_every_window_for_the_next_launch_and_pushes_no_closed_window(
     assert_eq!(closed_stack_len(&mut next), 0);
     let tabs_before = restored[0]
         .1
-        .read_with(&mut next, |ws, _| ws.workspace().tabs().len());
+        .read_with(&next, |ws, _| ws.workspace().tabs().len());
     keys(&mut next, restored[0].0, "ctrl-shift-t");
     assert_eq!(
         next.windows().len(),
@@ -1232,7 +1232,7 @@ fn quitting_keeps_every_window_for_the_next_launch_and_pushes_no_closed_window(
     assert_eq!(
         restored[0]
             .1
-            .read_with(&mut next, |ws, _| ws.workspace().tabs().len()),
+            .read_with(&next, |ws, _| ws.workspace().tabs().len()),
         tabs_before
     );
 }

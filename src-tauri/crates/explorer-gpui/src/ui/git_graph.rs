@@ -445,7 +445,12 @@ impl GitGraphView {
             avatar_prefs: (false, false),
             _avatars: {
                 let viewer = cx.entity_id();
-                cx.on_release(move |_, cx| crate::ui::avatars::forget(viewer, cx))
+                crate::ui::git_pr::show(root, cx);
+                let shown = root.to_string();
+                cx.on_release(move |_, cx| {
+                    crate::ui::avatars::forget(viewer, cx);
+                    crate::ui::git_pr::hide(&shown, cx);
+                })
             },
             modal: None,
             overlay_menu: None,

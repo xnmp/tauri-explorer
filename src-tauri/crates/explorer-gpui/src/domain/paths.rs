@@ -265,6 +265,41 @@ pub fn filter_suggestions<'a>(
     out
 }
 
+/// One spelling per folder, for comparison only (`nativeDirectoryKey`,
+/// `domain/path.ts`): a POSIX path keeps its backslashes (legal name
+/// characters) and loses only trailing `/`; anything else takes
+/// `directoryKey`'s rules — `/` separators, no trailing `/`, and Windows
+/// paths (`C:`, UNC) case-folded except a WSL share's Linux suffix.
+pub fn directory_key(path: &str) -> String {
+    fn strip_trailing(path: String) -> String {
+        if path.len() > 1 && path.ends_with('/') {
+            path.trim_end_matches('/').to_string()
+        } else {
+            path
+        }
+    }
+    if path.starts_with('/') && !path.starts_with("//") {
+        return strip_trailing(path.to_string());
+    }
+    let norm = strip_trailing(path.replace('\\', "/"));
+    for host in ["//wsl$", "//wsl.localhost"] {
+        let named = norm
+            .get(..host.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(host));
+        let at_boundary = matches!(norm.as_bytes().get(host.len()), None | Some(b'/'));
+        if named && at_boundary {
+            return format!("{host}{}", &norm[host.len()..]);
+        }
+    }
+    let bytes = norm.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if drive || norm.starts_with("//") {
+        norm.to_lowercase()
+    } else {
+        norm
+    }
+}
+
 #[cfg(test)]
 mod nav_bar_tests {
     use super::*;
@@ -285,6 +320,39 @@ mod nav_bar_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directory_keys_spell_each_folder_once() {
+        assert_eq!(directory_key("/home/u/repo/"), "/home/u/repo");
+        assert_eq!(directory_key("/home/u/repo"), "/home/u/repo");
+        assert_eq!(directory_key("/"), "/");
+        assert_ne!(
+            directory_key("/home/U"),
+            directory_key("/home/u"),
+            "POSIX keeps case"
+        );
+        assert_eq!(
+            directory_key("/a\\b"),
+            "/a\\b",
+            "a POSIX backslash is a name character"
+        );
+        assert_eq!(directory_key("C:\\Users\\Me\\Repo\\"), "c:/users/me/repo");
+        assert_eq!(directory_key("c:/users/me/repo"), "c:/users/me/repo");
+        assert_eq!(directory_key("\\\\Server\\Share"), "//server/share");
+        assert_eq!(
+            directory_key("\\\\WSL.localhost\\Ubuntu\\home\\Me"),
+            "//wsl.localhost/Ubuntu/home/Me",
+            "the WSL host folds, its Linux suffix keeps case"
+        );
+        assert_eq!(directory_key("//wsl$/Ubuntu/X/"), "//wsl$/Ubuntu/X");
+        assert_eq!(directory_key("//wsl$x/Y"), "//wsl$x/y", "not a WSL host");
+        assert_eq!(directory_key(""), "");
+        assert_eq!(
+            directory_key("//\u{212A}sl$/X"),
+            "//\u{212A}sl$/x".to_lowercase(),
+            "a non-ASCII look-alike is not the WSL host"
+        );
+    }
 
     #[test]
     fn parents_and_basenames() {

@@ -16,6 +16,7 @@ use common::graph::*;
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::model::github::{MergeMethod, PrRequest};
 use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::git_pr;
 use gpui_kit::{AppContext as _, TestAppContext};
 
 struct Prs {
@@ -285,6 +286,19 @@ fn a_queued_merge_remains_an_open_pr_and_never_claims_it_merged(cx: &mut TestApp
     assert!(strip.contains("Merge requested for PR #15"));
     assert!(!strip.contains("merged"));
     assert!(exists(cx, fx, &badge(&t.hotfix, 15)));
+}
+
+/// A repository's PR state is kept while a graph shows it, whatever the
+/// spelling of its root, and becomes evictable once the graph closes.
+#[gpui_kit::test]
+fn a_shown_graph_keeps_its_repositorys_pr_state(cx: &mut TestAppContext) {
+    let t = prs(cx, FakeGitHub::with_prs(default_prs()));
+    let fx = &t.fx;
+    let spelled = format!("{}/", wire(&fx.root));
+    assert!(cx.update(|cx| git_pr::shown(&spelled, cx)));
+    run(cx, fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, fx, "git-graph"));
+    assert!(!cx.update(|cx| git_pr::shown(&spelled, cx)));
 }
 
 #[gpui_kit::test]

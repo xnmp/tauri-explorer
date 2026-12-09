@@ -25,6 +25,10 @@ pub struct Process {
     pub exe_dir: Option<PathBuf>,
     /// `$APPDIR`, set inside an AppImage.
     pub appdir: Option<PathBuf>,
+    /// `$OWD`, the folder an AppImage was started from: AppRun changes
+    /// into `$APPDIR/usr` first, so a relative path argument is this
+    /// folder's. Only read when `$APPIMAGE` is set too.
+    pub owd: Option<PathBuf>,
     pub home: Option<PathBuf>,
 }
 
@@ -37,7 +41,27 @@ impl Process {
                 .ok()
                 .and_then(|p| p.parent().map(Path::to_path_buf)),
             appdir: std::env::var_os("APPDIR").map(PathBuf::from),
+            owd: std::env::var_os("APPIMAGE")
+                .and(std::env::var_os("OWD"))
+                .map(PathBuf::from)
+                .filter(|owd| owd.is_absolute()),
             home: dirs::home_dir(),
+        }
+    }
+
+    /// The folder a relative path argument is relative to: where the user
+    /// started the AppImage, else the working directory.
+    fn relative_base(&self) -> Option<&Path> {
+        self.owd.as_deref().or(self.cwd.as_deref())
+    }
+
+    /// A path argument (wire text) made absolute against
+    /// [`Self::relative_base`].
+    fn absolute(&self, arg: &str) -> PathBuf {
+        let path = crate::domain::wire::native(arg);
+        match self.relative_base() {
+            Some(base) if path.is_relative() => base.join(path),
+            _ => path,
         }
     }
 
@@ -49,36 +73,44 @@ impl Process {
     }
 }
 
-/// The launch folder for the arguments after the program name (the
-/// Tauri shell's `launch_dir`): the path argument, canonicalised when it
-/// exists, else the working directory unless it is a launcher artifact.
-/// `None` leaves the choice to the session (or home).
+/// The command line after the program name as wire text (ADR 0031): a
+/// non-UTF-8 argument names the same file instead of panicking
+/// `std::env::args`.
+pub fn wire_args<I>(args: I) -> Vec<String>
+where
+    I: IntoIterator<Item = std::ffi::OsString>,
+{
+    args.into_iter()
+        .map(|arg| crate::domain::wire::name_to_wire(&arg))
+        .collect()
+}
+
+/// The launch folder for the arguments after the program name, as wire
+/// text (the Tauri shell's `launch_dir`): the path argument, canonicalised
+/// when it exists, else the working directory unless it is a launcher
+/// artifact. `None` leaves the choice to the session (or home).
 pub fn launch_dir<I, S>(args: I, process: &Process) -> Option<String>
 where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
     match super::launch_args::parse(args).path {
-        Some(path) => {
-            let joined = match process.cwd.as_deref() {
-                Some(cwd) if Path::new(&path).is_relative() => cwd.join(&path),
-                _ => PathBuf::from(&path),
-            };
-            Some(
-                std::fs::canonicalize(&joined)
-                    .map(|c| crate::domain::wire::to_wire(&c))
-                    .unwrap_or(path),
-            )
-        }
-        None => process.meaningful_cwd().map(|cwd| {
-            crate::domain::wire::to_wire(&std::fs::canonicalize(cwd).unwrap_or(cwd.to_path_buf()))
-        }),
+        Some(path) => Some(canonical(&process.absolute(&path))),
+        None => process.meaningful_cwd().map(canonical),
     }
 }
 
+/// `path` canonicalised when it exists, as plain wire text: never a
+/// Windows `\\?\` path, which the session and home would not match.
+fn canonical(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::domain::wire::without_verbatim_prefix(&crate::domain::wire::to_wire(&resolved))
+        .into_owned()
+}
+
 /// What this launch asks of a running instance (`resolve_request`): the
-/// path argument made absolute against this process's working directory,
-/// else that directory, else (a launcher artifact) home.
+/// path argument made absolute (see [`launch_dir`]), else the working
+/// directory, else (a launcher artifact) home.
 pub fn forwarded_request<I, S>(args: I, process: &Process) -> LaunchRequest
 where
     I: IntoIterator<Item = S>,
@@ -87,8 +119,7 @@ where
     let parsed = super::launch_args::parse(args);
     let cwd = process.cwd.clone().unwrap_or_else(|| PathBuf::from("/"));
     let path = match parsed.path {
-        Some(path) if Path::new(&path).is_absolute() => PathBuf::from(path),
-        Some(path) => cwd.join(path),
+        Some(path) => process.absolute(&path),
         None if process.meaningful_cwd().is_none() => process.home.clone().unwrap_or(cwd),
         None => cwd,
     };
@@ -106,11 +137,7 @@ where
     S: AsRef<str>,
 {
     let path = super::launch_args::parse(args).path?;
-    Some(
-        std::fs::canonicalize(&path)
-            .map(|c| crate::domain::wire::to_wire(&c))
-            .unwrap_or(path),
-    )
+    Some(canonical(&crate::domain::wire::native(&path)))
 }
 
 /// Whether the launch cwd is a launcher artifact rather than a place the
@@ -199,6 +226,7 @@ mod tests {
             cwd: Some(usr.clone()),
             exe_dir: Some(usr.join("bin")),
             appdir: Some(mount.clone()),
+            owd: None,
             home: Some(PathBuf::from("/home/u")),
         };
         assert_eq!(
@@ -256,5 +284,70 @@ mod tests {
             forwarded_request(Vec::<String>::new(), &process).path,
             crate::domain::wire::to_wire(&work)
         );
+    }
+
+    /// AppRun starts the binary in `$APPDIR/usr`, so `./App.AppImage sub`
+    /// means the `sub` beside the user, in `$OWD`, not one in the image.
+    #[test]
+    fn an_appimages_relative_path_argument_is_the_starting_folders() {
+        let (_dir, mount) = appimage();
+        let work = tempfile::tempdir().unwrap();
+        std::fs::create_dir(work.path().join("sub")).unwrap();
+        std::fs::create_dir(mount.join("usr/sub")).unwrap();
+        let process = Process {
+            cwd: Some(mount.join("usr")),
+            appdir: Some(mount.clone()),
+            owd: Some(work.path().to_path_buf()),
+            ..Default::default()
+        };
+        assert_eq!(
+            launch_dir(["sub"], &process),
+            Some(wire(&work.path().join("sub")))
+        );
+        assert_eq!(
+            forwarded_request(["sub"], &process).path,
+            crate::domain::wire::to_wire(&work.path().join("sub"))
+        );
+    }
+
+    /// A path that does not exist (yet) is still the working directory's:
+    /// the window opens it and reports it missing, as the WebView does.
+    #[test]
+    fn a_missing_relative_path_stays_absolute() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = std::fs::canonicalize(dir.path()).unwrap();
+        let process = Process {
+            cwd: Some(work.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            launch_dir(["missing/deeper"], &process),
+            Some(crate::domain::wire::to_wire(&work.join("missing/deeper")))
+        );
+    }
+
+    /// `std::env::args` panics on a non-UTF-8 argument; the wire form
+    /// (ADR 0031) still names the folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_path_argument_opens_that_folder() {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        let dir = tempfile::tempdir().unwrap();
+        let work = std::fs::canonicalize(dir.path()).unwrap();
+        let name = OsString::from_vec(b"bad\xffname".to_vec());
+        let folder = work.join(&name);
+        std::fs::create_dir(&folder).unwrap();
+        let process = Process {
+            cwd: Some(work.clone()),
+            ..Default::default()
+        };
+        let args = wire_args([OsString::from("--new-tab"), name.clone()]);
+        assert_eq!(launch_dir(&args, &process), Some(wire(&folder)));
+        let forwarded = forwarded_request(&args, &process);
+        assert_eq!(crate::domain::wire::native(&forwarded.path), folder);
+        assert!(forwarded.new_tab);
+        let absolute = wire_args([folder.clone().into_os_string()]);
+        assert_eq!(start_path(&absolute), Some(wire(&folder)));
     }
 }

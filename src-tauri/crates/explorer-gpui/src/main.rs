@@ -9,7 +9,8 @@ fn main() {
     }
     // Read before anything can change the working directory.
     let process = explorer_gpui::model::launch::Process::current();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Wire text (ADR 0031): a non-UTF-8 path argument names its folder.
+    let args = explorer_gpui::model::launch::wire_args(std::env::args_os().skip(1));
     let start = explorer_gpui::model::launch::launch_dir(&args, &process);
     explorer_gpui::ui::run(explorer_gpui::ui::Launch {
         start,

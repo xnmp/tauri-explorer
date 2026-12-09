@@ -526,6 +526,65 @@ fn resolution_shows_the_image_header_size(cx: &mut TestAppContext) {
     await_resolution(cx, &fx, "a-pic.png", "9 \u{d7} 2 px");
 }
 
+/// `details-resolution-scroll` and `details-resolution-virtual-scroll`:
+/// real 1920×1080 images show "1920 × 1080 px" while the grid is scrolled
+/// sideways, and a click, an arrow, Ctrl+End across the virtual list and
+/// Ctrl+Home keep the offset with each cursor row's Resolution text inside
+/// the pane.
+#[gpui_kit::test]
+fn the_scrolled_resolution_column_stays_in_view_through_keyboard_jumps(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let fx = fixture(cx, |s| s.zoom_level = 130.);
+    for name in ["a-wide.png", "b-wide.png", "zz-last.png"] {
+        image::RgbaImage::new(1920, 1080)
+            .save(fx.root.join(name))
+            .unwrap();
+    }
+    keys(cx, &fx, "f5");
+    let hd = "1920 \u{d7} 1080 px";
+    let offset = scroll_right(cx, &fx);
+    assert!(offset > 0.0, "the grid is wider than the pane");
+    let list = list_bounds(cx, &fx);
+    let in_view = |cx: &mut TestAppContext, name: &str| {
+        let column = header(cx, &fx, "Resolution").expect("Resolution shown");
+        assert!(
+            column.left() >= list.left() - px(1.) && column.right() <= list.right() + px(1.),
+            "Resolution inside the pane: {column:?} {list:?}"
+        );
+        let row = find(cx, &fx, entry(&fx, name)).expect("row drawn");
+        assert!(row.top() >= list.top() - px(1.) && row.bottom() <= list.bottom() + px(1.));
+        await_resolution(cx, &fx, name, hd);
+    };
+    in_view(cx, "a-wide.png");
+    let first = find(cx, &fx, entry(&fx, "a-wide.png")).unwrap();
+    let column = header(cx, &fx, "Resolution").unwrap();
+    press(
+        cx,
+        &fx,
+        point(column.center().x, first.center().y),
+        MouseButton::Left,
+    );
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("a-wide.png"))));
+    assert_eq!(h_offset(cx, &fx), offset, "a click keeps the offset");
+    in_view(cx, "a-wide.png");
+    keys(cx, &fx, "down");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("b-wide.png"))));
+    assert_eq!(h_offset(cx, &fx), offset, "an arrow keeps it");
+    in_view(cx, "b-wide.png");
+    keys(cx, &fx, "ctrl-end");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("zz-last.png"))));
+    assert!(
+        find(cx, &fx, entry(&fx, "a-wide.png")).is_none(),
+        "the first row left the virtual window"
+    );
+    assert_eq!(h_offset(cx, &fx), offset, "a jump to the end keeps it");
+    in_view(cx, "zz-last.png");
+    keys(cx, &fx, "ctrl-home");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("docs"))));
+    assert_eq!(h_offset(cx, &fx), offset, "and back to the top");
+    in_view(cx, "a-wide.png");
+}
+
 /// `EntryNameLabel.svelte` `.name-details`: names are 13px on the body's
 /// 1.5 line height (a 19.5px line), not GPUI's 14px-ish default at 1.618;
 /// and glyphs are greyscale-antialiased (`-webkit-font-smoothing:

@@ -398,7 +398,7 @@ L:982-crop-editor-ux	lesson	#982: crop editor controls and opening responsivenes
 L:988-arch-installer-sudo-authentication	lesson	Arch installer authenticates before building	sudo -v before makepkg with refresher	password prompt at end,sudo expiry	N/A-INFRA	-	-	other
 L:989-arch-installer-unnecessary-release-relink	lesson	Arch installer rebuilt unchanged embedded frontend assets	SvelteKit Date.now() dirtied embed crate	slow install,relink,368s	N/A-INFRA	-	-	other
 L:993-details-column-menu-zoom	lesson	Details column menu under interface zoom	fixed overlay coords need zoom conversion	menu misplaced,zoom,header menu	N/A-WEBVIEW	-	-	themes-zoom
-L:994-details-image-resolution	lesson	Details image resolution	lazy header read for dimensions column	resolution column,stale dims,context menu	RULE	FEATURE-NOT-PORTED	-	file-list-views
+L:994-details-image-resolution	lesson	Details image resolution	lazy header read for dimensions column	resolution column,stale dims,context menu	RULE	HONOURED-TESTED	-	file-list-views
 L:995-details-length-column	lesson	#995 — Details Length column	lazy per-row duration metadata	length column,video duration,empty cell	RULE	HONOURED-TESTED	-	file-list-views
 L:README	lesson	Lessons — one file per issue	per-issue files avoid append conflicts	merge conflict,lessons file	N/A-INFRA	-	-	other
 L:TraceExplorer-61-marquee-anchor	lesson	TraceExplorer #61: marquee selection and range anchors	plugin setSelection reset anchor	marquee anchor,plugin selection,range select	RULE	HONOURED-TESTED	-	marquee
@@ -1526,7 +1526,7 @@ R:comp-09	rule	File-list views and panes: - The marquee band is five container-s
 R:comp-10	rule	File-list views and panes: - Repository-folder Git badges read `--icon-git-badge` from each active theme; keep	--icon-git-badge distinct from folder icon	git badge,folder icon,theme colour	RULE	HONOURED-TESTED	-	git-status
 R:comp-11	rule	File-list views and panes: - Repository-folder Git badges are rendered directly by `FileIcon.svelte` in every 	compact corner SVG with theme overrides	git badge,svg geometry,icon	RULE	HONOURED-TESTED	-	git-status
 R:comp-12	rule	Details view: - Details header column menus use `fixedMenuPosition` to convert pointer, viewport and rendered 	WebKit double-scaled offsets; stop contextmenu bubbling	column menu,zoom,context menu covers	N/A-WEBVIEW	-	-	file-list-views
-R:comp-13	rule	Details image metadata (#994): Resolution uses `files::image_resolution::get_image_resolution`, a header-only 	bounded header read, cancellable lazy requests	resolution column,image metadata,tab reveal	RULE	FEATURE-NOT-PORTED	-	file-list-views
+R:comp-13	rule	Details image metadata (#994): Resolution uses `files::image_resolution::get_image_resolution`, a header-only 	bounded header read, cancellable lazy requests	resolution column,image metadata,tab reveal	RULE	HONOURED-TESTED	-	file-list-views
 R:comp-14	rule	Details image metadata (#994): A virtual cursor jump can unmount the old focused row before FileList focuses i	null relatedTarget not external keyboard entry	focus ring,ctrl+end,tab reveal	N/A-WEBVIEW	-	-	keyboard-focus
 R:comp-15	rule	Details image metadata (#994): Details Length and Resolution are independent keyed columns. Keep header, row, 	keyed columns, ordered defaults	column order,hide column,defaults	RULE	HONOURED-TESTED	-	file-list-views
 R:comp-16	rule	Overlays, menus and dialogs: - A full-window overlay mounted under `.main-content` (a dialog, or a menu's dism	use:windowOverlay z-order; avoid :has()	overlay,title bar clicks,stacking	N/A-WEBVIEW	-	-	window-chrome

@@ -3794,3 +3794,147 @@ fn html_aliases_share_the_web_document_icon_in_every_view(cx: &mut TestAppContex
         }
     }
 }
+
+// ── Menu placement under zoom (LB:context-menu-zoom-placement) ────────────
+
+fn tiles_at(cx: &mut TestAppContext, zoom: f64, (w, h): (f32, f32)) -> Fixture {
+    fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join(name(0)), "x").unwrap();
+        },
+        (w, h),
+        move |s| {
+            s.view_mode = "tiles".into();
+            s.thumbnail_size = "medium".into();
+            s.zoom_level = zoom;
+            s.folder_peek = false;
+        },
+    )
+}
+
+fn menu_box(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    find(cx, fx, "popup-menu").expect("the menu is open")
+}
+
+fn near_px(a: Pixels, b: f32, tolerance: f32) -> bool {
+    (f32::from(a) - b).abs() <= tolerance
+}
+
+/// `context-menu-zoom-placement.spec.ts` (and `zoom-positioning.spec.ts`'s
+/// file-menu cases): in Tiles at Medium, at 120% and 80% zoom and the 100%
+/// control, the menu's corner is the pointer; near the bottom-right corner
+/// at 120% it is kept exactly 12px inside both edges.
+#[gpui_kit::test]
+fn the_menu_opens_at_the_pointer_and_keeps_12px_from_the_edges_at_zoom(cx: &mut TestAppContext) {
+    for zoom in [120., 80., 100.] {
+        let fx = tiles_at(cx, zoom, (1280., 720.));
+        let list = list_box(cx, &fx);
+        let at = point(px(640.), list.top() + px(60.));
+        right_click_at(cx, &fx, at);
+        let menu = menu_box(cx, &fx);
+        assert!(
+            near_px(menu.left(), 640., 2.) && near_px(menu.top(), f32::from(at.y), 2.),
+            "{zoom}%: {menu:?} at {at:?}"
+        );
+        keys(cx, &fx, "escape");
+        assert!(find(cx, &fx, "popup-menu").is_none(), "{zoom}%: closed");
+        if zoom == 120. {
+            let window = with_window(cx, &fx, |w, _| w.viewport_size());
+            let at = point(list.right() - px(4.), list.bottom() - px(4.));
+            right_click_at(cx, &fx, at);
+            let menu = menu_box(cx, &fx);
+            assert!(
+                near_px(window.width - menu.right(), 12., 2.)
+                    && near_px(window.height - menu.bottom(), 12., 2.),
+                "clamped 12px inside {window:?}: {menu:?}"
+            );
+            keys(cx, &fx, "escape");
+        }
+    }
+}
+
+/// `context-menu-zoom-placement.spec.ts` "submenus flip left exactly when
+/// they would overflow": at 120% the edge is `width - 8*zoom - menuWidth -
+/// 200*zoom`; 60px left of it the View submenus open right of their row,
+/// 60px right of it they open on its left. Upward (`flip-up`) is the same
+/// rule with a 280px allowance: the List submenu opens upward from a menu
+/// whose bottom plus 280*zoom passes the window, even where it would fit
+/// below.
+#[gpui_kit::test]
+fn submenus_flip_on_the_webviews_allowance_at_zoom(cx: &mut TestAppContext) {
+    let zoom = 1.2f32;
+    let fx = tiles_at(cx, 120., (1400., 1100.));
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    let list = list_box(cx, &fx);
+    let y = list.top() + px(30.);
+    // The background of the Tiles grid: right of and below its two tiles.
+    let probe = point(list.left() + px(400.), list.bottom() - px(560.));
+    right_click_at(cx, &fx, probe);
+    let width = f32::from(menu_box(cx, &fx).size.width);
+    keys(cx, &fx, "escape");
+    let edge = f32::from(window.width) - 8. * zoom - width - 200. * zoom;
+    let list_row = |cx: &mut TestAppContext| {
+        let ix = row_of(cx, &fx, "popup-menu", "List");
+        with_window(cx, &fx, |w, _| w.within("popup-menu").find(ix).bounds())
+    };
+    for (offset, flips) in [(-60., false), (60., true)] {
+        let at = point(px((edge + offset).round()), list.bottom() - px(560.));
+        right_click_at(cx, &fx, at);
+        let menu = menu_box(cx, &fx);
+        assert!(
+            near_px(menu.left(), f32::from(at.x), 2.),
+            "{menu:?} at {at:?}"
+        );
+        hover_row(cx, &fx, "List");
+        let row = list_row(cx);
+        let sub = find(cx, &fx, "list-submenu").expect("the List submenu");
+        if flips {
+            assert!(
+                near_px(sub.right(), f32::from(row.left()), 1.),
+                "+60: flipped left of its row: {sub:?} row {row:?}"
+            );
+        } else {
+            assert!(
+                near_px(sub.left(), f32::from(row.right()), 1.),
+                "-60: right of its row: {sub:?} row {row:?}"
+            );
+        }
+        assert!(sub.top() < row.top(), "opens downward from its row");
+        keys(cx, &fx, "escape");
+        keys(cx, &fx, "escape");
+        assert!(find(cx, &fx, "popup-menu").is_none());
+    }
+    // Low enough that menu bottom + 280*zoom passes the window, high
+    // enough that the submenu would still fit below its row.
+    let at = point(list.left() + px(400.), y + px(260.));
+    right_click_at(cx, &fx, at);
+    let menu = menu_box(cx, &fx);
+    assert!(
+        f32::from(menu.bottom()) + 280. * zoom > f32::from(window.height) - 8. * zoom,
+        "the case is a flip-up: {menu:?} in {window:?}"
+    );
+    hover_row(cx, &fx, "List");
+    let row = list_row(cx);
+    let sub = find(cx, &fx, "list-submenu").expect("the List submenu");
+    assert!(
+        row.top() + sub.size.height < window.height,
+        "it would fit below: {sub:?}"
+    );
+    assert!(
+        near_px(sub.bottom(), f32::from(row.bottom()) + 6. * zoom, 1.5),
+        "flip-up: its bottom 6px below its row's: {sub:?} row {row:?}"
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    // High up, it opens downward as before.
+    right_click_at(cx, &fx, point(list.left() + px(400.), y));
+    hover_row(cx, &fx, "List");
+    let row = list_row(cx);
+    let sub = find(cx, &fx, "list-submenu").expect("the List submenu");
+    assert!(
+        near_px(sub.top(), f32::from(row.top()) - 6. * zoom, 1.5),
+        "downward: its top 6px above its row's: {sub:?} row {row:?}"
+    );
+}

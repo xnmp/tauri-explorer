@@ -40,6 +40,9 @@ pub struct RowFocusRing {
     /// A row holds focus. A view switch leaves none until the keyboard or
     /// the pointer picks one again.
     row_focused: bool,
+    /// The last row focus came from a pointer press, so WebKit's sequential
+    /// focus navigation still starts from the clicked node (PS-47).
+    click_start: bool,
 }
 
 impl Default for RowFocusRing {
@@ -49,6 +52,7 @@ impl Default for RowFocusRing {
             keyboard: false,
             visible: false,
             row_focused: true,
+            click_start: false,
         }
     }
 }
@@ -83,6 +87,7 @@ impl RowFocusRing {
             keyboard: false,
             visible: false,
             row_focused: true,
+            click_start: true,
         }
     }
 
@@ -93,6 +98,7 @@ impl RowFocusRing {
             keyboard: true,
             visible: true,
             row_focused: true,
+            click_start: false,
         }
     }
 
@@ -130,14 +136,31 @@ impl RowFocusRing {
         }
     }
 
-    /// Tab (or Shift+Tab) moved focus onto the list: the cursor row is its
-    /// roving Tab stop (`FileItem.svelte`'s `tabindex=0`), and focus from
-    /// Tab is always `:focus-visible`, whatever the last pointer press did.
+    /// Tab moved focus onto the list's stop (`FileItem.svelte`'s roving
+    /// `tabindex=0` on the cursor row). From a keyboard start it is
+    /// `:focus-visible`, whatever the last pointer press did.
+    ///
+    /// After a click it is not: WebKit starts sequential navigation from the
+    /// clicked node, not the focused element
+    /// (`e2e/file-list-backward-focus.spec.ts:100-114`, #692), so Shift+Tab
+    /// leaves the row for the header's last separator and the following Tab
+    /// goes on from the clicked row, past the list: no row draws the ring
+    /// (parity run `2026-12-10-235159`, `focus-ring-tab-in`: notes.md
+    /// selected, no ring). GPUI keeps the row focused, without a ring.
     pub fn tabbed_in(self) -> Self {
+        if self.click_start {
+            return Self {
+                keyboard: true,
+                visible: false,
+                row_focused: true,
+                click_start: false,
+            };
+        }
         Self {
             keyboard: true,
             visible: true,
             row_focused: true,
+            click_start: false,
         }
     }
 
@@ -230,7 +253,11 @@ mod tests {
     fn tab_into_the_list_shows_and_a_pane_switch_hides_the_ring() {
         let clicked = RowFocusRing::default().keyboard_move().pointer_press();
         assert!(!clicked.shown());
-        assert!(clicked.key_press().tabbed_in().shown());
+        assert!(
+            !clicked.key_press().tabbed_in().shown(),
+            "WebKit's start point is the clicked node"
+        );
+        assert!(clicked.keyboard_move().key_press().tabbed_in().shown());
         let switched = clicked.key_press().keyboard_move().pane_switched();
         assert!(!switched.shown());
         assert!(!switched.focus_returned().shown());

@@ -870,6 +870,35 @@ fn a_tiles_rename_moves_no_tile_and_stays_inside_the_pane(cx: &mut TestAppContex
     );
 }
 
+/// RN-R2 (`TileSurface.svelte`, "While renaming, hide the selection accent
+/// underline"): `.tile-item.selected:has(.tile-rename)` sets
+/// `border-bottom-color: transparent`, so no accent bar is drawn under the
+/// renaming tile's box. Escape brings it back.
+#[gpui_kit::test]
+fn a_tiles_rename_hides_the_selected_tiles_bottom_bar(cx: &mut TestAppContext) {
+    use common::paint::{same, top_paint, Paint};
+    let fx = fixture(cx, 12, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewTiles);
+    select_name(cx, &fx, &name(1));
+    let accent = cx.read(|cx| {
+        explorer_gpui::ui::theme::hsla(explorer_gpui::ui::theme::Tokens::get(cx).t.accent)
+    });
+    let bar_is_accent = |cx: &mut TestAppContext| -> bool {
+        let tile = entry(cx, &fx, &name(1)).expect("the tile");
+        // Mid-bar: the 3px underline is the tile's bottom edge.
+        let p = point(f32::from(tile.center().x), f32::from(tile.bottom()) - 1.5);
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        matches!(top_paint(&quads, scale, p), Some(Paint::Solid(c)) if same(c, accent))
+    };
+    assert!(bar_is_accent(cx), "selected: the accent bar shows");
+    keys(cx, &fx, "f2");
+    assert!(find(cx, &fx, "rename-editor").is_some(), "the box shows");
+    assert!(!bar_is_accent(cx), "renaming: no bar under the box");
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "rename-editor").is_none(), "the box is gone");
+    assert!(bar_is_accent(cx), "after Escape the bar is back");
+}
+
 /// The pane's layout invariants hold with the rename box open over it.
 fn clean_while_renaming(cx: &mut TestAppContext, fx: &Fixture, tag: &str) {
     let p = pane(cx, fx);

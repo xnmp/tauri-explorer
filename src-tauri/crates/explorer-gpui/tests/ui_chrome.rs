@@ -1211,13 +1211,13 @@ fn classic_list_columns_follow_the_webview_at_the_users_zoom(cx: &mut TestAppCon
     assert_eq!(in_row, 3, "three columns");
 }
 
-/// PS-47, from the WebView's source: the cursor row is the list's roving
-/// Tab stop (`FileItem.svelte` `tabindex=0` on the focused entry), so Tab
-/// into the list focuses it from the keyboard and `:focus-visible` draws
-/// the ring, even after a click had hidden it; Shift+Tab out and Tab back
-/// in shows it again on the same row.
+/// PS-47, pixel run `2026-12-10-235159` (`focus-ring-tab-in`) and
+/// `e2e/file-list-backward-focus.spec.ts:100-114`: after a click, WebKit
+/// starts sequential navigation from the clicked node, so Shift+Tab then Tab
+/// goes on past the list and no row draws the ring (the WebView showed
+/// notes.md selected, unringed). The keyboard moving the cursor lights it.
 #[gpui_kit::test]
-fn tab_into_the_list_draws_the_ring_on_the_cursor_row(cx: &mut TestAppContext) {
+fn shift_tab_then_tab_after_a_click_draws_no_ring_on_the_cursor_row(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., |s| {
         s.view_mode = "details".into();
         s.folder_peek = false;
@@ -1237,9 +1237,48 @@ fn tab_into_the_list_draws_the_ring_on_the_cursor_row(cx: &mut TestAppContext) {
     cx.update_window(fx.handle, |_, w, cx| w.press("tab", cx))
         .unwrap();
     settle(cx, &fx);
-    let ring = find(cx, &fx, "focus-ring").expect("Tab into the list draws the ring");
-    assert_eq!(ring, row_of(cx, &fx, "notes.md"), "on the cursor row");
+    assert!(
+        find(cx, &fx, "focus-ring").is_none(),
+        "Tab after a click's Shift+Tab: no ring on any row"
+    );
     assert_eq!(selected(cx, &fx), ["notes.md"], "Tab selects nothing new");
+    cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "focus-ring").is_some(),
+        "the keyboard moving the cursor brings the ring"
+    );
+}
+
+/// PS-47, `e2e/file-list-backward-focus.spec.ts:117-135` (`tabIntoFileList`:
+/// Tab in "gives the cursor row `:focus-visible`"): with a keyboard start,
+/// Shift+Tab out and Tab back in rings the same cursor row.
+#[gpui_kit::test]
+fn tab_into_the_list_from_the_keyboard_draws_the_ring_on_the_cursor_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |s| {
+        s.view_mode = "details".into();
+        s.folder_peek = false;
+    });
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let id = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let cursor = selected(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.press("shift-tab", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "focus-ring").is_none(), "out of the list");
+    cx.update_window(fx.handle, |_, w, cx| w.press("tab", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let ring = find(cx, &fx, "focus-ring").expect("Tab into the list draws the ring");
+    assert_eq!(ring, row_of(cx, &fx, &cursor[0]), "on the cursor row");
+    assert_eq!(selected(cx, &fx), cursor, "Tab selects nothing new");
 }
 
 /// PS-47, from the WebView's source: a keyboard pane switch (Alt+' / Alt+L,

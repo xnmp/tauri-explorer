@@ -267,8 +267,12 @@ scene("dialog-delete-multi", "Multiple delete confirmation",
 scene("dialog-conflict", "Paste conflict prompt",
       steps=select("An even") + [("key", "Return"), ("wait", 1.5)] + select("summary")
       + [("key", "ctrl+c"), ("wait", 0.5), ("key", "ctrl+alt+Up"), ("wait", 1.5)]
-      + select("Quarterly") + [("key", "Return"), ("wait", 1.5), ("key", "ctrl+v"), ("wait", 2.0)],
-      final_wait=1.0,
+      + select("Quarterly") + [("key", "Return"), ("wait", 1.5), ("key", "ctrl+v"), ("wait", 2.0),
+                               # The modal's entrance animation and any hover state under the
+                               # pointer must be over before the stability probe: park the
+                               # pointer on the empty top edge, then wait the animation out.
+                               ("pointer", "move", 5, 5), ("wait", 2.0)],
+      final_wait=3.0,
       notes="ConflictDialog.svelte: caution triangle beside the title, the name in bold, the "
             "Source/Existing comparison, Replace and Skip, Cancel focused on its own row.")
 
@@ -561,20 +565,20 @@ scene("context-menu-zoom-edge", "Menu clamped at the bottom-right edge, 120%",
       notes="The menu kept 12px inside the right and bottom edges of the window.")
 scene("context-menu-submenu-flip", "View submenu flipped left and up, 120%",
       settings=ZOOM120, steps=view("tiles") + [("pointer", "move", "1200", "520", "click", "right"),
-                                               ("wait", 1.0)] + [("key", "Down")] * 5
-      + [("key", "Right"), ("wait", 0.8)],
-      notes="The List submenu (five Downs from Paste reach List) opens left of its row "
+                                               ("wait", 1.0), ("pointer", "move", 1300, 804), ("wait", 1.0)],
+      notes="The List submenu (hover the List row, which the WebView's 2026-12-10-235159 capture "
+            "shows at (1300, 804); its submenus open on hover only, not on Right) opens left of its row "
             "(1200 + menu + 200*1.2 passes 8*1.2 inside the right edge) and upward, its bottom "
             "6px below the row's (the menu's bottom + 280*1.2 passes the window).")
 
-# Batch NV2, PS-47: the row focus ring on Tab into the list (the cursor row
-# is the list's roving Tab stop, so the ring shows even after a click) and
+# Batch NV2/PX2, PS-47: the row focus ring on Tab into the list (none after a click's
+# Shift+Tab, WebKit's start point is the clicked node) and
 # after a keyboard pane switch (no row holds focus, so no ring in either pane).
 scene("focus-ring-tab-in", "Focus ring after Tab into the list",
       steps=select("notes") + [("click_selected", "left"), ("wait", 0.6), ("key", "shift+Tab"),
                                ("wait", 0.4), ("key", "Tab"), ("wait", 0.8)],
-      notes="PS-47: the 2px focus-stroke ring on notes.md, which the click had hidden; Shift+Tab "
-            "went to the last column separator and Tab came back to the row.")
+      notes="PS-47: after a click, Shift+Tab then Tab leaves notes.md selected with NO ring in the WebView "
+            "(WebKit starts from the clicked node, so Tab goes on past the list); GPUI matches.")
 scene("focus-ring-pane-switch", "Focus ring after a keyboard pane switch",
       steps=SPLIT + [("key", "Down"), ("wait", 0.4), ("key", "alt+l"), ("wait", 0.8)],
       notes="PS-47: after Down lit the right pane's row, Focus Pane Left (Alt+L) makes the left "

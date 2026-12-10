@@ -59,3 +59,21 @@ describe("isEmptyConfigChanges / canonicalJson", () => {
     expect(canonicalJson({ b: { d: 1, c: [{ f: 1, e: 2 }] }, a: null })).toBe('{"a":null,"b":{"c":[{"e":2,"f":1}],"d":1}}');
   });
 });
+
+describe("fill (#2093 cache promotion)", () => {
+  it("only adds keys the object lacks, after removals and sets", () => {
+    expect(applyConfigChanges({ a: 1, gone: 1 }, { set: { b: 2 }, remove: ["gone"], fill: { a: 9, b: 9, gone: 9, c: 3 } }))
+      .toEqual({ a: 1, b: 2, gone: 9, c: 3 });
+  });
+
+  it("combines so the order of fills, sets and removals is kept", () => {
+    const filledThenSetThenRemoved = combineConfigChanges(
+      combineConfigChanges({ set: {}, remove: [], fill: { a: 1, b: 1, c: 1 } }, { set: { a: 2 }, remove: ["b"] }),
+      { set: {}, remove: [], fill: { a: 3, b: 3, c: 3, d: 3 } },
+    );
+    const file = { b: 0, c: 0 };
+    expect(applyConfigChanges(file, filledThenSetThenRemoved)).toEqual({ a: 2, b: 3, c: 0, d: 3 });
+    expect(isEmptyConfigChanges({ set: {}, remove: [], fill: { a: 1 } })).toBe(false);
+  });
+});
+

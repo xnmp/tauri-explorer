@@ -39,18 +39,22 @@ pub const MAX_CONFIG_BYTES: u64 = 4 * 1024 * 1024;
 /// Read-merge-compare rounds before giving up on a file that keeps changing.
 pub const MAX_ATTEMPTS: usize = 8;
 
-/// The keys one writer changed: `remove` is applied first, then `set`.
+/// The keys one writer changed: `remove` is applied first, then `set`, then
+/// `fill`, which only adds keys the file does not hold (a cache promoted into
+/// a file another writer may have just created).
 #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct ConfigChanges {
     #[serde(default)]
     pub set: Map<String, Value>,
     #[serde(default)]
     pub remove: Vec<String>,
+    #[serde(default)]
+    pub fill: Map<String, Value>,
 }
 
 impl ConfigChanges {
     pub fn is_empty(&self) -> bool {
-        self.set.is_empty() && self.remove.is_empty()
+        self.set.is_empty() && self.remove.is_empty() && self.fill.is_empty()
     }
 
     pub fn apply_to(&self, object: &mut Map<String, Value>) {
@@ -59,6 +63,9 @@ impl ConfigChanges {
         }
         for (key, value) in &self.set {
             object.insert(key.clone(), value.clone());
+        }
+        for (key, value) in &self.fill {
+            object.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
 }
@@ -155,6 +162,9 @@ pub(crate) fn parse_object(bytes: Option<&[u8]>) -> Result<Map<String, Value>, M
     let Some(bytes) = bytes else {
         return Ok(Map::new());
     };
+    // Windows editors (PowerShell 5, older Notepad) prefix a UTF-8 BOM; the
+    // rewritten file drops it.
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     if bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(Map::new());
     }

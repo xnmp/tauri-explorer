@@ -9,6 +9,7 @@ fn changes(set: Value, remove: &[&str]) -> ConfigChanges {
     ConfigChanges {
         set: set.as_object().cloned().unwrap_or_default(),
         remove: remove.iter().map(|k| k.to_string()).collect(),
+        fill: Map::new(),
     }
 }
 
@@ -146,6 +147,83 @@ fn issue_2093_a_corrupt_file_is_refused_and_left_alone() {
 }
 
 #[test]
+fn issue_2093_fill_only_adds_keys_the_file_lacks() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, r#"{"theme":"nord"}"#).unwrap();
+    let promote = ConfigChanges {
+        fill: json!({"theme": "light", "showHidden": true})
+            .as_object()
+            .cloned()
+            .unwrap(),
+        ..ConfigChanges::default()
+    };
+
+    merge_write_at(&path, &promote).unwrap();
+
+    assert_eq!(
+        read_json(&path),
+        json!({"theme": "nord", "showHidden": true})
+    );
+}
+
+#[test]
+fn issue_2093_a_utf8_bom_does_not_block_saves() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, b"\xEF\xBB\xBF{\"theme\":\"nord\"}").unwrap();
+
+    merge_write_at(&path, &changes(json!({"showHidden": true}), &[])).unwrap();
+
+    assert_eq!(
+        read_json(&path),
+        json!({"theme": "nord", "showHidden": true})
+    );
+}
+
+/// Policy files merge inside their owner's cross-process lock and keep the
+/// keys the change does not name.
+#[test]
+fn issue_2093_a_policy_file_merge_keeps_other_keys() {
+    let root = tempdir().unwrap();
+    let _root = crate::config_paths::ConfigRootOverride::new(root.path());
+    let dir = root.path().join("tauri-explorer");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("plugin.trace.json"),
+        r#"{"outside":1,"model":"a"}"#,
+    )
+    .unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let written = runtime
+        .block_on(crate::config::merge_config_file(
+            "plugin.trace.json".into(),
+            changes(json!({"model": "b"}), &[]),
+        ))
+        .unwrap();
+
+    let on_disk = read_json(&dir.join("plugin.trace.json"));
+    assert_eq!(on_disk["outside"], json!(1));
+    assert_eq!(on_disk["model"], json!("b"));
+    assert_eq!(serde_json::from_str::<Value>(&written).unwrap(), on_disk);
+
+    fs::write(dir.join("plugin.trace.json"), "{ broken").unwrap();
+    let refused = runtime.block_on(crate::config::merge_config_file(
+        "plugin.trace.json".into(),
+        changes(json!({"model": "c"}), &[]),
+    ));
+    assert!(refused.is_err());
+    assert_eq!(
+        fs::read_to_string(dir.join("plugin.trace.json")).unwrap(),
+        "{ broken"
+    );
+}
+
+#[test]
 fn issue_2093_a_blank_file_reads_as_empty() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("settings.json");
@@ -214,7 +292,8 @@ fn issue_2093_a_dangling_symlink_creates_its_target() {
 
 /// The shell entry point: the config root override keeps the test out of
 /// the user's profile; the in-process lock serializes these writers, so
-/// every key lands.
+/// every key lands. (Cross-process interleavings are covered by the hook
+/// test above, since this one passes on the lock alone.)
 #[test]
 fn issue_2093_concurrent_merges_through_the_config_dir_keep_every_key() {
     let root = tempdir().unwrap();

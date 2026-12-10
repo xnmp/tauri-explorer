@@ -141,7 +141,15 @@ export interface SettingsSectionDescriptor {
 
 // ----- Storage -----
 
-/** Plugin-scoped JSON storage, persisted as `plugin.<id>.json`. */
+/**
+ * Plugin-scoped JSON storage, persisted as `plugin.<id>.json`.
+ *
+ * Writes are per-key merges (#2093): `set` sends the top-level keys that
+ * differ from the document this storage last read (`get`) or wrote, so keys
+ * another window or the user changed meanwhile survive. Without a prior
+ * `get`, `set` writes its keys and removes none. Subscribers receive the
+ * file's merged document after a successful write.
+ */
 export interface PluginStorage {
   get(): Promise<Record<string, unknown>>;
   set(value: Record<string, unknown>): Promise<void>;

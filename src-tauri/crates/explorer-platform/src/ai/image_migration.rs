@@ -555,27 +555,39 @@ pub(crate) fn migrate(
 }
 /// Native whole-blob fence survives stale settings windows and host restarts.
 pub fn write_source(root: &Path, data: &str) -> Result<()> {
+    let incoming = parse_source(data)?;
+    update_source(root, |_| Ok(incoming))
+}
+/// Replace the image settings with `build(current)` under the store lock and
+/// the same fences as [`write_source`], so a per-key merge (#2093) reads and
+/// writes the document in one critical section shared with other processes.
+pub fn update_source(root: &Path, build: impl FnOnce(&Value) -> Result<Value>) -> Result<()> {
     let _lifecycle = crate::installed_plugins::read_lifecycle()
         .map_err(|_| issue("unavailable", "Image settings lifecycle is unavailable"))?;
     let mode = crate::installed_plugins::image_source_mode_at(root)
         .map_err(|_| issue("unavailable", "Image package state cannot be read"))?;
-    write_source_policy(root, data, mode)
+    write_source_policy_with(root, mode, build)
 }
-fn write_source_policy(root: &Path, data: &str, mode: u8) -> Result<()> {
-    if data.len() > 256 * 1024 {
+const MAX_SOURCE_BYTES: usize = 256 * 1024;
+fn parse_source(data: &str) -> Result<Value> {
+    if data.len() > MAX_SOURCE_BYTES {
         return Err(issue(
             "invalid_request",
             "Image settings exceed their storage limit",
         ));
     }
-    let mut incoming: Value = serde_json::from_str(data)
-        .map_err(|_| issue("invalid_request", "Malformed image settings"))?;
-    if !incoming.is_object() {
-        return Err(issue(
-            "invalid_request",
-            "Image settings must be a JSON object",
-        ));
-    }
+    serde_json::from_str(data).map_err(|_| issue("invalid_request", "Malformed image settings"))
+}
+#[cfg(test)]
+fn write_source_policy(root: &Path, data: &str, mode: u8) -> Result<()> {
+    let incoming = parse_source(data)?;
+    write_source_policy_with(root, mode, |_| Ok(incoming))
+}
+fn write_source_policy_with(
+    root: &Path,
+    mode: u8,
+    build: impl FnOnce(&Value) -> Result<Value>,
+) -> Result<()> {
     let store = storage::Store::new(root.into());
     let _guard = store.lock()?;
     let journal = read(root)?;
@@ -586,6 +598,13 @@ fn write_source_policy(root: &Path, data: &str, mode: u8) -> Result<()> {
         return Err(issue(
             "unavailable",
             "Legacy image source must be an object",
+        ));
+    }
+    let mut incoming = build(&current)?;
+    if !incoming.is_object() {
+        return Err(issue(
+            "invalid_request",
+            "Image settings must be a JSON object",
         ));
     }
     if mode == 1 {
@@ -623,11 +642,17 @@ fn write_source_policy(root: &Path, data: &str, mode: u8) -> Result<()> {
                 .insert(key.clone(), value.clone());
         }
     }
-    storage::durable_write(
-        &resolved,
-        &serde_json::to_vec_pretty(&incoming)
-            .map_err(|_| issue("unavailable", "Image settings cannot be encoded"))?,
-    )
+    let compact = serde_json::to_vec(&incoming)
+        .map_err(|_| issue("unavailable", "Image settings cannot be encoded"))?;
+    let bytes = serde_json::to_vec_pretty(&incoming)
+        .map_err(|_| issue("unavailable", "Image settings cannot be encoded"))?;
+    if compact.len() > MAX_SOURCE_BYTES {
+        return Err(issue(
+            "invalid_request",
+            "Image settings exceed their storage limit",
+        ));
+    }
+    storage::durable_write(&resolved, &bytes)
 }
 
 pub(crate) fn status(root: &Path) -> Result<Value> {

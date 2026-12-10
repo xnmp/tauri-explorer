@@ -42,6 +42,14 @@ migration's rewrite of `settings.json`.
   outside key could be missed: the watcher read overlapping our write is
   refused as `self-write-overlap`, and the echo of our own rename matches
   `lastWrittenConfig` (now the merged text) and is skipped.
+- **Policy files** (`plugin.trace.json`, `plugin.openai-image.json`) merge
+  inside their owner's cross-process store lock (`ai::update_trace_config`,
+  `ai::image_migration::update_source`), so two shells cannot interleave there
+  either.
+- **Cache promotion** into a missing `settings.json` uses `fill` (add only
+  keys the file lacks): another writer may create the file between our read
+  and our write, and its keys win. **Reset** sends every default key, not only
+  those that differ in this window's memory.
 - **Plugin storage** keeps the plugin-facing API (`set(wholeDocument)`) and
   diffs it against the document it last read or wrote; only changed keys go
   out. With no prior `get`, a `set` writes its keys and removes nothing.
@@ -49,7 +57,9 @@ migration's rewrite of `settings.json`.
 ## Corrupt or unreadable files
 
 The merge refuses a file that is not a JSON object (or is unreadable, or over
-4 MiB) and leaves it untouched. Before, a corrupt `settings.json` at startup
+4 MiB) and leaves it untouched; a leading UTF-8 BOM (PowerShell 5, old
+Notepad) is accepted and dropped on rewrite. At startup a `settings.json`
+that exists but is unusable to the WebView is not promoted over either. Before, a corrupt `settings.json` at startup
 was replaced by the promoted localStorage cache — that silent replacement was
 itself the bug, so it no longer happens. What is kept: a reload of an unusable
 file still raises the "could not be read" toast and keeps the in-memory
@@ -66,6 +76,15 @@ user fixes the file (the reload that adopts the fix flushes them).
 - The merge writer serializes objects with sorted keys (serde_json has no
   `preserve_order` here). Compare documents with `canonicalJson` /
   `changedConfigKeys`, not plain `JSON.stringify`.
+
+## Known limits
+
+- Merges are per top-level key. Two writers changing different entries of
+  one object-valued key (`pluginsEnabled`, `plugin.ai-columns.json`'s
+  `values`) still race on that key.
+- The rewritten file has sorted keys at every depth.
+- A failed cache promotion is not retried; later saves send only changed
+  keys.
 
 ## Tests
 

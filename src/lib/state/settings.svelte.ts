@@ -370,7 +370,8 @@ function createSettingsStore() {
   } | null {
     try {
       if (raw.length > MAX_PERSISTED_SETTINGS_BYTES) return null;
-      const parsed = JSON.parse(raw) as unknown;
+      // A Windows editor's UTF-8 BOM; the merge writer drops it on rewrite.
+      const parsed = JSON.parse(raw.replace(/^\uFEFF/, "")) as unknown;
       if (!isRecord(parsed)) return null;
       const loaded = normalizeSettingsInput(parsed);
       const { settings: migrated, changed } = migrateSettings(loaded, DEFAULT_SETTINGS, undefined, parsed);
@@ -391,23 +392,32 @@ function createSettingsStore() {
 
   /**
    * Adopt a parsed blob as the live settings and refresh the localStorage
-   * cache. `migratedFrom` is the file object a migration changed, if any.
+   * cache. `migration` is the file object a migration changed and the
+   * migrated object, if a migration ran.
    */
   function adoptSettings(
     next: Settings,
     nextExtras: Record<string, unknown>,
-    migratedFrom: Record<string, unknown> | null,
+    migration: { from: Record<string, unknown>; to: Record<string, unknown> } | null,
   ): void {
     settings = next;
     extras = nextExtras;
-    const persisted = persistedSettings(settings, extras);
-    savePersisted(STORAGE_KEY, persisted);
+    savePersisted(STORAGE_KEY, persistedSettings(settings, extras));
     // Write the migrated keys (and the version stamp) straight back, so
     // the migration applies once rather than on every launch — that is
     // what lets a user switch the setting off again afterwards (#506).
-    if (migratedFrom) {
-      writeOnce(configChangesForKeys(changedConfigKeys(migratedFrom, persisted), persisted));
+    // Only what the migration changed: never this window's own values
+    // (`keepLocal`), which a reload adopts on top of the file.
+    if (migration) {
+      writeOnce(configChangesForKeys(changedConfigKeys(migration.from, migration.to), migration.to));
     }
+  }
+
+  /** The migration a parsed blob carries, for `adoptSettings`. */
+  function migrationOf(parsed: NonNullable<ReturnType<typeof parseSettingsBlob>>) {
+    return parsed.migrationChanged
+      ? { from: parsed.file, to: persistedSettings(parsed.settings, parsed.extras) }
+      : null;
   }
 
   /**
@@ -433,9 +443,13 @@ function createSettingsStore() {
     const result = await readConfigFile(CONFIG_FILENAME);
     const blob = result.ok && result.data ? parseSettingsBlob(result.data) : null;
     if (blob) {
-      adoptSettings(blob.settings, blob.extras, blob.migrationChanged ? blob.file : null);
+      adoptSettings(blob.settings, blob.extras, migrationOf(blob));
       return blob.fileKeys;
     }
+    // settings.json exists but is not usable here (corrupt, not an object,
+    // too large): leave it for the user to fix rather than promote the cache
+    // into it (#2093). Memory keeps the cache; a reload adopts the fix.
+    if (result.ok && typeof result.data === "string" && result.data.trim() !== "") return new Set();
 
     // settings.json is missing or unreadable, so promote the localStorage
     // cache into it. This blob has never been through the ledger, but
@@ -456,11 +470,10 @@ function createSettingsStore() {
       const cached = (saved as Record<string, unknown>)[SETTINGS_VERSION_KEY];
       const stamp = typeof cached === "number" && Number.isFinite(cached) ? cached : 0;
       settings = { ...settings, [SETTINGS_VERSION_KEY]: stamp };
-      // A merge: if settings.json exists but is unreadable or not a JSON
-      // object, the platform refuses to replace it (#2093), and the cache
-      // stays in memory only.
-      const persisted = persistedNow();
-      writeOnce(configChangesForKeys(Object.keys(persisted), persisted));
+      // Fill-only: another writer (a warm window, the native shell) may
+      // create settings.json between our read and this write, and its keys
+      // win. An unreadable file is refused by the platform (#2093).
+      writeOnce({ set: {}, remove: [], fill: persistedNow() });
     }
     return new Set();
   }
@@ -497,7 +510,7 @@ function createSettingsStore() {
       selfWriteRaced: configWriteRaced(CONFIG_FILENAME, beforeRead),
     });
     if (!decision.apply || !parsed || !next) return decision.reason;
-    adoptSettings(next.settings, next.extras, parsed.migrationChanged ? parsed.file : null);
+    adoptSettings(next.settings, next.extras, migrationOf(parsed));
     // A change whose write failed (say, while the file was not valid JSON)
     // goes out again now that the file is readable.
     if (!configWriteActivity(CONFIG_FILENAME).pending) flushDirty();
@@ -561,7 +574,9 @@ function createSettingsStore() {
     if (!loaded) preLoadPatch = { ...DEFAULT_SETTINGS };
     const before = persistedNow();
     settings = { ...DEFAULT_SETTINGS };
-    saveSettings(before);
+    // Every key, not only those that differ here: another writer may have
+    // changed one this window has not adopted yet.
+    saveSettings(before, Object.keys(DEFAULT_SETTINGS));
   }
 
   /**

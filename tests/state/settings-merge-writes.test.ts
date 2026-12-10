@@ -15,6 +15,8 @@ import { applyConfigChanges, type ConfigChanges } from "$lib/domain/config-chang
 /** settings.json's text on the fake disk. */
 let disk = "";
 const held: Array<() => void> = [];
+/** Runs once right after the next read: another writer acting in the gap. */
+let afterRead: (() => void) | null = null;
 let holdMerges = false;
 
 function onDisk(): Record<string, unknown> {
@@ -30,7 +32,7 @@ function merge(changes: ConfigChanges) {
   let file: unknown = {};
   if (disk.trim() !== "") {
     try {
-      file = JSON.parse(disk);
+      file = JSON.parse(disk.replace(/^\uFEFF/, ""));
     } catch {
       file = null;
     }
@@ -44,7 +46,12 @@ function merge(changes: ConfigChanges) {
 
 vi.mock("$lib/api/config", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  readConfigFile: async () => ({ ok: true, data: disk }),
+  readConfigFile: async () => {
+    const data = disk;
+    afterRead?.();
+    afterRead = null;
+    return { ok: true, data };
+  },
   writeConfigFile: async (_filename: string, data: string) => {
     disk = data;
     return { ok: true, data: undefined };
@@ -69,6 +76,7 @@ beforeEach(() => {
   disk = JSON.stringify({ theme: "light", showHidden: false, settingsVersion: 999 }, null, 2);
   held.length = 0;
   holdMerges = false;
+  afterRead = null;
 });
 
 describe("settings saves merge per key (#2093)", () => {
@@ -165,5 +173,51 @@ describe("settings saves merge per key (#2093)", () => {
 
     const keysWritten = Object.keys(onDisk()).filter((key) => !(key in before));
     expect(keysWritten).toEqual(["showSidebar"]);
+  });
+
+  it("reset writes every default, including a key another writer changed unseen", async () => {
+    const { settingsStore, settled } = await freshSettings();
+    await settingsStore.init();
+
+    editOutside({ showHidden: true });
+    settingsStore.reset();
+    await settled();
+
+    expect(onDisk().showHidden).toBe(false);
+  });
+
+  it("promoting the cache never overwrites a settings.json another writer just created", async () => {
+    localStorage.setItem("explorer-settings", JSON.stringify({ theme: "nord", zoomLevel: 130 }));
+    disk = "";
+    afterRead = () => { disk = JSON.stringify({ theme: "light" }); };
+    const { settingsStore, settled } = await freshSettings();
+
+    await settingsStore.init();
+    await settled();
+
+    expect(onDisk()).toMatchObject({ theme: "light", zoomLevel: 130 });
+    // The merged file comes back and is adopted.
+    await vi.waitFor(() => expect(settingsStore.theme).toBe("light"));
+  });
+
+  it("leaves a corrupt settings.json alone at startup and keeps the cache in memory", async () => {
+    localStorage.setItem("explorer-settings", JSON.stringify({ theme: "nord" }));
+    disk = "{ \"theme\": ";
+    const { settingsStore, settled } = await freshSettings();
+
+    await settingsStore.init();
+    await settled();
+
+    expect(disk).toBe("{ \"theme\": ");
+    expect(settingsStore.theme).toBe("nord");
+  });
+
+  it("reads a settings.json saved with a UTF-8 BOM", async () => {
+    disk = "\uFEFF" + JSON.stringify({ theme: "nord", settingsVersion: 999 });
+    const { settingsStore } = await freshSettings();
+
+    await settingsStore.init();
+
+    expect(settingsStore.theme).toBe("nord");
   });
 });

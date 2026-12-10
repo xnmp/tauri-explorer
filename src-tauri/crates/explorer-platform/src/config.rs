@@ -261,27 +261,38 @@ fn is_policy_file(filename: &str) -> bool {
     matches!(filename, "plugin.trace.json" | "plugin.openai-image.json")
 }
 
-/// A policy file's merge: the keys are applied to the document as it is now,
-/// and the whole result goes through the owner's writer, which holds its own
-/// lock. Returns the text the file holds afterwards.
+/// A policy file's merge: the owner's writer reads the document and applies
+/// the keys inside its own cross-process lock, so another shell's merge
+/// cannot interleave. A document that is not a JSON object is refused, never
+/// replaced. Returns the text the file holds afterwards.
 fn merge_policy_file(
     path: &Path,
     filename: &str,
     changes: &crate::config_merge::ConfigChanges,
 ) -> Result<String, AppError> {
     let root = path.parent().expect("config parent");
-    if filename == "plugin.trace.json" {
-        crate::ai::migrate_summary(root).map_err(|error| AppError::Other(error.message))?;
-    }
-    let failed = |e: crate::config_merge::MergeError| {
-        AppError::Other(format!("Failed to write config file '{filename}': {e}"))
+    let merge = |current: Option<&serde_json::Value>| match current {
+        Some(serde_json::Value::Object(map)) => {
+            let mut map = map.clone();
+            changes.apply_to(&mut map);
+            Ok(serde_json::Value::Object(map))
+        }
+        _ => Err(crate::ai::ServiceError::invalid(
+            "the file is not a JSON object; not overwriting it",
+        )),
     };
-    let current = crate::config_merge::read_snapshot(path).map_err(failed)?;
-    let mut object = crate::config_merge::parse_object(current.as_deref()).map_err(failed)?;
-    changes.apply_to(&mut object);
-    let data = serde_json::to_string_pretty(&serde_json::Value::Object(object))
-        .map_err(|e| AppError::Other(e.to_string()))?;
-    write_policy_file(path, filename, &data)?;
+    let written = if filename == "plugin.trace.json" {
+        crate::ai::update_trace_config(root, |current| merge(current.as_ref()))
+    } else {
+        crate::ai::image_migration::update_source(root, |current| merge(Some(current)))
+    };
+    written.map_err(|error| AppError::Service {
+        code: error.code.into(),
+        message: format!(
+            "Failed to write config file '{filename}': {}",
+            error.message
+        ),
+    })?;
     fs::read_to_string(path)
         .map_err(|e| AppError::Other(format!("Failed to read config file '{filename}': {e}")))
 }

@@ -14,10 +14,13 @@ export interface ConfigChanges {
   set: Record<string, unknown>;
   /** Keys to delete. Applied before `set`. */
   remove: string[];
+  /** Keys to add only where the file lacks them, applied last: a cache
+   *  promoted into a file another writer may have just created. */
+  fill?: Record<string, unknown>;
 }
 
 export function isEmptyConfigChanges(changes: ConfigChanges): boolean {
-  return changes.remove.length === 0 && Object.keys(changes.set).length === 0;
+  return changes.remove.length === 0 && Object.keys(changes.set).length === 0 && Object.keys(changes.fill ?? {}).length === 0;
 }
 
 /**
@@ -73,24 +76,35 @@ export function configChangesForKeys(
 export function combineConfigChanges(first: ConfigChanges, second: ConfigChanges): ConfigChanges {
   const set = { ...first.set };
   const remove = new Set(first.remove);
+  const fill = { ...first.fill };
   for (const key of second.remove) {
     delete set[key];
+    delete fill[key];
     remove.add(key);
   }
   for (const [key, value] of Object.entries(second.set)) {
     remove.delete(key);
+    delete fill[key];
     set[key] = value;
   }
-  return { set, remove: [...remove] };
+  // A later fill only lands where nothing earlier set or filled the key.
+  for (const [key, value] of Object.entries(second.fill ?? {})) {
+    if (!Object.hasOwn(set, key) && !Object.hasOwn(fill, key)) fill[key] = value;
+  }
+  return Object.keys(fill).length > 0 ? { set, remove: [...remove], fill } : { set, remove: [...remove] };
 }
 
-/** `changes` applied to `object` (removals first), as the platform writer
- *  applies them. Pure: returns a new object. */
+/** `changes` applied to `object` (removals, then sets, then fills), as the
+ *  platform writer applies them. Pure: returns a new object. */
 export function applyConfigChanges(
   object: Readonly<Record<string, unknown>>,
   changes: ConfigChanges,
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...object };
   for (const key of changes.remove) delete next[key];
-  return Object.assign(next, changes.set);
+  Object.assign(next, changes.set);
+  for (const [key, value] of Object.entries(changes.fill ?? {})) {
+    if (!Object.hasOwn(next, key)) next[key] = value;
+  }
+  return next;
 }

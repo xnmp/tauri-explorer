@@ -3666,6 +3666,30 @@ fn record_visit(path: &str, cx: &mut App) {
     }
 }
 
+/// `:focus-visible` modality (`domain::focus_ring`): a pointer press
+/// anywhere in the window hides the keyboard ring, as in a browser, whatever
+/// is on top (key presses: `ui::init`). One window-wide capture listener,
+/// registered as this frame paints, with no hitbox: an element's
+/// `capture_any_mouse_down` fires only while its own hitbox is hovered, and
+/// an overlay (Settings, a dialog) occludes the workspace's (KIT-B-R7). A
+/// right press is the row's own (`PaneView::row_mouse_down`): on the row
+/// that already has focus it moves no focus.
+fn pointer_modality() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && e.button != MouseButton::Right {
+                    let client = window.window_handle().window_id().as_u64();
+                    crate::ui::pane::FocusRing::apply(client, RowFocusRing::pointer_press, cx)
+                }
+            })
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A navigation button that lost focus drops its armed Space.
@@ -3849,22 +3873,13 @@ impl Render for WorkspaceView {
             // The window body (`[data-region="app"]`): the layout's colour,
             // and its gradients drawn first under everything.
             .bg(theme::hsla(lt.app.color))
+            .child(pointer_modality())
             .children(backdrop)
             .text_color(tk.c(|t| t.text_primary))
             .font_family(theme::UI_FONT)
             // `body`: 1.5 line height (GPUI's default is 1.618, which made
             // every unstyled line 1.6px taller than the WebView's).
             .line_height(relative(1.5))
-            // `:focus-visible` modality for the file rows' focus ring: a
-            // pointer press hides it (key presses: `ui::init`).
-            // A right press is the row's own (`PaneView::row_mouse_down`):
-            // on the row that already has focus it moves no focus.
-            .capture_any_mouse_down(|e: &MouseDownEvent, window, cx| {
-                if e.button != MouseButton::Right {
-                    let client = window.window_handle().window_id().as_u64();
-                    crate::ui::pane::FocusRing::apply(client, RowFocusRing::pointer_press, cx)
-                }
-            })
             // No button held: no drag of ours is still in flight.
             .on_mouse_move(|e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button.is_none() {

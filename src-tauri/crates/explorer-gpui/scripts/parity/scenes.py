@@ -623,15 +623,17 @@ scene("tab-rename", "Window tab being renamed",
 # Bookmarks row (122, 87), the Up button (325, 58), at the default 240px
 # sidebar), so these scenes pin the zoom; recheck them against a probe
 # capture of each app.
-KIT_B = {"zoomLevel": 100}
+# KIT-B scenes aim at sidebar and toolbar points measured with the sidebar
+# shown; the user's settings may hide it.
+KIT_B = {"zoomLevel": 100, "showSidebar": True}
 scene("sidebar-menu", "Sidebar: Bookmarks header menu", settings=KIT_B,
       steps=[("pointer", "move", "120", "56", "click", "right"), ("wait", 1.0)],
       notes="KIT-5: SidebarSectionMenu.svelte's .section-menu at the pointer: min 180px, 4px padding, "
             "--background-card, 1px --divider, 12px radius, 0 4px 16px shadow; Restore default folders "
             "6px/10px at 13px, disabled (tertiary) while no folder is hidden.")
 scene("sidebar-row-menu", "Sidebar: a Bookmarks row's menu", settings=KIT_B,
-      steps={"webview": None,
-             "gpui": [("pointer", "move", "122", "87", "click", "right"), ("wait", 1.0)]},
+      webview=None,
+      gpui=[("pointer", "move", "122", "87", "click", "right"), ("wait", 1.0)],
       why_webview="The WebView's sidebar rows have no context menu (hover x buttons); GPUI-only, drawn "
                   "as the file menu.",
       notes="KIT-5: the row's one action in the file menu's chrome.")

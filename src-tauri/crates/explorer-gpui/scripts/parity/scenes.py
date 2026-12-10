@@ -373,6 +373,12 @@ for _mode in ("details", "list"):
               steps=view(_mode) + [("key", "ctrl+shift+n"), ("wait", 0.8)],
               notes="LB:inline-new-folder-row-layout: the editor row has a real row's height, 48px icon "
                     "box and name start; the typed text starts where a row's name does.")
+scene("new-folder-tiles", "Inline new folder, Tiles view",
+      steps=view("tiles") + [("key", "ctrl+shift+n"), ("wait", 0.8)],
+      notes="DV-TC-1: the create tile in the first cell, untinted (the tile surface's .tile-item "
+            "background: transparent outranks .tile-inline-new-folder's 15% accent), a 1px transparent "
+            "border with a 3px bottom, so the box is 13px shorter than a tile at 100% (the 37px name "
+            "block less the 24px editor) and ends 13px under the editor; the next tiles keep the row pitch.")
 
 
 def describe() -> list[dict]:

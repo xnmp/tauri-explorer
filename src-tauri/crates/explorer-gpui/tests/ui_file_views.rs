@@ -2647,6 +2647,89 @@ fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut Te
     }
 }
 
+/// Review round 4: the create tile is a `.tile-item` inside the tile
+/// surface, so `.tile-surface :global(.tile-item)` (0,3,0) beats
+/// `.tile-inline-new-folder` (0,2,0) wherever they conflict: no accent
+/// tint (`background: transparent`), a 1px transparent border with a 3px
+/// bottom (`--selection-indicator-width`, which no layout changes; Soft
+/// Cards' row rules match `[data-region="row"]`, which it is not), and the
+/// surface's hover fill (`--subtle-fill-secondary`).
+#[gpui_kit::test]
+fn the_create_tile_takes_the_tile_surfaces_box_and_no_tint(cx: &mut TestAppContext) {
+    use common::paint::{same, top_paint, Paint};
+    for layout in [explorer_gpui::domain::layout::DEFAULT_ID, "soft-cards"] {
+        for zoom in [100., 150.] {
+            let tag = format!("{layout}, {zoom}%");
+            let fx = fixture(cx, 12, (1100. * zoom as f32 / 100., 700.), move |s| {
+                s.layout_theme = layout.into();
+                s.zoom_level = zoom;
+            });
+            run(cx, &fx, CommandId::ViewTiles);
+            keys(cx, &fx, "ctrl-shift-n");
+            let create = find(cx, &fx, "create-row").expect("the create tile");
+            let editor = find(cx, &fx, "rename-editor").expect("the editor");
+            let z = zoom as f32 / 100.;
+            let l = pane(cx, &fx).read_with(cx, |p, _| p.state.tile_layout);
+            assert!(
+                near(
+                    editor.top() - create.top(),
+                    px((1. + l.pad_top + l.icon() + 4.) * z),
+                    0.5
+                ),
+                "{tag}: a 1px top border over the padding and icon: {create:?} {editor:?}"
+            );
+            assert!(
+                near(
+                    create.bottom() - editor.bottom(),
+                    px((l.pad_bottom + 3.) * z),
+                    0.5
+                ),
+                "{tag}: the padding and a 3px bottom border under the editor"
+            );
+            // In the top padding, over the icon: what a plain (unselected,
+            // unhovered) tile there shows.
+            let plain = name(3);
+            let path = s(&fx.root.join(&plain));
+            assert!(
+                !pane(cx, &fx).read_with(cx, |p, _| p.state.selection.is_selected(&path)),
+                "{tag}: {plain} is not selected"
+            );
+            let first = entry(cx, &fx, &plain).expect("a tile");
+            let pad = |b: Bounds<Pixels>| {
+                point(
+                    f32::from(b.center().x),
+                    f32::from(b.top()) + (1. + l.pad_top / 2.) * z,
+                )
+            };
+            let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+            assert_eq!(
+                top_paint(&quads, scale, pad(create)),
+                top_paint(&quads, scale, pad(first)),
+                "{tag}: no tint"
+            );
+            mouse(
+                cx,
+                &fx,
+                gpui_kit::MouseMoveEvent {
+                    position: point(px(pad(create).x), px(pad(create).y)),
+                    pressed_button: None,
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+            );
+            let hover = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t.hover);
+            let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+            assert!(
+                matches!(
+                    top_paint(&quads, scale, pad(create)),
+                    Some(Paint::Solid(c)) if same(c, explorer_gpui::ui::theme::hsla(hover))
+                ),
+                "{tag}: the surface's hover fill"
+            );
+        }
+    }
+}
+
 /// Batch DV review: a wheel inside an open Tiles panel or a List card
 /// takes the scroll over from a keyboard reveal too (both handlers stop
 /// the event before the pane sees it): a resize afterwards leaves the

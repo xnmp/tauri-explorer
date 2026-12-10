@@ -257,12 +257,21 @@ impl PaneView {
     }
 
     /// `InlineNewFolder variant="tiles"`: the create tile in the first cell,
-    /// tinted with the accent (15%), the editor under the tile-sized icon.
-    /// Its box is `height: fit-content`, ending under the editor (or the
-    /// error), while its cell keeps a real tile's height, as the WebView's
-    /// grid cell does in a row of real tiles: an invisible tile frame of
-    /// the same parts holds it, so in one column the grid's measured row
-    /// pitch (from row 0) is a real row's at every zoom.
+    /// the editor under the tile-sized icon. Its box is `height:
+    /// fit-content`, ending under the editor (or the error), while its cell
+    /// keeps a real tile's height, as the WebView's grid cell does in a row
+    /// of real tiles: an invisible tile frame of the same parts holds it, so
+    /// in one column the grid's measured row pitch (from row 0) is a real
+    /// row's at every zoom.
+    ///
+    /// The box is a `.tile-item` inside the tile surface, whose
+    /// `.tile-surface :global(.tile-item)` (0,3,0) outranks
+    /// `.tile-inline-new-folder` (0,2,0): `background: transparent` hides
+    /// the latter's accent tint, the border is 1px transparent with the
+    /// 3px `--selection-indicator-width` bottom in every layout (Soft
+    /// Cards' row rules match `[data-region="row"]`, which it is not; the
+    /// side borders are in `inset_x`), the radius `--radius-md`, and the
+    /// surface's `:hover` fill applies.
     fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let icon_size = self.state.tile_layout.icon();
         let (icon, error) = self.create_parts(icon_size, tk);
@@ -279,9 +288,12 @@ impl PaneView {
             .top_0()
             .left_0()
             .right_0()
+            .border_t(tk.px(1.))
+            .border_b(tk.px(thumbnails::TILE_SELECTION_BAR))
             .border_color(transparent_black())
-            .rounded(tk.px(6.))
-            .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
+            .rounded(tk.px(12.))
+            .cursor_pointer()
+            .hover(|d| d.bg(tk.c(|t| t.hover)))
             .child(icon)
             .children(
                 self.edit_input

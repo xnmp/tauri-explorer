@@ -648,8 +648,8 @@ fn a_change_anywhere_in_the_repo_refreshes_the_badges(cx: &mut TestAppContext) {
 // ── Source Control panel ────────────────────────────────────────────────────
 
 fn open_scm(cx: &mut TestAppContext, fx: &Fixture) {
-    keys(cx, fx, "alt-m g");
-    assert!(exists(cx, fx, "scm-panel"), "Alt+M G opens the panel");
+    keys(cx, fx, "ctrl-shift-g");
+    assert!(exists(cx, fx, "scm-panel"), "Ctrl+Shift+G opens the panel");
 }
 
 #[gpui_kit::test]
@@ -672,7 +672,7 @@ fn scm_panel_lists_changes_by_section_with_the_branch(cx: &mut TestAppContext) {
         ["new.txt", "U"]
     );
     // Toggling again closes it.
-    keys(cx, &fx, "alt-m g");
+    keys(cx, &fx, "ctrl-shift-g");
     assert!(!exists(cx, &fx, "scm-panel"));
 }
 

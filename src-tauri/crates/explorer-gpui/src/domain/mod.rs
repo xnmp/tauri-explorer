@@ -37,6 +37,7 @@ pub mod image_crop;
 pub mod image_resolution;
 pub mod image_zoom;
 pub mod island_seam;
+pub mod keybinding_migration;
 pub mod keybindings;
 pub mod launch_routing;
 pub mod layout;

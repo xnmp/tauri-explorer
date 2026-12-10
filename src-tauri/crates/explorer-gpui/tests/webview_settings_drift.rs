@@ -260,3 +260,95 @@ fn the_registry_lists_hand_written_view_commands_before_generated_toggles() {
     let sorted: Vec<&str> = sorted.iter().map(|(_, id)| id.as_str()).collect();
     assert_eq!(sorted, order, "generated toggles in TOGGLE_SETTINGS order");
 }
+
+/// `KEYBINDING_DEFAULT_CHANGES` in `src/lib/domain/keybinding-migration.ts`
+/// as `(version, commandId, previous)`.
+fn webview_keybinding_ledger() -> Vec<(u64, String, Option<String>)> {
+    let source = webview_source("src/lib/domain/keybinding-migration.ts");
+    let start = source
+        .find("export const KEYBINDING_DEFAULT_CHANGES")
+        .expect("KEYBINDING_DEFAULT_CHANGES");
+    let end = start + source[start..].find("\n];").expect("end of the ledger");
+    source[start..end]
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("{ version: "))
+        .map(|entry| {
+            let (version, rest) = entry.split_once(',').expect("version");
+            let command = rest.split('"').nth(1).expect("commandId").to_string();
+            let previous = rest
+                .split_once("previous: ")
+                .map(|(_, p)| p.trim_end_matches(" },").trim())
+                .expect("previous");
+            let previous = (previous != "null").then(|| previous.trim_matches('"').to_string());
+            (version.trim().parse().expect("a number"), command, previous)
+        })
+        .collect()
+}
+
+/// The keybinding ledger (#2104, #2105) is the WebView's, entry for entry,
+/// so both shells pin the same previous defaults on the same profile.
+#[test]
+fn the_keybinding_ledger_is_the_webviews() {
+    use explorer_gpui::domain::keybinding_migration::{CURRENT_VERSION, DEFAULT_CHANGES};
+    let ours: Vec<(u64, String, Option<String>)> = DEFAULT_CHANGES
+        .iter()
+        .map(|c| {
+            (
+                c.version,
+                c.command.to_string(),
+                c.previous.map(str::to_string),
+            )
+        })
+        .collect();
+    let theirs = webview_keybinding_ledger();
+    assert!(theirs.len() >= 7, "parsed {theirs:?}");
+    assert_eq!(ours, theirs);
+    assert_eq!(
+        CURRENT_VERSION,
+        theirs.iter().map(|(v, _, _)| *v).max().unwrap()
+    );
+}
+
+/// Every command the ledger names has the WebView's current default
+/// (`shortcut:` in `commands/*.ts` or `TOGGLE_SETTINGS`), so a fresh
+/// profile shows the same keys in both shells.
+#[test]
+fn ledger_commands_default_to_the_webviews_shortcuts() {
+    use explorer_gpui::domain::commands::{display_shortcut, COMMANDS};
+    let sources: String = [
+        "src/lib/state/commands/general-commands.ts",
+        "src/lib/state/commands/view-commands.ts",
+        "src/lib/state/settings-toggles.ts",
+    ]
+    .iter()
+    .map(|f| webview_source(f))
+    .collect::<Vec<_>>()
+    .join("\n");
+    // Each `id: "…"` up to the next one; its `shortcut: "…"`, if any.
+    let defaults: Vec<(&str, Option<&str>)> = sources
+        .split("id: \"")
+        .skip(1)
+        .map(|chunk| {
+            let id = chunk.split('"').next().unwrap();
+            let shortcut = chunk
+                .split_once("shortcut: \"")
+                .and_then(|(_, rest)| rest.split('"').next());
+            (id, shortcut)
+        })
+        .collect();
+    for (_, command, _) in webview_keybinding_ledger() {
+        let theirs: Vec<&str> = defaults
+            .iter()
+            .filter(|(id, _)| *id == command)
+            .filter_map(|(_, s)| *s)
+            .collect();
+        assert_eq!(theirs.len(), 1, "{command}: {theirs:?}");
+        let ours = COMMANDS
+            .iter()
+            .find(|c| c.key == command)
+            .unwrap_or_else(|| panic!("no command {command}"))
+            .shortcut
+            .map(display_shortcut);
+        assert_eq!(ours.as_deref(), Some(theirs[0]), "{command}");
+    }
+}

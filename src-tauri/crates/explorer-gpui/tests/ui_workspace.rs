@@ -4129,11 +4129,11 @@ fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
         cx,
         &[
             ("navigation.goBack", Some("Ctrl+Shift+B")),
-            ("navigation.goForward", Some("Ctrl+Shift+G")),
+            ("navigation.goForward", Some("Ctrl+Shift+J")),
         ],
     );
     assert_eq!(nav_tip(cx, CommandId::GoBack), "Back (Ctrl+Shift+B)");
-    assert_eq!(nav_tip(cx, CommandId::GoForward), "Forward (Ctrl+Shift+G)");
+    assert_eq!(nav_tip(cx, CommandId::GoForward), "Forward (Ctrl+Shift+J)");
     let start = path(cx, &fx);
     keys(cx, &fx, "ctrl-l");
     type_text(cx, &fx, &s(&fx.root.join("alpha")));
@@ -4141,7 +4141,7 @@ fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
     assert_eq!(path(cx, &fx), s(&fx.root.join("alpha")));
     keys(cx, &fx, "ctrl-shift-b");
     assert_eq!(path(cx, &fx), start, "the rebound Back");
-    keys(cx, &fx, "ctrl-shift-g");
+    keys(cx, &fx, "ctrl-shift-j");
     assert_eq!(
         path(cx, &fx),
         s(&fx.root.join("alpha")),
@@ -6147,6 +6147,66 @@ fn the_focused_filters_glow_rings_it_outside_and_never_tints_it(cx: &mut TestApp
             }
         }
     }
+}
+
+fn filter_text(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.filter().to_string()
+    })
+}
+
+/// DEVSYNC-1 review: a chord prefix whose next key continues no binding
+/// swallows that key (`window-keyboard.ts`: a pending chord's unmatched
+/// key is `preventDefault`ed; `window-keys.ts`: a prefix the field yielded
+/// owns the next key), in a text field and in the list (no type-ahead),
+/// and the chord ends there. Only the rename box, an exclusive field, keeps
+/// every key (`exclusiveField`: "pass").
+#[gpui_kit::test]
+fn an_unmatched_chord_suffix_is_swallowed_in_fields_and_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "aby");
+    keys(cx, &fx, "ctrl-k");
+    keys(cx, &fx, "x");
+    assert_eq!(filter_text(cx, &fx), "aby", "Ctrl+K, then X");
+    keys(cx, &fx, "ctrl-k x");
+    assert_eq!(filter_text(cx, &fx), "aby", "Ctrl+K X in one go");
+    keys(cx, &fx, "y");
+    assert_eq!(
+        filter_text(cx, &fx),
+        "abyy",
+        "the chord ended: typing again"
+    );
+    press(cx, &fx, "escape");
+    assert_eq!(names(cx, &fx).len(), 4, "the filter closed");
+
+    select(cx, &fx, "a");
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    for prefix in ["ctrl-k", "alt-m"] {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        keys(cx, &fx, prefix);
+        keys(cx, &fx, "z");
+        assert_eq!(
+            selected(cx, &fx),
+            ["alpha"],
+            "{prefix}, then Z: no type-ahead"
+        );
+    }
+    select(cx, &fx, "z");
+    assert_eq!(
+        selected(cx, &fx),
+        ["zeta.md"],
+        "type-ahead works after the chord"
+    );
+
+    // The rename box keeps the key.
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "ren");
+    keys(cx, &fx, "ctrl-k");
+    keys(cx, &fx, "x");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("renx.txt").exists(), "{:?}", names(cx, &fx));
 }
 
 /// Batch FRAC review: at zooms where 13px's `normal` line is fractional

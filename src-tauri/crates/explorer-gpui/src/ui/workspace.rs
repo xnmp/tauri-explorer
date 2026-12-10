@@ -175,11 +175,13 @@ fn restores_row_focus(id: CommandId) -> bool {
     )
 }
 
-/// What heads a split pane's box: its section stop (and ring) and its
-/// navigation bar.
+/// What heads a split pane's box: its section stop, the stop's focus ring
+/// (laid over the box, which clips its own children inside its border) and
+/// its navigation bar.
 #[derive(Default)]
 struct PaneHead {
-    section: Vec<AnyElement>,
+    section: Option<AnyElement>,
+    ring: Option<AnyElement>,
     nav: Option<AnyElement>,
 }
 
@@ -2435,7 +2437,7 @@ impl WorkspaceView {
                 // column (see `render`).
                 let head = heads.remove(id).unwrap_or_default();
                 let frame = frame.relative().children(head.section);
-                match head.nav {
+                let frame = match head.nav {
                     Some(nav) => frame
                         .overflow_hidden()
                         .flex()
@@ -2444,6 +2446,15 @@ impl WorkspaceView {
                         .child(div().flex_1().min_h_0().min_w_0().child(pane))
                         .into_any_element(),
                     None => frame.overflow_hidden().child(pane).into_any_element(),
+                };
+                match head.ring {
+                    Some(ring) => div()
+                        .relative()
+                        .size_full()
+                        .child(frame)
+                        .child(ring)
+                        .into_any_element(),
+                    None => frame,
                 }
             }
             Node::Split {
@@ -2508,21 +2519,29 @@ impl WorkspaceView {
     /// Pane `id`'s section stop (`<section class="explorer-pane"
     /// tabindex="0">`), placed ahead of its bar: a Tab stop only, as a
     /// press on the pane's chrome keeps the keyboard where it was. While it
-    /// has keyboard focus its pane box draws the focus ring.
+    /// has keyboard focus its pane box draws the focus ring: `:focus-visible`'s
+    /// 2px outline inset by its width, so on the box from its outer edge in
+    /// (`edge`: the box's border, which the ring's parent sits inside), with
+    /// the box's visible corners (`radius`).
     fn pane_section_stop(
         &self,
         id: PaneId,
+        (radius, edge): (f32, f32),
         tk: &Tokens,
         window: &Window,
         cx: &App,
-    ) -> Vec<AnyElement> {
+    ) -> (AnyElement, Option<AnyElement>) {
         let handle = self.panes[&id].read(cx).section_stop().clone();
         let ring = crate::ui::pane::FocusRing::focus_visible(&handle, window, cx).then(|| {
             div()
                 .id("pane-section-ring")
                 .test_support()
                 .absolute()
-                .inset_0()
+                .top(-layout::len(tk, edge))
+                .left(-layout::len(tk, edge))
+                .right(-layout::len(tk, edge))
+                .bottom(-layout::len(tk, edge))
+                .rounded(layout::len(tk, radius))
                 .border(tk.px(2.))
                 .border_color(tk.c(|t| t.focus_stroke))
                 .into_any_element()
@@ -2533,7 +2552,7 @@ impl WorkspaceView {
             .size_0()
             .track_focus(&handle)
             .into_any_element();
-        std::iter::once(stop).chain(ring).collect()
+        (stop, ring)
     }
 
     /// A navigation button's key outcome: the button's keys stop here.
@@ -3283,8 +3302,18 @@ impl Render for WorkspaceView {
             pane_ids
                 .iter()
                 .map(|id| {
+                    // The split pane's own box (`render_node`'s frame).
+                    let p = if *id == active_id {
+                        &lt.split_active
+                    } else {
+                        &lt.split_pane
+                    };
+                    // Its ring lies over the frame, from its outer edge.
+                    let (stop, ring) =
+                        self.pane_section_stop(*id, (p.radius, 0.0), &tk, window, cx);
                     let head = PaneHead {
-                        section: self.pane_section_stop(*id, &tk, window, cx),
+                        section: Some(stop),
+                        ring,
                         nav: navs.remove(id),
                     };
                     (*id, head)
@@ -3356,10 +3385,15 @@ impl Render for WorkspaceView {
             .min_w_0();
         // Inside it, a lone `.explorer-pane`'s 1px transparent border
         // frames the bar and the list together, as in the WebView.
-        let section = if split {
-            Vec::new()
+        let (section, ring) = if split {
+            (None, None)
         } else {
-            self.pane_section_stop(active_id, &tk, window, cx)
+            // A lone pane's box is square inside its 1px border; the pane
+            // container's rounded clip (its padding box) cuts its corners.
+            let clip = lt.panes.radius - lt.panes.border.map_or(0.0, |b| b.width);
+            let (stop, ring) =
+                self.pane_section_stop(active_id, (clip.max(0.0), 1.0), &tk, window, cx);
+            (Some(stop), ring)
         };
         let pane = div()
             .id("explorer-pane")
@@ -3374,7 +3408,9 @@ impl Render for WorkspaceView {
             .when(!split, |d| d.border_1().border_color(transparent_black()))
             .children(section)
             .children(nav)
-            .child(div().flex_1().min_h_0().min_w_0().child(tree));
+            .child(div().flex_1().min_h_0().min_w_0().child(tree))
+            // An outline paints over the box's content.
+            .children(ring);
         let files = if split {
             files
         } else {

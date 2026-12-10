@@ -24,8 +24,11 @@ writer: `persisted.mergeConfigQueued` → `merge_config_file` →
 `explorer_platform::config_merge`. Send only the keys this window changed
 (`settings.svelte.ts` tracks them as dirty until a write confirms them), never
 a whole document through `writeConfigQueued`, which would revert another
-writer's keys. Re-reads keep dirty keys (`keepLocal`), and a merge's returned
-text is adopted, because its echo is skipped as our own write. Details:
+writer's keys. Every merge carries the whole document as `seed`, which only a
+missing or blank file takes, so a fresh install keeps its migration stamp.
+Re-reads keep dirty keys (`keepLocal`), a merge's returned text is adopted
+(its echo is skipped as our own write), and a failed write is retried with
+backoff and after every readable reload. Details:
 `docs/lessons/2093-settings-merge-writes.md`.
 
 ## Quick Open (#600, #651, #1007)

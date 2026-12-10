@@ -561,7 +561,11 @@ pub fn write_source(root: &Path, data: &str) -> Result<()> {
 /// Replace the image settings with `build(current)` under the store lock and
 /// the same fences as [`write_source`], so a per-key merge (#2093) reads and
 /// writes the document in one critical section shared with other processes.
-pub fn update_source(root: &Path, build: impl FnOnce(&Value) -> Result<Value>) -> Result<()> {
+/// `build` receives the stored document, `None` when there is none yet.
+pub fn update_source(
+    root: &Path,
+    build: impl FnOnce(Option<&Value>) -> Result<Value>,
+) -> Result<()> {
     let _lifecycle = crate::installed_plugins::read_lifecycle()
         .map_err(|_| issue("unavailable", "Image settings lifecycle is unavailable"))?;
     let mode = crate::installed_plugins::image_source_mode_at(root)
@@ -586,21 +590,22 @@ fn write_source_policy(root: &Path, data: &str, mode: u8) -> Result<()> {
 fn write_source_policy_with(
     root: &Path,
     mode: u8,
-    build: impl FnOnce(&Value) -> Result<Value>,
+    build: impl FnOnce(Option<&Value>) -> Result<Value>,
 ) -> Result<()> {
     let store = storage::Store::new(root.into());
     let _guard = store.lock()?;
     let journal = read(root)?;
     let resolved = crate::config_paths::resolve_write_target(&root.join(SOURCE))
         .map_err(|_| issue("unavailable", "Image settings target cannot be resolved"))?;
-    let current = storage::read_value(&resolved)?.unwrap_or_else(|| json!({}));
+    let stored = storage::read_value(&resolved)?;
+    let current = stored.clone().unwrap_or_else(|| json!({}));
     if !current.is_object() {
         return Err(issue(
             "unavailable",
             "Legacy image source must be an object",
         ));
     }
-    let mut incoming = build(&current)?;
+    let mut incoming = build(stored.as_ref())?;
     if !incoming.is_object() {
         return Err(issue(
             "invalid_request",

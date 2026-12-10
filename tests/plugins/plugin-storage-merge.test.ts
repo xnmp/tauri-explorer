@@ -91,4 +91,35 @@ describe("plugin storage merges per key (#2093)", () => {
 
     expect(listener).toHaveBeenLastCalledWith({ apiKey: "b", model: "m" });
   });
+
+  // #2122 review: `known` held the plugin's own document, so a document taken
+  // from the subscriber (the merged file) looked like an edit of the outside key.
+  it("a document taken from the subscriber does not revert a newer outside edit", async () => {
+    const plugin = freshPlugin({ a: 1 });
+    await plugin.seed();
+    const stored = await plugin.storage.get();
+    let latest: Record<string, unknown> = {};
+    plugin.storage.subscribe!((doc) => { latest = doc; });
+
+    await plugin.editOutside({ model: "m1" });
+    await plugin.storage.set({ ...stored, a: 2 });
+    expect(latest).toEqual({ a: 2, model: "m1" });
+
+    await plugin.editOutside({ model: "m2" });
+    await plugin.storage.set({ ...latest, x: 1 });
+
+    expect(await plugin.onDisk()).toEqual({ a: 2, model: "m2", x: 1 });
+  });
+
+  it("recreates a deleted storage file whole", async () => {
+    const plugin = freshPlugin({ apiKey: "a", model: "m" });
+    await plugin.seed();
+    const stored = await plugin.storage.get();
+    await writeConfigFile(plugin.file, "");
+
+    await plugin.storage.set({ ...stored, apiKey: "b" });
+
+    expect(await plugin.onDisk()).toEqual({ apiKey: "b", model: "m" });
+  });
 });
+

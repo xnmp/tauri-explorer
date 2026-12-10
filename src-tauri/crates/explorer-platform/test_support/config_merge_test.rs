@@ -9,7 +9,14 @@ fn changes(set: Value, remove: &[&str]) -> ConfigChanges {
     ConfigChanges {
         set: set.as_object().cloned().unwrap_or_default(),
         remove: remove.iter().map(|k| k.to_string()).collect(),
-        fill: Map::new(),
+        ..ConfigChanges::default()
+    }
+}
+
+fn seeded(set: Value, seed: Value) -> ConfigChanges {
+    ConfigChanges {
+        seed: seed.as_object().cloned(),
+        ..changes(set, &[])
     }
 }
 
@@ -224,14 +231,66 @@ fn issue_2093_a_policy_file_merge_keeps_other_keys() {
 }
 
 #[test]
-fn issue_2093_a_blank_file_reads_as_empty() {
+fn issue_2093_a_blank_file_takes_the_seed_or_is_refused() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("settings.json");
     fs::write(&path, "  \n").unwrap();
 
-    merge_write_at(&path, &changes(json!({"theme": "nord"}), &[])).unwrap();
+    let refused = merge_write_at(&path, &changes(json!({"theme": "nord"}), &[]));
+    assert!(matches!(refused, Err(MergeError::Empty)), "{refused:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "  \n");
 
-    assert_eq!(read_json(&path), json!({"theme": "nord"}));
+    let seed = json!({"theme": "light", "zoomLevel": 130});
+    merge_write_at(&path, &seeded(json!({"theme": "nord"}), seed)).unwrap();
+    assert_eq!(read_json(&path), json!({"theme": "nord", "zoomLevel": 130}));
+}
+
+/// A file deleted while a shell runs comes back whole on its next change,
+/// not as the one key that changed (#2122 review).
+#[test]
+fn issue_2093_a_missing_file_starts_from_the_seed() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let seed = json!({"theme": "nord", "settingsVersion": 3, "showSidebar": true});
+
+    merge_write_at(&path, &seeded(json!({"showSidebar": false}), seed)).unwrap();
+
+    assert_eq!(
+        read_json(&path),
+        json!({"theme": "nord", "settingsVersion": 3, "showSidebar": false})
+    );
+}
+
+#[test]
+fn issue_2093_an_existing_file_ignores_the_seed() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, r#"{"theme":"light"}"#).unwrap();
+
+    merge_write_at(
+        &path,
+        &seeded(json!({"showHidden": true}), json!({"geminiApiKey": "old"})),
+    )
+    .unwrap();
+
+    assert_eq!(
+        read_json(&path),
+        json!({"theme": "light", "showHidden": true})
+    );
+}
+
+#[test]
+fn issue_2093_a_merge_that_would_exceed_the_limit_is_refused() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    fs::write(&path, r#"{"theme":"light"}"#).unwrap();
+    let big = "a".repeat(MAX_CONFIG_BYTES as usize);
+
+    let result = merge_write_at(&path, &changes(json!({ "pad": big }), &[]));
+
+    assert!(matches!(result, Err(MergeError::TooLarge)), "{result:?}");
+    assert_eq!(read_json(&path), json!({"theme": "light"}));
+    assert!(no_temp_files(dir.path()));
 }
 
 #[test]
@@ -341,4 +400,59 @@ fn issue_2093_write_atomic_at_writes_an_explicit_path() {
     crate::config::write_atomic_at(&path, b"{\"a\":2}").unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "{\"a\":2}");
     assert!(no_temp_files(dir.path()));
+}
+
+/// Two shells merging at the same moment (#2122 review): threads stand in for
+/// processes, so the in-process write lock is bypassed and only the file
+/// lock orders them. Every round must keep both keys.
+#[test]
+fn issue_2093_two_writers_without_the_process_lock_keep_both_keys() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let rounds = 100;
+    let mut lost = 0;
+    for _ in 0..rounds {
+        fs::write(&path, "{}").unwrap();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+        let writers: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|key| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    merge_write_at(&path, &changes(json!({ key: 1 }), &[])).unwrap();
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().unwrap();
+        }
+        let on_disk = read_json(&path);
+        if on_disk.get("a").is_none() || on_disk.get("b").is_none() {
+            lost += 1;
+        }
+    }
+    assert_eq!(lost, 0, "{lost}/{rounds} rounds lost a key");
+}
+
+/// An editor saving in place (vim `backupcopy=yes` on a symlinked dotfile)
+/// truncates the file before writing it. A merge in that gap must not turn
+/// the user's settings into just the merged keys.
+#[test]
+fn issue_2093_a_set_merge_refuses_an_existing_empty_file() {
+    use std::io::Write;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let original = r#"{"theme":"nord","showHidden":true}"#;
+    fs::write(&path, original).unwrap();
+    let mut editor = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    editor.set_len(0).unwrap();
+
+    let result = merge_write_at(&path, &changes(json!({"showSidebar": false}), &[]));
+
+    assert!(matches!(result, Err(MergeError::Empty)), "{result:?}");
+    editor.write_all(original.as_bytes()).unwrap();
+    drop(editor);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
 }

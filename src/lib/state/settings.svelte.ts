@@ -280,16 +280,51 @@ function createSettingsStore() {
     for (const key of keys) dirty.set(key, current);
   }
 
+  /**
+   * Merge `changes` with this window's whole document as the seed: a file
+   * that is missing or blank (a fresh install, deleted while running) gets
+   * every setting and the migration stamp, not just the changed keys, or the
+   * next launch would migrate it again (#2122 review).
+   */
+  function merge(changes: ConfigChanges): Promise<string | null> {
+    return mergeConfigQueued(CONFIG_FILENAME, { ...changes, seed: persistedNow() });
+  }
+
+  // A failed write (sharing violation, a corrupt file, contention) is retried
+  // with backoff until it lands, not only on the next change.
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let failedFlushes = 0;
+
+  function scheduleRetry(): void {
+    if (retryTimer !== undefined) return;
+    const delay = Math.min(30_000, 1_000 * 2 ** failedFlushes);
+    failedFlushes += 1;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      flushIfIdle();
+    }, delay);
+  }
+
+  /** Flush pending keys unless a write is already carrying them. */
+  function flushIfIdle(): void {
+    if (dirty.size > 0 && !configWriteActivity(CONFIG_FILENAME).pending) flushDirty();
+  }
+
   /** Send every key this window changed and the file has not confirmed. */
   function flushDirty(): void {
     if (dirty.size === 0) return;
     const sent = new Map(dirty);
-    void mergeConfigQueued(CONFIG_FILENAME, configChangesForKeys(sent.keys(), persistedNow())).then((content) => {
-      if (content === null) return;
+    void merge(configChangesForKeys(sent.keys(), persistedNow())).then((content) => {
+      if (content === null) {
+        scheduleRetry();
+        return;
+      }
+      failedFlushes = 0;
       for (const [key, sentRevision] of sent) {
         if (dirty.get(key) === sentRevision) dirty.delete(key);
       }
       adoptWritten(content);
+      flushIfIdle();
     });
   }
 
@@ -297,7 +332,7 @@ function createSettingsStore() {
    *  cache promoted into a missing file): sent once, never retried. */
   function writeOnce(changes: ConfigChanges): void {
     if (isEmptyConfigChanges(changes)) return;
-    void mergeConfigQueued(CONFIG_FILENAME, changes).then((content) => {
+    void merge(changes).then((content) => {
       if (content !== null) adoptWritten(content);
     });
   }
@@ -409,8 +444,25 @@ function createSettingsStore() {
     // Only what the migration changed: never this window's own values
     // (`keepLocal`), which a reload adopts on top of the file.
     if (migration) {
-      writeOnce(configChangesForKeys(changedConfigKeys(migration.from, migration.to), migration.to));
+      writeOnce(migrationChanges(migration.from, migration.to));
     }
+  }
+
+  /**
+   * What a migration writes back: keys it changed are set, keys the file
+   * lacked (filled from defaults while parsing) only fill, so a value another
+   * writer stored meanwhile is not overwritten with a default.
+   */
+  function migrationChanges(from: Record<string, unknown>, to: Record<string, unknown>): ConfigChanges {
+    const changes = configChangesForKeys(changedConfigKeys(from, to), to);
+    const fill: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(changes.set)) {
+      if (!Object.hasOwn(from, key)) {
+        fill[key] = value;
+        delete changes.set[key];
+      }
+    }
+    return { ...changes, fill };
   }
 
   /** The migration a parsed blob carries, for `adoptSettings`. */
@@ -509,11 +561,14 @@ function createSettingsStore() {
       lastWritten: lastWrittenConfig(CONFIG_FILENAME),
       selfWriteRaced: configWriteRaced(CONFIG_FILENAME, beforeRead),
     });
-    if (!decision.apply || !parsed || !next) return decision.reason;
+    if (!decision.apply || !parsed || !next) {
+      // A readable file, even one this window already matches: a change whose
+      // write failed (say, while the file was corrupt) goes out again now.
+      if (decision.reason !== "unusable") flushIfIdle();
+      return decision.reason;
+    }
     adoptSettings(next.settings, next.extras, migrationOf(parsed));
-    // A change whose write failed (say, while the file was not valid JSON)
-    // goes out again now that the file is readable.
-    if (!configWriteActivity(CONFIG_FILENAME).pending) flushDirty();
+    flushIfIdle();
     return decision.reason;
   }
 

@@ -614,11 +614,11 @@ pub fn write_trace_config(root: &Path, data: &str) -> Result<()> {
 }
 /// Replace `plugin.trace.json` with `build(current)` while holding the store
 /// lock, so a per-key merge (#2093) reads and writes the document in one
-/// critical section shared with other processes. `current` is `{}` for a
-/// missing file and `None` for one that is not valid JSON.
+/// critical section shared with other processes. `current` is `Some(None)`
+/// for a missing file and `None` for one that is not valid JSON.
 pub fn update_trace_config(
     root: &Path,
-    build: impl FnOnce(Option<Value>) -> Result<Value>,
+    build: impl FnOnce(Option<Option<Value>>) -> Result<Value>,
 ) -> Result<()> {
     let store = Store::new(root.into());
     let _guard = store.lock()?;
@@ -626,10 +626,10 @@ pub fn update_trace_config(
     let target = root.join("plugin.trace.json");
     let resolved =
         crate::config_paths::resolve_write_target(&target).map_err(|_| storage_error())?;
-    let current =
-        parsed_or_malformed(read_value(&resolved))?.map(|value| value.unwrap_or_else(|| json!({})));
+    let current = parsed_or_malformed(read_value(&resolved))?;
     let previous_summary = current
         .as_ref()
+        .and_then(Option::as_ref)
         .and_then(|v| v.get("summarizePrompts").cloned());
     let mut incoming = build(current)?;
     if !incoming.is_object() {

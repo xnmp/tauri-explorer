@@ -135,7 +135,7 @@ impl StagedWrite {
     /// not returned, because the new content is already the file's content
     /// and a caller retrying would only write it again.
     pub(crate) fn commit(mut self) -> std::io::Result<()> {
-        fs::rename(&self.tmp, &self.target)?;
+        rename_replacing(&self.tmp, &self.target)?;
         self.committed = true;
         if let Some(parent) = self.target.parent() {
             if let Err(error) = crate::durable_dir::sync(parent) {
@@ -147,6 +147,34 @@ impl StagedWrite {
         }
         Ok(())
     }
+}
+
+/// `fs::rename` over an existing file. On Windows a reader (an editor, an
+/// antivirus or indexer scan) holding the target without delete sharing makes
+/// the replace fail with a sharing violation or access denied until it lets
+/// go, so the rename is retried briefly there.
+fn rename_replacing(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        let mut delay = std::time::Duration::from_millis(10);
+        for _ in 0..5 {
+            match fs::rename(from, to) {
+                Err(e)
+                    if matches!(
+                        e.raw_os_error(),
+                        Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+                    ) =>
+                {
+                    std::thread::sleep(delay);
+                    delay *= 2;
+                }
+                other => return other,
+            }
+        }
+    }
+    fs::rename(from, to)
 }
 
 impl Drop for StagedWrite {
@@ -271,18 +299,22 @@ fn merge_policy_file(
     changes: &crate::config_merge::ConfigChanges,
 ) -> Result<String, AppError> {
     let root = path.parent().expect("config parent");
-    let merge = |current: Option<&serde_json::Value>| match current {
-        Some(serde_json::Value::Object(map)) => {
-            let mut map = map.clone();
-            changes.apply_to(&mut map);
-            Ok(serde_json::Value::Object(map))
-        }
-        _ => Err(crate::ai::ServiceError::invalid(
-            "the file is not a JSON object; not overwriting it",
-        )),
+    // `Some(None)`: the file is missing, so it starts from the seed.
+    let merge = |current: Option<Option<&serde_json::Value>>| {
+        let mut map = match current {
+            Some(Some(serde_json::Value::Object(map))) => map.clone(),
+            Some(None) => changes.seed.clone().unwrap_or_default(),
+            _ => {
+                return Err(crate::ai::ServiceError::invalid(
+                    "the file is not a JSON object; not overwriting it",
+                ))
+            }
+        };
+        changes.apply_to(&mut map);
+        Ok(serde_json::Value::Object(map))
     };
     let written = if filename == "plugin.trace.json" {
-        crate::ai::update_trace_config(root, |current| merge(current.as_ref()))
+        crate::ai::update_trace_config(root, |current| merge(current.as_ref().map(Option::as_ref)))
     } else {
         crate::ai::image_migration::update_source(root, |current| merge(Some(current)))
     };

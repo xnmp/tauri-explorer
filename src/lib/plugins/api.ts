@@ -40,7 +40,7 @@ export type { JobCost, JobReveal, PluginJobs } from "./plugin-jobs-api";
 import { toastStore, type ToastType } from "$lib/state/toast.svelte";
 import { readConfigFile } from "$lib/api/config";
 import { mergeConfigQueued } from "$lib/state/persisted";
-import { changedConfigKeys, configChangesForKeys } from "$lib/domain/config-changes";
+import { applyConfigChanges, changedConfigKeys, configChangesForKeys } from "$lib/domain/config-changes";
 import { windowTabsManager } from "$lib/state/window-tabs.svelte";
 import { dialogStore } from "$lib/state/dialogs.svelte";
 import type { FileEntry } from "$lib/domain/file";
@@ -388,20 +388,31 @@ export function createPluginStorage(pluginId: string): PluginStorage {
       return null;
     }
   }
+  /** The latest document a `set` was given. */
+  let latest: Record<string, unknown> = {};
   async function save(value: Record<string, unknown>, rejectOnFailure: boolean): Promise<void> {
     const current = ++revision;
     const document = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
     for (const key of changedConfigKeys(known ?? {}, document)) unsaved.set(key, current);
     known = document;
+    latest = document;
     const sent = new Map(unsaved);
     if (sent.size === 0) {
       if (current === revision) notify(document);
       return;
     }
-    const written = await mergeConfigQueued(filename, configChangesForKeys(sent.keys(), document), filename, rejectOnFailure);
+    // The whole document seeds a missing or blank file (#2122 review).
+    const changes = { ...configChangesForKeys(sent.keys(), document), seed: document };
+    const written = await mergeConfigQueued(filename, changes, filename, rejectOnFailure);
     if (written === null) return;
     for (const [key, sentRevision] of sent) if (unsaved.get(key) === sentRevision) unsaved.delete(key);
-    if (current === revision) notify(parseDocument(written) ?? document);
+    // From now on the file as written is what a later `set` is compared with
+    // (it is what subscribers receive), with keys still on their way kept at
+    // the plugin's latest values. Comparing with the plugin's own document
+    // would read an outside key it never saw as one it removed or reverted.
+    const merged = parseDocument(written);
+    if (merged) known = applyConfigChanges(merged, configChangesForKeys(unsaved.keys(), latest));
+    if (current === revision) notify(merged ?? document);
   }
   return {
     async get(): Promise<Record<string, unknown>> {

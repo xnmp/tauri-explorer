@@ -17,6 +17,10 @@ export interface ConfigChanges {
   /** Keys to add only where the file lacks them, applied last: a cache
    *  promoted into a file another writer may have just created. */
   fill?: Record<string, unknown>;
+  /** The writer's whole document, the starting point only when the file is
+   *  missing or blank. Without it, an existing blank file is refused: an
+   *  editor saving in place truncates before it writes. */
+  seed?: Record<string, unknown>;
 }
 
 export function isEmptyConfigChanges(changes: ConfigChanges): boolean {
@@ -91,7 +95,13 @@ export function combineConfigChanges(first: ConfigChanges, second: ConfigChanges
   for (const [key, value] of Object.entries(second.fill ?? {})) {
     if (!Object.hasOwn(set, key) && !Object.hasOwn(fill, key)) fill[key] = value;
   }
-  return Object.keys(fill).length > 0 ? { set, remove: [...remove], fill } : { set, remove: [...remove] };
+  const seed = second.seed ?? first.seed;
+  return {
+    set,
+    remove: [...remove],
+    ...(Object.keys(fill).length > 0 ? { fill } : {}),
+    ...(seed ? { seed } : {}),
+  };
 }
 
 /** `changes` applied to `object` (removals, then sets, then fills), as the
@@ -108,3 +118,39 @@ export function applyConfigChanges(
   }
   return next;
 }
+
+export type MergedConfigText = { ok: true; text: string } | { ok: false; error: string };
+
+/**
+ * The platform merge writer's contract on a file's text (`null` when the file
+ * does not exist), for the mock backend and test fakes: a missing file starts
+ * from the seed or `{}`, an existing blank file needs a seed, and anything
+ * that is not a JSON object is refused. A change that alters nothing returns
+ * the text unchanged.
+ */
+export function mergeConfigText(current: string | null, changes: ConfigChanges): MergedConfigText {
+  const body = current?.replace(/^\uFEFF/, "") ?? null;
+  let base: Record<string, unknown>;
+  let existing: Record<string, unknown> | null = null;
+  if (body === null || body.trim() === "") {
+    if (body !== null && !changes.seed) return { ok: false, error: "the file is empty; not overwriting it" };
+    base = { ...changes.seed };
+  } else {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      parsed = null;
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { ok: false, error: "the file is not a JSON object; not overwriting it" };
+    }
+    existing = parsed as Record<string, unknown>;
+    base = existing;
+  }
+  const merged = applyConfigChanges(base, changes);
+  if (existing && changedConfigKeys(existing, merged).length === 0) return { ok: true, text: current! };
+  if (current === null && Object.keys(merged).length === 0) return { ok: true, text: "" };
+  return { ok: true, text: JSON.stringify(merged, null, 2) };
+}
+

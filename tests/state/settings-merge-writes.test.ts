@@ -10,7 +10,7 @@
  * the file. A store that wrote whole objects again would fail here.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { applyConfigChanges, type ConfigChanges } from "$lib/domain/config-changes";
+import { mergeConfigText, type ConfigChanges } from "$lib/domain/config-changes";
 
 /** settings.json's text on the fake disk. */
 let disk = "";
@@ -28,20 +28,13 @@ function editOutside(patch: Record<string, unknown>): void {
   disk = JSON.stringify({ ...onDisk(), ...patch }, null, 2);
 }
 
+/** The platform merge contract; an empty `disk` is a missing file, as
+ *  `read_config_file` reports one. */
 function merge(changes: ConfigChanges) {
-  let file: unknown = {};
-  if (disk.trim() !== "") {
-    try {
-      file = JSON.parse(disk.replace(/^\uFEFF/, ""));
-    } catch {
-      file = null;
-    }
-  }
-  if (typeof file !== "object" || file === null || Array.isArray(file)) {
-    return { ok: false, error: "the file is not a JSON object; not overwriting it" };
-  }
-  disk = JSON.stringify(applyConfigChanges(file as Record<string, unknown>, changes), null, 2);
-  return { ok: true, data: disk };
+  const result = mergeConfigText(disk === "" ? null : disk, changes);
+  if (!result.ok) return result;
+  disk = result.text;
+  return { ok: true, data: result.text };
 }
 
 vi.mock("$lib/api/config", async (importOriginal) => ({
@@ -219,5 +212,88 @@ describe("settings saves merge per key (#2093)", () => {
     await settingsStore.init();
 
     expect(settingsStore.theme).toBe("nord");
+  });
+
+  // #2122 review: per-key writes left a fresh install without its migration
+  // stamp, so the next launch re-ran every migration over the user's choices.
+  it("a first-launch choice survives a relaunch", async () => {
+    disk = "";
+    const first = await freshSettings();
+    await first.settingsStore.init();
+    first.settingsStore.update({ tabTitleGitRoot: false });
+    await first.settled();
+
+    const second = await freshSettings();
+    await second.settingsStore.init();
+    await second.settled();
+
+    expect(second.settingsStore.tabTitleGitRoot).toBe(false);
+  });
+
+  it("a settings.json deleted while running comes back whole on the next change", async () => {
+    disk = JSON.stringify({ theme: "nord", showHidden: true, zoomLevel: 130, settingsVersion: 999 });
+    const { settingsStore, settled } = await freshSettings();
+    await settingsStore.init();
+    const adopted = vi.fn();
+    settingsStore.onExternalChange(adopted);
+
+    disk = "";
+    expect(await settingsStore.reloadFromDisk()).toBe("unusable");
+    settingsStore.toggleSidebar();
+    await settled();
+
+    expect(onDisk()).toMatchObject({ theme: "nord", showHidden: true, zoomLevel: 130, showSidebar: false });
+    expect(settingsStore.theme).toBe("nord");
+    expect(settingsStore.zoomLevel).toBe(130);
+    expect(adopted).not.toHaveBeenCalled();
+  });
+
+  it("writes a pending change once a corrupt file is restored to its old content", async () => {
+    const { settingsStore, settled } = await freshSettings();
+    await settingsStore.init();
+    const good = disk;
+    disk = "{ \"theme\": \"light\",";
+    settingsStore.setTheme("nord");
+    await settled();
+
+    disk = good;
+    await settingsStore.reloadFromDisk();
+    await settled();
+
+    expect(onDisk().theme).toBe("nord");
+  });
+
+  it("retries a failed write without waiting for another change", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { settingsStore } = await freshSettings();
+      await settingsStore.init();
+      const good = disk;
+      disk = "{ broken";
+      settingsStore.setTheme("nord");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(disk).toBe("{ broken");
+
+      // Fixed by something that raises no watcher event this window sees.
+      disk = good;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(onDisk().theme).toBe("nord");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a migration writes the migrated keys and fills defaults without overwriting", async () => {
+    // A stamp-1 file from before layout themes: the v2 migration derives the
+    // layout; keys the file lacks are filled, never set over a concurrent edit.
+    disk = JSON.stringify({ floatingIslands: true, settingsVersion: 1 });
+    afterRead = () => { disk = JSON.stringify({ floatingIslands: true, settingsVersion: 1, zoomLevel: 140 }); };
+    const { settingsStore, settled } = await freshSettings();
+
+    await settingsStore.init();
+    await settled();
+
+    expect(onDisk()).toMatchObject({ layoutTheme: "floating-islands", zoomLevel: 140 });
+    expect(onDisk().settingsVersion).toBeGreaterThan(1);
   });
 });

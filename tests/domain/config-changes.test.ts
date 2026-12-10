@@ -7,6 +7,7 @@ import {
   combineConfigChanges,
   configChangesForKeys,
   isEmptyConfigChanges,
+  mergeConfigText,
 } from "$lib/domain/config-changes";
 
 describe("changedConfigKeys", () => {
@@ -77,3 +78,26 @@ describe("fill (#2093 cache promotion)", () => {
   });
 });
 
+
+describe("mergeConfigText (the platform merge contract, #2122 review)", () => {
+  it("starts a missing file from the seed, and an existing one ignores it", () => {
+    const changes = { set: { a: 2 }, remove: [], seed: { a: 1, stamp: 3 } };
+    expect(mergeConfigText(null, changes)).toEqual({ ok: true, text: JSON.stringify({ a: 2, stamp: 3 }, null, 2) });
+    expect(mergeConfigText('{"b":1}', changes)).toEqual({ ok: true, text: JSON.stringify({ b: 1, a: 2 }, null, 2) });
+  });
+
+  it("refuses an existing blank file without a seed, and a non-object always", () => {
+    expect(mergeConfigText("", { set: { a: 1 }, remove: [] }).ok).toBe(false);
+    expect(mergeConfigText("", { set: { a: 1 }, remove: [], seed: {} })).toEqual({ ok: true, text: '{\n  "a": 1\n}' });
+    expect(mergeConfigText("[1]", { set: { a: 1 }, remove: [], seed: {} }).ok).toBe(false);
+  });
+
+  it("returns the text untouched for a change that alters nothing, and creates nothing from nothing", () => {
+    expect(mergeConfigText('{"b": {"y":1,"x":2}}', { set: { b: { x: 2, y: 1 } }, remove: [] })).toEqual({ ok: true, text: '{"b": {"y":1,"x":2}}' });
+    expect(mergeConfigText(null, { set: {}, remove: ["a"] })).toEqual({ ok: true, text: "" });
+  });
+
+  it("keeps the later seed when combining", () => {
+    expect(combineConfigChanges({ set: {}, remove: [], seed: { a: 1 } }, { set: {}, remove: [], seed: { a: 2 } }).seed).toEqual({ a: 2 });
+  });
+});

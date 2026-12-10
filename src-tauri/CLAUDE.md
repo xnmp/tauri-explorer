@@ -345,11 +345,14 @@ The app's `src-tauri/src/config_watch.rs` only starts the watcher and emits
 ## Config merge writes (`crates/explorer-platform/src/config_merge.rs`, #2093)
 
 `settings.json` and `plugin.<id>.json` are written per key by every shell:
-`config::merge_config_file` re-reads the file, applies only the changed keys,
-and renames through the canonical symlink target after a byte
-compare-and-retry (editors and sync tools take no lock, so an advisory lock
-would not protect their edits). A file that is not a JSON object is refused,
-never replaced. Whole-file writes use `config::write_atomic_at` (temp beside
+`config::merge_config_file` takes the directory's `.config-merge.lock` (orders
+the shells; compare-and-retry alone lost keys between writers starting within
+one fsync), re-reads the file, applies only the changed keys, and renames
+through the canonical symlink target after a byte compare-and-retry (catches
+editors and sync tools, which take no lock). Send the writer's whole document
+as `seed` (used only for a missing or blank file); without one, an existing
+empty file is refused. A file that is not a JSON object is refused, never
+replaced. Whole-file writes use `config::write_atomic_at` (temp beside
 the target, fsync, rename, directory fsync). Tests inject a concurrent edit
 through `config_merge::hooks::set_before_commit`.
 

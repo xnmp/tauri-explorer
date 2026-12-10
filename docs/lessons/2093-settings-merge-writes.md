@@ -23,17 +23,31 @@ migration's rewrite of `settings.json`.
   mismatch drops the temp file and retries, up to 8 times; then it fails with
   nothing written. `config::write_atomic_at` is the same staging for a whole
   file at an explicit path.
-- **Compare-and-retry, not an advisory lock**: the writers this guards against
-  include editors and sync tools that never take a lock, so a lock would only
-  order the shells among themselves. Byte comparison catches any writer, needs
-  only plain reads on Linux, macOS and Windows, and does not depend on mtime
-  resolution. The residual window is the final comparison-to-rename gap, one
-  system call. In-process writers are serialized by `config`'s write lock.
+- **An advisory lock and compare-and-retry, for two kinds of writer.** The
+  shells take `.config-merge.lock` (an OS lock beside the path they name, so
+  never in a dotfiles repo) around read → rename. Comparison alone was not
+  enough between shells: each writer's first read predates its fsync, so two
+  merges starting within about one fsync of each other both passed the
+  compare and one key was lost (measured: 134 of 200 two-thread rounds).
+  Editors and sync tools take no lock; the byte comparison catches their
+  writes, needs only plain reads on every OS and does not depend on mtime
+  resolution. Against them a window remains between the final comparison and
+  the rename, and an editor that saves in place can be caught between its
+  truncate and its write; a set merge into an existing empty file is
+  therefore refused unless it carries a seed.
+- **Seed.** Every WebView merge carries the writer's whole document as
+  `seed`, used only when the file is missing or blank. Without it a fresh
+  install's first save wrote one key and no `settingsVersion`, so the next
+  launch re-ran every migration (v1 reset `tabTitleGitRoot`), and a file
+  deleted while running came back as the one changed key, after which the
+  window adopted defaults for everything else. A seed is not an
+  unconditional fill: that would resurrect keys another writer deleted.
 - **WebView settings** (`state/settings.svelte.ts`): every change marks the
   top-level keys whose persisted value moved as *dirty* (with a revision). A
   save sends exactly the dirty keys through `persisted.mergeConfigQueued`. A
   key leaves `dirty` only when the write that carried its latest revision
-  succeeds, so a failed write is retried by the next save, and a reload never
+  succeeds. A failed write is retried with backoff (1 s doubling to 30 s), and
+  after every readable reload, even one that changes nothing; a reload never
   reverts a change still on its way to disk (`keepLocal` overlays dirty keys,
   as it does the per-window `showPreviewPane`, #2110).
 - **The merge result is adopted.** The backend returns the merged text; the
@@ -52,7 +66,12 @@ migration's rewrite of `settings.json`.
   those that differ in this window's memory.
 - **Plugin storage** keeps the plugin-facing API (`set(wholeDocument)`) and
   diffs it against the document it last read or wrote; only changed keys go
-  out. With no prior `get`, a `set` writes its keys and removes nothing.
+  out. After a write that baseline is the merged file (what subscribers
+  receive) with keys still in flight overlaid, never the plugin's own
+  document, or a document taken from a subscriber would revert an outside
+  key. With no prior `get`, a `set` writes its keys and removes nothing.
+- **Migration write-backs** set only the keys the migration changed; keys the
+  file lacked (defaults filled while parsing) go as `fill`.
 
 ## Corrupt or unreadable files
 
@@ -86,10 +105,18 @@ user fixes the file (the reload that adopts the fix flushes them).
 - A failed cache promotion is not retried; later saves send only changed
   keys.
 
+## Windows
+
+`StagedWrite::commit` retries the rename briefly on a sharing violation or
+access denied: an editor, indexer or antivirus scan holding the target without
+delete sharing blocks the replace until it lets go.
+
 ## Tests
 
 Rust: `src-tauri/crates/explorer-platform/test_support/config_merge_test.rs`
-(an edit injected between staging and rename survives; a file that never
+(two writers bypassing the process lock keep both keys; a set merge refuses
+an existing empty file; missing and blank files take the seed; a result over
+the size limit is refused; an edit injected between staging and rename survives; a file that never
 settles is not overwritten; symlink and dangling-symlink targets; missing,
 blank, corrupt and oversized files; 16 concurrent `merge_config_file` calls
 keep every key). Vitest: `tests/state/settings-merge-writes.test.ts`,

@@ -4745,3 +4745,32 @@ fn ejecting_the_drive_a_pane_sits_on_shows_the_drive_gone_state(cx: &mut TestApp
     settle(cx, &fx);
     assert!(!gone(cx), "no remembered drive, nothing removed");
 }
+
+/// `navigation-hover-feedback.spec.ts`: from a folder two levels under
+/// home, the Home anchor at the start of the breadcrumbs goes to the home
+/// folder, whose listing shows the folder it came through; focus is back in
+/// the list. (Hover feedback settling at once holds by construction: GPUI's
+/// `.hover` styles have no transition.)
+#[gpui_kit::test]
+fn the_home_anchor_goes_to_the_home_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let inner = fx.root.join("alpha/inner");
+    fs::create_dir(&inner).unwrap();
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&inner), cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&inner));
+    with_window(cx, &fx, |w, cx| w.click("crumb-anchor", cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root), "home");
+    let alpha = entry_id(&fx.root.join("alpha"));
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find(alpha.clone()).is_some()),
+        "the home listing shows alpha"
+    );
+    // The keys go to the list again: type-ahead selects there.
+    select(cx, &fx, "be");
+    assert_eq!(selected(cx, &fx), ["beta"]);
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(path(cx, &fx), s(&inner), "one history entry, Back returns");
+}

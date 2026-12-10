@@ -1076,6 +1076,63 @@ fn a_rename_box_is_clipped_to_the_list(cx: &mut TestAppContext) {
     }
 }
 
+/// The rename box is clipped by the list's scroller, not its name cell
+/// (the WebView lifts the cell's overflow while renaming,
+/// `FileItem.svelte`): it is painted over the next columns to the list's
+/// edge, and a press on that part stays in the field rather than falling
+/// through to the row (which would commit the rename).
+#[gpui_kit::test]
+fn a_rename_box_overflows_its_name_cell_to_the_lists_edge(cx: &mut TestAppContext) {
+    let long = "a-name-long-enough-to-run-well-past-the-name-column-and-the-box-cap";
+    for (view, peek) in [
+        (CommandId::ViewDetails, true),
+        (CommandId::ViewList, true),
+        (CommandId::ViewList, false),
+    ] {
+        let fx = fixture(cx, 3, (1300., 700.), |s| {
+            s.zoom_level = 100.;
+            s.folder_peek = peek;
+        });
+        let tag = format!("{view:?}, peek {peek}");
+        run(cx, &fx, view);
+        let area = list_box(cx, &fx);
+        let at = entry(cx, &fx, &name(0)).unwrap();
+        click(cx, &fx, point(at.left() + px(30.), at.center().y));
+        keys(cx, &fx, "f2");
+        let cell = find(cx, &fx, "rename-anchor").expect("the name's place");
+        type_text(cx, &fx, long);
+        let edit = find(cx, &fx, "rename-editor").unwrap();
+        assert!(
+            edit.right() > cell.right() + px(60.),
+            "{tag}: {edit:?} past {cell:?}"
+        );
+        let clip = pane(cx, &fx)
+            .read_with(cx, |p, _| p.rename_box_clip())
+            .expect("painted");
+        assert!(
+            clip.right() >= edit.right(),
+            "{tag}: the whole box is painted, not cut at the name cell: {clip:?}, {edit:?} in {area:?}"
+        );
+        assert!(
+            clip.right() <= area.right() + px(0.5) && clip.left() >= area.left() - px(0.5),
+            "{tag}: and still inside the list: {clip:?} in {area:?}"
+        );
+        // A press on the part past the name cell places the caret.
+        click(cx, &fx, point(edit.right() - px(10.), edit.center().y));
+        let p = pane(cx, &fx);
+        assert_eq!(
+            draft(cx, &p).as_deref(),
+            Some(format!("{long}.md").as_str()),
+            "{tag}: still renaming"
+        );
+        assert!(
+            editor_focused(cx, &fx, &p),
+            "{tag}: the field keeps the keyboard"
+        );
+        clean_while_renaming(cx, &fx, &tag);
+    }
+}
+
 /// A:181: a Tiles rename box is centred 2px above the name, 64 to 200px
 /// wide, then wraps and grows in height (the tile keeps its own); an edge
 /// tile's box stays 8px inside the pane; a line break typed or pasted

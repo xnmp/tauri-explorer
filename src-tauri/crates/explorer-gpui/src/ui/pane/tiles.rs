@@ -625,7 +625,14 @@ impl PaneView {
         let watch =
             crate::ui::scrollbar::gutter_watch(rows.is_scrollable(), move || rows.is_scrollable());
         crate::ui::scrollbar::with_vertical(
-            div().size_full().child(list).child(watch),
+            div()
+                .size_full()
+                .relative()
+                // The rows' viewport (the list clips its rows there too).
+                .overflow_hidden()
+                .child(self.scroller_probe())
+                .child(list)
+                .child(watch),
             "tiles-vbar",
             &self.rows_scroll,
             tk,
@@ -737,6 +744,7 @@ impl PaneView {
                     .relative()
                     .w_full()
                     .h(tk.px(total + 2.0 * GRID_TOP))
+                    .child(self.scroller_probe())
                     .children(children),
             );
         crate::ui::scrollbar::with_vertical(panels, "tiles-vbar", &self.peek.tiles_scroll, tk)

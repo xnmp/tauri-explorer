@@ -423,9 +423,11 @@ pub struct PaneView {
     /// Tiles: where the rename box starts within its label (logical px),
     /// kept inside the pane from the label's last drawn place.
     tile_edit_left: Rc<Cell<f32>>,
-    /// The clip the floating rename box's anchor sits in (the list's
-    /// scroller, below the Details header), and the clip it was last
-    /// painted in (`edit_field::Clipped`).
+    /// The list's scroller as drawn (its viewport inside every clip
+    /// around it: below the Details header, inside the pane), recorded by
+    /// [`PaneView::scroller_probe`]: the floating rename box is clipped
+    /// there, as the WebView's is, not by its name cell. And the clip the
+    /// box was last painted in (`edit_field::Clipped`).
     edit_clip: Rc<Cell<Option<Bounds<Pixels>>>>,
     edit_painted_clip: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// AI Rename's suggestion for the open rename editor (#215): the
@@ -2029,6 +2031,19 @@ impl PaneView {
         self.column_widths[i]
     }
 
+    /// Records the list's scroller as drawn: placed in the scroller (or a
+    /// clipping box exactly its viewport), it reads the clip its children
+    /// are drawn in, every clip around it included. Each view puts one in.
+    pub(super) fn scroller_probe(&self) -> impl IntoElement {
+        let clip = self.edit_clip.clone();
+        canvas(
+            move |_, window, _| clip.set(Some(window.content_mask().bounds)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// The clip the floating rename box was last painted in, if one was
     /// painted (window coordinates).
     pub fn rename_box_clip(&self) -> Option<Bounds<Pixels>> {
@@ -2197,15 +2212,8 @@ impl PaneView {
             text: (tk.px(13.), tk.c(|t| t.text_primary)),
         };
         let styled = move |d| look.apply(d);
-        // Drawn after the list, clipped as the list clips its rows: the
-        // anchor reads the clip it sits in as it is laid out.
-        let clip = self.edit_clip.clone();
-        let clip_probe = canvas(
-            move |_, window, _| clip.set(Some(window.content_mask().bounds)),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_0();
+        // Drawn after the list, clipped by the list's scroller (the
+        // WebView lifts the name cell's overflow while renaming).
         let clipped = |child: AnyElement| edit_field::Clipped {
             child,
             mask: self.edit_clip.clone(),
@@ -2223,7 +2231,6 @@ impl PaneView {
                 .min_w_0()
                 .flex()
                 .items_center()
-                .child(clip_probe)
                 .child(
                     deferred(clipped(
                         styled(field_box)
@@ -2264,7 +2271,6 @@ impl PaneView {
                             window.refresh();
                         }
                     })
-                    .child(clip_probe)
                     .child(
                         deferred(clipped(
                             styled(field_box)
@@ -4249,7 +4255,9 @@ impl PaneView {
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
+                            .relative()
                             .when(h_gutter, |d| d.mb(tk.px(tk.t.scrollbar().gutter)))
+                            .child(self.scroller_probe())
                             .child(
                                 // A sideways wheel or swipe belongs to the
                                 // grid's horizontal scroller; unrestricted,

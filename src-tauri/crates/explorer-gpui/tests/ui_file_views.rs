@@ -1342,6 +1342,29 @@ fn crest_fixture(cx: &mut TestAppContext, zoom: f64) -> Fixture {
     )
 }
 
+/// [`crest_fixture`] at a tile size.
+fn crest_fixture_sized(cx: &mut TestAppContext, zoom: f64, size: &'static str) -> Fixture {
+    fixture_with(
+        cx,
+        |root| {
+            for n in [
+                "aa-moss.png",
+                "bb-reed.png",
+                "hylian-crest.png",
+                "kk-fern.png",
+                "zz-pine.png",
+            ] {
+                fs::write(root.join(n), "x").unwrap();
+            }
+        },
+        (1100., 640.),
+        move |s| {
+            s.zoom_level = zoom;
+            s.thumbnail_size = size.into();
+        },
+    )
+}
+
 /// RN (the user's recording: renaming `hylian-crest.png` in Tiles): on the
 /// frame of every keystroke the box stays centred on its tile (the
 /// WebView's `left: 50%; translateX(-50%)`), so it never jumps sideways;
@@ -1497,60 +1520,79 @@ fn a_row_rename_box_holds_still_on_every_keystroke(cx: &mut TestAppContext) {
 /// its text, which is when the user saw a stray scrollbar thumb.
 #[gpui_kit::test]
 fn a_long_tiles_rename_wraps_between_words(cx: &mut TestAppContext) {
-    let fx = crest_fixture(cx, 100.);
-    run(cx, &fx, CommandId::ViewTiles);
-    select_name(cx, &fx, "hylian-crest.png");
-    keys(cx, &fx, "f2");
-    let p = pane(cx, &fx);
-    let one = find(cx, &fx, "rename-editor").unwrap();
-    let line = one.size.height - px(2. * 2. + 2.);
-    assert!(near(line, px(18.2), 0.5), "a 1.4 line at 13px: {one:?}");
-    // The stem is selected: typing replaces it, `.png` stays.
-    for ch in "summer holiday photos from the old lake house".chars() {
-        type_one_frame(cx, &fx, ch);
-        let lines = edit_lines(cx, &p);
-        let now = find(cx, &fx, "rename-editor").unwrap();
-        let (_, first, last) = p.read_with(cx, |p, _| p.rename_box_first_drawn()).unwrap();
-        assert_eq!(
-            first, last,
-            "{ch:?}: drawn in its place on the keystroke's own frame"
-        );
+    for zoom in [100f64, 140.] {
+        let z = zoom as f32 / 100.;
+        let fx = crest_fixture(cx, zoom);
+        run(cx, &fx, CommandId::ViewTiles);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        let one = find(cx, &fx, "rename-editor").unwrap();
         assert!(
-            near(
-                now.size.height,
-                one.size.height + line * (lines.len() - 1) as f32,
-                1.0
-            ),
-            "{ch:?}: as tall as its lines: {now:?} for {lines:?}"
+            near(one.size.height, px(24. * z), 0.5),
+            "{zoom}%: one row: {one:?}"
         );
-        assert!(near(now.center().x, one.center().x, 0.5), "{ch:?}: centred");
+        // `autoSizeRename` (`EntryName.svelte:167-168`): `scrollHeight + 2`,
+        // the rows at 13px * 1.4 plus 2px padding each side; WebKit snaps
+        // that padding box to device px and, zoomed in, reports one device
+        // pixel more, truncated to CSS px; then the 1px edges.
+        let tall_as = |rows: usize| {
+            let device = ((rows as f32 * 18.2 + 4.) * z).round();
+            let css = if z == 1.0 {
+                device
+            } else {
+                ((device + 1.) / z + 0.01).floor()
+            };
+            px((css + 2.) * z)
+        };
+        // The stem is selected: typing replaces it, `.png` stays.
+        for ch in "summer holiday photos from the old lake house".chars() {
+            type_one_frame(cx, &fx, ch);
+            let lines = edit_lines(cx, &p);
+            let now = find(cx, &fx, "rename-editor").unwrap();
+            let (_, first, last) = p.read_with(cx, |p, _| p.rename_box_first_drawn()).unwrap();
+            assert_eq!(
+                first, last,
+                "{zoom}% {ch:?}: drawn in its place on the keystroke's own frame"
+            );
+            assert!(
+                near(now.size.height, tall_as(lines.len()), 0.5),
+                "{zoom}% {ch:?}: as tall as its lines: {now:?} for {lines:?}"
+            );
+            assert!(
+                near(now.center().x, one.center().x, 0.5),
+                "{zoom}% {ch:?}: centred"
+            );
+        }
+        let lines = edit_lines(cx, &p);
+        assert!(lines.len() >= 2, "{zoom}%: it wraps: {lines:?}");
+        for l in &lines[..lines.len() - 1] {
+            assert!(l.ends_with(' '), "{zoom}%: broken between words: {lines:?}");
+        }
+        assert!(
+            lines.last().unwrap().ends_with("house.png"),
+            "{zoom}%: {lines:?}"
+        );
+        let box_ = find(cx, &fx, "rename-editor").unwrap();
+        assert!(
+            near(box_.size.width, px(200. * z), 0.5),
+            "{zoom}%: {box_:?}"
+        );
+        // A draft past the longest name a file can have (255 bytes; it is
+        // refused on commit), in wide letters: every line shows, the box
+        // never scrolls (no row cap short of it).
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, &format!("{}.png", "W".repeat(400)));
+        let lines = edit_lines(cx, &p);
+        let tall = find(cx, &fx, "rename-editor").unwrap();
+        assert!(lines.len() > 12, "{zoom}%: {} lines", lines.len());
+        assert!(
+            near(tall.size.height, tall_as(lines.len()), 0.5),
+            "{zoom}%: every line shows: {tall:?} for {} lines",
+            lines.len()
+        );
+        keys(cx, &fx, "escape");
     }
-    let lines = edit_lines(cx, &p);
-    assert!(lines.len() >= 2, "it wraps: {lines:?}");
-    for l in &lines[..lines.len() - 1] {
-        assert!(l.ends_with(' '), "broken between words: {lines:?}");
-    }
-    assert!(lines.last().unwrap().ends_with("house.png"), "{lines:?}");
-    let box_ = find(cx, &fx, "rename-editor").unwrap();
-    assert!(near(box_.size.width, px(200.), 0.5), "{box_:?}");
-    // A draft past the longest name a file can have (255 bytes; it is
-    // refused on commit), in wide letters: every line shows, the box never
-    // scrolls (no row cap short of it).
-    keys(cx, &fx, "ctrl-a");
-    type_text(cx, &fx, &format!("{}.png", "W".repeat(400)));
-    let lines = edit_lines(cx, &p);
-    let tall = find(cx, &fx, "rename-editor").unwrap();
-    assert!(lines.len() > 12, "{} lines", lines.len());
-    assert!(
-        near(
-            tall.size.height,
-            one.size.height + line * (lines.len() - 1) as f32,
-            1.0
-        ),
-        "every line shows: {tall:?} for {} lines",
-        lines.len()
-    );
-    keys(cx, &fx, "escape");
 }
 
 /// The left and right of each drawn line of the open rename's draft
@@ -1704,6 +1746,385 @@ fn a_space_typed_at_a_full_tiles_rename_row_hangs(cx: &mut TestAppContext) {
     }
 }
 
+// ── Tiles geometry and the rename box (batch TILES) ─────────────────────
+
+/// Records a mismatch instead of stopping, so one run lists every
+/// measurement that is off.
+macro_rules! check {
+    ($bad:expr, $ok:expr, $($msg:tt)+) => {
+        let ok: bool = $ok;
+        if !ok {
+            $bad.push(format!($($msg)+));
+        }
+    };
+}
+
+/// The bounds of every text line drawn under `scope`, top to bottom.
+fn line_boxes(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<Bounds<Pixels>> {
+    let want = gpui_kit::ElementId::from(SharedString::from(scope.to_string()));
+    let mut lines: Vec<Bounds<Pixels>> = with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .map(|t| t.bounds())
+            .collect()
+    });
+    lines.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+    lines
+}
+
+/// A tile size's CSS geometry (`tile-layout.ts:120-136`, `TileSurface.svelte:
+/// 58-85`): `--tile-padding` top and bottom, the icon, the grid gap, and
+/// from them the box (1px top edge, paddings, icon, 4px gap, 37px name
+/// block, 3px underline), `rowHeight` (paddings, icon, 4, 37, 2, gap) and
+/// where the name's first line starts (edge, top padding, icon, gap, the
+/// name's 1px `padding-top`). Compact keeps three quarters of each spacing,
+/// rounded (`Math.round`).
+struct TileCss {
+    size: &'static str,
+    compact: bool,
+    box_: f32,
+    pitch: f32,
+    name_top: f32,
+}
+
+fn tile_css(size: &'static str, compact: bool) -> TileCss {
+    let (pad_top, pad_bottom, icon, gap): (f32, f32, f32, f32) = match size {
+        "small" => (6., 6., 48., 2.),
+        "medium" => (12., 10., 64., 6.),
+        "large" => (12., 10., 96., 6.),
+        _ => (12., 10., 128., 6.),
+    };
+    let space = |v: f32| if compact { (v * 0.75).round() } else { v };
+    let (pad_top, pad_bottom, gap) = (space(pad_top), space(pad_bottom), space(gap));
+    TileCss {
+        size,
+        compact,
+        box_: 1. + pad_top + icon + 4. + 37. + pad_bottom + 3.,
+        pitch: pad_top + icon + 4. + 37. + pad_bottom + 2. + gap,
+        name_top: 1. + pad_top + icon + 4. + 1.,
+    }
+}
+
+fn crest_tiles(cx: &mut TestAppContext, zoom: f64, css: &TileCss, (w, h): (f32, f32)) -> Fixture {
+    let (size, compact) = (css.size, css.compact);
+    fixture_with(
+        cx,
+        |root| {
+            for i in 0..30 {
+                fs::write(root.join(format!("hylian-crest-{i:02}.png")), "x").unwrap();
+            }
+        },
+        (w, h),
+        move |s| {
+            s.zoom_level = zoom;
+            s.view_mode = "tiles".into();
+            s.thumbnail_size = size.into();
+            s.compact = compact;
+            s.folder_peek = false;
+        },
+    )
+}
+
+/// PX-T1 (`TilesView.svelte:91` `viewportPadding="8px"`; `TileSurface.svelte:
+/// 58-65` `.tile-item { padding: var(--tile-padding); border: 1px solid
+/// transparent; border-bottom-width: 3px }`; `EntryNameLabel.svelte:77-90`
+/// `.name-tiles { padding-top: 1px; line-height: 1.4 }` at 13px): the grid
+/// starts 8px down the list; a tile's box is its CSS height (Small 105px,
+/// Medium 131, Large 163) and rows step `rowHeight` (105, 135, 167); the
+/// name's first line starts below the icon (Small 60px into the tile) and
+/// the next 18.2px below it, at 67, 90, 100 and 140%. WebKit snaps each
+/// edge to a whole pixel, so edges hold to a pixel at fractional zooms and
+/// to half a pixel at 100% and 140%.
+#[gpui_kit::test]
+fn tiles_sit_where_the_webview_lays_out_their_box_and_name(cx: &mut TestAppContext) {
+    let mut bad = Vec::new();
+    for size in ["small", "medium", "large"] {
+        let css = tile_css(size, false);
+        for zoom in [67f64, 90., 100., 140.] {
+            let z = zoom as f32 / 100.;
+            let tol = if zoom == 100. || zoom == 140. {
+                0.5
+            } else {
+                1.0
+            };
+            // The name block's parts round one by one inside the box.
+            let name_tol = if tol == 0.5 { 1.0 } else { 1.5 };
+            let tag = format!("{size} {zoom}%");
+            let fx = crest_tiles(cx, zoom, &css, (1100., 900.));
+            let list = list_box(cx, &fx);
+            let first = entry(cx, &fx, "hylian-crest-00.png").expect("the first tile");
+            check!(
+                bad,
+                near(first.top() - list.top(), px(8. * z), tol),
+                "{tag}: the grid starts 8px down: {first:?} in {list:?}"
+            );
+            check!(
+                bad,
+                near(first.size.height, px(css.box_ * z), tol.max(0.75)),
+                "{tag}: the box is {}px: {first:?}",
+                css.box_
+            );
+            let below = (1..30)
+                .map(|i| entry(cx, &fx, &format!("hylian-crest-{i:02}.png")).expect("a tile"))
+                .find(|b| b.top() > first.top())
+                .expect("a second row");
+            check!(
+                bad,
+                near(below.top() - first.top(), px(css.pitch * z), tol),
+                "{tag}: rows step {}px: {first:?} then {below:?}",
+                css.pitch
+            );
+            let path = s(&fx.root.join("hylian-crest-00.png"));
+            let lines = line_boxes(cx, &fx, &format!("tile-name-{path}"));
+            assert!(!lines.is_empty(), "{tag}: the name is drawn");
+            let line = 18.2 * z;
+            // A line's text is centred in its 18.2px box.
+            let first_box_top = lines[0].center().y - px(line / 2.);
+            check!(
+                bad,
+                near(first_box_top - first.top(), px(css.name_top * z), name_tol),
+                "{tag}: the name starts {}px into its tile: {lines:?} in {first:?}",
+                css.name_top
+            );
+            if let [a, b, ..] = lines.as_slice() {
+                check!(
+                    bad,
+                    near(b.top() - a.top(), px(line), 0.3),
+                    "{tag}: the name's lines are 18.2px apart: {lines:?}"
+                );
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// TILES review: a tile's box never runs past its row, at any zoom, size or
+/// density. `.virtual-item` rows (`VirtualList.svelte:250-253`, `:286-291`)
+/// sit `rowHeight` apart and clip their tile; WebKit snaps every edge to a
+/// whole pixel, so a Small box, as tall as its row, ends exactly where the
+/// next row starts, and a selected tile's fill never laps onto the next
+/// row. A box rounded on its own ran 0.25 to 0.35px past it (Small 125%,
+/// 67%, compact Small 110%).
+#[gpui_kit::test]
+fn tile_boxes_never_run_past_their_row(cx: &mut TestAppContext) {
+    let mut bad = Vec::new();
+    for compact in [false, true] {
+        for size in ["small", "medium", "large", "xlarge"] {
+            let css = tile_css(size, compact);
+            for zoom in [50f64, 67., 90., 110., 125., 133., 150., 200.] {
+                let tag = format!("{size}{} {zoom}%", if compact { " compact" } else { "" });
+                let fx = crest_tiles(cx, zoom, &css, (900., 700.));
+                select_name(cx, &fx, "hylian-crest-00.png");
+                let mut tiles: Vec<Bounds<Pixels>> = (0..30)
+                    .filter_map(|i| entry(cx, &fx, &format!("hylian-crest-{i:02}.png")))
+                    .collect();
+                tiles.sort_by(|a, b| {
+                    (a.left(), a.top())
+                        .partial_cmp(&(b.left(), b.top()))
+                        .unwrap()
+                });
+                let mut pairs = 0;
+                for w in tiles.windows(2) {
+                    let (a, b) = (w[0], w[1]);
+                    if (a.left() - b.left()).abs() > px(0.5) {
+                        continue;
+                    }
+                    pairs += 1;
+                    check!(
+                        bad,
+                        a.bottom() <= b.top(),
+                        "{tag}: {a:?} runs past its row into {b:?}"
+                    );
+                    if css.box_ == css.pitch {
+                        check!(
+                            bad,
+                            a.bottom() == b.top(),
+                            "{tag}: a box as tall as its row ends on the next: {a:?} {b:?}"
+                        );
+                    }
+                }
+                assert!(pairs > 0, "{tag}: two rows drawn");
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// TILES review: the plain grid and the peek layout place a row by one
+/// rule, `round((8 + r * rowHeight) * zoom)` (WebKit's snapped
+/// `.virtual-item` top under the 8px viewport padding): row 20 sits there
+/// in the grid, and stays there when a panel opens below it. Rows the grid
+/// stepped by a rounded pitch drifted 0.5px a row from the peek layout at
+/// 50% (10px by row 20), so opening a panel moved them.
+#[gpui_kit::test]
+fn the_grid_and_the_peek_layout_place_row_20_alike(cx: &mut TestAppContext) {
+    for zoom in [50f64, 133.] {
+        let z = zoom as f32 / 100.;
+        let fx = fixture_with(
+            cx,
+            |root| {
+                for i in 0..300 {
+                    fs::create_dir(root.join(format!("d{i:03}"))).unwrap();
+                }
+            },
+            (600., 4800.),
+            move |s| {
+                s.zoom_level = zoom;
+                s.view_mode = "tiles".into();
+                s.folder_peek = true;
+            },
+        );
+        let d = |i: usize| fx.root.join(format!("d{i:03}"));
+        let top_of = |cx: &mut TestAppContext, i: usize| {
+            entry(cx, &fx, &format!("d{i:03}")).map(|b| b.top())
+        };
+        let first = top_of(cx, 0).expect("row 0");
+        let columns = (0..50)
+            .take_while(|&i| top_of(cx, i) == Some(first))
+            .count();
+        let row20 = 20 * columns;
+        assert!(
+            23 * columns < 300,
+            "{zoom}%: {columns} columns leave rows past 22"
+        );
+        let list = list_box(cx, &fx);
+        let grid = top_of(cx, row20).expect("row 20 drawn");
+        let want = ((8. + 20. * 105.) * z).round();
+        assert!(
+            near(grid - list.top(), px(want), 0.01),
+            "{zoom}%: row 20 at {:?}, want {want}",
+            grid - list.top()
+        );
+        // A panel on row 22's first folder opens below that row.
+        let path = s(&d(22 * columns));
+        fx.ws.update(cx, |ws, cx| {
+            ws.active_pane()
+                .update(cx, |p, cx| p.toggle_peek(&path, cx))
+        });
+        settle(cx, &fx);
+        assert!(
+            find(cx, &fx, "tile-panels").is_some(),
+            "{zoom}%: the peek layout draws"
+        );
+        let peek = top_of(cx, row20).expect("row 20 drawn");
+        assert_eq!(peek, grid, "{zoom}%: row 20 stays where the grid put it");
+    }
+}
+
+/// PX-T1, PX2-N1, PX2-N2 (`EntryName.svelte:294-307` `.rename-input {
+/// padding: 2px 6px; border: 1px solid accent; border-radius:
+/// var(--radius-sm); box-shadow: 0 0 0 1px accent }`, `+page.svelte:399`
+/// `--radius-sm: 8px`; `:346-366` `.tile-rename { line-height: 1.4 }` at
+/// 13px; `:151-198` `autoSizeRename` sets the height to `scrollHeight + 2`):
+/// the Tiles rename box's rows are 18.2px apart; it is 24px tall for one
+/// row and 42px (90%, 100%) or 43px (140%, WebKit's zoomed `scrollHeight`
+/// rounds up) for two; its corners are 8px; its ring is 1px outside it;
+/// its rows sit inside its edge. Small and Medium tiles. Below 100% the
+/// shell's edge and padding round up (1 and 2px at 90%, for 0.9 and 1.8),
+/// so the box may be up to 1.5px taller than WebKit's to hold its rows.
+#[gpui_kit::test]
+fn the_tiles_rename_box_has_the_webviews_height_ring_and_pitch(cx: &mut TestAppContext) {
+    let mut bad = Vec::new();
+    for size in ["small", "medium"] {
+        for (zoom, one, two) in [(90f64, 24f32, 42f32), (100., 24., 42.), (140., 24., 43.)] {
+            let z = zoom as f32 / 100.;
+            let (lo, hi) = if zoom < 100. { (0.5, 1.5) } else { (0.5, 0.5) };
+            let tall = |b: Bounds<Pixels>, want: f32| {
+                let h = f32::from(b.size.height);
+                h >= want * z - lo && h <= want * z + hi
+            };
+            let fx = crest_fixture_sized(cx, zoom, size);
+            let zoom = format!("{size} {zoom}");
+            run(cx, &fx, CommandId::ViewTiles);
+            select_name(cx, &fx, "hylian-crest.png");
+            keys(cx, &fx, "f2");
+            let p = pane(cx, &fx);
+            keys(cx, &fx, "ctrl-a");
+            type_text(cx, &fx, "crest");
+            assert_eq!(edit_lines(cx, &p).len(), 1, "{zoom}%: one row");
+            let box_ = find(cx, &fx, "rename-editor").expect("the box");
+            check!(
+                bad,
+                tall(box_, one),
+                "{zoom}%: one row is {one}px tall: {box_:?}"
+            );
+
+            let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+            let scaled = |v: Pixels| f32::from(v) * scale;
+            let frame = quads
+                .iter()
+                .rev()
+                .find(|q| {
+                    (q.bounds.origin.x.0 - scaled(box_.left())).abs() < 1.0
+                        && (q.bounds.origin.y.0 - scaled(box_.top())).abs() < 1.0
+                        && (q.bounds.size.width.0 - scaled(box_.size.width)).abs() < 1.0
+                        && q.border_widths.top.0 > 0.0
+                })
+                .expect("the box's bordered frame");
+            check!(
+                bad,
+                (frame.corner_radii.top_left.0 - 8. * z * scale).abs() < 0.75,
+                "{zoom}%: the corners are 8px, not {}",
+                frame.corner_radii.top_left.0 / scale / z
+            );
+            let shadows = with_window(cx, &fx, |w, _| w.painted_shadows());
+            let ring = shadows
+                .iter()
+                .filter(|sh| sh.blur_radius.0 == 0.0)
+                .find(|sh| {
+                    let b = sh.shape_bounds;
+                    b.origin.x.0 <= scaled(box_.left())
+                        && b.origin.y.0 <= scaled(box_.top())
+                        && (b.origin.x.0 - scaled(box_.left())).abs() < 4.0 * z * scale
+                        && (b.origin.y.0 - scaled(box_.top())).abs() < 4.0 * z * scale
+                })
+                .expect("the box's ring");
+            // The ring paints whole device pixels outward (`cover_bounds`):
+            // CSS's 1px ring is 1.4 device px at 140%, which covers 2.
+            let outset = scaled(box_.left()) - ring.shape_bounds.origin.x.0;
+            check!(
+                bad,
+                near(px(outset), px((z * scale).ceil()), 0.01),
+                "{zoom}%: the ring sits {} device px outside the box, not {outset}",
+                (z * scale).ceil()
+            );
+
+            type_text(cx, &fx, " of the hyrule royal family");
+            let rows = edit_lines(cx, &p);
+            assert_eq!(rows.len(), 2, "{zoom}%: two rows: {rows:?}");
+            let box_ = find(cx, &fx, "rename-editor").expect("the box");
+            check!(
+                bad,
+                tall(box_, two),
+                "{zoom}%: two rows are {two}px tall: {box_:?}"
+            );
+            let first = p
+                .read_with(cx, |p, cx| p.edit_range_bounds(0..1, cx))
+                .expect("laid out");
+            let second = p
+                .read_with(cx, |p, cx| {
+                    p.edit_range_bounds(rows[0].len()..rows[0].len() + 1, cx)
+                })
+                .expect("laid out");
+            check!(
+                bad,
+                near(second.top() - first.top(), px(18.2 * z), 0.25),
+                "{zoom}%: rows are 18.2px apart: {first:?} then {second:?}"
+            );
+            // Both rows inside the box's 1px edge (drawn whole).
+            let edge = px(z.round().max(1.0));
+            check!(
+                bad,
+                first.top() >= box_.top() + edge && second.bottom() <= box_.bottom() - edge,
+                "{zoom}%: the rows {first:?} {second:?} sit inside the edge of {box_:?}"
+            );
+            keys(cx, &fx, "escape");
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
 /// TXT-R2: the Tiles box is the WebView's `<textarea>`, whose 1px edge and
 /// 2px 6px padding are its own: a press there places the caret at the
 /// nearest place in the text (the start of the row beside a left-padding
@@ -1784,6 +2205,87 @@ fn a_press_in_the_rename_boxs_padding_places_the_caret(cx: &mut TestAppContext) 
             p.read_with(cx, |p, cx| p.edit_selection(cx)),
             Some(end..end),
             "{zoom}%: Details, right padding"
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// TILES review probes: at fractional zooms the Tiles box's rows sit on
+/// the line pitch, so a press anywhere on a glyph of the last row (near its
+/// top or its bottom) puts the caret before that glyph, and Up/Down move
+/// between neighbouring rows and back to the same place.
+#[gpui_kit::test]
+fn a_tiles_rename_caret_follows_its_rows_at_fractional_zooms(cx: &mut TestAppContext) {
+    for zoom in [90f64, 125., 133.] {
+        let fx = crest_fixture(cx, zoom);
+        run(cx, &fx, CommandId::ViewTiles);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        keys(cx, &fx, "ctrl-a");
+        let text = "summer holiday photos from the old lake house by the quiet northern shore.png";
+        type_text(cx, &fx, text);
+        let lines = edit_lines(cx, &p);
+        assert!(lines.len() >= 4, "{zoom}%: four rows: {lines:?}");
+        let starts: Vec<usize> = lines
+            .iter()
+            .scan(0, |at, l| {
+                let s = *at;
+                *at += l.len();
+                Some(s)
+            })
+            .collect();
+        let row_of = |at: usize| starts.iter().rposition(|&s| s <= at).unwrap();
+        let glyph = |cx: &mut TestAppContext, at: usize| {
+            p.read_with(cx, |p, cx| p.edit_range_bounds(at..at + 1, cx))
+                .expect("laid out")
+        };
+        let caret = |cx: &mut TestAppContext| p.read_with(cx, |p, cx| p.edit_selection(cx));
+        let last = lines.len() - 1;
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        // The last glyph is left out: GPUI's `closest_index_for_x` puts any
+        // press past the start of a line's last glyph at the line's end, at
+        // every zoom (upstream, not the pitch).
+        for at in starts[last]..text.len() - 1 {
+            let g = glyph(cx, at);
+            let edge = px((zoom as f32 / 100.).round().max(1.));
+            assert!(
+                g.bottom() <= box_.bottom() - edge + px(0.01),
+                "{zoom}%: glyph {at}'s row inside the box's edge: {g:?} in {box_:?}"
+            );
+            for y in [g.top() + px(1.), g.bottom() - px(1.)] {
+                click(cx, &fx, point(g.left() + g.size.width / 4., y));
+                assert_eq!(
+                    caret(cx),
+                    Some(at..at),
+                    "{zoom}%: a press at {y:?} on {g:?} (last row)"
+                );
+            }
+        }
+        // Up from the middle of the last row lands on the row above; Down
+        // comes back to the same place, row by row.
+        let mid = starts[last] + lines[last].len() / 2;
+        let g = glyph(cx, mid);
+        click(cx, &fx, point(g.left() + g.size.width / 4., g.center().y));
+        assert_eq!(caret(cx), Some(mid..mid), "{zoom}%: set up");
+        let mut path = vec![mid];
+        for row in (0..last).rev() {
+            keys(cx, &fx, "up");
+            let at = caret(cx).expect("editing").start;
+            assert_eq!(row_of(at), row, "{zoom}%: up from {path:?} to {at}");
+            path.push(at);
+        }
+        path.pop();
+        for (row, want) in (1..=last).zip(path.iter().rev()) {
+            keys(cx, &fx, "down");
+            let at = caret(cx).expect("editing").start;
+            assert_eq!(row_of(at), row, "{zoom}%: down to row {row}: {at}");
+            assert_eq!(at, *want, "{zoom}%: down retraces up");
+        }
+        assert_eq!(
+            draft(cx, &p).as_deref(),
+            Some(text),
+            "{zoom}%: still editing"
         );
         keys(cx, &fx, "escape");
     }
@@ -3646,8 +4148,11 @@ fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut Te
                     create.size.height,
                     a.size.height
                 );
+                // Each row sits on its own snapped edges (131.25px rows at
+                // 125% step 131 then 132), so pitches differ by a pixel at
+                // most.
                 assert!(
-                    near(a.top() - create.top(), b.top() - a.top(), 0.5),
+                    near(a.top() - create.top(), b.top() - a.top(), 1.0),
                     "{tag}: one pitch: {create:?} {a:?} {b:?}"
                 );
                 let p = pane(cx, &fx);
@@ -4351,6 +4856,150 @@ fn the_submenu_flip_scenes_hover_lands_on_the_list_row(cx: &mut TestAppContext) 
     assert!(
         near_px(sub.bottom(), f32::from(list_row.bottom()) + 6. * 1.2, 1.5),
         "flipped up, its bottom 6px below the row's: {sub:?} {list_row:?}"
+    );
+}
+
+/// The caret's quads inside `inside`: thin and at least a line tall.
+fn caret_quads(cx: &mut TestAppContext, fx: &Fixture, inside: Bounds<Pixels>) -> usize {
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    quads
+        .iter()
+        .filter(|q| {
+            let (x, y) = (q.bounds.origin.x.0 / scale, q.bounds.origin.y.0 / scale);
+            let (w, h) = (
+                q.bounds.size.width.0 / scale,
+                q.bounds.size.height.0 / scale,
+            );
+            w > 0.0
+                && w <= 3.0
+                && h >= 12.0
+                && inside.contains(&point(px(x), px(y)))
+                && inside.contains(&point(px(x + w), px(y + h - 0.5)))
+        })
+        .count()
+}
+
+/// TXT-R5: a focused field draws its caret only while its window is active:
+/// deactivation blurs the input, whose blur stops the blink
+/// (`InputBaseState::on_blur`), and `show_cursor` needs an active window.
+/// GPUI's Wayland window is active only while it holds the seat's keyboard
+/// focus (gpui-pre-linux `wl_keyboard` Enter/Leave), which the parity cage
+/// withdraws each time a `wtype` call's virtual keyboard goes away, so
+/// every capture after typing showed no caret: the window was inactive,
+/// not the blink between two phases. The rename stays open meanwhile, and
+/// the caret is back as soon as the window is active again.
+#[gpui_kit::test]
+fn a_focused_rename_draws_its_caret_only_in_an_active_window(cx: &mut TestAppContext) {
+    let fx = crest_fixture(cx, 140.);
+    // A steady caret, so the blink's phase cannot hide it (the test
+    // executor runs the blink's timers while it settles).
+    cx.update(|cx| {
+        gpui_kit::base::Theme::global_mut(cx).cursor_blink =
+            gpui_kit::base::input::CursorBlink::steady();
+    });
+    run(cx, &fx, CommandId::ViewTiles);
+    select_name(cx, &fx, "hylian-crest.png");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "crest");
+    let box_ = find(cx, &fx, "rename-editor").expect("the box");
+    assert_eq!(caret_quads(cx, &fx, box_), 1, "active: one caret");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "rename-editor").is_some(),
+        "the rename stays open while the window is away"
+    );
+    assert_eq!(caret_quads(cx, &fx, box_), 0, "inactive: no caret");
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(caret_quads(cx, &fx, box_), 1, "active again: the caret");
+}
+
+/// NV2-P2: the `context-menu-submenu-flip` scene's input as the cage
+/// delivers it to the release build. The view is switched by keys (the
+/// palette, through wtype), after which the compositor drops the seat's
+/// keyboard and the window goes inactive (GPUI's Wayland activity is its
+/// keyboard focus); each `parityctl pointer` call is its own virtual
+/// pointer, so the right-click's pointer leaves the window when that call
+/// ends and the next call's pointer enters it afresh. Small tiles (the
+/// scene's default) at 120% in a 1600x1000 window. The hover still lands
+/// on List and opens its submenu: the menu's geometry, a stale first move
+/// and the window's activity do not move the hover a row down.
+#[gpui_kit::test]
+fn the_submenu_flip_scenes_hover_survives_the_cages_device_churn(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join(name(0)), "x").unwrap();
+        },
+        (1600., 1000.),
+        |s| {
+            s.zoom_level = 120.;
+            s.folder_peek = false;
+        },
+    );
+    run(cx, &fx, CommandId::ViewTiles);
+    keys(cx, &fx, "escape");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    let send = |cx: &mut TestAppContext, event: gpui_kit::PlatformInput| {
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(event, cx);
+        });
+        settle(cx, &fx);
+    };
+    let moved = |at: Point<Pixels>| {
+        gpui_kit::MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    let corner = point(px(1200.), px(520.));
+    send(cx, moved(corner));
+    send(
+        cx,
+        gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Right,
+            position: corner,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    send(
+        cx,
+        gpui_kit::MouseUpEvent {
+            button: gpui_kit::MouseButton::Right,
+            position: corner,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    assert!(find(cx, &fx, "popup-menu").is_some(), "the menu opens");
+    send(
+        cx,
+        gpui_kit::MouseExitEvent {
+            position: corner,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+    let ix = row_of(cx, &fx, "popup-menu", "List");
+    let list_row = with_window(cx, &fx, |w, _| w.within("popup-menu").find(ix).bounds());
+    let (first, hover) = (point(px(1300.), px(761.)), point(px(1300.), px(802.)));
+    assert!(list_row.contains(&hover), "{hover:?} on List {list_row:?}");
+    send(cx, moved(first));
+    send(cx, moved(hover));
+    assert!(
+        find(cx, &fx, "list-submenu").is_some(),
+        "the List submenu opens under the pointer at {hover:?}"
     );
 }
 

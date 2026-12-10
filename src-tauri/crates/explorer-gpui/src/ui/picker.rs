@@ -801,7 +801,9 @@ impl Picker {
                     .gap(tk.px(6.))
                     .whitespace_nowrap()
                     .font_family(crate::ui::theme::mono_font(cx))
-                    .text_size(tk.px(10.))
+                    // 10px at the zoom, unrounded as WebKit sets it
+                    // (PX4-N2): `tk.px` set 14px for 13.
+                    .text_size(px(10. * tk.scale))
                     .map(|d| {
                         if selected {
                             d.text_color(hsla(on_accent)).opacity(0.7)
@@ -916,12 +918,15 @@ impl Picker {
                                 .gap(tk.px(1.))
                                 .whitespace_nowrap()
                                 .font_family(crate::ui::theme::mono_font(cx))
-                                .text_size(tk.px(9.))
+                                // 9px and 11px at the zoom, unrounded as
+                                // WebKit sets them (PX4-N2): `tk.px` set
+                                // 13px for 12.6 at 140%, 3% wider.
+                                .text_size(px(9. * tk.scale))
                                 .line_height(relative(1.2))
                                 .text_color(tk.c(|t| t.text_tertiary))
                                 .child(
                                     div()
-                                        .text_size(tk.px(11.))
+                                        .text_size(px(11. * tk.scale))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(tk.c(|t| t.text_primary))
                                         .child(total.clone().test_text(total)),

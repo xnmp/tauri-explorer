@@ -28,12 +28,27 @@ use crate::ui::theme::Tokens;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 
-/// The grid's side padding and top padding.
+/// The grid's side padding.
 const GRID_X: f32 = 8.0;
 /// The create tile's place in the panels model's top-level order: no entry
 /// has this index.
 const CREATE_TILE: usize = usize::MAX;
-pub(super) const GRID_TOP: f32 = 6.0;
+/// The grid's top (and bottom) padding: the scroller's `viewportPadding="8px"`
+/// (`TilesView.svelte:91`, `TilePanelsView.svelte:191`). It was 6px, which
+/// drew the grid about 3 device px high at 140% (PX-T1).
+pub(super) const GRID_TOP: f32 = 8.0;
+
+/// A tile row's snapped edges in the grid's content: its top `y` design px
+/// down (the grid's top padding included) and its pitch, each edge rounded
+/// as WebKit snaps an absolutely placed row, and as the plain grid places
+/// its rows (`UniformList::item_pitch`). Both Tiles layouts place rows by
+/// it, so opening or closing a panel moves no row by rounding alone.
+pub(super) fn row_edges(y: f32, pitch: f32, tk: &Tokens) -> (Pixels, Pixels) {
+    let z = f64::from(tk.scale);
+    let edge = |v: f32| (f64::from(v) * z).round() as f32;
+    let top = edge(y);
+    (px(top), px(edge(y + pitch) - top))
+}
 
 /// Payload while dragging a Tiles panel's grip: the panel whose grip it is.
 #[derive(Clone)]
@@ -256,10 +271,22 @@ impl PaneView {
     /// icon-to-name gap and the underline's room.
     fn tile_frame<E: Styled>(&self, el: E, tk: &Tokens) -> E {
         let layout = self.state.tile_layout;
+        // The 1px transparent top edge (`.tile-item { border: 1px solid
+        // transparent }`) is padding here: GPUI's one border colour would
+        // draw a selected tile's accent along its top too (PX-T1).
         el.flex()
+            .flex_none()
+            // Its share of the row the tile sits in (`row_edges`: the
+            // row's own snapped edges, `rowHeight` apart), so a box never
+            // runs past its row: a Small box is as tall as its row, as
+            // WebKit snaps both to the same edges. Its parts, rounded one
+            // by one, summed past the row (54 for 52.5 at 50%).
+            .h(relative(
+                layout.box_height(self.tile_bar()) / layout.row_pitch().max(1.0),
+            ))
             .flex_col()
             .items_center()
-            .pt(tk.px(layout.pad_top))
+            .pt(tk.px(layout.pad_top + thumbnails::TILE_TOP_EDGE))
             .pb(tk.px(layout.pad_bottom))
             .px(tk.px(layout.inset_x))
             .gap(tk.px(thumbnails::TILE_ICON_GAP))
@@ -298,11 +325,12 @@ impl PaneView {
             .child(div().h(tk.px(thumbnails::TILE_NAME_BLOCK)));
         let tile = self
             .tile_frame(div().id("create-row").test_support(), tk)
+            // `height: fit-content`: it ends under the editor.
+            .h_auto()
             .absolute()
             .top_0()
             .left_0()
             .right_0()
-            .border_t(tk.px(1.))
             .border_b(tk.px(thumbnails::TILE_SELECTION_BAR))
             .border_color(transparent_black())
             .rounded(tk.px(12.))
@@ -362,12 +390,17 @@ impl PaneView {
             let width =
                 tile_width * tk.scale - 2.0 * f32::from(tk.px(self.state.tile_layout.inset_x));
             let lines = label_lines(&texts.name, width, tk.px(13.), open, cx);
+            // `.name-tiles { padding-top: 1px; line-height: 1.4 }`: each
+            // line is one 18.2px box, so lines step WebKit's fractional
+            // pitch (25.48 at 140%) where GPUI's text line rounds to 25.
+            let line = px(thumbnails::TILE_NAME_LINE * tk.scale);
             div()
                 .id(SharedString::from(format!("tile-name-{}", texts.path)))
                 .test_support()
                 .h(tk.px(thumbnails::TILE_NAME_BLOCK))
                 .w_full()
                 .min_w_0()
+                .pt(tk.px(thumbnails::TILE_NAME_PAD_TOP))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -375,11 +408,15 @@ impl PaneView {
                 .line_height(relative(1.4))
                 .text_color(name_color(&texts, tk))
                 .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
-                .children(
-                    lines
-                        .into_iter()
-                        .map(|l| div().whitespace_nowrap().child(l.clone().test_text(l))),
-                )
+                .children(lines.into_iter().map(|l| {
+                    div()
+                        .h(line)
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .whitespace_nowrap()
+                        .child(l.clone().test_text(l))
+                }))
                 .into_any_element()
         };
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
@@ -587,12 +624,18 @@ impl PaneView {
                     .map(|r| {
                         let start = r * columns;
                         let end = (start + columns).min(this.state.len() + creating);
+                        // Rows `rowHeight` apart (`itemHeight=
+                        // {layout.rowHeight}`), each on its own snapped
+                        // edges (`item_pitch`, `row_edges`): a rounded
+                        // pitch drifted from the peek layout's rows (0.5px
+                        // a row at 50%).
                         div()
                             .w_full()
+                            // The list's pitched row (`item_pitch`).
+                            .h_full()
                             .flex()
                             .gap(tk.px(this.state.tile_layout.gap))
                             .px(tk.px(GRID_X))
-                            .pb(tk.px(this.state.tile_layout.gap))
                             // `repeat(columns, minmax(0, 1fr))`: tracks
                             // share the row, and a short last row keeps
                             // the same tracks.
@@ -615,9 +658,12 @@ impl PaneView {
                     .collect::<Vec<_>>()
             }),
         )
+        .item_pitch(
+            px(GRID_TOP * tk.scale),
+            px(self.state.tile_layout.row_pitch() * tk.scale),
+        )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pt(tk.px(GRID_TOP))
         .when(self.rows_scroll.is_scrollable(), |l| {
             l.pr(tk.px(tk.t.scrollbar().gutter))
         });
@@ -711,13 +757,14 @@ impl PaneView {
                     self.tile(entry, now, x1 - x0, tk, cx)
                 };
                 if let Some(tile) = tile {
+                    let (top, height) = row_edges(row_y, self.state.tile_layout.row_pitch(), tk);
                     children.push(
                         div()
                             .absolute()
                             .left(tk.px(GRID_X + x0))
-                            .top(tk.px(row_y))
+                            .top(top)
                             .w(tk.px(x1 - x0))
-                            .h(tk.px(self.state.tile_layout.height))
+                            .h(height)
                             .child(tile)
                             .into_any_element(),
                     );
@@ -836,9 +883,9 @@ impl PaneView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .pt(tk.px(layout.pad_top))
+                .pt(tk.px(layout.pad_top + thumbnails::TILE_TOP_EDGE))
                 .px(tk.px(layout.inset_x))
-                .gap(tk.px(4.))
+                .gap(tk.px(thumbnails::TILE_ICON_GAP))
                 .child(entry_icon(
                     tk,
                     &t.name,
@@ -849,17 +896,22 @@ impl PaneView {
                 ))
                 .child(
                     div()
+                        .pt(tk.px(thumbnails::TILE_NAME_PAD_TOP))
                         .flex()
                         .flex_col()
                         .items_center()
                         .text_size(tk.px(13.))
                         .line_height(relative(1.4))
                         .text_color(tk.c(|th| th.text_primary))
-                        .children(
-                            lines
-                                .into_iter()
-                                .map(|l| div().whitespace_nowrap().child(l)),
-                        ),
+                        .children(lines.into_iter().map(|l| {
+                            div()
+                                .h(px(thumbnails::TILE_NAME_LINE * tk.scale))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .whitespace_nowrap()
+                                .child(l)
+                        })),
                 )
         });
         let message = ghost

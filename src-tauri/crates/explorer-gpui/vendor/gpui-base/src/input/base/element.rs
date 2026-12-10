@@ -1179,7 +1179,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     && hitbox.should_handle_scroll(window)
                     && state
                         .read(cx)
-                        .takes_scroll(event.delta.pixel_delta(window.line_height()))
+                        // explorer-gpui patch: lines are the row pitch apart.
+                        .takes_scroll(event.delta.pixel_delta(state.read(cx).row_pitch(window)))
                 {
                     crate::scroll_bounce::claim_scroll(hitbox, cx);
                 }
@@ -1949,7 +1950,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                 .measure_line_numbers(line_number_len, style, window);
 
         let mut line_number_width = if state.mode.line_number() {
-            Self::gutter_icon_width(state, window.line_height()) + number_width + gap
+            // explorer-gpui patch: the row pitch, as the rows are laid out.
+            Self::gutter_icon_width(state, state.row_pitch(window)) + number_width + gap
         } else if state.is_code_editor() {
             gap
         } else {
@@ -3722,7 +3724,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = self.state.read(cx);
-        let line_height = window.line_height();
+        // explorer-gpui patch: an exact row pitch (`set_line_pitch`).
+        let line_height = state.row_pitch(window);
 
         let mut style = Style::default();
         style.size.width = relative(1.).into();
@@ -3861,7 +3864,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             });
         }
 
-        let line_height = window.line_height();
+        let line_height = self.state.read(cx).row_pitch(window);
         let token_elements = self.measure_tokens(
             (text_width - RIGHT_MARGIN).max(px(1.)),
             line_height,
@@ -4551,7 +4554,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         }
 
         // Paint multi line text
-        let line_height = window.line_height();
+        let line_height = self.state.read(cx).row_pitch(window);
         let origin = bounds.origin;
 
         let active_line_color = editor_style

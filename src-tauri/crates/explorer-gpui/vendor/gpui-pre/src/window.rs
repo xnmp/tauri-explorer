@@ -3293,6 +3293,14 @@ impl Window {
         self.rendered_frame.scene.underlines.clone()
     }
 
+    /// explorer-gpui patch: returns the shadows in the most recently
+    /// rendered frame's scene (a box's `box-shadow` rings are measured from
+    /// them).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_shadows(&self) -> Vec<Shadow> {
+        self.rendered_frame.scene.shadows.clone()
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);

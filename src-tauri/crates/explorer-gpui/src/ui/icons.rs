@@ -268,6 +268,10 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "check" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6L5 8.5L9.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
+        // The context menu's `.submenu-arrow` (8-unit box).
+        "submenu-arrow" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M3 1.5L6 4L3 6.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        }
         // The context menu's item glyphs (`ContextMenu.svelte`).
         "menu-open" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 2H8L10 4H13C13.5523 4 14 4.44772 14 5V12C14 12.5523 13.5523 13 13 13H3C2.44772 13 2 12.5523 2 12V3C2 2.44772 2.44772 2 3 2Z" stroke="currentColor" stroke-width="1.25"/><path d="M6 8L8 10L10 8" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
@@ -319,6 +323,10 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         }
         "menu-trash-delete" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4H13M6 4V2H10V4M4 4L5 14H11L12 4M7 6V12M9 6V12" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
+        }
+        // `trash.open-system` (`state/trash-location.ts`).
+        "menu-trash-open-system" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9 3H13V7M13 3L7.5 8.5M11 9.5V12.5C11 13 10.5 13.5 10 13.5H3.5C3 13.5 2.5 13 2.5 12.5V6C2.5 5.5 3 5 3.5 5H6.5" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
         }
         "menu-symlink" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 4L4 10M4 4V10H10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
@@ -556,6 +564,7 @@ mod glyph_tests {
             "menu-ai",
             "menu-trash-restore",
             "menu-trash-delete",
+            "menu-trash-open-system",
             "menu-open",
             "menu-open-with",
             "menu-wallpaper",
@@ -590,6 +599,7 @@ mod glyph_tests {
             "anchor-root",
             "miller-chevron",
             "check",
+            "submenu-arrow",
             "win-minimize",
             "win-maximize",
             "win-restore",

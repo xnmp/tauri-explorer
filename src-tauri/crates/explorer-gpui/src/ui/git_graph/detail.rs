@@ -21,6 +21,7 @@ use crate::ui::pane::ToastKind;
 use crate::ui::theme::{mono_font, Tokens};
 
 use super::{split_path, GitGraphView, GraphEvent};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// `.commit-box-input`'s height: `rows="2"` at the textarea's normal line
 /// height (Inter, 14px: 17px a line) plus 6px padding and a 1px border
@@ -717,9 +718,7 @@ impl GitGraphView {
                         .line_height(tk.px(14.))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .cursor_pointer()
-                        .tooltip(|w, cx| {
-                            crate::ui::tooltip::Tooltip::new("Close details").build(w, cx)
-                        })
+                        .gtk_tooltip("Close details")
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                             this.close_inline_detail(cx);
@@ -886,9 +885,7 @@ impl GitGraphView {
                             .cursor_pointer()
                             .when(is_open, |d| d.bg(hover))
                             .when(!is_open, |d| d.hover(move |s| s.bg(hover)))
-                            .tooltip(move |w, cx| {
-                                crate::ui::tooltip::Tooltip::new(tooltip_path.clone()).build(w, cx)
-                            })
+                            .gtk_tooltip(tooltip_path.clone())
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.toggle_file_diff(
                                     oid_click.clone(),

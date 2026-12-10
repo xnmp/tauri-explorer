@@ -3067,3 +3067,50 @@ fn a_handed_over_new_tab_launch_opens_in_the_last_focused_window(cx: &mut TestAp
         2
     );
 }
+
+/// KIT-B-R11 review: a menu holds back tooltips in its own window only
+/// (each WebView window is its own page), and a closed window's menu,
+/// still alive in a view that outlives the window, holds back none and
+/// leaves no state behind when it finally goes.
+#[gpui_kit::test]
+fn a_menu_holds_back_tooltips_only_in_its_own_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, _child_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    let tooltip = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(600));
+        settle(cx, child);
+        cx.update_window(child, |_, w, _| w.try_find("tooltip").is_some())
+            .unwrap()
+    };
+    let hover = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(child, |_, w, cx| w.hover(id, cx)).unwrap();
+        settle(cx, child);
+    };
+    let notes = entry_id(&fx.root.join("notes.txt"));
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(notes, cx))
+        .unwrap();
+    settle(cx, fx.handle);
+    assert!(cx
+        .update_window(fx.handle, |_, w, _| w.try_find("popup-menu").is_some())
+        .unwrap());
+    hover(cx, "up");
+    assert!(tooltip(cx), "the other window's tooltip shows");
+    hover(cx, "sidebar");
+
+    // The first window closes with its menu open; `fx.ws` still holds the
+    // view, and with it the menu.
+    let client = fx.handle.window_id().as_u64();
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(fx.ws.read_with(cx, |_, _| true), "the view is still alive");
+    assert!(!cx.update(|cx| ui::tooltip::tracks_window(client, cx)));
+    hover(cx, "up");
+    assert!(tooltip(cx), "a closed window's menu holds back nothing");
+    // The menu goes late: it puts no state back for the closed window.
+    drop(fx);
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| ui::tooltip::tracks_window(client, cx)));
+}

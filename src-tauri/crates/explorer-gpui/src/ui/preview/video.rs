@@ -39,6 +39,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::preview::fit;
 use crate::ui::preview::pdf::ring;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// How often a playing video is ticked: a 60 fps file shows every frame.
 pub const TICK: Duration = Duration::from_millis(16);
@@ -1036,11 +1037,7 @@ impl VideoPlayer {
             .when(focused, |d| {
                 d.child(ring(u(2.), u(4.), tk.c(|t| t.focus_stroke)))
             })
-            .when_some(title, |d, title| {
-                d.tooltip(move |window, cx| {
-                    crate::ui::tooltip::Tooltip::new(title).build(window, cx)
-                })
-            })
+            .when_some(title, |d, title| d.gtk_tooltip(title))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();

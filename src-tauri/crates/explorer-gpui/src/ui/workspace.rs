@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::ui::tooltip::Tooltip;
+use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -339,6 +339,7 @@ impl WorkspaceView {
                 AppState::window_closed(client, cx);
                 crate::ui::mutations::retire(client, cx);
                 crate::ui::pane::FocusRing::forget(client, cx);
+                crate::ui::tooltip::forget(client, cx);
                 layout::forget_window(closed.as_u64(), cx);
             }
         });
@@ -3031,7 +3032,7 @@ impl WorkspaceView {
                         }),
                     )
                 })
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                .gtk_tooltip(tip.clone())
                 .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
                     if crate::ui::pointer_click(e) {
                         this.press_nav(enabled, pane_id, cmd, w, cx)
@@ -3692,6 +3693,42 @@ fn record_visit(path: &str, cx: &mut App) {
     }
 }
 
+/// `:focus-visible` modality (`domain::focus_ring`): a pointer press
+/// anywhere in the window hides the keyboard ring, as in a browser, whatever
+/// is on top (key presses: `ui::init`). One window-wide capture listener,
+/// registered as this frame paints, with no hitbox: an element's
+/// `capture_any_mouse_down` fires only while its own hitbox is hovered, and
+/// an overlay (Settings, a dialog) occludes the workspace's (KIT-B-R7). A
+/// right press is the row's own (`PaneView::row_mouse_down`): on the row
+/// that already has focus it moves no focus. The tooltip rules follow the
+/// pointer here too (KIT-B-R11): a pressed target stays held until a move
+/// or the pointer leaving the window finds it off the target, as GTK does.
+fn pointer_modality() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |_, _, window, _| {
+            window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && e.button != MouseButton::Right {
+                    let client = window.window_handle().window_id().as_u64();
+                    crate::ui::pane::FocusRing::apply(client, RowFocusRing::pointer_press, cx)
+                }
+            });
+            window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    crate::ui::tooltip::pointer_moved(window, e.position, cx);
+                }
+            });
+            window.on_mouse_event(|_: &MouseExitEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    crate::ui::tooltip::pointer_left(window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A navigation button that lost focus drops its armed Space.
@@ -3875,22 +3912,13 @@ impl Render for WorkspaceView {
             // The window body (`[data-region="app"]`): the layout's colour,
             // and its gradients drawn first under everything.
             .bg(theme::hsla(lt.app.color))
+            .child(pointer_modality())
             .children(backdrop)
             .text_color(tk.c(|t| t.text_primary))
             .font_family(theme::UI_FONT)
             // `body`: 1.5 line height (GPUI's default is 1.618, which made
             // every unstyled line 1.6px taller than the WebView's).
             .line_height(relative(1.5))
-            // `:focus-visible` modality for the file rows' focus ring: a
-            // pointer press hides it (key presses: `ui::init`).
-            // A right press is the row's own (`PaneView::row_mouse_down`):
-            // on the row that already has focus it moves no focus.
-            .capture_any_mouse_down(|e: &MouseDownEvent, window, cx| {
-                if e.button != MouseButton::Right {
-                    let client = window.window_handle().window_id().as_u64();
-                    crate::ui::pane::FocusRing::apply(client, RowFocusRing::pointer_press, cx)
-                }
-            })
             // No button held: no drag of ours is still in flight.
             .on_mouse_move(|e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button.is_none() {

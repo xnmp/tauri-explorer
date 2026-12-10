@@ -21,6 +21,7 @@ use crate::domain::{paths, wire};
 use crate::ui::a11y_probe::probe;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// Classic List: 4px between columns.
 const CLASSIC_GAP: f32 = 4.0;
@@ -686,7 +687,7 @@ impl PaneView {
             .text_color(tk.c(|t| t.text_secondary))
             .cursor_pointer()
             .hover(move |s| s.bg(hover).text_color(primary))
-            .tooltip(move |w, cx| crate::ui::tooltip::Tooltip::new(title).build(w, cx))
+            .gtk_tooltip(title)
             // The button, not the row under it, takes the press.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(label.clone().test_text(label))

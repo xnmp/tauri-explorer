@@ -21,6 +21,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::slider::{Range, SliderEvent, SliderState};
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// What a dialog asks of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -703,10 +704,7 @@ impl SettingsView {
                 .text_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .tooltip(|w, cx| {
-                    crate::ui::tooltip::Tooltip::new("Click, then press the new key combo")
-                        .build(w, cx)
-                })
+                .gtk_tooltip("Click, then press the new key combo")
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.toggle_line_recording(id, window, cx)
                 }))
@@ -728,7 +726,7 @@ impl SettingsView {
                     .text_color(tk.c(|t| t.text_secondary))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .tooltip(move |w, cx| crate::ui::tooltip::Tooltip::new(title).build(w, cx))
+                    .gtk_tooltip(title)
                     .on_click(cx.listener(move |_, _, _, cx| {
                         AppState::update_settings(cx, |s| *s = s.with_terminal_shortcut(id, None));
                         cx.notify();

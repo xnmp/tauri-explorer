@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::ui::tooltip::Tooltip;
+use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -96,6 +96,8 @@ struct TabMenu {
     selected: Option<usize>,
     lit: bool,
     focus: FocusHandle,
+    /// No tooltip while it is open.
+    _tooltips: crate::ui::tooltip::MenuGuard,
 }
 
 /// The tab being renamed (by id, so a reorder keeps it) and its field.
@@ -832,6 +834,7 @@ impl WorkspaceView {
             selected: tab_strip::tab_menu_step(&items, None, 1),
             lit: false,
             focus,
+            _tooltips: crate::ui::tooltip::MenuGuard::new(window, cx),
         });
         cx.notify();
     }
@@ -1341,7 +1344,7 @@ impl WorkspaceView {
                                 .border_color(tk.c(|t| t.accent)),
                         )
                     })
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .gtk_tooltip(tip.clone())
                     // A press on a tab must not start a window move, and its
                     // double click must not maximize.
                     .on_mouse_down(
@@ -1408,7 +1411,7 @@ impl WorkspaceView {
                                 d.opacity(tab_slide::close_alpha(slide))
                             })
                             .hover(move |s| s.bg(pill).text_color(primary))
-                            .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
+                            .gtk_tooltip("Close")
                             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                                 window.prevent_default();
                                 cx.stop_propagation();
@@ -1645,12 +1648,9 @@ impl WorkspaceView {
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         };
         let new_tab = button("new-tab")
-            .tooltip(|w, cx| {
-                let label = match actions::shortcut(cx, CommandId::NewTab) {
-                    Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
-                    None => "New Tab".to_string(),
-                };
-                Tooltip::new(label).build(w, cx)
+            .gtk_tooltip(match actions::shortcut(cx, CommandId::NewTab) {
+                Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
+                None => "New Tab".to_string(),
             })
             .on_click(cx.listener(|this, _, w, cx| {
                 cx.stop_propagation();
@@ -1662,7 +1662,7 @@ impl WorkspaceView {
         let search_button = g.search.then(|| {
             button("tab-search-button")
                 .when(search_open, |d| d.bg(pill).text_color(primary))
-                .tooltip(|w, cx| Tooltip::new("Search open tabs").build(w, cx))
+                .gtk_tooltip("Search open tabs")
                 .on_click(cx.listener(|this, _, w, cx| {
                     cx.stop_propagation();
                     this.toggle_tab_search(w, cx);

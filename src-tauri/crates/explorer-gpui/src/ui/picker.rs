@@ -21,6 +21,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::icons;
 use crate::ui::theme::{hsla, Tokens};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// Rows PageUp/PageDown move (`palette-page-keys.spec.ts`).
 pub const PAGE_ROWS: isize = 10;
@@ -749,12 +750,7 @@ impl Picker {
                         .cursor_pointer()
                         .opacity(if selected { 1.0 } else { 0.0 })
                         .group_hover("picker-row", |s| s.opacity(1.0))
-                        .tooltip(|w, cx| {
-                            crate::ui::tooltip::Tooltip::new(
-                                "Downvote \u{2014} lowers this result's ranking. Not permanent: it recovers if you open it again. (Ctrl+Delete)",
-                            )
-                            .build(w, cx)
-                        })
+                        .gtk_tooltip("Downvote \u{2014} lowers this result's ranking. Not permanent: it recovers if you open it again. (Ctrl+Delete)",)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();

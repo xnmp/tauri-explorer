@@ -16,7 +16,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
@@ -75,6 +75,21 @@ struct Fixture {
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
     watcher: ManualWatcher,
+    /// Held to the end: the tests take the one trash in turn.
+    _serial: MutexGuard<'static, ()>,
+}
+
+/// The binary's tests share one trash (the process's `XDG_DATA_HOME`), so
+/// they run one at a time, each on an empty trash: another test's rows,
+/// trashed under the same names in the same second, would sit between a
+/// test's own and push them out of view.
+fn take_the_trash() -> MutexGuard<'static, ()> {
+    static TRASH: Mutex<()> = Mutex::new(());
+    let turn = TRASH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = fs::remove_dir_all(home_trash());
+    turn
 }
 
 fn s(p: &Path) -> String {
@@ -85,6 +100,7 @@ fn s(p: &Path) -> String {
 /// home, so its trash is the home trash.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let home = data_home();
+    let serial = take_the_trash();
     let dir = tempfile::Builder::new()
         .prefix("files")
         .tempdir_in(home.parent().unwrap())
@@ -125,6 +141,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         handle,
         ws,
         watcher,
+        _serial: serial,
     };
     settle(cx, &fx);
     fx
@@ -787,8 +804,8 @@ fn texts_in(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
 /// `trash.restore` and `trash.delete`, `state/trash-location.ts`): Restore,
 /// then Permanently Delete…, no rule between them, each with its glyph.
 /// Restore runs on the selection; Shift+F10 opens the same menu, never the
-/// file menu; a right press off the rows clears the selection and opens
-/// nothing.
+/// file menu; a right press on the header clears the selection and opens
+/// nothing (off the rows below it: `a_press_off_the_bins_rows_opens_its_background_menu`).
 #[gpui_kit::test]
 fn a_bin_rows_menu_offers_the_trash_actions_and_restores(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -862,7 +879,7 @@ fn a_bin_rows_menu_offers_the_trash_actions_and_restores(cx: &mut TestAppContext
     cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
     settle(cx, &fx);
 
-    // Off the rows: the selection clears and no menu opens.
+    // On the header: the selection clears and no menu opens.
     press(cx, &fx, "escape");
     cx.update_window(fx.handle, |_, w, cx| w.right_click("bin-header", cx))
         .unwrap();
@@ -889,4 +906,269 @@ fn a_bin_rows_menu_offers_the_trash_actions_and_restores(cx: &mut TestAppContext
         notes.exists() && bin_entries(cx, fx).is_empty()
     });
     assert!(!rendered(cx, &fx, "popup-menu"), "the choice closed it");
+}
+
+/// A right press in the bin's body above its first row, so off every row
+/// however many it lists.
+fn right_click_body(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        let body = w.find("bin-body").bounds();
+        // The list's 4px top padding, above its first row.
+        let at = gpui_kit::point(body.size.width / 2., px(2.));
+        w.click_with_options(
+            "bin-body",
+            gpui_kit::test::ClickOptions::new()
+                .with_offset(at)
+                .with_button(gpui_kit::MouseButton::Right),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// The bin's menu surface at `zoom`: its rows (numeric ids) and their
+/// parts (`menu-*`) hold the layout invariants inside the card's padding.
+fn assert_bin_menu_clean(cx: &mut TestAppContext, fx: &Fixture, zoom: f32, rows: usize) {
+    let surface = cx
+        .update_window(fx.handle, |_, w, _| {
+            use common::layout::{self, Axis, Rect, Role};
+            let menu = Rect::of(w.find("popup-menu").bounds());
+            let inset = (5. * zoom / 100.).floor();
+            let content = Rect::new(
+                menu.x0 + inset,
+                menu.y0 + inset,
+                menu.x1 - inset,
+                menu.y1 - inset,
+            );
+            layout::collect(w, "bin menu", &["popup-menu"], content, Axis::Y, |id| {
+                if id.parse::<usize>().is_ok() {
+                    Some(Role::Item)
+                } else if id.starts_with("menu-") {
+                    Some(Role::Part)
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap();
+    assert_eq!(
+        surface
+            .nodes
+            .iter()
+            .filter(|n| n.role == common::layout::Role::Item)
+            .count(),
+        rows,
+        "every row observed at {zoom}%"
+    );
+    common::layout::assert_clean(&surface, &format!("bin menu at {zoom}%"));
+}
+
+/// KIT-B-R1: a right press off the bin's rows (below the header, empty bin
+/// included) clears the selection and opens the Trash's background menu,
+/// which offers only "Open in System File Manager" (`trash.open-system`,
+/// `when: entries.length === 0`) with its glyph; choosing it asks the
+/// platform's Recycle Bin launcher once (`openRecycleBin`), and a refusal
+/// is the WebView's error toast (`openRecycleBinWithFeedback`).
+#[gpui_kit::test]
+fn a_press_off_the_bins_rows_opens_its_background_menu(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let asked = Rc::new(std::cell::Cell::new(0usize));
+    let count = asked.clone();
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().recycle_bin = Rc::new(move || {
+            count.set(count.get() + 1);
+            Box::pin(async { Ok(()) })
+        })
+    });
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    click(cx, &fx, bin_row(&entry));
+    for zoom in [100f32, 150.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        right_click_body(cx, &fx);
+        settle(cx, &fx);
+        assert_eq!(
+            texts_in(cx, &fx, "popup-menu"),
+            ["Open in System File Manager"],
+            "{zoom}%: the Trash's background menu"
+        );
+        assert!(
+            cx.update_window(fx.handle, |_, w, _| {
+                w.within("popup-menu")
+                    .try_find(("menu-icon", 0usize))
+                    .is_some()
+            })
+            .unwrap(),
+            "it leads with its glyph"
+        );
+        let selected = fx.ws.read_with(cx, |ws, cx| {
+            ws.active_pane().read(cx).bin_counts().1.total()
+        });
+        assert_eq!(selected, 0, "the press cleared the selection");
+        assert_bin_menu_clean(cx, &fx, zoom, 1);
+        press(cx, &fx, "escape");
+    }
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
+    settle(cx, &fx);
+    right_click_body(cx, &fx);
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within("popup-menu").click(0usize, cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(asked.get(), 1, "the launcher was asked once");
+    assert!(!rendered(cx, &fx, "popup-menu"), "the choice closed it");
+    assert!(
+        !ws_toasts(cx, &fx)
+            .iter()
+            .any(|(_, m)| m.contains("Could not open Recycle Bin")),
+        "no error on success: {:?}",
+        ws_toasts(cx, &fx)
+    );
+    assert_eq!(bin_entries(cx, &fx).len(), 1, "the bin is unchanged");
+
+    // A launcher that fails: the WebView's error toast.
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().recycle_bin =
+            Rc::new(|| Box::pin(async { Err("no file manager".to_string()) }))
+    });
+    right_click_body(cx, &fx);
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within("popup-menu").click(0usize, cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(
+        ws_toasts(cx, &fx)
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error
+                && m == "Could not open Recycle Bin: no file manager"),
+        "{:?}",
+        ws_toasts(cx, &fx)
+    );
+}
+
+/// KIT-B-R3: Shift+F10 in the bin opens its menu where WebKit opens the
+/// keyboard menu for the focused row (`EventHandler::
+/// sendContextMenuEventForKey`: the row's left edge, 1px above its
+/// bottom), at 100% and 150%, and wherever the cursor row is (the second
+/// row after Down); never at the file list's last-known row.
+#[gpui_kit::test]
+fn shift_f10_in_the_bin_opens_at_the_cursor_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // A file row painted first, so a stale anchor would be the list's.
+    select_file(cx, &fx, &fx.root.join("zeta.md"));
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    trash(cx, &fx, &fx.root.join("zeta.md"));
+    open_bin(cx, &fx, 2);
+    for zoom in [100f32, 150.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let entries = bin_entries(cx, &fx);
+        click(cx, &fx, bin_row(&entries[0]));
+        for (step, want) in [(None, &entries[0]), (Some("down"), &entries[1])] {
+            if let Some(key) = step {
+                keys(cx, &fx, key);
+            }
+            keys(cx, &fx, "shift-f10");
+            let want_row = bin_row(want);
+            let (row, menu) = cx
+                .update_window(fx.handle, |_, w, _| {
+                    (
+                        w.find(want_row.clone()).bounds(),
+                        w.find("popup-menu").bounds(),
+                    )
+                })
+                .unwrap();
+            assert_eq!(
+                texts_in(cx, &fx, "popup-menu"),
+                ["Restore", "Permanently Delete\u{2026}"]
+            );
+            let at = gpui_kit::point(row.left(), row.bottom() - px(1.));
+            assert!(
+                (menu.origin.x - at.x).abs() <= px(1.) && (menu.origin.y - at.y).abs() <= px(1.),
+                "{zoom}%: the menu's corner {:?} is the row's anchor {at:?} ({row:?})",
+                menu.origin
+            );
+            assert_bin_menu_clean(cx, &fx, zoom, 2);
+            press(cx, &fx, "escape");
+        }
+    }
+}
+
+/// KIT-B-R11 review: a right press off the bin's rows clears the selection
+/// and puts the keyboard on the list, not on a row (the WebView's
+/// `.file-list` takes the press's focus; `clearSelection` keeps the cursor).
+/// Shift+F10 then opens the background menu at WebKit's keyboard anchor for
+/// the list (its box's left edge, 1px above its bottom), not under the
+/// cursor row; an arrow key puts the keyboard back on a row.
+#[gpui_kit::test]
+fn shift_f10_after_a_press_off_the_rows_opens_the_background_menu_at_the_list(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    trash(cx, &fx, &fx.root.join("zeta.md"));
+    open_bin(cx, &fx, 2);
+    let entries = bin_entries(cx, &fx);
+    click(cx, &fx, bin_row(&entries[0]));
+    let body = cx
+        .update_window(fx.handle, |_, w, _| w.find("bin-body").bounds())
+        .unwrap();
+    let anchor = gpui_kit::point(body.left(), body.bottom() - px(1.));
+    let menu = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| w.find("popup-menu").bounds())
+            .unwrap()
+    };
+    right_click_body(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Open in System File Manager"]
+    );
+    press(cx, &fx, "escape");
+    keys(cx, &fx, "shift-f10");
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Open in System File Manager"],
+        "the background menu: nothing is selected"
+    );
+    // At the anchor, kept 12px inside the window as a menu opened there
+    // by the pointer is (`fixedMenuPosition(..., 12)`).
+    let keyed = menu(cx);
+    let window = cx
+        .update_window(fx.handle, |_, w, _| w.viewport_size())
+        .unwrap();
+    let want = gpui_kit::point(
+        anchor
+            .x
+            .min(window.width - keyed.size.width - px(12.))
+            .max(px(12.)),
+        anchor
+            .y
+            .min(window.height - keyed.size.height - px(12.))
+            .max(px(12.)),
+    );
+    assert!(
+        (keyed.origin.x - want.x).abs() <= px(1.) && (keyed.origin.y - want.y).abs() <= px(1.),
+        "at the list's keyboard anchor {anchor:?} ({want:?}), not the cursor row: {keyed:?}"
+    );
+    press(cx, &fx, "escape");
+    // An arrow key: the keyboard is on a row again.
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "shift-f10");
+    let row = cx
+        .update_window(fx.handle, |_, w, _| w.find(bin_row(&entries[1])).bounds())
+        .unwrap();
+    let keyed = menu(cx);
+    assert!(
+        (keyed.origin.x - row.left()).abs() <= px(1.)
+            && (keyed.origin.y - (row.bottom() - px(1.))).abs() <= px(1.),
+        "under the cursor row {row:?}: {keyed:?}"
+    );
+    press(cx, &fx, "escape");
 }

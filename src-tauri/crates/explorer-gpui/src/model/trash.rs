@@ -238,6 +238,11 @@ pub struct RecycleBin {
     order: Vec<String>,
     sort: Option<(Column, bool)>,
     pub selection: Selection,
+    /// The keyboard is on the list itself, not on a row: the WebView's
+    /// `.file-list` takes the focus of a press off the rows (its
+    /// `clearSelection` keeps the cursor), and a row takes it back on a
+    /// press or an arrow key. Shift+F10 opens at whichever has it.
+    pub keys_on_list: bool,
     loaded: bool,
     error: Option<String>,
     ticket: u64,

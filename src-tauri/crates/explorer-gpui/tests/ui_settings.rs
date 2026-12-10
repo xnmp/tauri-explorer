@@ -1064,8 +1064,10 @@ fn preview_font_size_is_a_slider(cx: &mut TestAppContext) {
 /// KIT-8: the range takes WebKit's keys once a press has focused it
 /// (`RangeInputType::handleKeydownEvent`): arrows a step, Page Up/Down a
 /// tenth of the range on the step, Home/End the ends, each written to
-/// `settings.json`; its `:focus-visible` ring shows once a key is pressed.
-/// (A press inside an overlay does not reset the modality yet: KIT-B-R7.)
+/// `settings.json`; its `:focus-visible` ring shows once a key is pressed
+/// and hides on the next press, as a browser's modality does: the search
+/// typed before the click is a key, yet the click shows no ring (KIT-B-R7:
+/// a press inside the Settings overlay resets the window's modality).
 #[gpui_kit::test]
 fn the_preview_font_slider_takes_webkits_keys(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -1082,6 +1084,10 @@ fn the_preview_font_slider_takes_webkits_keys(cx: &mut TestAppContext) {
     })
     .unwrap();
     settle(cx, &fx);
+    assert!(
+        !exists(cx, &fx, "slider-focus-ring"),
+        "a press after typing shows no ring"
+    );
     let size = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.preview_font_size);
     assert_eq!(size(cx), 8.0);
     for (key, want) in [
@@ -1105,6 +1111,21 @@ fn the_preview_font_slider_takes_webkits_keys(cx: &mut TestAppContext) {
         .iter()
         .any(|t| t.ends_with("(24px)")));
     assert_eq!(overlay(cx, &fx), Some("settings"), "keys stay in the range");
+    // A press on the focused range hides the ring again.
+    let track = bounds(cx, &fx, "slider").expect("a slider");
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(track.size.width - px(1.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(
+        !exists(cx, &fx, "slider-focus-ring"),
+        "a press hides the ring"
+    );
 }
 
 /// RM-25: every row the WebView's Settings offers appears, rows for

@@ -4208,6 +4208,152 @@ fn submenus_flip_on_the_webviews_allowance_at_zoom(cx: &mut TestAppContext) {
     );
 }
 
+/// NV2-P1: a View row that opens a submenu ends as `ContextMenu.svelte`
+/// draws it, the check (when checked) and then the 8px `.submenu-arrow`
+/// (`margin-left: auto` on both, but the label's `flex: 1` takes the free
+/// space, so they sit one 12px row gap apart), the arrow 14px inside the
+/// row's right edge. Before, the arrow was a text hint drawn ahead of the
+/// check. The menu's rows hold the layout invariants at 100% and 120%.
+#[gpui_kit::test]
+fn a_submenu_rows_check_comes_before_its_arrow(cx: &mut TestAppContext) {
+    let fx = tiles_at(cx, 100., (1400., 1100.));
+    for zoom in [100f32, 120.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let list = list_box(cx, &fx);
+        right_click_at(
+            cx,
+            &fx,
+            point(list.left() + px(400.), list.top() + px(200.)),
+        );
+        let z = zoom / 100.;
+        let part = |cx: &mut TestAppContext, name: &'static str, ix: usize| {
+            let id = gpui_kit::ElementId::NamedInteger(name.into(), ix as u64);
+            with_window(cx, &fx, |w, _| {
+                w.within("popup-menu").try_find(id).map(|e| e.bounds())
+            })
+        };
+        let row = |cx: &mut TestAppContext, ix: usize| {
+            with_window(cx, &fx, |w, _| w.within("popup-menu").find(ix).bounds())
+        };
+        // Tiles: checked, opens Icon Size.
+        let tiles = row_of(cx, &fx, "popup-menu", "Tiles");
+        let (bounds, check, arrow) = (
+            row(cx, tiles),
+            part(cx, "menu-check", tiles).expect("Tiles is checked"),
+            part(cx, "menu-submenu-arrow", tiles).expect("Tiles opens a submenu"),
+        );
+        assert!(
+            near_px(arrow.left(), f32::from(check.right()) + 12. * z, 1.),
+            "{zoom}%: check, then the arrow 12px on: {check:?} {arrow:?}"
+        );
+        assert!(
+            near_px(arrow.right(), f32::from(bounds.right()) - 14. * z, 1.),
+            "{zoom}%: the arrow ends the row, 14px in: {arrow:?} in {bounds:?}"
+        );
+        assert!(
+            near_px(arrow.size.width, 8. * z, 1.),
+            "{zoom}%: 8px: {arrow:?}"
+        );
+        assert!(
+            near_px(arrow.center().y, f32::from(bounds.center().y), 1.),
+            "{zoom}%: centred in its row: {arrow:?} in {bounds:?}"
+        );
+        // List: unchecked, opens Columns; the arrow keeps the row's end.
+        let list_ix = row_of(cx, &fx, "popup-menu", "List");
+        let (bounds, arrow) = (
+            row(cx, list_ix),
+            part(cx, "menu-submenu-arrow", list_ix).expect("List opens a submenu"),
+        );
+        assert!(
+            part(cx, "menu-check", list_ix).is_none(),
+            "List is not checked"
+        );
+        assert!(
+            near_px(arrow.right(), f32::from(bounds.right()) - 14. * z, 1.),
+            "{zoom}%: {arrow:?} in {bounds:?}"
+        );
+        // A row with no submenu draws no arrow.
+        let details = row_of(cx, &fx, "popup-menu", "Details");
+        assert!(part(cx, "menu-submenu-arrow", details).is_none());
+        let surface = with_window(cx, &fx, |w, _| {
+            use common::layout::{self, Axis, Rect, Role};
+            let menu = Rect::of(w.find("popup-menu").bounds());
+            let inset = (5. * z).floor();
+            let content = Rect::new(
+                menu.x0 + inset,
+                menu.y0 + inset,
+                menu.x1 - inset,
+                menu.y1 - inset,
+            );
+            layout::collect(w, "file menu", &["popup-menu"], content, Axis::Y, |id| {
+                if id.parse::<usize>().is_ok() {
+                    Some(Role::Item)
+                } else if id.starts_with("menu-") {
+                    Some(Role::Part)
+                } else {
+                    None
+                }
+            })
+        });
+        common::layout::assert_clean(&surface, &format!("file menu at {zoom}%"));
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// The `context-menu-submenu-flip` scene (`scripts/parity/scenes.py`)
+/// right-clicks the Tiles background at (1200, 520) in a 1600x1000 window
+/// at 120%, moves onto the Details row at (1300, 761) and then onto the
+/// List row's middle at (1300, 802), whose Columns submenu opens flipped
+/// left and up (NV2-P1). The menu opens with its corner on the pointer
+/// (its 393px fit above the 12px bottom margin), so these heights hold
+/// whatever the folder lists. Measured here: the List row spans y
+/// 781.5..822.5, Details the 41px above it, x 1208..1456.
+#[gpui_kit::test]
+fn the_submenu_flip_scenes_hover_lands_on_the_list_row(cx: &mut TestAppContext) {
+    let fx = tiles_at(cx, 120., (1600., 1000.));
+    right_click_at(cx, &fx, point(px(1200.), px(520.)));
+    let row = |cx: &mut TestAppContext, label: &str| {
+        let ix = row_of(cx, &fx, "popup-menu", label);
+        with_window(cx, &fx, |w, _| w.within("popup-menu").find(ix).bounds())
+    };
+    let (details, list_row) = (row(cx, "Details"), row(cx, "List"));
+    let (first, hover) = (point(px(1300.), px(761.)), point(px(1300.), px(802.)));
+    assert!(details.contains(&first), "{first:?} on Details {details:?}");
+    assert!(
+        list_row.contains(&hover),
+        "the scene's hover {hover:?} is on the List row {list_row:?}"
+    );
+    let center = list_row.center();
+    assert!(
+        (center.y - hover.y).abs() <= px(2.),
+        "in the row's middle, 20px from either edge: {list_row:?}"
+    );
+    for at in [first, hover] {
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            )
+        });
+        settle(cx, &fx);
+    }
+    let sub = find(cx, &fx, "list-submenu").expect("the List submenu opens");
+    assert!(
+        sub.right() <= list_row.left() + px(1.),
+        "flipped left: {sub:?} {list_row:?}"
+    );
+    assert!(
+        near_px(sub.bottom(), f32::from(list_row.bottom()) + 6. * 1.2, 1.5),
+        "flipped up, its bottom 6px below the row's: {sub:?} {list_row:?}"
+    );
+}
+
 /// `tab-switch-retained.spec.ts` (#1173, L:1173): switching away from a
 /// tab scrolled deep into a large Details listing and back, three times,
 /// keeps its pane (the same view, not rebuilt), its scroll offset (the same

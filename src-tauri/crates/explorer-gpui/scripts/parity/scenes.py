@@ -571,12 +571,22 @@ scene("context-menu-zoom-edge", "Menu clamped at the bottom-right edge, 120%",
       settings=ZOOM120, steps=view("tiles") + [("pointer", "move", "1560", "900", "click", "right"),
                                                ("wait", 1.0)],
       notes="The menu kept 12px inside the right and bottom edges of the window.")
+# NV2-P1: the hover targets are measured from GPUI's layout of this menu at
+# this size and zoom (`tests/ui_file_views.rs`
+# `the_submenu_flip_scenes_hover_lands_on_the_list_row`: the menu opens with
+# its corner on (1200, 520), List spans y 781.5..822.5 and x 1208..1456, Details
+# the 41px above). The pointer first lands on Details, then moves to List's
+# middle, so both apps see the pointer enter the row from a sibling
+# (`.submenu-wrapper` `mouseenter`, GPUI `on_hover`), and dwells there.
 scene("context-menu-submenu-flip", "View submenu flipped left and up, 120%",
       settings=ZOOM120, steps=view("tiles") + [("pointer", "move", "1200", "520", "click", "right"),
-                                               ("wait", 1.0), ("pointer", "move", 1300, 804), ("wait", 1.0)],
-      notes="The List submenu (hover the List row, which the WebView's 2026-12-10-235159 capture "
-            "shows at (1300, 804); its submenus open on hover only, not on Right) opens left of its row "
-            "(1200 + menu + 200*1.2 passes 8*1.2 inside the right edge) and upward, its bottom "
+                                               ("wait", 1.0),
+                                               ("pointer", "move", "1300", "761", "sleep", "300",
+                                                "move", "1300", "802"),
+                                               ("wait", 1.5)],
+      notes="NV2-P1: the List row (unchecked in Tiles) ends in its 8px chevron 14px inside the row; Tiles "
+            "ends 'check, chevron', 12px apart, in both apps. Its Columns submenu (Auto checked) opens left "
+            "of its row (1200 + menu + 200*1.2 passes 8*1.2 inside the right edge) and upward, its bottom "
             "6px below the row's (the menu's bottom + 280*1.2 passes the window).")
 
 # Batch NV2/PX2, PS-47: the row focus ring on Tab into the list (none after a click's
@@ -648,8 +658,15 @@ scene("sidebar-row-menu", "Sidebar: a Bookmarks row's menu", settings=KIT_B,
       why_webview="The WebView's sidebar rows have no context menu (hover x buttons); GPUI-only, drawn "
                   "as the file menu.",
       notes="KIT-5: the row's one action in the file menu's chrome.")
-# The Recycle Bin menu has no scene: the private trash is empty and a scene
-# must not change the fixture (`tests/ui_trash.rs` covers it).
+# The Recycle Bin rows' menu has no scene: the private trash is empty and a
+# scene must not change the fixture (`tests/ui_trash.rs` covers it). The
+# empty bin's background menu needs no entries (KIT-B-R1).
+scene("bin-background-menu", "Recycle Bin: background menu", settings=KIT_B,
+      steps=palette("Open Recycle Bin") + [("wait", 1.0),
+                                           ("pointer", "move", "1000", "600", "click", "right"),
+                                           ("wait", 1.0)],
+      notes="KIT-B-R1: a right press in the empty bin opens the file menu's card with only 'Open in "
+            "System File Manager' and its external-link glyph (trash.open-system), at the pointer.")
 scene("settings-slider", "Settings: Preview font size slider",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "preview font"), ("wait", 1.5)],
       notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "

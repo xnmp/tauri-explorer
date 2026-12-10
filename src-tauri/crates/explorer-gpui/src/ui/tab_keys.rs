@@ -32,8 +32,8 @@ pub struct TrapTab {
     pub back: bool,
 }
 
-/// Stops tried before a trap gives up (a full cycle of the window's order
-/// ends it sooner).
+/// Stops tried before a trap gives up, a backstop only: a walk ends as
+/// soon as it meets a stop twice or comes back to where it started.
 const MAX_STEPS: usize = 512;
 
 /// Registers both contexts' Tab bindings (`ui::init`).
@@ -75,21 +75,117 @@ fn inside(layer: &'static str, window: &Window) -> bool {
 /// where it was.
 fn trap(layer: &'static str, back: bool, window: &mut Window, cx: &mut App) {
     let start = window.focused(cx);
-    for _ in 0..MAX_STEPS {
+    let found = walk(start.clone(), || {
         if back {
             window.focus_prev(cx);
         } else {
             window.focus_next(cx);
         }
-        if inside(layer, window) {
-            return;
-        }
-        let now = window.focused(cx);
-        if now.is_none() || now == start {
-            break;
+        (window.focused(cx), inside(layer, window))
+    })
+    .found;
+    if !found {
+        if let Some(start) = start {
+            window.focus(&start, cx);
         }
     }
-    if let Some(start) = start {
-        window.focus(&start, cx);
+}
+
+/// How a trap's walk through the window's order ended.
+#[derive(Debug, PartialEq, Eq)]
+struct Walk {
+    /// It reached a stop inside the layer.
+    found: bool,
+    /// Steps taken.
+    steps: usize,
+}
+
+/// Steps (`step` moves focus on and says where it landed and whether that
+/// is inside the layer) until a stop inside the layer, or until the walk
+/// meets a stop a second time, comes back to `start` or loses focus: the
+/// window's whole order seen once, with none inside. A start that is no
+/// Tab stop (a dialog's own root) never comes round again, so the repeat
+/// ends that walk.
+fn walk<T: PartialEq>(start: Option<T>, mut step: impl FnMut() -> (Option<T>, bool)) -> Walk {
+    let mut seen: Vec<T> = Vec::new();
+    for steps in 1..=MAX_STEPS {
+        let (now, inside) = step();
+        if inside {
+            return Walk { found: true, steps };
+        }
+        match now {
+            Some(now) if Some(&now) != start.as_ref() && !seen.contains(&now) => seen.push(now),
+            _ => {
+                return Walk {
+                    found: false,
+                    steps,
+                }
+            }
+        }
+    }
+    Walk {
+        found: false,
+        steps: MAX_STEPS,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{walk, Walk};
+
+    /// A window order of `stops` stops (0..), wrapping, those in `inside`
+    /// in the layer; focus starts at `start`, which may be no stop.
+    fn order(stops: usize, start: usize, inside: &[usize]) -> Walk {
+        let mut at = start;
+        walk(Some(start), || {
+            at = if at >= stops { 0 } else { (at + 1) % stops };
+            (Some(at), inside.contains(&at))
+        })
+    }
+
+    #[test]
+    fn the_next_stop_inside_ends_the_walk() {
+        assert_eq!(
+            order(6, 0, &[3]),
+            Walk {
+                found: true,
+                steps: 3
+            }
+        );
+        assert_eq!(
+            order(6, 4, &[1, 3]),
+            Walk {
+                found: true,
+                steps: 3
+            }
+        );
+    }
+
+    #[test]
+    fn a_layer_with_no_stops_costs_one_round_of_the_order() {
+        // From a stop: back at the start after the round.
+        assert_eq!(
+            order(5, 2, &[]),
+            Walk {
+                found: false,
+                steps: 5
+            }
+        );
+        // From no stop (a dialog's root, 99): the first repeat ends it.
+        assert_eq!(
+            order(5, 99, &[]),
+            Walk {
+                found: false,
+                steps: 6
+            }
+        );
+        // An order with no stops at all: focus lost on the first step.
+        assert_eq!(
+            walk(Some(1), || (None::<usize>, false)),
+            Walk {
+                found: false,
+                steps: 1
+            }
+        );
     }
 }

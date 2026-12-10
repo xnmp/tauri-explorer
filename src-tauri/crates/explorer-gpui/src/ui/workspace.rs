@@ -3560,10 +3560,18 @@ impl Render for WorkspaceView {
                 )
                 .with_priority(1)
             }))
-            // Every modal layer traps Tab (`Modal.svelte`'s `trapTab`).
+            // Every `Modal` layer traps Tab (`Modal.svelte`'s `trapTab`);
+            // `ThemePicker.svelte` and `OptionPicker.svelte` are none, and
+            // Tab leaves them.
             .children(picker.map(|p| modal_layer("picker", p, 1)))
-            .children(theme_picker.map(|p| modal_layer("theme-picker", p, 1)))
-            .children(option_picker.map(|p| modal_layer("option-picker", p, 1)))
+            .children(
+                theme_picker
+                    .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
+            )
+            .children(
+                option_picker
+                    .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
+            )
             .children(overlay.map(|o| modal_layer("overlay", o, 2)))
             .children(notice.map(|n| deferred(n).with_priority(3)))
             .children(jobs.map(|j| deferred(j).with_priority(3)))

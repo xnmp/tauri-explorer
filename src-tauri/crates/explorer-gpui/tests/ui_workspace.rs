@@ -1853,8 +1853,9 @@ fn modal_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
 
 /// `Modal.svelte`'s `trapTab`: Tab and Shift+Tab inside a modal cycle among
 /// its own controls and never leave it, so typing still reaches a picker's
-/// field and Escape still closes the modal. Every modal: Quick Open, the
-/// palette, the theme and option pickers and the dialogs.
+/// field and Escape still closes the modal. Every `Modal`: Quick Open, the
+/// palette and the dialogs (the theme and option pickers are none: see
+/// `tab_leaves_the_theme_and_option_pickers`).
 #[gpui_kit::test]
 fn tab_stays_inside_every_modal(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -1871,7 +1872,7 @@ fn tab_stays_inside_every_modal(cx: &mut TestAppContext) {
         &'a dyn Fn(&mut TestAppContext),
         Option<(&'a str, &'a str)>,
     );
-    let modals: [Modal; 9] = [
+    let modals: [Modal; 7] = [
         (
             "quick open",
             &|cx| keys(cx, &fx, "ctrl-p"),
@@ -1881,16 +1882,6 @@ fn tab_stays_inside_every_modal(cx: &mut TestAppContext) {
             "palette",
             &|cx| keys(cx, &fx, "ctrl-shift-p"),
             Some(("about", "About")),
-        ),
-        (
-            "theme picker",
-            &|cx| run(cx, &fx, CommandId::SwitchTheme),
-            None,
-        ),
-        (
-            "option picker",
-            &|cx| run(cx, &fx, CommandId::SetTileSize),
-            None,
         ),
         (
             "settings",
@@ -1939,6 +1930,42 @@ fn tab_stays_inside_every_modal(cx: &mut TestAppContext) {
             }
             keys(cx, &fx, "escape");
             assert!(!modal_open(cx, &fx), "{name} {key}: Escape closed it");
+        }
+    }
+}
+
+/// Review round 5: `ThemePicker.svelte` and `OptionPicker.svelte` are no
+/// `Modal`: no trap holds Tab, so it moves the keyboard on out of the
+/// picker in the window's order, and the picker stays open (it closes on
+/// Escape, Enter or a click outside, not on blur).
+#[gpui_kit::test]
+fn tab_leaves_the_theme_and_option_pickers(cx: &mut TestAppContext) {
+    for (name, cmd) in [
+        ("theme picker", CommandId::SwitchTheme),
+        ("option picker", CommandId::SetTileSize),
+    ] {
+        for key in ["tab", "shift-tab"] {
+            let fx = fixture(cx);
+            run(cx, &fx, cmd);
+            assert!(modal_open(cx, &fx), "{name} opened");
+            let picker_focus = with_window(cx, &fx, |w, cx| w.focused(cx));
+            let mut left = false;
+            for _ in 0..4 {
+                keys(cx, &fx, key);
+                let now = with_window(cx, &fx, |w, cx| w.focused(cx));
+                let p = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+                let ws = fx.ws.clone();
+                if now != picker_focus
+                    && with_window(cx, &fx, move |w, cx| {
+                        p.read(cx).holds_focus(w, cx) || ws.read(cx).sidebar_handle().is_focused(w)
+                    })
+                {
+                    left = true;
+                    break;
+                }
+            }
+            assert!(left, "{name} {key}: the keyboard left the picker");
+            assert!(modal_open(cx, &fx), "{name} {key}: the picker stays open");
         }
     }
 }

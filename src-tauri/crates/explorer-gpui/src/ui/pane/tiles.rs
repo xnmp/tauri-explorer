@@ -889,18 +889,24 @@ impl PaneView {
             .clone()
             .filter(|_| spec.entries.is_empty())
             .map(|m| {
-                div()
-                    .absolute()
-                    .left(tk.px(PANEL_PAD_NEAR))
-                    .right(tk.px(PANEL_PAD_NEAR))
-                    .top(tk.px(pad_top))
-                    .h(tk.px(row_height))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(tk.px(12.))
-                    .text_color(tk.c(|t| t.text_tertiary))
-                    .child(m.clone().test_text(m))
+                crate::ui::a11y_probe::probe(
+                    div()
+                        .id(SharedString::from(format!("tile-panel-state-{path}")))
+                        // `TilePanel.svelte`'s `role="status"`.
+                        .role(Role::Status)
+                        .aria_label(m.clone())
+                        .absolute()
+                        .left(tk.px(PANEL_PAD_NEAR))
+                        .right(tk.px(PANEL_PAD_NEAR))
+                        .top(tk.px(pad_top))
+                        .h(tk.px(row_height))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(tk.px(12.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .child(m.clone().test_text(m)),
+                )
             });
         // `TilePanel.svelte`'s mask: an edge with tiles scrolled past it
         // fades out. GPUI has no alpha mask, so the panel's surface fades

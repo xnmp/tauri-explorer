@@ -1,6 +1,7 @@
 //! GPUI views. Everything stateful worth testing lives in `model`; these
 //! modules render it and translate input into model calls.
 
+pub mod a11y_probe;
 pub mod about;
 pub mod actions;
 pub mod ai;

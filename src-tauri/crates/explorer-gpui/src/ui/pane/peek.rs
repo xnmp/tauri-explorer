@@ -515,9 +515,12 @@ impl PaneView {
         let pad = (if carets { 41.0 } else { 29.0 }) + depth as f32 * folder_peek::DETAILS_INDENT;
         let target = parent.to_string();
         let message = message.to_string();
-        div()
+        // `DetailsView.svelte`: the message is a status, never a tree item.
+        let row = div()
             .id(SharedString::from(format!("peek-state-{parent}")))
             .test_support()
+            .role(Role::Status)
+            .aria_label(message.clone())
             .relative()
             .w_full()
             .h(tk.px(self.state.row_metrics.details_row))
@@ -535,8 +538,8 @@ impl PaneView {
             ))
             .child(message.clone().test_text(message))
             .when(true, |d| self.claim_press(d, cx))
-            .when(true, |d| self.drop_into(d, target, cx))
-            .into_any_element()
+            .when(true, |d| self.drop_into(d, target, cx));
+        crate::ui::a11y_probe::probe(row).into_any_element()
     }
 }
 

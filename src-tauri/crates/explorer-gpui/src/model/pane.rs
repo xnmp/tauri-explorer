@@ -725,6 +725,19 @@ impl PaneState {
         self.tree.as_ref()
     }
 
+    /// Entry `pos`'s 1-based position among its siblings and their count
+    /// (`peekTreePositionLookup`): its place in the open peeks' tree, or,
+    /// with none open, in the listing.
+    pub fn sibling_position(&self, pos: usize) -> Option<(usize, usize)> {
+        match &self.tree {
+            Some(tree) => match tree.rows.rows.get(*tree.rows.entry_rows.get(pos)?)? {
+                PeekRow::Entry { set, .. } => Some(*set),
+                PeekRow::State { .. } => None,
+            },
+            None => (pos < self.len()).then(|| (pos + 1, self.len())),
+        }
+    }
+
     /// Re-projects the peek tree and drops selected rows it no longer
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {

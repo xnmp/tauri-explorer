@@ -13,6 +13,7 @@ use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::model::pane::PaneState;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
+use explorer_gpui::ui::a11y_probe;
 use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
@@ -619,6 +620,163 @@ fn folder_peek_off_lays_list_out_row_major(cx: &mut TestAppContext) {
     assert_eq!(selected(cx, &fx), ["alpha"]);
     keys(cx, &fx, "down");
     assert_eq!(selected(cx, &fx), ["beta"]);
+}
+
+/// Records what assistive technology reads from the probed elements
+/// (`ui::a11y_probe`) in a fresh frame.
+fn record_a11y(cx: &mut TestAppContext, fx: &Fixture) {
+    a11y_probe::record();
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+}
+
+fn a11y(id: impl AsRef<str>) -> a11y_probe::Facts {
+    let id = id.as_ref();
+    a11y_probe::facts(id).unwrap_or_else(|| panic!("{id} is drawn and probed"))
+}
+
+/// The root's entries in listing order.
+const TOP: [&str; 5] = ["alpha", "beta", "big", "notes.txt", "zeta.md"];
+
+#[gpui_kit::test]
+fn classic_list_reads_as_a_grid_of_cells_not_tree_items(cx: &mut TestAppContext) {
+    // `ListView.svelte`: with Folder Peek off the List is a grid of rows of
+    // cells, each with its column; a tree item there would have no tree.
+    let fx = fixture(cx);
+    settings(cx, &fx, |s| s.folder_peek = false);
+    run(cx, &fx, CommandId::ViewList);
+    record_a11y(cx, &fx);
+    let grid = a11y("list-grid");
+    let columns = grid.column_count.expect("the grid's column count");
+    let rows = TOP.len().div_ceil(columns);
+    assert_eq!(
+        (grid.role, grid.label.as_deref(), grid.row_count),
+        (Some(Role::Grid), Some("Files"), Some(rows))
+    );
+    for r in 0..rows {
+        let row = a11y(format!("list-row-{r}"));
+        assert_eq!(
+            (row.role, row.row_index, row.parent.as_deref()),
+            (Some(Role::Row), Some(r + 1), Some("list-grid")),
+            "row {r}"
+        );
+    }
+    for (pos, name) in TOP.iter().enumerate() {
+        let cell = a11y(id("entry", &fx.root.join(name)));
+        let row = format!("list-row-{}", pos / columns);
+        assert_eq!(
+            cell,
+            a11y_probe::Facts {
+                role: Some(Role::GridCell),
+                label: Some(name.to_string()),
+                column_index: Some(pos % columns + 1),
+                selected: Some(pos == 0),
+                parent: Some(row),
+                ..Default::default()
+            },
+            "{name}"
+        );
+    }
+    assert!(a11y_probe::with_role(Role::TreeItem).is_empty());
+}
+
+#[gpui_kit::test]
+fn peek_list_rows_carry_sibling_positions_with_or_without_open_peeks(cx: &mut TestAppContext) {
+    // `peekTreePositionLookup`: with nothing open a row's position is its
+    // index + 1 among all entries (`list-column-flow.spec.ts`); inside a
+    // peek it counts that folder's children.
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    record_a11y(cx, &fx);
+    assert_eq!(a11y("list-flow").role, Some(Role::Tree));
+    for (pos, name) in TOP.iter().enumerate() {
+        let item = a11y(id("entry", &fx.root.join(name)));
+        assert_eq!(
+            (
+                item.role,
+                item.level,
+                item.position_in_set,
+                item.size_of_set,
+                item.expanded
+            ),
+            (
+                Some(Role::TreeItem),
+                Some(1),
+                Some(pos + 1),
+                Some(TOP.len()),
+                (pos < 3).then_some(false)
+            ),
+            "{name}"
+        );
+    }
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    record_a11y(cx, &fx);
+    let place = |f: a11y_probe::Facts| (f.level, f.position_in_set, f.size_of_set, f.expanded);
+    assert_eq!(
+        place(a11y(id("entry", &alpha))),
+        (Some(1), Some(1), Some(5), Some(true))
+    );
+    // alpha holds inner/, one.txt, two.txt.
+    assert_eq!(
+        place(a11y(id("entry", &alpha.join("one.txt")))),
+        (Some(2), Some(2), Some(3), None)
+    );
+}
+
+#[gpui_kit::test]
+fn list_peek_state_is_a_tree_item_one_level_below_its_folder(cx: &mut TestAppContext) {
+    // `ListPeekState.svelte`: a never-selected tree item at the peek's
+    // depth + 1 (`folder-peek-list.spec.ts`: level 3 in a depth-1 peek).
+    let fx = fixture_with(cx, |root| {
+        fs::create_dir(root.join("alpha/hollow")).unwrap()
+    });
+    run(cx, &fx, CommandId::ViewList);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("caret", &alpha.join("hollow")));
+    record_a11y(cx, &fx);
+    let state = a11y(id("peek-state", &alpha.join("hollow")));
+    assert_eq!(
+        (
+            state.role,
+            state.label.as_deref(),
+            state.level,
+            state.selected,
+            state.expanded
+        ),
+        (
+            Some(Role::TreeItem),
+            Some("Empty folder"),
+            Some(3),
+            Some(false),
+            None
+        )
+    );
+}
+
+#[gpui_kit::test]
+fn details_and_tiles_peek_states_read_as_status_messages(cx: &mut TestAppContext) {
+    // `DetailsView.svelte` and `TilePanel.svelte` give the message
+    // `role="status"`; neither makes it a tree item.
+    let fx = fixture(cx);
+    let beta = fx.root.join("beta");
+    run(cx, &fx, CommandId::ViewDetails);
+    click(cx, &fx, id("caret", &beta));
+    record_a11y(cx, &fx);
+    let state = a11y(id("peek-state", &beta));
+    assert_eq!(
+        (state.role, state.label.as_deref(), state.level),
+        (Some(Role::Status), Some("Empty folder"), None)
+    );
+    // beta stays open in Tiles, as a panel.
+    run(cx, &fx, CommandId::ViewTiles);
+    record_a11y(cx, &fx);
+    let state = a11y(id("tile-panel-state", &beta));
+    assert_eq!(
+        (state.role, state.label.as_deref()),
+        (Some(Role::Status), Some("Empty folder"))
+    );
 }
 
 // ── Tiles ──────────────────────────────────────────────────────────────────

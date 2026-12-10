@@ -1803,7 +1803,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `4a05e6f95` | fix(e2e): target non-empty directory in keyboard and performance tests | N/A-INFRA | - | Playwright spec plumbing. |
 | `88ad663e6` | fix(e2e): update SCM diff view and miller column tests for current behavior | N/A-INFRA | - | Playwright spec plumbing. |
 | `ae908d7a1` | fix(e2e): update thumbnail size and palette icon tests for xlarge option | N/A-INFRA | - | Playwright spec plumbing. |
-| `f08a28e79` | empty/removed-folder escape hatch goes back. | RULE | HONOURED-UNTESTED | ui/pane.rs:1565-1572 "Go back" button calls back() (falls to up() only without history). |
+| `f08a28e79` | empty/removed-folder escape hatch goes back. | RULE | HONOURED-TESTED | `PaneView::empty_state`'s "Go back" pill calls back() (up() only without history); `ui_workspace::an_empty_folder_shows_the_webviews_empty_state_and_go_back_returns` fails when it goes up (batch DV2). |
 | `eaf29e6e1` | fix: show error toast on failed undo and fix paste-overwrite duplicate key crash | RULE | HONOURED-TESTED | batch E (2026-12-07): a refused Undo shows its error toast: ui_history::undo_never_overwrites_what_appeared_since. |
 | `b14e80525` | fix: Enter opens selected file in content search when results exist | RULE | HONOURED-TESTED | Enter opens the highlighted match at its line, or re-runs a changed query: tests/ui_search.rs::enter_opens_the_highlighted_match_at_its_line_and_closes, enter_reruns_a_changed_query_instead_of_opening_a_stale_result. |
 | `75a4b74d7` | fix: suppress autocomplete pill on content search inputs | RULE | HONOURED-UNTESTED | GPUI inputs have no address-bar autocomplete pill to suppress (ui/content_search.rs uses plain `Input`). |

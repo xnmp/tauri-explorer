@@ -3401,3 +3401,75 @@ fn pane_commands_work_from_the_section_stop_and_a_nav_button(cx: &mut TestAppCon
         }
     }
 }
+
+/// DV-P1 (`OptionPicker.svelte`): the picker sits where the command palette
+/// does, `15vh` scaled by the zoom as the WebView's CSS zoom scales viewport
+/// units, and the current option's tag is a padded pill inside its row,
+/// white at 20% under the on-accent text while its row is highlighted.
+#[gpui_kit::test]
+fn the_option_picker_sits_at_the_palettes_offset_with_a_current_pill(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 3, (1100., 700.), |s| {
+        s.zoom_level = 125.;
+        s.thumbnail_size = "large".into();
+    });
+    run(cx, &fx, CommandId::SetTileSize);
+    let dialog = find(cx, &fx, "option-picker").expect("picker");
+    let viewport = with_window(cx, &fx, |w, _| f32::from(w.viewport_size().height));
+    let want = viewport * explorer_gpui::ui::picker::top_offset(1.25);
+    assert!(
+        (f32::from(dialog.top()) - want).abs() < 1.5,
+        "top {:?}, want {want}",
+        dialog.top()
+    );
+    // "Large" (index 2) is current and highlighted.
+    let at = |cx: &mut TestAppContext, id: &'static str| {
+        with_window(cx, &fx, move |w, _| {
+            w.try_find(gpui_kit::ElementId::from((id, 2usize)))
+                .map(|e| e.bounds())
+        })
+        .expect(id)
+    };
+    let row = at(cx, "option-picker-item");
+    let tag = at(cx, "option-picker-current");
+    assert!(row.contains(&tag.origin) && row.contains(&tag.bottom_right()));
+    // 2px + 12px line + 2px, at 125%.
+    let h = f32::from(tag.size.height);
+    assert!((h - 16. * 1.25).abs() < 1.5, "tag height {h}");
+    assert!(
+        f32::from(tag.size.width) > 12. * 1.25,
+        "6px padding each side"
+    );
+}
+
+/// DV-P2 (`FileItem.svelte` `.clipboard-badge`): in Details a copied entry
+/// carries a 16px badge at the end of its name cell, inside the row, and a
+/// cut one carries it too; List and Tiles, whose rows are not
+/// `FileItem`, draw none. An entry not on the clipboard has none.
+#[gpui_kit::test]
+fn details_badges_a_copied_or_cut_entry_and_list_and_tiles_do_not(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    let copied = s(&fx.root.join(name(1)));
+    let other = s(&fx.root.join(name(2)));
+    select_name(cx, &fx, &name(1));
+    keys(cx, &fx, "ctrl-c");
+    run(cx, &fx, CommandId::ViewDetails);
+    let badge = find(cx, &fx, format!("clipboard-badge-{copied}")).expect("Details badge");
+    let row = find(cx, &fx, entry_id(&fx, &name(1))).expect("row");
+    assert!((f32::from(badge.size.width) - 16.).abs() < 0.5);
+    assert!((f32::from(badge.size.height) - 16.).abs() < 0.5);
+    assert!(row.contains(&badge.origin) && row.contains(&badge.bottom_right()));
+    assert!(!drawn(cx, &fx, format!("clipboard-badge-{other}")));
+    for view in [CommandId::ViewList, CommandId::ViewTiles] {
+        run(cx, &fx, view);
+        assert!(
+            !drawn(cx, &fx, format!("clipboard-badge-{copied}")),
+            "{view:?} draws no badge"
+        );
+    }
+    run(cx, &fx, CommandId::ViewDetails);
+    keys(cx, &fx, "ctrl-x");
+    assert!(
+        drawn(cx, &fx, format!("clipboard-badge-{copied}")),
+        "a cut entry keeps the badge"
+    );
+}

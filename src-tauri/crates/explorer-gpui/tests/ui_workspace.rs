@@ -4199,3 +4199,56 @@ fn a_command_kept_by_the_rename_box_is_not_recorded(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert!(explorer_platform::recent_actions::render().contains(key));
 }
+
+fn found(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: &str,
+) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+    let id = id.to_string();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+/// DV-P4, `FileList.svelte`'s `.empty-state`: a 48px folder glyph, "This
+/// folder is empty" 12px below it, and the Go back pill 12px + 8px below
+/// that, centred under each other; Go back returns to the folder the user
+/// came from, not the parent (C:f08a28e79).
+#[gpui_kit::test]
+fn an_empty_folder_shows_the_webviews_empty_state_and_go_back_returns(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("beta").join("void");
+    fs::create_dir(&empty).unwrap();
+    let typed = s(&empty);
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&typed, cx))
+    });
+    settle(cx, &fx);
+    let glyph = found(cx, &fx, "empty-state-glyph").expect("glyph");
+    let button = found(cx, &fx, "go-back").expect("Go back");
+    assert!(
+        (f32::from(glyph.size.width) - 48.).abs() < 0.5
+            && (f32::from(glyph.size.height) - 48.).abs() < 0.5,
+        "{glyph:?}"
+    );
+    let centre = |b: gpui_kit::Bounds<gpui_kit::Pixels>| f32::from(b.center().x);
+    assert!((centre(glyph) - centre(button)).abs() < 1.0);
+    // 12px gap, the 14px text's line (about 1.5em), 12px gap, then the
+    // pill's 8px margin.
+    let between = f32::from(button.top()) - f32::from(glyph.bottom());
+    assert!(
+        (32. + 14.0..=32. + 24.).contains(&between),
+        "text and gaps between the glyph and the pill: {between}"
+    );
+    // 6px padding above and below 13px text, a 1px border each side.
+    let height = f32::from(button.size.height);
+    assert!((20.0..=34.0).contains(&height), "pill height {height}");
+    assert!(
+        f32::from(button.size.width) > 80.,
+        "chevron + label + 14px padding"
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.click("go-back", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root), "back, not up to beta");
+}

@@ -1132,7 +1132,7 @@ C:b397f3d8a	commit	fix: SCM panel shows nothing in repo subfolders due to traili
 C:4a05e6f95	commit	fix(e2e): target non-empty directory in keyboard and performance tests	e2e fixture choice	e2e, keyboard, performance	N/A-INFRA	-	-	other
 C:88ad663e6	commit	fix(e2e): update SCM diff view and miller column tests for current behavior	spec updates for behaviour change	e2e, scm diff, miller	N/A-INFRA	-	-	other
 C:ae908d7a1	commit	fix(e2e): update thumbnail size and palette icon tests for xlarge option	spec updates	e2e, thumbnail size, palette	N/A-INFRA	-	-	other
-C:f08a28e79	commit	fix: change empty folder button from "Go up" to "Go back"	empty-state button goes back not up	empty folder, go up, go back, button	RULE	HONOURED-UNTESTED	-	navigation-history
+C:f08a28e79	commit	fix: change empty folder button from "Go up" to "Go back"	empty-state button goes back not up	empty folder, go up, go back, button	RULE	HONOURED-TESTED	-	navigation-history
 C:eaf29e6e1	commit	fix: show error toast on failed undo and fix paste-overwrite duplicate key crash	undo failure surfaces toast	undo failed, toast, silent, duplicate key	RULE	HONOURED-TESTED	-	undo-redo
 C:b14e80525	commit	fix: Enter opens selected file in content search when results exist	Enter activates result	content search, enter, open result	RULE	HONOURED-TESTED	-	content-search
 C:75a4b74d7	commit	fix: suppress autocomplete pill on content search inputs	disable path autocomplete on search inputs	content search, autocomplete pill	RULE	HONOURED-UNTESTED	-	content-search

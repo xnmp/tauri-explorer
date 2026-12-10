@@ -416,6 +416,20 @@ for _mode in ("details", "list", "tiles"):
           steps=view(_mode) + select("notes") + [("key", "ctrl+c"), ("key", "Escape"), ("wait", 0.6)],
           notes="LB:filelist: .in-clipboard: Details a faint blue wash and 20% blue border, "
                 "List and Tiles a 1px dashed accent outline inside the entry.")
+# Batch DV2. DV-P2: a cut entry's badge (caution colour, cut glyph) in
+# Details; DV-P1: the option picker at 125%, where the WebView's CSS zoom
+# scales its 15vh top (DV-P3's file menu is the existing `context-menu`
+# scene); DV-P4: the empty folder's state alone.
+scene("cut-details", "A cut entry's badge, Details view",
+      steps=view("details") + select("notes") + [("key", "ctrl+x"), ("key", "Escape"), ("wait", 0.6)],
+      notes="DV-P2: the 16px .clipboard-badge at the end of the name cell, --system-caution with the cut glyph; "
+            "the row dimmed.")
+scene("picker-tile-size-zoomed", "Tile View: Set Size option picker at 125%",
+      settings={"zoomLevel": 125}, steps=palette("Tile View: Set Size"),
+      notes="DV-P1: the picker's top at the palette's offset (15vh scaled by the zoom); the CURRENT pill.")
+scene("empty-folder", "Empty folder state", path="Empty folder",
+      steps=[("wait", 0.8)],
+      notes="DV-P4: the 48px folder-with-dash glyph, 'This folder is empty', the Go back pill with its chevron.")
 for _mode in ("details", "list"):
     for _peek in (True, False):
         _tag = "peek" if _peek else "classic"

@@ -275,7 +275,7 @@ GPUI note: `gpui_component::kbd::Kbd` exists (`gpui-component-0.12.0/src/kbd.rs:
 - **Danger** (Delete): text and icon `--system-critical`.
 - **Divider:** 1px `--divider`, margin `4px 8px`; first-child divider hidden (`:962-971`).
 - **Section label:** 10px, 600, UPPERCASE, .06em, tertiary, padding `6px 14px 4px`.
-- Check mark: accent, right; submenu arrow tertiary right; submenu: same surface, `left:100%; top:-6px`, min-width 120 (AI 180), flips left/up when out of bounds.
+- Check mark: accent, right; submenu arrow tertiary right, after the check (`.check-icon` then `.submenu-arrow`, `ContextMenu.svelte:680-705`: both `margin-left: auto`, but the label's `flex: 1` takes the free space, so they sit one 12px gap apart; the arrow is an 8px `M3 1.5L6 4L3 6.5` chevron at 1.25 stroke; GPUI `ui/menus.rs` `opens_submenu`, NV2-P1); submenu: same surface, `left:100%; top:-6px`, min-width 120 (AI 180), flips left/up when out of bounds.
 
 Capture note: the WebView capture `tauri-contextmenu.png` did not actually capture an open menu (only the selected row), so the visual reference for the menu is this CSS; the GPUI capture shows a 128px-wide menu with 28px rows, no icons, positioned at bottom-left rather than at the cursor/row.
 

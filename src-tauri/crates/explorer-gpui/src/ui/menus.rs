@@ -283,9 +283,6 @@ fn is_image(path: &str) -> bool {
     crate::domain::file_types::is_image_name(crate::domain::paths::basename(path))
 }
 
-/// The submenu arrow a row that opens one shows (`.submenu-arrow`).
-const SUBMENU_ARROW: &str = "\u{203a}";
-
 /// The View section's List row: with Folder Peek off, choosing it still
 /// switches to List and hovering it opens the Columns submenu (Auto, 1, 2,
 /// 3); with it on, a plain choice.
@@ -315,7 +312,6 @@ fn list_row(
     )
     .icon("menu-list")
     .checked(checked)
-    .hint(Some(SUBMENU_ARROW.into()))
 }
 
 /// The View section's Tiles row: choosing it switches to Tiles; hovering
@@ -338,7 +334,6 @@ fn tiles_row(model: &MenuModel) -> MenuItem<MenuCommand> {
     )
     .icon("menu-tiles")
     .checked(model.view == ViewMode::Tiles)
-    .hint(Some(SUBMENU_ARROW.into()))
 }
 
 /// The commands whose rows carry their shortcut (`ContextMenu.svelte`
@@ -491,11 +486,7 @@ pub fn file_menu_entries(
         let items = model.ai_actions.iter().map(plugin).collect();
         out.extend([
             Separator,
-            Item(
-                MenuItem::new("AI", MenuCommand::Submenu(items))
-                    .icon("menu-ai")
-                    .hint(Some("\u{203a}".into())),
-            ),
+            Item(MenuItem::new("AI", MenuCommand::Submenu(items)).icon("menu-ai")),
         ]);
     }
     if !model.plugin_actions.is_empty() {
@@ -1226,6 +1217,27 @@ impl FileMenu {
                                 artwork_image(glyph("check", tk.t.accent), f32::from(tk.px(12.))),
                             ))
                         })
+                        // `.submenu-arrow`: an 8px chevron in
+                        // `--text-tertiary`, after the check (NV2-P1:
+                        // `ContextMenu.svelte` renders the check, then the
+                        // arrow; the label's `flex: 1` takes the free space,
+                        // so the two sit one 12px gap apart).
+                        .when(opens_submenu(item), |d| {
+                            d.child(
+                                div()
+                                    .id(("menu-submenu-arrow", ix))
+                                    .test_support()
+                                    .flex_none()
+                                    .child(artwork_image(
+                                        glyph(
+                                            "submenu-arrow",
+                                            tk.t.text_tertiary
+                                                .over(tk.t.acrylic.over(tk.t.background)),
+                                        ),
+                                        f32::from(tk.px(8.)),
+                                    )),
+                            )
+                        })
                         .into_any_element()
                 }
             };
@@ -1265,6 +1277,14 @@ impl FileMenu {
             .child(row)
             .into_any_element()
     }
+}
+
+/// Whether `item` opens a submenu (and so draws `.submenu-arrow`).
+fn opens_submenu(item: &MenuItem<MenuCommand>) -> bool {
+    matches!(
+        item.command,
+        MenuCommand::Submenu(_) | MenuCommand::RunWithSubmenu(..)
+    )
 }
 
 /// An item's text and glyph colours (`.menu-item`, `.menu-item svg`,
@@ -1355,7 +1375,7 @@ impl Render for MenuHost {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_menu_entries, MenuCommand, MenuModel, SUBMENU_ARROW};
+    use super::{file_menu_entries, MenuCommand, MenuModel};
     use crate::domain::commands::CommandId;
     use crate::domain::manual_hidden::HideChoice;
     use crate::domain::menu::{MenuEntry, MenuItem};
@@ -1426,11 +1446,7 @@ mod tests {
         let hinted: Vec<String> = entries
             .iter()
             .filter_map(|e| match e {
-                MenuEntry::Item(i)
-                    if i.hint.is_some() && i.hint.as_deref() != Some(SUBMENU_ARROW) =>
-                {
-                    Some(i.label.clone())
-                }
+                MenuEntry::Item(i) if i.hint.is_some() => Some(i.label.clone()),
                 _ => None,
             })
             .collect();
@@ -1439,9 +1455,7 @@ mod tests {
         let hinted: Vec<String> = entries
             .iter()
             .filter_map(|e| match e {
-                MenuEntry::Item(i) if i.hint.as_deref().is_some_and(|h| h != SUBMENU_ARROW) => {
-                    Some(i.label.clone())
-                }
+                MenuEntry::Item(i) if i.hint.is_some() => Some(i.label.clone()),
                 _ => None,
             })
             .collect();
@@ -1474,7 +1488,8 @@ mod tests {
             ]
         );
         assert!(!item(&entries, "AI").disabled);
-        assert_eq!(item(&entries, "AI").hint.as_deref(), Some("\u{203a}"));
+        assert!(super::opens_submenu(item(&entries, "AI")));
+        assert_eq!(item(&entries, "AI").hint, None, "its arrow is no hint");
         assert!(item(&entries, "Delete").danger);
         assert!(!item(&entries, "Rename").danger);
         assert_eq!(item(&entries, "Cut").hint.as_deref(), Some("Ctrl+X"));

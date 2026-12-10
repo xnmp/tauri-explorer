@@ -655,6 +655,9 @@ fn recent_errors_are_opt_in_and_sent_as_previewed(cx: &mut TestAppContext) {
     let fx = fixture_with(
         cx,
         Options {
+            // Tall enough for the whole body: the card is 480px wide now, so
+            // the "Show what will be sent" link sits below a 900px fold.
+            window: (1200., 1500.),
             errors: ERRORS.into(),
             ..Default::default()
         },
@@ -1050,4 +1053,166 @@ fn a_command_refused_by_an_open_dialog_is_not_recorded(cx: &mut TestAppContext) 
     );
     settle(cx, &fx);
     assert!(explorer_platform::recent_actions::render().contains(key));
+}
+
+/// Bounds of the observed elements named `ids`, in the open dialog's last
+/// frame, in design pixels (`scale` undoes the zoom).
+fn boxes(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    ids: &[&'static str],
+    scale: f32,
+) -> Vec<(f32, f32, f32, f32)> {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        ids.iter()
+            .map(|id| {
+                let b = w.find(*id).bounds();
+                (
+                    f32::from(b.left()) / scale,
+                    f32::from(b.top()) / scale,
+                    f32::from(b.right()) / scale,
+                    f32::from(b.bottom()) / scale,
+                )
+            })
+            .collect()
+    })
+    .unwrap()
+}
+
+/// DLG-12, parity run `2026-12-10-234414` (report-field-focused, 140%):
+/// `.modal-card { max-width: 480px }` caps `.user-report-dialog`'s 560px
+/// (a 672px card at 140%), the fields inherit the 13px type on the page's
+/// 1.5 line (a 39.5px input, a 176px 8-row textarea), the `.btn`s are the
+/// modal's (about 35px tall, 100px wide at least), `.compact` is 12px in a
+/// 6px 10px box, and the two attachment buttons stack at the right of
+/// their label.
+#[gpui_kit::test]
+fn the_card_is_capped_at_480_and_its_controls_take_the_webviews_sizes(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            window: (1600., 1400.),
+            ..Default::default()
+        },
+    );
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140.));
+    settle(cx, &fx);
+    open(cx, &fx);
+    let s = 1.4;
+    let near = |got: f32, want: f32, what: &str| {
+        assert!((got - want).abs() <= 1.5, "{what}: {got} not {want}");
+    };
+    let b = boxes(
+        cx,
+        &fx,
+        &[
+            "report-dialog",
+            "report-title",
+            "report-description",
+            "report-cancel",
+            "report-submit",
+            "report-attach-clipboard",
+            "report-add-files",
+            "report-kind-bug",
+        ],
+        s,
+    );
+    let (card, title, desc, cancel, submit, attach, add, bug) =
+        (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+    near(card.2 - card.0, 480., "the card is capped at 480px");
+    near(
+        title.3 - title.1,
+        39.5,
+        "an input: 18px padding, a 19.5px line, 2px borders",
+    );
+    near(desc.3 - desc.1, 176., "the 8-row textarea");
+    near(cancel.3 - cancel.1, 35., "Cancel is a `.btn`");
+    near(submit.3 - submit.1, 35., "Submit is a `.btn`");
+    assert!(
+        cancel.2 - cancel.0 >= 99.,
+        "`.btn` has a 100px minimum width"
+    );
+    near(
+        attach.3 - attach.1,
+        28.5,
+        "`.compact`: 6px padding, 12px type",
+    );
+    near(
+        bug.3 - bug.1,
+        28.1,
+        "`.kind-toggle button`: 6px padding, 13.33px type",
+    );
+    // Stacked, right-aligned: the clipboard button over the file picker.
+    assert!(attach.3 <= add.1 + 0.5, "stacked: {attach:?} over {add:?}");
+    near(attach.2, add.2, "right edges align");
+    // Right of their label, which wraps in its own part of the row.
+    let label_right = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == "Images and videos (optional)")
+                .map(|t| f32::from(t.bounds().right()) / 1.4)
+        })
+        .unwrap()
+        .expect("the label");
+    assert!(
+        label_right <= add.0 + 0.5,
+        "the label {label_right} ends before {add:?}"
+    );
+}
+
+/// DLG-12: the dialog's parts stay inside the card and the window, texts
+/// inside their parts, and nothing overlaps, at 100% and 140% zoom, in a
+/// roomy and a small window.
+#[gpui_kit::test]
+fn the_dialog_lays_out_cleanly_at_every_zoom_and_window_size(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    for zoom in [100., 140.] {
+        for window in [(1600., 1400.), (700., 500.)] {
+            let fx = fixture_with(
+                cx,
+                Options {
+                    window,
+                    ..Default::default()
+                },
+            );
+            cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+            settle(cx, &fx);
+            open(cx, &fx);
+            let tag = format!("zoom {zoom}, window {window:?}");
+            let surface = cx
+                .update_window(fx.handle, |_, w, cx| {
+                    w.render_frame(cx);
+                    let vp = w.viewport_size();
+                    let content = Rect::new(0., 0., f32::from(vp.width), f32::from(vp.height));
+                    layout::collect(
+                        w,
+                        "report",
+                        &["report-dialog"],
+                        content,
+                        Axis::Y,
+                        |id| match id {
+                            // The card clips its body, whose scrollbar sits inside it.
+                            "report-dialog" | "report-body" => Some(Role::Clip),
+                            "report-footer" => Some(Role::Container),
+                            "report-cancel"
+                            | "report-submit"
+                            | "report-title"
+                            | "report-description"
+                            | "report-contact"
+                            | "report-attach-clipboard"
+                            | "report-add-files"
+                            | "report-kind-bug"
+                            | "report-kind-feature" => Some(Role::Item),
+                            _ => None,
+                        },
+                    )
+                })
+                .unwrap();
+            assert!(surface.nodes.len() >= 8, "{tag}: the dialog was observed");
+            layout::assert_clean(&surface, &tag);
+        }
+    }
 }

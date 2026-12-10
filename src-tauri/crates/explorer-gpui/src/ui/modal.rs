@@ -1135,7 +1135,6 @@ impl ModalView {
     ) -> AnyElement {
         let family = self.spec.card.look().buttons;
         let base = self.spec.card.fill_rgba(&tk.t);
-        let paint = button_paint(family, action.kind, base, &tk.t);
         let b = button_box(family);
         let handle = &self.buttons[i];
         let edge = b.ring_offset + 2.;
@@ -1151,36 +1150,89 @@ impl ModalView {
                 .border_color(tk.c(|t| t.focus_stroke))
         });
         let label = action.label.clone();
-        div()
-            .id(action.id)
-            .test_support()
-            .track_focus(handle)
-            .relative()
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .min_w(tk.px(b.min_w))
-            .py(tk.px(b.py))
-            .px(tk.px(b.px))
-            .rounded(tk.px(b.radius))
-            .border_1()
-            .border_color(paint.stroke)
-            .bg(paint.fill)
-            .text_size(tk.px(b.size))
-            .line_height(tk.px(b.size * BUTTON_LINE))
-            .font_weight(b.weight)
-            .text_color(paint.text)
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .when_some(paint.hover, |d, h| d.hover(move |s| s.bg(h)))
-            .when_some(paint.hover_opacity, |d, o| d.hover(move |s| s.opacity(o)))
-            .when_some(paint.active, |d, a| d.active(move |s| s.bg(a)))
-            .on_click(cx.listener(move |this, _, window, cx| this.press(i, window, cx)))
-            .child(label.clone().test_text(label))
-            .children(ring)
-            .into_any_element()
+        shell(
+            action.id,
+            family,
+            action.kind,
+            ButtonSize::Regular,
+            base,
+            tk,
+        )
+        .test_support()
+        .track_focus(handle)
+        .on_click(cx.listener(move |this, _, window, cx| this.press(i, window, cx)))
+        .child(label.clone().test_text(label))
+        .children(ring)
+        .into_any_element()
     }
+}
+
+/// Which `.btn` box a button takes: `modal.css` `.btn`, or the dialog's
+/// own `.compact` (`padding: 6px 10px; font-size: 12px`, which wins over
+/// `.btn`'s on `UserReportDialog.svelte`'s buttons).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ButtonSize {
+    Regular,
+    Compact,
+}
+
+/// A button's box and paint in `family`, without a label or handlers.
+fn shell(
+    id: impl Into<ElementId>,
+    family: Buttons,
+    kind: Kind,
+    size: ButtonSize,
+    base: Rgba,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    let paint = button_paint(family, kind, base, &tk.t);
+    let mut b = button_box(family);
+    if size == ButtonSize::Compact {
+        b.py = 6.;
+        b.px = 10.;
+        b.size = 12.;
+    }
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(tk.px(b.min_w))
+        .py(tk.px(b.py))
+        .px(tk.px(b.px))
+        .rounded(tk.px(b.radius))
+        .border_1()
+        .border_color(paint.stroke)
+        .bg(paint.fill)
+        .text_size(tk.px(b.size))
+        .line_height(tk.px(b.size * BUTTON_LINE))
+        .font_weight(b.weight)
+        .text_color(paint.text)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .when_some(paint.hover, |d, h| d.hover(move |s| s.bg(h)))
+        .when_some(paint.hover_opacity, |d, o| d.hover(move |s| s.opacity(o)))
+        .when_some(paint.active, |d, a| d.active(move |s| s.bg(a)))
+}
+
+/// A `modal.css` `.btn` in a `Card::Modal` dialog (Report Issue): `kind`
+/// is `.secondary` or `.primary`. The caller adds the label and handlers.
+pub(crate) fn dialog_button(
+    id: impl Into<ElementId>,
+    kind: Kind,
+    size: ButtonSize,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    shell(
+        id,
+        Buttons::Modal,
+        kind,
+        size,
+        Card::Modal.fill_rgba(&tk.t),
+        tk,
+    )
 }
 
 impl Render for ModalView {

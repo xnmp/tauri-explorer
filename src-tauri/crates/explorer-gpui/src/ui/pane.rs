@@ -503,8 +503,17 @@ pub struct PaneView {
     preview_watches: thumbnail::PreviewWatches,
     /// False for a restored inactive tab's pane until its tab is first shown.
     loaded: bool,
+    /// The removable drive this pane sits on, remembered while its path
+    /// stays under it, and whether that drive is gone
+    /// (`domain::removable_drive`, `ExplorerPane.svelte`'s drive effect).
+    removable_root: Option<String>,
+    drive_gone: bool,
     _app_state: Subscription,
 }
+
+/// `.drive-gone-state`'s `.error-message`.
+const DRIVE_GONE_MESSAGE: &str =
+    "This drive was removed or ejected. Reconnect it, or navigate elsewhere.";
 
 impl EventEmitter<PaneEvent> for PaneView {}
 
@@ -716,6 +725,8 @@ impl PaneView {
             miller: miller::PaneMiller::new(AppState::dir_change_seq(cx)),
             preview_watches: Default::default(),
             loaded,
+            removable_root: None,
+            drive_gone: false,
             _app_state: cx.observe_global::<AppState>(Self::on_app_state),
         };
         view.state.set_capability(view.wanted_capability(cx));
@@ -1585,6 +1596,28 @@ impl PaneView {
         }
     }
 
+    /// This app's entries dropped on a breadcrumb of this pane's bar
+    /// (`dropIntoDirectory(.., "breadcrumb")`, 4ae846196, A:115): always a
+    /// move, whatever modifier is held; a folder is never moved into itself
+    /// or below itself.
+    pub(crate) fn drop_on_breadcrumb(
+        &mut self,
+        drag: &EntryDrag,
+        dest: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::ui::mutations::drag_ended(cx);
+        let dest = native(dest);
+        let sources = mutations::drop_sources(&drag.paths, &dest);
+        if sources.is_empty() {
+            return;
+        }
+        let origin = self.foreign_origin(drag.client);
+        let mode = mutations::TransferMode::Move;
+        self.transfer_from(sources, dest, mode, origin, window, cx);
+    }
+
     /// The drag's origin window when it is not this pane's: a cross-window
     /// drop.
     fn foreign_origin(&self, origin: mutations::ClientId) -> Option<mutations::ClientId> {
@@ -2167,6 +2200,9 @@ impl PaneView {
             // rows and panes there with `preventScroll`
             // (`L:trace-virtual-viewport`).
             self.list_stop_listener = Some(cx.on_focus(&self.list_stop, window, |this, w, cx| {
+                // Tab lands on the cursor row, the list's roving stop: a
+                // keyboard focus, so the ring shows (PS-47).
+                FocusRing::apply(this.client, RowFocusRing::tabbed_in, cx);
                 this.focus.focus(w, cx);
                 this.reveal_cursor_by_keyboard();
                 cx.notify();
@@ -4566,10 +4602,29 @@ impl PaneView {
             .into_any_element()
     }
 
+    /// Runs the removable-drive fold over the listed path and the platform's
+    /// drives (`AppState::drives`, kept current by `ui::drives`).
+    fn sync_drive(&mut self, cx: &App) {
+        use crate::domain::removable_drive::{drive_state, MountedDrive};
+        use explorer_platform::files::drives::DriveKind;
+        let drives: Vec<MountedDrive> = AppState::get(cx)
+            .drives
+            .iter()
+            .map(|d| MountedDrive {
+                root: d.path.clone(),
+                removable: matches!(d.kind, DriveKind::Removable | DriveKind::Unknown),
+            })
+            .collect();
+        let (root, gone) = drive_state(self.removable_root.as_deref(), self.state.path(), &drives);
+        self.removable_root = root;
+        self.drive_gone = gone;
+    }
+
     /// Whether the list shows a message (error, loading, empty) instead of
     /// entries; `render_placeholder`'s conditions.
     fn shows_placeholder(&self) -> bool {
-        self.state.error().is_some()
+        self.drive_gone
+            || self.state.error().is_some()
             || self.state.listing().is_none()
             || (self.state.is_empty() && self.state.edit.is_none())
     }
@@ -4615,6 +4670,11 @@ impl PaneView {
                 })
                 .into_any_element()
         };
+        // The drive-gone state wins over a listing error or a load still
+        // pending on the vanished drive (`FileList.svelte`'s first branch).
+        if self.drive_gone {
+            return Some(self.drive_gone_state(tk, cx));
+        }
         if let Some(err) = self.state.error() {
             let body = match err {
                 // The listing's own error names the path (`Path not
@@ -4637,6 +4697,95 @@ impl PaneView {
         None
     }
 
+    /// The `.go-up-button` pill under the empty and drive-gone states: a
+    /// 14px chevron and "Go back" at 13px, 6px apart, padded 6px 14px in the
+    /// control fill with a 1px control stroke and the medium radius, 8px
+    /// below the text. Back, or Up with no history.
+    fn go_back_pill(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let text = crate::ui::icons::rgb_hex(tk.t.text_primary.over(tk.t.background));
+        let chevron = crate::ui::icons::Artwork::Markup {
+            key: format!("go-back-chevron:{text}"),
+            svg: format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8L10 13" stroke="{text}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+            ),
+        };
+        // `.go-up-button:hover`: `--subtle-fill-secondary`.
+        let hover = tk.c(|t| t.hover);
+        div()
+            .id("go-back")
+            .test_support()
+            .mt(tk.px(8.))
+            .flex()
+            .items_center()
+            .gap(tk.px(6.))
+            .px(tk.px(14.))
+            .py(tk.px(6.))
+            .border_1()
+            .border_color(tk.c(|t| t.control_stroke))
+            .rounded(tk.px(12.))
+            .bg(tk.c(|t| t.control_fill))
+            .text_color(tk.c(|t| t.text_primary))
+            .text_size(tk.px(13.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .child(crate::ui::icons::artwork_image(
+                chevron,
+                (14. * tk.scale).round(),
+            ))
+            .child("Go back")
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.state.can_go_back() {
+                    this.back(cx)
+                } else {
+                    this.up(cx)
+                }
+            }))
+    }
+
+    /// `FileList.svelte`'s `.status.drive-gone-state` (`windows-fixes.spec.ts`):
+    /// the pane's removable drive was unplugged or ejected. The 48px struck
+    /// drive in the caution text colour, "Removable drive removed" (500,
+    /// primary), the caption (secondary, at most 300px wide) and the Go back
+    /// pill, 12px apart.
+    fn drive_gone_state(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let ink = crate::ui::icons::rgb_hex(tk.t.status_text.caution.over(tk.t.background));
+        let drive = crate::ui::icons::Artwork::Markup {
+            key: format!("drive-gone:{ink}"),
+            svg: format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><rect x="6" y="14" width="36" height="20" rx="3" stroke="{ink}" stroke-width="2" opacity="0.4"/><circle cx="34" cy="24" r="2" fill="{ink}"/><path d="M10 8L38 40" stroke="{ink}" stroke-width="2.5" stroke-linecap="round"/></svg>"#
+            ),
+        };
+        div()
+            .id("drive-gone-state")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(tk.px(12.))
+            .text_size(tk.px(14.))
+            .child(div().id("drive-gone-glyph").test_support().child(
+                crate::ui::icons::artwork_image(drive, (48. * tk.scale).round()),
+            ))
+            .child(
+                div()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(tk.c(|t| t.text_primary))
+                    .child("Removable drive removed".test_text("Removable drive removed")),
+            )
+            .child(
+                div()
+                    .max_w(tk.px(300.))
+                    .text_center()
+                    .text_size(tk.px(12.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child(DRIVE_GONE_MESSAGE.test_text(DRIVE_GONE_MESSAGE)),
+            )
+            .child(self.go_back_pill(tk, cx))
+            .into_any_element()
+    }
+
     /// `FileList.svelte`'s `.status.empty-state` (DV-P4): the 48px folder
     /// outline with a dash (its outline at 30%, the dash at 50% of the
     /// secondary text colour), "This folder is empty" at the body size,
@@ -4651,15 +4800,6 @@ impl PaneView {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M8 16C8 13.7909 9.79086 12 12 12H19.1716C19.702 12 20.2107 12.2107 20.5858 12.5858L23 15H36C38.2091 15 40 16.7909 40 19V34C40 36.2091 38.2091 38 36 38H12C9.79086 38 8 36.2091 8 34V16Z" stroke="{ink}" stroke-width="2" opacity="0.3"/><path d="M20 27H28" stroke="{ink}" stroke-width="2" stroke-linecap="round" opacity="0.5"/></svg>"#
             ),
         };
-        let text = crate::ui::icons::rgb_hex(tk.t.text_primary.over(tk.t.background));
-        let chevron = crate::ui::icons::Artwork::Markup {
-            key: format!("go-back-chevron:{text}"),
-            svg: format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8L10 13" stroke="{text}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
-            ),
-        };
-        // `.go-up-button:hover`: `--subtle-fill-secondary`.
-        let hover = tk.c(|t| t.hover);
         div()
             .id("empty-state")
             .test_support()
@@ -4678,37 +4818,7 @@ impl PaneView {
                     .text_size(tk.px(14.))
                     .child("This folder is empty".test_text("This folder is empty")),
             )
-            .child(
-                div()
-                    .id("go-back")
-                    .test_support()
-                    .mt(tk.px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(6.))
-                    .px(tk.px(14.))
-                    .py(tk.px(6.))
-                    .border_1()
-                    .border_color(tk.c(|t| t.control_stroke))
-                    .rounded(tk.px(12.))
-                    .bg(tk.c(|t| t.control_fill))
-                    .text_color(tk.c(|t| t.text_primary))
-                    .text_size(tk.px(13.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .child(crate::ui::icons::artwork_image(
-                        chevron,
-                        (14. * tk.scale).round(),
-                    ))
-                    .child("Go back")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.state.can_go_back() {
-                            this.back(cx)
-                        } else {
-                            this.up(cx)
-                        }
-                    })),
-            )
+            .child(self.go_back_pill(tk, cx))
             .into_any_element()
     }
 }
@@ -5085,6 +5195,7 @@ impl Render for PaneView {
         if self.state.view != ViewMode::Tiles {
             self.tile_motion.reset();
         }
+        self.sync_drive(cx);
         let body = match self.render_placeholder(&tk, cx) {
             _ if self.in_bin() => self.render_bin(&tk, cx),
             Some(p) => p,

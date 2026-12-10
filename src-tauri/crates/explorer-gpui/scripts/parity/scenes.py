@@ -133,6 +133,17 @@ scene("tabs-3", "Tab strip with three tabs", steps=[("key", "ctrl+t"), ("wait", 
 scene("tabs-crowded", "Tab strip crowded in a narrow window", size=NARROW,
       steps=[("key", "ctrl+t"), ("wait", 0.6)] * 9 + [("wait", 0.6)],
       notes="Ten tabs at 900px: the first tab's start (12px once crowded) and the strip shade.")
+# Batch NV2 (LB:tab-overflow): an overflowing strip fades its tabs out under
+# each end with more tabs past it (`.fade-start`/`.fade-end`).
+OVERFLOW = [("key", "ctrl+t"), ("wait", 0.4)] * 39 + [("wait", 0.8)]
+scene("tabs-overflow-fade-start", "Overflowing tab strip scrolled to its newest tab", size=NARROW,
+      steps=OVERFLOW,
+      notes="Forty tabs at 900px, the last active: the start fades under the left arrow and the "
+            "24px after it; the end does not fade.")
+scene("tabs-overflow-fade-end", "Overflowing tab strip back at its first tab", size=NARROW,
+      steps=OVERFLOW + [("key", "ctrl+Tab"), ("wait", 0.8)],
+      notes="Ctrl+Tab wraps to the first tab: the end fades under the right arrow; the start "
+            "does not.")
 
 PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right"}
 scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select("landscape"), final_wait=2.0,
@@ -535,6 +546,39 @@ scene("tab-menu", "Tab context menu",
              ("wait", 0.8)],
       notes="LB:pane-tabs: right-click on the first tab: Close Tab, Close Other Tabs, Close Tabs to "
             "the Right, Duplicate Tab, Reopen Closed Tab (WindowTabMenu.svelte), at the pointer.")
+
+# Batch NV2: the file menu under zoom (LB:context-menu-zoom-placement,
+# LB:zoom-positioning): at the pointer, clamped 12px inside the window, and
+# its submenus flipped on the WebView's 200px/280px allowances.
+ZOOM120 = {"zoomLevel": 120}
+scene("context-menu-zoom120", "Background menu at the pointer, Tiles at 120%",
+      settings=ZOOM120, steps=view("tiles") + [("pointer", "move", "800", "420", "click", "right"),
+                                               ("wait", 1.0)],
+      notes="context-menu-zoom-placement.spec.ts: the menu's top-left corner on the pointer (800, 420).")
+scene("context-menu-zoom-edge", "Menu clamped at the bottom-right edge, 120%",
+      settings=ZOOM120, steps=view("tiles") + [("pointer", "move", "1560", "900", "click", "right"),
+                                               ("wait", 1.0)],
+      notes="The menu kept 12px inside the right and bottom edges of the window.")
+scene("context-menu-submenu-flip", "View submenu flipped left and up, 120%",
+      settings=ZOOM120, steps=view("tiles") + [("pointer", "move", "1200", "520", "click", "right"),
+                                               ("wait", 1.0)] + [("key", "Down")] * 5
+      + [("key", "Right"), ("wait", 0.8)],
+      notes="The List submenu (five Downs from Paste reach List) opens left of its row "
+            "(1200 + menu + 200*1.2 passes 8*1.2 inside the right edge) and upward, its bottom "
+            "6px below the row's (the menu's bottom + 280*1.2 passes the window).")
+
+# Batch NV2, PS-47: the row focus ring on Tab into the list (the cursor row
+# is the list's roving Tab stop, so the ring shows even after a click) and
+# after a keyboard pane switch (no row holds focus, so no ring in either pane).
+scene("focus-ring-tab-in", "Focus ring after Tab into the list",
+      steps=select("notes") + [("click_selected", "left"), ("wait", 0.6), ("key", "shift+Tab"),
+                               ("wait", 0.4), ("key", "Tab"), ("wait", 0.8)],
+      notes="PS-47: the 2px focus-stroke ring on notes.md, which the click had hidden; Shift+Tab "
+            "went to the last column separator and Tab came back to the row.")
+scene("focus-ring-pane-switch", "Focus ring after a keyboard pane switch",
+      steps=SPLIT + [("key", "Down"), ("wait", 0.4), ("key", "alt+l"), ("wait", 0.8)],
+      notes="PS-47: after Down lit the right pane's row, Focus Pane Left (Alt+L) makes the left "
+            "pane active with no ring in either pane.")
 
 # Batch KIT-A: text fields drawn from the WebView's input CSS (`ui::field`).
 # The filter pill focused with text, the address bar being edited, a dialog

@@ -129,6 +129,30 @@ impl RowFocusRing {
             ..self
         }
     }
+
+    /// Tab (or Shift+Tab) moved focus onto the list: the cursor row is its
+    /// roving Tab stop (`FileItem.svelte`'s `tabindex=0`), and focus from
+    /// Tab is always `:focus-visible`, whatever the last pointer press did.
+    pub fn tabbed_in(self) -> Self {
+        Self {
+            keyboard: true,
+            visible: true,
+            row_focused: true,
+        }
+    }
+
+    /// The keyboard switched the active pane (Focus Pane Left/Right/Up/Down,
+    /// Focus Next Pane): the WebView only changes which pane is active and
+    /// blurs the row the left pane had (`PaneContainer.svelte`, #1703), so
+    /// no row holds focus and no ring shows until the keyboard moves the new
+    /// pane's cursor.
+    pub fn pane_switched(self) -> Self {
+        Self {
+            visible: false,
+            row_focused: false,
+            ..self
+        }
+    }
 }
 
 #[cfg(test)]
@@ -197,5 +221,19 @@ mod tests {
         // `tabs-3`: Ctrl+T is a key press, but the new tab's row restores.
         assert!(!start().key_press().shown());
         assert!(start().keyboard_move().key_press().shown());
+    }
+
+    /// PS-47: Tab into the list shows the ring after a click; a keyboard
+    /// pane switch hides it until a key moves the cursor, and focus handed
+    /// back meanwhile brings no ring.
+    #[test]
+    fn tab_into_the_list_shows_and_a_pane_switch_hides_the_ring() {
+        let clicked = RowFocusRing::default().keyboard_move().pointer_press();
+        assert!(!clicked.shown());
+        assert!(clicked.key_press().tabbed_in().shown());
+        let switched = clicked.key_press().keyboard_move().pane_switched();
+        assert!(!switched.shown());
+        assert!(!switched.focus_returned().shown());
+        assert!(switched.keyboard_move().shown());
     }
 }

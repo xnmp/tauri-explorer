@@ -4782,3 +4782,361 @@ fn right_clicking_back_lists_the_history_and_a_row_jumps(cx: &mut TestAppContext
     keys(cx, &fx, "ctrl-alt-right");
     assert_eq!(path(cx, &fx), s(&alpha), "the later slots remain");
 }
+
+/// `windows-fixes.spec.ts` "Context menu in empty folder": a right-click on
+/// the empty folder's placeholder still opens the folder's menu, with New
+/// folder in it, and New folder creates one there.
+#[gpui_kit::test]
+fn right_clicking_an_empty_folders_placeholder_opens_its_menu(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("alpha");
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&empty), cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("empty-state")
+        .is_some()));
+    with_window(cx, &fx, |w, cx| w.right_click("empty-state", cx));
+    settle(cx, &fx);
+    let labels = texts_in(cx, &fx, "popup-menu");
+    assert!(
+        labels.contains(&"New folder".to_string()),
+        "the folder's menu offers New folder: {labels:?}"
+    );
+    // Paste, ─, New folder (items count separators).
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(2usize, cx));
+    settle(cx, &fx);
+    press(cx, &fx, "enter");
+    assert!(
+        empty.join("New folder").is_dir(),
+        "the menu acts on the empty folder"
+    );
+}
+
+fn removable(root: Option<&Path>) -> explorer_platform::files::drives::Drive {
+    explorer_platform::files::drives::Drive {
+        name: "USB".into(),
+        path: root.map(s),
+        device_id: Some("/org/freedesktop/UDisks2/block_devices/sdb1".into()),
+        kind: explorer_platform::files::drives::DriveKind::Removable,
+        detail: None,
+        provider: None,
+    }
+}
+
+fn set_drives(cx: &mut TestAppContext, drives: Vec<explorer_platform::files::drives::Drive>) {
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives = drives;
+        cx.refresh_windows();
+    });
+}
+
+/// `windows-fixes.spec.ts` "Removable drive removed": ejecting the drive a
+/// pane sits on (in a subfolder of it, too) shows "Removable drive removed"
+/// in place of the listing; remounting it lists the folder again, and Go
+/// back leaves it. A fixed drive's folder is never "removed".
+#[gpui_kit::test]
+fn ejecting_the_drive_a_pane_sits_on_shows_the_drive_gone_state(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let usb = fx.root.join("alpha");
+    fs::create_dir(usb.join("photos")).unwrap();
+    fs::write(usb.join("photos/a.jpg"), "x").unwrap();
+    set_drives(cx, vec![removable(Some(&usb))]);
+    let photos = usb.join("photos");
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&photos), cx));
+    settle(cx, &fx);
+    let gone = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| w.try_find("drive-gone-state").is_some())
+    };
+    let row = entry_id(&photos.join("a.jpg"));
+    assert!(!gone(cx));
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find(row.clone())
+        .is_some()));
+    // Ejected: the volume stays known without a mount root.
+    set_drives(cx, vec![removable(None)]);
+    settle(cx, &fx);
+    assert!(gone(cx), "the drive-gone state shows");
+    let shown = texts_in(cx, &fx, "drive-gone-state");
+    assert!(
+        shown.contains(&"Removable drive removed".to_string())
+            && shown
+                .iter()
+                .any(|t| t.starts_with("This drive was removed or ejected")),
+        "{shown:?}"
+    );
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find(row.clone()).is_none()),
+        "the rows give way to the state"
+    );
+    let surface = with_window(cx, &fx, |w, _| {
+        let area = common::layout::Rect::of(w.find("drive-gone-state").bounds());
+        common::layout::collect(
+            w,
+            "drive gone",
+            &["drive-gone-state"],
+            area,
+            common::layout::Axis::Y,
+            |id| match id {
+                "drive-gone-glyph" | "go-back" => Some(common::layout::Role::Item),
+                _ => None,
+            },
+        )
+    });
+    common::layout::assert_clean(&surface, "drive-gone state");
+    // Unplugged entirely, then back: the listing returns.
+    set_drives(cx, Vec::new());
+    settle(cx, &fx);
+    assert!(gone(cx), "still gone with the volume unlisted");
+    set_drives(cx, vec![removable(Some(&usb))]);
+    settle(cx, &fx);
+    assert!(!gone(cx), "remounted");
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find(row.clone())
+        .is_some()));
+    // Gone again; Go back leaves the drive for the folder before it.
+    set_drives(cx, Vec::new());
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click("go-back", cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    assert!(!gone(cx), "left the drive");
+    // A folder never seen on a removable drive is a listing, not a removal.
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&photos), cx));
+    settle(cx, &fx);
+    assert!(!gone(cx), "no remembered drive, nothing removed");
+}
+
+/// `navigation-hover-feedback.spec.ts`: from a folder two levels under
+/// home, the Home anchor at the start of the breadcrumbs goes to the home
+/// folder, whose listing shows the folder it came through; focus is back in
+/// the list. (Hover feedback settling at once holds by construction: GPUI's
+/// `.hover` styles have no transition.)
+#[gpui_kit::test]
+fn the_home_anchor_goes_to_the_home_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let inner = fx.root.join("alpha/inner");
+    fs::create_dir(&inner).unwrap();
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&inner), cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&inner));
+    with_window(cx, &fx, |w, cx| w.click("crumb-anchor", cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root), "home");
+    let alpha = entry_id(&fx.root.join("alpha"));
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find(alpha.clone()).is_some()),
+        "the home listing shows alpha"
+    );
+    // The keys go to the list again: type-ahead selects there.
+    select(cx, &fx, "be");
+    assert_eq!(selected(cx, &fx), ["beta"]);
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(path(cx, &fx), s(&inner), "one history entry, Back returns");
+}
+
+/// Ctrl+T without letting the new tab's listing run, then one frame drawn.
+fn new_tab_unsettled(cx: &mut TestAppContext, fx: &Fixture) {
+    let key = gpui_kit::Keystroke::parse("ctrl-t").unwrap();
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_keystroke(key, cx);
+    });
+    with_window(cx, fx, |w, cx| w.render_frame(cx));
+}
+
+/// `new-tab-selection.spec.ts` / `new-tab-preview.spec.ts` (#1729, A:077):
+/// Ctrl+T on a folder seeds the new tab with the source's rows, so from its
+/// first frame, before its own listing has landed, it draws the rows with
+/// exactly the row the listing will pick selected and the preview on that
+/// row, in every view; the landed listing changes neither.
+#[gpui_kit::test]
+fn ctrl_t_draws_the_rows_selection_and_preview_from_its_first_frame(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |s| s.settings.show_preview_pane = true);
+    let first = fx.root.join("alpha");
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        let before = tab_count(cx, &fx);
+        assert_eq!(selected(cx, &fx), ["alpha"], "{view:?}: the listing's pick");
+        new_tab_unsettled(cx, &fx);
+        assert_eq!(tab_count(cx, &fx), before + 1, "{view:?}: the tab opened");
+        let frame = |cx: &mut TestAppContext, when: &str| {
+            assert_eq!(
+                selected(cx, &fx),
+                ["alpha"],
+                "{view:?} {when}: one row selected"
+            );
+            assert!(
+                with_window(cx, &fx, |w, _| w.try_find(entry_id(&first)).is_some()),
+                "{view:?} {when}: the rows are drawn"
+            );
+            let shown = fx.ws.read_with(cx, |ws, cx| {
+                ws.preview().read(cx).subject().map(|s| s.path.clone())
+            });
+            assert_eq!(
+                shown,
+                Some(s(&first)),
+                "{view:?} {when}: the preview stays on the row"
+            );
+            assert!(
+                with_window(cx, &fx, |w, _| w.try_find("preview-filename").is_some()),
+                "{view:?} {when}: its header is drawn"
+            );
+        };
+        frame(cx, "first frame");
+        settle(cx, &fx);
+        frame(cx, "settled");
+    }
+}
+
+/// `new-tab-selection.spec.ts` "a click before the new tab's listing
+/// settles keeps the clicked row".
+#[gpui_kit::test]
+fn a_click_before_the_new_tabs_listing_lands_keeps_its_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    new_tab_unsettled(cx, &fx);
+    let notes = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.click(notes.clone(), cx));
+    with_window(cx, &fx, |w, cx| w.render_frame(cx));
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    settle(cx, &fx);
+    assert_eq!(
+        selected(cx, &fx),
+        ["notes.txt"],
+        "the landed listing keeps it"
+    );
+}
+
+/// L:1703 (`1703-pane-continuity`): right after a split, a command picked in
+/// the palette acts on the new pane, the one that has focus, and leaves the
+/// source pane as it was; the keys go back to the new pane after it.
+#[gpui_kit::test]
+fn a_palette_command_after_a_split_acts_on_the_new_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let source = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    run(cx, &fx, CommandId::SplitRight);
+    let split = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    assert_ne!(
+        split.entity_id(),
+        source.entity_id(),
+        "the new pane is active"
+    );
+    keys(cx, &fx, "ctrl-shift-p");
+    type_text(cx, &fx, "List View");
+    press(cx, &fx, "enter");
+    assert_eq!(split.read_with(cx, |p, _| p.state.view), ViewMode::List);
+    assert_eq!(
+        source.read_with(cx, |p, _| p.state.view),
+        ViewMode::Details,
+        "the source pane is untouched"
+    );
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.active_pane()).entity_id(),
+        split.entity_id(),
+        "still the active pane"
+    );
+    select(cx, &fx, "ze");
+    assert_eq!(
+        split.read_with(cx, |p, _| p
+            .state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect::<Vec<_>>()),
+        [s(&fx.root.join("zeta.md"))],
+        "the keys are the new pane's"
+    );
+}
+
+/// `breadcrumb-drop.spec.ts`, C:4ae846196 (A:115, C:33343e527): an entry
+/// dragged onto an ancestor's breadcrumb moves into that folder, in every
+/// view, even with the copy modifier held (a breadcrumb drop never copies);
+/// the row leaves the listing and the move is reported.
+#[gpui_kit::test]
+fn dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let inner = fx.root.join("alpha/inner");
+    fs::create_dir(&inner).unwrap();
+    for (i, view) in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("trip-{i}.txt");
+        fs::write(inner.join(&name), "x").unwrap();
+        fx.ws
+            .update(cx, |ws, cx| ws.navigate_active(&s(&inner), cx));
+        settle(cx, &fx);
+        run(cx, &fx, view);
+        // The crumbs after the home anchor: alpha, inner.
+        assert!(with_window(cx, &fx, |w, _| w.try_find("crumb-1").is_some()));
+        // Hold the copy modifier through the drag.
+        let ctrl = gpui_kit::Modifiers {
+            control: true,
+            platform: cfg!(target_os = "macos"),
+            alt: cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::PlatformInput::ModifiersChanged(gpui_kit::ModifiersChangedEvent {
+                    modifiers: ctrl,
+                    capslock: Default::default(),
+                }),
+                cx,
+            );
+        });
+        let row = entry_id(&inner.join(&name));
+        with_window(cx, &fx, |w, cx| {
+            let from = w.find(row.clone()).bounds().center();
+            let to = w.find("crumb-0").bounds().center();
+            w.drag(from, to, cx);
+        });
+        settle(cx, &fx);
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::PlatformInput::ModifiersChanged(gpui_kit::ModifiersChangedEvent {
+                    modifiers: Default::default(),
+                    capslock: Default::default(),
+                }),
+                cx,
+            );
+        });
+        assert!(
+            fx.root.join("alpha").join(&name).exists(),
+            "{view:?}: in alpha"
+        );
+        assert!(!inner.join(&name).exists(), "{view:?}: moved, not copied");
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find(row.clone()).is_none()),
+            "{view:?}: the row left the listing"
+        );
+        assert!(
+            toasts(cx, &fx).iter().any(|(_, t)| t.starts_with("Moved")),
+            "{view:?}: {:?}",
+            toasts(cx, &fx)
+        );
+    }
+    // A folder is never moved into itself through its own crumb.
+    fx.ws.update(cx, |ws, cx| {
+        ws.navigate_active(&s(&fx.root.join("alpha")), cx)
+    });
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ViewDetails);
+    with_window(cx, &fx, |w, cx| {
+        let from = w.find(entry_id(&inner)).bounds().center();
+        let to = w.find("crumb-0").bounds().center();
+        w.drag(from, to, cx);
+    });
+    settle(cx, &fx);
+    assert!(inner.is_dir(), "inner stays where it was");
+}

@@ -11,12 +11,16 @@ use gpui_kit::*;
 
 use crate::domain::theme_picker::{Choice, ThemeList};
 use crate::ui::app_state::AppState;
-use crate::ui::field::{prompt_placeholder, Prompt};
+use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
 use crate::ui::theme::{self, hsla, Tokens};
 
 pub enum ThemePickerEvent {
     Closed,
 }
+
+/// `.search-prefix`: the palette emoji before the query (the layout picker
+/// shares the component, so it shows it too).
+pub const PREFIX: &str = "\u{1f3a8}";
 
 /// What the picker chooses (`ThemePicker.svelte`'s `kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,7 +208,21 @@ impl Render for ThemePicker {
         let tk = Tokens::get(cx);
         prompt_placeholder(&self.input, Prompt::ThemePicker, &tk, cx);
         let catalog = AppState::get(cx).themes.clone();
-        let top = window.viewport_size().height * 0.15;
+        // `.theme-picker-overlay { padding-top: 15vh }` and the card's
+        // `max-width: 90vw`: viewport units the WebView's zoom scales too
+        // (`domain::dialog::webkit_vh`, `PX2-N17`: y210 of 1000 at 140%).
+        let viewport = window.viewport_size();
+        let webkit = |len: Pixels, share: f32| {
+            px(crate::domain::dialog::webkit_vh(
+                f32::from(len),
+                share,
+                0.,
+                tk.scale,
+                false,
+            ))
+        };
+        let top = webkit(viewport.height, 15.);
+        let max_w = webkit(viewport.width, 90.);
         let original = self.list.original().to_string();
         let selected = self.list.selected_index();
         let rows: Vec<AnyElement> = self
@@ -265,10 +283,12 @@ impl Render for ThemePicker {
                             .border_1()
                             .border_color(hsla(t.divider.over(t.background)))
                     }))
+                    // `.theme-info { gap: 2px }`.
                     .child(
                         div()
                             .flex()
                             .flex_col()
+                            .gap(tk.px(2.))
                             .min_w_0()
                             .child(
                                 div()
@@ -329,7 +349,7 @@ impl Render for ThemePicker {
                     .id("theme-picker")
                     .test_support()
                     .w(tk.px(600.))
-                    .max_w(relative(0.9))
+                    .max_w(max_w)
                     .flex()
                     .flex_col()
                     .rounded(tk.px(16.))
@@ -339,8 +359,14 @@ impl Render for ThemePicker {
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .capture_key_down(cx.listener(Self::key))
+                    // `.search-container` (`ThemePicker.svelte:169-187`,
+                    // `:251-272`): the palette emoji (`.search-prefix`,
+                    // 18px on the page's 1.5 line), 8px, then the 14px
+                    // input on a CSS `normal` line (`PX2-N17`).
                     .child(
                         div()
+                            .id("theme-picker-header")
+                            .test_support()
                             .flex()
                             .items_center()
                             .gap(tk.px(8.))
@@ -348,13 +374,27 @@ impl Render for ThemePicker {
                             .border_b_1()
                             .border_color(tk.c(|t| t.divider.over(t.background)))
                             .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(&self.input)
-                                        .appearance(false)
-                                        .text_size(tk.px(14.))
-                                        .px(px(0.))
-                                        .py(px(0.)),
-                                ),
+                                div()
+                                    .id("theme-picker-prefix")
+                                    .test_support()
+                                    .flex_none()
+                                    .text_size(tk.px(18.))
+                                    .child(PREFIX.test_text(PREFIX)),
+                            )
+                            .child(
+                                div()
+                                    .id("theme-picker-input")
+                                    .test_support()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Styled::h(
+                                        Input::new(&self.input)
+                                            .appearance(false)
+                                            .text_size(tk.px(14.))
+                                            .px(px(0.))
+                                            .py(px(0.)),
+                                        tk.px(14. * NORMAL_LINE),
+                                    )),
                             ),
                     )
                     .child(

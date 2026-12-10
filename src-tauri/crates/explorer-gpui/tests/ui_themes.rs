@@ -677,3 +677,78 @@ fn theme_from_image_is_hidden_for_non_images_multi_selection_and_virtual_paths(
     assert!(!offered(&[("trash://deleted.png".into(), false)]));
     assert!(offered(&[("/home/user/Pictures/photo1.jpg".into(), false)]));
 }
+
+/// `PX2-N17`: the theme picker opens `15vh` down, a viewport unit the
+/// WebView's CSS zoom scales too (run `2026-12-11-013409`: y210 in a
+/// 1000px window at 140%, where the shell drew y150); its input follows
+/// the palette emoji (`.search-prefix`, `ThemePicker.svelte:170`) 8px on,
+/// and each row is 10px padding round a 14px and a 12px line on the
+/// page's 1.5 line height, 2px apart (`.theme-info { gap: 2px }`): 61px.
+/// Held to the layout invariants at each width and zoom.
+#[gpui_kit::test]
+fn the_theme_picker_opens_fifteen_zoomed_vh_down_with_its_emoji(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    for zoom in [100f32, 140.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let scale = zoom / 100.;
+        for (w, h) in [(1600f32, 1000f32), (800., 700.)] {
+            gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+                .simulate_resize(size(px(w), px(h)));
+            settle(cx, &fx);
+            open_picker(cx, &fx);
+            let context = format!("{w}x{h} at {zoom}%");
+            let (card, prefix, input, row) = cx
+                .update_window(fx.handle, |_, win, _| {
+                    (
+                        Rect::of(win.find("theme-picker").bounds()),
+                        Rect::of(win.find("theme-picker-prefix").bounds()),
+                        Rect::of(win.find("theme-picker-input").bounds()),
+                        Rect::of(win.find("theme-option-selected").bounds()),
+                    )
+                })
+                .unwrap();
+            let top = h * 0.15 * scale;
+            assert!(
+                (card.y0 - top).abs() <= 1.,
+                "{context}: the card's top {} is 15vh zoomed ({top})",
+                card.y0
+            );
+            assert_eq!(
+                texts_in(cx, &fx, "theme-picker-prefix"),
+                [explorer_gpui::ui::theme_picker::PREFIX],
+                "{context}: the palette emoji"
+            );
+            assert!(prefix.width() > 0., "{context}: the emoji takes room");
+            assert!(
+                (input.x0 - (prefix.x1 + 8. * scale)).abs() <= 1.,
+                "{context}: the input starts 8px after the emoji: {input:?} {prefix:?}"
+            );
+            assert!(
+                (row.height() - 61. * scale).abs() <= 1.5,
+                "{context}: a row is {} tall, CSS {}",
+                row.height(),
+                61. * scale
+            );
+            let surface = cx
+                .update_window(fx.handle, |_, win, _| {
+                    let header = Rect::of(win.find("theme-picker-header").bounds());
+                    layout::collect(
+                        win,
+                        "theme picker header",
+                        &["theme-picker-header"],
+                        header,
+                        Axis::Y,
+                        |id| {
+                            matches!(id, "theme-picker-prefix" | "theme-picker-input")
+                                .then_some(Role::Item)
+                        },
+                    )
+                })
+                .unwrap();
+            layout::assert_clean(&surface, &context);
+            keys(cx, &fx, "escape");
+        }
+    }
+}

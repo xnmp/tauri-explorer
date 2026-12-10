@@ -379,14 +379,17 @@ pub fn reset(overrides: &Overrides, id: CommandId) -> Overrides {
     next
 }
 
-/// Editor rows: every command, grouped by category in registry order,
-/// filtered by label, category or effective shortcut.
+/// Editor rows: every command with a default chord
+/// (`KeybindingsSettings.svelte`: `getAllCommands().filter(cmd =>
+/// cmd.shortcut)`, so one the user unbound stays, "Not set"), grouped by
+/// category in registry order, filtered by label, category or effective
+/// shortcut as shown (`getDisplayShortcut`: "←", "Esc").
 pub fn editor_groups(overrides: &Overrides, query: &str) -> Vec<(Category, Vec<CommandId>)> {
     let q = query.trim().to_lowercase();
     let mut groups: Vec<(Category, Vec<CommandId>)> = Vec::new();
-    for c in COMMANDS {
+    for c in COMMANDS.iter().filter(|c| c.shortcut.is_some()) {
         let shortcut = effective(overrides, c.id)
-            .map(|k| display_shortcut(&k).to_lowercase())
+            .map(|k| shortcut_label(&k).to_lowercase())
             .unwrap_or_default();
         let hit = q.is_empty()
             || c.label.to_lowercase().contains(&q)
@@ -897,7 +900,10 @@ mod tests {
     fn editor_groups_filter_by_label_category_and_shortcut() {
         let o = Overrides::new();
         let all: usize = editor_groups(&o, "").iter().map(|g| g.1.len()).sum();
-        assert_eq!(all, COMMANDS.len());
+        assert_eq!(
+            all,
+            COMMANDS.iter().filter(|c| c.shortcut.is_some()).count()
+        );
         let copy: Vec<CommandId> = editor_groups(&o, "copy")
             .into_iter()
             .flat_map(|g| g.1)
@@ -910,6 +916,34 @@ mod tests {
             .collect();
         assert_eq!(by_key, [CommandPalette]);
         assert!(editor_groups(&o, "xyznonexistent123").is_empty());
+    }
+
+    /// `PX2-N15`: `KeybindingsSettings.svelte` lists `getAllCommands()
+    /// .filter(cmd => cmd.shortcut)`, the commands with a default chord, so
+    /// "Open Recycle Bin" and "Go to Home" (none) are not rows, while a
+    /// default the user unbound still is ("Not set"). Search matches the
+    /// shortcut as it is shown (`getDisplayShortcut`: "←", not "Left").
+    #[test]
+    fn the_editor_lists_the_commands_with_a_default_chord() {
+        let o = Overrides::new();
+        let listed: Vec<CommandId> = editor_groups(&o, "")
+            .into_iter()
+            .flat_map(|g| g.1)
+            .collect();
+        let bound = COMMANDS.iter().filter(|c| c.shortcut.is_some()).count();
+        assert_eq!(listed.len(), bound);
+        assert!(bound < COMMANDS.len(), "some commands have no default");
+        assert!(!listed.contains(&OpenRecycleBin) && !listed.contains(&GoHome));
+        let mut unbound = Overrides::new();
+        unbound.insert(spec(GoBack).key.to_string(), None);
+        assert!(editor_groups(&unbound, "go back")
+            .into_iter()
+            .any(|g| g.1.contains(&GoBack)));
+        let arrows: Vec<CommandId> = editor_groups(&o, "ctrl+alt+\u{2190}")
+            .into_iter()
+            .flat_map(|g| g.1)
+            .collect();
+        assert_eq!(arrows, [GoBack]);
     }
 
     #[test]

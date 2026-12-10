@@ -12,15 +12,16 @@ use gpui_kit::*;
 
 use crate::model::plugins::Package;
 use crate::ui::app_state::AppState;
-use crate::ui::field::Prompt;
+use crate::ui::field::{Field, TextField};
 use crate::ui::plugins::{self, built_ins};
 use crate::ui::settings::{
-    backdrop, card, close_button, dialog_title, search_field, section_title, text_button, toggle,
-    DialogEvent,
+    backdrop, close_button, dialog_title, section_title, text_button, toggle, DialogEvent,
 };
 use crate::ui::theme::Tokens;
 
 const WIDTH: f32 = 680.;
+/// `.plugins-search { max-width: 220px }`.
+const SEARCH_MAX: f32 = 220.;
 /// Where a package's interface runs (ADR 0033).
 pub const WEB_ONLY: &str = "Its interface runs in the WebView app; its services and jobs run here.";
 pub const EMPTY: &str = "No plugin packages installed.";
@@ -360,12 +361,13 @@ impl PluginsView {
         )
         .into_any_element()];
         if let Some(e) = &self.error {
+            // `.packages > .package-error { margin: 0 0 8px }`, 12px.
             out.push(
                 div()
                     .id("package-error")
                     .test_support()
-                    .py(tk.px(6.))
-                    .text_size(tk.px(13.))
+                    .mb(tk.px(8.))
+                    .text_size(tk.px(12.))
                     .text_color(tk.c(|t| t.critical))
                     .child(e.clone().test_text(e.clone()))
                     .into_any_element(),
@@ -375,12 +377,13 @@ impl PluginsView {
             return out;
         };
         if packages.is_empty() {
+            // `.packages-empty { padding: 12px 0; font-size: 12px }`.
             out.push(
                 div()
                     .id("packages-empty")
                     .test_support()
-                    .py(tk.px(8.))
-                    .text_size(tk.px(13.))
+                    .py(tk.px(12.))
+                    .text_size(tk.px(12.))
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child(EMPTY.test_text(EMPTY))
                     .into_any_element(),
@@ -507,61 +510,89 @@ impl Render for PluginsView {
         let tk = Tokens::get(cx);
         let builtins = self.render_builtins(&tk, cx);
         let packages = self.render_packages(&tk, cx);
+        let divider = tk.c(|t| t.divider.over(t.background));
         backdrop("plugins-backdrop", cx, |this: &mut Self, cx| this.close(cx)).child(
-            card("plugins-dialog", WIDTH, crate::ui::modal::Card::Panel, &tk)
-                .test_support()
-                .track_focus(&self.focus)
-                .on_action(|_: &crate::ui::actions::Run, _, _| {})
-                .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                    if e.keystroke.key == "escape" {
-                        this.close(cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(tk.px(12.))
-                        .px(tk.px(24.))
-                        .pt(tk.px(20.))
-                        .pb(tk.px(12.))
-                        .child(dialog_title("Plugins", &tk))
-                        .child(search_field(
-                            &self.search,
-                            Prompt::PluginsSearch,
-                            None,
-                            &tk,
-                            window,
-                            cx,
-                        ))
-                        .child(close_button("plugins-close", &tk, {
+            crate::ui::modal::inset_card(
+                "plugins-dialog",
+                WIDTH,
+                crate::ui::modal::Card::Panel,
+                &tk,
+                window,
+            )
+            .test_support()
+            .track_focus(&self.focus)
+            .on_action(|_: &crate::ui::actions::Run, _, _| {})
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                if e.keystroke.key == "escape" {
+                    this.close(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            // `header` (`PluginsDialog.svelte:39-50`): the title, the filter
+            // (`flex: 1; max-width: 220px`) and the close button, 12px
+            // apart, the space left over between them, top-aligned, 20px
+            // in, over a divider.
+            .child(
+                div()
+                    .id("plugins-header")
+                    .test_support()
+                    .flex()
+                    .flex_none()
+                    .items_start()
+                    .justify_between()
+                    .gap(tk.px(12.))
+                    .p(tk.px(20.))
+                    .border_b_1()
+                    .border_color(divider)
+                    .child(div().child(dialog_title("Plugins", &tk)))
+                    .child(
+                        TextField::new("plugins-search", Field::PluginsSearch, &self.search)
+                            .flex_1()
+                            .min_w_0()
+                            .max_w(tk.px(SEARCH_MAX)),
+                    )
+                    .child(
+                        close_button("plugins-close", &tk, {
                             let me = cx.entity().downgrade();
                             move |_, _, cx| {
                                 me.update(cx, |this, cx| this.close(cx)).ok();
                             }
-                        })),
-                )
-                .child(
-                    div()
-                        .id("plugins-body")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .px(tk.px(24.))
-                        .pb(tk.px(20.))
-                        .flex()
-                        .flex_col()
-                        .child(section_title("Built-in plugins", &tk))
-                        .children(builtins)
-                        .child(div().h(tk.px(16.)))
-                        .child(section_title("Installed packages", &tk))
-                        .children(packages)
-                        .child(div().h(tk.px(16.)))
-                        .child(self.keys.clone()),
-                ),
+                        })
+                        .test_support(),
+                    ),
+            )
+            // `.dialog-content { min-height: 0; overflow: auto; padding:
+            // 20px }` > `PluginSettings.svelte`: one `.settings-section`
+            // titled "Plugins", the installed packages first
+            // (`InstalledPluginSettings.svelte`: `.packages`, 8px under it
+            // and a divider), then each built-in; the plugins' own
+            // sections after it, 24px apart.
+            .child(
+                div()
+                    .id("plugins-body")
+                    .test_support()
+                    .flex_initial()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(tk.px(20.))
+                    .flex()
+                    .flex_col()
+                    .child(section_title("Plugins", &tk))
+                    .child(
+                        div()
+                            .id("plugins-packages")
+                            .test_support()
+                            .flex()
+                            .flex_col()
+                            .mb(tk.px(8.))
+                            .border_b_1()
+                            .border_color(divider)
+                            .children(packages),
+                    )
+                    .children(builtins)
+                    .child(div().flex_none().h(tk.px(24.)))
+                    .child(self.keys.clone()),
+            ),
         )
     }
 }

@@ -18,7 +18,7 @@ use gpui_kit::*;
 
 use crate::domain::content_search::{self as shaping, Results, Row};
 use crate::model::content_search::{self as stream, Options};
-use crate::ui::field::{prompt_placeholder, Prompt};
+use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
 use crate::ui::picker::kbd;
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::{hsla, Tokens};
@@ -581,7 +581,8 @@ fn results_height(rows: &[Row], status: bool) -> f32 {
     (list + status).clamp(200.0, 500.0)
 }
 
-/// `.option-btn`: monospace 12px on the subtle fill, the accent when active.
+/// `.option-btn`: monospace 12px on the subtle fill, the accent when active;
+/// `--radius-sm`, and a `<button>`'s CSS `normal` line (`PX2-N14`).
 fn option_button(
     id: &'static str,
     label: AnyElement,
@@ -596,8 +597,9 @@ fn option_button(
         .items_center()
         .px(tk.px(8.))
         .py(tk.px(4.))
-        .rounded(tk.px(4.))
+        .rounded(tk.px(crate::ui::modal::RADIUS_SM))
         .border_1()
+        .line_height(tk.px(12. * NORMAL_LINE))
         .font_family(mono)
         .text_size(tk.px(12.))
         .cursor_pointer()
@@ -624,7 +626,28 @@ impl Render for ContentSearchView {
         let mono = crate::ui::theme::mono_font(cx);
         let has_query = !self.query(cx).trim().is_empty();
         let file_count = self.results.files.len();
-        let top = window.viewport_size().height * 0.10;
+        // `Modal` `align="top"` with `topOffset="10vh"` and the card's
+        // `max-width: 90vw; max-height: 80vh`, viewport units that the
+        // WebView's zoom scales too (`domain::dialog::webkit_vh`,
+        // `PX2-N14`: y140 of 1000 at 140%, not y100).
+        let viewport = window.viewport_size();
+        let vh = |share: f32| {
+            px(crate::domain::dialog::webkit_vh(
+                f32::from(viewport.height),
+                share,
+                0.,
+                tk.scale,
+                false,
+            ))
+        };
+        let top = vh(10.);
+        let max_w = px(crate::domain::dialog::webkit_vh(
+            f32::from(viewport.width),
+            90.,
+            0.,
+            tk.scale,
+            false,
+        ));
         let divider = tk.c(|t| t.divider.over(t.background));
         let card2 = tk.c(|t| t.card_secondary.over(t.background));
         let empty_text = if !self.rows.is_empty() || self.loading {
@@ -670,8 +693,8 @@ impl Render for ContentSearchView {
                     .id("content-search")
                     .test_support()
                     .w(tk.px(700.))
-                    .max_w(relative(0.9))
-                    .max_h(window.viewport_size().height * 0.8)
+                    .max_w(max_w)
+                    .max_h(vh(80.))
                     .flex()
                     .flex_col()
                     .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Settings, &tk))
@@ -685,6 +708,8 @@ impl Render for ContentSearchView {
                             .child(
                                 // `.search-container`
                                 div()
+                                    .id("content-search-header")
+                                    .test_support()
                                     .flex()
                                     .items_center()
                                     .gap(tk.px(12.))
@@ -694,15 +719,20 @@ impl Render for ContentSearchView {
                                             .with_size(tk.px(16.))
                                             .text_color(tk.c(|t| t.text_tertiary)),
                                     )
+                                    // `.search-input`: 16px on a CSS
+                                    // `normal` line (19.4px), not the kit's
+                                    // 32px box, which made the header 4px
+                                    // taller at 140% (`PX2-N14`).
                                     .child(
-                                        div().flex_1().min_w_0().child(
+                                        div().flex_1().min_w_0().child(Styled::h(
                                             Input::new(&self.input)
                                                 .appearance(false)
                                                 .cleanable(false)
                                                 .px(px(0.))
                                                 .py(px(0.))
                                                 .text_size(tk.px(16.)),
-                                        ),
+                                            tk.px(16. * NORMAL_LINE),
+                                        )),
                                     )
                                     .child(
                                         div()
@@ -719,7 +749,8 @@ impl Render for ContentSearchView {
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.toggle_case(cx)
-                                                })),
+                                                }))
+                                                .test_support(),
                                             )
                                             .child(
                                                 option_button(
@@ -731,7 +762,8 @@ impl Render for ContentSearchView {
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.toggle_regex(cx)
-                                                })),
+                                                }))
+                                                .test_support(),
                                             )
                                             .child(
                                                 option_button(
@@ -745,16 +777,21 @@ impl Render for ContentSearchView {
                                                 )
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.toggle_files_only(cx)
-                                                })),
+                                                }))
+                                                .test_support(),
                                             )
                                             .child({
-                                                // `.search-btn`
+                                                // `.search-btn`: `--radius-sm`, and
+                                                // a `<button>`'s `normal` line: the
+                                                // header's tallest item (27.7px).
                                                 let enabled = has_query && !self.loading;
                                                 div()
                                                     .id("content-search-go")
+                                                    .test_support()
                                                     .px(tk.px(12.))
                                                     .py(tk.px(6.))
-                                                    .rounded(tk.px(4.))
+                                                    .line_height(tk.px(13. * NORMAL_LINE))
+                                                    .rounded(tk.px(crate::ui::modal::RADIUS_SM))
                                                     .bg(tk.c(|t| t.accent))
                                                     .text_color(tk.c(|t| t.text_on_accent))
                                                     .text_size(tk.px(13.))
@@ -790,14 +827,15 @@ impl Render for ContentSearchView {
                                                 .text_color(tk.c(|t| t.text_tertiary)),
                                         )
                                         .child(
-                                            div().flex_1().min_w_0().child(
+                                            div().flex_1().min_w_0().child(Styled::h(
                                                 Input::new(&self.filter)
                                                     .appearance(false)
                                                     .cleanable(false)
                                                     .px(px(0.))
                                                     .py(px(0.))
                                                     .text_size(tk.px(13.)),
-                                            ),
+                                                tk.px(13. * NORMAL_LINE),
+                                            )),
                                         ),
                                 )
                             }),

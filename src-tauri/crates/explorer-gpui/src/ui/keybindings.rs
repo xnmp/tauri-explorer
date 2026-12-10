@@ -12,16 +12,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::commands::{display_shortcut, spec, CommandId};
+use crate::domain::commands::{display_shortcut, shortcut_label, spec, CommandId};
 use crate::domain::keybindings::{
     self, assign, conflicted, conflicts, editor_groups, is_custom, reset, stroke_string, Captured,
     Conflict, Overrides, RecordMode, Recording,
 };
 use crate::ui::app_state::AppState;
-use crate::ui::field::Prompt;
-use crate::ui::settings::{
-    backdrop, card, close_button, dialog_title, search_field, text_button, DialogEvent, RADIUS_SM,
-};
+use crate::ui::field::{Field, TextField, NORMAL_LINE};
+use crate::ui::settings::{backdrop, close_button, dialog_title, DialogEvent, RADIUS_SM};
 use crate::ui::theme::Tokens;
 
 /// A recorded chord that collides with other bindings, awaiting Override.
@@ -66,6 +64,8 @@ impl Focusable for KeybindingsView {
 }
 
 const CONTROLS_WIDTH: f32 = 280.;
+/// `.keybindings-list { max-height: 400px }`.
+const LIST_MAX: f32 = 400.;
 
 fn overrides(cx: &App) -> Overrides {
     AppState::get(cx).store.keybindings.clone()
@@ -413,7 +413,8 @@ impl KeybindingsView {
             .on_click(cx.listener(move |this, _, w, cx| this.record(id, RecordMode::Single, w, cx)))
             .into_any_element()];
             out.push(
-                small_button(SharedString::from(format!("kb-chord-{key}")), "Chord", tk)
+                // `.header-btn.chord-btn`: the header buttons' chrome.
+                header_button(SharedString::from(format!("kb-chord-{key}")), "Chord", tk)
                     .test_support()
                     .on_click(
                         cx.listener(move |this, _, w, cx| {
@@ -564,14 +565,19 @@ impl KeybindingsView {
     }
 }
 
-/// `.header-btn`: Export and Import beside the search field.
-fn header_button(id: &'static str, label: &'static str, tk: &Tokens) -> Stateful<Div> {
+/// `.header-btn` / `.reset-all-btn` (one rule): Export, Import and Reset
+/// All beside the search field, and each row's Chord. A `<button>` takes
+/// WebKit's `font: -webkit-small-control`, so its line is CSS `normal`,
+/// not the page's 1.5: 8+8 padding, a 12px `normal` line and the border
+/// make it 32.5px, which sets the rows' 48.5px pitch (`PX2-N15`).
+fn header_button(id: impl Into<ElementId>, label: &'static str, tk: &Tokens) -> Stateful<Div> {
     let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
     div()
         .id(id)
         .flex_none()
         .px(tk.px(12.))
         .py(tk.px(8.))
+        .line_height(tk.px(12. * NORMAL_LINE))
         .rounded(tk.px(RADIUS_SM))
         .border_1()
         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
@@ -583,7 +589,8 @@ fn header_button(id: &'static str, label: &'static str, tk: &Tokens) -> Stateful
         .child(label.test_text(label))
 }
 
-/// `.cancel-btn` / `.chord-btn`: compact control-chrome buttons.
+/// `.cancel-btn`: the recording row's compact button (a `<button>`, so a
+/// CSS `normal` line).
 fn small_button(id: SharedString, label: &'static str, tk: &Tokens) -> Stateful<Div> {
     let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
     div()
@@ -591,6 +598,7 @@ fn small_button(id: SharedString, label: &'static str, tk: &Tokens) -> Stateful<
         .flex_none()
         .px(tk.px(8.))
         .py(tk.px(4.))
+        .line_height(tk.px(11. * NORMAL_LINE))
         .rounded(tk.px(RADIUS_SM))
         .border_1()
         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
@@ -603,12 +611,14 @@ fn small_button(id: SharedString, label: &'static str, tk: &Tokens) -> Stateful<
 }
 
 /// `.shortcut-btn`: each key a `kbd` chip, `+` between keys of a step and
-/// "then" between chord steps; "Not set" when unbound. The full display
-/// string is tagged for tests.
+/// "then" between chord steps; "Not set" when unbound. Keys read as the
+/// WebView shows them (`getDisplayShortcut` → `formatShortcut`'s
+/// `DISPLAY_NAMES`: arrows as glyphs, "Esc", "Del"; `PX2-N15`). The full
+/// display string is tagged for tests.
 fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Stateful<Div> {
     let accent = tk.c(|t| t.accent);
     let tertiary = tk.c(|t| t.text_tertiary);
-    let shown = keys.map(display_shortcut);
+    let shown = keys.map(shortcut_label);
     let chip = |part: String| {
         div()
             .min_w(tk.px(20.))
@@ -653,6 +663,7 @@ fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Statefu
         None => parts.push(
             div()
                 .text_size(tk.px(11.))
+                .line_height(tk.px(11. * NORMAL_LINE))
                 .italic()
                 .text_color(tertiary)
                 .child("Not set")
@@ -669,6 +680,7 @@ fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Statefu
         .gap(tk.px(2.))
         .px(tk.px(8.))
         .py(tk.px(4.))
+        .line_height(tk.px(11. * NORMAL_LINE))
         .rounded(tk.px(RADIUS_SM))
         .border_1()
         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
@@ -725,8 +737,8 @@ impl Render for KeybindingsView {
             })
             .collect();
         backdrop("keybindings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("keybindings", 680., crate::ui::modal::Card::Panel, &tk)
-            .test_support()
+            crate::ui::modal::inset_card("keybindings", 680., crate::ui::modal::Card::Panel, &tk, window)
+                .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))
                 // `header`: title, hint and close
@@ -767,32 +779,25 @@ impl Render for KeybindingsView {
                 // `.dialog-content` > `.keybindings-settings`
                 .child(
                     div()
-                        .flex_1()
+                        .flex_initial()
                         .min_h_0()
                         .flex()
                         .flex_col()
                         .gap(tk.px(12.))
                         .p(tk.px(20.))
+                        // `.keybindings-header { flex-wrap: wrap }`
                         .child(
                             div()
                                 .flex()
+                                .flex_wrap()
                                 .flex_none()
                                 .items_center()
                                 .gap(tk.px(8.))
+                                // `.search-input { flex: 1; min-width: 120px }`
                                 .child(
-                                    div()
-                                        .id("kb-search")
-                                        .test_support()
+                                    TextField::new("kb-search", Field::KeybindingsSearch, &self.search)
                                         .flex_1()
-                                        .min_w_0()
-                                        .child(search_field(
-                                            &self.search,
-                                            Prompt::KeybindingsSearch,
-                                            None,
-                                            &tk,
-                                            window,
-                                            cx,
-                                        )),
+                                        .min_w(tk.px(120.)),
                                 )
                                 .child(
                                     header_button("kb-export", "Export", &tk)
@@ -807,13 +812,8 @@ impl Render for KeybindingsView {
                                         ),
                                 )
                                 .child(
-                                    text_button("kb-reset-all", "Reset All", &tk)
-            .test_support()
-                                        .px(tk.px(12.))
-                                        .py(tk.px(8.))
-                                        .text_size(tk.px(12.))
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_color(tk.c(|t| t.text_secondary))
+                                    header_button("kb-reset-all", "Reset All", &tk)
+                                        .test_support()
                                         .on_click(cx.listener(|this, _, _, cx| this.reset_all(cx))),
                                 ),
                         )
@@ -841,18 +841,22 @@ impl Render for KeybindingsView {
                                 )
                             }),
                         )
+                        // `.keybindings-list { max-height: 400px; overflow-y:
+                        // auto }`: the list, not the card, scrolls, and the
+                        // card is as tall as its content (`PX2-N15`).
                         .child(
                             div()
                                 .relative()
-                                .flex_1()
+                                .flex_initial()
                                 .min_h_0()
+                                .max_h(tk.px(LIST_MAX))
                                 .flex()
                                 .flex_col()
                                 .child(
                             div()
                                 .id("kb-list")
                                 .test_support()
-                                .flex_1()
+                                .flex_initial()
                                 .min_h_0()
                                 .overflow_y_scroll()
                                 .track_scroll(&self.scroll)

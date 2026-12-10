@@ -444,3 +444,78 @@ fn escape_closes_and_stops_the_search(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert!(dialog(cx, &fx).is_none());
 }
+
+/// `PX2-N14`: Search in Files opens `10vh` down (`Modal` `align="top"`
+/// `topOffset="10vh"`), a viewport unit the WebView's CSS zoom scales too
+/// (run `2026-12-11-013409`: y140 in a 1000px window at 140%, where the
+/// shell drew y100), and its `.search-container` is 16px padding round the
+/// `.search-btn`, its tallest item: 6+6 padding on a 13px CSS `normal`
+/// line (27.7px), not the kit input's 32px box (the header was 4px taller
+/// at 140%). Held to the layout invariants at each width and zoom.
+#[gpui_kit::test]
+fn search_in_files_opens_ten_zoomed_vh_down_with_a_button_tall_header(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-f");
+    assert!(dialog(cx, &fx).is_some());
+    for zoom in [100f32, 140.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let scale = zoom / 100.;
+        for (w, h) in [(1600f32, 1000f32), (900., 700.)] {
+            gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+                .simulate_resize(size(px(w), px(h)));
+            settle(cx, &fx);
+            let context = format!("{w}x{h} at {zoom}%");
+            let (card, header, go) = cx
+                .update_window(fx.handle, |_, win, _| {
+                    (
+                        Rect::of(win.find("content-search").bounds()),
+                        Rect::of(win.find("content-search-header").bounds()),
+                        Rect::of(win.find("content-search-go").bounds()),
+                    )
+                })
+                .unwrap();
+            let top = h * 0.10 * scale;
+            assert!(
+                (card.y0 - top).abs() <= 1.,
+                "{context}: the card's top {} is 10vh zoomed ({top})",
+                card.y0
+            );
+            let line = 13. * 1.2109375;
+            let want = (32. + 12. + line) * scale;
+            assert!(
+                (header.height() - want).abs() <= 2.,
+                "{context}: the header is {} tall, CSS {want}",
+                header.height()
+            );
+            assert!(
+                (go.height() - (12. + line) * scale).abs() <= 1.5,
+                "{context}: the Search button is {} tall",
+                go.height()
+            );
+            let surface = cx
+                .update_window(fx.handle, |_, win, _| {
+                    layout::collect(
+                        win,
+                        "search in files header",
+                        &["content-search-header"],
+                        header,
+                        Axis::Y,
+                        |id| {
+                            matches!(
+                                id,
+                                "content-search-case"
+                                    | "content-search-regex"
+                                    | "content-search-files-only"
+                                    | "content-search-go"
+                            )
+                            .then_some(Role::Item)
+                        },
+                    )
+                })
+                .unwrap();
+            layout::assert_clean(&surface, &context);
+        }
+    }
+}

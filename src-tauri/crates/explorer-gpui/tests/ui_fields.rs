@@ -39,6 +39,9 @@ const FIELDS: &[(Field, usize)] = &[
     (Field::Report, 8),
     (Field::NewFolder, 1),
     (Field::TabRename, 1),
+    (Field::SettingsSearch, 1),
+    (Field::KeybindingsSearch, 1),
+    (Field::PluginsSearch, 1),
 ];
 
 /// The border-box height each class gets in the WebView (design px):
@@ -60,6 +63,12 @@ fn css_height(field: Field, rows: usize) -> f32 {
         (Field::Report, n) => 18. + 13. * 1.5 * n as f32 + 2.,
         (Field::NewFolder, _) => 24.,
         (Field::TabRename, _) => 4. + normal(12.) + 2.,
+        // `.settings-search`: 5px 10px padding (`SettingsDialog.svelte:612`).
+        (Field::SettingsSearch, _) => 10. + normal(13.) + 2.,
+        // `.search-input`: 8px 12px (`KeybindingsSettings.svelte:354`).
+        (Field::KeybindingsSearch, _) => 16. + normal(13.) + 2.,
+        // `.plugins-search`: 6px 8px (`PluginsDialog.svelte:49`).
+        (Field::PluginsSearch, _) => 12. + normal(13.) + 2.,
     }
 }
 
@@ -382,6 +391,43 @@ fn each_fields_states_paint_the_themes_tokens(cx: &mut TestAppContext) {
         );
         set(cx, &fx, |v| v.disabled = None);
         hover(cx, &fx, (1390., 1090.));
+
+        // `PX2-N18`: the dialogs' filters fill `--control-fill` itself,
+        // translucent over the card they sit on, inside `--control-stroke`;
+        // Settings' and the shortcut search's focus is the accent edge,
+        // the plugin filter's a 2px `--focus-stroke-outer` outline 2px out.
+        for field in [
+            Field::SettingsSearch,
+            Field::KeybindingsSearch,
+            Field::PluginsSearch,
+        ] {
+            let i = index(field);
+            let s = samples(cx, &fx, i);
+            assert!(
+                is(paint(cx, &fx, s.fill), t.control_fill),
+                "{name}: {field:?} fills --control-fill"
+            );
+            assert!(
+                is(paint(cx, &fx, s.top), t.control_stroke),
+                "{name}: {field:?} rests in --control-stroke"
+            );
+            focus(cx, &fx, i);
+            if field == Field::PluginsSearch {
+                let ring = (s.outside.0 - 1., s.outside.1);
+                assert!(
+                    is(paint(cx, &fx, ring), t.focus_stroke),
+                    "{name}: {field:?} focus outline"
+                );
+            } else {
+                assert!(
+                    is(paint(cx, &fx, s.top), t.accent),
+                    "{name}: {field:?} focus edge"
+                );
+            }
+        }
+        // Leave the focus where the loop found it (the PR field's outline
+        // keeps the modal field's edge at rest).
+        focus(cx, &fx, pr);
     }
 }
 
@@ -408,7 +454,11 @@ fn each_fields_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
         use_theme(cx, &fx, t, 100.);
         for (i, (field, rows)) in FIELDS.iter().enumerate() {
             let want = match field {
-                Field::Modal | Field::PluginPrompt | Field::Settings => t.text_tertiary,
+                Field::Modal
+                | Field::PluginPrompt
+                | Field::Settings
+                | Field::SettingsSearch
+                | Field::KeybindingsSearch => t.text_tertiary,
                 _ => Rgba::hex(0xa9a9a9),
             };
             let got = placeholder_paint(cx, &fx, i);

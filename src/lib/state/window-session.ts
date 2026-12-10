@@ -84,7 +84,11 @@ export function startWindowSession(options: WindowSessionOptions) {
     });
     stops.push(() => { void startup.dispose().catch(reportError); });
     void startup.ready.finally(finishPluginDiscovery).catch(reportError);
-    if (options.picker) return { dispose, recovery, markCoreReady() {}, markBackgroundReady() {} };
+    if (options.picker) {
+      void bookmarksStore.init().catch(reportError);
+      void manualHiddenStore.init().catch(reportError);
+      return { dispose, recovery, markCoreReady() {}, markBackgroundReady() {} };
+    }
     stops.push(() => { void recovery?.dispose().catch(reportError); });
 
     if (isTauri()) stops.push(windowTabsManager.observeNativeClose());

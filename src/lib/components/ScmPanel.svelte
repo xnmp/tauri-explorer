@@ -3,7 +3,7 @@
   Issue: feat/git-scm-own-panel (#96)
 
   Renders the SCM sidebar view as a standalone panel between
-  the sidebar and the pane container. Toggled via Alt+M G.
+  the sidebar and the pane container. Toggled via Ctrl+Shift+G.
 -->
 <script lang="ts">
   import { untrack } from "svelte";

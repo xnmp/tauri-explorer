@@ -7,7 +7,7 @@
   on every theme switch (xterm can't consume CSS vars natively).
 
   Lifecycle: one shell per window. The panel stays mounted once opened —
-  hiding it (Alt+M T) only hides the DOM, the shell keeps running. The PTY is
+  hiding it (Ctrl+`) only hides the DOM, the shell keeps running. The PTY is
   killed backend-side when the window is destroyed. If the shell exits, an
   overlay offers a restart.
 

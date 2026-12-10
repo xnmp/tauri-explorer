@@ -62,7 +62,8 @@ md5 = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "7"
 rayon = "1"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "process"] }
+# 1.54: AsyncFd::register_with_interest (#2096).
+tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "process"] }
 # Platform trash: macOS Trash, Windows Recycle Bin (files::trash, trash_inventory).
 trash = "5"
 # Config autoreload (config_watch) and recursive search-cache coverage

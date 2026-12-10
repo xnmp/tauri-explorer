@@ -118,6 +118,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `CommandPalette.svelte` — Ctrl+Shift+P command palette UI.
 - `QuickOpen.svelte` — Ctrl+P fuzzy file finder: rendering, keyboard handling and store wiring over `state/quick-open-session` (#1577).
 - `PickerQuickOpen.svelte` — Quick Open for the portal file-picker window (#190).
+- `PickerPane.svelte` — single-pane Explorer surface for the portal file picker (reuses `NavigationBar`, 1-layer `MillerColumns`, and `FileList`; #2087).
 - `ContentSearchDialog.svelte` — Ctrl+Shift+F grep-across-files dialog + streamed results.
 - `OptionPicker.svelte` — generic secondary list picker.
 - `ContextMenu.svelte` — right-click menu renderer (items from context-menu stores).
@@ -360,6 +361,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `recent-files.svelte.ts` — recent files store.
 - `shared-history.ts` — native history IPC FIFO, accepted-write flush, epoch-guarded refresh and store registration; browser fallback keeps local history.
 - `picker-search.ts` (state) — revision-owned delayed picker search; new input/close revoke stale results before the debounce.
+- `file-picker-prefs.ts` — persists the portal file picker's sidebar and Miller column expand/collapse state independently from main Explorer settings (#2103).
 - `frecency.svelte.ts` — zoxide-style frecency path ranking.
 - `drives.svelte.ts` — discovered volumes and mounted-root reactive store; refreshes on `drives-changed` pushes, polling slowly while the backend pushes and quickly otherwise; feeds start only through the page foreground gate (#931).
 - `drive-opening.ts` — coalesces mount requests; navigates only after mounting succeeds and reports failures.
@@ -619,6 +621,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `breadcrumb-truncation.ts` — breadcrumb width/truncation math.
 - `content-search-flatten.ts` — flatten/paginate grep results.
 - `keyboard.ts` — keyboard shortcut normalization utils.
+- `keybinding-migration.ts` — versioned ledger of changed default shortcuts; pins previous defaults for existing installs (#2104).
 - `keybinding-parser.ts` — parse/format/capture keybinding chords with shared key identity.
 - `shortcut-conflicts.ts` — overlapping complete bindings and single-prefix ambiguity.
 - `shortcut-import.ts` — validate the prospective imported map, permitting swaps and rejecting final-state ambiguity.
@@ -824,7 +827,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `clipboard/` — clipboard Tauri commands over `src-tauri/crates/explorer-platform/src/clipboard/`; see the `src-tauri/src/clipboard/` section below.
 - `progress.rs` — the Tauri event bus as the platform progress tracker's `ProgressSink` (`AppEvents`).
 - `terminal.rs` — the six `terminal_*` Tauri commands (#139): thin wrappers over `src-tauri/crates/explorer-platform/src/terminal.rs` that pass the window label as owner and emit `terminal-output/exit/cwd-{id}` to that window; re-exports `on_window_destroyed` for the run loop and renderer recovery (#2040).
-- `system.rs` — native launch context, Recycle Bin launcher, window theme and log-path commands.
+- `system.rs` — native launch context, the Recycle Bin command (forwards to the platform's `files/recycle_bin.rs`, #2112), window theme and log-path commands.
 - `translucency.rs` — Tauri side of the Translucency setting (#1757): re-exports the material policy from `explorer_platform::translucency` (#2046) and maps a material onto `WindowEffect`s (`MACOS_VIBRANCY_MATERIAL`, the main window's effects), the `__TRANSLUCENCY_MATERIAL__`/`__WINDOW_MATERIAL__` init scripts every page reads, and `url_material` (a JS-created window's `material=` URL parameter).
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
 - `user_report.rs` — `submit_user_report` command: supplies the report window's scale factor and the app version to `src-tauri/crates/explorer-platform/src/user_report.rs` (#2044).
@@ -1333,6 +1336,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `linux_volume_monitor.rs` — one long-lived UDisks2 subscription (ObjectManager + PropertiesChanged + NameOwnerChanged) feeding a cached snapshot, 30 s backstop resync, reconnect/fallback, and `drives-changed` notifications.
 - `external_apps.rs` — open files / image viewers / terminals externally.
 - `open_with.rs` — Linux suitable GIO application catalogue and revalidated desktop-ID launch for regular files, without association changes.
+- `recycle_bin.rs` — opens the OS Recycle Bin view (#2112): Linux FileManager1 `trash:///` with a graphical-file-manager fallback only on definite unavailability, Windows `shell:RecycleBinFolder`, macOS `~/.Trash`. #660/#757 tests in `src-tauri/crates/explorer-platform/test_support/issue_660_*.rs`.
 - `src-tauri/crates/explorer-platform/src/files/recovery/journal.rs` — bounded opaque SQLite records, recognized schema, unique global generations, atomic multi-record admission and transactional compare-and-swap writes.
 - `src-tauri/crates/explorer-platform/src/files/entry_version.rs` — shared bounded object/content/mode/ownership observations that survive link and rename operations; durable shape validation.
 - `src-tauri/crates/explorer-platform/src/files/object_id.rs` — pure native-platform identity codec, full-width Windows IDs and separate volume equality; rejects foreign/untagged authority.
@@ -1494,6 +1498,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/test_support/media_duration.rs` — MP4/MOV/Matroska header durations, unsupported/missing inputs and the real-ffmpeg fallback (#995).
 - `src-tauri/crates/explorer-platform/test_support/media_duration_bounds.rs` — parser and ffmpeg-probe bounds (Matroska sibling budget and element/segment boundaries, short `mvhd`, a fake ffmpeg killed at its deadline, `Duration:` text in paths/tags ignored; ADR 0028).
 - `src-tauri/crates/explorer-platform/test_support/watch_observation.rs` — native observation contracts over `NativeHarness` (moved from `src-tauri/test_support/`, #2046).
+- `src-tauri/crates/explorer-platform/test_support/issue_660_recycle_bin.rs` — Recycle Bin `Trash/files` resolution from an absolute `XDG_DATA_HOME` or home, and terminal handlers rejected as graphical file managers (#660, #757; moved from `src-tauri/test_support/`, #2112).
+- `src-tauri/crates/explorer-platform/test_support/issue_660_primary_launcher.rs` — FileManager1 fallback only after definite service unavailability, never on timeouts or denials (#757; moved from `src-tauri/test_support/`, #2112).
 - `src-tauri/crates/explorer-platform/test_support/search_watch.rs` — `SearchCacheWatch` contracts: covered roots reuse listings until a change, failed roots recover, faults drop listings, release and cancellation (#2046).
 - `src-tauri/crates/explorer-platform/test_support/save_file_copy_test.rs` — `save_file_copy` black-box contracts (#1588): no alias of the source can be the destination, special files never block, every other outcome is plain `fs::copy` (moved from `src-tauri/test_support/`, #2046).
 - `src-tauri/crates/explorer-platform/test_support/image_resolution.rs` — header dimensions per raster format, replaced files re-read, and unavailable inputs yielding `None`.

@@ -13,7 +13,7 @@ use gpui_kit::*;
 use super::{PaneEvent, PaneView};
 use crate::domain::git::{presentation, GitStatusCode, Presentation};
 use crate::domain::wire::native;
-use crate::model::git::{load_badges, scope, GitBadges, PeekBadges};
+use crate::model::git::{load_badges, scope, GitBadges, PeekBadges, PeekLoad};
 use crate::model::watch::WatchGuard;
 use crate::ui::app_state::AppState;
 use crate::ui::git_graph::{GitGraphView, GraphEvent};
@@ -228,20 +228,29 @@ impl PaneView {
         if !Self::git_enabled(cx) {
             return;
         }
-        let ticket = self.git.peek.request(dir);
-        let owned = dir.to_string();
+        if let Some(load) = self.git.peek.request(dir) {
+            self.run_peek_git(dir.to_string(), load, cx);
+        }
+    }
+
+    /// Runs one status scan of peek folder `dir`; a close cancels it, and a
+    /// request that joined it starts the follow-up once it settles.
+    fn run_peek_git(&mut self, dir: String, load: PeekLoad, cx: &mut Context<Self>) {
+        let PeekLoad { ticket, cancelled } = load;
         let job = cx.background_executor().spawn({
-            let dir = owned.clone();
-            async move { load_badges(&dir, &AtomicBool::new(false)) }
+            let dir = dir.clone();
+            async move { load_badges(&dir, &cancelled).ok() }
         });
         cx.spawn(async move |this, cx| {
-            let Ok(snapshot) = job.await else {
-                return;
-            };
+            let snapshot = job.await;
             this.update(cx, |this, cx| {
-                if this.git.peek.apply(&owned, ticket, snapshot) {
+                let settled = this.git.peek.settle(&dir, ticket, snapshot);
+                if settled.applied {
                     this.watch_peek_repos(cx);
                     cx.notify();
+                }
+                if let Some(again) = settled.again {
+                    this.run_peek_git(dir, again, cx);
                 }
             })
             .ok();
@@ -253,7 +262,7 @@ impl PaneView {
     /// of repositories no open peek belongs to any more.
     pub(super) fn prune_peek_git(&mut self) {
         let state = &self.state;
-        self.git.peek.retain(|dir| state.is_expanded(dir));
+        self.git.peek.retain(|dir| state.is_open(dir));
         let roots = self.git.peek.roots();
         self.git.peek_watches.retain(|root, _| roots.contains(root));
     }

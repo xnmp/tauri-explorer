@@ -20,6 +20,7 @@ use crate::domain::paths;
 use crate::domain::preview::sibling_file_index;
 use crate::domain::row_thumbnails::RowMetrics;
 use crate::domain::selection::{Selection, VisibleRows};
+use crate::domain::spring_load::{self, SpringEvent, SpringState};
 use crate::domain::status::KindCounts;
 use crate::domain::thumbnails::TileLayout;
 use crate::model::peek::{self, PeekLoad, PeekSession, Tree};
@@ -130,6 +131,8 @@ pub struct PaneState {
     type_ahead_at: Option<Instant>,
     /// Folder Peek: the expanded set, peek listings and their memory.
     pub peek: PeekSession,
+    /// Bumped by every navigation: spring delays armed before it are void.
+    pub spring_epoch: u64,
     capability: PeekCapability,
     /// The projected tree while a peek is open or the filter is on, else
     /// `None` (the flat listing is the tree).
@@ -174,6 +177,7 @@ impl PaneState {
             type_ahead: String::new(),
             type_ahead_at: None,
             peek: PeekSession::default(),
+            spring_epoch: 0,
             capability: PeekCapability::None,
             tree: None,
             peek_now: Instant::now(),
@@ -289,7 +293,9 @@ impl PaneState {
         self.ai = Default::default();
         self.type_ahead.clear();
         // Expansions outlive navigation (paths are absolute); their listings
-        // are re-read on return.
+        // are re-read on return. Spring-loaded peeks do not (lesson 1242).
+        self.peek.spring = SpringState::default();
+        self.spring_epoch += 1;
         self.peek.drop_filter_scan();
         self.peek.mark_all_stale();
         self.tree = None;
@@ -680,8 +686,11 @@ impl PaneState {
         }
     }
 
+    /// The filter bar closed: the query, any AI filter and the peek filter's
+    /// deeper scan go, and the full listing returns.
     pub fn close_filter(&mut self) {
         self.filter_open = false;
+        self.peek.drop_filter_scan();
         let ai = self.ai.owns_listing();
         self.ai = Default::default();
         if !self.filter.is_empty() || ai {
@@ -719,11 +728,26 @@ impl PaneState {
         self.tree.as_ref()
     }
 
+    /// Entry `pos`'s 1-based position among its siblings and their count
+    /// (`peekTreePositionLookup`): its place in the open peeks' tree, or,
+    /// with none open, in the listing.
+    pub fn sibling_position(&self, pos: usize) -> Option<(usize, usize)> {
+        match &self.tree {
+            Some(tree) => match tree.rows.rows.get(*tree.rows.entry_rows.get(pos)?)? {
+                PeekRow::Entry { set, .. } => Some(*set),
+                PeekRow::State { .. } => None,
+            },
+            None => (pos < self.len()).then(|| (pos + 1, self.len())),
+        }
+    }
+
     /// Re-projects the peek tree and drops selected rows it no longer
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
         let active = self.capability != PeekCapability::None
-            && (!self.peek.expanded.is_empty() || !self.effective_filter().trim().is_empty());
+            && (!self.peek.expanded.is_empty()
+                || !self.peek.spring.open.is_empty()
+                || !self.effective_filter().trim().is_empty());
         self.tree = match (&self.listing, active) {
             (Some(listing), true) if listing.path_wire() == self.path() => {
                 let manual = &self.manual_hidden;
@@ -844,12 +868,32 @@ impl PaneState {
     }
 
     /// Open folders to watch, newest first, at most [`folder_peek::PEEK_WATCH_CAP`].
+    /// A watcher refresh of the pane's own folder reaches every open peek
+    /// that holds no watch of its own (past [`folder_peek::PEEK_WATCH_CAP`]):
+    /// no lease does not mean no refresh (#1260, `pane-peek-watch.ts`
+    /// `refresh(false)`). Watched peeks re-list on their own notifications.
+    pub fn refresh_unwatched_peeks(&mut self) {
+        let watched = self.peek_watch_targets();
+        let reachable = self
+            .tree
+            .as_ref()
+            .map(|t| t.rows.open.clone())
+            .unwrap_or_default();
+        for path in reachable {
+            if !watched.contains(&path) {
+                self.peek.mark_stale(&path);
+            }
+        }
+    }
+
     pub fn peek_watch_targets(&self) -> Vec<String> {
         let reachable = self
             .tree
             .as_ref()
             .map(|t| t.rows.open.clone())
             .unwrap_or_default();
+        // Spring-loaded peeks have no ordinal: they never take a user
+        // peek's watch (lesson 1242).
         folder_peek::choose_peek_watches(
             &reachable,
             &self.peek.expanded,
@@ -890,6 +934,40 @@ impl PaneState {
                 })
             }
         }
+    }
+
+    /// Steps the pane's spring-loaded peeks (#1242). Returns whether the
+    /// open temporary peeks changed (the tree was rebuilt).
+    pub fn spring(&mut self, event: SpringEvent) -> bool {
+        let next = spring_load::step(&self.peek.spring, event);
+        let changed = next.open != self.peek.spring.open;
+        self.peek.spring = next;
+        if changed {
+            self.rebuild_tree();
+        }
+        changed
+    }
+
+    /// The folder whose spring delay runs, and the location epoch it runs
+    /// in (a navigation starts a new one, so a delay armed before it can
+    /// never complete after it).
+    pub fn spring_pending(&self) -> Option<(&str, u64)> {
+        self.peek
+            .spring
+            .pending
+            .as_deref()
+            .map(|p| (p, self.spring_epoch))
+    }
+
+    /// Whether `path` shows open: a user peek or a spring-loaded one.
+    pub fn is_open(&self, path: &str) -> bool {
+        self.is_expanded(path)
+            || (self.capability != PeekCapability::None && self.peek.spring.is_open(path))
+    }
+
+    /// Whether `path` is a spring-loaded (temporary) peek.
+    pub fn is_spring_open(&self, path: &str) -> bool {
+        self.peek.spring.is_open(path)
     }
 
     pub fn is_expanded(&self, path: &str) -> bool {

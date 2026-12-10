@@ -1,8 +1,9 @@
 //! Tiles Folder Peek panels (#1241): an open top-level folder shows its
 //! contents in a panel, in a band below or above its grid row, or stacked
 //! under the row as a last resort. Pure placement and sizing ported from
-//! `domain/tile-panels.ts` (§9.1, §9.2). The ribbon outline routing (§9.4)
-//! and panel motion are not ported: a panel is a rounded box under a tab.
+//! `domain/tile-panels.ts` (§9.1, §9.2), with the stacked ribbon's channel
+//! and the detour margins its bends need (§9.4). Open/close motion mixes
+//! two of these layouts (`domain::tile_motion`).
 
 use std::collections::HashMap;
 
@@ -14,6 +15,10 @@ pub const BAND_GAP: f32 = 12.0;
 /// A stacked panel's label, and the whitespace above it.
 pub const STACKED_LABEL_HEIGHT: f32 = 30.0;
 pub const STACKED_MARGIN: f32 = STACKED_LABEL_HEIGHT + 16.0;
+/// Room for a ribbon's horizontal run before a band: two 18px bends plus
+/// clearance (before a below band, and before a stacked one with its label).
+pub const DETOUR_BELOW_MARGIN: f32 = 76.0;
+pub const DETOUR_STACKED_MARGIN: f32 = 106.0;
 /// Panel padding: 8px each side plus an 8px scrollbar; vertical near/far.
 pub const PANEL_PAD_X: f32 = 24.0;
 pub const PANEL_PAD_NEAR: f32 = 8.0;
@@ -377,6 +382,30 @@ impl GripRange {
         };
         clamp_preferred_height(self.height + direction * dy, self.content, bounds)
     }
+
+    /// `gripKeyHeight`: an arrow moves the far edge one tile row (away from
+    /// the parent grows: Down below it, Up above it), Home and End set the
+    /// least and most the band can show.
+    pub fn after_key(
+        &self,
+        key: crate::domain::list_flow::GripKey,
+        row_height: f32,
+        bounds: (f32, f32),
+    ) -> f32 {
+        use crate::domain::list_flow::GripKey;
+        let grow = if self.side == BandSide::Above {
+            GripKey::Up
+        } else {
+            GripKey::Down
+        };
+        let wanted = match key {
+            GripKey::Home => bounds.0,
+            GripKey::End => f32::INFINITY,
+            k if k == grow => self.height + row_height,
+            _ => self.height - row_height,
+        };
+        clamp_preferred_height(wanted, self.content, bounds)
+    }
 }
 
 /// A stacked panel's label is at least this wide.
@@ -393,6 +422,87 @@ pub fn stacked_label_x(panel_x0: f32, panel_width: f32, tab: (f32, f32)) -> (f32
         left = panel_width - width;
     }
     (panel_x0 + left, width)
+}
+
+/// Clearance of a ribbon channel from panels and labels (7px + the ribbon's
+/// half-width + its stroke), so the 24px gap between neighbouring panels
+/// always qualifies as a channel.
+pub const RIBBON_CLEARANCE: f32 = 12.0;
+/// Half the ribbon's width.
+pub const RIBBON_HALF: f32 = 4.5;
+/// The channel of last resort: in the grid's 8px side padding.
+pub const RIBBON_OUTER: f32 = 4.0;
+/// A ribbon leaves its tab and enters its label at least this far in from
+/// their sides.
+const RIBBON_MOUTH: f32 = 20.0;
+
+/// Where a stacked panel's ribbon runs (`ribbonChannel`), x only.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RibbonChannel {
+    /// The vertical channel's x.
+    pub channel: f32,
+    /// Where the ribbon leaves the parent's tab, and enters the label.
+    pub sx: f32,
+    pub ex: f32,
+}
+
+impl RibbonChannel {
+    /// Whether the ribbon must bend between the tab and the channel, or
+    /// between the channel and the label.
+    pub fn bends_at_tab(&self) -> bool {
+        self.sx != self.channel
+    }
+
+    pub fn bends_at_label(&self) -> bool {
+        self.ex != self.channel
+    }
+}
+
+/// `ribbonChannel`: the free vertical channel nearest the parent tab's
+/// centre, clear of every intervening panel and label (x ranges) by
+/// [`RIBBON_CLEARANCE`]; with none free, the grid's padding beside the row
+/// on the parent's side. The ribbon leaves the tab and enters the label as
+/// close to the channel as their own 20px margins allow.
+pub fn ribbon_channel(
+    tab: (f32, f32),
+    label: (f32, f32),
+    obstacles: &[(f32, f32)],
+    width: f32,
+) -> RibbonChannel {
+    let centre = (tab.0 + tab.1) / 2.0;
+    let mut free = vec![(0.0, width)];
+    for &(o0, o1) in obstacles {
+        let (l, r) = (o0 - RIBBON_CLEARANCE, o1 + RIBBON_CLEARANCE);
+        free = free
+            .into_iter()
+            .flat_map(|(a, b): (f32, f32)| {
+                if r < a || l > b {
+                    vec![(a, b)]
+                } else {
+                    [(a, b.min(l)), (a.max(r), b)]
+                        .into_iter()
+                        .filter(|(x, y)| y >= x)
+                        .collect()
+                }
+            })
+            .collect();
+    }
+    // The nearest wins; a tie goes to the leftmost (a stable sort's first).
+    let channel = free
+        .iter()
+        .map(|&(a, b)| centre.min(b).max(a))
+        .min_by(|p, q| (p - centre).abs().total_cmp(&(q - centre).abs()))
+        .unwrap_or(if centre < width / 2.0 {
+            -RIBBON_OUTER
+        } else {
+            width + RIBBON_OUTER
+        });
+    let safe = |x: f32, (a, b): (f32, f32)| x.min(b - RIBBON_MOUTH).max(a + RIBBON_MOUTH);
+    RibbonChannel {
+        channel,
+        sx: safe(channel, tab),
+        ex: safe(channel, label),
+    }
 }
 
 /// The top padding of a panel's grid: an above panel's grip side is its top.
@@ -441,6 +551,11 @@ pub struct PanelBox {
     pub height: f32,
     /// A stacked panel's label (x0, width), above the box.
     pub label: Option<(f32, f32)>,
+    /// How far a stacked label's tab rises above the box
+    /// ([`STACKED_LABEL_HEIGHT`] when laid out, less mid-motion).
+    pub label_height: f32,
+    /// 1 when laid out; an opening or closing panel fades mid-motion.
+    pub opacity: f32,
 }
 
 /// One grid row with its bands, computed, never measured.
@@ -495,8 +610,64 @@ pub struct TileInput {
     pub viewport_height: f32,
 }
 
-/// `buildTilePanelModel` (without ribbon detours): `sources` in opening
-/// order; `remembered` sides and `preferred` heights from the session.
+/// The x ranges between a stacked band's ribbon and its parent: the
+/// members' panels and labels of `bands`.
+fn intervening_x(bands: &[&Band], xs: &HashMap<String, PanelXs>) -> Vec<(f32, f32)> {
+    bands
+        .iter()
+        .flat_map(|b| &b.members)
+        .filter_map(|p| xs.get(&p.path))
+        .flat_map(|&(x0, width, label)| {
+            std::iter::once((x0, x0 + width)).chain(label.map(|(l0, lw)| (l0, l0 + lw)))
+        })
+        .collect()
+}
+
+/// `layoutGroup`'s ribbon detours, decided on x alone: per band after the
+/// row (the below band, then stacked bands in order), the margin above it
+/// when a stacked ribbon needs a horizontal run there. A ribbon that
+/// leaves its tab sideways bends before the first intervening band; one
+/// that enters its label sideways (or bends with nothing between) bends
+/// before its own band.
+fn detour_margins(
+    after: &[&Band],
+    xs: &HashMap<String, PanelXs>,
+    m: &RowMetrics,
+) -> Vec<Option<f32>> {
+    let mut margin = vec![None; after.len()];
+    let first_stacked = after
+        .iter()
+        .position(|b| b.side == BandSide::Stacked)
+        .unwrap_or(after.len());
+    for i in first_stacked..after.len() {
+        let Some(member) = after[i].members.first() else {
+            continue;
+        };
+        let Some(&(_, _, Some((l0, lw)))) = xs.get(&member.path) else {
+            continue;
+        };
+        let route = ribbon_channel(
+            tab_x(member.col, m),
+            (l0, l0 + lw),
+            &intervening_x(&after[..i], xs),
+            m.width,
+        );
+        if route.bends_at_tab() && i > 0 {
+            margin[0] = Some(if after[0].side == BandSide::Stacked {
+                DETOUR_STACKED_MARGIN
+            } else {
+                DETOUR_BELOW_MARGIN
+            });
+        }
+        if route.bends_at_label() || (i == 0 && route.bends_at_tab()) {
+            margin[i] = Some(DETOUR_STACKED_MARGIN);
+        }
+    }
+    margin
+}
+
+/// `buildTilePanelModel`: `sources` in opening order; `remembered` sides
+/// and `preferred` heights from the session.
 pub fn build_model(
     top: Vec<usize>,
     sources: &[PanelSource],
@@ -599,6 +770,12 @@ pub fn build_model(
                     },
                     height: panel_height,
                     label,
+                    label_height: if label.is_some() {
+                        STACKED_LABEL_HEIGHT
+                    } else {
+                        0.0
+                    },
+                    opacity: 1.0,
                 });
             }
         };
@@ -613,17 +790,20 @@ pub fn build_model(
         };
         let mut y = row_top + metrics.tile_height;
         let mut trailing = metrics.gap;
-        let after = row_bands
+        let after: Vec<&Band> = row_bands
             .iter()
             .filter(|b| b.side == BandSide::Below)
-            .chain(row_bands.iter().filter(|b| b.side == BandSide::Stacked));
-        for band in after {
+            .chain(row_bands.iter().filter(|b| b.side == BandSide::Stacked))
+            .copied()
+            .collect();
+        let detours = detour_margins(&after, &xs, &metrics);
+        for (i, band) in after.iter().enumerate() {
             let height = height_of(band);
-            let margin = if band.side == BandSide::Stacked {
+            let margin = detours[i].unwrap_or(if band.side == BandSide::Stacked {
                 STACKED_MARGIN
             } else {
                 BAND_GAP
-            };
+            });
             let top = y + trailing.max(margin);
             place(band, top, height);
             y = top + height;
@@ -636,11 +816,7 @@ pub fn build_model(
         });
         previous_trailing = trailing;
     }
-    let mut offsets = Vec::with_capacity(geometry.len() + 1);
-    offsets.push(0.0);
-    for g in &geometry {
-        offsets.push(offsets.last().copied().unwrap_or(0.0) + g.height.max(0.0));
-    }
+    let offsets = group_offsets(&geometry);
     let mut location = HashMap::new();
     for (i, &entry) in top.iter().enumerate() {
         location.insert(
@@ -673,6 +849,17 @@ pub fn build_model(
         location,
         bounds,
     }
+}
+
+/// `groupOffsets`: each group's top (prefix sums of the heights), one
+/// more than there are groups.
+pub fn group_offsets(geometry: &[GroupGeometry]) -> Vec<f32> {
+    let mut offsets = Vec::with_capacity(geometry.len() + 1);
+    offsets.push(0.0);
+    for g in geometry {
+        offsets.push(offsets.last().copied().unwrap_or(0.0) + g.height.max(0.0));
+    }
+    offsets
 }
 
 /// A rectangle in scroll-content coordinates.
@@ -1006,8 +1193,52 @@ pub fn resolve_tile_move(
     level.get(next).copied()
 }
 
+/// `panelFades`: which edges of a panel of `height` fade, its `content`
+/// scrolled to `scroll_top` (an edge with tiles scrolled past it).
+pub fn panel_fades(content: f32, height: f32, scroll_top: f32) -> (bool, bool) {
+    let max = (content - height.max(0.0)).max(0.0);
+    let top = if scroll_top.is_finite() {
+        scroll_top.clamp(0.0, max)
+    } else {
+        0.0
+    };
+    (top > 1.0, max - top > 1.0)
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+
+    #[test]
+    fn grip_keys_move_the_far_edge_one_row_and_jump_to_the_bounds() {
+        use crate::domain::list_flow::GripKey;
+        let below = GripRange {
+            side: BandSide::Below,
+            height: 200.0,
+            content: 600.0,
+        };
+        let bounds = (110.0, 500.0);
+        assert_eq!(below.after_key(GripKey::Down, 100.0, bounds), 300.0);
+        assert_eq!(
+            below.after_key(GripKey::Up, 100.0, bounds),
+            110.0,
+            "the least"
+        );
+        assert_eq!(below.after_key(GripKey::Home, 100.0, bounds), 110.0);
+        assert_eq!(below.after_key(GripKey::End, 100.0, bounds), 500.0);
+        // Above its parent the far edge is the top: Up grows.
+        let above = GripRange {
+            side: BandSide::Above,
+            ..below
+        };
+        assert_eq!(above.after_key(GripKey::Up, 100.0, bounds), 300.0);
+        assert_eq!(above.after_key(GripKey::Down, 100.0, bounds), 110.0);
+        // End stops at the tallest member's content.
+        let short = GripRange {
+            content: 250.0,
+            ..below
+        };
+        assert_eq!(short.after_key(GripKey::End, 100.0, bounds), 250.0);
+    }
     use super::*;
 
     #[test]
@@ -1130,7 +1361,7 @@ mod tests {
         }
     }
 
-    fn source(path: &str, index: usize, entries: std::ops::Range<usize>) -> PanelSource {
+    pub(crate) fn source(path: &str, index: usize, entries: std::ops::Range<usize>) -> PanelSource {
         PanelSource {
             path: path.into(),
             index,
@@ -1338,5 +1569,192 @@ mod tests {
         let top = m.panel_reveal_top("/r/0", last_row, 0.0);
         assert!((top - max).abs() < 0.01);
         assert_eq!(m.panel_reveal_top("/r/0", 0, top), 0.0);
+    }
+
+    #[test]
+    fn a_panel_fades_only_the_edges_with_tiles_scrolled_past() {
+        assert_eq!(panel_fades(100.0, 200.0, 0.0), (false, false), "it fits");
+        assert_eq!(panel_fades(500.0, 200.0, 0.0), (false, true));
+        assert_eq!(panel_fades(500.0, 200.0, 150.0), (true, true));
+        assert_eq!(panel_fades(500.0, 200.0, 300.0), (true, false));
+        assert_eq!(panel_fades(500.0, 200.0, 9999.0), (true, false), "clamped");
+        assert_eq!(panel_fades(500.0, 200.0, f32::NAN), (false, true));
+    }
+
+    #[test]
+    fn a_ribbon_takes_the_free_channel_nearest_its_parents_centre() {
+        let (tab, label) = ((342.0, 450.0), (342.0, 582.0));
+        // Nothing between: straight down under the tab's centre.
+        assert_eq!(
+            ribbon_channel(tab, label, &[], 792.0),
+            RibbonChannel {
+                channel: 396.0,
+                sx: 396.0,
+                ex: 396.0
+            }
+        );
+        // A panel under the parent: 12px beside its nearer side, and the
+        // ribbon leaves the tab 20px in from its side.
+        let blocked = ribbon_channel(tab, label, &[(300.0, 420.0)], 792.0);
+        assert_eq!(
+            (blocked.channel, blocked.sx, blocked.ex),
+            (432.0, 430.0, 432.0)
+        );
+        assert!(blocked.bends_at_tab() && !blocked.bends_at_label());
+        // Exactly the 24px gap between neighbouring panels qualifies.
+        let gap = ribbon_channel(tab, label, &[(0.0, 388.0), (412.0, 792.0)], 792.0);
+        assert_eq!(gap.channel, 400.0);
+        // No free channel: the padding beside the row on the parent's side.
+        assert_eq!(
+            ribbon_channel(tab, label, &[(0.0, 792.0)], 792.0).channel,
+            796.0
+        );
+        assert_eq!(
+            ribbon_channel((0.0, 108.0), (0.0, 240.0), &[(0.0, 792.0)], 792.0).channel,
+            -4.0
+        );
+        // A gap 1px short of the clearance does not qualify.
+        let narrow = ribbon_channel(tab, label, &[(0.0, 389.0), (411.0, 792.0)], 792.0);
+        assert_eq!(narrow.channel, 796.0);
+        // Equidistant channels: the left one, as the WebView's stable sort.
+        let tie = ribbon_channel((380.0, 420.0), (300.0, 540.0), &[(352.0, 448.0)], 800.0);
+        assert_eq!(tie.channel, 340.0);
+    }
+
+    #[test]
+    fn ribbon_channels_stay_finite_for_degenerate_input() {
+        let r = ribbon_channel((10.0, 10.0), (0.0, 0.0), &[(f32::MIN, f32::MAX)], 0.0);
+        assert!(r.channel.is_finite() && r.sx.is_finite() && r.ex.is_finite());
+        let wide = ribbon_channel((0.0, 1e7), (0.0, 1e7), &[], 1e7);
+        assert_eq!(wide.channel, 5e6);
+    }
+
+    /// `tests/tile-panels-fixture.ts`: AI Draft Archive(0) Archive(1)
+    /// Career(2) Codex(3) Inbox(4) Personal(5), then 49 files; medium
+    /// tiles at 7 columns (108px cells, 6px gap).
+    pub(crate) fn mock_model(open: &[&str], remembered: &[(&str, BandSide)]) -> (TileModel, f32) {
+        const FOLDERS: [(&str, usize); 6] = [
+            ("AI Draft Archive", 11),
+            ("Archive", 50),
+            ("Career", 9),
+            ("Codex", 14),
+            ("Inbox", 6),
+            ("Personal", 23),
+        ];
+        let mut next = 100;
+        let sources: Vec<PanelSource> = open
+            .iter()
+            .map(|name| {
+                let index = FOLDERS.iter().position(|(n, _)| n == name).unwrap();
+                let count = FOLDERS[index].1;
+                next += count;
+                source(&format!("/r/{name}"), index, next - count..next)
+            })
+            .collect();
+        let remembered = remembered
+            .iter()
+            .map(|(n, side)| (format!("/r/{n}"), *side))
+            .collect();
+        let tile_height = 129.0;
+        let model = build_model(
+            (0..55).collect(),
+            &sources,
+            TileInput {
+                columns: 7,
+                width: 7.0 * 108.0 + 6.0 * 6.0,
+                gap: 6.0,
+                tile_height,
+                viewport_height: 1000.0,
+            },
+            &remembered,
+            &HashMap::new(),
+        );
+        (model, tile_height)
+    }
+
+    #[test]
+    fn a_ribbon_that_leaves_its_tab_sideways_pushes_the_below_band_down() {
+        let (m, tile) = mock_model(
+            &["Career", "Personal", "Inbox", "AI Draft Archive", "Codex"],
+            &[],
+        );
+        let g = &m.geometry[0];
+        let names: Vec<&str> = g.boxes.iter().map(|b| &b.path[3..]).collect();
+        assert_eq!(
+            names,
+            ["AI Draft Archive", "Inbox", "Career", "Personal", "Codex"]
+        );
+        let below: Vec<&PanelBox> = g
+            .boxes
+            .iter()
+            .filter(|b| b.side == BandSide::Below)
+            .collect();
+        // Codex's ribbon bends into the channel between Career's and
+        // Personal's panels: the below band makes room for the bend.
+        let top = below.iter().map(|b| b.top).fold(f32::INFINITY, f32::min);
+        assert_eq!(top, g.row_top + tile + DETOUR_BELOW_MARGIN);
+        let bottom = below.iter().map(|b| b.top + b.height).fold(0.0, f32::max);
+        let stacked = g
+            .boxes
+            .iter()
+            .find(|b| b.side == BandSide::Stacked)
+            .unwrap();
+        assert_eq!(
+            stacked.top - bottom,
+            STACKED_MARGIN,
+            "enters its label straight"
+        );
+        // Full width, sized by its grid (six 114px tracks), centred under Codex.
+        let width = 6.0 * 114.0 + PANEL_PAD_X;
+        assert_eq!((stacked.x0, stacked.width), (396.0 - width / 2.0, width));
+        assert_eq!(stacked.label, Some((342.0, 240.0)));
+    }
+
+    #[test]
+    fn a_ribbon_bending_round_the_panel_under_its_parent_gets_room_above_its_label() {
+        let (m, tile) = mock_model(&["Personal", "Codex"], &[("Codex", BandSide::Stacked)]);
+        let g = &m.geometry[0];
+        let (personal, codex) = (&g.boxes[0], &g.boxes[1]);
+        assert_eq!(
+            (personal.side, codex.side),
+            (BandSide::Below, BandSide::Stacked)
+        );
+        assert_eq!(personal.top, g.row_top + tile + DETOUR_BELOW_MARGIN);
+        assert_eq!(
+            codex.top - (personal.top + personal.height),
+            DETOUR_STACKED_MARGIN
+        );
+    }
+
+    #[test]
+    fn a_straight_ribbon_keeps_the_plain_margins() {
+        // Codex alone, stacked: nothing between, so no bend and no detour.
+        let (m, tile) = mock_model(&["Codex"], &[("Codex", BandSide::Stacked)]);
+        let g = &m.geometry[0];
+        assert_eq!(g.boxes[0].top, g.row_top + tile + STACKED_MARGIN);
+        // A two-item panel below the last column (540..792) leaves Codex's
+        // channel at x = 396 free: the ribbon runs straight past it.
+        let input = TileInput {
+            columns: 7,
+            width: 792.0,
+            gap: 6.0,
+            tile_height: 129.0,
+            viewport_height: 1000.0,
+        };
+        let m = build_model(
+            (0..55).collect(),
+            &[
+                source("/r/six", 6, 100..102),
+                source("/r/Codex", 3, 102..116),
+            ],
+            input,
+            &HashMap::from([("/r/Codex".to_string(), BandSide::Stacked)]),
+            &HashMap::new(),
+        );
+        let g = &m.geometry[0];
+        let (six, codex) = (&g.boxes[0], &g.boxes[1]);
+        assert_eq!((six.x0, six.width), (540.0, 252.0));
+        assert_eq!(six.top, g.row_top + 129.0 + BAND_GAP);
+        assert_eq!(codex.top - (six.top + six.height), STACKED_MARGIN);
     }
 }

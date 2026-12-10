@@ -606,3 +606,95 @@ fn dragging_bin_rows_onto_a_folder_restores_them_there(cx: &mut TestAppContext) 
         ws_toasts(cx, &fx)
     );
 }
+
+fn pointer(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn held(at: gpui_kit::Point<gpui_kit::Pixels>) -> gpui_kit::PlatformInput {
+    use gpui_kit::InputEvent as _;
+    gpui_kit::MouseMoveEvent {
+        position: at,
+        pressed_button: Some(gpui_kit::MouseButton::Left),
+        modifiers: gpui_kit::Modifiers::default(),
+    }
+    .to_platform_input()
+}
+
+fn centre_of(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: String,
+) -> gpui_kit::Point<gpui_kit::Pixels> {
+    cx.update_window(fx.handle, |_, w, _| w.find(id).bounds().center())
+        .unwrap()
+}
+
+/// `folder-peek-spring-load.spec.ts` with a Recycle Bin restore drag (the
+/// WebView's pointer drag feeds `springHover` whatever it carries): held
+/// over a folder in the other pane for 600ms it springs that folder's peek
+/// open, and a drop on a row inside the peek restores into the folder.
+#[gpui_kit::test]
+fn a_bin_restore_drag_springs_a_folder_open_and_restores_into_it(cx: &mut TestAppContext) {
+    use gpui_kit::InputEvent as _;
+    let fx = fixture(cx);
+    let notes = fx.root.join("notes.txt");
+    trash(cx, &fx, &notes);
+    keys(cx, &fx, "ctrl-shift-d");
+    open_bin(cx, &fx, 1);
+    let alpha = fx.root.join("alpha");
+    let entry = bin_entries(cx, &fx)[0].clone();
+    let from = centre_of(cx, &fx, bin_row(&entry));
+    let over = centre_of(cx, &fx, format!("entry-{}", s(&alpha)));
+    let over = gpui_kit::point(over.x - gpui_kit::px(60.), over.y);
+    pointer(
+        cx,
+        &fx,
+        gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: from,
+            modifiers: gpui_kit::Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        pointer(
+            cx,
+            &fx,
+            held(gpui_kit::point(
+                from.x + (over.x - from.x) * f,
+                from.y + (over.y - from.y) * f,
+            )),
+        );
+    }
+    cx.executor().advance_clock(Duration::from_millis(650));
+    settle(cx, &fx);
+    let inner = format!("entry-{}", s(&alpha.join("inner.txt")));
+    assert!(rendered(cx, &fx, &inner), "the folder sprang open");
+    let inside = centre_of(cx, &fx, inner.clone());
+    let inside = gpui_kit::point(inside.x - gpui_kit::px(60.), inside.y);
+    pointer(cx, &fx, held(inside));
+    pointer(
+        cx,
+        &fx,
+        gpui_kit::MouseUpEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: inside,
+            modifiers: gpui_kit::Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    wait_for(cx, &fx, "the restore", |_, _| {
+        alpha.join("notes.txt").is_file()
+    });
+    assert!(!notes.exists(), "restored into the peek's folder");
+    assert!(!rendered(cx, &fx, &inner), "the drop closed the peek");
+}

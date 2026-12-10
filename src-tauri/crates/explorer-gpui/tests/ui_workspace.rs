@@ -1708,6 +1708,88 @@ fn filter_bar_narrows_and_escape_restores(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx).len(), 4);
 }
 
+/// Whether the filter bar is open (the workspace's field, the pane's flag).
+fn filter_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    let (field, flag) = fx.ws.read_with(cx, |ws, cx| {
+        (
+            ws.filter_field(cx).is_some(),
+            ws.active_pane().read(cx).state.filter_open,
+        )
+    });
+    assert_eq!(field, flag, "the bar and the pane agree");
+    field
+}
+
+/// FP review round 2, finding 1 (`resolveWindowKey`: "close-filter"
+/// precedes every command): Escape outside a text field closes an open
+/// filter, whatever Clear Selection's `when` says. From the list with
+/// nothing selected, Clear Selection is unavailable, so only the surface
+/// key can close it.
+#[gpui_kit::test]
+fn escape_from_the_list_closes_the_filter_with_nothing_selected(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "ta");
+    assert_eq!(names(cx, &fx), ["beta", "zeta.md"]);
+    // A press on the list's empty space below the rows: the list takes the
+    // keyboard and the selection empties.
+    let height = find_bounds(cx, &fx, "details-scroll").size.height;
+    with_window(cx, &fx, |w, cx| {
+        w.click_at("details-scroll", point(px(40.), height - px(12.)), cx)
+    });
+    settle(cx, &fx);
+    assert!(selected(cx, &fx).is_empty(), "nothing selected");
+    assert!(
+        fx.ws.read_with(cx, |ws, cx| ws.filter_field(cx).is_some()),
+        "the bar is still open"
+    );
+    keys(cx, &fx, "escape");
+    assert!(!filter_open(cx, &fx), "Escape closed the filter");
+    assert_eq!(names(cx, &fx).len(), 4, "the full listing is back");
+}
+
+/// The surface key runs instead of Clear Selection: with a selection,
+/// Escape from the list closes the filter and keeps the selection.
+#[gpui_kit::test]
+fn escape_from_the_list_closes_the_filter_before_clearing_the_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "ta");
+    let zeta = entry_id(&fx.root.join("zeta.md"));
+    with_window(cx, &fx, |w, cx| w.click(zeta.clone(), cx));
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["zeta.md"]);
+    keys(cx, &fx, "escape");
+    assert!(!filter_open(cx, &fx), "Escape closed the filter");
+    assert_eq!(selected(cx, &fx), ["zeta.md"], "and kept the selection");
+    keys(cx, &fx, "escape");
+    assert!(selected(cx, &fx).is_empty(), "the next Escape clears it");
+}
+
+/// With the file menu open, Escape closes the menu (`ContextMenu.svelte`'s
+/// own window listener) and the filter (`resolveWindowKey`) together.
+#[gpui_kit::test]
+fn escape_in_the_file_menu_closes_the_menu_and_the_filter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "ta");
+    let zeta = entry_id(&fx.root.join("zeta.md"));
+    with_window(cx, &fx, |w, cx| w.right_click(zeta.clone(), cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("popup-menu")
+        .is_some()));
+    keys(cx, &fx, "escape");
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_none()),
+        "the menu closed"
+    );
+    assert!(!filter_open(cx, &fx), "and so did the filter");
+}
+
 /// Review round 5: the filter bar and the address bar sit inside the
 /// pane's key context and keep their editing keys, as `window-keys.ts`
 /// passes them to an `<input>`: Delete and Backspace edit (the pane's
@@ -1968,6 +2050,30 @@ fn tab_leaves_the_theme_and_option_pickers(cx: &mut TestAppContext) {
             assert!(modal_open(cx, &fx), "{name} {key}: the picker stays open");
         }
     }
+}
+
+/// FP review round 2, finding 3 (the `when` audit): "Bookmark Current
+/// Folder" is offered only while the folder is not bookmarked and "Remove
+/// Current Bookmark" only while it is (`general-commands.ts`
+/// `bookmarks.addCurrent` / `bookmarks.removeCurrent`).
+#[gpui_kit::test]
+fn the_bookmark_commands_follow_whether_the_folder_is_bookmarked(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let offered = |cx: &mut TestAppContext| {
+        keys(cx, &fx, "ctrl-shift-p");
+        type_text(cx, &fx, "bookmark");
+        let rows = quick_open_labels(cx, &fx);
+        keys(cx, &fx, "escape");
+        (
+            rows.iter().any(|r| r == "Bookmark Current Folder"),
+            rows.iter().any(|r| r == "Remove Current Bookmark"),
+        )
+    };
+    assert_eq!(offered(cx), (true, false), "not bookmarked");
+    run(cx, &fx, CommandId::BookmarkCurrent);
+    assert_eq!(offered(cx), (false, true), "bookmarked");
+    run(cx, &fx, CommandId::RemoveCurrentBookmark);
+    assert_eq!(offered(cx), (true, false), "removed again");
 }
 
 #[gpui_kit::test]

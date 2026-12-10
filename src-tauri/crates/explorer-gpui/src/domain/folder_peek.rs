@@ -57,6 +57,20 @@ impl ExpandedPaths {
         self.paths.get(path).copied()
     }
 
+    /// These open folders plus `temporary` ones (spring-loaded peeks, #1242),
+    /// which take ordinal 0: they never outrank a user peek for a watch, and
+    /// are never remembered as the user's.
+    pub fn with_temporary(&self, temporary: &[String]) -> std::borrow::Cow<'_, Self> {
+        if temporary.iter().all(|p| self.contains(p)) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut all = self.clone();
+        for path in temporary {
+            all.paths.entry(path.clone()).or_insert(0);
+        }
+        std::borrow::Cow::Owned(all)
+    }
+
     /// Paths in opening order.
     pub fn paths(&self) -> Vec<String> {
         let mut all: Vec<(&String, &u64)> = self.paths.iter().collect();
@@ -275,6 +289,29 @@ pub fn operation_roots(selected: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Why Compress refuses a selection (`archiveRoots`).
+pub const SAME_NAME_ARCHIVE: &str = "Selected items have the same name";
+
+/// `archiveRoots`: a ZIP names each member by its basename alone, so two
+/// operation roots with one name (children of different peeked folders)
+/// would collide inside the archive. Names compare case-insensitively when
+/// `fold_case` (Windows). The roots, or why they are refused.
+pub fn archive_roots(roots: Vec<String>, fold_case: bool) -> Result<Vec<String>, &'static str> {
+    let mut names = HashSet::new();
+    for root in &roots {
+        let name = paths::basename(root);
+        let name = if fold_case {
+            name.to_lowercase()
+        } else {
+            name.to_string()
+        };
+        if !names.insert(name) {
+            return Err(SAME_NAME_ARCHIVE);
+        }
+    }
+    Ok(roots)
+}
+
 /// One child of a folder level, already projected (sorted, hidden rule).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Child<I> {
@@ -305,6 +342,9 @@ pub enum PeekRow<I> {
         /// An open folder (its peek's rows follow).
         expanded: bool,
         entry: usize,
+        /// 1-based position among its siblings, and their count
+        /// (`aria-posinset`/`aria-setsize`).
+        set: (usize, usize),
     },
     /// Loading / Empty / Error / No matching items: not selectable.
     State {
@@ -371,8 +411,12 @@ pub fn flatten<I: Clone>(
         parent: String,
         depth: usize,
         group: Option<usize>,
+        size: usize,
+        emitted: usize,
     }
     let mut stack = vec![Frame {
+        size: root_children.len(),
+        emitted: 0,
         children: root_children.into_iter(),
         parent: root.to_string(),
         depth: 0,
@@ -389,6 +433,8 @@ pub fn flatten<I: Clone>(
         if !seen.insert(child.path.clone()) {
             continue;
         }
+        frame.emitted += 1;
+        let set = (frame.emitted, frame.size);
         let depth = frame.depth;
         let parent = frame.parent.clone();
         let peekable =
@@ -402,6 +448,7 @@ pub fn flatten<I: Clone>(
             depth,
             expanded: peekable,
             entry: entry_rows.len() - 1,
+            set,
         });
         if !peekable {
             continue;
@@ -441,6 +488,8 @@ pub fn flatten<I: Clone>(
                 groups[group].end_row = rows.len();
             }
             Some(Level::Loaded(children)) => stack.push(Frame {
+                size: children.len(),
+                emitted: 0,
                 children: children.into_iter(),
                 parent: child.path.clone(),
                 depth: depth + 1,
@@ -627,6 +676,35 @@ mod tests {
         // A listing of /r/b says nothing about /r/b itself.
         e.prune("/r/b", &HashSet::new());
         assert!(e.contains("/r/b"));
+    }
+
+    #[test]
+    fn each_entry_knows_its_position_among_its_siblings() {
+        let mut e = ExpandedPaths::default();
+        e.toggle("/r/a");
+        let listings = HashMap::from([(
+            "/r/a",
+            Level::Loaded(vec![child("/r/a/n", true), child("/r/a/f.txt", false)]),
+        )]);
+        let rows = tree(&e, PeekCapability::Tree, &listings);
+        let sets: Vec<_> = rows
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                PeekRow::Entry { path, set, .. } => Some((path.as_str(), *set)),
+                PeekRow::State { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            sets,
+            [
+                ("/r/a", (1, 3)),
+                ("/r/a/n", (1, 2)),
+                ("/r/a/f.txt", (2, 2)),
+                ("/r/b", (2, 3)),
+                ("/r/z.txt", (3, 3)),
+            ]
+        );
     }
 
     #[test]
@@ -910,6 +988,19 @@ mod tests {
         let hidden = filter_keeps([("/r/hid", true)], &lookup, "modal", true, 3);
         assert!(hidden.contains("/r/hid"), "hidden matches count when shown");
         assert!(filter_keeps([("/r/src", true)], &lookup, "  ", false, 3).is_empty());
+    }
+
+    #[test]
+    fn archive_roots_refuse_two_members_with_one_name() {
+        let roots = vec!["/r/a/same.txt".to_string(), "/r/b/same.txt".to_string()];
+        assert_eq!(archive_roots(roots, false), Err(SAME_NAME_ARCHIVE));
+        let distinct = vec!["/r/a/one.txt".to_string(), "/r/b/two.txt".to_string()];
+        assert_eq!(archive_roots(distinct.clone(), false), Ok(distinct));
+        // Case differs: distinct on Linux, one name on Windows.
+        let cased = vec!["/r/a/Same.txt".to_string(), "/r/b/same.txt".to_string()];
+        assert!(archive_roots(cased.clone(), false).is_ok());
+        assert_eq!(archive_roots(cased, true), Err(SAME_NAME_ARCHIVE));
+        assert_eq!(archive_roots(Vec::new(), false), Ok(Vec::new()));
     }
 
     #[test]

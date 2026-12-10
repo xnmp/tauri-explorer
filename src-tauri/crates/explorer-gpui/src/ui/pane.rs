@@ -53,7 +53,9 @@ mod list;
 mod marquee;
 mod miller;
 mod peek;
+mod spring;
 mod thumbnail;
+mod tile_motion;
 mod tiles;
 
 pub use bin::BinAction;
@@ -307,16 +309,32 @@ impl Render for EmptyDrag {
 /// In-app drag of entries (moves into folders/panes; promoted to an OS file
 /// drag when the pointer leaves the window). `client` is the history client
 /// (window) it started in: a drop in another window is a cross-window drag,
-/// undoable from both (`62370dd2b`).
+/// undoable from both (`62370dd2b`). `source` is the gesture's pane and
+/// listing, which must keep listing the dragged entries
+/// (`use-pointer-drag.svelte.ts` `sourceGone`).
 #[derive(Clone, Debug)]
 pub struct EntryDrag {
     pub paths: Vec<PathBuf>,
     pub client: mutations::ClientId,
+    pub source: DragSource,
+}
+
+/// Where an entry drag started: the pane and which of its listings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DragSource {
+    pub pane: EntityId,
+    /// A Miller column entry (`MillerColumns.svelte`'s `isListed`: any
+    /// shown column), not a row of the pane's list.
+    pub miller: bool,
 }
 
 impl EntryDrag {
-    pub fn new(paths: Vec<PathBuf>, client: mutations::ClientId) -> Self {
-        Self { paths, client }
+    pub fn new(paths: Vec<PathBuf>, client: mutations::ClientId, source: DragSource) -> Self {
+        Self {
+            paths,
+            client,
+            source,
+        }
     }
 }
 
@@ -440,6 +458,10 @@ pub struct PaneView {
     bin_revision: u64,
     /// Folder Peek scans, watches and pointer state.
     peek: peek::PanePeek,
+    /// Tiles panels' open/close motion and scroll anchor.
+    tile_motion: tile_motion::TileMotion,
+    /// Spring-loaded peeks during a drag (#1242).
+    spring: spring::PaneSpring,
     /// Miller columns: ancestor listings, their watches and the width drag.
     miller: miller::PaneMiller,
     /// Watches on the folders whose tile previews are drawn.
@@ -585,6 +607,8 @@ impl PaneView {
             bin: RecycleBin::default(),
             bin_revision: 0,
             peek: peek::PanePeek::default(),
+            tile_motion: tile_motion::TileMotion::default(),
+            spring: spring::PaneSpring::default(),
             miller: miller::PaneMiller::new(AppState::dir_change_seq(cx)),
             preview_watches: Default::default(),
             loaded,
@@ -745,6 +769,9 @@ impl PaneView {
                 let entered =
                     this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if this.state.apply_load(ticket, result) {
+                    if origin == LoadOrigin::Watcher {
+                        this.state.refresh_unwatched_peeks();
+                    }
                     this.follow_graph(root.as_deref(), cx);
                     this.repo_root = root.map(|r| (path.clone(), r));
                     this.sync_peek(cx);
@@ -2980,6 +3007,19 @@ impl PaneView {
         cell.into_any_element()
     }
 
+    /// Where a drop on the row at `pos` lands: a folder takes drops; a file
+    /// inside a peek drops into the peek's folder (#1323); a file of the
+    /// listed folder leaves the drop to the pane background (None).
+    fn row_drop_target(&self, pos: usize, path: &str, is_dir: bool) -> Option<String> {
+        if is_dir {
+            return Some(path.to_string());
+        }
+        self.state
+            .place(pos)
+            .filter(|p| p.depth > 0)
+            .map(|p| p.parent)
+    }
+
     fn row_shell(
         &self,
         pos: usize,
@@ -3037,7 +3077,14 @@ impl PaneView {
                 cx.listener(move |this, e: &ClickEvent, _, cx| this.row_click(&clicked, e, cx)),
             )
             .on_drag(
-                EntryDrag::new(drag_paths, self.client),
+                EntryDrag::new(
+                    drag_paths,
+                    self.client,
+                    DragSource {
+                        pane: cx.entity_id(),
+                        miller: false,
+                    },
+                ),
                 move |d: &EntryDrag, _, _, cx| {
                     crate::ui::mutations::drag_started(d, cx);
                     cx.new(|_| DragGhost(ghost.clone()))
@@ -3047,18 +3094,7 @@ impl PaneView {
                 let files = d.paths.iter().map(|p| (p.clone(), p.is_dir()));
                 Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
             });
-        // A folder takes drops; a file inside a peek drops into the peek's
-        // folder (#1323); a file of the listed folder leaves the drop to the
-        // pane background.
-        let drop_target = if is_dir {
-            Some(path.clone())
-        } else {
-            self.state
-                .place(pos)
-                .filter(|p| p.depth > 0)
-                .map(|p| p.parent)
-        };
-        if let Some(target) = drop_target {
+        if let Some(target) = self.row_drop_target(pos, &path, is_dir) {
             el = self.drop_into(el, target, cx);
         }
         // During a marquee drag entries take no hover highlight (#1169).
@@ -3286,7 +3322,7 @@ impl PaneView {
                 && can_peek
                 && !editing
                 && self.peek.hovered.as_deref() == Some(path))
-            .then(|| self.open_action(path, tk, cx)),
+            .then(|| self.open_action(path, geometry.open_margin, tk, cx)),
             fg_override: None,
             chip_at_end: false,
         }
@@ -3428,10 +3464,11 @@ impl PaneView {
                     ))
                 });
                 if row_inset > 0.0 {
-                    div()
-                        .w_full()
-                        .px(tk.px(row_inset))
-                        .child(row)
+                    // The inset gutter resolves like the row it frames under
+                    // a drag (`spring-rows.ts`' Details row wrapper).
+                    let target = self.gutter_drop_target(pos, cx);
+                    let wrapper = div().w_full().px(tk.px(row_inset)).child(row);
+                    self.spring_gutter(wrapper, texts.path.clone(), target, cx)
                         .into_any_element()
                 } else {
                     row.into_any_element()
@@ -3442,7 +3479,7 @@ impl PaneView {
 
     /// Makes `el` a drop target that moves (or with the copy modifier,
     /// copies) dragged entries into `target`.
-    fn drop_into<E: InteractiveElement + StatefulInteractiveElement + Styled>(
+    fn drop_into<E: InteractiveElement + StatefulInteractiveElement + Styled + ParentElement>(
         &self,
         el: E,
         target: String,
@@ -3450,6 +3487,9 @@ impl PaneView {
     ) -> E {
         let restore_target = target.clone();
         let external_target = target.clone();
+        // While a drag runs, every drop target is a spring anchor for the
+        // folder it drops into (lesson 1242: identity, not geometry).
+        let el = self.spring_anchor(el, target.clone(), cx);
         el.drag_over::<EntryDrag>(|s, _, _, cx| {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
         })
@@ -4345,6 +4385,7 @@ impl Render for PaneView {
         }
         self.restore_graph_focus(window, cx);
         self.drop_orphaned_editor(window, cx);
+        self.cancel_vanished_drag(window, cx);
         let tk = Tokens::get(cx);
         // `--layout-row-height` and Compact density set the rows' pitch
         // (`layoutStore.detailsRowHeight`, #1878).
@@ -4388,6 +4429,10 @@ impl Render for PaneView {
         self.marquee.hits.borrow_mut().clear();
         self.marquee.header.set(None);
         let band = self.render_marquee(&tk, cx);
+        let spring = self.render_spring(cx);
+        if self.state.view != ViewMode::Tiles {
+            self.tile_motion.reset();
+        }
         let body = match self.render_placeholder(&tk, cx) {
             _ if self.in_bin() => self.render_bin(&tk, cx),
             Some(p) => p,
@@ -4461,22 +4506,65 @@ impl Render for PaneView {
                 s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(6.0)))
             })
             .on_drop(cx.listener(|this, p: &ExternalPaths, w, cx| {
-                let dest = native(this.state.path());
-                this.drop_external(p.paths().to_vec(), dest, w, cx);
+                // A spring bridge (a gap of a temporary peek) drops into
+                // its folder; elsewhere the listed folder takes it.
+                let dest = this
+                    .spring_drop_at(w.mouse_position())
+                    .unwrap_or_else(|| this.state.path().to_string());
+                this.drop_external(p.paths().to_vec(), native(&dest), w, cx);
             }))
             .on_drop(cx.listener(|this, d: &bin::TrashDrag, w, cx| {
-                // Bin rows dropped on the listed folder restore into it.
-                let dest = this.state.path().to_string();
+                // Bin rows dropped on the listed folder restore into it (a
+                // spring bridge: into its temporary peek's folder).
+                let dest = this
+                    .spring_drop_at(w.mouse_position())
+                    .unwrap_or_else(|| this.state.path().to_string());
                 this.restore_dropped(d, dest, w, cx);
             }))
+            // A Recycle Bin restore drag springs folders open too: the
+            // WebView's pointer drag feeds `springHover` whatever it
+            // carries; bin entries are never folders of the listing.
+            .on_drag_move::<bin::TrashDrag>(cx.listener(
+                |this, e: &DragMoveEvent<bin::TrashDrag>, _, cx| {
+                    let gesture = std::ptr::from_ref(e.drag(cx)) as *const () as usize;
+                    if let Some(event) =
+                        this.spring_observe(e.event.position, e.bounds, gesture, &[])
+                    {
+                        this.step_spring(event, cx);
+                    }
+                },
+            ))
+            .on_drag_move::<EntryDrag>(cx.listener(|this, e: &DragMoveEvent<EntryDrag>, _, cx| {
+                let drag = e.drag(cx);
+                let gesture = std::ptr::from_ref(drag) as *const () as usize;
+                let observed =
+                    this.spring_observe(e.event.position, e.bounds, gesture, &drag.paths);
+                if let Some(event) = observed {
+                    this.step_spring(event, cx);
+                }
+            }))
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                |this, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    let drag = e.drag(cx);
+                    let gesture = std::ptr::from_ref(drag) as *const () as usize;
+                    let observed =
+                        this.spring_observe(e.event.position, e.bounds, gesture, drag.paths());
+                    if let Some(event) = observed {
+                        this.step_spring(event, cx);
+                    }
+                },
+            ))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 // The listed folder: skip what is already in it, and an
-                // ancestor (a Miller column's entry) that contains it.
+                // ancestor (a Miller column's entry) that contains it. A
+                // spring bridge drops into its temporary peek's folder.
                 crate::ui::mutations::drag_ended(cx);
-                let dest = native(this.state.path());
+                let bridged = this.spring_drop_at(w.mouse_position());
+                let listed = bridged.is_none();
+                let dest = native(bridged.as_deref().unwrap_or(this.state.path()));
                 let sources: Vec<PathBuf> = mutations::drop_sources(&d.paths, &dest)
                     .into_iter()
-                    .filter(|p| p.parent() != Some(dest.as_path()))
+                    .filter(|p| !listed || p.parent() != Some(dest.as_path()))
                     .collect();
                 if !sources.is_empty() {
                     let origin = this.foreign_origin(d.client);
@@ -4500,7 +4588,16 @@ impl Render for PaneView {
                 }
             }))
             .on_action(cx.listener(|this, _: &CompressSelection, w, cx| {
-                let roots = this.state.operation_roots();
+                // Peeked children of different folders can share a name,
+                // which one archive cannot hold: refuse before writing.
+                let roots =
+                    match folder_peek::archive_roots(this.state.operation_roots(), cfg!(windows)) {
+                        Ok(roots) => roots,
+                        Err(why) => {
+                            cx.emit(PaneEvent::Toast(ToastKind::Error, why.into()));
+                            return;
+                        }
+                    };
                 if !roots.is_empty() {
                     record_actioned(&roots, cx);
                     crate::ui::file_actions::run_archive(
@@ -4605,6 +4702,7 @@ impl Render for PaneView {
             .children(self.editor_host(cx))
             .child(body)
             .child(band)
+            .children(spring)
             .child({
                 // A frame that drew the open editor nowhere (its row just
                 // left the drawn window) draws again, so the host takes it.

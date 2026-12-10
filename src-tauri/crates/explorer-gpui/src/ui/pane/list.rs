@@ -12,11 +12,13 @@ use super::peek::{CardGripDrag, CaretGeometry, Grip};
 use super::{InlineEdit, PaneView};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::{
-    self, Card, ItemKind, ListKey, ListModel, ListMove, ListStage, Placement, COLUMN_STRIDE,
-    COLUMN_WIDTH, PADDING_X, PADDING_Y,
+    self, Card, GripKey, ItemKind, ListKey, ListModel, ListMove, ListStage, Placement,
+    COLUMN_STRIDE, COLUMN_WIDTH, PADDING_X, PADDING_Y,
 };
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
+use crate::domain::{paths, wire};
+use crate::ui::a11y_probe::probe;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 
@@ -37,7 +39,39 @@ impl PaneView {
             self.is_creating(),
             self.flow_rows(),
             &self.state.peek.list,
+            &self.state.peek.spring.open,
         ))
+    }
+
+    /// The bridges of temporary cards that started the next column
+    /// (`springWrapBridges`).
+    pub(super) fn list_spring_bridges(&self, model: &ListModel) -> Vec<list_flow::SpringBridge> {
+        list_flow::spring_wrap_bridges(
+            model,
+            &self.state.peek.spring.open,
+            self.state.row_metrics.list_slot,
+        )
+    }
+
+    /// A spring card that started the next column is revealed (the least
+    /// sideways scroll that shows its column): its bridges span both
+    /// columns, so the pointer stays inside the peek.
+    pub(super) fn reveal_spring_card(&mut self, path: &str) {
+        let Some(model) = self.list_model() else {
+            return;
+        };
+        if !list_flow::spring_card_wrapped(&self.list_spring_bridges(&model), path) {
+            return;
+        }
+        let slot = model
+            .items
+            .iter()
+            .position(|item| item.card.as_ref().is_some_and(|c| c.path == path))
+            .map(|index| &model.layout.by_index[index])
+            .map(|p| (p.column, p.row));
+        if let Some((column, row)) = slot {
+            self.reveal_flow_slot(column, row);
+        }
     }
 
     /// Classic List columns: the setting, or as many max-width columns as fit.
@@ -150,6 +184,8 @@ impl PaneView {
         let flow = div()
             .id("list-flow")
             .test_support()
+            .role(Role::Tree)
+            .aria_label("Files")
             // A short pane scrolls down to its 4-row floor too
             // (`.list-scroller.short`, DV-PR1-1). The wheel's vertical to
             // sideways mapping is the canvas's own (below); natively a
@@ -208,7 +244,7 @@ impl PaneView {
             );
         if !short {
             return crate::ui::scrollbar::with_horizontal(
-                flow.size_full(),
+                probe(flow.size_full()),
                 "list-hbar",
                 &self.flow_scroll,
                 tk,
@@ -229,7 +265,9 @@ impl PaneView {
         div()
             .relative()
             .size_full()
-            .child(flow.absolute().top_0().left_0().right(right).bottom(bottom))
+            .child(probe(
+                flow.absolute().top_0().left_0().right(right).bottom(bottom),
+            ))
             .child(
                 div()
                     .absolute()
@@ -301,12 +339,17 @@ impl PaneView {
         }
     }
 
-    /// One List entry row: caret, icon and name with its depth indent.
+    /// One List entry row: caret, icon and name with its depth indent. A
+    /// `grid_column` (1-based) makes it a cell of the classic grid
+    /// (`ListView.svelte`); without one it is a tree item of the peek tree
+    /// (`ListColumnsView.svelte`).
+    #[allow(clippy::too_many_arguments)]
     fn list_entry(
         &self,
         pos: usize,
         depth: usize,
         expanded: bool,
+        grid_column: Option<usize>,
         now: i64,
         tk: &Tokens,
         cx: &mut Context<Self>,
@@ -325,29 +368,51 @@ impl PaneView {
             cx,
         );
         let metrics = self.state.row_metrics;
+        let row = self
+            .row_shell(pos, selected, tk, cx)
+            .aria_label(wire::display(paths::basename(&texts.path)))
+            .aria_selected(selected);
+        let row = match grid_column {
+            Some(column) => row.role(Role::GridCell).aria_column_index(column),
+            // With Folder Peek on the List reads as a tree
+            // (`folder-peek-list.spec.ts`): level, sibling position (open
+            // peeks or not, `list-column-flow.spec.ts`) and, for folders,
+            // whether the peek is open.
+            None => row
+                .role(Role::TreeItem)
+                .aria_level(depth + 1)
+                .when(texts.is_dir, |row| row.aria_expanded(expanded))
+                .when_some(self.state.sibling_position(pos), |row, (position, size)| {
+                    row.aria_position_in_set(position).aria_size_of_set(size)
+                }),
+        };
         Some(
-            self.row_shell(pos, selected, tk, cx)
-                // `.list-entry`: 26px tall in its 30px slot (58 in 62 with
-                // row thumbnails).
-                .w_full()
-                .h(tk.px(metrics.list_entry))
-                .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
-                .flex()
-                .items_center()
-                .px(tk.px(8.))
-                .text_size(tk.px(13.))
-                .child(self.name_cell_with(pos, &texts, editing, tk, deco, cx))
-                .into_any_element(),
+            probe(
+                row
+                    // `.list-entry`: 26px tall in its 30px slot (58 in 62 with
+                    // row thumbnails).
+                    .w_full()
+                    .h(tk.px(metrics.list_entry))
+                    .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+                    .flex()
+                    .items_center()
+                    .px(tk.px(8.))
+                    .text_size(tk.px(13.))
+                    .child(self.name_cell_with(pos, &texts, editing, tk, deco, cx)),
+            )
+            .into_any_element(),
         )
     }
 
-    /// Peek off: rows of `columns` equal cells, filled left to right.
+    /// Peek off: rows of `columns` equal cells, filled left to right, read
+    /// as a grid (`ListView.svelte`).
     fn render_list_classic(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let columns = self.classic_list_columns(cx);
         self.peek.classic_columns = Some(columns);
         // The create row takes the first cell (`NEW_FOLDER_SENTINEL`).
         let creating = usize::from(self.is_creating());
         let rows = (self.state.len() + creating).div_ceil(columns);
+        let row_count = rows;
         let slot_h = self.state.row_metrics.list_slot;
         let list = uniform_list(
             "list-rows",
@@ -363,7 +428,15 @@ impl PaneView {
                             let cell = div().flex_1().min_w_0();
                             let item = match at.checked_sub(creating) {
                                 _ if at >= end => None,
-                                Some(pos) => this.list_entry(pos, 0, false, now, &tk, cx),
+                                Some(pos) => this.list_entry(
+                                    pos,
+                                    0,
+                                    false,
+                                    Some(at - start + 1),
+                                    now,
+                                    &tk,
+                                    cx,
+                                ),
                                 None => Some(this.render_list_create_row(false, &tk, cx)),
                             };
                             match item {
@@ -371,15 +444,19 @@ impl PaneView {
                                 None => cell,
                             }
                         });
-                        div()
-                            .id(("list-row", r))
-                            .w_full()
-                            .h(tk.px(slot_h))
-                            .flex()
-                            .gap(tk.px(CLASSIC_GAP))
-                            .px(tk.px(PADDING_X))
-                            .children(cells)
-                            .into_any_element()
+                        probe(
+                            div()
+                                .id(("list-row", r))
+                                .role(Role::Row)
+                                .aria_row_index(r + 1)
+                                .w_full()
+                                .h(tk.px(slot_h))
+                                .flex()
+                                .gap(tk.px(CLASSIC_GAP))
+                                .px(tk.px(PADDING_X))
+                                .children(cells),
+                        )
+                        .into_any_element()
                     })
                     .collect::<Vec<_>>()
             }),
@@ -394,7 +471,17 @@ impl PaneView {
         let watch =
             crate::ui::scrollbar::gutter_watch(rows.is_scrollable(), move || rows.is_scrollable());
         crate::ui::scrollbar::with_vertical(
-            div().size_full().child(list).child(watch),
+            probe(
+                div()
+                    .id("list-grid")
+                    .role(Role::Grid)
+                    .aria_label("Files")
+                    .aria_row_count(row_count)
+                    .aria_column_count(columns)
+                    .size_full()
+                    .child(list)
+                    .child(watch),
+            ),
             "list-vbar",
             &self.rows_scroll,
             tk,
@@ -415,7 +502,7 @@ impl PaneView {
             .flat_map(|c| (c * rows..((c + 1) * rows).min(count)).map(move |at| (c, at)))
             .filter_map(|(c, at)| {
                 let item = match at.checked_sub(creating) {
-                    Some(pos) => self.list_entry(pos, 0, false, now, tk, cx)?,
+                    Some(pos) => self.list_entry(pos, 0, false, None, now, tk, cx)?,
                     None => self.render_list_create_row(true, tk, cx),
                 };
                 Some(
@@ -458,11 +545,25 @@ impl PaneView {
         let (first, last) = self.visible_columns(columns);
         let now = AppState::now_ms();
         let carets = self.carets_shown(cx);
-        let children = model.layout.columns[first..last]
+        let mut children: Vec<AnyElement> = model.layout.columns[first..last]
             .iter()
             .flatten()
             .filter_map(|placement| self.list_item(model, *placement, carets, now, tk, cx))
             .collect();
+        // `.list-spring-bridge`: transparent, inside its temporary peek.
+        for (i, bridge) in self.list_spring_bridges(model).into_iter().enumerate() {
+            let el = div()
+                .id(SharedString::from(format!(
+                    "list-spring-bridge-{i}-{}",
+                    bridge.path
+                )))
+                .absolute()
+                .left(tk.px(PADDING_X + bridge.left))
+                .top(tk.px(PADDING_Y + bridge.top))
+                .w(tk.px(bridge.width))
+                .h(tk.px(bridge.height));
+            children.push(self.spring_bridge(el, bridge.path, 0.0).into_any_element());
+        }
         (columns as f32 * COLUMN_STRIDE, children)
     }
 
@@ -529,7 +630,7 @@ impl PaneView {
                 else {
                     return None;
                 };
-                let header = self.list_entry(*entry, *depth, *expanded, now, tk, cx)?;
+                let header = self.list_entry(*entry, *depth, *expanded, None, now, tk, cx)?;
                 let stage = self.state.peek.list.stage(path);
                 let mut slot = slot.child(header);
                 if let Some(card) = &item.card {
@@ -595,6 +696,10 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
+        // A temporary card's height is never remembered (lesson 1242).
+        if self.state.is_spring_open(&card.path) {
+            return out;
+        }
         let rows = self.flow_rows();
         let content = card.content();
         let top = self.card_top(&card.path);
@@ -602,10 +707,23 @@ impl PaneView {
         let start = card.visible_rows;
         let limit = rows.saturating_sub(placement.row + 1).max(1);
         let dragging = self.peek.grip.as_ref().is_some_and(|g| g.path == card.path);
+        let focus = self.peek.grip_focus(&card.path, cx);
+        let key_path = card.path.clone();
+        let most = list_flow::grip_key_rows(GripKey::End, start, content, rows, limit);
         out.push(
             div()
                 .id(SharedString::from(format!("list-grip-{}", card.path)))
                 .test_support()
+                .track_focus(&focus)
+                .role(Role::Splitter)
+                .aria_label(format!(
+                    "Resize {}",
+                    crate::domain::paths::basename(&card.path)
+                ))
+                .aria_orientation(Orientation::Horizontal)
+                .aria_numeric_value(start as f64)
+                .aria_min_numeric_value(1.0)
+                .aria_max_numeric_value(most as f64)
                 .absolute()
                 .bottom(tk.px(-5.))
                 .left(tk.px(COLUMN_WIDTH / 2.0 - 26.0))
@@ -623,9 +741,28 @@ impl PaneView {
                         .bg(tk.c(|t| t.text_tertiary))
                         .opacity(if dragging { 0.7 } else { 0.35 }),
                 )
+                // Separator keys: one row per arrow, Home/End the bounds.
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                    let m = &e.keystroke.modifiers;
+                    if m.control || m.alt || m.shift || m.platform {
+                        return;
+                    }
+                    let Some(key) = GripKey::from_key(&e.keystroke.key) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    let next =
+                        list_flow::grip_key_rows(key, start, content, this.flow_rows(), limit);
+                    if next != start {
+                        this.state.peek.list.remember_rows(&key_path, next);
+                        cx.notify();
+                    }
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                        // A press leaves keyboard focus where it was.
+                        w.prevent_default();
                         cx.stop_propagation();
                         this.peek.grip = Some(Grip {
                             path: path.clone(),
@@ -722,7 +859,7 @@ impl PaneView {
                         depth,
                         expanded,
                         ..
-                    } => self.list_entry(*entry, *depth, *expanded, now, tk, cx)?,
+                    } => self.list_entry(*entry, *depth, *expanded, None, now, tk, cx)?,
                     PeekRow::State {
                         parent,
                         depth,
@@ -773,6 +910,11 @@ impl PaneView {
         let body = div()
             .id(SharedString::from(format!("list-card-{}", card.path)))
             .test_support()
+            .role(Role::Group)
+            .aria_label(format!(
+                "{} contents",
+                wire::display(paths::basename(&card.path))
+            ))
             .relative()
             .w_full()
             .h(tk.px(visible as f32 * slot))
@@ -817,9 +959,15 @@ impl PaneView {
         let pad = (if carets { 27.0 } else { 11.0 }) + depth as f32 * folder_peek::LIST_INDENT;
         let message = message.to_string();
         let metrics = self.state.row_metrics;
+        // `ListPeekState.svelte`: a never-selected tree item one level
+        // below its folder.
         let row = div()
             .id(SharedString::from(format!("peek-state-{parent}")))
             .test_support()
+            .role(Role::TreeItem)
+            .aria_label(message.clone())
+            .aria_level(depth + 1)
+            .aria_selected(false)
             .w_full()
             .h(tk.px(metrics.list_entry))
             .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
@@ -831,8 +979,7 @@ impl PaneView {
             .overflow_hidden()
             .child(message.clone().test_text(message));
         let row = self.claim_press(row, cx);
-        self.drop_into(row, parent.to_string(), cx)
-            .into_any_element()
+        probe(self.drop_into(row, parent.to_string(), cx)).into_any_element()
     }
 }
 

@@ -2772,3 +2772,91 @@ fn a_row_insets_gutter_drops_into_a_folder_only_inside_a_peek(cx: &mut TestAppCo
     drop_at(cx, "loose.txt", &beta);
     assert!(fx.root.join("loose.txt").is_file() && !beta.join("loose.txt").exists());
 }
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Review round 1, finding 3 (`folder-peek-spring-load.spec.ts` "holding
+/// over a folder springs it open, Escape closes it, a release on a child
+/// row moves into it"): Escape during a drag closes its springs and
+/// cancels it, so the release moves nothing; the next drag works.
+#[gpui_kit::test]
+fn escape_cancels_a_drag_and_closes_its_springs(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    let before = listing(&alpha);
+    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
+    let over = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, over);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    keys(cx, &fx, "escape");
+    assert!(spring_open(cx, &fx).is_empty(), "Escape closes the springs");
+    assert!(
+        !cx.update(|cx| cx.has_active_drag()),
+        "and cancels the drag"
+    );
+    held_move(cx, &fx, over);
+    advance(cx, &fx, 650);
+    assert!(
+        spring_open(cx, &fx).is_empty(),
+        "a cancelled drag springs nothing"
+    );
+    release(cx, &fx, over);
+    settle(cx, &fx);
+    assert_eq!(listing(&alpha), before, "the release moves nothing");
+    assert!(fx.root.join("zeta.md").is_file());
+    // The next drag springs and drops as usual.
+    hold_drag(cx, &fx, from, over);
+    advance(cx, &fx, 650);
+    let one = centre(cx, &fx, id("entry", &alpha.join("one.txt")));
+    held_move(cx, &fx, one);
+    release(cx, &fx, one);
+    settle(cx, &fx);
+    assert!(alpha.join("zeta.md").is_file(), "then a drop lands");
+}
+
+/// Review round 1, finding 3 (spec "a source deleted elsewhere mid-drag
+/// cancels the drag instead of attempting a move"): when the pane's
+/// refresh drops a dragged row because its file is gone, the drag ends and
+/// the release moves nothing, with no error.
+#[gpui_kit::test]
+fn a_source_deleted_mid_drag_cancels_the_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let toasts = record_toasts(cx, &fx);
+    let alpha = fx.root.join("alpha");
+    let before = listing(&alpha);
+    let zeta = fx.root.join("zeta.md");
+    let from = centre(cx, &fx, id("entry", &zeta));
+    let over = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, over);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    fs::remove_file(&zeta).unwrap();
+    fx.watcher.changed(&fx.root);
+    advance(cx, &fx, 400);
+    assert!(
+        find(cx, &fx, id("entry", &zeta)).is_none(),
+        "the refresh dropped it"
+    );
+    assert!(spring_open(cx, &fx).is_empty(), "no spring");
+    assert!(!cx.update(|cx| cx.has_active_drag()), "the drag ended");
+    let over = centre(cx, &fx, id("entry", &alpha));
+    held_move(cx, &fx, over);
+    release(cx, &fx, over);
+    settle(cx, &fx);
+    assert_eq!(listing(&alpha), before, "the release moves nothing");
+    assert!(
+        toasts.borrow().is_empty(),
+        "no error: {:?}",
+        toasts.borrow()
+    );
+}

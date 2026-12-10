@@ -3860,6 +3860,7 @@ impl Render for PaneView {
         }
         self.restore_graph_focus(window, cx);
         self.drop_orphaned_editor(window, cx);
+        self.cancel_vanished_drag(window, cx);
         let tk = Tokens::get(cx);
         // `--layout-row-height` and Compact density set the rows' pitch
         // (`layoutStore.detailsRowHeight`, #1878).

@@ -71,6 +71,15 @@ pub fn init(store: AppState, cx: &mut App) {
         )
     })
     .detach();
+    // Escape during a drag cancels it, whatever holds focus
+    // (`folder-peek-spring-load.spec.ts`: its springs close and the release
+    // moves nothing). An interceptor, so no Escape binding takes it first.
+    cx.intercept_keystrokes(|ev, window, cx| {
+        if ev.keystroke.key == "escape" && mutations::cancel_drag(window, cx) {
+            cx.stop_propagation();
+        }
+    })
+    .detach();
     theme::load_fonts(cx);
     // `-webkit-font-smoothing: antialiased`: greyscale glyphs everywhere,
     // not the platform's subpixel (ClearType-style) default.

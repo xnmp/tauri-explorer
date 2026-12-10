@@ -158,6 +158,30 @@ impl PaneView {
         })
     }
 
+    /// A dragged entry of this pane's folder that its refresh dropped
+    /// because the file is gone cancels the drag (`folder-peek-spring-load.spec.ts`
+    /// "a source deleted elsewhere mid-drag cancels the drag"), so the
+    /// release attempts no move.
+    pub(super) fn cancel_vanished_drag(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.has_active_drag() {
+            return;
+        }
+        let Some(drag) = crate::ui::app_state::AppState::get(cx).app_drag.as_ref() else {
+            return;
+        };
+        let listed = wire::native(self.state.path());
+        let gone = drag.paths.iter().any(|p| {
+            p.parent() == Some(listed.as_path())
+                && self.state.position_of(&wire::to_wire(p)).is_none()
+                && !p.exists()
+        });
+        if gone {
+            window.defer(cx, |window, cx| {
+                crate::ui::mutations::cancel_drag(window, cx);
+            });
+        }
+    }
+
     /// Where a drop on the inset gutter of the row at `pos` lands
     /// (`peekRowDropTarget`): while springs are open, the row's folder (a
     /// folder row's own, a file row's parent) when it is inside a temporary

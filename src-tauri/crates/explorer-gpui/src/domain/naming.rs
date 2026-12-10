@@ -113,6 +113,15 @@ pub const RENAME_BOX_CHROME: f32 = 14.0;
 /// where the name's did (`margin-left: -7px`: border and padding).
 pub const RENAME_BOX_LEAD: f32 = 7.0;
 
+/// The Details/List box's line: a 13px `<input>`'s `line-height: normal`
+/// in Inter (about 1.21, as the settings search field). With its padding
+/// and border the box is 21.75px tall, 3px past its line each way
+/// (`margin: -3px 0`).
+pub const RENAME_LINE: f32 = 15.75;
+/// The Details/List box's height: its line, `padding: 2px` and a 1px
+/// border above and below.
+pub const RENAME_BOX_HEIGHT: f32 = RENAME_LINE + 2.0 * 2.0 + 2.0 * 1.0;
+
 /// The rename box's width in design px for a draft `text_width` wide
 /// (`autoSizeRename`): Details and List hug the text (+1px for the caret),
 /// 32 to 340px, overflowing the neighbouring columns; Tiles grow to 200px

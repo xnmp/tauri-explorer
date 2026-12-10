@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use edit_field::EditField;
+use edit_field::{EditField, FieldLook};
 use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
@@ -405,6 +405,11 @@ pub struct PaneView {
     /// Tiles: where the rename box starts within its label (logical px),
     /// kept inside the pane from the label's last drawn place.
     tile_edit_left: Rc<Cell<f32>>,
+    /// The clip the floating rename box's anchor sits in (the list's
+    /// scroller, below the Details header), and the clip it was last
+    /// painted in (`edit_field::Clipped`).
+    edit_clip: Rc<Cell<Option<Bounds<Pixels>>>>,
+    edit_painted_clip: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// AI Rename's suggestion for the open rename editor (#215): the
     /// editor it belongs to and the name. Tab or a click takes it.
     rename_hint: Option<(EntityId, String)>,
@@ -613,6 +618,8 @@ impl PaneView {
             edit_input: None,
             edit_text_width: 0.0,
             tile_edit_left: Rc::new(Cell::new(f32::NAN)),
+            edit_clip: Rc::default(),
+            edit_painted_clip: Rc::default(),
             rename_hint: None,
             editor_bounds: Default::default(),
             editor_drawn: Default::default(),
@@ -1870,7 +1877,7 @@ impl PaneView {
                 ))
                 .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
                 .on_action(|_: &crate::ui::actions::Run, _, _| {})
-                .child(div().w(px(200.)).child(field.element(true)))
+                .child(div().w(px(200.)).child(field.element(FieldLook::Framed)))
                 .into_any_element(),
         )
     }
@@ -1995,6 +2002,12 @@ impl PaneView {
         self.column_widths[i]
     }
 
+    /// The clip the floating rename box was last painted in, if one was
+    /// painted (window coordinates).
+    pub fn rename_box_clip(&self) -> Option<Bounds<Pixels>> {
+        self.edit_painted_clip.get()
+    }
+
     /// The open inline editor's text, if one is open.
     pub fn edit_draft(&self, cx: &App) -> Option<String> {
         self.edit_input
@@ -2063,7 +2076,14 @@ impl PaneView {
             // shortcut is the field's, so Ctrl+T / Ctrl+W / Ctrl+Tab never
             // abandon the typed name in a hidden or closed tab.
             .on_action(|_: &crate::ui::actions::Run, _, _| {})
-            .child(field.element(!floating));
+            .child(field.element(if floating {
+                FieldLook::Plain {
+                    line: tk.px(naming::RENAME_LINE),
+                    text: tk.px(13.),
+                }
+            } else {
+                FieldLook::Framed
+            }));
         let hint = hint.zip(self.editor_bounds.get()).map(|(name, at)| {
             let label = format!("\u{2726} {name}");
             deferred(
@@ -2150,6 +2170,20 @@ impl PaneView {
             text: (tk.px(13.), tk.c(|t| t.text_primary)),
         };
         let styled = move |d| look.apply(d);
+        // Drawn after the list, clipped as the list clips its rows: the
+        // anchor reads the clip it sits in as it is laid out.
+        let clip = self.edit_clip.clone();
+        let clip_probe = canvas(
+            move |_, window, _| clip.set(Some(window.content_mask().bounds)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
+        let clipped = |child: AnyElement| edit_field::Clipped {
+            child,
+            mask: self.edit_clip.clone(),
+            painted: self.edit_painted_clip.clone(),
+        };
         match placement {
             EditPlacement::InFlow => field_box.flex_1().children(hint).into_any_element(),
             // `.rename-row`: in the name's place, pulled left by its border
@@ -2162,12 +2196,14 @@ impl PaneView {
                 .min_w_0()
                 .flex()
                 .items_center()
+                .child(clip_probe)
                 .child(
-                    deferred(
+                    deferred(clipped(
                         styled(field_box)
                             .flex_none()
-                            .ml(-tk.px(naming::RENAME_BOX_LEAD)),
-                    )
+                            .ml(-tk.px(naming::RENAME_BOX_LEAD))
+                            .into_any_element(),
+                    ))
                     .with_priority(1),
                 )
                 .children(hint)
@@ -2201,14 +2237,16 @@ impl PaneView {
                             window.refresh();
                         }
                     })
+                    .child(clip_probe)
                     .child(
-                        deferred(
+                        deferred(clipped(
                             styled(field_box)
                                 .absolute()
                                 .top(-tk.px(2.))
                                 .left(px(left))
-                                .line_height(relative(1.4)),
-                        )
+                                .line_height(relative(1.4))
+                                .into_any_element(),
+                        ))
                         .with_priority(1),
                     )
                     .children(hint)

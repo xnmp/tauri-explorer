@@ -423,6 +423,8 @@ pub struct PaneView {
     /// Tiles: where the rename box starts within its label (logical px),
     /// kept inside the pane from the label's last drawn place.
     tile_edit_left: Rc<Cell<f32>>,
+    /// The scroll a Tiles rename box last asked for (`TileReveal`).
+    tile_reveal_asked: Rc<Cell<Option<[Pixels; 2]>>>,
     /// The list's scroller as drawn (its viewport inside every clip
     /// around it: below the Details header, inside the pane), recorded by
     /// [`PaneView::scroller_probe`]: the floating rename box is clipped
@@ -644,6 +646,7 @@ impl PaneView {
             edit_input: None,
             edit_text_width: 0.0,
             tile_edit_left: Rc::new(Cell::new(f32::NAN)),
+            tile_reveal_asked: Rc::default(),
             edit_clip: Rc::default(),
             edit_painted_clip: Rc::default(),
             rename_hint: None,
@@ -2148,12 +2151,24 @@ impl PaneView {
         let bounds = self.editor_bounds.clone();
         let drawn = self.editor_drawn.clone();
         let floating = !matches!(placement, EditPlacement::InFlow);
+        let reveal = matches!(placement, EditPlacement::Tile { .. }).then(|| TileReveal {
+            clip: self.edit_clip.clone(),
+            edge: tk.px(1.),
+            scrolls: [
+                self.rows_scroll.0.borrow().base_handle.clone(),
+                self.peek.tiles_scroll.clone(),
+            ],
+            asked: self.tile_reveal_asked.clone(),
+        });
         let field_box = div()
             .id("rename-editor")
             .test_support()
-            .on_prepaint(move |b, _, _| {
+            .on_prepaint(move |b, window, _| {
                 bounds.set(Some(b));
                 drawn.set((true, drawn.get().1));
+                if let Some(reveal) = &reveal {
+                    reveal.apply(b, window);
+                }
             })
             // A press inside the box is the field's (it places the caret),
             // never its row's: it neither selects, drags nor, by moving the
@@ -2312,6 +2327,7 @@ impl PaneView {
                 let box_width = f32::from(width);
                 let at = self.tile_edit_left.clone();
                 let list = self.list_bounds.clone();
+
                 let left = match at.get() {
                     v if v.is_finite() => v,
                     _ => (label_width - box_width) / 2.0,
@@ -5080,6 +5096,54 @@ impl Render for PaneView {
             .children(miller)
             .children(scm)
             .child(div().flex_1().min_w_0().h_full().child(main))
+    }
+}
+
+/// Scrolls a Tiles rename box into the list's view (PV-a2 review round 3):
+/// it floats below its name and grows as the draft wraps, so on a bottom
+/// row it would pass the scroller's edge, where it is clipped and a press
+/// falls through to the tiles. The WebView's box sits in the scroller,
+/// whose overflow can be scrolled to; here the list scrolls by what it
+/// passes, its top first when it is taller than the list.
+struct TileReveal {
+    /// The list scroller's clip.
+    clip: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The box's edge, drawn outside the bounds its prepaint is given.
+    edge: Pixels,
+    /// The plain grid's and the panel layout's scrolls.
+    scrolls: [ScrollHandle; 2],
+    /// The offsets last asked for: one the list clamped (no room below the
+    /// last row) is not asked again, frame after frame.
+    asked: Rc<Cell<Option<[Pixels; 2]>>>,
+}
+
+impl TileReveal {
+    /// Scrolls so the box, laid out at `edit` this frame, is inside the
+    /// clip from the next.
+    fn apply(&self, edit: Bounds<Pixels>, window: &mut Window) {
+        let Some(clip) = self.clip.get() else {
+            return;
+        };
+        let edit = edit.dilate(self.edge);
+        let by = if edit.top() < clip.top() || edit.size.height > clip.size.height {
+            edit.top() - clip.top()
+        } else if edit.bottom() > clip.bottom() {
+            edit.bottom() - clip.bottom()
+        } else {
+            px(0.)
+        };
+        if by.abs() <= px(0.5) {
+            self.asked.set(None);
+            return;
+        }
+        let wanted = self.scrolls.each_ref().map(|s| s.offset().y - by);
+        if self.asked.replace(Some(wanted)) == Some(wanted) {
+            return;
+        }
+        for (scroll, y) in self.scrolls.iter().zip(wanted) {
+            scroll.set_offset(point(scroll.offset().x, y));
+        }
+        window.refresh();
     }
 }
 

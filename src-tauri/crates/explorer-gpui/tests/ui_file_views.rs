@@ -1133,6 +1133,76 @@ fn a_rename_box_overflows_its_name_cell_to_the_lists_edge(cx: &mut TestAppContex
     }
 }
 
+/// A Tiles rename box that grows past the list's bottom edge (a tile on
+/// the last visible row, and the last row of all) is scrolled into view,
+/// so no part of the live field is clipped and a press on its lower lines
+/// places the caret rather than falling through and committing (PV-a2
+/// review round 3; the WebView's box is absolutely placed in the scroller,
+/// whose overflow can be scrolled to).
+#[gpui_kit::test]
+fn a_tall_tiles_rename_box_is_scrolled_into_view(cx: &mut TestAppContext) {
+    let long = "a-long-tile-name-that-wraps-".repeat(8);
+    for last in [false, true] {
+        let fx = fixture(cx, 60, (720., 520.), |s| s.zoom_level = 100.);
+        let tag = if last {
+            "the last row"
+        } else {
+            "the last visible row"
+        };
+        run(cx, &fx, CommandId::ViewTiles);
+        let list = list_box(cx, &fx);
+        let target = if last {
+            name(59)
+        } else {
+            let shown: Vec<(usize, Bounds<Pixels>)> = (0..60)
+                .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| (i, b)))
+                .filter(|(_, b)| b.bottom() <= list.bottom())
+                .collect();
+            let (i, _) = shown
+                .iter()
+                .max_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap())
+                .expect("a visible tile");
+            name(*i)
+        };
+        if last {
+            keys(cx, &fx, "end");
+        } else {
+            select_name(cx, &fx, &target);
+        }
+        keys(cx, &fx, "f2");
+        type_text(cx, &fx, &long);
+        // The field grows a line a frame; each frame places the box again.
+        let mut edit = find(cx, &fx, "rename-editor").expect("the box");
+        for _ in 0..60 {
+            settle(cx, &fx);
+            let now = find(cx, &fx, "rename-editor").expect("the box");
+            if now == edit {
+                break;
+            }
+            edit = now;
+        }
+        assert!(edit.size.height > px(120.), "{tag}: it grew: {edit:?}");
+        let clip = pane(cx, &fx)
+            .read_with(cx, |p, _| p.rename_box_clip())
+            .expect("painted");
+        assert!(
+            edit.bottom() <= clip.bottom() + px(0.5) && edit.top() >= clip.top() - px(0.5),
+            "{tag}: the whole box shows: {edit:?} in {clip:?}"
+        );
+        click(cx, &fx, point(edit.center().x, edit.bottom() - px(6.)));
+        let p = pane(cx, &fx);
+        assert_eq!(
+            draft(cx, &p).as_deref(),
+            Some(format!("{long}.md").as_str()),
+            "{tag}: still renaming"
+        );
+        assert!(
+            editor_focused(cx, &fx, &p),
+            "{tag}: the field keeps the keyboard"
+        );
+    }
+}
+
 /// A:181: a Tiles rename box is centred 2px above the name, 64 to 200px
 /// wide, then wraps and grows in height (the tile keeps its own); an edge
 /// tile's box stays 8px inside the pane; a line break typed or pasted

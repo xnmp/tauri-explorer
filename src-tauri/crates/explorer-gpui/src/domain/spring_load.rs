@@ -32,6 +32,11 @@ pub struct SpringFolder {
     pub capability: PeekCapability,
     /// Already open as an ordinary (user-expanded) peek.
     pub expanded: bool,
+    /// It is one of the dragged items or lies inside one: a folder never
+    /// springs open over or inside itself. The caller answers it only for
+    /// the folder under the point, so a drag of many items costs nothing
+    /// per move elsewhere.
+    pub dragged: bool,
 }
 
 /// What is under the drag point.
@@ -41,8 +46,6 @@ pub struct SpringObservation {
     /// the point is outside the pane).
     pub anchors: Vec<String>,
     pub folder: Option<SpringFolder>,
-    /// Paths being dragged: a folder never springs open over or inside itself.
-    pub dragged: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -92,11 +95,7 @@ fn candidate(open: &[String], observation: &SpringObservation) -> Option<String>
         PeekCapability::TopLevel if folder.depth != 0 => return None,
         _ => {}
     }
-    if observation
-        .dragged
-        .iter()
-        .any(|source| paths::is_within(&folder.path, source))
-    {
+    if folder.dragged {
         return None;
     }
     if open.len() >= SPRING_CAP || open.contains(&folder.path) {
@@ -155,6 +154,7 @@ mod tests {
             depth,
             capability: PeekCapability::Tree,
             expanded: false,
+            dragged: false,
         }
     }
 
@@ -162,7 +162,6 @@ mod tests {
         SpringEvent::Hover(SpringObservation {
             anchors: anchors.iter().map(|a| a.to_string()).collect(),
             folder,
-            dragged: vec!["/r/file.txt".into()],
         })
     }
 
@@ -242,12 +241,9 @@ mod tests {
         f.capability = PeekCapability::None;
         assert_eq!(step(&idle, over(&["/r/a"], Some(f))).pending, None);
         // A dragged folder never springs over itself or inside itself.
-        let dragged = SpringEvent::Hover(SpringObservation {
-            anchors: vec!["/r/a/n".into()],
-            folder: Some(folder("/r/a/n", 1)),
-            dragged: vec!["/r/a".into()],
-        });
-        assert_eq!(step(&idle, dragged).pending, None);
+        let mut f = folder("/r/a/n", 1);
+        f.dragged = true;
+        assert_eq!(step(&idle, over(&["/r/a/n"], Some(f))).pending, None);
     }
 
     #[test]

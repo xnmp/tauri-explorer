@@ -131,6 +131,8 @@ pub struct PaneState {
     type_ahead_at: Option<Instant>,
     /// Folder Peek: the expanded set, peek listings and their memory.
     pub peek: PeekSession,
+    /// Bumped by every navigation: spring delays armed before it are void.
+    pub spring_epoch: u64,
     capability: PeekCapability,
     /// The projected tree while a peek is open or the filter is on, else
     /// `None` (the flat listing is the tree).
@@ -175,6 +177,7 @@ impl PaneState {
             type_ahead: String::new(),
             type_ahead_at: None,
             peek: PeekSession::default(),
+            spring_epoch: 0,
             capability: PeekCapability::None,
             tree: None,
             peek_now: Instant::now(),
@@ -292,6 +295,7 @@ impl PaneState {
         // Expansions outlive navigation (paths are absolute); their listings
         // are re-read on return. Spring-loaded peeks do not (lesson 1242).
         self.peek.spring = SpringState::default();
+        self.spring_epoch += 1;
         self.peek.drop_filter_scan();
         self.peek.mark_all_stale();
         self.tree = None;
@@ -928,9 +932,15 @@ impl PaneState {
         changed
     }
 
-    /// The folder whose spring delay runs.
-    pub fn spring_pending(&self) -> Option<&str> {
-        self.peek.spring.pending.as_deref()
+    /// The folder whose spring delay runs, and the location epoch it runs
+    /// in (a navigation starts a new one, so a delay armed before it can
+    /// never complete after it).
+    pub fn spring_pending(&self) -> Option<(&str, u64)> {
+        self.peek
+            .spring
+            .pending
+            .as_deref()
+            .map(|p| (p, self.spring_epoch))
     }
 
     /// Whether `path` shows open: a user peek or a spring-loaded one.

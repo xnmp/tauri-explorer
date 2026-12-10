@@ -3118,7 +3118,7 @@ impl PaneView {
         let external_target = target.clone();
         // While a drag runs, every drop target is a spring anchor for the
         // folder it drops into (lesson 1242: identity, not geometry).
-        let el = self.spring_anchor(el, target.clone(), 0.0, cx);
+        let el = self.spring_anchor(el, target.clone(), cx);
         el.drag_over::<EntryDrag>(|s, _, _, cx| {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
         })
@@ -3946,8 +3946,12 @@ impl Render for PaneView {
                 s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(6.0)))
             })
             .on_drop(cx.listener(|this, p: &ExternalPaths, w, cx| {
-                let dest = native(this.state.path());
-                this.drop_external(p.paths().to_vec(), dest, w, cx);
+                // A spring bridge (a gap of a temporary peek) drops into
+                // its folder; elsewhere the listed folder takes it.
+                let dest = this
+                    .spring_bridge_at(w.mouse_position())
+                    .unwrap_or_else(|| this.state.path().to_string());
+                this.drop_external(p.paths().to_vec(), native(&dest), w, cx);
             }))
             .on_drop(cx.listener(|this, d: &bin::TrashDrag, w, cx| {
                 // Bin rows dropped on the listed folder restore into it.
@@ -3955,23 +3959,36 @@ impl Render for PaneView {
                 this.restore_dropped(d, dest, w, cx);
             }))
             .on_drag_move::<EntryDrag>(cx.listener(|this, e: &DragMoveEvent<EntryDrag>, _, cx| {
-                let paths = e.drag(cx).paths.clone();
-                this.spring_drag_move(e.event.position, e.bounds, &paths, cx)
+                let drag = e.drag(cx);
+                let gesture = std::ptr::from_ref(drag) as *const () as usize;
+                let observed =
+                    this.spring_observe(e.event.position, e.bounds, gesture, &drag.paths);
+                if let Some(event) = observed {
+                    this.step_spring(event, cx);
+                }
             }))
             .on_drag_move::<ExternalPaths>(cx.listener(
                 |this, e: &DragMoveEvent<ExternalPaths>, _, cx| {
-                    let paths = e.drag(cx).paths().to_vec();
-                    this.spring_drag_move(e.event.position, e.bounds, &paths, cx)
+                    let drag = e.drag(cx);
+                    let gesture = std::ptr::from_ref(drag) as *const () as usize;
+                    let observed =
+                        this.spring_observe(e.event.position, e.bounds, gesture, drag.paths());
+                    if let Some(event) = observed {
+                        this.step_spring(event, cx);
+                    }
                 },
             ))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 // The listed folder: skip what is already in it, and an
-                // ancestor (a Miller column's entry) that contains it.
+                // ancestor (a Miller column's entry) that contains it. A
+                // spring bridge drops into its temporary peek's folder.
                 crate::ui::mutations::drag_ended(cx);
-                let dest = native(this.state.path());
+                let bridged = this.spring_bridge_at(w.mouse_position());
+                let listed = bridged.is_none();
+                let dest = native(bridged.as_deref().unwrap_or(this.state.path()));
                 let sources: Vec<PathBuf> = mutations::drop_sources(&d.paths, &dest)
                     .into_iter()
-                    .filter(|p| p.parent() != Some(dest.as_path()))
+                    .filter(|p| !listed || p.parent() != Some(dest.as_path()))
                     .collect();
                 if !sources.is_empty() {
                     let origin = this.foreign_origin(d.client);

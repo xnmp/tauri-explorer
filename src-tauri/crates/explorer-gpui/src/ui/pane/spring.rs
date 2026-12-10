@@ -12,12 +12,14 @@
 //! deferred past the drop's own handlers (#1269).
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui_kit::*;
 
 use super::PaneView;
 use crate::domain::marquee::HitItem;
+use crate::domain::navigation::ViewMode;
 use crate::domain::spring_load::{SpringEvent, SpringFolder, SpringObservation, SPRING_LOAD_DELAY};
 use crate::domain::wire;
 
@@ -26,8 +28,20 @@ pub(super) struct PaneSpring {
     /// Drop targets painted this frame during a drag, named by the folder
     /// each drops into.
     pub anchors: Rc<RefCell<Vec<HitItem>>>,
-    /// The running delay: its folder and the timer.
-    timer: Option<(String, Task<()>)>,
+    /// Gaps of temporary peeks painted this frame (the Tiles tile-to-panel
+    /// gap): inside their peek, and they take its drops
+    /// (`[data-spring-bridge]`).
+    pub bridges: Rc<RefCell<Vec<HitItem>>>,
+    /// A List folder's row where it was when its temporary card opened: a
+    /// card that does not fit moves its header to the next column, and the
+    /// vacated slot stays inside the peek and takes its drops
+    /// (`springWrapBridges`), so the pointer is never left over nothing.
+    vacated: Vec<HitItem>,
+    /// The running delay: its folder, location epoch and timer.
+    timer: Option<(String, u64, Task<()>)>,
+    /// The drag the state belongs to (#1269): a hover from another drag
+    /// ends the older one first.
+    gesture: Option<usize>,
 }
 
 fn covers(hit: &HitItem, x: f32, y: f32) -> bool {
@@ -38,38 +52,48 @@ fn covers(hit: &HitItem, x: f32, y: f32) -> bool {
         && y < b.bottom.min(c.bottom)
 }
 
+fn rect_of(b: Bounds<Pixels>) -> crate::domain::marquee::Rect {
+    crate::domain::marquee::Rect::new(
+        f32::from(b.left()),
+        f32::from(b.top()),
+        f32::from(b.right()),
+        f32::from(b.bottom()),
+    )
+}
+
 impl PaneView {
     /// Records `el`'s painted bounds as a spring anchor for `folder` while a
-    /// drag is active; `bridge` (window px) widens it vertically to cover
-    /// a gap that belongs to no element (the Tiles tile-to-panel gap).
+    /// drag is active.
     pub(super) fn spring_anchor<E: gpui_kit::base::ElementExt>(
         &self,
         el: E,
         folder: String,
-        bridge: f32,
         cx: &App,
     ) -> E {
         if !cx.has_active_drag() {
             return el;
         }
         let anchors = self.spring.anchors.clone();
-        el.on_prepaint(move |bounds, window, _| {
-            if bridge <= 0.0 {
-                return Self::record_hit(&anchors, folder, bounds, window);
-            }
-            // A bridge reaches outside its element, so outside the mask the
-            // element clips its own children to; the pane bounds the point.
+        el.on_prepaint(move |bounds, window, _| Self::record_hit(&anchors, folder, bounds, window))
+    }
+
+    /// Records a bridge `reach` window px above and below `el` (a gap that
+    /// belongs to no element) for temporary peek `folder`. It reaches
+    /// outside the mask `el` clips its children to; the pane bounds it.
+    pub(super) fn spring_bridge<E: gpui_kit::base::ElementExt>(
+        &self,
+        el: E,
+        folder: String,
+        reach: f32,
+    ) -> E {
+        let bridges = self.spring.bridges.clone();
+        el.on_prepaint(move |bounds, _, _| {
             let grown = Bounds::from_corners(
-                point(bounds.left(), bounds.top() - px(bridge)),
-                point(bounds.right(), bounds.bottom() + px(bridge)),
+                point(bounds.left(), bounds.top() - px(reach)),
+                point(bounds.right(), bounds.bottom() + px(reach)),
             );
-            let rect = crate::domain::marquee::Rect::new(
-                f32::from(grown.left()),
-                f32::from(grown.top()),
-                f32::from(grown.right()),
-                f32::from(grown.bottom()),
-            );
-            anchors.borrow_mut().push(HitItem {
+            let rect = rect_of(grown);
+            bridges.borrow_mut().push(HitItem {
                 path: folder,
                 bounds: rect,
                 clip: rect,
@@ -77,21 +101,30 @@ impl PaneView {
         })
     }
 
+    /// The temporary peek whose bridge lies under window point `at`.
+    pub(super) fn spring_bridge_at(&self, at: Point<Pixels>) -> Option<String> {
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        self.spring
+            .bridges
+            .borrow()
+            .iter()
+            .chain(&self.spring.vacated)
+            .filter(|h| self.state.is_spring_open(&h.path))
+            .find(|h| covers(h, x, y))
+            .map(|h| h.path.clone())
+    }
+
     /// The observation for a drag at window point `at` (`inside`: the point
-    /// lies over this pane's list).
+    /// lies over this pane's list). `dragged` is read only for the folder
+    /// under the point.
     fn spring_observation(
         &self,
         at: Point<Pixels>,
         inside: bool,
-        dragged: &[std::path::PathBuf],
+        dragged: &[PathBuf],
     ) -> SpringObservation {
-        let dragged = dragged.iter().map(|p| wire::to_wire(p)).collect();
         if !inside {
-            return SpringObservation {
-                anchors: Vec::new(),
-                folder: None,
-                dragged,
-            };
+            return SpringObservation::default();
         }
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         let rows: Vec<String> = self
@@ -104,11 +137,17 @@ impl PaneView {
             .collect();
         let folder = rows.iter().find_map(|path| {
             let place = self.state.place_of(path)?;
-            place.is_dir.then(|| SpringFolder {
-                path: path.clone(),
-                depth: place.depth,
-                capability: self.state.capability(),
-                expanded: self.state.is_expanded(path),
+            place.is_dir.then(|| {
+                // A folder is a dragged item or inside one (whole
+                // components, as `paths::is_within`).
+                let native = wire::native(path);
+                SpringFolder {
+                    path: path.clone(),
+                    depth: place.depth,
+                    capability: self.state.capability(),
+                    expanded: self.state.is_expanded(path),
+                    dragged: dragged.iter().any(|source| native.starts_with(source)),
+                }
             })
         });
         let mut anchors = rows;
@@ -117,68 +156,149 @@ impl PaneView {
                 .anchors
                 .borrow()
                 .iter()
+                .chain(self.spring.bridges.borrow().iter())
                 .filter(|h| covers(h, x, y))
                 .map(|h| h.path.clone()),
         );
-        SpringObservation {
-            anchors,
-            folder,
-            dragged,
-        }
+        anchors.extend(
+            self.spring
+                .vacated
+                .iter()
+                .filter(|h| covers(h, x, y))
+                .map(|h| h.path.clone()),
+        );
+        SpringObservation { anchors, folder }
     }
 
     /// A drag moved over the window (any pane's listener sees it: each pane
     /// steps its own peeks): an in-window drag, or files dragged in from
-    /// the OS (`ExternalPaths`), which spring folders open too.
-    pub(super) fn spring_drag_move(
+    /// the OS (`ExternalPaths`), which spring folders open too. `gesture`
+    /// names the drag. Returns the event to step, if any.
+    pub(super) fn spring_observe(
         &mut self,
         at: Point<Pixels>,
         pane: Bounds<Pixels>,
-        dragged: &[std::path::PathBuf],
-        cx: &mut Context<Self>,
-    ) {
+        gesture: usize,
+        dragged: &[PathBuf],
+    ) -> Option<SpringEvent> {
         let inside = pane.contains(&at);
         if !inside && self.state.peek.spring.is_idle() {
-            return;
+            return None;
         }
-        let observation = self.spring_observation(at, inside, dragged);
-        self.step_spring(SpringEvent::Hover(observation), cx);
+        if self.spring.gesture != Some(gesture) {
+            // A newer drag: whatever an older one left open (a pane hidden
+            // when it ended) closes first; this drag's hovers follow.
+            self.spring.gesture = Some(gesture);
+            if !self.state.peek.spring.is_idle() {
+                return Some(SpringEvent::End);
+            }
+        }
+        Some(SpringEvent::Hover(
+            self.spring_observation(at, inside, dragged),
+        ))
     }
 
     /// The drag ended (a drop anywhere, a cancel): every temporary peek
     /// closes.
     pub(super) fn end_spring(&mut self, cx: &mut Context<Self>) {
+        if !cx.has_active_drag() {
+            self.spring.gesture = None;
+        }
         if !self.state.peek.spring.is_idle() {
             self.step_spring(SpringEvent::End, cx);
         }
     }
 
-    fn step_spring(&mut self, event: SpringEvent, cx: &mut Context<Self>) {
+    pub(super) fn step_spring(&mut self, event: SpringEvent, cx: &mut Context<Self>) {
+        let elapsed = matches!(event, SpringEvent::Elapsed(_));
+        let was_flat = self.state.tree().is_none();
         let changed = self.state.spring(event);
         self.arm_spring(cx);
-        if changed {
-            self.pump_peeks(cx);
-            cx.notify();
+        if !changed {
+            return;
+        }
+        if elapsed {
+            self.remember_vacated();
+        }
+        // Forget what only temporary peeks used.
+        let state = &self.state;
+        self.spring
+            .vacated
+            .retain(|h| state.is_spring_open(&h.path));
+        self.peek.card_scroll.retain(|p, _| state.is_open(p));
+        self.peek.panel_scroll.retain(|p, _| state.is_open(p));
+        self.keep_tiles_scroll(was_flat);
+        self.pump_peeks(cx);
+        cx.notify();
+    }
+
+    /// A List folder's row as painted when its card opened (see `vacated`).
+    fn remember_vacated(&mut self) {
+        if self.state.view != ViewMode::List {
+            return;
+        }
+        let Some(newest) = self.state.peek.spring.open.last().cloned() else {
+            return;
+        };
+        let row = self
+            .marquee
+            .hits
+            .borrow()
+            .iter()
+            .find(|h| h.path == newest)
+            .cloned();
+        self.spring.vacated.extend(row);
+    }
+
+    /// Tiles draws a plain grid without peeks and the panel layout with
+    /// them, each with its own scroll: a spring that switches between them
+    /// carries the offset across, so the hovered tile stays under the
+    /// pointer.
+    fn keep_tiles_scroll(&mut self, was_flat: bool) {
+        if self.state.view != ViewMode::Tiles {
+            return;
+        }
+        let flat = self.state.tree().is_none();
+        let panels = self.peek.tiles_scroll.clone();
+        let rows = self.rows_scroll.0.borrow().base_handle.clone();
+        match (was_flat, flat) {
+            (true, false) => panels.set_offset(rows.offset()),
+            (false, true) => rows.set_offset(panels.offset()),
+            _ => {}
         }
     }
 
     /// Keeps one timer for the folder whose delay runs.
     fn arm_spring(&mut self, cx: &mut Context<Self>) {
-        let pending = self.state.spring_pending().map(str::to_string);
-        if self.spring.timer.as_ref().map(|(p, _)| p) == pending.as_ref() {
+        let pending = self
+            .state
+            .spring_pending()
+            .map(|(p, epoch)| (p.to_string(), epoch));
+        let running = self
+            .spring
+            .timer
+            .as_ref()
+            .map(|(p, epoch, _)| (p.clone(), *epoch));
+        if running == pending {
             return;
         }
-        self.spring.timer = pending.map(|path| {
+        self.spring.timer = pending.map(|(path, epoch)| {
             let target = path.clone();
             let task = cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(SPRING_LOAD_DELAY).await;
                 this.update(cx, |this, cx| {
                     this.spring.timer = None;
-                    this.step_spring(SpringEvent::Elapsed(target), cx);
+                    // A drag that ended unseen (this pane was hidden) opens
+                    // nothing.
+                    if cx.has_active_drag() {
+                        this.step_spring(SpringEvent::Elapsed(target), cx);
+                    } else {
+                        this.end_spring(cx);
+                    }
                 })
                 .ok();
             });
-            (path, task)
+            (path, epoch, task)
         });
     }
 
@@ -188,6 +308,7 @@ impl PaneView {
     /// without a release seen here ends now.
     pub(super) fn render_spring(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.spring.anchors.borrow_mut().clear();
+        self.spring.bridges.borrow_mut().clear();
         if self.state.peek.spring.is_idle() {
             return None;
         }

@@ -757,8 +757,8 @@ impl PaneView {
         // A temporary panel's gap to its tile belongs to no element: a
         // bridge keeps it inside the peek (`[data-spring-bridge]`).
         let panel = if self.state.is_spring_open(&target) {
-            let bridge = tile_panels::BAND_GAP * Tokens::get(cx).scale;
-            self.spring_anchor(panel, target.clone(), bridge, cx)
+            let reach = tile_panels::BAND_GAP * Tokens::get(cx).scale;
+            self.spring_bridge(panel, target.clone(), reach)
         } else {
             panel
         };

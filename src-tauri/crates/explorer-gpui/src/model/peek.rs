@@ -194,18 +194,20 @@ impl PeekSession {
 
     fn evict(&mut self) {
         // Spring-loaded peeks are open too: their listings stay while shown.
-        let open = self.open_folders().into_owned();
-        if self.listings.len() <= LISTING_CACHE + open.len() {
+        let (expanded, spring) = (&self.expanded, &self.spring);
+        let is_open = |p: &str| expanded.contains(p) || spring.is_open(p);
+        let open = expanded.len() + spring.open.iter().filter(|p| !expanded.contains(p)).count();
+        if self.listings.len() <= LISTING_CACHE + open {
             return;
         }
         let mut closed: Vec<(u64, String)> = self
             .listings
             .iter()
-            .filter(|(p, l)| !open.contains(p) && l.pending.is_none())
+            .filter(|(p, l)| !is_open(p) && l.pending.is_none())
             .map(|(p, l)| (l.used, p.clone()))
             .collect();
         closed.sort();
-        let excess = self.listings.len() - (LISTING_CACHE + open.len());
+        let excess = self.listings.len() - (LISTING_CACHE + open);
         for (_, path) in closed.into_iter().take(excess) {
             self.listings.remove(&path);
         }

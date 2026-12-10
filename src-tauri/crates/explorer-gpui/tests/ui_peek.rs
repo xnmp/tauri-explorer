@@ -1640,7 +1640,8 @@ fn holding_a_drag_on_a_folder_springs_its_peek_open_and_a_drop_inside_lands_ther
             held_move(cx, &fx, gap);
             assert_eq!(spring_open(cx, &fx), [s(&alpha)], "the band gap keeps it");
         }
-        // Into the peek: it stays open, and the drop lands in its folder.
+        // Into the peek: it stays open, and the drop lands in its folder
+        // (in Tiles, dropped on the gap's bridge on the way back).
         let inside = centre(cx, &fx, surface);
         held_move(cx, &fx, inside);
         assert_eq!(
@@ -1648,7 +1649,16 @@ fn holding_a_drag_on_a_folder_springs_its_peek_open_and_a_drop_inside_lands_ther
             [s(&alpha)],
             "{view:?}: inside keeps it"
         );
-        release(cx, &fx, inside);
+        let drop_at = if child == "tile-panel" {
+            let tile = bounds(cx, &fx, id("entry", &alpha));
+            let panel = bounds(cx, &fx, id("tile-panel", &alpha));
+            let gap = point(tile.center().x, (tile.bottom() + panel.top()) / 2.);
+            held_move(cx, &fx, gap);
+            gap
+        } else {
+            inside
+        };
+        release(cx, &fx, drop_at);
         settle(cx, &fx);
         assert!(alpha.join(file).is_file(), "{view:?}: dropped into alpha");
         assert!(
@@ -1736,6 +1746,10 @@ fn panels_do_not_nest_and_nothing_springs_with_folder_peek_off(cx: &mut TestAppC
     hold_drag(cx, &fx, beta, point(beta.x + px(30.), beta.y));
     advance(cx, &fx, 650);
     assert!(spring_open(cx, &fx).is_empty(), "never over itself");
+    // The same drag springs another folder: the refusal was the rule.
+    move_onto(cx, &fx, id("entry", &alpha));
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)], "positive control");
     release(cx, &fx, point(px(5.), px(5.)));
     settle(cx, &fx);
     // Folder Peek off.
@@ -1839,4 +1853,118 @@ fn tiles_panel_edges_fade_only_where_tiles_are_scrolled_past(cx: &mut TestAppCon
     assert!(find(cx, &fx, id("tile-panel", &alpha)).is_some());
     assert!(find(cx, &fx, id("tile-panel-fade-bottom", &alpha)).is_none());
     assert!(find(cx, &fx, id("tile-panel-fade-top", &alpha)).is_none());
+}
+
+fn many_folders(root: &Path) {
+    for i in 0..80 {
+        fs::create_dir(root.join(format!("d{i:02}"))).unwrap();
+        fs::write(root.join(format!("d{i:02}/x.txt")), "").unwrap();
+    }
+}
+
+/// Review finding (lesson 1242: a spring open must never move the hovered
+/// element out from under the pointer): a List folder in a column's last
+/// row opens its card in the next column; its vacated slot stays inside the
+/// peek, so the peek does not close and reopen under a resting pointer,
+/// and a drop there lands in the folder (`springWrapBridges`).
+#[gpui_kit::test]
+fn a_list_folder_whose_card_wraps_stays_open_and_takes_the_drop_in_its_old_slot(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(cx, many_folders);
+    run(cx, &fx, CommandId::ViewList);
+    // The folder in the first column's last row.
+    let names: Vec<PathBuf> = (0..80).map(|i| fx.root.join(format!("d{i:02}"))).collect();
+    let mut bottom = None;
+    for pair in names.windows(2) {
+        let (a, b) = (
+            find(cx, &fx, id("entry", &pair[0])),
+            find(cx, &fx, id("entry", &pair[1])),
+        );
+        if let (Some(a), Some(b)) = (a, b) {
+            if b.left() > a.right() {
+                bottom = Some(pair[0].clone());
+                break;
+            }
+        }
+    }
+    let folder = bottom.expect("a column ends at a folder");
+    // Drag the folder above it in its column.
+    let index: usize = s(&folder)[s(&folder).len() - 2..].parse().unwrap();
+    let source = fx.root.join(format!("d{:02}", index - 1));
+    let from = centre(cx, &fx, id("entry", &source));
+    let over = centre(cx, &fx, id("entry", &folder));
+    hold_drag(cx, &fx, from, over);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&folder)]);
+    let header = bounds(cx, &fx, id("entry", &folder));
+    assert!(
+        !header.contains(&over),
+        "the card wrapped: {header:?} {over:?}"
+    );
+    // The pointer rests on the vacated slot: no close, no reopen.
+    held_move(cx, &fx, over);
+    advance(cx, &fx, 650);
+    held_move(cx, &fx, over);
+    assert_eq!(spring_open(cx, &fx), [s(&folder)], "it stays open");
+    release(cx, &fx, over);
+    settle(cx, &fx);
+    assert!(
+        folder.join(source.file_name().unwrap()).is_dir(),
+        "dropped into the folder"
+    );
+}
+
+/// Review finding: Tiles draws its plain grid and its panel layout with
+/// two scrolls; a spring from a scrolled plain grid kept the hovered tile
+/// under the pointer only once both share the offset.
+#[gpui_kit::test]
+fn a_tiles_spring_from_a_scrolled_grid_keeps_the_hovered_tile_in_place(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, many_folders);
+    run(cx, &fx, CommandId::ViewTiles);
+    let list = bounds(cx, &fx, "pane-1");
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::ScrollEvent {
+        position: list.center(),
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-600.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        source: Default::default(),
+    });
+    settle(cx, &fx);
+    let target = (0..80)
+        .map(|i| fx.root.join(format!("d{i:02}")))
+        .skip(1)
+        .find(|p| {
+            find(cx, &fx, id("entry", p))
+                .is_some_and(|b| b.top() > list.top() + px(150.) && b.bottom() < list.bottom())
+        })
+        .expect("a folder shown mid-grid");
+    let before = bounds(cx, &fx, id("entry", &target));
+    let first = fx.root.join("d00");
+    assert!(
+        find(cx, &fx, id("entry", &first)).is_none_or(|b| b.bottom() < list.top()),
+        "the grid is scrolled"
+    );
+    // Drag the folder before it (beside it in the grid) onto it.
+    let index: usize = s(&target)[s(&target).len() - 2..].parse().unwrap();
+    let source = fx.root.join(format!("d{:02}", index - 1));
+    let from = centre(cx, &fx, id("entry", &source));
+    hold_drag(cx, &fx, from, before.center());
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&target)]);
+    let after = bounds(cx, &fx, id("entry", &target));
+    // The two layouts place a row within a few pixels of each other; the
+    // scroll jumped to the top before.
+    assert!(
+        near(after.top(), before.top(), 6.0),
+        "{before:?} -> {after:?}"
+    );
+    held_move(cx, &fx, before.center());
+    assert_eq!(
+        spring_open(cx, &fx),
+        [s(&target)],
+        "still under the pointer"
+    );
+    release(cx, &fx, point(px(5.), px(5.)));
 }

@@ -345,13 +345,9 @@ impl PaneView {
         let label: AnyElement = if editing {
             // The name's own block stays (the tile keeps its height); the
             // box floats over it (A:181).
-            let label_width =
-                tile_width * tk.scale - 2.0 * f32::from(tk.px(self.state.tile_layout.inset_x));
             self.edit_input
                 .as_ref()
-                .map(|(field, _)| {
-                    self.editor(field, super::EditPlacement::Tile { label_width }, cx)
-                })
+                .map(|(field, _)| self.editor(field, super::EditPlacement::Tile, cx))
                 .unwrap_or_else(|| div().into_any_element())
         } else {
             // `.name-tiles`: two lines at most, broken as the WebView breaks

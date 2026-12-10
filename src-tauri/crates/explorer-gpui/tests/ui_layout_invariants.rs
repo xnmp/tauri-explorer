@@ -599,6 +599,147 @@ const LAYOUTS: &[&str] = &[
     "soft-cards",
 ];
 
+// ── The rename box (batch RN) ─────────────────────────────────────────────
+
+/// The rename box open over `name` in the single pane, as last drawn: the
+/// box, the part of it that shows (its list clips it), where its text
+/// starts, and its drawn lines.
+struct RenameBox {
+    rect: Rect,
+    shown: Rect,
+    text_start: Option<Rect>,
+    lines: Vec<String>,
+    list: Rect,
+}
+
+fn rename_box(cx: &mut TestAppContext, fx: &Fixture) -> RenameBox {
+    let pane = panes(cx, fx).remove(0);
+    let id = pane.read_with(cx, |p, _| p.id);
+    let scope = format!("pane-{id}");
+    cx.update_window(fx.handle, |_, w, cx| {
+        let seen = layout::observed(w, &scope);
+        let rect = |id: &str| seen.iter().find(|o| o.id() == id).map(|o| o.rect);
+        let p = pane.read(cx);
+        let edit = rect("rename-editor").expect("the rename box is drawn");
+        let clip = p.rename_box_clip().map(Rect::of).expect("painted");
+        RenameBox {
+            rect: edit,
+            shown: edit.intersect(&clip).expect("some of it shows"),
+            text_start: p.edit_text_start(cx).map(Rect::of),
+            lines: p.edit_lines(cx).expect("open"),
+            list: rect(&scope).expect("the list"),
+        }
+    })
+    .unwrap()
+}
+
+/// RN: the rename box in Details, List and Tiles at pane widths from 360px
+/// to 1920px, 50/100/150% zoom, over a short, a long and a 200-character
+/// name. Tiles: 64-200px wide, kept 8px inside the pane, exactly as tall
+/// as its wrapped lines. Details and List: one 21.75px line, 32-340px,
+/// what shows of it inside the list, its text inside it. Either way the
+/// rows and tiles under it keep their invariants.
+#[gpui_kit::test]
+fn the_rename_box_holds_its_invariants(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::naming;
+    let fx = fixture(cx, false, false);
+    let dir = fx.root.join("rename");
+    fs::create_dir_all(&dir).unwrap();
+    let long = "Quarterly Report Final v2 (copy) - reviewed by legal and finance.docx";
+    let huge = format!("{}.png", "wide-".repeat(39));
+    assert_eq!(huge.chars().count(), 199);
+    let huge = format!("W{huge}");
+    let names = ["a.md", long, huge.as_str()];
+    for n in names {
+        fs::write(dir.join(n), "").unwrap();
+    }
+    let target = wire(&dir);
+    each_pane(cx, &fx, |p, _, cx| p.navigate(&target, cx));
+    settle(cx, &fx);
+    let widths: &[f32] = match sweep() {
+        Sweep::Sample => &[360., 900., 1920.],
+        _ => &[360., 480., 640., 900., 1280., 1920.],
+    };
+    let mut checks = 0;
+    for mode in [Mode::Details, Mode::List, Mode::Tiles] {
+        set_mode(cx, &fx, mode);
+        settle(cx, &fx);
+        for zoom in [50u32, 100, 150] {
+            cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+            let z = zoom as f32 / 100.;
+            for &width in widths {
+                let got = size_panes(cx, &fx, width);
+                for name in names {
+                    let path = wire(&dir.join(name));
+                    each_pane(cx, &fx, |p, w, cx| {
+                        p.state.selection.select_only(path.clone());
+                        p.state.selection.set_cursor(path.clone());
+                        p.run(CommandId::Rename, w, cx);
+                    });
+                    settle(cx, &fx);
+                    let tag = format!(
+                        "{mode:?}, zoom {zoom}%, pane {got:.0}px, {}",
+                        name.chars().take(24).collect::<String>()
+                    );
+                    let b = rename_box(cx, &fx);
+                    assert_eq!(b.lines.concat(), name, "{tag}: the draft");
+                    let mut s = Surface::new(format!("rename box ({tag})"), b.list, Axis::Y);
+                    let item = if mode == Mode::Tiles {
+                        let w = b.rect.width();
+                        assert!(
+                            w >= naming::RENAME_TILE_MIN * z - 1.0
+                                && w <= naming::RENAME_TILE_MAX * z + 1.0,
+                            "{tag}: 64-200px: {:?}",
+                            b.rect
+                        );
+                        // The line is drawn at whole device px.
+                        let line = (naming::RENAME_TILE_LINE * z).round().max(1.0);
+                        let tall = 6.0 * z + line * b.lines.len() as f32;
+                        assert!(
+                            (b.rect.height() - tall).abs() <= 1.5,
+                            "{tag}: as tall as its {} lines: {:?}",
+                            b.lines.len(),
+                            b.rect
+                        );
+                        // `autoSizeRename`'s nudge: 8px inside the pane.
+                        s.content =
+                            Rect::new(b.list.x0 + 8.0, b.list.y0, b.list.x1 - 8.0, b.list.y1);
+                        s.node("rename-editor", Role::Item, b.rect, None)
+                    } else {
+                        // Each edge and line rounds to device px.
+                        assert!(
+                            (b.rect.height() - naming::RENAME_BOX_HEIGHT * z).abs() <= 1.5,
+                            "{tag}: one line: {:?}",
+                            b.rect
+                        );
+                        assert!(
+                            b.rect.width() <= 340. * z + 1.0 && b.rect.width() >= 32. * z - 1.0,
+                            "{tag}: 32-340px: {:?}",
+                            b.rect
+                        );
+                        s.node("rename-editor", Role::Item, b.shown, None)
+                    };
+                    if let Some(t) = b.text_start {
+                        // Its first character, inside the box (a long
+                        // draft in one line scrolls to its caret).
+                        if t.x0 >= b.rect.x0 {
+                            s.node("rename-text", Role::Part, t, Some(item));
+                        }
+                    }
+                    layout::assert_clean(&s, &tag);
+                    for pane_surface in surfaces(cx, &fx) {
+                        layout::assert_clean(&pane_surface, &tag);
+                    }
+                    checks += 1;
+                    cx.simulate_keystrokes(fx.handle, "escape");
+                    settle(cx, &fx);
+                }
+            }
+        }
+    }
+    eprintln!("rename sweep: {checks} configurations");
+}
+
 /// Switches every pane's view (no settle).
 fn set_mode(cx: &mut TestAppContext, fx: &Fixture, mode: Mode) {
     let layers = u8::from(mode == Mode::Miller) * 2;

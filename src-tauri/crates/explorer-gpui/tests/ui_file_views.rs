@@ -1274,6 +1274,256 @@ fn a_tiles_rename_box_is_centred_and_wraps_past_200px(cx: &mut TestAppContext) {
     keys(cx, &fx, "escape");
 }
 
+/// One typed character as the platform delivers it (handled, its effects
+/// flushed), then exactly one frame: what the user sees on the keystroke's
+/// own frame. Nothing settles, so a box that puts itself right a frame
+/// later is caught.
+fn type_one_frame(cx: &mut TestAppContext, fx: &Fixture, ch: char) {
+    let text = ch.to_string();
+    with_window(cx, fx, move |w, cx| {
+        let mut key = gpui_kit::Keystroke::parse_with_os(&text, cx.platform_info().os).unwrap();
+        key.key_char = Some(text.clone());
+        w.dispatch_keystroke(key, cx);
+    });
+    with_window(cx, fx, |w, cx| w.render_frame(cx));
+}
+
+fn edit_lines(cx: &mut TestAppContext, p: &Entity<PaneView>) -> Vec<String> {
+    p.read_with(cx, |p, cx| p.edit_lines(cx))
+        .expect("an open editor")
+}
+
+/// The Tiles files around `hylian-crest.png`, so its tile has neighbours.
+fn crest_fixture(cx: &mut TestAppContext, zoom: f64) -> Fixture {
+    fixture_with(
+        cx,
+        |root| {
+            for n in [
+                "aa-moss.png",
+                "bb-reed.png",
+                "hylian-crest.png",
+                "kk-fern.png",
+                "zz-pine.png",
+            ] {
+                fs::write(root.join(n), "x").unwrap();
+            }
+        },
+        (1100., 640.),
+        |s| s.zoom_level = zoom,
+    )
+}
+
+/// RN (the user's recording: renaming `hylian-crest.png` in Tiles): on the
+/// frame of every keystroke the box stays centred on its tile (the
+/// WebView's `left: 50%; translateX(-50%)`), so it never jumps sideways;
+/// it is as wide as `autoSizeRename` makes it for that draft (64-200px,
+/// growing evenly both ways, never narrower than before); a name that fits
+/// stays on one line, so `png` is never broken; its height never changes;
+/// and while its width holds, nothing about it moves.
+#[gpui_kit::test]
+fn a_tiles_rename_box_holds_still_on_every_keystroke(cx: &mut TestAppContext) {
+    for zoom in [100f64, 150.] {
+        let fx = crest_fixture(cx, zoom);
+        let z = zoom as f32 / 100.;
+        run(cx, &fx, CommandId::ViewTiles);
+        let tile = entry(cx, &fx, "hylian-crest.png").expect("the tile");
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        let anchor = find(cx, &fx, "rename-anchor").expect("the name's place");
+        let opened = find(cx, &fx, "rename-editor").expect("the box");
+        assert_eq!(
+            edit_lines(cx, &p),
+            ["hylian-crest.png"],
+            "{zoom}%: opens on one line"
+        );
+        // The first keystroke replaces the selected stem: `h.png`.
+        let mut last: Option<Bounds<Pixels>> = None;
+        for (i, ch) in "hylian-crest".chars().enumerate() {
+            type_one_frame(cx, &fx, ch);
+            let tag = format!("{zoom}%, keystroke {i} ({ch:?})");
+            let now = find(cx, &fx, "rename-editor").expect("the box");
+            let (text, first, settled) =
+                p.read_with(cx, |p, _| p.rename_box_first_drawn()).unwrap();
+            assert_eq!(Some(text), draft(cx, &p), "{tag}");
+            assert_eq!(
+                first, settled,
+                "{tag}: drawn in its place on the keystroke's own frame"
+            );
+            let lines = edit_lines(cx, &p);
+            assert_eq!(lines.len(), 1, "{tag}: one line, png kept whole: {lines:?}");
+            assert!(
+                near(now.center().x, anchor.center().x, 0.5),
+                "{tag}: centred on its tile: {now:?} on {anchor:?}"
+            );
+            assert!(
+                near(now.top(), opened.top(), 0.5),
+                "{tag}: no vertical move"
+            );
+            assert!(
+                near(now.size.height, opened.size.height, 0.5),
+                "{tag}: one line tall: {now:?}"
+            );
+            assert!(
+                now.size.width >= px(64. * z) - px(0.5) && now.size.width <= px(200. * z) + px(0.5),
+                "{tag}: 64-200px: {now:?}"
+            );
+            if let Some(last) = last {
+                assert!(
+                    now.size.width >= last.size.width - px(0.5),
+                    "{tag}: a longer draft never narrows the box: {last:?} then {now:?}"
+                );
+                if near(now.size.width, last.size.width, 0.5) {
+                    assert_eq!(now, last, "{tag}: the same width, the same box");
+                }
+            }
+            if now.size.width <= tile.size.width {
+                assert!(
+                    now.left() >= tile.left() - px(0.5) && now.right() <= tile.right() + px(0.5),
+                    "{tag}: as narrow as its tile, it stays on it: {now:?} in {tile:?}"
+                );
+            }
+            last = Some(now);
+        }
+        assert_eq!(draft(cx, &p).as_deref(), Some("hylian-crest.png"));
+        // The text lays out as wide as the widest box, but only the box
+        // takes a press: one just past its edge is a press elsewhere,
+        // which ends the edit (`EntryName.svelte`'s pointerdown).
+        let edge = last.unwrap();
+        click(cx, &fx, point(edge.right() + px(12. * z), edge.center().y));
+        assert_eq!(
+            draft(cx, &p),
+            None,
+            "{zoom}%: a press past the box ends the edit"
+        );
+    }
+}
+
+/// RN, Details and List: on every keystroke's own frame the one-line box
+/// keeps its left edge and height and grows only rightward (32-340px,
+/// `autoSizeRename`), and the draft's first character stays where it was
+/// (its text never scrolls while the box can still grow to fit it).
+#[gpui_kit::test]
+fn a_row_rename_box_holds_still_on_every_keystroke(cx: &mut TestAppContext) {
+    for zoom in [100f64, 150.] {
+        for view in [CommandId::ViewDetails, CommandId::ViewList] {
+            let fx = crest_fixture(cx, zoom);
+            let z = zoom as f32 / 100.;
+            run(cx, &fx, view);
+            select_name(cx, &fx, "hylian-crest.png");
+            keys(cx, &fx, "f2");
+            let p = pane(cx, &fx);
+            let opened = find(cx, &fx, "rename-editor").expect("the box");
+            let start = p.read_with(cx, |p, cx| p.edit_text_start(cx)).unwrap();
+            let mut last = opened;
+            for (i, ch) in "hylian-crest of the kingdom, kept whole"
+                .chars()
+                .enumerate()
+            {
+                type_one_frame(cx, &fx, ch);
+                let tag = format!("{view:?} at {zoom}%, keystroke {i} ({ch:?})");
+                let now = find(cx, &fx, "rename-editor").expect("the box");
+                let (_, first, settled) =
+                    p.read_with(cx, |p, _| p.rename_box_first_drawn()).unwrap();
+                assert_eq!(first, settled, "{tag}: drawn in its place on its own frame");
+                assert!(
+                    near(now.left(), opened.left(), 0.5),
+                    "{tag}: {now:?} from {opened:?}"
+                );
+                assert!(near(now.top(), opened.top(), 0.5), "{tag}: {now:?}");
+                assert!(
+                    near(now.size.height, opened.size.height, 0.5),
+                    "{tag}: {now:?}"
+                );
+                assert!(
+                    now.size.width >= px(32. * z) - px(0.5)
+                        && now.size.width <= px(340. * z) + px(0.5),
+                    "{tag}: 32-340px: {now:?}"
+                );
+                if i > 0 {
+                    assert!(
+                        now.size.width >= last.size.width - px(0.5),
+                        "{tag}: never narrows: {last:?} then {now:?}"
+                    );
+                }
+                if now.size.width < px(340. * z) - px(1.) {
+                    let at = p.read_with(cx, |p, cx| p.edit_text_start(cx)).unwrap();
+                    assert!(
+                        near(at.left(), start.left(), 0.5),
+                        "{tag}: the text does not scroll: {at:?} from {start:?}"
+                    );
+                }
+                last = now;
+            }
+            assert!(near(last.size.width, px(340. * z), 1.0), "capped: {last:?}");
+            keys(cx, &fx, "escape");
+        }
+    }
+}
+
+/// RN: a name too long for 200px wraps as the WebView's textarea does
+/// (`word-break: break-word`): between words, the extension kept whole;
+/// and on every keystroke's own frame the box is exactly as tall as its
+/// lines (`overflow: hidden`, height grown to fit): never a line short of
+/// its text, which is when the user saw a stray scrollbar thumb.
+#[gpui_kit::test]
+fn a_long_tiles_rename_wraps_between_words(cx: &mut TestAppContext) {
+    let fx = crest_fixture(cx, 100.);
+    run(cx, &fx, CommandId::ViewTiles);
+    select_name(cx, &fx, "hylian-crest.png");
+    keys(cx, &fx, "f2");
+    let p = pane(cx, &fx);
+    let one = find(cx, &fx, "rename-editor").unwrap();
+    let line = one.size.height - px(2. * 2. + 2.);
+    assert!(near(line, px(18.2), 0.5), "a 1.4 line at 13px: {one:?}");
+    // The stem is selected: typing replaces it, `.png` stays.
+    for ch in "summer holiday photos from the old lake house".chars() {
+        type_one_frame(cx, &fx, ch);
+        let lines = edit_lines(cx, &p);
+        let now = find(cx, &fx, "rename-editor").unwrap();
+        let (_, first, last) = p.read_with(cx, |p, _| p.rename_box_first_drawn()).unwrap();
+        assert_eq!(
+            first, last,
+            "{ch:?}: drawn in its place on the keystroke's own frame"
+        );
+        assert!(
+            near(
+                now.size.height,
+                one.size.height + line * (lines.len() - 1) as f32,
+                1.0
+            ),
+            "{ch:?}: as tall as its lines: {now:?} for {lines:?}"
+        );
+        assert!(near(now.center().x, one.center().x, 0.5), "{ch:?}: centred");
+    }
+    let lines = edit_lines(cx, &p);
+    assert!(lines.len() >= 2, "it wraps: {lines:?}");
+    for l in &lines[..lines.len() - 1] {
+        assert!(l.ends_with(' '), "broken between words: {lines:?}");
+    }
+    assert!(lines.last().unwrap().ends_with("house.png"), "{lines:?}");
+    let box_ = find(cx, &fx, "rename-editor").unwrap();
+    assert!(near(box_.size.width, px(200.), 0.5), "{box_:?}");
+    // A draft past the longest name a file can have (255 bytes; it is
+    // refused on commit), in wide letters: every line shows, the box never
+    // scrolls (no row cap short of it).
+    keys(cx, &fx, "ctrl-a");
+    type_text(cx, &fx, &format!("{}.png", "W".repeat(400)));
+    let lines = edit_lines(cx, &p);
+    let tall = find(cx, &fx, "rename-editor").unwrap();
+    assert!(lines.len() > 12, "{} lines", lines.len());
+    assert!(
+        near(
+            tall.size.height,
+            one.size.height + line * (lines.len() - 1) as f32,
+            1.0
+        ),
+        "every line shows: {tall:?} for {} lines",
+        lines.len()
+    );
+    keys(cx, &fx, "escape");
+}
+
 /// A:181: a rename kept across a switch into Tiles changes to the wrapping
 /// box with its draft and the keyboard, and back again.
 #[gpui_kit::test]

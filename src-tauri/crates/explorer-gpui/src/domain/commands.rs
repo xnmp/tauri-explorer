@@ -425,78 +425,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
-        ToggleHidden,
-        "view.toggleHidden",
-        "Toggle Hidden Files",
-        View,
-        Some("ctrl-h"),
-        []
-    ),
-    cmd!(
-        ToggleManuallyHidden,
-        "view.toggleManuallyHidden",
-        "Toggle Manually Hidden Files",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        ToggleSidebar,
-        "view.toggleSidebar",
-        "Toggle Sidebar",
-        View,
-        Some("alt-m b"),
-        []
-    ),
-    cmd!(
-        ToggleWindowControls,
-        "view.toggleWindowControls",
-        "Toggle Window Controls",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        ToggleAddressBar,
-        "view.toggleAddressBar",
-        "Toggle Address Bar",
-        View,
-        Some("alt-m d"),
-        []
-    ),
-    cmd!(
-        ToggleStatusBar,
-        "view.toggleStatusBar",
-        "Toggle Status Bar",
-        View,
-        Some("alt-m u"),
-        []
-    ),
-    cmd!(
-        TogglePreviewPane,
-        "view.togglePreviewPane",
-        "Toggle Preview Pane",
-        View,
-        Some("space"),
-        ["preview", "inspector"]
-    ),
-    cmd!(
-        TogglePreviewInfo,
-        "view.togglePreviewInfo",
-        "Toggle Preview Info",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        ToggleGitStatus,
-        "view.toggleGitStatus",
-        "Toggle Git Status Indicators",
-        View,
-        None,
-        []
-    ),
-    cmd!(
         PeekFolder,
         "view.peekFolder",
         "Peek into Folder",
@@ -508,22 +436,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         CollapseAllPeeks,
         "view.collapseAllPeeks",
         "Collapse All Peeks",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        ToggleFolderPeek,
-        "view.toggleFolderPeek",
-        "Toggle Folder Peek",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        ToggleFolderPeekCarets,
-        "view.toggleFolderPeekCarets",
-        "Toggle Folder Peek Carets",
         View,
         None,
         []
@@ -597,23 +509,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         "git.openIssues",
         "Git: Open Issues in Browser",
         General,
-        None,
-        []
-    ),
-    cmd!(
-        ToggleF5SyncsLocalBranches,
-        "view.toggleF5SyncsLocalBranches",
-        "Toggle Git Graph F5 Syncs Local Branches",
-        View,
-        None,
-        []
-    ),
-    // `settings-toggles.ts`: the Source Control panel's list / tree switch.
-    cmd!(
-        ToggleScmTreeView,
-        "view.toggleScmTreeView",
-        "Toggle SCM Tree View",
-        View,
         None,
         []
     ),
@@ -741,8 +636,115 @@ pub const COMMANDS: &[CommandSpec] = &[
         None,
         ["dark mode", "light mode", "appearance", "colors"]
     ),
-    // Generated settings toggles follow the hand-written view commands
-    // (`generateToggleCommands`), so a tie in the palette goes to those.
+    cmd!(
+        ToggleTerminal,
+        "view.toggleTerminal",
+        "Toggle Terminal",
+        View,
+        None,
+        ["console", "shell", "command line", "cli"]
+    ),
+    cmd!(
+        ZoomIn,
+        "view.zoomIn",
+        "Zoom In",
+        View,
+        Some("ctrl-="),
+        ["font size", "scale", "bigger", "magnify"]
+    ),
+    cmd!(
+        ZoomOut,
+        "view.zoomOut",
+        "Zoom Out",
+        View,
+        Some("ctrl--"),
+        ["font size", "scale", "smaller"]
+    ),
+    cmd!(
+        ZoomReset,
+        "view.zoomReset",
+        "Reset Zoom",
+        View,
+        Some("ctrl-0"),
+        ["font size", "scale", "actual size"]
+    ),
+    // Generated settings toggles, in `TOGGLE_SETTINGS` order, follow every
+    // hand-written view command, as `viewCommands` spreads
+    // `generateToggleCommands()` last: palette ties keep registry order, so
+    // "Toggle Terminal" must outrank "Toggle Terminal Follows Explorer".
+    // `webview_settings_drift.rs` checks this order against the TypeScript.
+    cmd!(
+        ToggleSidebar,
+        "view.toggleSidebar",
+        "Toggle Sidebar",
+        View,
+        Some("alt-m b"),
+        []
+    ),
+    cmd!(
+        ToggleHidden,
+        "view.toggleHidden",
+        "Toggle Hidden Files",
+        View,
+        Some("ctrl-h"),
+        []
+    ),
+    cmd!(
+        ToggleWindowControls,
+        "view.toggleWindowControls",
+        "Toggle Window Controls",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleAddressBar,
+        "view.toggleAddressBar",
+        "Toggle Address Bar",
+        View,
+        Some("alt-m d"),
+        []
+    ),
+    cmd!(
+        TogglePreviewPane,
+        "view.togglePreviewPane",
+        "Toggle Preview Pane",
+        View,
+        Some("space"),
+        ["preview", "inspector"]
+    ),
+    cmd!(
+        TogglePreviewInfo,
+        "view.togglePreviewInfo",
+        "Toggle Preview Info",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleStatusBar,
+        "view.toggleStatusBar",
+        "Toggle Status Bar",
+        View,
+        Some("alt-m u"),
+        []
+    ),
+    cmd!(
+        ToggleGitStatus,
+        "view.toggleGitStatus",
+        "Toggle Git Status Indicators",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleRowThumbnails,
+        "setting.toggle.rowThumbnails",
+        "Toggle Thumbnails in Details and List",
+        View,
+        None,
+        []
+    ),
     cmd!(
         ToggleCompact,
         "view.toggleCompact",
@@ -750,22 +752,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         []
-    ),
-    cmd!(
-        ToggleIntegratedTitleBar,
-        "setting.toggle.integratedTitleBar",
-        "Toggle Integrated Title Bar",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        ToggleTranslucency,
-        "setting.toggle.translucency",
-        "Toggle Translucency",
-        View,
-        None,
-        ["vibrancy", "acrylic", "mica", "backdrop", "transparency"]
     ),
     cmd!(
         ToggleMillerHideEmpty,
@@ -776,9 +762,26 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
-        ToggleRowThumbnails,
-        "setting.toggle.rowThumbnails",
-        "Toggle Thumbnails in Details and List",
+        ToggleManuallyHidden,
+        "view.toggleManuallyHidden",
+        "Toggle Manually Hidden Files",
+        View,
+        None,
+        []
+    ),
+    // `settings-toggles.ts`: the Source Control panel's list / tree switch.
+    cmd!(
+        ToggleScmTreeView,
+        "view.toggleScmTreeView",
+        "Toggle SCM Tree View",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleF5SyncsLocalBranches,
+        "view.toggleF5SyncsLocalBranches",
+        "Toggle Git Graph F5 Syncs Local Branches",
         View,
         None,
         []
@@ -816,6 +819,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        ToggleFolderPeek,
+        "view.toggleFolderPeek",
+        "Toggle Folder Peek",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleFolderPeekCarets,
+        "view.toggleFolderPeekCarets",
+        "Toggle Folder Peek Carets",
+        View,
+        None,
+        []
+    ),
+    cmd!(
         ToggleAutoEnterSingleSubdir,
         "setting.toggle.autoEnterSingleSubdir",
         "Toggle Auto-Enter Single Subfolder",
@@ -830,6 +849,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         []
+    ),
+    cmd!(
+        ToggleIntegratedTitleBar,
+        "setting.toggle.integratedTitleBar",
+        "Toggle Integrated Title Bar",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        ToggleTranslucency,
+        "setting.toggle.translucency",
+        "Toggle Translucency",
+        View,
+        None,
+        ["vibrancy", "acrylic", "mica", "backdrop", "transparency"]
     ),
     cmd!(
         TogglePremiumTheme,
@@ -872,30 +907,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         []
-    ),
-    cmd!(
-        ZoomIn,
-        "view.zoomIn",
-        "Zoom In",
-        View,
-        Some("ctrl-="),
-        ["font size", "scale", "bigger", "magnify"]
-    ),
-    cmd!(
-        ZoomOut,
-        "view.zoomOut",
-        "Zoom Out",
-        View,
-        Some("ctrl--"),
-        ["font size", "scale", "smaller"]
-    ),
-    cmd!(
-        ZoomReset,
-        "view.zoomReset",
-        "Reset Zoom",
-        View,
-        Some("ctrl-0"),
-        ["font size", "scale", "actual size"]
     ),
     cmd!(
         ToggleDualPane,
@@ -1122,14 +1133,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Terminal Here",
         General,
         Some("alt-m t"),
-        ["console", "shell", "command line", "cli"]
-    ),
-    cmd!(
-        ToggleTerminal,
-        "view.toggleTerminal",
-        "Toggle Terminal",
-        View,
-        None,
         ["console", "shell", "command line", "cli"]
     ),
     cmd!(
@@ -1674,6 +1677,17 @@ mod tests {
         // "toggle theme" is a subsequence of "Miller Columns: Toggle Hide
         // Empty Folders" too; the WebView lists generated toggles last.
         assert_eq!(search("toggle theme", |_| true)[0], CommandId::ToggleTheme);
+        // "Toggle Terminal Follows Explorer" scores the same as "Toggle
+        // Terminal" (both contain and start with the query): the parity
+        // harness's terminal scene ran the setting toggle instead.
+        assert_eq!(
+            search("Toggle Terminal", |_| true)[0],
+            CommandId::ToggleTerminal
+        );
+        assert_eq!(
+            search("toggle terminal", |_| true)[1],
+            CommandId::ToggleTerminalFollowsExplorer
+        );
     }
 
     #[test]

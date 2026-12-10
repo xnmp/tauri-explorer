@@ -242,6 +242,35 @@ fn alt_m_t_opens_a_live_shell_and_toggles_it_without_ending_it(cx: &mut TestAppC
     );
 }
 
+/// The parity harness's `terminal` scene, key for key: Ctrl+Shift+P, the
+/// label typed as keystrokes, Enter. "Toggle Terminal Follows Explorer"
+/// ties with "Toggle Terminal" on score; the WebView lists its generated
+/// setting toggles after the hand-written view commands, so the exact
+/// command is highlighted and Enter opens the panel with the keyboard
+/// (docs/lessons/2022-gpui-palette-tie-registry-order.md).
+#[gpui_kit::test]
+fn toggle_terminal_typed_into_the_palette_opens_and_focuses_the_panel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let follows = cx.read(|cx| AppState::get(cx).settings.terminal_follows_explorer);
+    keys(cx, &fx, "ctrl-shift-p");
+    type_keys(cx, &fx, "Toggle Terminal");
+    let highlighted = fx.ws.read_with(cx, |ws, cx| {
+        ws.picker().and_then(|p| p.read(cx).selected_label())
+    });
+    assert_eq!(highlighted.as_deref(), Some("Toggle Terminal"));
+    keys(cx, &fx, "enter");
+    wait_until(cx, &fx, "the first prompt", |cx| {
+        painted(cx, &fx).iter().any(|l| l.starts_with("READY>"))
+    });
+    assert!(visible(cx, &fx), "the panel is shown");
+    assert!(terminal_focused(cx, &fx), "the shell has the keyboard");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.terminal_follows_explorer),
+        follows,
+        "no setting flipped"
+    );
+}
+
 #[gpui_kit::test]
 fn typed_keys_run_in_the_shell_and_its_output_is_painted(cx: &mut TestAppContext) {
     let fx = fixture(cx);

@@ -2656,3 +2656,69 @@ fn an_above_tiles_band_near_the_top_moves_its_row_down_by_the_shortfall(cx: &mut
         assert!(near(*y, row, 1.0), "{y:?} vs {row:?}");
     }
 }
+
+/// Review round 1, finding 1 (`tile-panel-outline.ts` `groupOutlines`): a
+/// temporary panel's bridge is its tab's own column between the row and
+/// the panel, nothing more. Inside it the peek holds and drops land in the
+/// folder; beside the tab in the band gap, or below the panel, the drop
+/// lands in the listed folder.
+#[gpui_kit::test]
+fn a_tiles_spring_bridge_is_only_the_tab_column_between_row_and_panel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let alpha = fx.root.join("alpha");
+    let zeta = fx.root.join("zeta.md");
+    let spring = |cx: &mut TestAppContext| {
+        let from = centre(cx, &fx, id("entry", &zeta));
+        let over = centre(cx, &fx, id("entry", &alpha));
+        hold_drag(cx, &fx, from, over);
+        advance(cx, &fx, 650);
+        assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+        let tile = bounds(cx, &fx, id("entry", &alpha));
+        let panel = bounds(cx, &fx, id("tile-panel", &alpha));
+        assert!(panel.top() > tile.bottom() + px(4.), "{tile:?} {panel:?}");
+        (tile, panel)
+    };
+    let missed = |cx: &mut TestAppContext, at: Point<Pixels>, what: &str| {
+        release(cx, &fx, at);
+        settle(cx, &fx);
+        assert!(zeta.is_file(), "{what}: stays in the listed folder");
+        assert!(!alpha.join("zeta.md").exists(), "{what}: not in alpha");
+        assert!(
+            spring_open(cx, &fx).is_empty(),
+            "{what}: the drop closes it"
+        );
+    };
+    // Inside the bridge, to its edges: the peek holds.
+    let (tile, panel) = spring(cx);
+    let gap = (tile.bottom() + panel.top()) / 2.;
+    for at in [
+        point(tile.left() + px(2.), gap),
+        point(tile.right() - px(2.), gap),
+        point(tile.center().x, tile.bottom() + px(1.)),
+        point(tile.center().x, panel.top() - px(1.)),
+    ] {
+        held_move(cx, &fx, at);
+        assert_eq!(spring_open(cx, &fx), [s(&alpha)], "inside at {at:?}");
+    }
+    // Just beside the tab's column in the band gap: not the peek's.
+    missed(cx, point(tile.right() + px(6.), gap), "beside the tab");
+    let (tile, _) = spring(cx);
+    missed(cx, point(tile.left() - px(6.), gap), "left of the tab");
+    // Below the panel: not the peek's.
+    let (_, panel) = spring(cx);
+    missed(
+        cx,
+        point(panel.center().x, panel.bottom() + px(6.)),
+        "below the panel",
+    );
+    // Inside: the drop lands in the folder.
+    let (tile, panel) = spring(cx);
+    let at = point(tile.right() - px(2.), (tile.bottom() + panel.top()) / 2.);
+    release(cx, &fx, at);
+    settle(cx, &fx);
+    assert!(
+        alpha.join("zeta.md").is_file(),
+        "the bridge drops into alpha"
+    );
+}

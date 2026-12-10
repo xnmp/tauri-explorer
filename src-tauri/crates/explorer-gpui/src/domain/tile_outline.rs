@@ -592,6 +592,12 @@ pub struct PanelOutline {
     pub outline: Outline,
     /// A stacked panel's ribbon from its parent tile to its label.
     pub ribbon: Option<Ribbon>,
+    /// An attached panel's tab across the band gap, between its parent
+    /// tile's row edge and the panel (`groupOutlines`' `bridge`): hovering
+    /// it is hovering the panel, and a spring panel (#1242) holds while a
+    /// drag crosses it. None for a labelled stacked panel (its ribbon is its
+    /// way in) and for no gap.
+    pub bridge: Option<Rect>,
 }
 
 /// A stacked label's top: its tab rises `label_height` above the panel
@@ -689,6 +695,7 @@ pub fn group_outlines(g: &GroupGeometry, m: &RowMetrics, compact: bool) -> Vec<P
                     path: b.path.clone(),
                     outline: attached_outline(b, m, row_top),
                     ribbon: None,
+                    bridge: attached_bridge(b, m, row_top),
                 };
             };
             let tab = tab_x(b.col, m);
@@ -764,9 +771,27 @@ pub fn group_outlines(g: &GroupGeometry, m: &RowMetrics, compact: bool) -> Vec<P
                     bottom: b.top + b.height,
                 },
                 ribbon: Some(Ribbon { route, geometry }),
+                bridge: None,
             }
         })
         .collect()
+}
+
+/// The tab's own column between the parent tile's row edge and an
+/// attached panel, or None when they touch or the tab has no width.
+fn attached_bridge(b: &PanelBox, m: &RowMetrics, row_top: f32) -> Option<Rect> {
+    let (tx0, tx1) = tab_x(b.col, m);
+    let (yp, near) = if b.side == BandSide::Above {
+        (b.top + b.height, row_top)
+    } else {
+        (b.top, row_top + m.tile_height)
+    };
+    ((yp - near).abs() > 0.0 && tx1 > tx0).then(|| Rect {
+        x0: tx0,
+        x1: tx1,
+        y0: yp.min(near),
+        y1: yp.max(near),
+    })
 }
 
 #[cfg(test)]
@@ -902,6 +927,40 @@ mod tests {
         assert_eq!(above.accent[1].y, 180.0);
         let unlabelled = attached_outline(&panel(BandSide::Stacked), &metrics(), 0.0);
         assert_eq!(unlabelled.path, below.path, "joins like a panel below");
+    }
+
+    /// `groupOutlines`' bridge: the tab's column (cell 100..200 inset 2)
+    /// across the gap between the row and the panel, below or above; none
+    /// with no gap, and none for a labelled stacked panel.
+    #[test]
+    fn a_bridge_spans_only_the_tab_column_across_the_band_gap() {
+        let group = |boxes: Vec<PanelBox>, row_top: f32| GroupGeometry {
+            height: 400.0,
+            row_top,
+            boxes,
+        };
+        let bridge = |g: &GroupGeometry| group_outlines(g, &metrics(), false)[0].bridge;
+        let rect = |x0, x1, y0, y1| Some(Rect { x0, x1, y0, y1 });
+        assert_eq!(
+            bridge(&group(vec![panel(BandSide::Below)], 0.0)),
+            rect(102.0, 198.0, 100.0, 120.0)
+        );
+        assert_eq!(
+            bridge(&group(vec![panel(BandSide::Above)], 192.0)),
+            rect(102.0, 198.0, 180.0, 192.0)
+        );
+        let touching = PanelBox {
+            top: 100.0,
+            ..panel(BandSide::Below)
+        };
+        assert_eq!(bridge(&group(vec![touching], 0.0)), None);
+        let stacked = PanelBox {
+            label: Some((100.0, 240.0)),
+            label_height: 30.0,
+            top: 200.0,
+            ..panel(BandSide::Stacked)
+        };
+        assert_eq!(bridge(&group(vec![stacked], 0.0)), None);
     }
 
     fn route(sx: f32, ex: f32, channel: f32, obstacles: Vec<Rect>) -> RibbonRoute {

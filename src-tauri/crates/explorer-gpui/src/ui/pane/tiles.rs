@@ -591,6 +591,24 @@ impl PaneView {
                     live,
                     tk,
                 ));
+                // A temporary panel's tab across the band gap belongs to
+                // no element: a bridge keeps it inside the peek and takes
+                // its drops (`outline-bridge-hit`, `[data-spring-bridge]`).
+                if let Some(r) = o
+                    .bridge
+                    .filter(|_| live && self.state.is_spring_open(&o.path))
+                {
+                    let el = div()
+                        .absolute()
+                        .left(tk.px(GRID_X + r.x0))
+                        .top(tk.px(group_top + r.y0))
+                        .w(tk.px(r.x1 - r.x0))
+                        .h(tk.px(r.y1 - r.y0));
+                    children.push(
+                        self.spring_bridge(el, o.path.clone(), 0.0)
+                            .into_any_element(),
+                    );
+                }
                 if let Some(ribbon) = o.ribbon.as_ref().filter(|_| live) {
                     children
                         .push(self.ribbon_element(&o.path, ribbon, geometry, group_top, tk, cx));
@@ -949,14 +967,6 @@ impl PaneView {
             .children(fades.into_iter().flatten());
         // A press in the panel between tiles is not the grid's background.
         let panel = self.claim_press(panel, cx);
-        // A temporary panel's gap to its tile belongs to no element: a
-        // bridge keeps it inside the peek (`[data-spring-bridge]`).
-        let panel = if self.state.is_spring_open(&target) {
-            let reach = tile_panels::BAND_GAP * Tokens::get(cx).scale;
-            self.spring_bridge(panel, target.clone(), reach)
-        } else {
-            panel
-        };
         out.push(self.drop_into(panel, target, cx).into_any_element());
         if let Some((x0, width)) = b.label {
             out.push(self.stacked_label(spec, b, x0, width, group_top + b.top, tk, cx));

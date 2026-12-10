@@ -2244,3 +2244,89 @@ fn row_descriptions_name_the_users_bindings(cx: &mut TestAppContext) {
     assert!(texts_in(cx, &fx, "setting-enable-git-graph").iter().any(|t| t
         == "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph)"));
 }
+
+/// RM-2 layout: the Terminal section's line-editing list
+/// (`.terminal-shortcut-list`): every row spans the list, the 160px
+/// recorders line up in one column (a row's reset sits after its
+/// recorder), and nothing overlaps or leaves its row, at 100% and 150%.
+#[gpui_kit::test]
+fn the_line_editing_list_rows_span_it_and_their_recorders_line_up(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture_with(
+        cx,
+        Some(r#"{"terminalShortcuts": {"deleteWordBackward": "Ctrl+Y", "clearScreen": ""}}"#),
+    );
+    for zoom in [100u32, 150] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        run(cx, &fx, CommandId::OpenSettings);
+        type_text(cx, &fx, "line editing");
+        let list = bounds(cx, &fx, "terminal-shortcut-list").expect("the list");
+        let ids = [
+            "beginningOfLine",
+            "endOfLine",
+            "wordLeft",
+            "wordRight",
+            "deleteWordBackward",
+            "killLineBackward",
+            "killLineForward",
+            "clearScreen",
+        ];
+        let mut recorder_right = None;
+        for id in ids {
+            let row = bounds(cx, &fx, &format!("terminal-shortcut-row-{id}")).expect(id);
+            assert!(
+                (row.left() - list.left()).abs() < px(0.5)
+                    && (row.right() - list.right()).abs() < px(0.5),
+                "{zoom}%: {id} spans the list: {row:?} in {list:?}"
+            );
+            let rec = bounds(cx, &fx, &format!("terminal-shortcut-{id}")).expect(id);
+            assert!(
+                (rec.size.width - px(160. * zoom as f32 / 100.)).abs() < px(1.),
+                "{zoom}%: {id} recorder is 160px: {rec:?}"
+            );
+            let reset = bounds(cx, &fx, &format!("terminal-shortcut-reset-{id}"));
+            assert_eq!(
+                reset.is_some(),
+                matches!(id, "deleteWordBackward" | "clearScreen"),
+                "{zoom}%: {id}: a reset only for a user entry"
+            );
+            if reset.is_none() {
+                let right = rec.right();
+                let first = *recorder_right.get_or_insert(right);
+                assert!(
+                    (right - first).abs() < px(0.5),
+                    "{zoom}%: {id} recorder column"
+                );
+                assert!(
+                    (right - row.right()).abs() < px(0.5),
+                    "{zoom}%: {id} ends the row"
+                );
+            }
+        }
+        let surface = cx
+            .update_window(fx.handle, |_, w, _| {
+                layout::collect(
+                    w,
+                    "terminal-shortcut-list",
+                    &["terminal-shortcut-list"],
+                    Rect::of(list),
+                    Axis::Y,
+                    |id| {
+                        if id.starts_with("terminal-shortcut-row-") {
+                            Some(Role::Item)
+                        } else if id.starts_with("terminal-shortcut-") {
+                            Some(Role::Part)
+                        } else {
+                            None
+                        }
+                    },
+                )
+            })
+            .unwrap();
+        assert!(surface.nodes.len() >= 18, "{}", surface.nodes.len());
+        layout::assert_clean(&surface, &format!("line-editing list at {zoom}%"));
+        keys(cx, &fx, "escape escape");
+        assert_eq!(overlay(cx, &fx), None);
+    }
+}

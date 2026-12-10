@@ -14,6 +14,9 @@
 //! (`zeroIsDefault`); a gesture never writes zero.
 
 use crate::domain::preview::DockPosition;
+use crate::domain::settings::{
+    clamp_terminal_height, Settings, TERMINAL_HEIGHT_DEFAULT, TERMINAL_HEIGHT_RANGE,
+};
 
 /// The setting a dock size lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +25,33 @@ pub enum Target {
     Width,
     /// `previewPaneHeight` (top and bottom docks).
     Height,
+    /// `terminalPanelHeight` (the terminal, docked under the panes).
+    TerminalHeight,
+}
+
+impl Target {
+    /// The raw stored size.
+    pub fn read(self, s: &Settings) -> f32 {
+        match self {
+            Target::Width => s.preview_pane_width,
+            Target::Height => s.preview_pane_height,
+            Target::TerminalHeight => s.terminal_panel_height,
+        }
+    }
+
+    /// Saves a committed size (the terminal keeps whole pixels,
+    /// `setTerminalPanelHeight`).
+    pub fn write(self, s: &mut Settings, value: f32) {
+        match self {
+            Target::Width => s.preview_pane_width = value,
+            Target::Height => s.preview_pane_height = value,
+            Target::TerminalHeight => s.terminal_panel_height = clamp_terminal_height(value),
+        }
+    }
+
+    fn vertical(self) -> bool {
+        !matches!(self, Target::Width)
+    }
 }
 
 /// One dock edge's size bounds and drag direction (`previewResizeSpec`).
@@ -43,6 +73,25 @@ const HEIGHT: (f32, f32, f32) = (120.0, 600.0, 240.0);
 
 /// One arrow key's step (`resizeSizeFromKey`).
 pub const KEY_STEP: f32 = 10.0;
+
+/// The terminal's top edge (`TerminalPanel.svelte`'s `useControlledSize`:
+/// `terminalPanelHeight` 96-800, default 240, the y axis inverted: up
+/// grows it).
+pub const TERMINAL: DockSpec = DockSpec {
+    target: Target::TerminalHeight,
+    min: TERMINAL_HEIGHT_RANGE.0,
+    max: TERMINAL_HEIGHT_RANGE.1,
+    default: TERMINAL_HEIGHT_DEFAULT,
+    invert: true,
+};
+
+/// The terminal's resize source as the settings read now.
+pub fn terminal_source(settings: &Settings) -> Source {
+    Source {
+        spec: TERMINAL,
+        stored: settings.terminal_panel_height,
+    }
+}
 
 /// The spec for a resolved dock edge.
 pub fn spec(position: DockPosition) -> DockSpec {
@@ -115,9 +164,10 @@ impl DockSpec {
     /// The size after a separator key, or `None` for a key this axis
     /// ignores: Home and End jump to the bounds, the axis' arrows step.
     pub fn after_key(&self, value: f32, key: DockKey) -> Option<f32> {
-        let (negative, positive) = match self.target {
-            Target::Width => (DockKey::Left, DockKey::Right),
-            Target::Height => (DockKey::Up, DockKey::Down),
+        let (negative, positive) = if self.target.vertical() {
+            (DockKey::Up, DockKey::Down)
+        } else {
+            (DockKey::Left, DockKey::Right)
         };
         let sign = if self.invert { -1.0 } else { 1.0 };
         match key {

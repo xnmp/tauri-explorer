@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::contributions::InfoSection;
-use crate::domain::dock_resize::{self, Commit, DockKey, DockResize, Source, Target};
+use crate::domain::dock_resize::{self, Commit, DockKey, DockResize, Source};
 use crate::domain::file_types;
 use crate::domain::format::compact_relative_time;
 use crate::domain::frontmatter::{self, Property};
@@ -2250,19 +2250,13 @@ fn image_version(subject: &PreviewSubject) -> preview_image_cache::Version {
 /// the setting it resizes.
 pub fn dock_source(settings: &Settings, position: DockPosition) -> Source {
     let spec = dock_resize::spec(position);
-    let stored = match spec.target {
-        Target::Width => settings.preview_pane_width,
-        Target::Height => settings.preview_pane_height,
-    };
+    let stored = spec.target.read(settings);
     Source { spec, stored }
 }
 
 /// Saves a dock size a gesture or key committed.
 fn save_dock_size(commit: Commit, cx: &mut App) {
-    AppState::update_settings(cx, |s| match commit.target {
-        Target::Width => s.preview_pane_width = commit.value,
-        Target::Height => s.preview_pane_height = commit.value,
-    });
+    AppState::update_settings(cx, |s| commit.target.write(s, commit.value));
 }
 
 /// The docked size for the current settings and any drag in progress.

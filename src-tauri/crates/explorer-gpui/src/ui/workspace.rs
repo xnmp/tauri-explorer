@@ -339,6 +339,7 @@ impl WorkspaceView {
                         });
                     }
                     this.preview.update(cx, |p, cx| p.end_resize(cx));
+                    this.end_terminal_resize(cx);
                     end_pending_chord(window, cx);
                 }
             }),
@@ -347,6 +348,7 @@ impl WorkspaceView {
                 let viewport = window.viewport_size();
                 this.preview
                     .update(cx, |p, cx| p.viewport_changed(viewport, cx));
+                this.terminal_viewport_changed(viewport, cx);
             }),
         ];
         AppState::request_prune(cx);
@@ -800,6 +802,7 @@ impl WorkspaceView {
             // The gesture's pixels per design pixel changed: end it where
             // it was (the WebView's root-style observer).
             self.preview.update(cx, |p, cx| p.end_resize(cx));
+            self.end_terminal_resize(cx);
         }
         if before.theme != now.theme
             || before.zoom_level != now.zoom_level
@@ -1436,13 +1439,8 @@ impl WorkspaceView {
         }
         use CommandId::*;
         match id {
-            // Without the integrated terminal, "Open Terminal Here" opens
-            // the user's terminal app instead (#237, #250).
-            OpenTerminal if !AppState::get(cx).settings.enable_terminal => {
-                let folder = self.active_pane().read(cx).state.path().to_string();
-                crate::ui::file_actions::open_terminal(folder, window, cx);
-            }
-            OpenTerminal | ToggleTerminal => self.toggle_terminal(window, cx),
+            OpenTerminal => self.terminal_here(window, cx),
+            ToggleTerminal => self.toggle_terminal(window, cx),
             InsertPathsIntoTerminal => self.insert_paths_into_terminal(window, cx),
             NewTab => {
                 let path = self.active_pane().read(cx).state.path().to_string();

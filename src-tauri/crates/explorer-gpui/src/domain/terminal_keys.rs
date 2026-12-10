@@ -7,8 +7,10 @@
 //! terminal-toggle chord itself. Everything else, Ctrl+C, Ctrl+F and other
 //! Explorer chords included, reaches the terminal application.
 
+use std::collections::BTreeMap;
+
 use crate::domain::commands::CommandId;
-use crate::domain::keybindings::Stroke;
+use crate::domain::keybindings::{self, Stroke};
 
 /// A key press as GPUI reports it, without GPUI.
 #[derive(Debug, Clone, Copy)]
@@ -144,36 +146,233 @@ impl KeyRouter {
     }
 }
 
-/// A terminal-owned press that is not sent as keys.
+/// What a terminal-owned press does (`createTerminalKeyHandler`, then
+/// xterm.js's own keyboard handling).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Special {
+pub enum KeyAction {
+    /// The primary clipboard modifier + C with a selection copies it and
+    /// clears it instead of interrupting the shell (#374; Cmd on macOS,
+    /// #403).
+    Copy,
     /// The primary clipboard modifier + V pastes the clipboard's text
-    /// (#374; Cmd on macOS, #403).
+    /// (#374, #403).
     Paste,
+    /// Shift+PageUp (1) / Shift+PageDown (-1) scroll the scrollback by a
+    /// page less one line (xterm.js `PAGE_UP` / `PAGE_DOWN`); the shell
+    /// never sees them.
+    ScrollPage(i32),
+    /// Bytes for the shell: a line-editing shortcut's sequence (#375,
+    /// #404) or the key's own encoding.
+    Write(Vec<u8>),
+    /// Nothing reaches the shell (a bare modifier, a Cmd shortcut).
+    Nothing,
 }
 
-/// Paste and the macOS line-editing defaults (`defaultTerminalShortcuts`,
-/// #404) come before plain key encoding.
-pub fn special(press: &KeyPress<'_>, mac: bool) -> Option<Special> {
-    let primary_only = if mac {
+/// Whether `press` holds only the platform's primary clipboard modifier:
+/// Ctrl, but Cmd on macOS (#403).
+fn primary_only(press: &KeyPress<'_>, mac: bool) -> bool {
+    if mac {
         press.cmd && !press.ctrl && !press.alt && !press.shift
     } else {
         press.ctrl && !press.alt && !press.cmd && !press.shift
-    };
-    (primary_only && press.key == "v").then_some(Special::Paste)
+    }
 }
 
-/// macOS readline motions for keys zsh leaves unbound (#404).
-fn mac_line_editing(press: &KeyPress<'_>) -> Option<&'static [u8]> {
-    let plain = !press.ctrl && !press.alt && !press.cmd && !press.shift;
-    let alt_only = press.alt && !press.ctrl && !press.cmd && !press.shift;
-    match press.key {
-        "home" if plain => Some(b"\x01"),
-        "end" if plain => Some(b"\x05"),
-        "left" if alt_only => Some(b"\x1bb"),
-        "right" if alt_only => Some(b"\x1bf"),
-        _ => None,
+/// A terminal-owned press, in the WebView's order: copy with a selection,
+/// paste, the line-editing shortcuts in `shortcuts` (action id → WebView
+/// binding, [`effective_line_shortcuts`]), scrollback paging, then the
+/// key's xterm encoding.
+pub fn key_action(
+    press: &KeyPress<'_>,
+    modes: Modes,
+    mac: bool,
+    has_selection: bool,
+    shortcuts: &BTreeMap<String, String>,
+) -> KeyAction {
+    if primary_only(press, mac) && press.key == "c" && has_selection {
+        return KeyAction::Copy;
     }
+    if primary_only(press, mac) && press.key == "v" {
+        return KeyAction::Paste;
+    }
+    if let Some(sequence) = line_editing(press, shortcuts) {
+        return KeyAction::Write(sequence.to_vec());
+    }
+    if press.shift && matches!(press.key, "pageup" | "pagedown") {
+        return KeyAction::ScrollPage(if press.key == "pageup" { 1 } else { -1 });
+    }
+    match encode(press, modes) {
+        Some(bytes) => KeyAction::Write(bytes),
+        None => KeyAction::Nothing,
+    }
+}
+
+// ── Line-editing shortcuts (#375, #404) ─────────────────────────────────────
+
+/// A shell line-editing action a key combo can be bound to
+/// (`TERMINAL_LINE_ACTIONS`): the readline/emacs sequence bash, zsh, fish
+/// and PSReadLine all understand.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineAction {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub sequence: &'static [u8],
+}
+
+pub const LINE_ACTIONS: [LineAction; 8] = [
+    LineAction {
+        id: "beginningOfLine",
+        label: "Beginning of line",
+        sequence: b"\x01",
+    },
+    LineAction {
+        id: "endOfLine",
+        label: "End of line",
+        sequence: b"\x05",
+    },
+    LineAction {
+        id: "wordLeft",
+        label: "Move word left",
+        sequence: b"\x1bb",
+    },
+    LineAction {
+        id: "wordRight",
+        label: "Move word right",
+        sequence: b"\x1bf",
+    },
+    LineAction {
+        id: "deleteWordBackward",
+        label: "Delete word backward",
+        sequence: b"\x17",
+    },
+    LineAction {
+        id: "killLineBackward",
+        label: "Delete to line start",
+        sequence: b"\x15",
+    },
+    LineAction {
+        id: "killLineForward",
+        label: "Delete to line end",
+        sequence: b"\x0b",
+    },
+    LineAction {
+        id: "clearScreen",
+        label: "Clear screen",
+        sequence: b"\x0c",
+    },
+];
+
+/// The platform defaults (`defaultTerminalShortcuts`, #404): none off
+/// macOS, where every key keeps its terminal meaning; on macOS Home/End and
+/// Option+arrows, which zsh leaves unbound, move along the line.
+pub fn default_line_shortcuts(mac: bool) -> BTreeMap<String, String> {
+    if !mac {
+        return BTreeMap::new();
+    }
+    [
+        ("beginningOfLine", "Home"),
+        ("endOfLine", "End"),
+        ("wordLeft", "Alt+Left"),
+        ("wordRight", "Alt+Right"),
+    ]
+    .into_iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect()
+}
+
+/// The defaults overlaid with the user's bindings
+/// (`effectiveTerminalShortcuts`): a user's empty string disables a
+/// default.
+pub fn effective_line_shortcuts(
+    user: &BTreeMap<String, String>,
+    mac: bool,
+) -> BTreeMap<String, String> {
+    let mut map = default_line_shortcuts(mac);
+    map.extend(user.iter().map(|(k, v)| (k.clone(), v.clone())));
+    map
+}
+
+/// The binding Settings shows for `action` (`terminalBindingFor`): the
+/// user's (an empty one: disabled), else the platform default, and whether
+/// it is the default.
+pub fn line_binding_for(
+    action: &str,
+    user: &BTreeMap<String, String>,
+    mac: bool,
+) -> (String, bool) {
+    match user.get(action) {
+        Some(binding) => (binding.clone(), false),
+        None => (
+            default_line_shortcuts(mac)
+                .get(action)
+                .cloned()
+                .unwrap_or_default(),
+            true,
+        ),
+    }
+}
+
+/// The sequence of the first action bound to `press`
+/// (`resolveTerminalShortcut`). A binding is one WebView-spelled press
+/// ("Alt+Backspace"); an empty, two-step or unparsable one is disabled.
+pub fn line_editing(
+    press: &KeyPress<'_>,
+    shortcuts: &BTreeMap<String, String>,
+) -> Option<&'static [u8]> {
+    if press.is_modifier() {
+        return None;
+    }
+    let stroke = press.stroke();
+    LINE_ACTIONS
+        .iter()
+        .find(|action| {
+            shortcuts
+                .get(action.id)
+                .and_then(|b| keybindings::from_webview(b))
+                .and_then(|keys| keybindings::parse(&keys))
+                .is_some_and(|steps| steps.len() == 1 && steps[0] == stroke)
+        })
+        .map(|action| action.sequence)
+}
+
+/// What a key pressed while recording a line-editing binding does
+/// (`TerminalShortcutSettings.svelte`'s recorder, #404).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LineRecord {
+    /// A bare modifier: keep recording.
+    Continue,
+    /// Escape: stop, changing nothing.
+    Cancel,
+    /// Backspace or Delete alone: store an empty binding (the key keeps
+    /// its native behaviour).
+    Clear,
+    /// Store this WebView-spelled binding.
+    Bind(String),
+}
+
+/// The recorder's answer to one key press.
+pub fn record_line_key(press: &KeyPress<'_>) -> LineRecord {
+    if press.is_modifier() {
+        return LineRecord::Continue;
+    }
+    if press.key == "escape" {
+        return LineRecord::Cancel;
+    }
+    let plain = !press.ctrl && !press.alt && !press.cmd && !press.shift;
+    if plain && matches!(press.key, "backspace" | "delete") {
+        return LineRecord::Clear;
+    }
+    match keybindings::stroke_string(press.ctrl, press.alt, press.shift, press.cmd, press.key) {
+        Some(keys) => LineRecord::Bind(keybindings::to_webview(&keys)),
+        None => LineRecord::Continue,
+    }
+}
+
+/// A stored binding as the recorder button shows it (`formatShortcut`).
+pub fn line_binding_label(binding: &str) -> String {
+    keybindings::from_webview(binding)
+        .map(|keys| crate::domain::commands::shortcut_label(&keys))
+        .unwrap_or_else(|| binding.to_string())
 }
 
 /// xterm's modifier parameter: 1 + Shift + 2·Alt + 4·Ctrl.
@@ -233,14 +432,9 @@ fn with_alt(alt: bool, mut bytes: Vec<u8>) -> Vec<u8> {
 
 /// The bytes a terminal-owned press sends to the shell, as xterm.js sends
 /// them; `None` when it sends nothing (Cmd shortcuts, bare modifiers).
-pub fn encode(press: &KeyPress<'_>, modes: Modes, mac: bool) -> Option<Vec<u8>> {
+pub fn encode(press: &KeyPress<'_>, modes: Modes) -> Option<Vec<u8>> {
     if press.is_modifier() || press.cmd {
         return None;
-    }
-    if mac {
-        if let Some(seq) = mac_line_editing(press) {
-            return Some(seq.to_vec());
-        }
     }
     let app = modes.app_cursor;
     let bytes = match press.key {
@@ -335,7 +529,7 @@ mod tests {
     }
 
     fn enc(p: KeyPress<'_>) -> Option<Vec<u8>> {
-        encode(&p, Modes::default(), false)
+        encode(&p, Modes::default())
     }
 
     #[test]
@@ -388,7 +582,7 @@ mod tests {
             ..Modes::default()
         };
         assert_eq!(
-            encode(&press("up"), app, false),
+            encode(&press("up"), app),
             Some(b"\x1bOA".to_vec()),
             "vim/less switch to application cursor keys"
         );
@@ -414,24 +608,198 @@ mod tests {
         assert_eq!(enc(press("weird-key")), None, "unknown names type nothing");
     }
 
+    fn act(p: KeyPress<'_>, mac: bool, selection: bool, user: &[(&str, &str)]) -> KeyAction {
+        let user: BTreeMap<String, String> = user
+            .iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect();
+        key_action(
+            &p,
+            Modes::default(),
+            mac,
+            selection,
+            &effective_line_shortcuts(&user, mac),
+        )
+    }
+
+    /// #404: on macOS Home/End and Option+arrows default to readline
+    /// motions; elsewhere they keep their native terminal bytes. A user's
+    /// empty binding gives the key back.
     #[test]
     fn mac_home_end_and_option_arrows_are_readline_motions() {
-        assert_eq!(
-            encode(&press("home"), Modes::default(), true),
-            Some(vec![1])
-        );
         let alt_left = KeyPress {
             alt: true,
             ..press("left")
         };
         assert_eq!(
-            encode(&alt_left, Modes::default(), true),
-            Some(b"\x1bb".to_vec())
+            act(press("home"), true, false, &[]),
+            KeyAction::Write(vec![1])
         );
         assert_eq!(
-            encode(&press("home"), Modes::default(), false),
-            Some(b"\x1b[H".to_vec()),
+            act(press("end"), true, false, &[]),
+            KeyAction::Write(vec![5])
+        );
+        assert_eq!(
+            act(alt_left, true, false, &[]),
+            KeyAction::Write(b"\x1bb".to_vec())
+        );
+        assert_eq!(
+            act(press("home"), false, false, &[]),
+            KeyAction::Write(b"\x1b[H".to_vec()),
             "elsewhere the native key"
+        );
+        assert_eq!(
+            act(press("home"), true, false, &[("beginningOfLine", "")]),
+            KeyAction::Write(b"\x1b[H".to_vec()),
+            "an empty binding disables the default"
+        );
+    }
+
+    /// #375: a user's binding injects its action's readline sequence on
+    /// every platform; two-step or unparsable bindings never match.
+    #[test]
+    fn user_line_editing_bindings_inject_their_sequence() {
+        let alt_bs = KeyPress {
+            alt: true,
+            ..press("backspace")
+        };
+        assert_eq!(
+            act(
+                alt_bs,
+                false,
+                false,
+                &[("deleteWordBackward", "Alt+Backspace")]
+            ),
+            KeyAction::Write(vec![0x17])
+        );
+        assert_eq!(
+            act(alt_bs, false, false, &[]),
+            KeyAction::Write(b"\x1b\x7f".to_vec()),
+            "unbound: the key's own bytes"
+        );
+        let ctrl_shift_k = KeyPress {
+            shift: true,
+            key_char: Some("K"),
+            ..ctrl("k")
+        };
+        assert_eq!(
+            act(
+                ctrl_shift_k,
+                false,
+                false,
+                &[("killLineForward", "Ctrl+Shift+K")]
+            ),
+            KeyAction::Write(vec![0x0b])
+        );
+        assert_eq!(
+            act(
+                ctrl("k"),
+                false,
+                false,
+                &[("killLineForward", "Ctrl+Shift+K")]
+            ),
+            KeyAction::Write(vec![0x0b]),
+            "Ctrl+K is its own control byte, not the binding"
+        );
+        assert_eq!(
+            act(press("f2"), false, false, &[("clearScreen", "Alt+M F2")]),
+            KeyAction::Write(b"\x1bOQ".to_vec()),
+            "a chord binding is disabled"
+        );
+        assert_eq!(
+            act(press("f2"), false, false, &[("clearScreen", "Ctrl+Bogus")]),
+            KeyAction::Write(b"\x1bOQ".to_vec())
+        );
+        assert_eq!(
+            line_binding_for("wordLeft", &BTreeMap::new(), true),
+            ("Alt+Left".to_string(), true)
+        );
+        let cleared: BTreeMap<String, String> = [("wordLeft".to_string(), String::new())].into();
+        assert_eq!(
+            line_binding_for("wordLeft", &cleared, true),
+            (String::new(), false)
+        );
+        assert_eq!(
+            line_binding_for("wordLeft", &BTreeMap::new(), false),
+            (String::new(), true)
+        );
+    }
+
+    #[test]
+    fn the_recorder_binds_clears_cancels_and_waits_past_modifiers() {
+        let alt_bs = KeyPress {
+            alt: true,
+            ..press("backspace")
+        };
+        assert_eq!(
+            record_line_key(&alt_bs),
+            LineRecord::Bind("Alt+Backspace".into())
+        );
+        assert_eq!(record_line_key(&press("backspace")), LineRecord::Clear);
+        assert_eq!(record_line_key(&press("delete")), LineRecord::Clear);
+        assert_eq!(record_line_key(&press("escape")), LineRecord::Cancel);
+        assert_eq!(record_line_key(&press("shift")), LineRecord::Continue);
+        assert_eq!(
+            record_line_key(&press("home")),
+            LineRecord::Bind("Home".into())
+        );
+        let ctrl_shift_k = KeyPress {
+            shift: true,
+            ..ctrl("k")
+        };
+        let LineRecord::Bind(b) = record_line_key(&ctrl_shift_k) else {
+            panic!("bound");
+        };
+        // What it records, it matches.
+        let user: BTreeMap<String, String> = [("killLineForward".to_string(), b)].into();
+        assert_eq!(line_editing(&ctrl_shift_k, &user), Some(&b"\x0b"[..]));
+        assert_eq!(line_binding_label("Alt+Left"), "Alt+\u{2190}");
+        assert_eq!(line_binding_label("Ctrl+Bogus"), "Ctrl+Bogus");
+    }
+
+    /// #374, #403: the primary clipboard modifier + C copies only with a
+    /// selection (otherwise SIGINT); + V always pastes. Shift+PageUp pages
+    /// the scrollback instead of reaching the shell.
+    #[test]
+    fn copy_needs_a_selection_paste_and_paging_never_reach_the_shell() {
+        assert_eq!(act(ctrl("c"), false, true, &[]), KeyAction::Copy);
+        assert_eq!(act(ctrl("c"), false, false, &[]), KeyAction::Write(vec![3]));
+        let cmd_c = KeyPress {
+            cmd: true,
+            ..press("c")
+        };
+        assert_eq!(
+            act(cmd_c, true, true, &[]),
+            KeyAction::Copy,
+            "Cmd+C on macOS"
+        );
+        assert_eq!(
+            act(ctrl("c"), true, true, &[]),
+            KeyAction::Write(vec![3]),
+            "Ctrl+C on macOS still interrupts"
+        );
+        let ctrl_shift_c = KeyPress {
+            shift: true,
+            ..ctrl("c")
+        };
+        assert_ne!(act(ctrl_shift_c, false, true, &[]), KeyAction::Copy);
+        assert_eq!(act(ctrl("v"), false, false, &[]), KeyAction::Paste);
+        assert_eq!(act(cmd_c, false, true, &[]), KeyAction::Nothing);
+        let shift = |k| KeyPress {
+            shift: true,
+            ..press(k)
+        };
+        assert_eq!(
+            act(shift("pageup"), false, false, &[]),
+            KeyAction::ScrollPage(1)
+        );
+        assert_eq!(
+            act(shift("pagedown"), false, false, &[]),
+            KeyAction::ScrollPage(-1)
+        );
+        assert_eq!(
+            act(press("pageup"), false, false, &[]),
+            KeyAction::Write(b"\x1b[5~".to_vec())
         );
     }
 
@@ -443,13 +811,16 @@ mod tests {
             ..Modes::default()
         };
         assert_eq!(encode_paste("ls\n", bracketed), b"\x1b[200~ls\r\x1b[201~");
-        assert_eq!(special(&ctrl("v"), false), Some(Special::Paste));
-        assert_eq!(special(&ctrl("v"), true), None, "Cmd+V on macOS");
+        assert_eq!(
+            act(ctrl("v"), true, false, &[]),
+            KeyAction::Write(vec![0x16]),
+            "Cmd+V on macOS"
+        );
         let cmd_v = KeyPress {
             cmd: true,
             ..press("v")
         };
-        assert_eq!(special(&cmd_v, true), Some(Special::Paste));
+        assert_eq!(act(cmd_v, true, false, &[]), KeyAction::Paste);
     }
 
     fn toggles() -> Vec<(CommandId, Vec<Stroke>)> {

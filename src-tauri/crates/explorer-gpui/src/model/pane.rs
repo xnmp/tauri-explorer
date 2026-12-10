@@ -20,6 +20,7 @@ use crate::domain::paths;
 use crate::domain::preview::sibling_file_index;
 use crate::domain::row_thumbnails::RowMetrics;
 use crate::domain::selection::{Selection, VisibleRows};
+use crate::domain::sort_prefs::{SortKey, SortPref};
 use crate::domain::spring_load::{self, SpringEvent, SpringState};
 use crate::domain::status::KindCounts;
 use crate::domain::thumbnails::TileLayout;
@@ -130,6 +131,10 @@ pub struct PaneState {
     /// Folders sorted by Length or Date opened (`domain::meta_sort`):
     /// these win over `sort_by_dir` for their folder.
     meta_sort_by_dir: HashMap<String, (MetaField, SortDirection)>,
+    /// The sort the pane shows now, carried into a folder with no saved
+    /// sort (the WebView's one `sortBy`/`sortAscending`, which a load
+    /// overrides only from `getSortPref`; DV2-R1).
+    carried: SortPref,
     /// The listing's indices in that order, once the pane supplied the
     /// values ([`Self::set_meta_values`]); `None` shows the listing's own.
     meta_order: Option<Vec<u32>>,
@@ -149,6 +154,10 @@ pub struct PaneState {
     ai: crate::domain::ai_filter::State,
     pub view: ViewMode,
     pub selection: Selection,
+    /// A folder the context menu was opened on from outside the listing
+    /// (a Miller column entry): while it alone is selected, file commands
+    /// act on it (`contextMenuExternalEntry`, `withExternalEntry`).
+    context_entry: Option<String>,
     pub edit: Option<InlineEdit>,
     type_ahead: String,
     type_ahead_at: Option<Instant>,
@@ -187,6 +196,7 @@ impl PaneState {
             error: None,
             sort_by_dir: HashMap::new(),
             meta_sort_by_dir: HashMap::new(),
+            carried: SortPref::default(),
             meta_order: None,
             manual_hidden: Arc::default(),
             show_manually_hidden: false,
@@ -197,6 +207,7 @@ impl PaneState {
             ai: Default::default(),
             view: ViewMode::Details,
             selection: Selection::default(),
+            context_entry: None,
             edit: None,
             type_ahead: String::new(),
             type_ahead_at: None,
@@ -219,6 +230,7 @@ impl PaneState {
         pane.view = source.view;
         pane.sort_by_dir = source.sort_by_dir.clone();
         pane.meta_sort_by_dir = source.meta_sort_by_dir.clone();
+        pane.carried = source.carried;
         pane.miller = source.miller;
         pane.row_metrics = source.row_metrics;
         pane.tile_layout = source.tile_layout;
@@ -329,6 +341,7 @@ impl PaneState {
 
     fn leave_location(&mut self) {
         self.selection.reset();
+        self.context_entry = None;
         self.edit = None;
         self.filter.clear();
         self.filter_open = false;
@@ -552,9 +565,58 @@ impl PaneState {
         self.meta_sort_by_dir.remove(&path);
         self.meta_order = None;
         self.sort_by_dir.insert(self.path().to_string(), spec);
+        self.carried = SortPref::field(spec);
         self.reproject();
         self.rebuild_positions();
         self.rebuild_tree();
+    }
+
+    /// The folder's sort as the persisted preference records it
+    /// (`domain::sort_prefs`, RM-21).
+    pub fn sort_pref(&self) -> SortPref {
+        match self.meta_sort() {
+            Some((field, direction)) => SortPref::meta(field, direction),
+            None => SortPref::field(self.sort()),
+        }
+    }
+
+    /// Adopts the folder's remembered sort (`getSortPref` as a listing
+    /// lands). The listing on screen re-sorts only when it is this folder's.
+    pub fn restore_sort(&mut self, pref: SortPref) {
+        self.carried = pref;
+        if self.sort_pref() == pref {
+            return;
+        }
+        let path = self.path().to_string();
+        match pref.key {
+            SortKey::Field(field) => {
+                self.meta_sort_by_dir.remove(&path);
+                self.sort_by_dir.insert(
+                    path.clone(),
+                    SortSpec {
+                        field,
+                        direction: pref.direction,
+                    },
+                );
+            }
+            SortKey::Meta(field) => {
+                self.meta_sort_by_dir
+                    .insert(path.clone(), (field, pref.direction));
+            }
+        }
+        let shown = self.listing.as_ref().is_some_and(|l| l.path_wire() == path);
+        if shown {
+            self.meta_order = None;
+            self.reproject();
+            self.rebuild_positions();
+            self.rebuild_tree();
+        }
+    }
+
+    /// The sort a listing of this folder takes as it lands: its saved one,
+    /// else the pane's current sort (DV2-R1, `getSortPref` misses).
+    pub fn adopt_sort(&mut self, saved: Option<SortPref>) {
+        self.restore_sort(saved.unwrap_or(self.carried));
     }
 
     /// [`Self::click_sort`] for Length or Date opened. The order follows
@@ -566,6 +628,7 @@ impl PaneState {
         };
         self.meta_sort_by_dir
             .insert(self.path().to_string(), (field, direction));
+        self.carried = SortPref::meta(field, direction);
         self.meta_order = None;
         self.reproject();
         self.rebuild_positions();
@@ -1083,7 +1146,34 @@ impl PaneState {
     /// The selection reduced to operation roots: a child inside a selected
     /// folder moves with it.
     pub fn operation_roots(&self) -> Vec<String> {
-        folder_peek::operation_roots(&self.selection.ordered(&self.rows()))
+        folder_peek::operation_roots(&self.selected_paths())
+    }
+
+    /// Selects `folder`, which the context menu opens on from outside the
+    /// listing (a Miller column entry, `MillerColumns.svelte`'s
+    /// `openContextMenu(x, y, entry)`): unless it is already selected, it
+    /// alone is, and the file commands act on it while it stays so.
+    pub fn select_context_folder(&mut self, folder: &str) {
+        if !self.selection.is_selected(folder) {
+            self.selection.select_only(folder.to_string());
+        }
+        self.context_entry = (self.position_of(folder).is_none()).then(|| folder.to_string());
+    }
+
+    /// The selected paths in row order, then the context folder while it
+    /// is selected and not listed (`withExternalEntry`).
+    pub fn selected_paths(&self) -> Vec<String> {
+        let mut paths = self.selection.ordered(&self.rows());
+        paths.extend(self.context_folder());
+        paths
+    }
+
+    /// The context folder, while it is selected and not listed.
+    pub fn context_folder(&self) -> Option<String> {
+        self.context_entry
+            .as_ref()
+            .filter(|p| self.selection.is_selected(p) && self.position_of(p).is_none())
+            .cloned()
     }
 
     // ── Rows ──────────────────────────────────────────────────────────────
@@ -1187,6 +1277,7 @@ impl PaneState {
                 let is_dir = self.position_of(&p).and_then(|i| self.row(i))?.is_dir();
                 Some((p, is_dir))
             })
+            .chain(self.context_folder().map(|p| (p, true)))
             .collect()
     }
 

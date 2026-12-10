@@ -616,3 +616,303 @@ fn small_and_medium_tiles_never_show_folder_previews(cx: &mut TestAppContext) {
     let square = folder_part(cx, &fx, "thumb", "vacation").unwrap();
     assert!(near(square.size.width, 128.), "{square:?}");
 }
+
+/// A previewed folder's watch registers on the blocking pool, never the UI
+/// thread (PV-a2-W1): the tile draws while it hangs, and the folder is
+/// heard once it lands.
+#[gpui_kit::test]
+fn a_hung_preview_folder_watch_registration_leaves_the_tiles_drawing(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let vacation = fx.root.join("vacation");
+    fx.watcher.stall(&vacation);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    assert_eq!(fx.watcher.changed(&vacation), 0, "not registered yet");
+    fx.watcher.release(&vacation);
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.changed(&vacation), 1, "the folder is watched");
+}
+
+/// A folder preview whose watch the platform refused is not asked for at
+/// every redraw: it waits for the pane's listing to reload, as a refused
+/// peek watch waits for its next update (PV-a2-W1).
+#[gpui_kit::test]
+fn a_refused_preview_folder_watch_is_tried_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let vacation = fx.root.join("vacation");
+    fx.watcher.refuse(&vacation, true);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    redraw(cx, &fx, 5);
+    assert_eq!(fx.watcher.live(&vacation), 0);
+    let asked = fx.watcher.asked(&vacation);
+    fx.watcher.refuse(&vacation, false);
+    redraw(cx, &fx, 20);
+    assert_eq!(
+        fx.watcher.asked(&vacation),
+        asked,
+        "redraws asked for the refused watch again"
+    );
+    // The listing reloads (the root's watch hears a change).
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    wait_for(cx, &fx, "the refused watch asked for again", |cx| {
+        redraw(cx, &fx, 1);
+        fx.watcher.live(&vacation) == 1
+    });
+}
+
+/// The folder previews' watch cap (`MAX_PREVIEW_WATCHES`).
+const PREVIEW_WATCH_CAP: usize = 12;
+
+fn preview_epoch(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> (u64, u64) {
+    let p = path(fx, name);
+    cx.update(|cx| explorer_gpui::ui::resolutions::empty_key(p, false, (None, 0), cx).epoch)
+}
+
+/// Draws `frames` frames of the same screen, as a hover or a caret blink
+/// does, without waiting for anything to settle: bounded however the
+/// watches behave.
+fn redraw(cx: &mut TestAppContext, fx: &Fixture, frames: usize) {
+    for _ in 0..frames {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    cx.run_until_parked();
+}
+
+/// Ends the test binary if the test that holds it outlives `limit`: a
+/// repaint loop inside GPUI's scheduler never hands control back to the
+/// test, so no assertion of its own could stop it.
+struct Watchdog(Arc<std::sync::atomic::AtomicBool>);
+
+impl Watchdog {
+    fn new(what: &'static str, limit: Duration) -> Self {
+        use std::sync::atomic::Ordering;
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = done.clone();
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + limit;
+            while std::time::Instant::now() < deadline {
+                if flag.load(Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            eprintln!("{what}: still running after {limit:?}, never settled");
+            std::process::exit(101);
+        });
+        Self(done)
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// DV2 review: more folder previews on screen than the watch cap settle.
+/// Each frame used to evict a watched folder still on screen for another,
+/// whose registration landed, repainted the window and evicted again, for
+/// ever. Redrawing the same screen now registers nothing and starts no new
+/// preview epoch, and every watched folder is one on screen.
+#[gpui_kit::test]
+fn many_folder_previews_on_screen_settle_without_registering_again(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::new(
+        "many_folder_previews_on_screen_settle_without_registering_again",
+        Duration::from_secs(60),
+    );
+    let started = std::time::Instant::now();
+    let names: Vec<String> = (0..16).map(|i| format!("a{i:02}")).collect();
+    let fx = fixture_with(
+        cx,
+        |root| {
+            for i in 0..16u8 {
+                let d = root.join(format!("a{i:02}"));
+                fs::create_dir_all(&d).unwrap();
+                png(&d.join("p.png"), 32, [10 * i, 100, 200]);
+            }
+        },
+        |_| {},
+    );
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let shown = |cx: &mut TestAppContext| -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| folder_part(cx, &fx, "thumb", n).is_some())
+            .cloned()
+            .collect()
+    };
+    wait_for(cx, &fx, "more previews on screen than the cap", |cx| {
+        shown(cx).len() > PREVIEW_WATCH_CAP
+    });
+    redraw(cx, &fx, 20);
+    let dirs: Vec<PathBuf> = names.iter().map(|n| fx.root.join(n)).collect();
+    let asked = |fx: &Fixture| dirs.iter().map(|d| fx.watcher.asked(d)).sum::<usize>();
+    let epochs = |cx: &mut TestAppContext| -> Vec<(u64, u64)> {
+        names.iter().map(|n| preview_epoch(cx, &fx, n)).collect()
+    };
+    let (asked_before, epochs_before) = (asked(&fx), epochs(cx));
+    redraw(cx, &fx, 30);
+    assert_eq!(
+        asked(&fx),
+        asked_before,
+        "redrawing the same screen registered preview watches again"
+    );
+    assert_eq!(
+        epochs(cx),
+        epochs_before,
+        "redrawing the same screen started new preview epochs"
+    );
+    let on_screen = shown(cx);
+    let watched: Vec<&String> = names
+        .iter()
+        .zip(&dirs)
+        .filter(|(_, d)| fx.watcher.live(d) > 0)
+        .map(|(n, _)| n)
+        .collect();
+    assert_eq!(watched.len(), PREVIEW_WATCH_CAP, "{watched:?}");
+    assert!(
+        watched.iter().all(|n| on_screen.contains(n)),
+        "only folders on screen are watched: {watched:?} of {on_screen:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+/// A preview folder's watch landing on a folder that did not change while
+/// it registered reads it again but starts no new preview epoch: the
+/// window is not repainted for nothing.
+#[gpui_kit::test]
+fn a_preview_watch_landing_on_an_unchanged_folder_starts_no_new_epoch(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let vacation = fx.root.join("vacation");
+    fx.watcher.stall(&vacation);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    let before = preview_epoch(cx, &fx, "vacation");
+    fx.watcher.release(&vacation);
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.live(&vacation), 1, "the folder is watched");
+    assert_eq!(
+        preview_epoch(cx, &fx, "vacation"),
+        before,
+        "an unchanged folder kept its preview epoch"
+    );
+}
+
+/// A photo rewritten while its folder's preview watch registers shows once
+/// the watch lands, though no watch heard the rewrite and the parent's
+/// listing has nothing new (watch-before-list, `watch_slot::landed`).
+#[gpui_kit::test]
+fn a_photo_rewritten_while_its_preview_watch_registers_shows(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let vacation = fx.root.join("vacation");
+    fx.watcher.stall(&vacation);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let beach = path(&fx, "vacation/beach.png");
+    wait_for(cx, &fx, "the blue front photo", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 120, 230]))
+    });
+    let folder_mtime = fs::metadata(&vacation).unwrap().modified().unwrap();
+    png(&vacation.join("beach.png"), 64, [20, 200, 40]);
+    fs::File::open(&vacation)
+        .unwrap()
+        .set_modified(folder_mtime)
+        .unwrap();
+    assert_eq!(fx.watcher.changed(&vacation), 0, "nothing hears it yet");
+    fx.watcher.release(&vacation);
+    wait_for(cx, &fx, "the green rewrite", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 200, 40]))
+    });
+}
+
+/// A first file added to an empty folder while its preview watch registers
+/// lifts the folder's empty ghosting once the watch lands: its own modified
+/// time changed though its preview (none) did not, and no watch heard it.
+#[gpui_kit::test]
+fn a_file_added_to_an_empty_folder_while_its_preview_watch_registers_unghosts_it(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(
+        cx,
+        |root| fs::create_dir(root.join("empty")).unwrap(),
+        |_| {},
+    );
+    let empty = fx.root.join("empty");
+    fx.watcher.stall(&empty);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let p = path(&fx, "empty");
+    let quiet = |cx: &mut TestAppContext| {
+        pane.read_with(cx, |pane, cx| pane.ghost(&p, cx))
+            .map(|g| g.quiet_name)
+    };
+    wait_for(cx, &fx, "the empty folder ghosted", |cx| {
+        quiet(cx) == Some(true)
+    });
+    fs::write(empty.join("first.txt"), "x").unwrap();
+    assert_eq!(fx.watcher.changed(&empty), 0, "nothing hears it yet");
+    fx.watcher.release(&empty);
+    wait_for(cx, &fx, "the folder no longer ghosted", |cx| {
+        quiet(cx) == Some(false)
+    });
+}
+
+/// A file added to an empty folder in the same modified-time tick as its
+/// listing (a filesystem with coarse timestamps) still lifts the ghosting
+/// once the watch lands: what is drawn is compared, not the time.
+#[gpui_kit::test]
+fn a_file_added_in_the_listed_mtime_tick_while_the_watch_registers_unghosts_the_folder(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(
+        cx,
+        |root| fs::create_dir(root.join("empty")).unwrap(),
+        |_| {},
+    );
+    let empty = fx.root.join("empty");
+    fx.watcher.stall(&empty);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let p = path(&fx, "empty");
+    let quiet = |cx: &mut TestAppContext| {
+        pane.read_with(cx, |pane, cx| pane.ghost(&p, cx))
+            .map(|g| g.quiet_name)
+    };
+    wait_for(cx, &fx, "the empty folder ghosted", |cx| {
+        quiet(cx) == Some(true)
+    });
+    let listed = fs::metadata(&empty).unwrap().modified().unwrap();
+    fs::write(empty.join("first.txt"), "x").unwrap();
+    fs::File::open(&empty)
+        .unwrap()
+        .set_modified(listed)
+        .unwrap();
+    assert_eq!(
+        fs::metadata(&empty).unwrap().modified().unwrap(),
+        listed,
+        "the folder's modified time is the listed one"
+    );
+    assert_eq!(fx.watcher.changed(&empty), 0, "nothing hears it yet");
+    fx.watcher.release(&empty);
+    wait_for(cx, &fx, "the folder no longer ghosted", |cx| {
+        quiet(cx) == Some(false)
+    });
+}

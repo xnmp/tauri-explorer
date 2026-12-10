@@ -33,6 +33,8 @@ struct Fixture {
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
     watcher: ManualWatcher,
+    /// What the recording launcher was asked to open.
+    opened: Arc<std::sync::Mutex<Vec<PathBuf>>>,
 }
 
 fn s(p: &Path) -> String {
@@ -64,12 +66,17 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
     fs::write(root.join("top.txt"), "t").unwrap();
     let start = s(&root.join("a/b/c"));
     let watcher = ManualWatcher::default();
+    let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = opened.clone();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = s(&root);
         state.watcher = Rc::new(watcher.clone());
-        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.launcher = Arc::new(move |p: &Path, _: Option<u32>| {
+            log.lock().unwrap().push(p.to_path_buf());
+            Ok(())
+        });
         settings(&mut state.settings);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -92,6 +99,7 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
         handle,
         ws,
         watcher,
+        opened,
     };
     settle(cx, &fx);
     fx
@@ -519,5 +527,312 @@ fn manually_hidden_folders_leave_their_column(cx: &mut TestAppContext) {
     assert_eq!(
         column_texts(cx, &fx, 0),
         ["A", "b", "Beta", "dots", "empty"]
+    );
+}
+
+/// A column's watch registers on the blocking pool, never the UI thread
+/// (PV-a2-W1): while it hangs (a hung mount) the columns still draw and
+/// the panel still toggles, a registration for a column hidden meanwhile
+/// is dropped when it lands, and showing the column again watches it.
+#[gpui_kit::test]
+fn a_hung_column_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let a = fx.root.join("a");
+    fx.watcher.stall(&a);
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert!(
+        column_texts(cx, &fx, 0).contains(&"b".into()),
+        "the column lists while its watch registers"
+    );
+    assert_eq!(fx.watcher.changed(&a), 0, "not registered yet");
+    run(cx, &fx, CommandId::MillerLayers1);
+    fx.watcher.release(&a);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.live(&a), 0, "the late registration is dropped");
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert_eq!(fx.watcher.changed(&a), 1, "shown again, it is watched");
+}
+
+/// A column the platform refuses to watch is asked for again at the next
+/// update of the columns (PV-a2-W1).
+#[gpui_kit::test]
+fn a_refused_column_watch_is_tried_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let a = fx.root.join("a");
+    fx.watcher.refuse(&a, true);
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert_eq!(fx.watcher.live(&a), 0);
+    fx.watcher.refuse(&a, false);
+    run(cx, &fx, CommandId::MillerLayers3);
+    assert_eq!(fx.watcher.live(&a), 1, "the next update registered it");
+}
+
+/// The file menu's row `label` (`menu-row` index), clicked.
+fn menu_click(cx: &mut TestAppContext, fx: &Fixture, label: &str) {
+    use gpui_kit::test::TestWindowExt as _;
+    let want = ElementId::from(SharedString::from("popup-menu"));
+    let ix = with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want) && t.text() == label)
+            .find_map(|t| {
+                t.path().iter().rev().find_map(|id| match id {
+                    ElementId::NamedInteger(name, ix) if name.as_ref() == "menu-row" => {
+                        Some(*ix as usize)
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| panic!("no {label:?} row"))
+    });
+    with_window(cx, fx, |w, cx| w.within("popup-menu").click(ix, cx));
+    settle(cx, fx);
+}
+
+/// `miller-columns-mutations.spec` "removes a moved sibling": a column
+/// folder's context menu cuts it, Ctrl+V moves it into the browsed folder,
+/// and it leaves its column at once (`handleContextMenu`,
+/// `withExternalEntry`).
+#[gpui_kit::test]
+fn a_column_folders_menu_cuts_it_and_paste_moves_it_out_of_its_column(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let beta = fx.root.join("a/Beta");
+    assert!(column_texts(cx, &fx, 0).contains(&"Beta".into()));
+    with_window(cx, &fx, |w, cx| w.right_click(entry_id(&beta), cx));
+    settle(cx, &fx);
+    menu_click(cx, &fx, "Cut");
+    cx.simulate_keystrokes(fx.handle, "ctrl-v");
+    settle(cx, &fx);
+    assert!(
+        fx.root.join("a/b/c/Beta").is_dir(),
+        "moved into the browsed folder"
+    );
+    assert!(!beta.exists());
+    assert!(
+        !column_texts(cx, &fx, 0).contains(&"Beta".into()),
+        "its column re-read without a watcher"
+    );
+    assert!(find(cx, &fx, list_entry_id(&fx.root.join("a/b/c/Beta"))).is_some());
+}
+
+/// RM-17 (`preview-command.spec` "Miller folder Enter/Space navigates
+/// independently of the selected file"): with a file selected in the list,
+/// Enter or Space on a focused column folder goes into that folder; it
+/// neither opens the file nor shows the preview. Shift+Tab from the list
+/// reaches the entries, which then show the focus ring.
+#[gpui_kit::test]
+fn enter_or_space_on_a_focused_column_folder_navigates_without_previewing(cx: &mut TestAppContext) {
+    for key in ["enter", "space"] {
+        let fx = fixture(cx);
+        run(cx, &fx, CommandId::MillerLayers1);
+        let leaf = fx.root.join("a/b/c/leaf.txt");
+        with_window(cx, &fx, |w, cx| w.click(list_entry_id(&leaf), cx));
+        settle(cx, &fx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        let empty = s(&fx.root.join("a/b/empty"));
+        let focused = |cx: &mut TestAppContext| {
+            let ws = fx.ws.clone();
+            let empty = empty.clone();
+            with_window(cx, &fx, move |w, cx| {
+                ws.read(cx)
+                    .active_pane()
+                    .read(cx)
+                    .miller_focus(&empty)
+                    .is_some_and(|h| h.is_focused(w))
+            })
+        };
+        let mut steps = 0;
+        while !focused(cx) {
+            steps += 1;
+            assert!(
+                steps <= 12,
+                "{key}: Shift+Tab never reached the column folder"
+            );
+            cx.simulate_keystrokes(fx.handle, "shift-tab");
+            settle(cx, &fx);
+        }
+        assert!(
+            find(cx, &fx, "miller-focus-ring").is_some(),
+            "{key}: the keyboard ring shows on it"
+        );
+        // As the platform sends it: the press, then the release (Space
+        // presses a button on its release).
+        let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke }),
+                cx,
+            );
+        });
+        settle(cx, &fx);
+        assert_eq!(
+            pane_state(cx, &fx, |st| st.path().to_string()),
+            empty,
+            "{key}"
+        );
+        assert!(
+            fx.opened.lock().unwrap().is_empty(),
+            "{key}: no file opened"
+        );
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find("preview-pane").is_none()),
+            "{key}: no preview"
+        );
+    }
+}
+
+/// DV2 review (watch-before-list): a column is listed before its watch
+/// registers; a folder made in between shows once the watch lands.
+#[gpui_kit::test]
+fn a_folder_made_while_a_columns_watch_registers_shows(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let a = fx.root.join("a");
+    fx.watcher.stall(&a);
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert!(column_texts(cx, &fx, 0).contains(&"b".into()), "listed");
+    fs::create_dir(a.join("zz-new")).unwrap();
+    fx.watcher.release(&a);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.live(&a), 1, "now watched");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert!(
+        column_texts(cx, &fx, 0).contains(&"zz-new".into()),
+        "a folder made while the column's watch registered shows: {:?}",
+        column_texts(cx, &fx, 0)
+    );
+}
+
+/// DV2 review: a hung registration (a column on a hung mount, toggled on
+/// and off) holds one blocking thread however often its watch is asked
+/// for: the next registration of the same target starts only once the
+/// first one's work returns, even if the first one's owner let it go.
+#[gpui_kit::test]
+fn a_hung_registration_holds_one_thread_however_often_it_is_asked_for(cx: &mut TestAppContext) {
+    use explorer_gpui::model::watch::PendingWatch;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _fx = fixture(cx);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().blocking = explorer_gpui::ui::app_state::BlockingPool::Platform
+    });
+    let started = Arc::new(AtomicUsize::new(0));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Arc::new(std::sync::Mutex::new(held));
+    let ask = |cx: &mut TestAppContext| {
+        let (started, held) = (started.clone(), held.clone());
+        cx.update(|cx| {
+            AppState::spawn_registration(
+                cx,
+                PendingWatch::keyed("dir:/hung".into(), move || {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                }),
+            )
+        })
+    };
+    let wait = |cx: &mut TestAppContext, want: usize| {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if started.load(Ordering::SeqCst) >= want {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let first = ask(cx);
+    wait(cx, 1);
+    // The owner lets go and asks again, twice: no second thread starts.
+    drop(first);
+    let _second = ask(cx);
+    let third = ask(cx);
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        started.load(Ordering::SeqCst),
+        1,
+        "one thread on the hung target"
+    );
+    // Another target is not held back.
+    let other_started = Arc::new(AtomicUsize::new(0));
+    let flag = other_started.clone();
+    let other = cx.update(|cx| {
+        AppState::spawn_registration(
+            cx,
+            PendingWatch::keyed("dir:/other".into(), move || {
+                flag.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+    });
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if other_started.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(other_started.load(Ordering::SeqCst), 1);
+    drop(other);
+    // The mount answers: the waiting registrations run, one after another.
+    for _ in 0..3 {
+        release.send(()).unwrap();
+    }
+    wait(cx, 3);
+    assert_eq!(started.load(Ordering::SeqCst), 3);
+    drop(third);
+}
+
+/// RM-17: Tab walks forward through the column's entries and out of them
+/// (no focus trap): from the first folder to the next, and from the last
+/// to whatever follows the panel.
+#[gpui_kit::test]
+fn tab_walks_through_the_column_entries_and_out(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let (c, empty) = (s(&fx.root.join("a/b/c")), s(&fx.root.join("a/b/empty")));
+    let focused = |cx: &mut TestAppContext, path: &str| {
+        let ws = fx.ws.clone();
+        let path = path.to_string();
+        with_window(cx, &fx, move |w, cx| {
+            ws.read(cx)
+                .active_pane()
+                .read(cx)
+                .miller_focus(&path)
+                .is_some_and(|h| h.is_focused(w))
+        })
+    };
+    let handle = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_focus(&c));
+    let handle = handle.expect("the entry's focus");
+    with_window(cx, &fx, move |w, cx| handle.focus(w, cx));
+    settle(cx, &fx);
+    assert!(focused(cx, &c));
+    cx.simulate_keystrokes(fx.handle, "tab");
+    settle(cx, &fx);
+    assert!(focused(cx, &empty), "Tab moves to the next folder");
+    cx.simulate_keystrokes(fx.handle, "tab");
+    settle(cx, &fx);
+    assert!(
+        !focused(cx, &c) && !focused(cx, &empty),
+        "Tab leaves the column after its last folder"
+    );
+    assert_eq!(
+        pane_state(cx, &fx, |st| st.path().to_string()),
+        s(&fx.root.join("a/b/c")),
+        "Tab navigates nowhere"
     );
 }

@@ -3034,3 +3034,81 @@ fn a_navigation_that_keeps_the_source_listed_restarts_the_spring_delay(cx: &mut 
     release(cx, &fx, point(px(5.), px(5.)));
     settle(cx, &fx);
 }
+
+/// A peek folder's watch registers on the blocking pool, never the UI
+/// thread (PV-a2-W1): while it hangs the peek still opens and lists, a
+/// registration for a peek closed meanwhile is dropped when it lands, and
+/// reopening it watches it.
+#[gpui_kit::test]
+fn a_hung_peek_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        fs::create_dir(root.join("slow")).unwrap();
+        fs::write(root.join("slow/inner.txt"), "").unwrap();
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    let slow = fx.root.join("slow");
+    fx.watcher.stall(&slow);
+    toggle(cx, &fx, &slow);
+    assert!(
+        rows(cx, &fx).contains(&"slow/inner.txt".to_string()),
+        "the peek lists while its watch registers: {:?}",
+        rows(cx, &fx)
+    );
+    assert_eq!(fx.watcher.changed(&slow), 0, "not registered yet");
+    toggle(cx, &fx, &slow);
+    fx.watcher.release(&slow);
+    advance(cx, &fx, 500);
+    assert_eq!(
+        fx.watcher.live(&slow),
+        0,
+        "the late registration is dropped"
+    );
+    toggle(cx, &fx, &slow);
+    assert_eq!(fx.watcher.live(&slow), 1, "reopened, it is watched");
+}
+
+/// Watch-before-list (DV2 review): a peek lists its folder before its watch
+/// registers; a file made in between shows once the watch lands.
+#[gpui_kit::test]
+fn a_file_made_while_a_peeks_watch_registers_shows(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        fs::create_dir(root.join("slow")).unwrap();
+        fs::write(root.join("slow/inner.txt"), "").unwrap();
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    let slow = fx.root.join("slow");
+    fx.watcher.stall(&slow);
+    toggle(cx, &fx, &slow);
+    assert!(rows(cx, &fx).contains(&"slow/inner.txt".to_string()));
+    fs::write(slow.join("zz-new.txt"), "").unwrap();
+    fx.watcher.release(&slow);
+    advance(cx, &fx, 500);
+    advance(cx, &fx, 500);
+    assert!(
+        rows(cx, &fx).contains(&"slow/zz-new.txt".to_string()),
+        "{:?}",
+        rows(cx, &fx)
+    );
+}
+
+/// A peek whose watch the platform refused asks for it again at the next
+/// peek update, instead of keeping a watch that hears nothing (PV-a2-W1).
+#[gpui_kit::test]
+fn a_refused_peek_watch_is_tried_again(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        fs::create_dir(root.join("slow")).unwrap();
+        fs::write(root.join("slow/inner.txt"), "").unwrap();
+        fs::create_dir(root.join("other")).unwrap();
+        fs::write(root.join("other/x.txt"), "").unwrap();
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    let slow = fx.root.join("slow");
+    fx.watcher.refuse(&slow, true);
+    toggle(cx, &fx, &slow);
+    advance(cx, &fx, 500);
+    assert_eq!(fx.watcher.live(&slow), 0);
+    fx.watcher.refuse(&slow, false);
+    toggle(cx, &fx, &fx.root.join("other"));
+    advance(cx, &fx, 500);
+    assert_eq!(fx.watcher.live(&slow), 1, "the next update registered it");
+}

@@ -301,8 +301,22 @@ fn tiles_row(model: &MenuModel) -> MenuItem<MenuCommand> {
     .hint(Some(SUBMENU_ARROW.into()))
 }
 
+/// The commands whose rows carry their shortcut (`ContextMenu.svelte`
+/// places a `ContextMenuHint` on Open, Cut, Copy, Rename, Delete and the
+/// background's Paste only); every other row shows none, bound or not
+/// (DV-P3).
+pub const HINTED: [CommandId; 6] = [
+    CommandId::OpenSelected,
+    CommandId::Cut,
+    CommandId::Copy,
+    CommandId::Rename,
+    CommandId::Delete,
+    CommandId::Paste,
+];
+
 /// The menu for the current selection, in `ContextMenu.svelte`'s order.
-/// `hint` gives a command's live shortcut in WebView spelling.
+/// `hint` gives a command's live shortcut in WebView spelling; only the
+/// [`HINTED`] rows show it.
 pub fn file_menu_entries(
     model: &MenuModel,
     hint: impl Fn(CommandId) -> Option<String>,
@@ -310,7 +324,7 @@ pub fn file_menu_entries(
     use MenuEntry::{Item, Label, Separator};
     let cmd = |label: &str, id: CommandId, icon: &'static str| {
         MenuItem::new(label, MenuCommand::Run(id))
-            .hint(hint(id))
+            .hint(HINTED.contains(&id).then(|| hint(id)).flatten())
             .icon(icon)
     };
     let selected = model.selected.as_slice();
@@ -1075,7 +1089,7 @@ pub fn hint(cx: &App) -> impl Fn(CommandId) -> Option<String> + '_ {
 
 #[cfg(test)]
 mod tests {
-    use super::{file_menu_entries, MenuCommand, MenuModel};
+    use super::{file_menu_entries, MenuCommand, MenuModel, SUBMENU_ARROW};
     use crate::domain::commands::CommandId;
     use crate::domain::manual_hidden::HideChoice;
     use crate::domain::menu::{MenuEntry, MenuItem};
@@ -1132,6 +1146,40 @@ mod tests {
         let l = labels(&entries);
         assert!(!l.contains(&"AI".to_string()));
         assert_eq!(&l[l.len() - 2..], ["-", "Demo: Greet Selection"]);
+    }
+
+    /// DV-P3: the background menu hints only Paste, though New folder, New
+    /// file and Show hidden files are bound; a file's menu hints Open,
+    /// Cut, Copy, Rename and Delete.
+    #[test]
+    fn only_the_webviews_hinted_rows_show_a_shortcut() {
+        let every = |id: CommandId| Some(format!("{id:?}"));
+        let mut background = model(&[]);
+        background.can_paste = true;
+        let entries = file_menu_entries(&background, every);
+        let hinted: Vec<String> = entries
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item(i)
+                    if i.hint.is_some() && i.hint.as_deref() != Some(SUBMENU_ARROW) =>
+                {
+                    Some(i.label.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hinted, ["Paste"]);
+        let entries = file_menu_entries(&model(&[("/a/x.txt", false)]), every);
+        let hinted: Vec<String> = entries
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item(i) if i.hint.as_deref().is_some_and(|h| h != SUBMENU_ARROW) => {
+                    Some(i.label.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(hinted, ["Open", "Cut", "Copy", "Rename", "Delete"]);
     }
 
     #[test]

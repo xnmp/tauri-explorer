@@ -72,11 +72,16 @@ pub struct AppState {
     pub git_undo: UndoLedger,
     /// Session-wide LRU git graph snapshot cache (#505).
     pub git_graph_cache: crate::model::git_graph::GraphSnapshotCache,
+    /// The repository roots a listening watch covers now, for a lease
+    /// that registered slowly (`model::git_graph::RepoCoverage`).
+    pub repo_coverage: crate::model::git_graph::RepoCoverage,
+    /// Registrations whose work is running, by target
+    /// (`PendingWatch::key`), each resolving when its work returns.
+    registrations: crate::model::watch::RegistrationLocks,
     /// One repository watch per root `git_graph_cache` holds, so a change
     /// while no graph of it is shown still evicts its snapshots (the hidden
     /// graph's watch lease, #505; `ui::git_graph::lease_cached_repos`).
-    pub git_graph_leases:
-        std::collections::HashMap<String, (crate::model::watch::WatchGuard, gpui_kit::Task<()>)>,
+    pub git_graph_leases: std::collections::HashMap<String, crate::ui::watch_slot::WatchSlot>,
     /// The working-tree status scans the graph and the SCM panel share
     /// (A:203, `model::status_scan`).
     pub status_scans: Arc<crate::model::status_scan::StatusScans>,
@@ -521,6 +526,8 @@ impl AppState {
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
+            repo_coverage: Default::default(),
+            registrations: Default::default(),
             git_graph_leases: Default::default(),
             status_scans: Arc::default(),
             git_commit_files: Default::default(),
@@ -754,6 +761,43 @@ impl AppState {
         R: Send + 'static,
     {
         Self::get(cx).blocking.spawn(cx.background_executor(), work)
+    }
+
+    /// Runs a watch registration ([`crate::model::watch::PendingWatch`])
+    /// off the UI thread: its gate (a test's stalled registration), then
+    /// its work on the blocking pool, since a registration `stat`s the
+    /// folder and a hung mount holds it. Dropping the task before it lands
+    /// drops the watch it makes with it, so a caller that keeps the task in
+    /// the slot it fills, and checks on landing that the slot still wants
+    /// it, leaks no late watch.
+    pub fn spawn_registration<W: Send + 'static>(
+        cx: &App,
+        pending: crate::model::watch::PendingWatch<W>,
+    ) -> Task<W> {
+        let crate::model::watch::PendingWatch { work, gate, key } = pending;
+        let state = Self::get(cx);
+        let (pool, executor) = (state.blocking, cx.background_executor().clone());
+        let in_flight = state.registrations.clone();
+        cx.background_executor().spawn(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            let Some(key) = key else {
+                return pool.spawn(&executor, work).await;
+            };
+            // One registration of a target at a time: wait for the work in
+            // flight (a hung mount's) to return before starting another.
+            let permit = in_flight.acquire(key).await;
+            pool.spawn(&executor, move || {
+                // The permit goes when the work returns, panics, or never
+                // runs: the next registration of this target may start then
+                // (it may be waiting even if this one's owner dropped its
+                // task, whose thread ran on).
+                let _permit = permit;
+                work()
+            })
+            .await
+        })
     }
 
     pub fn get(cx: &App) -> &AppState {

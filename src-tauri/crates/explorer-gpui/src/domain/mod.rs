@@ -66,6 +66,7 @@ pub mod refresh;
 pub mod row_thumbnails;
 pub mod selection;
 pub mod settings;
+pub mod sort_prefs;
 pub mod special_folders;
 pub mod spring_load;
 pub mod status;

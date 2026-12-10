@@ -72,6 +72,23 @@ fn fixture_watching(
     prepare: impl FnOnce(&Path),
     platform_watch: bool,
 ) -> Fixture {
+    fixture_config_watch(
+        cx,
+        settings_json,
+        prepare,
+        platform_watch,
+        ManualConfigWatcher::default(),
+    )
+}
+
+/// As [`fixture_watching`], with the manual config watcher given.
+fn fixture_config_watch(
+    cx: &mut TestAppContext,
+    settings_json: Option<&str>,
+    prepare: impl FnOnce(&Path),
+    platform_watch: bool,
+    config_watch: ManualConfigWatcher,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = fs::canonicalize(dir.path()).unwrap();
     let root = base.join("files");
@@ -85,7 +102,6 @@ fn fixture_watching(
     }
     prepare(&base);
     let start = s(&root);
-    let config_watch = ManualConfigWatcher::default();
     let store = store_path(&config);
     if platform_watch {
         // The watcher's threads wake the test scheduler.
@@ -2243,6 +2259,48 @@ fn row_descriptions_name_the_users_bindings(cx: &mut TestAppContext) {
     ));
     assert!(texts_in(cx, &fx, "setting-enable-git-graph").iter().any(|t| t
         == "Show the repo's commit graph in the active pane (command palette: Git: Toggle Commit Graph)"));
+}
+
+/// The config folder's watch registers on the blocking pool, never the UI
+/// thread (PV-a2-W1): while it hangs (a config folder on a hung mount) the
+/// window opens and lists, and once it lands an outside edit applies.
+#[gpui_kit::test]
+fn a_hung_config_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
+    let config_watch = ManualConfigWatcher::default();
+    config_watch.stall();
+    let fx = fixture_config_watch(cx, None, |_| {}, false, config_watch);
+    assert!(
+        names(cx, &fx).contains(&"notes.txt".to_string()),
+        "the window lists while the config watch registers"
+    );
+    assert!(fx.config_watch.watched().is_empty(), "not registered yet");
+    fx.config_watch.release();
+    settle(cx, &fx);
+    assert_eq!(fx.config_watch.watched(), std::slice::from_ref(&fx.config));
+    fs::write(fx.config.join("settings.json"), r#"{"showHidden": true}"#).unwrap();
+    assert_eq!(fx.config_watch.changed("settings.json"), 1);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&".hidden".to_string()));
+}
+
+/// Watch-before-list (DV2 review): the settings are read at launch, before
+/// the config watch registers; an edit made while it registers is adopted
+/// once it lands, though the watch never heard it.
+#[gpui_kit::test]
+fn a_settings_edit_made_while_the_config_watch_registers_is_adopted(cx: &mut TestAppContext) {
+    let config_watch = ManualConfigWatcher::default();
+    config_watch.stall();
+    let fx = fixture_config_watch(cx, None, |_| {}, false, config_watch);
+    assert!(!names(cx, &fx).contains(&".hidden".to_string()));
+    fs::write(fx.config.join("settings.json"), r#"{"showHidden": true}"#).unwrap();
+    fx.config_watch.release();
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(
+        names(cx, &fx).contains(&".hidden".to_string()),
+        "the edit made before the watch landed applies"
+    );
 }
 
 /// RM-2 layout: the Terminal section's line-editing list

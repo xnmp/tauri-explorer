@@ -389,6 +389,8 @@ pub struct PaneView {
     /// The workspace draws this pane's Miller columns in its left island
     /// (set each frame by `hoisted_miller`).
     miller_hoisted: bool,
+    /// The Miller entry showing the keyboard focus ring, this frame.
+    miller_ring: Option<String>,
     column_widths: [f32; COLUMN_COUNT],
     /// Each column separator's Tab stop (`.column-resize-handle`
     /// `tabindex=0`), where the arrows, Home and End resize it.
@@ -655,6 +657,7 @@ impl PaneView {
             gutter: Tokens::get(cx).t.scrollbar().gutter,
             layout: None,
             miller_hoisted: false,
+            miller_ring: None,
             column_widths: Column::ALL.map(Column::default_width),
             column_focus: (0..COLUMN_COUNT)
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -772,6 +775,29 @@ impl PaneView {
         }
     }
 
+    // ── Sorting ─────────────────────────────────────────────────────────────
+
+    /// A header click or a palette "Sort by …": the same field again flips
+    /// the direction (A:050), and the folder remembers it (RM-21).
+    pub fn sort_by(&mut self, field: SortField, cx: &mut Context<Self>) {
+        self.state.click_sort(field);
+        self.remember_sort(cx);
+    }
+
+    /// [`Self::sort_by`] for Length or Date opened.
+    pub fn sort_by_meta(&mut self, field: MetaField, cx: &mut Context<Self>) {
+        self.state.click_meta_sort(field);
+        self.remember_sort(cx);
+    }
+
+    /// `saveSortPref`: the folder's sort outlives navigation and restarts.
+    fn remember_sort(&mut self, cx: &mut Context<Self>) {
+        let (path, pref) = (self.state.path().to_string(), self.state.sort_pref());
+        // Written off the UI thread, once per effect cycle: a header click
+        // must not wait on the disk.
+        AppState::update_store_soon(cx, |s| s.sort_prefs.set(&path, pref));
+    }
+
     // ── Loading & watching ─────────────────────────────────────────────────
 
     fn start_load(&mut self, request: LoadRequest, cx: &mut Context<Self>) {
@@ -780,6 +806,8 @@ impl PaneView {
 
     fn load(&mut self, request: LoadRequest, origin: LoadOrigin, cx: &mut Context<Self>) {
         self.loaded = true;
+        // Preview watches the platform refused are asked for again.
+        self.preview_watches.listing_reloaded();
         // A band belongs to the folder it was drawn over.
         if matches!(origin, LoadOrigin::Navigate | LoadOrigin::History) {
             self.cancel_marquee(cx);
@@ -794,6 +822,14 @@ impl PaneView {
         // included, re-reads them).
         self.refresh_git(cx);
         let LoadRequest { ticket, path } = request;
+        // The folder's remembered sort orders the listing as it lands
+        // (`getSortPref` on each load), so another pane's or window's
+        // choice is adopted at the next read (RM-21); a folder without one
+        // keeps the pane's sort (DV2-R1).
+        if path == self.state.path() {
+            let saved = AppState::get(cx).store.sort_prefs.get(&path);
+            self.state.adopt_sort(saved);
+        }
         if self.cadence.0 != path {
             self.cadence = (path.clone(), Cadence::default());
         }
@@ -914,16 +950,8 @@ impl PaneView {
             return None;
         }
         self._watch = None;
-        let state = AppState::get(cx);
-        let crate::model::watch::PendingWatch { work, gate } =
-            state.watcher.registration(&native(path));
-        let (pool, executor) = (state.blocking, cx.background_executor().clone());
-        Some(cx.background_executor().spawn(async move {
-            if let Some(gate) = gate {
-                let _ = gate.await;
-            }
-            pool.spawn(&executor, work).await
-        }))
+        let pending = AppState::get(cx).watcher.registration(&native(path));
+        Some(AppState::spawn_registration(cx, pending))
     }
 
     /// Hears `path`'s changes through the watch that registered for it;
@@ -1194,11 +1222,11 @@ impl PaneView {
             ViewDetails => self.set_view(ViewMode::Details, cx),
             ViewList => self.set_view(ViewMode::List, cx),
             ViewTiles => self.set_view(ViewMode::Tiles, cx),
-            SortByName => self.state.click_sort(SortField::Name),
-            SortByModified => self.state.click_sort(SortField::Modified),
-            SortBySize => self.state.click_sort(SortField::Size),
-            SortByType => self.state.click_sort(SortField::Type),
-            SortByLength => self.state.click_meta_sort(MetaField::Length),
+            SortByName => self.sort_by(SortField::Name, cx),
+            SortByModified => self.sort_by(SortField::Modified, cx),
+            SortBySize => self.sort_by(SortField::Size, cx),
+            SortByType => self.sort_by(SortField::Type, cx),
+            SortByLength => self.sort_by_meta(MetaField::Length, cx),
             GoHome => {
                 let home = AppState::get(cx).home.clone();
                 self.navigate(&home, cx);
@@ -2145,6 +2173,7 @@ impl PaneView {
     fn focus_regions(&self, cx: &App) -> Vec<FocusHandle> {
         let mut regions = vec![self.focus.clone(), self.section_stop.clone()];
         regions.extend(self.nav_focus.iter().cloned());
+        regions.extend(self.miller.focus_handles());
         regions.extend(self.scm_panel(cx).map(|p| p.read(cx).focus_handle(cx)));
         regions.extend(self.graph().map(|g| g.read(cx).focus_handle(cx)));
         regions
@@ -3425,6 +3454,15 @@ impl PaneView {
                     ),
             );
         }
+        // `.clipboard-badge` (DV-P2): Details only (`FileItem.svelte` is
+        // DetailsView's row; List and Tiles mark the entry without it).
+        if chip_at_end {
+            let clipboard = &AppState::get(cx).clipboard;
+            let cut = clipboard.is_cut(&texts.path);
+            if cut || clipboard.is_copied(&texts.path) {
+                cell = cell.child(clipboard_badge(&texts.path, cut, tk));
+            }
+        }
         cell.into_any_element()
     }
 
@@ -4218,7 +4256,7 @@ impl PaneView {
                         d.cursor_pointer()
                             .hover(move |s| s.bg(hover).text_color(primary))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.click_sort(field);
+                                this.sort_by(field, cx);
                                 cx.notify();
                             }))
                     })
@@ -4226,7 +4264,7 @@ impl PaneView {
                         d.cursor_pointer()
                             .hover(move |s| s.bg(hover).text_color(primary))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.click_meta_sort(field);
+                                this.sort_by_meta(field, cx);
                                 cx.notify();
                             }))
                     });
@@ -4524,14 +4562,87 @@ impl PaneView {
             return Some(msg("Loading...", None, false, cx));
         }
         if self.state.is_empty() && self.state.edit.is_none() {
-            let title = if self.state.filter().is_empty() {
-                "This folder is empty"
-            } else {
-                "No items match the filter"
-            };
-            return Some(msg(title, None, self.state.filter().is_empty(), cx));
+            if !self.state.filter().is_empty() {
+                return Some(msg("No items match the filter", None, false, cx));
+            }
+            return Some(self.empty_state(tk, cx));
         }
         None
+    }
+
+    /// `FileList.svelte`'s `.status.empty-state` (DV-P4): the 48px folder
+    /// outline with a dash (its outline at 30%, the dash at 50% of the
+    /// secondary text colour), "This folder is empty" at the body size,
+    /// 12px apart, and the `.go-up-button` pill: a 14px chevron and "Go
+    /// back" at 13px, 6px apart, padded 6px 14px in the control fill with a
+    /// 1px control stroke and the medium radius, 8px below the text.
+    fn empty_state(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let ink = crate::ui::icons::rgb_hex(tk.t.text_secondary.over(tk.t.background));
+        let folder = crate::ui::icons::Artwork::Markup {
+            key: format!("empty-folder:{ink}"),
+            svg: format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M8 16C8 13.7909 9.79086 12 12 12H19.1716C19.702 12 20.2107 12.2107 20.5858 12.5858L23 15H36C38.2091 15 40 16.7909 40 19V34C40 36.2091 38.2091 38 36 38H12C9.79086 38 8 36.2091 8 34V16Z" stroke="{ink}" stroke-width="2" opacity="0.3"/><path d="M20 27H28" stroke="{ink}" stroke-width="2" stroke-linecap="round" opacity="0.5"/></svg>"#
+            ),
+        };
+        let text = crate::ui::icons::rgb_hex(tk.t.text_primary.over(tk.t.background));
+        let chevron = crate::ui::icons::Artwork::Markup {
+            key: format!("go-back-chevron:{text}"),
+            svg: format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8L10 13" stroke="{text}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+            ),
+        };
+        // `.go-up-button:hover`: `--subtle-fill-secondary`.
+        let hover = tk.c(|t| t.hover);
+        div()
+            .id("empty-state")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(tk.px(12.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(div().id("empty-state-glyph").test_support().child(
+                crate::ui::icons::artwork_image(folder, (48. * tk.scale).round()),
+            ))
+            .child(
+                div()
+                    .text_size(tk.px(14.))
+                    .child("This folder is empty".test_text("This folder is empty")),
+            )
+            .child(
+                div()
+                    .id("go-back")
+                    .test_support()
+                    .mt(tk.px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(6.))
+                    .px(tk.px(14.))
+                    .py(tk.px(6.))
+                    .border_1()
+                    .border_color(tk.c(|t| t.control_stroke))
+                    .rounded(tk.px(12.))
+                    .bg(tk.c(|t| t.control_fill))
+                    .text_color(tk.c(|t| t.text_primary))
+                    .text_size(tk.px(13.))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(crate::ui::icons::artwork_image(
+                        chevron,
+                        (14. * tk.scale).round(),
+                    ))
+                    .child("Go back")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.state.can_go_back() {
+                            this.back(cx)
+                        } else {
+                            this.up(cx)
+                        }
+                    })),
+            )
+            .into_any_element()
     }
 }
 
@@ -4771,6 +4882,43 @@ fn name_rgba(
     }
 }
 
+/// `.clipboard-badge`: a 16px square with 3px corners in the accent (the
+/// caution colour for a Cut), its 10px copy or cut glyph in the on-accent
+/// text colour, at the end of a Details name cell.
+fn clipboard_badge(path: &str, cut: bool, tk: &Tokens) -> AnyElement {
+    let ink = crate::ui::icons::rgb_hex(tk.t.text_on_accent);
+    let glyph = if cut {
+        "M3 2L1.5 3.5L3 5M7 2L8.5 3.5L7 5M2 3.5H8"
+    } else {
+        "M2.5 2.5H7.5M2.5 2.5V7.5C2.5 7.77614 2.72386 8 3 8H7C7.27614 8 7.5 7.77614 7.5 7.5V2.5M2.5 2.5L3 1.5H7L7.5 2.5M4.5 4.5V6M5.5 4.5V6"
+    };
+    let art = crate::ui::icons::Artwork::Markup {
+        key: format!("clipboard-badge:{cut}:{ink}"),
+        svg: format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="{glyph}" stroke="{ink}" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        ),
+    };
+    div()
+        .id(SharedString::from(format!("clipboard-badge-{path}")))
+        .test_support()
+        .flex_none()
+        .size(tk.px(16.))
+        .rounded(tk.px(3.))
+        .bg(if cut {
+            tk.c(|t| t.caution)
+        } else {
+            tk.c(|t| t.accent)
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(crate::ui::icons::artwork_image(
+            art,
+            (10. * tk.scale).round(),
+        ))
+        .into_any_element()
+}
+
 /// The Git status chip (`GitStatusBadge.svelte`): the letter on a 14% tint
 /// of its tone, outlined for conflicts. Ignored entries have none.
 fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
@@ -4819,6 +4967,7 @@ impl Render for PaneView {
             self.state.set_manual_hidden(&hidden, show);
         }
         self.restore_graph_focus(window, cx);
+        self.miller_focus_frame(window, cx);
         self.drop_orphaned_editor(window, cx);
         self.cancel_vanished_drag(window, cx);
         let tk = Tokens::get(cx);

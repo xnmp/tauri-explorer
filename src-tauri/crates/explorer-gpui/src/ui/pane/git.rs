@@ -14,11 +14,11 @@ use super::{PaneEvent, PaneView};
 use crate::domain::git::{presentation, GitStatusCode, Presentation};
 use crate::domain::wire::native;
 use crate::model::git::{load_badges, scope, GitBadges, PeekBadges, PeekLoad};
-use crate::model::watch::WatchGuard;
 use crate::ui::app_state::AppState;
 use crate::ui::git_graph::{GitGraphView, GraphEvent};
 use crate::ui::pane::ToastKind;
 use crate::ui::scm::{ScmEvent, ScmPanel};
+use crate::ui::watch_slot::WatchSlot;
 
 /// Coalesces a burst of repository changes (a checkout, a build) into one
 /// status pass.
@@ -32,10 +32,10 @@ pub(super) struct PaneGit {
     load: Option<Task<()>>,
     cancel: Option<Arc<AtomicBool>>,
     /// The watched repository root and its watch.
-    repo_watch: Option<(String, WatchGuard, Task<()>)>,
+    repo_watch: Option<(String, WatchSlot)>,
     /// Watches on the repositories open peek folders belong to, other than
     /// the pane's own: a stage or commit there refreshes their statuses.
-    peek_watches: std::collections::HashMap<String, (WatchGuard, Task<()>)>,
+    peek_watches: std::collections::HashMap<String, WatchSlot>,
     scm: Option<(Entity<ScmPanel>, Subscription)>,
     /// This pane's own Source Control choice (`TabPane.scmPanel`); `None`
     /// follows the `showScmPanel` setting.
@@ -150,7 +150,8 @@ impl PaneView {
     /// commits from outside) refresh the badges and the SCM panel.
     fn watch_repo(&mut self, root: Option<String>, cx: &mut Context<Self>) {
         let same = match (&self.git.repo_watch, &root) {
-            (Some((watched, _, _)), Some(root)) => watched == root,
+            // A refused watch is asked for again.
+            (Some((watched, slot)), Some(root)) => watched == root && !slot.refused(),
             (None, None) => true,
             _ => false,
         };
@@ -161,35 +162,53 @@ impl PaneView {
         let Some(root) = root else {
             return;
         };
-        let watcher = AppState::get(cx).watcher.clone();
-        let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
-            return;
-        };
+        // Registered off the UI thread (PV-a2-W1): the root's `stat` and the
+        // recursive registration wait on a hung mount.
+        let pending = AppState::get(cx).watcher.repo_registration(&native(&root));
+        let registration = AppState::spawn_registration(cx, pending);
         let watched_root = root.clone();
-        let task = cx.spawn(async move |this, cx| {
-            while rx.next().await.is_some() {
-                // The snapshot cache is invalidated as each change is heard,
-                // not after the debounce (`change_floor`).
-                let seen = crate::ui::git_graph::change_floor(&mut rx, cx, |cx| {
-                    cx.update(|cx| {
-                        cx.global_mut::<AppState>()
-                            .git_graph_cache
-                            .evict_repo(&watched_root)
+        let slot = WatchSlot::new(registration, |reg| {
+            cx.spawn(async move |this, cx| {
+                // Landed: the badges are read again (`watch_slot::landed`),
+                // and while this watch listens it vouches for the root's
+                // cached graphs (`RepoCoverage`).
+                let Some((_guard, mut rx, Ok(_cover))) = reg
+                    .watch(|| {
+                        this.update(cx, |this, cx| {
+                            this.refresh_git(cx);
+                            cx.global_mut::<AppState>()
+                                .repo_coverage
+                                .cover(&watched_root)
+                        })
                     })
-                })
-                .await;
-                if this
-                    .update(cx, |this, cx| {
-                        this.git.change_seen = Some(seen);
-                        this.refresh_git(cx)
+                    .await
+                else {
+                    return;
+                };
+                while rx.next().await.is_some() {
+                    // The snapshot cache is invalidated as each change is heard,
+                    // not after the debounce (`change_floor`).
+                    let seen = crate::ui::git_graph::change_floor(&mut rx, cx, |cx| {
+                        cx.update(|cx| {
+                            cx.global_mut::<AppState>()
+                                .git_graph_cache
+                                .evict_repo(&watched_root)
+                        })
                     })
-                    .is_err()
-                {
-                    break;
+                    .await;
+                    if this
+                        .update(cx, |this, cx| {
+                            this.git.change_seen = Some(seen);
+                            this.refresh_git(cx)
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                 }
-            }
+            })
         });
-        self.git.repo_watch = Some((root, guard, task));
+        self.git.repo_watch = Some((root, slot));
     }
 
     /// The Git status of the listed entry `name_wire` (`None` when clean,
@@ -271,36 +290,42 @@ impl PaneView {
     /// (the pane's own repository is watched already): a change there
     /// reloads the open peek folders' statuses, debounced like the pane's.
     fn watch_peek_repos(&mut self, cx: &mut Context<Self>) {
-        let own = self
-            .git
-            .repo_watch
-            .as_ref()
-            .map(|(root, _, _)| root.clone());
+        let own = self.git.repo_watch.as_ref().map(|(root, _)| root.clone());
         let roots = self.git.peek.roots();
-        self.git.peek_watches.retain(|root, _| roots.contains(root));
+        self.git
+            .peek_watches
+            .retain(|root, slot| roots.contains(root) && !slot.refused());
         for root in roots {
             if Some(&root) == own.as_ref() || self.git.peek_watches.contains_key(&root) {
                 continue;
             }
-            let watcher = AppState::get(cx).watcher.clone();
-            let Some((guard, mut rx)) = watcher.watch_repo(&native(&root)) else {
-                continue;
-            };
-            let task = cx.spawn(async move |this, cx| {
-                while rx.next().await.is_some() {
-                    cx.background_executor().timer(REPO_DEBOUNCE).await;
-                    while rx.try_recv().is_ok() {}
-                    let alive = this.update(cx, |this, cx| {
+            let pending = AppState::get(cx).watcher.repo_registration(&native(&root));
+            let registration = AppState::spawn_registration(cx, pending);
+            let slot = WatchSlot::new(registration, |reg| {
+                cx.spawn(async move |this, cx| {
+                    let refresh = |this: &mut Self, cx: &mut Context<Self>| {
                         for dir in this.git.peek.dirs() {
                             this.refresh_peek_git(&dir, cx);
                         }
-                    });
-                    if alive.is_err() {
-                        break;
+                    };
+                    // Landed: the peeks' badges are read again
+                    // (`watch_slot::landed`).
+                    let Some((_guard, mut rx, Ok(()))) =
+                        reg.watch(|| this.update(cx, refresh)).await
+                    else {
+                        return;
+                    };
+                    while rx.next().await.is_some() {
+                        cx.background_executor().timer(REPO_DEBOUNCE).await;
+                        while rx.try_recv().is_ok() {}
+                        let alive = this.update(cx, refresh);
+                        if alive.is_err() {
+                            break;
+                        }
                     }
-                }
+                })
             });
-            self.git.peek_watches.insert(root, (guard, task));
+            self.git.peek_watches.insert(root, slot);
         }
     }
 

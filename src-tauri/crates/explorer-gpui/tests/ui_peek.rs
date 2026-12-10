@@ -2914,23 +2914,111 @@ fn a_source_deleted_mid_drag_cancels_the_drag(cx: &mut TestAppContext) {
     );
 }
 
-/// Review round 1, finding 6: a navigation voids a running delay (the
-/// pane's `spring_epoch`). Away and back mid-delay, then onto the same
-/// folder again: it springs a full 600ms after the new hover, not when the
-/// old delay would have ended.
+/// FP review round 2, finding 2a (`use-pointer-drag.svelte.ts`
+/// `sourceGone`, whose `entryMeta` holds peek rows too): a source inside an
+/// open peek that is deleted mid-drag cancels the drag, and the release
+/// moves nothing.
 #[gpui_kit::test]
-fn navigating_away_and_back_mid_delay_restarts_the_spring_delay(cx: &mut TestAppContext) {
+fn a_source_inside_an_open_peek_deleted_mid_drag_cancels_the_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let toasts = record_toasts(cx, &fx);
+    let alpha = fx.root.join("alpha");
+    let beta = fx.root.join("beta");
+    click(cx, &fx, id("caret", &alpha));
+    let one = alpha.join("one.txt");
+    let from = centre(cx, &fx, id("entry", &one));
+    let over = centre(cx, &fx, id("entry", &beta));
+    hold_drag(cx, &fx, from, over);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&beta)]);
+    fs::remove_file(&one).unwrap();
+    fx.watcher.changed(&alpha);
+    advance(cx, &fx, 400);
+    assert!(
+        find(cx, &fx, id("entry", &one)).is_none(),
+        "the peek's refresh dropped it"
+    );
+    assert!(!cx.update(|cx| cx.has_active_drag()), "the drag ended");
+    assert!(spring_open(cx, &fx).is_empty(), "no spring");
+    let over = centre(cx, &fx, id("entry", &beta));
+    held_move(cx, &fx, over);
+    release(cx, &fx, over);
+    settle(cx, &fx);
+    assert!(listing(&beta).is_empty(), "the release moves nothing");
+    assert!(
+        toasts.borrow().is_empty(),
+        "no error: {:?}",
+        toasts.borrow()
+    );
+}
+
+/// FP review round 2, finding 2b (`sourceGone`: "its pane navigated"): the
+/// source pane navigating to a folder that does not list the source cancels
+/// the drag; a release there moves nothing.
+#[gpui_kit::test]
+fn the_source_pane_navigating_away_cancels_the_drag(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::ViewDetails);
     let alpha = fx.root.join("alpha");
-    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
-    let over = centre(cx, &fx, id("entry", &alpha));
+    let inner = alpha.join("inner");
+    let zeta = fx.root.join("zeta.md");
+    let from = centre(cx, &fx, id("entry", &zeta));
+    let over = centre(cx, &fx, id("entry", &fx.root.join("beta")));
+    hold_drag(cx, &fx, from, over);
+    assert!(cx.update(|cx| cx.has_active_drag()), "dragging");
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::workspace::NavigateTo(s(&alpha)),
+    );
+    advance(cx, &fx, 100);
+    assert_eq!(pane(cx, &fx, |p| p.path().to_string()), s(&alpha));
+    assert!(!cx.update(|cx| cx.has_active_drag()), "the drag ended");
+    let before = listing(&inner);
+    let over = centre(cx, &fx, id("entry", &inner));
+    held_move(cx, &fx, over);
+    release(cx, &fx, over);
+    settle(cx, &fx);
+    assert_eq!(listing(&inner), before, "nothing moved into alpha/inner");
+    assert!(zeta.exists(), "zeta.md stayed where it was");
+}
+
+/// Review round 1, finding 6, on the path that still reaches it after
+/// round 2: a navigation that keeps the source listed (here inside a
+/// permanent peek of the folder left) does not cancel the drag, and it
+/// voids a running delay (the pane's `spring_epoch`, the WebView driver's
+/// reset when a pane replaces its spring request). Away and back mid-delay,
+/// then onto the same folder again: it springs a full 600ms after the new
+/// hover, not when the old delay would have ended.
+#[gpui_kit::test]
+fn a_navigation_that_keeps_the_source_listed_restarts_the_spring_delay(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    let inner = alpha.join("inner");
+    click(cx, &fx, id("caret", &alpha));
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::workspace::NavigateTo(s(&alpha)),
+    );
+    settle(cx, &fx);
+    let from = centre(cx, &fx, id("entry", &alpha.join("one.txt")));
+    let over = centre(cx, &fx, id("entry", &inner));
     hold_drag(cx, &fx, from, over);
     advance(cx, &fx, 300);
     run(cx, &fx, CommandId::GoUp);
+    assert_eq!(pane(cx, &fx, |p| p.path().to_string()), s(&fx.root), "up");
+    assert!(
+        find(cx, &fx, id("entry", &alpha.join("one.txt"))).is_some(),
+        "the source is listed in alpha's peek"
+    );
     run(cx, &fx, CommandId::GoBack);
-    assert_eq!(pane(cx, &fx, |p| p.path().to_string()), s(&fx.root), "back");
-    let over = centre(cx, &fx, id("entry", &alpha));
+    assert_eq!(pane(cx, &fx, |p| p.path().to_string()), s(&alpha), "back");
+    assert!(
+        cx.update(|cx| cx.has_active_drag()),
+        "the source stayed listed, so the drag goes on"
+    );
+    let over = centre(cx, &fx, id("entry", &inner));
     held_move(cx, &fx, over);
     advance(cx, &fx, 400);
     assert!(
@@ -2940,7 +3028,7 @@ fn navigating_away_and_back_mid_delay_restarts_the_spring_delay(cx: &mut TestApp
     advance(cx, &fx, 250);
     assert_eq!(
         spring_open(cx, &fx),
-        [s(&alpha)],
+        [s(&inner)],
         "600ms after the new hover"
     );
     release(cx, &fx, point(px(5.), px(5.)));

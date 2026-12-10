@@ -309,16 +309,32 @@ impl Render for EmptyDrag {
 /// In-app drag of entries (moves into folders/panes; promoted to an OS file
 /// drag when the pointer leaves the window). `client` is the history client
 /// (window) it started in: a drop in another window is a cross-window drag,
-/// undoable from both (`62370dd2b`).
+/// undoable from both (`62370dd2b`). `source` is the gesture's pane and
+/// listing, which must keep listing the dragged entries
+/// (`use-pointer-drag.svelte.ts` `sourceGone`).
 #[derive(Clone, Debug)]
 pub struct EntryDrag {
     pub paths: Vec<PathBuf>,
     pub client: mutations::ClientId,
+    pub source: DragSource,
+}
+
+/// Where an entry drag started: the pane and which of its listings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DragSource {
+    pub pane: EntityId,
+    /// A Miller column entry (`MillerColumns.svelte`'s `isListed`: any
+    /// shown column), not a row of the pane's list.
+    pub miller: bool,
 }
 
 impl EntryDrag {
-    pub fn new(paths: Vec<PathBuf>, client: mutations::ClientId) -> Self {
-        Self { paths, client }
+    pub fn new(paths: Vec<PathBuf>, client: mutations::ClientId, source: DragSource) -> Self {
+        Self {
+            paths,
+            client,
+            source,
+        }
     }
 }
 
@@ -3061,7 +3077,14 @@ impl PaneView {
                 cx.listener(move |this, e: &ClickEvent, _, cx| this.row_click(&clicked, e, cx)),
             )
             .on_drag(
-                EntryDrag::new(drag_paths, self.client),
+                EntryDrag::new(
+                    drag_paths,
+                    self.client,
+                    DragSource {
+                        pane: cx.entity_id(),
+                        miller: false,
+                    },
+                ),
                 move |d: &EntryDrag, _, _, cx| {
                     crate::ui::mutations::drag_started(d, cx);
                     cx.new(|_| DragGhost(ghost.clone()))

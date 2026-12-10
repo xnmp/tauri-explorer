@@ -158,22 +158,31 @@ impl PaneView {
         })
     }
 
-    /// A dragged entry of this pane's folder that its refresh dropped
-    /// because the file is gone cancels the drag (`folder-peek-spring-load.spec.ts`
-    /// "a source deleted elsewhere mid-drag cancels the drag"), so the
-    /// release attempts no move.
+    /// The gesture's own pane stops listing a dragged entry (deleted or
+    /// renamed elsewhere, in its folder or an open peek, or the pane
+    /// navigated to a folder that does not show it): the drag is cancelled,
+    /// so the release attempts no move (`use-pointer-drag.svelte.ts`
+    /// `sourceGone`, `folder-peek-spring-load.spec.ts` "a source deleted
+    /// elsewhere mid-drag cancels the drag"). A navigation that still lists
+    /// it (a peek of the folder left) keeps the drag. While a scan is
+    /// pending the listing in hand is the old one, so it waits for the new.
     pub(super) fn cancel_vanished_drag(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if !cx.has_active_drag() {
+        if !cx.has_active_drag() || self.state.is_loading() {
             return;
         }
         let Some(drag) = crate::ui::app_state::AppState::get(cx).app_drag.as_ref() else {
             return;
         };
-        let listed = wire::native(self.state.path());
+        if drag.source.pane != cx.entity_id() {
+            return;
+        }
         let gone = drag.paths.iter().any(|p| {
-            p.parent() == Some(listed.as_path())
-                && self.state.position_of(&wire::to_wire(p)).is_none()
-                && !p.exists()
+            let path = wire::to_wire(p);
+            if drag.source.miller {
+                !self.miller_lists(&path)
+            } else {
+                self.state.position_of(&path).is_none()
+            }
         });
         if gone {
             window.defer(cx, |window, cx| {

@@ -250,6 +250,9 @@ pub struct WorkspaceView {
     tabs: tabs::TabStrip,
     /// The Back/Forward history popup, while open.
     history_menu: Option<history_menu::HistoryMenu>,
+    /// The window's content size when its bounds observer last ran: the
+    /// menus close when it changes, not on every bounds notification.
+    viewport: Size<Pixels>,
     /// The toasts on screen (`ToastOverlay.svelte`).
     toasts: Toasts,
     /// The crash report the notice banner offers.
@@ -369,10 +372,16 @@ impl WorkspaceView {
             }),
             // A window resize ends a preview resize where it was.
             cx.observe_window_bounds(window, |this, window, cx| {
-                // `onresize={onClose}`.
-                this.close_tab_menu(window, cx);
-                this.close_history_menu(window, cx);
                 let viewport = window.viewport_size();
+                // `onresize={onClose}`: a resize only. GPUI runs this on
+                // every activation change and move too, and on Wayland a
+                // right press on a window without the keyboard is followed
+                // by `wl_keyboard.enter`, which would close the menu that
+                // press just opened.
+                if std::mem::replace(&mut this.viewport, viewport) != viewport {
+                    this.close_tab_menu(window, cx);
+                    this.close_history_menu(window, cx);
+                }
                 this.preview
                     .update(cx, |p, cx| p.viewport_changed(viewport, cx));
                 this.terminal_viewport_changed(viewport, cx);
@@ -417,6 +426,7 @@ impl WorkspaceView {
             tabs: Default::default(),
             toasts: Default::default(),
             history_menu: None,
+            viewport: window.viewport_size(),
             notice: None,
             integrated_title_bar,
             terminal: terminal_dock::TerminalDock::default(),

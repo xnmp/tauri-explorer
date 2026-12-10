@@ -1584,6 +1584,46 @@ pub fn search_all(
     shortcut: impl Fn(CommandId) -> Option<String>,
     extras: &[String],
 ) -> Vec<Hit> {
+    search_scored(query, available, shortcut, extras)
+        .into_iter()
+        .map(|(hit, _)| hit)
+        .collect()
+}
+
+/// A palette row's score as Quick Open's debug toggle shows it
+/// (`CommandPalette.svelte` `filteredScored`, `:52-86`): the total, its
+/// fuzzy part and its frecency part. The shell keeps no command frecency
+/// yet (backlog `PQO-R1`), so the frecency part is 0 and an empty query
+/// scores every row 0 (`total: Math.round(frecency * 100)`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Score {
+    pub total: u32,
+    pub fuzzy: u32,
+    pub frecency: u32,
+}
+
+impl Score {
+    /// `.debug-breakdown` (`:212-222`): the total, then `fuzzy:` and
+    /// `frec:` when non-zero.
+    pub fn debug_lines(self) -> Vec<String> {
+        let mut out = vec![self.total.to_string()];
+        if self.fuzzy > 0 {
+            out.push(format!("fuzzy:{}", self.fuzzy));
+        }
+        if self.frecency > 0 {
+            out.push(format!("frec:{}", self.frecency));
+        }
+        out
+    }
+}
+
+/// [`search_all`] with each row's [`Score`].
+pub fn search_scored(
+    query: &str,
+    available: impl Fn(CommandId) -> bool,
+    shortcut: impl Fn(CommandId) -> Option<String>,
+    extras: &[String],
+) -> Vec<(Hit, Score)> {
     let q = query.trim().to_lowercase();
     let candidates: Vec<(Hit, String, &str, String, &[&str])> = COMMANDS
         .iter()
@@ -1612,7 +1652,10 @@ pub fn search_all(
         }))
         .collect();
     if q.is_empty() {
-        return candidates.into_iter().map(|c| c.0).collect();
+        return candidates
+            .into_iter()
+            .map(|c| (c.0, Score::default()))
+            .collect();
     }
     let mut scored: Vec<(u32, usize, Hit)> = candidates
         .into_iter()
@@ -1630,7 +1673,18 @@ pub fn search_all(
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, hit)| hit).collect()
+    scored
+        .into_iter()
+        .map(|(total, _, hit)| {
+            // `fuzzyPts = total - frecencyPts`; frecency is 0 (`PQO-R1`).
+            let score = Score {
+                total,
+                fuzzy: total,
+                frecency: 0,
+            };
+            (hit, score)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1874,6 +1928,87 @@ mod tests {
         assert!(!hits.contains(&Hit::Command(CommandId::Paste)));
         assert_eq!(hits.last(), Some(&Hit::Extra(1)));
         assert!(search_all("zzzz", |_| true, none, &extras).is_empty());
+    }
+
+    /// `filteredScored` (`CommandPalette.svelte:52-86`): an empty query
+    /// scores 0 and shows only "0"; a query's score is all fuzzy, shown as
+    /// the total then `fuzzy:`; a frecency part shows as `frec:`.
+    #[test]
+    fn palette_scores_read_as_the_webviews_debug_breakdown() {
+        let none = |_| None;
+        let empty = search_scored("", |_| true, none, &[]);
+        assert!(empty.iter().all(|(_, s)| *s == Score::default()));
+        assert_eq!(Score::default().debug_lines(), ["0"]);
+        let hits = search_scored("rename", |_| true, none, &[]);
+        let (_, top) = hits.first().copied().expect("a match");
+        assert!(top.total > 0 && top.fuzzy == top.total && top.frecency == 0);
+        assert_eq!(
+            top.debug_lines(),
+            [top.total.to_string(), format!("fuzzy:{}", top.total)]
+        );
+        let both = Score {
+            total: 130,
+            fuzzy: 100,
+            frecency: 30,
+        };
+        assert_eq!(both.debug_lines(), ["130", "fuzzy:100", "frec:30"]);
+    }
+
+    /// Orderings and totals worked out by hand from the WebView's
+    /// `scoreCommand` (`domain/command-score.ts`, frecency 0, no shortcuts):
+    /// label substring +100 and prefix +50, category +30, keyword +25, then
+    /// per token 5 per character of a label subsequence, else 10 for a
+    /// category or 8 for a keyword hit; ties keep registry order
+    /// (`CommandPalette.svelte:66-85`).
+    #[test]
+    fn palette_scores_and_order_follow_the_webviews_score_command() {
+        use CommandId::*;
+        let none = |_| None;
+        let ranked = |q: &str| -> Vec<(CommandId, u32)> {
+            search_scored(q, |_| true, none, &[])
+                .into_iter()
+                .map(|(hit, s)| match hit {
+                    Hit::Command(id) => (id, s.total),
+                    Hit::Extra(i) => panic!("extra {i}"),
+                })
+                .collect()
+        };
+        // "rename": 100 + 50 + 6 x 5.
+        assert_eq!(ranked("rename"), [(Rename, 180)]);
+        // "zoom": Zoom In/Out start with it (100 + 50 + 20); "Reset Zoom"
+        // only contains it (100 + 20). In and Out tie: registry order.
+        assert_eq!(
+            ranked("zoom"),
+            [(ZoomIn, 170), (ZoomOut, 170), (ZoomReset, 120)]
+        );
+        // "hidden": a substring of both labels, prefix of neither.
+        assert_eq!(
+            ranked("hidden"),
+            [(ToggleHidden, 130), (ToggleManuallyHidden, 130)]
+        );
+        // "new f": two tokens; "Focus Pane Down" holds both as label
+        // subsequences (n-e in "pane", w in "down"; f) but not the whole
+        // query: 15 + 5.
+        assert_eq!(
+            ranked("new f"),
+            [(NewFolder, 170), (NewFile, 170), (FocusPaneDown, 20)]
+        );
+        // "tab": "New Tab" contains it (100 + 15) and so does its keyword
+        // "open tab" (+25); the other tab labels only contain it (115);
+        // the rest hold t-a-b as a subsequence (15).
+        let tab = ranked("tab");
+        assert_eq!(
+            tab[..6],
+            [
+                (NewTab, 140),
+                (ToggleTabTitleGitRoot, 115),
+                (CloseTab, 115),
+                (RestoreClosedTab, 115),
+                (NextTab, 115),
+                (PrevTab, 115),
+            ]
+        );
+        assert!(tab[6..].iter().all(|(_, s)| *s == 15), "{tab:?}");
     }
 
     #[test]

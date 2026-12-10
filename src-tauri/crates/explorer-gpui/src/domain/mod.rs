@@ -66,6 +66,7 @@ pub mod quick_open;
 pub mod refresh;
 pub mod removable_drive;
 pub mod row_thumbnails;
+pub mod row_window;
 pub mod selection;
 pub mod settings;
 pub mod sort_prefs;

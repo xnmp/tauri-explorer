@@ -15,10 +15,12 @@ use crate::domain::commands::{self, spec, Availability, CommandId, Hit};
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
 use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEntry};
+use crate::domain::row_window::Rows;
+use crate::domain::tile_motion::reveal_target;
 use crate::domain::{paths, wire};
 use crate::model::quick_open;
 use crate::ui::app_state::AppState;
-use crate::ui::field::{prompt_placeholder, Prompt};
+use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
 use crate::ui::icons;
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
@@ -78,6 +80,8 @@ pub struct Picker {
     cwd: String,
     pub input: Entity<InputState>,
     pub items: Vec<Item>,
+    /// The palette rows' scores, one per item (`Quick Open debug`).
+    scores: Vec<commands::Score>,
     pub selected: usize,
     /// The recursive search is pending (debounce or stream not yet done).
     pub searching: bool,
@@ -90,7 +94,10 @@ pub struct Picker {
     search_task: Option<Task<()>>,
     /// The active pane, read live.
     pane: PaneSource,
-    scroll: UniformListScrollHandle,
+    /// The list's scroller. Rows are laid out in fractions of a pixel as
+    /// WebKit does (`PX2-N4`), which `uniform_list` cannot (it rounds its
+    /// item height), so the list scrolls a plain column.
+    scroll: ScrollHandle,
     /// Whether the active pane shows the commit graph (command availability).
     available: Availability,
     git_targets: Vec<PaletteTarget>,
@@ -161,13 +168,14 @@ impl Picker {
             cwd,
             input,
             items: Vec::new(),
+            scores: Vec::new(),
             selected: 0,
             searching: false,
             scanned: 0,
             raw: Vec::new(),
             search_task: None,
             pane: Rc::new(|_| None),
-            scroll: UniformListScrollHandle::new(),
+            scroll: ScrollHandle::new(),
             available,
             git_targets,
             plugin_commands: Vec::new(),
@@ -251,19 +259,22 @@ impl Picker {
                     .chain(self.plugin_commands.iter().map(|(_, l)| l.clone()))
                     .collect();
                 let overrides = &AppState::get(cx).store.keybindings;
-                self.items = commands::search_all(
+                (self.items, self.scores) = commands::search_scored(
                     q,
                     |id| commands::available(id, available),
                     |id| keybindings::effective(overrides, id),
                     &labels,
                 )
                 .into_iter()
-                .map(|hit| match hit {
-                    Hit::Command(id) => Item::Command(id),
-                    Hit::Extra(i) if i < git => Item::Git(i),
-                    Hit::Extra(i) => Item::Plugin(self.plugin_commands[i - git].0.clone()),
+                .map(|(hit, score)| {
+                    let item = match hit {
+                        Hit::Command(id) => Item::Command(id),
+                        Hit::Extra(i) if i < git => Item::Git(i),
+                        Hit::Extra(i) => Item::Plugin(self.plugin_commands[i - git].0.clone()),
+                    };
+                    (item, score)
                 })
-                .collect();
+                .unzip();
             }
             PickerKind::QuickOpen => self.query_files(q, cx),
         }
@@ -476,8 +487,7 @@ impl Picker {
             return;
         }
         self.selected = (self.selected as isize + delta).rem_euclid(n as isize) as usize;
-        self.scroll
-            .scroll_to_item(self.selected, ScrollStrategy::Nearest);
+        self.reveal_selected(cx);
         cx.notify();
     }
 
@@ -489,8 +499,7 @@ impl Picker {
             return;
         }
         self.selected = (self.selected as isize + delta).clamp(0, n as isize - 1) as usize;
-        self.scroll
-            .scroll_to_item(self.selected, ScrollStrategy::Nearest);
+        self.reveal_selected(cx);
         cx.notify();
     }
 
@@ -586,16 +595,55 @@ impl Picker {
         cx.stop_propagation();
     }
 
-    /// One row's height: palette rows are one line (10px + 21px + 10px);
-    /// Quick Open rows stack the name over its path.
-    fn row_height(&self) -> f32 {
-        match self.kind {
-            PickerKind::Commands => PALETTE_ROW,
-            PickerKind::QuickOpen => QUICK_OPEN_ROW,
+    /// The rows in design px: palette rows are one line (10px + 21px +
+    /// 10px); Quick Open rows stack the name over its path, and grow with
+    /// a debug block taller than that ([`quick_open_row`]).
+    fn rows(&self, cx: &App) -> Rows {
+        let debug = AppState::get(cx).settings.quick_open_debug;
+        let heights: Vec<f32> = self
+            .items
+            .iter()
+            .map(|item| match item {
+                Item::Path(hit) if debug => quick_open_row(Some(ranking::debug_lines(hit).len())),
+                Item::Path(_) => quick_open_row(None),
+                _ => PALETTE_ROW,
+            })
+            .collect();
+        Rows::new(&heights)
+    }
+
+    /// The list's scroll top in design px, clamped as layout clamps it (a
+    /// wheel step past the end, or rows that went away, leave the offset
+    /// beyond the content until the next layout).
+    fn scroll_top(&self, rows: &Rows, z: f32) -> f32 {
+        let content = rows.total() + 2.0 * LIST_PADDING;
+        let max = (content - content.min(LIST_MAX)).max(0.0);
+        (-f32::from(self.scroll.offset().y) / z).clamp(0.0, max)
+    }
+
+    /// `element.scrollIntoView({ block: "nearest" })` on the highlighted
+    /// row: the least scroll that shows it, in design px at the zoom.
+    fn reveal_selected(&mut self, cx: &App) {
+        let z = Tokens::get(cx).scale;
+        let rows = self.rows(cx);
+        let view = (rows.total() + 2.0 * LIST_PADDING).min(LIST_MAX);
+        let current = self.scroll_top(&rows, z);
+        let top = LIST_PADDING + rows.top(self.selected);
+        let bottom = LIST_PADDING + rows.bottom(self.selected);
+        if let Some(to) = reveal_target(current, view, top, bottom) {
+            let x = self.scroll.offset().x;
+            self.scroll.set_offset(point(x, px(-to * z)));
         }
     }
 
-    fn render_item(&self, ix: usize, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    /// Row `ix`, `share` of the rows' column tall.
+    fn render_item(
+        &self,
+        ix: usize,
+        share: f32,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let selected = ix == self.selected;
         let hover = tk.c(|t| t.hover.over(t.background));
         let on_accent = tk.t.text_on_accent;
@@ -606,7 +654,9 @@ impl Picker {
             .test_support()
             .group("picker-row")
             .w_full()
-            .h(tk.px(self.row_height()))
+            // A share of the column's one authored height (`PX2-N4`).
+            .flex_none()
+            .h(relative(share))
             .flex()
             .items_center()
             .gap(tk.px(12.))
@@ -647,11 +697,48 @@ impl Picker {
                 .font_weight(FontWeight::MEDIUM)
                 .child(text)
         };
+        // `.debug-breakdown` (`CommandPalette.svelte:212-222`, `:449-473`):
+        // with Quick Open's debug toggle on, each row's score in one line,
+        // 6px apart, 10px monospace in `--text-tertiary` with the total
+        // (`<b>`) in `--text-primary`; on the selected row all on-accent at
+        // 70%.
+        let debug = (self.kind == PickerKind::Commands
+            && AppState::get(cx).settings.quick_open_debug)
+            .then(|| self.scores.get(ix).copied().unwrap_or_default())
+            .map(|score| {
+                let mut lines = score.debug_lines().into_iter();
+                let total = lines.next().unwrap_or_default();
+                div()
+                    .id(SharedString::from(format!("palette-debug-{ix}")))
+                    .test_support()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(6.))
+                    .whitespace_nowrap()
+                    .font_family(crate::ui::theme::mono_font(cx))
+                    .text_size(tk.px(10.))
+                    .map(|d| {
+                        if selected {
+                            d.text_color(hsla(on_accent)).opacity(0.7)
+                        } else {
+                            d.text_color(tk.c(|t| t.text_tertiary))
+                        }
+                    })
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .when(!selected, |d| d.text_color(tk.c(|t| t.text_primary)))
+                            .child(total.clone().test_text(total)),
+                    )
+                    .children(lines.map(|l| l.clone().test_text(l)))
+            });
         match &self.items[ix] {
             Item::Command(id) => {
                 let s = spec(*id);
                 base.child(category(s.category.label()))
                     .child(label(s.label.to_string()))
+                    .children(debug)
                     .children(
                         crate::ui::actions::shortcut(cx, *id)
                             .map(|k| shortcut_chips(&commands::shortcut_label(&k), selected, tk)),
@@ -661,10 +748,12 @@ impl Picker {
             Item::Git(i) => base
                 .child(category("General"))
                 .child(label(self.git_targets[*i].label.clone()))
+                .children(debug)
                 .into_any_element(),
             Item::Plugin(key) => base
                 .child(category("Plugins"))
                 .child(label(self.plugin_label(key)))
+                .children(debug)
                 .into_any_element(),
             Item::Path(hit) => {
                 let path = wire::display(&ranking::display_path(&hit.path, &self.cwd));
@@ -698,6 +787,8 @@ impl Picker {
                         .min_w_0()
                         .flex()
                         .flex_col()
+                        // `.result-content { gap: 2px }`.
+                        .gap(tk.px(2.))
                         .child(label(hit.name.clone()))
                         .child(
                             div()
@@ -715,19 +806,36 @@ impl Picker {
                 )
                 .map(|d| {
                     if AppState::get(cx).settings.quick_open_debug {
-                        // `.debug-breakdown`: the effective score, then
-                        // each part.
-                        let lines = ranking::debug_lines(hit);
+                        // `.debug-breakdown` (`QuickOpen.svelte:296-316`,
+                        // `:620-641`): the effective score, then each part,
+                        // stacked 1px apart in 9px monospace at line-height
+                        // 1.2, `--text-tertiary`; the total an 11px `<b>`
+                        // in `--text-primary`. The CSS has no selected-row
+                        // rule, so the colours hold on the accent.
+                        let mut lines = ranking::debug_lines(hit).into_iter();
+                        let total = lines.next().unwrap_or_default();
                         d.child(
                             div()
                                 .id(SharedString::from(format!("quick-open-debug-{ix}")))
                                 .test_support()
+                                .flex_none()
                                 .flex()
                                 .flex_col()
                                 .items_end()
-                                .text_size(tk.px(10.))
+                                .gap(tk.px(1.))
+                                .whitespace_nowrap()
                                 .font_family(crate::ui::theme::mono_font(cx))
-                                .children(lines.into_iter().map(|l| l.clone().test_text(l))),
+                                .text_size(tk.px(9.))
+                                .line_height(relative(1.2))
+                                .text_color(tk.c(|t| t.text_tertiary))
+                                .child(
+                                    div()
+                                        .text_size(tk.px(11.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(tk.c(|t| t.text_primary))
+                                        .child(total.clone().test_text(total)),
+                                )
+                                .children(lines.map(|l| l.clone().test_text(l))),
                         )
                     } else if self.showing_recent(cx) {
                         d.child(pill("recent", selected, tk))
@@ -779,16 +887,42 @@ impl Picker {
     }
 }
 
-/// Palette row pitch (`.command-item`: 10px padding around a 14px line).
+/// Palette row pitch (`.command-item`, `CommandPalette.svelte:305-313`:
+/// 10px padding round the 14px label on the page's 1.5 line). WebKit lays
+/// rows out in fractions: 57.4px at 140%, never rounded per row.
 pub const PALETTE_ROW: f32 = 41.0;
-/// Quick Open row pitch (name over path).
-pub const QUICK_OPEN_ROW: f32 = 60.0;
-/// `.command-list` / `.results-list` cap.
+/// Quick Open row pitch (`.result-item`, `QuickOpen.svelte:466-474`):
+/// 10px padding round `.result-content` (`:507-513`), the 21px name, a
+/// 2px gap and the 18px path.
+pub const QUICK_OPEN_ROW: f32 = 61.0;
+/// `.commands-container` / `.results-container` cap.
 pub const LIST_MAX: f32 = 400.0;
-/// A 16px input's `line-height: normal` in Inter (about 1.21).
-const INPUT_LINE: f32 = 19.4;
+/// A 16px input's `line-height: normal` in Inter.
+const INPUT_LINE: f32 = 16.0 * NORMAL_LINE;
 /// `.commands-list { padding: 8px }`.
 const LIST_PADDING: f32 = 8.0;
+/// A Quick Open row with a debug block of `lines` lines, if shown: the
+/// block (`.debug-breakdown`, `QuickOpen.svelte:620-641`) is a 13.2px total
+/// (11px at line-height 1.2) over 10.8px parts, 1px apart. Past three
+/// lines it outgrows the 41px name and path, and the WebView's row grows.
+pub fn quick_open_row(lines: Option<usize>) -> f32 {
+    let block = lines.map_or(0.0, |n| 13.2 + n.saturating_sub(1) as f32 * (10.8 + 1.0));
+    QUICK_OPEN_ROW.max(block + 20.0)
+}
+/// Rows built past each edge of the view.
+const OVERSCAN: usize = 3;
+/// `.search-container { padding: 16px }`.
+const HEADER_PADDING: f32 = 16.0;
+
+/// The tallest item of `.search-container`, in design px: the palette's
+/// 18px ">" on the page's 1.5 line (27px, `CommandPalette.svelte:273-278`)
+/// or Quick Open's input, which outgrows its 16px magnifier.
+pub fn header_line(kind: PickerKind) -> f32 {
+    match kind {
+        PickerKind::Commands => (18.0 * 1.5_f32).max(INPUT_LINE),
+        PickerKind::QuickOpen => INPUT_LINE.max(16.0),
+    }
+}
 
 /// A `<kbd>` chip: 20px tall, 6px padding, subtle fill and control stroke,
 /// 4px radius, 11px secondary text; on a selected row a translucent white
@@ -927,15 +1061,48 @@ impl Render for Picker {
         let status = (self.kind == PickerKind::QuickOpen && self.searching).then_some(self.scanned);
         let count = self.items.len();
         let recent = self.showing_recent(cx) && count > 0;
-        // `.commands-container { max-height: 400px }` holds the list and its
-        // 8px padding (border-box), which scroll together.
-        let list_h = (count as f32 * self.row_height() + 2.0 * LIST_PADDING).min(LIST_MAX);
+        // `.commands-container { max-height: 400px; overflow-y: auto }`
+        // holds the list and its 8px padding, which scroll together. An
+        // overflowing list reserves the 8px scrollbar gutter (WebKitGTK's
+        // scrollbars are not overlays, `PX2-N6`).
+        let rows = self.rows(cx);
+        let rows_h = rows.total();
+        let content_h = rows_h + 2.0 * LIST_PADDING;
+        let list_h = content_h.min(LIST_MAX);
+        let gutter = if content_h > LIST_MAX {
+            tk.t.scrollbar().gutter
+        } else {
+            0.0
+        };
+        // One authored height per box: GPUI rounds every authored length
+        // to the device grid, so a header built from its rounded padding
+        // and line came out up to 2px short at 140% (`PX2-N3`, `PX2-N7`).
+        let header_h = tk.px(2.0 * HEADER_PADDING + header_line(self.kind)) + px(1.);
         // `Modal.svelte` top-aligned: a 40% black backdrop, the box
         // `15vh` from the top, opening without animation. The WebView's
         // CSS zoom scales viewport units too, so at 140% the box sits 21%
         // of the window down (#2022: the capture measured ~210px of 1000).
         let top = window.viewport_size().height * top_offset(tk.scale);
-        let tk2 = tk;
+        // Only the rows in view and `OVERSCAN` either side are built; the
+        // rest are two spacers. Every box is a share of the column's one
+        // authored height, so the edges stay where WebKit puts them
+        // (`PX2-N4`) and a frame costs the view, not the list (batch PQO
+        // review: 2,000 rows cost ~85ms a frame in a debug build).
+        let shown = rows.window(
+            self.scroll_top(&rows, tk.scale) - LIST_PADDING,
+            list_h,
+            OVERSCAN,
+        );
+        let share = |h: f32| relative(if rows_h > 0.0 { h / rows_h } else { 0.0 });
+        let above = div().flex_none().h(share(rows.top(shown.start)));
+        let below = div().flex_none().h(share(rows_h - rows.top(shown.end)));
+        let built: Vec<AnyElement> = shown
+            .clone()
+            .map(|ix| {
+                let h = rows.bottom(ix) - rows.top(ix);
+                self.render_item(ix, h / rows_h, &tk, cx)
+            })
+            .collect();
         let shadow = BoxShadow {
             color: black().opacity(0.25),
             offset: point(px(0.), tk.px(25.)),
@@ -994,7 +1161,8 @@ impl Render for Picker {
                             .flex()
                             .items_center()
                             .gap(tk.px(if commands { 8. } else { 12. }))
-                            .p(tk.px(16.))
+                            .h(header_h)
+                            .px(tk.px(HEADER_PADDING))
                             .border_b_1()
                             .border_color(tk.c(|t| t.divider.over(t.background)))
                             .child(if commands {
@@ -1088,20 +1256,32 @@ impl Render for Picker {
                                 .w_full()
                                 .h(tk.px(list_h))
                                 .child(
-                                    uniform_list(
-                                        "picker-items",
-                                        count,
-                                        cx.processor(
-                                            move |this, range: std::ops::Range<usize>, _, cx| {
-                                                range
-                                                    .map(|ix| this.render_item(ix, &tk2, cx))
-                                                    .collect::<Vec<_>>()
-                                            },
+                                    div()
+                                        .id("picker-scroll")
+                                        .test_support()
+                                        .size_full()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.scroll)
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .p(tk.px(LIST_PADDING))
+                                                .pr(tk.px(LIST_PADDING + gutter))
+                                                .child(
+                                                    // Rows share one authored
+                                                    // height, so each edge lands
+                                                    // where WebKit's fractional
+                                                    // layout puts it (`PX2-N4`).
+                                                    div()
+                                                        .w_full()
+                                                        .h(tk.px(rows_h))
+                                                        .flex()
+                                                        .flex_col()
+                                                        .child(above)
+                                                        .children(built)
+                                                        .child(below),
+                                                ),
                                         ),
-                                    )
-                                    .track_scroll(&self.scroll)
-                                    .size_full()
-                                    .p(tk.px(LIST_PADDING)),
                                 )
                                 .child(crate::ui::scrollbar::vertical(
                                     "picker-vbar",

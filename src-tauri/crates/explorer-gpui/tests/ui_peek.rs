@@ -2860,3 +2860,36 @@ fn a_source_deleted_mid_drag_cancels_the_drag(cx: &mut TestAppContext) {
         toasts.borrow()
     );
 }
+
+/// Review round 1, finding 6: a navigation voids a running delay (the
+/// pane's `spring_epoch`). Away and back mid-delay, then onto the same
+/// folder again: it springs a full 600ms after the new hover, not when the
+/// old delay would have ended.
+#[gpui_kit::test]
+fn navigating_away_and_back_mid_delay_restarts_the_spring_delay(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
+    let over = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, over);
+    advance(cx, &fx, 300);
+    run(cx, &fx, CommandId::GoUp);
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(pane(cx, &fx, |p| p.path().to_string()), s(&fx.root), "back");
+    let over = centre(cx, &fx, id("entry", &alpha));
+    held_move(cx, &fx, over);
+    advance(cx, &fx, 400);
+    assert!(
+        spring_open(cx, &fx).is_empty(),
+        "the old delay (due 300ms after the first hover's 600) does not fire"
+    );
+    advance(cx, &fx, 250);
+    assert_eq!(
+        spring_open(cx, &fx),
+        [s(&alpha)],
+        "600ms after the new hover"
+    );
+    release(cx, &fx, point(px(5.), px(5.)));
+    settle(cx, &fx);
+}

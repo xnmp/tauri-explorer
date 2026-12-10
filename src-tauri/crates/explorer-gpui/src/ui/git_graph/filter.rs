@@ -615,13 +615,13 @@ impl GitGraphView {
                 .children(
                     self.path_input
                         .as_ref()
-                        .map(|(i, _)| branch_filter_field("graph-path-filter", i, &tk)),
+                        .map(|(i, _)| branch_filter_field("graph-path-filter", i, tk)),
                 )
                 .child(heading("BRANCHES"))
                 .children(
                     self.branch_search_input
                         .as_ref()
-                        .map(|(i, _)| branch_filter_field("graph-branch-search", i, &tk)),
+                        .map(|(i, _)| branch_filter_field("graph-branch-search", i, tk)),
                 )
                 .children(rows)
                 .into_any_element(),

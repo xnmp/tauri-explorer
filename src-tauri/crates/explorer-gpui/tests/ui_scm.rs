@@ -929,17 +929,8 @@ fn the_filter_field_types_12px_on_its_normal_line(cx: &mut TestAppContext) {
 /// frame costs the view, not the change list.
 #[gpui_kit::test]
 fn a_long_change_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = fs::canonicalize(dir.path()).unwrap();
-    git(&root, &["init", "-q", "-b", "main"]);
-    fs::write(root.join("README.md"), "readme\n").unwrap();
-    git(&root, &["add", "-A"]);
-    git(&root, &["commit", "-q", "-m", "init"]);
     let n = 2000;
-    for i in 0..n {
-        fs::write(root.join(format!("f{i:04}.txt")), "u\n").unwrap();
-    }
-    let fx = fixture_in(cx, dir, root);
+    let fx = untracked_fixture(cx, n);
     for zoom in [100u32, 140] {
         set_zoom(cx, &fx, zoom);
         let z = zoom as f32 / 100.;
@@ -958,7 +949,9 @@ fn a_long_change_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
                 })
                 .unwrap();
             let pitch = 22. * z;
-            let bound = ((view.y1 - view.y0) / pitch).ceil() as usize + 2 + 2 * 3;
+            // The window's 900px bound the list's view (its height this
+            // frame), plus a partial row each end and the overscan.
+            let bound = (900. / pitch).ceil() as usize + 2 + 2 * 3;
             assert!(
                 !built.is_empty() && built.len() <= bound,
                 "{zoom}%, {what}: {} rows built of {n} (bound {bound})",
@@ -1028,4 +1021,99 @@ fn a_long_change_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
         );
         settle(cx, &fx);
     }
+}
+
+/// A repository with `n` untracked files `f0000.txt`... at its root.
+fn untracked_fixture(cx: &mut TestAppContext, n: usize) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("README.md"), "readme\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+    for i in 0..n {
+        fs::write(root.join(format!("f{i:04}.txt")), "u\n").unwrap();
+    }
+    fixture_in(cx, dir, root)
+}
+
+/// The untracked rows built now, with their bounds, and the list's view.
+fn built_untracked(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    n: usize,
+    draw: bool,
+) -> (common::layout::Rect, Vec<(usize, common::layout::Rect)>) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        if draw {
+            w.render_frame(cx);
+        }
+        let view = common::layout::Rect::of(w.find("scm-sections").bounds());
+        let built = (0..n)
+            .filter_map(|i| {
+                w.try_find(format!("scm-row-untracked-f{i:04}.txt"))
+                    .map(|e| (i, common::layout::Rect::of(e.bounds())))
+            })
+            .collect();
+        (view, built)
+    })
+    .unwrap()
+}
+
+/// Batch FRAC review: the frame right after the window grows builds rows
+/// to the list's new bottom. It sized the window of rows from the
+/// scroller's previous layout, so a maximise left the list blank below
+/// the old height until something else redrew.
+#[gpui_kit::test]
+fn the_first_frame_after_the_window_grows_fills_the_list(cx: &mut TestAppContext) {
+    let n = 400;
+    let fx = untracked_fixture(cx, n);
+    let vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(size(px(1400.), px(500.)));
+    settle(cx, &fx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1400.), px(1600.)));
+    // The frame the resize drew, nothing settled or redrawn.
+    let (view, built) = built_untracked(cx, &fx, n, false);
+    assert!(view.y1 > 1400., "the list grew: {view:?}");
+    let bottom = built.iter().map(|(_, r)| r.y1).fold(0., f32::max);
+    assert!(
+        bottom >= view.y1 - 1.,
+        "rows reach the list's bottom y{}: they end at y{bottom}",
+        view.y1
+    );
+}
+
+/// Batch FRAC review: Up and Down move the selection and scroll its row
+/// into view (`ScmSidebarView.svelte:151` focuses it, which scrolls the
+/// least that shows it), so a windowed row is built where it is selected.
+#[gpui_kit::test]
+fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
+    let n = 300;
+    let fx = untracked_fixture(cx, n);
+    click(cx, &fx, "scm-row-untracked-f0000.txt");
+    for _ in 0..80 {
+        cx.simulate_keystrokes(fx.handle, "down");
+    }
+    settle(cx, &fx);
+    let p = panel(cx, &fx);
+    let selected = p.read_with(cx, |p, _| {
+        p.state().selected().map(|(_, path)| path.clone())
+    });
+    assert_eq!(selected.as_deref(), Some("f0080.txt"));
+    let (view, built) = built_untracked(cx, &fx, n, true);
+    let row = built
+        .iter()
+        .find(|(i, _)| *i == 80)
+        .map(|(_, r)| *r)
+        .unwrap_or_else(|| {
+            panic!(
+                "f0080.txt is built: {:?}",
+                built.iter().map(|b| b.0).collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        row.y0 >= view.y0 - 0.5 && row.y1 <= view.y1 + 0.5,
+        "the selected row {row:?} is inside the list {view:?}"
+    );
 }

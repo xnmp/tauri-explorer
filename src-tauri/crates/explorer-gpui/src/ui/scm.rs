@@ -226,6 +226,7 @@ impl ScmPanel {
             "down" | "up" => {
                 cx.stop_propagation();
                 if self.state.step_selection(tree, e.keystroke.key == "down") {
+                    self.reveal_selected(tree, cx);
                     cx.notify();
                 }
             }
@@ -950,6 +951,39 @@ impl ScmPanel {
             .text_color(crate::ui::theme::hsla(git::scm_letter_color(status, &tk.t)))
             .child(letter.test_text(letter))
             .into_any_element()
+    }
+
+    /// The selected row scrolled into view as `row.focus()` does
+    /// (`ScmSidebarView.svelte:151`): the least scroll that shows it,
+    /// in the scroller as last laid out.
+    fn reveal_selected(&self, tree: bool, cx: &App) {
+        let Some((section, path)) = self.state.selected().cloned() else {
+            return;
+        };
+        let mut lines = Vec::new();
+        for s in Section::ALL {
+            self.section_lines(s, tree, &mut lines);
+        }
+        let Some(k) = lines.iter().position(|(line, _)| match line {
+            ScmLine::Flat(s, entries, i) => *s == section && entries[*i].path == path,
+            ScmLine::Tree(s, git::ScmTreeRow::File { entry, .. }) => {
+                *s == section && entry.path == path
+            }
+            _ => false,
+        }) else {
+            return;
+        };
+        let heights: Vec<f32> = lines.iter().map(|(_, h)| *h).collect();
+        let rows = Rows::new(&heights);
+        let z = Tokens::get(cx).scale;
+        let view = f32::from(self.scroll.bounds().size.height) / z;
+        if view <= 0. {
+            return;
+        }
+        let current = frac_rows::scroll_top(&self.scroll, rows.total(), view, z);
+        // The row itself, not the list padding under it.
+        let top = rows.top(k);
+        frac_rows::reveal(&self.scroll, current, view, top, top + git::SCM_LINE, z);
     }
 
     /// The lines of `section` (none for an empty section that hides),
@@ -1951,17 +1985,11 @@ impl Render for ScmPanel {
         }
         let heights: Vec<f32> = lines.iter().map(|(_, h)| *h).collect();
         let rows = Rows::new(&heights);
-        // The scroller's height from its last layout; the window's before
-        // the first.
-        let view = {
-            let laid = self.scroll.bounds().size.height;
-            let h = if laid > px(0.) {
-                laid
-            } else {
-                window.viewport_size().height
-            };
-            f32::from(h) / tk.scale
-        };
+        // The rows the window can show: its height this frame bounds the
+        // scroller's. The scroller's own bounds are the previous layout's,
+        // so a window that just grew left the list blank below its old
+        // height until something redrew it.
+        let view = f32::from(window.viewport_size().height) / tk.scale;
         let top = frac_rows::scroll_top(&self.scroll, rows.total(), view, tk.scale);
         let shown = rows.window(top, view, frac_rows::OVERSCAN);
         let this = &*self;

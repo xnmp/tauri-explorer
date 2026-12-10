@@ -38,19 +38,29 @@ pub fn column(
     tk: &Tokens,
     mut build: impl FnMut(usize, DefiniteLength) -> AnyElement,
 ) -> Div {
-    let total = rows.total();
-    let share = |h: f32| relative(if total > 0. { h / total } else { 0. });
+    // Layout rounds the column's height to the device grid, so the rows'
+    // shares are of that rounded height, in zoomed px: each row keeps its
+    // exact zoomed position and the spacer below absorbs the rounding
+    // (shares of the unrounded total scaled every row with it, half a
+    // pixel off by the column's end).
+    let laid = f32::from(tk.px(rows.total()));
+    let share = |h: f32| relative(if laid > 0. { h * tk.scale / laid } else { 0. });
     let end = shown.end.min(rows.len());
     let start = shown.start.min(end);
+    let below = if laid > 0. {
+        (1. - rows.top(end) * tk.scale / laid).max(0.)
+    } else {
+        0.
+    };
     div()
         .w_full()
         .flex_none()
-        .h(tk.px(total))
+        .h(px(laid))
         .flex()
         .flex_col()
         .child(div().flex_none().h(share(rows.top(start))))
         .children((start..end).map(|k| build(k, share(rows.bottom(k) - rows.top(k)))))
-        .child(div().flex_none().h(share(total - rows.top(end))))
+        .child(div().flex_none().h(relative(below)))
 }
 
 /// `handle`'s scroll top in design px at `zoom`, for `content` design px

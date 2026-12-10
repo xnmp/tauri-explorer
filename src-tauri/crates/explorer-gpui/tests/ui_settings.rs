@@ -2748,7 +2748,17 @@ fn the_shortcut_editor_sizes_to_its_400px_list_with_webview_rows(cx: &mut TestAp
     use common::layout::{self, Axis, Rect, Role};
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenKeybindings);
-    // The list builds only the rows in view, so look for them filtered.
+    // The editor's model leaves them out (`editor_groups`, what the list
+    // draws), and the list does not show them filtered either (it builds
+    // only the rows in view, so an unfiltered absence would prove nothing).
+    let listed: Vec<CommandId> =
+        explorer_gpui::domain::keybindings::editor_groups(&Default::default(), "")
+            .into_iter()
+            .flat_map(|(_, ids)| ids)
+            .collect();
+    for id in [CommandId::OpenRecycleBin, CommandId::GoHome] {
+        assert!(!listed.contains(&id), "{id:?} has no default chord");
+    }
     for (query, row) in [
         ("recycle bin", "kb-row-navigation.openRecycleBin"),
         ("go to home", "kb-row-navigation.goHome"),
@@ -2879,6 +2889,49 @@ fn the_shortcut_rows_step_webkits_pitch_without_drift(cx: &mut TestAppContext) {
             );
         }
     }
+}
+
+/// Batch FRAC review: the frame right after the window grows builds the
+/// shortcut rows to the list's new bottom (the list's view was the
+/// previous layout's, so a short window that grew left it blank below).
+#[gpui_kit::test]
+fn the_first_frame_after_the_window_grows_fills_the_shortcut_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    resize(cx, &fx, 1600., 300.);
+    let keys: Vec<String> =
+        explorer_gpui::domain::keybindings::editor_groups(&Default::default(), "")
+            .iter()
+            .flat_map(|(_, ids)| {
+                ids.iter()
+                    .map(|id| format!("kb-row-{}", explorer_gpui::domain::commands::spec(*id).key))
+            })
+            .collect();
+    VisualTestContext::from_window(fx.handle, cx).simulate_resize(size(px(1600.), px(1000.)));
+    // The frame the resize drew, nothing settled or redrawn.
+    let (view, bottom) = cx
+        .update_window(fx.handle, |_, w, _| {
+            let view = common::layout::Rect::of(w.find("kb-list").bounds());
+            let bottom = keys
+                .iter()
+                .filter_map(|k| {
+                    w.try_find(k.clone())
+                        .map(|e| f32::from(e.bounds().bottom()))
+                })
+                .fold(0., f32::max);
+            (view, bottom)
+        })
+        .unwrap();
+    assert!(
+        view.y1 - view.y0 >= 399.,
+        "the list grew to 400px: {view:?}"
+    );
+    // The last row built reaches the bottom, less a group's 16px gap.
+    assert!(
+        bottom >= view.y1 - 17.,
+        "rows reach the list's bottom y{}: they end at y{bottom}",
+        view.y1
+    );
 }
 
 /// `PX2-N15` windowing: the shortcut list builds only the rows its 400px

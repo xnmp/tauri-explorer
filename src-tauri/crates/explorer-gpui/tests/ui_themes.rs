@@ -1027,3 +1027,67 @@ fn a_long_theme_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
         keys(cx, &fx, "escape");
     }
 }
+
+/// Batch FRAC review: a theme row is as tall as its content
+/// (`ThemePicker.svelte:285-315`): 10px padding round the 21px name, the
+/// 2px gap and the description's 18px lines. A theme without a
+/// description is 43px (the empty span takes no line); one whose
+/// description wraps grows a line, 79px for two. The fixed 61px row cut
+/// the second line off under the next row.
+#[gpui_kit::test]
+fn theme_rows_are_as_tall_as_their_description(cx: &mut TestAppContext) {
+    let css = |id: &str, name: &str, desc: Option<&str>| {
+        format!(
+            "[data-theme=\"{id}\"] {{ color-scheme: dark; --theme-name: \"{name}\";{} --accent: #ff8800; }}",
+            desc.map(|d| format!(" --theme-description: \"{d}\";")).unwrap_or_default()
+        )
+    };
+    let themes = [
+        ("zqx-a.css".to_string(), css("zqx-a", "Zqx A", None)),
+        (
+            "zqx-b.css".to_string(),
+            css("zqx-b", "Zqx B", Some("One line.")),
+        ),
+        (
+            "zqx-c.css".to_string(),
+            css(
+                "zqx-c",
+                "Zqx C",
+                Some(
+                    "A long description that wraps onto a second line in the picker, as the \
+                     WebView's theme rows grow to fit their text.",
+                ),
+            ),
+        ),
+    ];
+    let refs: Vec<(&str, &str)> = themes
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let fx = fixture_with(cx, &refs);
+    for zoom in [100f32, 140.] {
+        open_picker_on(cx, &fx, "zqx-a", zoom);
+        cx.simulate_input(fx.handle, "zqx");
+        settle(cx, &fx);
+        let names = fx
+            .ws
+            .read_with(cx, |ws, cx| ws.theme_picker().unwrap().read(cx).names());
+        assert_eq!(names, ["Zqx A", "Zqx B", "Zqx C"], "{zoom}%");
+        let rows = picker_rows(cx, &fx);
+        let z = zoom / 100.;
+        let mut top = rows[0].1.y0;
+        for (k, want) in [43f32, 61., 79.].into_iter().enumerate() {
+            let r = rows[k].1;
+            assert!(
+                (r.y1 - r.y0 - want * z).abs() <= 0.6 && (r.y0 - top).abs() <= 0.6,
+                "{zoom}%: {} spans {}..{}, CSS {top}..{}",
+                names[k],
+                r.y0,
+                r.y1,
+                top + want * z
+            );
+            top += want * z;
+        }
+        keys(cx, &fx, "escape");
+    }
+}

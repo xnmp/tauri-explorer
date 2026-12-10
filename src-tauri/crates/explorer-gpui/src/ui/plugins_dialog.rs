@@ -72,6 +72,8 @@ impl PluginsView {
         let typed = cx.subscribe_in(&search, window, |this, input, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.query = input.read(cx).value().to_string();
+                let query = this.query.clone();
+                this.keys.update(cx, |keys, cx| keys.set_query(query, cx));
                 cx.notify();
             }
         });

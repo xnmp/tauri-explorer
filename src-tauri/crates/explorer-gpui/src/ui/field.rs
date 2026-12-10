@@ -105,6 +105,20 @@ pub struct Look {
     pub placeholder: Option<fn(&ThemeTokens) -> Rgba>,
 }
 
+impl Look {
+    /// The text line in zoomed px: a CSS `normal` line (the type size
+    /// times [`NORMAL_LINE`]) in whole device pixels as WebKit lays it
+    /// (`domain::dialog::webkit_normal_line`), a class's own `line-height`
+    /// as it is.
+    pub fn line_at(&self, zoom: f32) -> f32 {
+        if (self.line - self.text * NORMAL_LINE).abs() < 1e-4 {
+            crate::domain::dialog::webkit_normal_line(self.text, zoom) * zoom
+        } else {
+            self.line * zoom
+        }
+    }
+}
+
 /// WebKit's user-agent `::placeholder { color: darkGray }` (`html.css`),
 /// for a class that sets no placeholder colour of its own.
 pub const UA_PLACEHOLDER: Rgba = Rgba::hex(0xa9a9a9);
@@ -608,8 +622,11 @@ impl RenderOnce for TextField {
         // device grid): GPUI rounds each length on its own, which left a
         // 6/19.5/6 box 45px at 140% where the WebView's is 46 (`PX2-N16`).
         let one_line = matches!(self.editor, Editor::Line(_)) && !split_bottom;
+        // The 1px edge floored to the device grid, one pixel at least
+        // (`domain::dialog::webkit_hairline`).
+        let edge = crate::domain::dialog::webkit_hairline(tk.scale) * tk.scale;
         let line_box = (look.height.is_none() && one_line)
-            .then(|| tk.px(2. * pad_y + look.line) + tk.px(1.) * 2.);
+            .then(|| px((2. * pad_y * tk.scale + look.line_at(tk.scale) + 2. * edge).round()));
         let grip = match (&self.editor, &self.resize) {
             (Editor::Area(_, rows), Some(resize)) => {
                 Some(area_grip(resize, self.field.height(*rows), &tk))
@@ -656,7 +673,7 @@ impl RenderOnce for TextField {
             .min_w_0()
             .bg(hsla(chrome.fill))
             .rounded(tk.px(look.radius))
-            .border(tk.px(1.))
+            .border(px(edge))
             .border_color(hsla(chrome.stroke))
             .text_color(tk.c(|t| t.text_primary))
             .when(look.mono, |d| d.font_family(theme::mono_font(cx)))
@@ -903,6 +920,9 @@ pub fn top_highlight(colour: Rgba, radius: f32, tk: &Tokens) -> Div {
 /// (`PX3-N6`).
 pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Input {
     prompt_placeholder(state, Prompt::Pill, tk, cx);
+    // The line and its box are one length: WebKit's `normal` line in whole
+    // device pixels (17px at 110%, where 13 x 1.2109 x 1.1 is 17.32).
+    let line = px(crate::domain::dialog::webkit_normal_line(PILL_TEXT, tk.scale) * tk.scale);
     Styled::h(
         Input::new(state)
             .appearance(false)
@@ -910,8 +930,8 @@ pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Inpu
             .px(px(0.))
             .py(px(0.))
             .text_size(px(PILL_TEXT * tk.scale))
-            .line_height(relative(NORMAL_LINE)),
-        tk.px(PILL_TEXT * NORMAL_LINE),
+            .line_height(line),
+        line,
     )
 }
 

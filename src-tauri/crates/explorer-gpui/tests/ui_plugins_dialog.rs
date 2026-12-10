@@ -595,3 +595,77 @@ fn the_plugin_list_scrolls_with_the_themed_thumb_in_its_gutter(cx: &mut TestAppC
         );
     }
 }
+
+/// Batch FRAC review: the dialog's filter narrows the plugins' own
+/// sections as the WebView's does (`PluginSettings.svelte:32-35`): a row
+/// shows when the query matches its section title, label and help
+/// (`matchesSettingsQuery`), a section when any row does; and a disabled
+/// plugin's section is gone (sections are its contributions, disposed when
+/// it deactivates: `plugins/api.ts:9-11`, `:542-545`).
+#[gpui_kit::test]
+fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, Memory::default());
+    open(cx, &fx);
+    let shown = |cx: &mut TestAppContext, id: &str| {
+        let id = id.to_string();
+        fx.with_window(cx, |w, cx| {
+            w.render_frame(cx);
+            w.try_find(id).is_some()
+        })
+    };
+    let rename = [
+        "plugin-key-ai-rename",
+        "ai-rename-count-value",
+        "ai-rename-inline-toggle",
+    ];
+    for id in rename {
+        assert!(shown(cx, id), "{id} shows with no query");
+    }
+    // The demo plugin's "virtual folder" matches no plugin section's row
+    // (the match is fuzzy: "demo" alone is a subsequence of AI Rename's
+    // key help, so the WebView keeps that row for it).
+    cx.simulate_input(fx.handle, "virtual folder");
+    fx.settle(cx);
+    assert!(fx
+        .texts_in(cx, "plugins-body")
+        .contains(&"Demo Plugin".to_string()));
+    for id in rename
+        .iter()
+        .chain(&["plugin-key-nano-banana", "plugin-key-upscale"])
+    {
+        assert!(!shown(cx, id), "{id} hides for \"virtual folder\"");
+    }
+    assert!(
+        !fx.texts_in(cx, "plugins-body")
+            .contains(&"AI / Rename Suggestions".to_string()),
+        "a section with no matching row hides its title"
+    );
+    // A row's own label matches; its section shows with only that row.
+    fx.keys(cx, "ctrl-a backspace");
+    cx.simulate_input(fx.handle, "how many names");
+    fx.settle(cx);
+    assert!(shown(cx, "ai-rename-count-value"));
+    assert!(!shown(cx, "ai-rename-inline-toggle"));
+    assert!(!shown(cx, "plugin-key-ai-rename"));
+    assert!(fx
+        .texts_in(cx, "plugins-body")
+        .contains(&"AI / Rename Suggestions".to_string()));
+    // The section title matches every row in it.
+    fx.keys(cx, "ctrl-a backspace");
+    cx.simulate_input(fx.handle, "rename suggestions");
+    fx.settle(cx);
+    for id in rename {
+        assert!(shown(cx, id), "{id} shows for its section's title");
+    }
+    assert!(!shown(cx, "plugin-key-upscale"));
+    // Off: its section goes.
+    fx.keys(cx, "ctrl-a backspace");
+    fx.settle(cx);
+    assert!(shown(cx, "plugin-key-ai-organize"));
+    click(cx, &fx, "plugin-toggle-ai-organize");
+    assert!(
+        !shown(cx, "plugin-key-ai-organize"),
+        "a disabled plugin has no section"
+    );
+    assert!(shown(cx, "plugin-key-ai-rename"));
+}

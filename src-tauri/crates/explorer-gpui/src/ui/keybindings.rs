@@ -781,14 +781,10 @@ impl Render for KeybindingsView {
         // Without a recording row the list is one column, built only where
         // the 400px view meets it; while one records (a moment, at a row
         // the user can see) every line is built.
-        let view = {
-            let laid = f32::from(self.scroll.bounds().size.height) / tk.scale;
-            if laid > 0. {
-                laid
-            } else {
-                LIST_MAX
-            }
-        };
+        // The list's view is at most 400px and never taller than the
+        // window, both known this frame (its own bounds are the previous
+        // layout's: a window that just grew left the list blank below).
+        let view = LIST_MAX.min(f32::from(window.viewport_size().height) / tk.scale);
         let mut body: Vec<AnyElement> = Vec::new();
         let segment =
             |range: std::ops::Range<usize>, body: &mut Vec<AnyElement>, cx: &mut Context<Self>| {

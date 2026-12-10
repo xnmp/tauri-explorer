@@ -539,6 +539,21 @@ impl WorkspaceView {
             .and_then(|(input, _)| input.read(cx).line_height())
     }
 
+    /// The address field's text box height while it is being edited, in
+    /// window px.
+    pub fn address_box_height(&self, cx: &App) -> Option<Pixels> {
+        self.address.as_ref().and_then(|(input, _)| {
+            Some(
+                input
+                    .read(cx)
+                    .prepaint_caret_geometry()?
+                    .input_bounds()
+                    .size
+                    .height,
+            )
+        })
+    }
+
     /// How far the address field's caret sits from the field's left edge,
     /// in window px (the typed text's advance with the caret at its end).
     pub fn address_caret_x(&self, cx: &App) -> Option<Pixels> {

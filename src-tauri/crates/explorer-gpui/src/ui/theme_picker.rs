@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::row_window::Rows;
-use crate::domain::theme_picker::{Choice, ThemeList};
+use crate::domain::theme_picker::{row_height, Choice, ThemeList};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
 use crate::ui::frac_rows;
@@ -24,10 +24,6 @@ pub enum ThemePickerEvent {
 /// shares the component, so it shows it too).
 pub const PREFIX: &str = "\u{1f3a8}";
 
-/// `.theme-item`: 10px padding round a 21px name line (14px at the
-/// page's 1.5), 2px, and an 18px description line (12px), 61px; WebKit
-/// steps it 85.4px at 140% (`PX3-N4`).
-const ROW: f32 = 10. + 14. * 1.5 + 2. + 12. * 1.5 + 10.;
 /// `.themes-list { padding: 8px }`.
 const LIST_PADDING: f32 = 8.;
 /// `.themes-container { max-height: 400px }`.
@@ -51,6 +47,10 @@ pub struct ThemePicker {
     scroll: ScrollHandle,
     /// Reveal the selection at the next frame (opening, a filter).
     scroll_pending: bool,
+    /// How many lines each description wraps to, at `wrap_at` (its text
+    /// width and type size in window px; a change clears it).
+    wraps: std::collections::HashMap<String, usize>,
+    wrap_at: (Pixels, Pixels),
     closed: bool,
     _sub: Subscription,
 }
@@ -130,6 +130,8 @@ impl ThemePicker {
             list,
             scroll,
             scroll_pending: true,
+            wraps: Default::default(),
+            wrap_at: Default::default(),
             closed: false,
             _sub: sub,
         }
@@ -152,24 +154,104 @@ impl ThemePicker {
             }
             window.refresh();
         }
-        self.reveal_selected(cx);
+        self.reveal_selected(window, cx);
         cx.notify();
     }
 
-    /// The rows in design px (`.theme-item`, all one height).
-    fn rows(&self) -> Rows {
-        Rows::new(&vec![ROW; self.list.visible().len()])
+    /// The card's width: 600px, at most `90vw` as WebKit zooms viewport
+    /// units (`domain::dialog::webkit_vh`, `PX2-N17`).
+    fn card_width(window: &Window, tk: &Tokens) -> Pixels {
+        let vw = crate::domain::dialog::webkit_vh(
+            f32::from(window.viewport_size().width),
+            90.,
+            0.,
+            tk.scale,
+            false,
+        );
+        tk.px(600.).min(px(vw))
+    }
+
+    /// The lines `text` wraps to at `width` in 12px type (`.theme-description`),
+    /// as the row draws it.
+    fn wrapped_lines(text: &str, width: Pixels, size: Pixels, window: &Window) -> usize {
+        let run = TextRun {
+            len: text.len(),
+            font: font(theme::UI_FONT),
+            color: black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_text(
+                SharedString::from(text.to_string()),
+                size,
+                &[run],
+                Some(width),
+                None,
+            )
+            .map_or(1, |lines| {
+                lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum()
+            })
+    }
+
+    /// The rows in design px: each `.theme-item` as tall as its content
+    /// (`domain::theme_picker::row_height`), its description wrapped at
+    /// the width the row gives it (the card less the list's padding, the
+    /// scrollbar's gutter when the rows overflow, the row's padding and
+    /// the swatch).
+    fn rows(&mut self, window: &Window, cx: &App) -> Rows {
+        let tk = Tokens::get(cx);
+        let size = tk.px(12.);
+        let swatch = match self.kind {
+            Kind::Color => tk.px(20.) + tk.px(12.),
+            Kind::Layout => px(0.),
+        };
+        // The card's 1px border each side, as `theme-picker` draws it.
+        let inner = Self::card_width(window, &tk) - px(2.);
+        let mut measure = |gutter: f32| -> Vec<f32> {
+            let width = inner
+                - tk.px(LIST_PADDING)
+                - tk.px(LIST_PADDING + gutter)
+                - tk.px(12.) * 2.
+                - swatch;
+            if self.wrap_at != (width, size) {
+                self.wrap_at = (width, size);
+                self.wraps.clear();
+            }
+            let wraps = &mut self.wraps;
+            self.list
+                .visible()
+                .iter()
+                .map(|c| {
+                    let lines = if c.description.trim().is_empty() {
+                        0
+                    } else {
+                        *wraps.entry(c.description.clone()).or_insert_with(|| {
+                            Self::wrapped_lines(&c.description, width, size, window)
+                        })
+                    };
+                    row_height(lines)
+                })
+                .collect()
+        };
+        let mut heights = measure(0.);
+        if heights.iter().sum::<f32>() + 2. * LIST_PADDING > LIST_MAX {
+            heights = measure(tk.t.scrollbar().gutter);
+        }
+        Rows::new(&heights)
     }
 
     /// `selected?.scrollIntoView({ block: "nearest" })`
     /// (`ThemePicker.svelte:113-117`): the least scroll that shows the
     /// highlighted row, measured from the list's padding box.
-    fn reveal_selected(&self, cx: &App) {
+    fn reveal_selected(&mut self, window: &Window, cx: &App) {
         let Some(i) = self.list.selected_index() else {
             return;
         };
         let z = Tokens::get(cx).scale;
-        let rows = self.rows();
+        let rows = self.rows(window, cx);
         let content = rows.total() + 2. * LIST_PADDING;
         let view = content.min(LIST_MAX);
         let current = frac_rows::scroll_top(&self.scroll, content, view, z);
@@ -232,7 +314,7 @@ impl Render for ThemePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.scroll_pending {
             self.scroll_pending = false;
-            self.reveal_selected(cx);
+            self.reveal_selected(window, cx);
         }
         let tk = Tokens::get(cx);
         prompt_placeholder(&self.input, Prompt::ThemePicker, &tk, cx);
@@ -251,14 +333,15 @@ impl Render for ThemePicker {
             ))
         };
         let top = webkit(viewport.height, 15.);
-        let max_w = webkit(viewport.width, 90.);
+        let card_w = Self::card_width(window, &tk);
         let original = self.list.original().to_string();
         let selected = self.list.selected_index();
         // `.themes-container { max-height: 400px; overflow-y: auto }` over
-        // `.themes-list { padding: 8px }`: rows of one 61px pitch, only
-        // those in view (and the overscan) built (`PX3-N4`). An
-        // overflowing list reserves the scrollbar's gutter (`PX3-N5`).
-        let rows = self.rows();
+        // `.themes-list { padding: 8px }`: rows as tall as their content
+        // at WebKit's fractional pitch, only those in view (and the
+        // overscan) built (`PX3-N4`). An overflowing list reserves the
+        // scrollbar's gutter (`PX3-N5`).
+        let rows = self.rows(window, cx);
         let content = rows.total() + 2. * LIST_PADDING;
         let list_h = content.min(LIST_MAX);
         let gutter = if content > LIST_MAX {
@@ -337,6 +420,7 @@ impl Render for ThemePicker {
                 // `.theme-info { gap: 2px }`.
                 .child(
                     div()
+                        .flex_1()
                         .flex()
                         .flex_col()
                         .gap(tk.px(2.))
@@ -403,8 +487,7 @@ impl Render for ThemePicker {
                 div()
                     .id("theme-picker")
                     .test_support()
-                    .w(tk.px(600.))
-                    .max_w(max_w)
+                    .w(card_w)
                     .flex()
                     .flex_col()
                     .rounded(tk.px(16.))

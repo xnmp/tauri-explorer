@@ -175,6 +175,43 @@ def selection_bar(img: np.ndarray, colours: list[tuple[int, int, int]], x_from: 
     return best
 
 
+def tile_bar(img: np.ndarray, colours: list[tuple[int, int, int]], x_from: int, x_to: int,
+             tol: int = 40) -> tuple[int, int, int] | None:
+    """The selected tile's bottom bar between columns x_from..x_to: Tiles
+    mark selection with a horizontal accent bar, 2-6 px tall and 60-400 px
+    wide, under the tile's tinted fill (`selection_bar` finds the Details
+    and List rows' vertical bar instead). Returns (x centre, y of its top,
+    width), or None."""
+    h, w = img.shape[:2]
+    x_to = min(x_to, w)
+    mask = np.zeros((h, max(0, x_to - x_from)), dtype=bool)
+    for c in colours:
+        mask |= _near(img[:, x_from:x_to], c, tol)
+    dom = np.array(dominant(img))
+    for y in range(h):
+        row = mask[y]
+        x = 0
+        while x < row.size:
+            if not row[x]:
+                x += 1
+                continue
+            start = x
+            while x < row.size and row[x]:
+                x += 1
+            width = x - start
+            if not 60 <= width <= 400:
+                continue
+            height = 1
+            while y + height < h and mask[y + height, start:x].mean() > 0.8:
+                height += 1
+            if not 2 <= height <= 6 or (y > 0 and mask[y - 1, start:x].mean() > 0.8):
+                continue
+            above = np.asarray(img[max(0, y - 30):y - 4, x_from + start + 4:x_from + x - 4], dtype=np.int32)
+            if above.size and (np.abs(above - dom).max(-1) > 4).mean() > 0.5:
+                return (x_from + (start + x) // 2, y, width)
+    return None
+
+
 def _row_fill_beside(img: np.ndarray, x: int, top: int, bottom: int) -> bool:
     """A selection bar edges a selected row: just right of it, most of the
     run's height is tinted away from the window's main background (the
@@ -232,6 +269,13 @@ def selftest() -> None:
     img[10:200, 300:304] = (90, 90, 90)   # a grey divider: not the colour
     found = selection_bar(img, [accent], 0, 250)
     assert found == (104, 142, 45), found
+    tiles = np.zeros((300, 400, 3), dtype=np.uint8) + np.array(bg, dtype=np.uint8)
+    tiles[100:180, 150:270] = (228, 226, 218)  # the selected tile's fill
+    tiles[180:183, 150:270] = accent           # its 3 px bottom bar
+    tiles[40:60, 20:36] = accent               # an icon: too narrow
+    assert tile_bar(tiles, [accent], 0, 400) == (210, 180, 120), tile_bar(tiles, [accent], 0, 400)
+    tiles[100:180, 150:270] = bg                # a bar on bare ground: not a tile
+    assert tile_bar(tiles, [accent], 0, 400) is None
     assert selection_bar(img, [(200, 0, 0)], 0, 250) is None
     img[50:150, 250:390] = np.array([(x * 7 % 255, 40, 200) for x in range(140)], dtype=np.uint8)[None, :, :]
     box = largest_colourful(img, 200)

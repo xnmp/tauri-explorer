@@ -475,19 +475,42 @@ for _mode in ("details", "list"):
               notes="LB:inline-new-folder-row-layout: the editor row has a real row's height, 48px icon "
                     "box and name start; the typed text starts where a row's name does.")
 # A:181 (batch PV-a2): the rename box in every view, as F2 opens it on a
-# short name, then with a long draft typed over the selected stem.
+# short name, then with a long draft typed over the selected stem. DV-P5:
+# after the palette's view switch the WebView's type-ahead misses List and
+# Tiles, so the selected row is clicked first (`select_docked`), or the
+# WebView renames the first entry and GPUI notes.md.
 for _mode in ("details", "list", "tiles"):
     scene(f"rename-{_mode}", f"Inline rename, {_mode.title()} view",
-          steps=view(_mode) + select("notes") + [("key", "F2"), ("wait", 0.8)],
+          steps=view(_mode) + select_docked("notes") + [("key", "F2"), ("wait", 0.8)],
           notes="A:181: Details/List an opaque box hugging the name (32-340px), its text where the "
                 "name's was; Tiles a box centred 2px above the name, 64-200px.")
     scene(f"rename-long-{_mode}", f"Inline rename with a long draft, {_mode.title()} view",
-          steps=view(_mode) + select("notes") + [("key", "F2"), ("wait", 0.6),
+          steps=view(_mode) + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
                  ("type", "a renamed draft long enough to run past the name column and wrap"),
                  ("wait", 0.8)],
           notes="A:181: Details/List the box capped at 340px over the next columns, rows unmoved; "
                 "Tiles 200px wide, wrapped and grown in height over the tiles below, which keep "
                 "their places.")
+# Batch RN (the user's recording: hylian-crest.png renamed in Tiles): the
+# box mid-edit, typed over the selected stem of notes.md, then the whole
+# name, in Tiles at 100% and at 150%, and in List.
+for _typed, _tag in (("hyl", "typing"), ("hylian-crest", "typed")):
+    scene(f"rename-tiles-{_tag}", f"Tiles rename mid-edit, '{_typed}.md'",
+          steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+                 ("type", _typed), ("wait", 0.8)],
+          notes=f"RN: the box centred on the notes.md tile, one line ('{_typed}.md', never broken "
+                "inside a word or '.md'), 64px wide for 'hyl.md' and about 8px wider than the text for "
+                "'hylian-crest.md'; no scrollbar; GPUI's text is left-aligned in the box where the "
+                "WebView centres it (a 4px difference on one line, polish spec item 57).")
+scene("rename-tiles-typed-zoomed", "Tiles rename mid-edit at 150%",
+      settings={"zoomLevel": 150},
+      steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+             ("type", "hylian-crest"), ("wait", 0.8)],
+      notes="RN: as rename-tiles-typed, scaled: one line, a box about 36px tall, centred on the tile.")
+scene("rename-list-typed", "List rename mid-edit",
+      steps=view("list") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+             ("type", "hylian-crest"), ("wait", 0.8)],
+      notes="RN: the one-line box starts where the name did and hugs 'hylian-crest.md'.")
 scene("new-folder-tiles", "Inline new folder, Tiles view",
       steps=view("tiles") + [("key", "ctrl+shift+n"), ("wait", 0.8)],
       notes="DV-TC-1: the create tile in the first cell, untinted (the tile surface's .tile-item "

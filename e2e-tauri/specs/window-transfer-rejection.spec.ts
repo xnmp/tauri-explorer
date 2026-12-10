@@ -4,7 +4,7 @@ import { expect } from "expect-webdriverio";
 import fs from "node:fs";
 import path from "node:path";
 import {
-  closeOtherWindows, domTexts, navigateTo, parkedWarmWindow, switchToWindowLabel, switchToWindowUrl,
+  closeOtherWindows, domTexts, entryPathSelector, navigateTo, parkedWarmWindow, switchToWindowLabel, switchToWindowUrl,
 } from "./helpers";
 import { createNativeFixtureDirectory } from "../native-qualification";
 
@@ -185,16 +185,12 @@ describe("native window transfer rejection", () => {
     const picker = await operation("open-picker", warmDirectory) as { label: string; token: string };
     const pickerHandle = await switchToPicker(picker.token);
     expect(await domTexts(".picker-title")).toContain("Select File");
-    expect(await browser.execute((folder) =>
-      [...document.querySelectorAll<HTMLElement>(".column")].some(column => column.dataset.path === folder),
-    warmDirectory)).toBe(true);
-    const pickerEntries = () => browser.execute((folder) => {
-      const column = [...document.querySelectorAll<HTMLElement>(".column")]
-        .find(candidate => candidate.dataset.path === folder);
-      return [...(column?.querySelectorAll<HTMLElement>(".entry-label") ?? [])]
-        .map(entry => entry.textContent ?? "");
-    }, warmDirectory);
-    await browser.waitUntil(async () => (await pickerEntries()).includes("warm.txt"), {
+    // The picker lists through the shared FileList (#2087): a row whose full
+    // data-path is the requested folder's child proves the pane listed that
+    // folder, whichever view mode or Miller state the picker prefs restore.
+    const warmFileRow = entryPathSelector(path.join(warmDirectory, "warm.txt"), ".picker .file-list .entry-item");
+    const pickerListsWarmFile = () => browser.execute((selector) => !!document.querySelector(selector), warmFileRow);
+    await browser.waitUntil(pickerListsWarmFile, {
       timeout: 20_000, timeoutMsg: "real picker did not list its requested directory",
     });
     expect(await browser.execute(() => document.querySelectorAll(".tab").length)).toBe(0);
@@ -203,7 +199,7 @@ describe("native window transfer rejection", () => {
     await verifySourceOwnsTab("after-picker.txt");
     await browser.switchToWindow(pickerHandle);
     expect(await browser.execute(() => document.querySelectorAll(".tab").length)).toBe(0);
-    expect(await pickerEntries()).toContain("warm.txt");
+    expect(await pickerListsWarmFile()).toBe(true);
     await browser.switchToWindow(sourceHandle);
     fs.mkdirSync("screenshots/refactor/repo-health-cleanup", { recursive: true });
     await browser.saveScreenshot("screenshots/refactor/repo-health-cleanup/native-window-transfer-rejection.png");

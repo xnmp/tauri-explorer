@@ -178,9 +178,6 @@ impl Focusable for SettingsView {
     }
 }
 
-/// Width of the control column, so every row's control lines up.
-const CONTROL_WIDTH: f32 = 240.;
-
 impl SettingsView {
     /// The field the user types the query in (tests read its placeholder).
     pub fn prompt_input(&self) -> &Entity<InputState> {
@@ -420,7 +417,8 @@ impl SettingsView {
                     .collect(),
                 label,
                 open,
-                max_width: Some(CONTROL_WIDTH),
+                max_width: None,
+                fit_options: true,
             },
             tk,
             window,
@@ -963,10 +961,11 @@ impl SettingsView {
         )
         .test_support()
         .child(
+            // The control at its own width (`SettingRow`'s children: no
+            // column of their own), at the row's right end.
             div()
                 .id(SharedString::from(format!("setting-control-{id}")))
                 .test_support()
-                .w(tk.px(CONTROL_WIDTH))
                 .flex_none()
                 .flex()
                 // `.layout-theme-setting`: the control, then its actions
@@ -1104,13 +1103,14 @@ pub(crate) fn setting_row_with(
     tk: &Tokens,
     info: Option<AnyElement>,
 ) -> Stateful<Div> {
+    let info_id = SharedString::from(format!("{id}-info"));
     div()
         .id(id)
         .w_full()
         .flex()
         .items_center()
+        // No gap: the description runs up to the control.
         .justify_between()
-        .gap(tk.px(16.))
         .py(tk.px(12.))
         .when(!last, |d| {
             d.border_b_1()
@@ -1118,6 +1118,8 @@ pub(crate) fn setting_row_with(
         })
         .child(
             div()
+                .id(info_id)
+                .test_support()
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -1176,6 +1178,9 @@ pub(crate) struct Dropdown {
     pub label: String,
     pub open: bool,
     pub max_width: Option<f32>,
+    /// As wide as the widest option, whichever is chosen (a `<select>`'s
+    /// intrinsic width), rather than the chosen one's.
+    pub fit_options: bool,
 }
 
 /// `.settings-select` (`settings-select.css`): the WebView's `<select>`
@@ -1198,7 +1203,17 @@ pub(crate) fn dropdown<V: 'static>(
         label,
         open,
         max_width,
+        fit_options,
     } = d;
+    // Every option's label, laid out in no height under the chosen one, so
+    // the trigger takes the widest one's width.
+    let widths = fit_options.then(|| {
+        div().h_0().overflow_hidden().flex().flex_col().children(
+            options
+                .iter()
+                .map(|(_, label, _)| div().whitespace_nowrap().child(label.clone())),
+        )
+    });
     let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
     // 6px 28px 6px 12px, control chrome, the chevron 8px from the right;
     // accent border while open (focus).
@@ -1230,10 +1245,16 @@ pub(crate) fn dropdown<V: 'static>(
         .child(
             div()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(label.clone().test_text(label)),
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(label.clone().test_text(label)),
+                )
+                .children(widths),
         )
         .child(
             div()
@@ -1449,6 +1470,31 @@ impl Render for SettingsView {
                                 .flex_col()
                                 .p(tk.px(20.))
                                 .children(body)
+                                // Reset All Settings (`RM-27`, the shell's
+                                // own: the WebView has none), after the
+                                // last section as one more (`.settings-
+                                // section` 24px apart), scrolling with the
+                                // rows: the WebView's card has no footer.
+                                .when(self.query.trim().is_empty(), |d| {
+                                    d.child(
+                                        div().mt(tk.px(24.)).flex().child(
+                                            text_button(
+                                                "settings-reset-all",
+                                                "Reset All Settings",
+                                                &tk,
+                                            )
+                                            .test_support()
+                                            .px(tk.px(12.))
+                                            .py(tk.px(8.))
+                                            .font_weight(FontWeight::NORMAL)
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| {
+                                                    this.confirm_reset_all(window, cx)
+                                                }),
+                                            ),
+                                        ),
+                                    )
+                                })
                                 .when(empty, |d| {
                                     d.child(
                                         div()
@@ -1465,25 +1511,6 @@ impl Render for SettingsView {
                             &self.scroll,
                             &tk,
                         )),
-                )
-                // Reset All Settings (`RM-27`), below the scrolling rows.
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .justify_end()
-                        .px(tk.px(20.))
-                        .py(tk.px(12.))
-                        .border_t_1()
-                        .border_color(tk.c(|t| t.divider.over(t.background)))
-                        .child(
-                            text_button("settings-reset-all", "Reset All Settings", &tk)
-                                .test_support()
-                                .font_weight(FontWeight::NORMAL)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.confirm_reset_all(window, cx)
-                                })),
-                        ),
                 ),
         )
     }

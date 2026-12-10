@@ -627,7 +627,7 @@ scene("tab-rename", "Window tab being renamed",
 # shown; the user's settings may hide it.
 KIT_B = {"zoomLevel": 100, "showSidebar": True}
 scene("sidebar-menu", "Sidebar: Bookmarks header menu", settings=KIT_B,
-      steps=[("pointer", "move", "120", "56", "click", "right"), ("wait", 1.0)],
+      steps=[("pointer", "move", "65", "17", "click", "right"), ("wait", 1.0)],
       notes="KIT-5: SidebarSectionMenu.svelte's .section-menu at the pointer: min 180px, 4px padding, "
             "--background-card, 1px --divider, 12px radius, 0 4px 16px shadow; Restore default folders "
             "6px/10px at 13px, disabled (tertiary) while no folder is hidden.")
@@ -644,7 +644,7 @@ scene("settings-slider", "Settings: Preview font size slider",
       notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "
             "4px track, --accent fill to the thumb.")
 scene("tooltip-hover", "Toolbar tooltip on the Up button", settings=KIT_B,
-      steps=[("pointer", "move", "325", "58"), ("wait", 1.2)],
+      steps=[("pointer", "move", "295", "21"), ("wait", 1.2)],
       notes="KIT-9: GTK 3 Adwaita tooltip (libgtk-3 3.24.32): rgba(0,0,0,.8) fill, 1px rgba(255,255,255,.1) "
             "edge, 5px radius, 10px padding, white 11pt text, after 500ms. GPUI draws it below the "
             "pointer, GTK centres it under the cursor (KIT-B-R2).")

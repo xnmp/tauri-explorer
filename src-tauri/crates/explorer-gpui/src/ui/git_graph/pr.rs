@@ -12,8 +12,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -24,6 +23,7 @@ use crate::domain::git_pr::{
 };
 use crate::model::github::{FailedCiCheck, MergeMethod, PrInfo, PrRequest};
 use crate::ui::app_state::AppState;
+use crate::ui::field::{Field, TextField};
 use crate::ui::git_pr;
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
@@ -48,6 +48,9 @@ struct CheckLog {
     result: Option<Result<String, String>>,
 }
 
+/// `<textarea rows="4">` (`GitGraphDialogs.svelte:190`).
+const PR_DESCRIPTION_ROWS: usize = 4;
+
 /// The open confirmation.
 struct PrDialog {
     kind: PrActionKind,
@@ -56,7 +59,8 @@ struct PrDialog {
     pr_number: u64,
     title: Entity<InputState>,
     base: Entity<InputState>,
-    body: Entity<InputState>,
+    /// `<textarea rows="4">`: Enter adds a line (`KIT-4`).
+    body: Entity<TextareaState>,
     method: MergeMethod,
     retry_acknowledged: bool,
     /// Submitted; closes once its mutation ends without an error.
@@ -107,13 +111,13 @@ impl GitGraphView {
         self.pr.context_busy || git_pr::repo(self.graph.root(), cx).mutation.busy
     }
 
-    /// The open PR dialog's Title, Base branch and Description inputs
-    /// (tests type into them).
-    pub fn pr_dialog_inputs(&self) -> Option<[Entity<InputState>; 3]> {
+    /// The open PR dialog's Title and Base branch inputs and its
+    /// Description textarea (tests type into them).
+    pub fn pr_dialog_inputs(&self) -> Option<([Entity<InputState>; 2], Entity<TextareaState>)> {
         self.pr
             .dialog
             .as_ref()
-            .map(|d| [d.title.clone(), d.base.clone(), d.body.clone()])
+            .map(|d| ([d.title.clone(), d.base.clone()], d.body.clone()))
     }
 
     /// "Create pull request…" for a branch-scoped menu: disabled while a PR
@@ -360,11 +364,23 @@ impl GitGraphView {
     ) {
         let title = cx.new(|cx| InputState::new(window, cx));
         let base = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. main"));
-        let body = cx.new(|cx| InputState::new(window, cx));
-        let subs = [&title, &base, &body]
+        let body = cx.new(|cx| TextareaState::new(window, cx));
+        // The dialog is a `<form>`: Enter in Title or Base branch submits it
+        // (implicit submission, refused while the submit button is
+        // disabled), Enter in the description textarea adds a line
+        // (`GitGraphDialogs.svelte:181-191`).
+        let mut subs: Vec<Subscription> = [&title, &base]
             .into_iter()
-            .map(|input| cx.subscribe(input, |_, _, _: &InputEvent, cx| cx.notify()))
+            .map(|input| {
+                cx.subscribe(input, |this, _, ev: &InputEvent, cx| {
+                    if let InputEvent::PressEnter { .. } = ev {
+                        this.submit_pr_dialog(cx);
+                    }
+                    cx.notify()
+                })
+            })
             .collect();
+        subs.push(cx.subscribe(&body, |_, _, _: &InputEvent, cx| cx.notify()));
         if kind == PrActionKind::Create {
             title.update(cx, |s, cx| s.focus(window, cx));
         }
@@ -1097,21 +1113,32 @@ impl GitGraphView {
         let mut fields: Vec<AnyElement> = Vec::new();
         match dialog.kind {
             PrActionKind::Create => {
+                // `.modal-card .form-field input` for the one-line fields,
+                // `.pr-action-card textarea` (four rows) for the description.
                 for (id, text, input) in [
                     ("graph-pr-title", "Title", &dialog.title),
                     ("graph-pr-base", "Base branch", &dialog.base),
-                    ("graph-pr-description", "Description", &dialog.body),
                 ] {
                     fields.push(field_label(text).into_any_element());
                     fields.push(
-                        div()
-                            .id(id)
-                            .test_support()
+                        TextField::new(id, Field::Modal, input)
+                            .disabled(busy)
                             .w_full()
-                            .child(Input::new(input).small().disabled(busy))
                             .into_any_element(),
                     );
                 }
+                fields.push(field_label("Description").into_any_element());
+                fields.push(
+                    TextField::area(
+                        "graph-pr-description",
+                        Field::PrDescription,
+                        &dialog.body,
+                        PR_DESCRIPTION_ROWS,
+                    )
+                    .disabled(busy)
+                    .w_full()
+                    .into_any_element(),
+                );
                 fields.push(
                     subtitle(
                         "Push the branch before creating a PR. This creates it on the \

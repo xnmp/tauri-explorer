@@ -536,6 +536,40 @@ scene("tab-menu", "Tab context menu",
       notes="LB:pane-tabs: right-click on the first tab: Close Tab, Close Other Tabs, Close Tabs to "
             "the Right, Duplicate Tab, Reopen Closed Tab (WindowTabMenu.svelte), at the pointer.")
 
+# Batch KIT-A: text fields drawn from the WebView's input CSS (`ui::field`).
+# The filter pill focused with text, the address bar being edited, a dialog
+# form field focused (Report Issue's title, `autofocus` in both apps), and
+# the Settings language-model section. None is submitted.
+scene("filter-focused", "Pane filter focused with text",
+      steps=[("key", "ctrl+f"), ("wait", 0.8), ("type", "notes"), ("wait", 1.0)],
+      notes="KIT-2: FilterBar.svelte's 220x30 pill after the address bar (which stays): tertiary search "
+            "glyph, transparent 13px input, the 18px clear button, :focus-within accent edge, "
+            "control-fill-secondary and the 2px accent glow.")
+scene("address-edit", "Address bar in edit mode",
+      steps=[("key", "ctrl+l"), ("wait", 1.0)],
+      notes="KIT-2: the address bar's own pill (30px, full radius) around the transparent 13px path "
+            "input, accent edge, secondary fill and glow; not a 24px box.")
+scene("report-field-focused", "Report Issue: the focused title field",
+      steps=palette("Report Issue") + [("wait", 1.0)],
+      notes="KIT-1: UserReportDialog.svelte's fields: 9px/10px padding, 13px, --surface-stroke edge, "
+            "--control-fill, the page's inset 2px --focus-stroke-outer ring on the focused title; the "
+            "8-row description below.")
+scene("settings-language-models", "Settings: language models section",
+      steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "language model"), ("wait", 1.5)],
+      notes="KIT-1: .settings-input fields (32px, 6px/10px, 13px). The Name/Model fields show only with "
+            "a profile in the private config; without one, Add profile needs a pointer target "
+            "measured from this capture.")
+scene("new-folder-details", "Inline new folder, Details view",
+      steps=[("key", "ctrl+shift+n"), ("wait", 0.8)],
+      notes="KIT-3: .new-folder-input: 24px, 3px radius, 1px accent edge, --control-fill, 13px, pulled 7px "
+            "left so the typed text starts where a row's name does.")
+scene("tab-rename", "Window tab being renamed",
+      steps=[("key", "ctrl+t"), ("wait", 1.0), ("pointer", "move", "150", "30", "dblclick"), ("wait", 0.8)],
+      notes="KIT-3: .tab-rename-input on the first tab: 2px/6px padding, 1px accent edge, 4px radius, "
+            "--control-fill, 12px, at most 130px wide.")
+# KIT-4 (PR description textarea) has no scene: the create dialog needs a
+# GitHub remote and a pointer target on a branch chip (as DLG-4).
+
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")
     out = []

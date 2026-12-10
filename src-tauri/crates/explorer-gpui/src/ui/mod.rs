@@ -13,6 +13,7 @@ pub mod clipboard;
 pub mod content_search;
 pub mod dialogs;
 pub mod drives;
+pub mod field;
 pub mod file_actions;
 pub mod git_graph;
 pub mod git_network;

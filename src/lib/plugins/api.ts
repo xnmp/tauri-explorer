@@ -39,7 +39,8 @@ import type { PluginJobs } from "./plugin-jobs-api";
 export type { JobCost, JobReveal, PluginJobs } from "./plugin-jobs-api";
 import { toastStore, type ToastType } from "$lib/state/toast.svelte";
 import { readConfigFile } from "$lib/api/config";
-import { writeConfigQueued } from "$lib/state/persisted";
+import { mergeConfigQueued } from "$lib/state/persisted";
+import { changedConfigKeys, configChangesForKeys } from "$lib/domain/config-changes";
 import { windowTabsManager } from "$lib/state/window-tabs.svelte";
 import { dialogStore } from "$lib/state/dialogs.svelte";
 import type { FileEntry } from "$lib/domain/file";
@@ -351,36 +352,63 @@ export interface Plugin {
   deactivate?(): void;
 }
 
-/** Plugin-scoped storage backed by `plugin.<id>.json` via the config commands. */
+/**
+ * Plugin-scoped storage backed by `plugin.<id>.json` via the config commands.
+ *
+ * `set` takes the plugin's whole document but writes only the keys that
+ * differ from the document as this storage last read or wrote it (#2093):
+ * another window, the native shell or the user may have changed other keys
+ * of the file meanwhile, and those survive. Keys whose write failed stay
+ * pending and go out with the next `set`.
+ */
 export function createPluginStorage(pluginId: string): PluginStorage {
   const filename = `plugin.${pluginId}.json`;
   const listeners = new Set<(value:Record<string,unknown>)=>void>();
   let revision = 0;
+  /** The document as last read or written; `null` until either happens, and
+   *  then a `set` writes every key it holds and removes none. */
+  let known: Record<string, unknown> | null = null;
+  /** Keys of the latest document the file may not hold yet, each with the
+   *  revision of its latest change. */
+  const unsaved = new Map<string, number>();
   function notify(value: Record<string,unknown>) { for(const listener of listeners) { try { listener(structuredClone(value)); } catch(error) { console.error("[plugins] storage subscriber failed",error); } } }
+  function parseDocument(text: string): Record<string, unknown> | null {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+    } catch {
+      return null;
+    }
+  }
+  async function save(value: Record<string, unknown>, rejectOnFailure: boolean): Promise<void> {
+    const current = ++revision;
+    const document = JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
+    for (const key of changedConfigKeys(known ?? {}, document)) unsaved.set(key, current);
+    known = document;
+    const sent = new Map(unsaved);
+    if (sent.size === 0) {
+      if (current === revision) notify(document);
+      return;
+    }
+    const written = await mergeConfigQueued(filename, configChangesForKeys(sent.keys(), document), filename, rejectOnFailure);
+    if (written === null) return;
+    for (const [key, sentRevision] of sent) if (unsaved.get(key) === sentRevision) unsaved.delete(key);
+    if (current === revision) notify(parseDocument(written) ?? document);
+  }
   return {
     async get(): Promise<Record<string, unknown>> {
       const result = await readConfigFile(filename);
-      if (result.ok && result.data) {
-        try {
-          const parsed = JSON.parse(result.data);
-          if (parsed && typeof parsed === "object") return parsed as Record<string, unknown>;
-        } catch {
-          // Corrupt file — treat as empty.
-        }
-      }
-      return {};
+      // Missing or corrupt file — treat as empty. A failed read leaves what
+      // the file holds unknown, so the next `set` removes nothing.
+      const parsed = result.ok && result.data ? parseDocument(result.data) ?? {} : {};
+      known = result.ok ? parsed : null;
+      return structuredClone(parsed);
     },
-    async set(value: Record<string, unknown>): Promise<void> {
-      const current = ++revision;
-      const snapshot = JSON.stringify(value, null, 2);
-      await writeConfigQueued(filename, snapshot);
-      if (current === revision) notify(JSON.parse(snapshot));
+    set(value: Record<string, unknown>): Promise<void> {
+      return save(value, false);
     },
-    async setChecked(value: Record<string, unknown>): Promise<void> {
-      const current = ++revision;
-      const snapshot = JSON.stringify(value, null, 2);
-      await writeConfigQueued(filename, snapshot, filename, true);
-      if (current === revision) notify(JSON.parse(snapshot));
+    setChecked(value: Record<string, unknown>): Promise<void> {
+      return save(value, true);
     },
     subscribe(listener) { listeners.add(listener); return ()=>listeners.delete(listener); },
   };

@@ -16,6 +16,7 @@ pub mod archive;
 pub mod child_env;
 pub mod clipboard;
 pub mod config;
+pub mod config_merge;
 pub mod config_paths;
 pub mod config_watch;
 pub mod content_search;

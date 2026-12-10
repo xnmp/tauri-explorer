@@ -342,6 +342,17 @@ their coverage on registration rollback. The return/failure contracts live in
 The app's `src-tauri/src/config_watch.rs` only starts the watcher and emits
 `config-file-changed`; `bun run test:config-watch` runs both crates' tests.
 
+## Config merge writes (`crates/explorer-platform/src/config_merge.rs`, #2093)
+
+`settings.json` and `plugin.<id>.json` are written per key by every shell:
+`config::merge_config_file` re-reads the file, applies only the changed keys,
+and renames through the canonical symlink target after a byte
+compare-and-retry (editors and sync tools take no lock, so an advisory lock
+would not protect their edits). A file that is not a JSON object is refused,
+never replaced. Whole-file writes use `config::write_atomic_at` (temp beside
+the target, fsync, rename, directory fsync). Tests inject a concurrent edit
+through `config_merge::hooks::set_before_commit`.
+
 ## GTK drag receiver acknowledgement
 
 Vendored Wry must acknowledge accepted filesystem URI receipt as well as later

@@ -10,6 +10,7 @@ import { mockDrivesFixture } from "./mock-fixtures";
 import type { CommandHandler } from "./mock-dispatch";
 import { MOCK_REPO_ROOT } from "./mock-git-state";
 import { terminalCommands } from "./mock-terminal";
+import { applyConfigChanges, type ConfigChanges } from "$lib/domain/config-changes";
 
 
 const mockSlowLoads: SlowLoadRecord[] = [];
@@ -314,6 +315,26 @@ export const systemCommands: Record<string, CommandHandler> = {
     const filename = args.filename as string;
     const data = args.data as string;
     mockConfigFiles[filename] = data;
+  },
+
+  // Mirrors the platform merge writer (#2093): only the sent keys change, and
+  // a file that is not a JSON object is refused rather than replaced.
+  merge_config_file: (args) => {
+    const filename = args.filename as string;
+    const current = mockConfigFiles[filename] ?? "";
+    let object: Record<string, unknown> = {};
+    if (current.trim() !== "") {
+      let parsed: unknown;
+      try { parsed = JSON.parse(current); } catch { parsed = null; }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error(`Failed to write config file '${filename}': the file is not a JSON object; not overwriting it`);
+      }
+      object = parsed as Record<string, unknown>;
+    }
+    const merged = applyConfigChanges(object, args.changes as ConfigChanges);
+    if (current !== "" && JSON.stringify(merged) === JSON.stringify(object)) return current;
+    mockConfigFiles[filename] = JSON.stringify(merged, null, 2);
+    return mockConfigFiles[filename];
   },
 
   // App-data open history (#1525): shared by the page's windows and reloads.

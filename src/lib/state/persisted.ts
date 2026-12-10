@@ -9,7 +9,8 @@
  * rapid successive saves of the same file can't interleave on disk.
  */
 
-import { writeConfigFile } from "$lib/api/config";
+import { mergeConfigFile, writeConfigFile } from "$lib/api/config";
+import { combineConfigChanges, type ConfigChanges } from "$lib/domain/config-changes";
 
 const isAvailable = typeof localStorage !== "undefined";
 
@@ -347,4 +348,91 @@ export function writeConfigQueued(
   const chain = flush(data, writer).finally(() => inFlightWrites.delete(filename));
   inFlightWrites.set(filename, chain);
   return observe(chain);
+}
+
+// --- Serialized per-key merge writer (#2093) ---
+
+type MergeOutcome = { ok: true; content: string } | { ok: false; error: string };
+
+interface MergeJob {
+  writer: string;
+  changes: ConfigChanges;
+  settle: ((outcome: MergeOutcome) => void)[];
+}
+
+const queuedMerges = new Map<string, MergeJob[]>();
+const drainingMerges = new Set<string>();
+
+/**
+ * Apply `changes` to the JSON object in `filename` through the platform's
+ * merge writer, one merge per file at a time (#2093).
+ *
+ * Unlike {@link writeConfigQueued}, nothing is ever skipped: a merge queued
+ * behind an in-flight one combines with the last queued merge of the same
+ * writer (later keys win), so every change still reaches disk. The write
+ * activity it records is the same as `writeConfigQueued`'s, so config reloads
+ * keep refusing reads that overlap a write; the last-written content is the
+ * merged file text the backend returns, which is what the echo will hold.
+ *
+ * Resolves with that text, or null when the merge failed (logged). With
+ * `rejectOnFailure`, a failure rejects instead.
+ *
+ * A file is written either whole (`writeConfigQueued`) or by merges, never
+ * both: the two queues do not order against each other.
+ */
+export function mergeConfigQueued(
+  filename: string,
+  changes: ConfigChanges,
+  writer = configStoreWriter[filename] ?? filename,
+  rejectOnFailure = false,
+): Promise<string | null> {
+  activeConfigWriters.add(configWriterKey(filename, writer));
+  const outcome = new Promise<MergeOutcome>((settle) => {
+    const queue = queuedMerges.get(filename) ?? [];
+    const tail = queue.at(-1);
+    if (tail && tail.writer === writer) {
+      tail.changes = combineConfigChanges(tail.changes, changes);
+      tail.settle.push(settle);
+    } else {
+      queue.push({ writer, changes, settle: [settle] });
+    }
+    queuedMerges.set(filename, queue);
+  });
+  if (!drainingMerges.has(filename)) void drainMerges(filename);
+  return outcome.then((result) => {
+    if (result.ok) return result.content;
+    if (rejectOnFailure) throw new Error(result.error);
+    return null;
+  });
+}
+
+async function drainMerges(filename: string): Promise<void> {
+  drainingMerges.add(filename);
+  try {
+    for (;;) {
+      const queue = queuedMerges.get(filename) ?? [];
+      const job = queue.shift();
+      if (!job) {
+        queuedMerges.delete(filename);
+        return;
+      }
+      const key = configWriterKey(filename, job.writer);
+      writeGenerations.set(key, (writeGenerations.get(key) ?? 0) + 1);
+      const result = await mergeConfigFile(filename, job.changes);
+      let outcome: MergeOutcome;
+      if (result.ok) {
+        lastWrittenContent.set(key, result.data);
+        outcome = { ok: true, content: result.data };
+      } else {
+        console.warn(`Failed to write config file "${filename}":`, result.error);
+        outcome = { ok: false, error: result.error };
+      }
+      // A queued merge from the same writer keeps it active through the
+      // handoff, as in writeConfigQueued.
+      if (!queue.some((next) => next.writer === job.writer)) activeConfigWriters.delete(key);
+      for (const settle of job.settle) settle(outcome);
+    }
+  } finally {
+    drainingMerges.delete(filename);
+  }
 }

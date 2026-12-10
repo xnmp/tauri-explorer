@@ -403,7 +403,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `rename-suggestion.svelte.ts` — inline-rename autocomplete providers (#215).
 - `thumbnail-cache.ts` — client-side thumbnail cache + in-flight dedupe; keys carry `thumbnailVersion` (modified time to the nanosecond via `modified_nanos`, and size: #1937, #2046). Hot for preview perf.
 - `thumbnail-loads.ts` — thumbnail loads shared by cache key: micro/full pools, queued work only for an on-screen watcher (#136), responses that outlive their tile still reach the cache, and a remount joins the load in flight. Hot.
-- `persisted.ts` — localStorage-backed persistent-state utility (SSR/test guards); serialized config-file writer plus `isConfigWritePending`/`lastWrittenConfig`, the echo-suppression facts config autoreload reads (#599).
+- `persisted.ts` — localStorage-backed persistent-state utility (SSR/test guards); serialized config-file writer plus `isConfigWritePending`/`lastWrittenConfig`, the echo-suppression facts config autoreload reads (#599); `mergeConfigQueued`, the per-key merge queue settings and plugin storage write through (#2093).
 - `startup-timing.ts` — boot/list/settings/commands/readiness milestones; main-window report also records app-run-to-ready on the Rust monotonic clock. The main window also mirrors each mark (and a bounded heartbeat) to the native log as `Startup(webview-progress)` while startup is pending (#936).
 - `tab-display.svelte.ts` — computes tab titles/icons: git-root decoration, VS Code-style disambiguation, multi-pane title joining.
 - `git-warm.ts` — wires the pure git-warm scheduler to the repo-root probe + git-graph/SCM cache warmers.
@@ -677,6 +677,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `retained-tabs.ts` — which recently active tabs keep their pane tree mounted while hidden: stable render order plus LRU eviction (#1173).
 - `titlebar.ts` — title bar / tab strip visibility rules.
 - `config-reload.ts` — pure decision for whether an observed config-file change is an external edit or our own write echoing back (#599).
+- `config-changes.ts` — per-key config changes (`set`/`remove`) for settings and plugin storage merge writes: diff, combine, apply, canonical (key-sorted) JSON comparison (#2093).
 - `settings-migration.ts` — versioned one-shot migrations for the persisted settings blob; `migrateSettings` + the append-only ledger (#506).
 - `layout-theme.ts` — layout-theme catalog (#1306): built-ins, leading-comment metadata, user-file validation, resolution/fallback reasons, row-height parsing.
 - `layout-theme-ids.ts` — eager built-in layout ids, `tabOwnsWindow` (which bases draw the tab seam: Floating Islands, Default, Hairline Ledger), the legacy Floating Islands → `layoutTheme` mapping used by settings migration, and `foldLegacyCompactLayout` (the retired Compact layout → Default + `compact: true`, applied on every settings load, #1878).
@@ -1460,7 +1461,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ### src-tauri/crates/explorer-platform/src/ — settings, config watch, reports and load diagnostics (#2044; the app keeps their Tauri commands, the crash/log folders, the panic hook and the emitters).
 
-- `src-tauri/crates/explorer-platform/src/config.rs` — JSON config file persistence (atomic, symlink-following writes), user theme and layout listing (#1595, #1306).
+- `src-tauri/crates/explorer-platform/src/config.rs` — JSON config file persistence (atomic, durable, symlink-following writes; `write_atomic_at`, `merge_config_file`), user theme and layout listing (#1595, #1306, #2093).
+- `src-tauri/crates/explorer-platform/src/config_merge.rs` — per-key merge writes of a JSON config object (`merge_write_at`): re-read, apply only the changed keys, compare-and-retry before the rename, refuse a file that is not a JSON object (#2093); tests in `src-tauri/crates/explorer-platform/test_support/config_merge_test.rs`.
 - `src-tauri/crates/explorer-platform/src/config_watch.rs` — watches the config dir (and symlink targets) and reports reloadable JSON / `themes/*.css` / `layouts/*.css` names after a debounce (`start_config_watcher`); `watched_config_name` is the allowlist. Symlink handover restores surviving descendant coverage after recursive ancestor retirement (#938, ADR 0004); contracts in `src-tauri/crates/explorer-platform/test_support/config_watch_nested_roots_test.rs` and siblings, public integration tests in `src-tauri/crates/explorer-platform/tests/config_watch_nested_root_test.rs` and `src-tauri/crates/explorer-platform/tests/config_watch_symlinks.rs`.
 - `src-tauri/crates/explorer-platform/src/plugin_job.rs` — plugin-job scaffolding: `JobControl` (one cancel/publish decision point), `ImageJobRegistry`/`ImageJobGuard`/`cancel_image_job` (panic-safe job-id cancellation registry for built-in image jobs, #2079), job ids, output-path validation, staging, timeout wrapper, complete/error events through `PluginJobEvents`, and the traced image commit (`CommitTraced`, #2076).
 - `src-tauri/crates/explorer-platform/src/user_report.rs` — report validation and submission (`submit_user_report`), full-description/environment body assembly without log tails, and ureq transport with uncertain-response handling.

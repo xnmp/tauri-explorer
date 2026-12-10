@@ -14,9 +14,16 @@ import {
   configWriteRaced,
   lastWrittenConfig,
   loadPersisted,
+  mergeConfigQueued,
   savePersisted,
-  writeConfigQueued,
 } from "./persisted";
+import {
+  canonicalJson,
+  changedConfigKeys,
+  configChangesForKeys,
+  isEmptyConfigChanges,
+  type ConfigChanges,
+} from "$lib/domain/config-changes";
 import { decideConfigReload, type ConfigReloadReason } from "$lib/domain/config-reload";
 import { readConfigFile } from "$lib/api/config";
 import { NUMERIC_SETTINGS, clampNumericSetting } from "$lib/domain/settings-numbers";
@@ -243,12 +250,90 @@ function createSettingsStore() {
   // folded into the loaded file by `settlePreLoadWrites`.
   let loaded = false;
   let preLoadPatch: Partial<Settings> = {};
+  // settings.json has other writers: other windows, the native shell, the
+  // user's editor, sync tools. A save therefore sends only the keys this
+  // window changed, and the platform merges them into the file as it is now
+  // (#2093). `dirty` holds those keys until a write confirms them, each with
+  // the revision of its latest change, so a failed write is retried by the
+  // next save and a re-read of the file never reverts a change still on its
+  // way to disk.
+  const dirty = new Map<string, number>();
+  let revision = 0;
+  const externalChangeListeners = new Set<() => void>();
 
-  function saveSettings(next: Settings): void {
-    const persisted = persistedSettings(next, extras);
+  function persistedNow(): Record<string, unknown> {
+    return persistedSettings(settings, extras);
+  }
+
+  /** Persist the change from `before` to the live settings. */
+  function saveSettings(before: Record<string, unknown>, alsoWrite: Iterable<string> = []): void {
+    const persisted = persistedNow();
     savePersisted(STORAGE_KEY, persisted);
     if (!loaded) return;
-    writeConfigQueued(CONFIG_FILENAME, JSON.stringify(persisted, null, 2));
+    markDirty([...changedConfigKeys(before, persisted), ...alsoWrite]);
+    flushDirty();
+  }
+
+  function markDirty(keys: readonly string[]): void {
+    if (keys.length === 0) return;
+    const current = ++revision;
+    for (const key of keys) dirty.set(key, current);
+  }
+
+  /** Send every key this window changed and the file has not confirmed. */
+  function flushDirty(): void {
+    if (dirty.size === 0) return;
+    const sent = new Map(dirty);
+    void mergeConfigQueued(CONFIG_FILENAME, configChangesForKeys(sent.keys(), persistedNow())).then((content) => {
+      if (content === null) return;
+      for (const [key, sentRevision] of sent) {
+        if (dirty.get(key) === sentRevision) dirty.delete(key);
+      }
+      adoptWritten(content);
+    });
+  }
+
+  /** A write that is not a change of this window's (a migration stamp, the
+   *  cache promoted into a missing file): sent once, never retried. */
+  function writeOnce(changes: ConfigChanges): void {
+    if (isEmptyConfigChanges(changes)) return;
+    void mergeConfigQueued(CONFIG_FILENAME, changes).then((content) => {
+      if (content !== null) adoptWritten(content);
+    });
+  }
+
+  /**
+   * The file as read, with what belongs to this window kept: keys it changed
+   * that the file may not hold yet, and the per-window preview pane (#2110).
+   */
+  function keepLocal(
+    fileSettings: Settings,
+    fileExtras: Record<string, unknown>,
+  ): { settings: Settings; extras: Record<string, unknown> } {
+    const next: Record<string, unknown> = { ...fileSettings, showPreviewPane: settings.showPreviewPane };
+    const nextExtras = { ...fileExtras };
+    const live = settings as unknown as Record<string, unknown>;
+    for (const key of dirty.keys()) {
+      if (Object.hasOwn(DEFAULT_SETTINGS, key)) next[key] = live[key];
+      else if (Object.hasOwn(extras, key)) nextExtras[key] = extras[key];
+      else delete nextExtras[key];
+    }
+    return { settings: next as unknown as Settings, extras: nextExtras };
+  }
+
+  /**
+   * Adopt the file text a merge wrote. It holds every other writer's keys as
+   * of the write, which this window would otherwise only learn from a watcher
+   * event that the write itself may have hidden (a read overlapping the
+   * write is refused, and the write's own echo matches what was written).
+   */
+  function adoptWritten(content: string): void {
+    const parsed = parseSettingsBlob(content);
+    if (!parsed) return;
+    const next = keepLocal(parsed.settings, parsed.extras);
+    if (changedConfigKeys(persistedSettings(next.settings, next.extras), persistedNow()).length === 0) return;
+    adoptSettings(next.settings, next.extras, null);
+    for (const listener of externalChangeListeners) listener();
   }
 
   /**
@@ -264,8 +349,9 @@ function createSettingsStore() {
     loaded = true;
     const gaps = Object.fromEntries(Object.entries(patch).filter(([key]) => !fileKeys.has(key)));
     if (Object.keys(gaps).length === 0) return;
+    const before = persistedNow();
     settings = { ...settings, ...gaps };
-    saveSettings(settings);
+    saveSettings(before, Object.keys(gaps));
   }
 
   /**
@@ -280,6 +366,7 @@ function createSettingsStore() {
     extras: Record<string, unknown>;
     migrationChanged: boolean;
     fileKeys: ReadonlySet<string>;
+    file: Record<string, unknown>;
   } | null {
     try {
       if (raw.length > MAX_PERSISTED_SETTINGS_BYTES) return null;
@@ -295,27 +382,31 @@ function createSettingsStore() {
         extras: persistedExtras(parsed, DEFAULT_SETTINGS),
         migrationChanged: changed || folded !== migrated,
         fileKeys: new Set(Object.keys(loaded)),
+        file: parsed,
       };
     } catch {
       return null;
     }
   }
 
-  /** Adopt a parsed blob as the live settings and refresh the localStorage cache. */
+  /**
+   * Adopt a parsed blob as the live settings and refresh the localStorage
+   * cache. `migratedFrom` is the file object a migration changed, if any.
+   */
   function adoptSettings(
     next: Settings,
     nextExtras: Record<string, unknown>,
-    migrationChanged: boolean,
+    migratedFrom: Record<string, unknown> | null,
   ): void {
     settings = next;
     extras = nextExtras;
     const persisted = persistedSettings(settings, extras);
     savePersisted(STORAGE_KEY, persisted);
-    // Write the migrated blob (and its version stamp) straight back, so
+    // Write the migrated keys (and the version stamp) straight back, so
     // the migration applies once rather than on every launch — that is
     // what lets a user switch the setting off again afterwards (#506).
-    if (migrationChanged) {
-      writeConfigQueued(CONFIG_FILENAME, JSON.stringify(persisted, null, 2));
+    if (migratedFrom) {
+      writeOnce(configChangesForKeys(changedConfigKeys(migratedFrom, persisted), persisted));
     }
   }
 
@@ -342,7 +433,7 @@ function createSettingsStore() {
     const result = await readConfigFile(CONFIG_FILENAME);
     const blob = result.ok && result.data ? parseSettingsBlob(result.data) : null;
     if (blob) {
-      adoptSettings(blob.settings, blob.extras, blob.migrationChanged);
+      adoptSettings(blob.settings, blob.extras, blob.migrationChanged ? blob.file : null);
       return blob.fileKeys;
     }
 
@@ -365,7 +456,11 @@ function createSettingsStore() {
       const cached = (saved as Record<string, unknown>)[SETTINGS_VERSION_KEY];
       const stamp = typeof cached === "number" && Number.isFinite(cached) ? cached : 0;
       settings = { ...settings, [SETTINGS_VERSION_KEY]: stamp };
-      writeConfigQueued(CONFIG_FILENAME, JSON.stringify(persistedSettings(settings, extras), null, 2));
+      // A merge: if settings.json exists but is unreadable or not a JSON
+      // object, the platform refuses to replace it (#2093), and the cache
+      // stays in memory only.
+      const persisted = persistedNow();
+      writeOnce(configChangesForKeys(Object.keys(persisted), persisted));
     }
     return new Set();
   }
@@ -391,25 +486,30 @@ function createSettingsStore() {
     const parsed = parseSettingsBlob(raw);
     // Preview pane visibility is per-window (#2110): every window writes the
     // shared file, so another window's toggle must not open or close this
-    // one's. The file value only seeds new windows through `init`.
-    if (parsed) parsed.settings.showPreviewPane = settings.showPreviewPane;
+    // one's. The file value only seeds new windows through `init`. Keys this
+    // window changed that the file does not confirm yet are kept too (#2093).
+    const next = parsed ? keepLocal(parsed.settings, parsed.extras) : null;
     const decision = decideConfigReload({
       raw,
-      normalized: parsed ? JSON.stringify(persistedSettings(parsed.settings, parsed.extras)) : null,
-      currentNormalized: JSON.stringify(persistedSettings(settings, extras)),
+      normalized: next ? canonicalJson(persistedSettings(next.settings, next.extras)) : null,
+      currentNormalized: canonicalJson(persistedNow()),
       lastWritten: lastWrittenConfig(CONFIG_FILENAME),
       selfWriteRaced: configWriteRaced(CONFIG_FILENAME, beforeRead),
     });
-    if (!decision.apply || !parsed) return decision.reason;
-    adoptSettings(parsed.settings, parsed.extras, parsed.migrationChanged);
+    if (!decision.apply || !parsed || !next) return decision.reason;
+    adoptSettings(next.settings, next.extras, parsed.migrationChanged ? parsed.file : null);
+    // A change whose write failed (say, while the file was not valid JSON)
+    // goes out again now that the file is readable.
+    if (!configWriteActivity(CONFIG_FILENAME).pending) flushDirty();
     return decision.reason;
   }
 
   function update(partial: Partial<Settings>): void {
     const normalized = withLegacyLayoutMirror(normalizeSettingsInput(partial));
     if (!loaded) preLoadPatch = { ...preLoadPatch, ...normalized };
+    const before = persistedNow();
     settings = { ...settings, ...normalized };
-    saveSettings(settings);
+    saveSettings(before);
   }
 
   function updateNumber(key: NumericSettingsKey, value: number): void {
@@ -459,8 +559,19 @@ function createSettingsStore() {
 
   function reset(): void {
     if (!loaded) preLoadPatch = { ...DEFAULT_SETTINGS };
+    const before = persistedNow();
     settings = { ...DEFAULT_SETTINGS };
-    saveSettings(settings);
+    saveSettings(before);
+  }
+
+  /**
+   * Call `listener` when a settings write brought back another writer's
+   * changes and the live settings adopted them. Watcher reloads report the
+   * same through `reloadFromDisk`'s result. Returns an unsubscribe function.
+   */
+  function onExternalChange(listener: () => void): () => void {
+    externalChangeListeners.add(listener);
+    return () => externalChangeListeners.delete(listener);
   }
 
   return {
@@ -779,6 +890,7 @@ function createSettingsStore() {
     },
     init,
     reloadFromDisk,
+    onExternalChange,
     update,
     toggleSidebar,
     toggleHidden,

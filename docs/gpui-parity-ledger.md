@@ -258,7 +258,7 @@ all: plugin file views in the View section and lineage options (ADR 0033,
 | `pane-materialization.spec.ts` | N/A (WebView) | DOM initial-paint bounding of 64 panes |
 | `pane-resize-lifetime.spec.ts` | Partial | Resizable splits exist; ratio persistence unverified |
 | `pane-session-lifecycle.spec.ts` | Partial | Persisted session store (`domain::window_session`, `Store.session`), deferred loading of restored inactive/split tabs on first activation (`PaneView::new_deferred`), and split-pane close/reinsert into the same tab (#229) across Details, List and Tiles (`ui_windows::restored_inactive_tab_loads_on_first_activation_across_views`, `restored_split_tab_loads_both_panes_and_survives_tab_switch`, `pane_close_and_restore_rejoins_split_with_working_navigation`); real-compositor check pending (coordinator) |
-| `pane-tabs.spec.ts` | Partial | Tabs, panes, Ctrl+W order covered; no tab renaming |
+| `pane-tabs.spec.ts` | Ported | ui_tabs::a_split_tab_renames_and_reopens_as_a_workspace, only_a_split_tab_renames_and_escape_keeps_its_title, splits_add_panes_to_the_tab_not_tabs, a_split_tab_names_each_pane_and_follows_focus; Ctrl+W/Ctrl+Shift+T as before. Workspaces: Manage... and Save Current Layout are backlog NV-R1 |
 | `pane-viewport.spec.ts` | N/A (WebView) | CSS fractional-zoom scrollbar fit |
 | `panel-resize-contract.spec.ts` | Partial | The sidebar's edge drags in design pixels at 100% and 150% and saves `sidebarWidth` on release, clamps to 180..400, and takes Left/Right/Home/End once focused without moving the file selection (`tests/ui_chrome.rs` `dragging_the_sidebar_edge_resizes_it_and_saves_the_width`, `the_sidebar_handle_resizes_from_the_keyboard`, 2026-12-07); pane splits resizable. Blur, failed-capture and zoom-change retirement, the SCM/Miller keyboard handles and the inline-panel shrink order are unported |
 | `paste-copy-same-folder.spec.ts` | Ported | copy_paste_duplicates_in_place_and_into_folders |
@@ -330,7 +330,7 @@ all: plugin file views in the View section and lineage options (ADR 0033,
 | `special-folder-badges.spec.ts` | Partial | Special folders carry their kind badge bottom-left in every view through the shared icon renderer (domain::special_folders badge geometry tests); clearance from the caret and the Git chip, and per-pack variants, unverified headlessly |
 | `special-folder-icons.spec.ts` | Partial | System-folder colours exist; no per-pack special-folder icons |
 | `special-folder-icons-everywhere.spec.ts` | Partial | Home and system folders coloured; no pack-native special icons |
-| `split-tab-title.spec.ts` | Partial | Disambiguated titles; focus-following pane highlight unverified |
+| `split-tab-title.spec.ts` | Ported | ui_tabs::a_split_tab_names_each_pane_and_follows_focus (per-pane names and rule, focused-pane dimming, layout icon focus cell following focus) |
 | `startup-phase-ready.spec.ts` | N/A (WebView) | JS startup phase markers |
 | `startup-ready.spec.ts` | N/A (WebView) | JS startup readiness reporting |
 | `statusbar-selection.spec.ts` | Ported | Status bar counts, breakdown, total size, selection summary |

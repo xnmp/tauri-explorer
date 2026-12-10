@@ -340,11 +340,15 @@ impl WorkspaceView {
                     }
                     this.preview.update(cx, |p, cx| p.end_resize(cx));
                     this.end_terminal_resize(cx);
+                    // `WindowTabMenu.svelte`: `onblur={onClose}`.
+                    this.close_tab_menu(window, cx);
                     end_pending_chord(window, cx);
                 }
             }),
             // A window resize ends a preview resize where it was.
             cx.observe_window_bounds(window, |this, window, cx| {
+                // `onresize={onClose}`.
+                this.close_tab_menu(window, cx);
                 let viewport = window.viewport_size();
                 this.preview
                     .update(cx, |p, cx| p.viewport_changed(viewport, cx));
@@ -410,16 +414,22 @@ impl WorkspaceView {
             view.next_pane = 1;
             let active_tab = saved.active_tab.min(saved.tabs.len().saturating_sub(1));
             let mut built_tabs = Vec::with_capacity(saved.tabs.len());
+            let mut names = Vec::with_capacity(saved.tabs.len());
             for (idx, tab) in saved.tabs.into_iter().enumerate() {
                 let eager = idx == active_tab;
-                let (root, active) = view.materialize_saved_tab(tab, &[], eager, window, cx);
+                let (root, active, name) = view.materialize_saved_tab(tab, &[], eager, window, cx);
                 built_tabs.push((root, active));
+                names.push(name);
             }
             view.model = Workspace::from_tabs(built_tabs, active_tab);
+            for (idx, name) in names.into_iter().enumerate() {
+                view.model.set_tab_name(idx, name);
+            }
         } else if let Some((seed, peeks)) = tab_seed {
             view.next_pane = 1;
-            let (root, active) = view.materialize_saved_tab(seed, &peeks, true, window, cx);
+            let (root, active, name) = view.materialize_saved_tab(seed, &peeks, true, window, cx);
             view.model = Workspace::from_tabs(vec![(root, active)], 0);
+            view.model.set_tab_name(0, name);
         } else {
             let mut state = view.initial_pane_state(&start, cx);
             if let Some(mode) = view_mode {
@@ -526,7 +536,7 @@ impl WorkspaceView {
     }
 
     /// Materializes a persisted/transferred `SavedTab` into fresh pane entities
-    /// and a live `Node` tree, returning `(root, active_pane_id)`.
+    /// and a live `Node` tree, returning `(root, active_pane_id, name)`.
     fn materialize_saved_tab(
         &mut self,
         saved: SavedTab,
@@ -534,14 +544,14 @@ impl WorkspaceView {
         eager: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Node, PaneId) {
+    ) -> (Node, PaneId, Option<String>) {
         let mut leaf_ids = Vec::new();
         let root = self.materialize_node(saved.layout, peeks, eager, &mut leaf_ids, window, cx);
         let active = leaf_ids
             .get(saved.active_leaf)
             .copied()
             .unwrap_or_else(|| leaf_ids[0]);
-        (root, active)
+        (root, active, saved.name)
     }
 
     fn materialize_node(
@@ -675,6 +685,7 @@ impl WorkspaceView {
             SavedTab {
                 layout,
                 active_leaf,
+                name: tab.name.clone(),
             },
             peeks,
         ))
@@ -1121,9 +1132,10 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
-        let (root, active) = self.materialize_saved_tab(saved, &peeks, true, window, cx);
+        let (root, active, name) = self.materialize_saved_tab(saved, &peeks, true, window, cx);
         let idx = self.model.tabs().len();
         self.model.insert_tab_at(idx, root, active);
+        self.model.set_tab_name(self.model.active_index(), name);
         self.tabs.clear_reveal();
         self.focus_active(window, cx);
         self.persist_session(cx);
@@ -1365,8 +1377,9 @@ impl WorkspaceView {
             crate::ui::open_workspace_window(request, cx);
             return;
         }
-        let (root, active) = self.materialize_saved_tab(record.tab, &peeks, true, window, cx);
+        let (root, active, name) = self.materialize_saved_tab(record.tab, &peeks, true, window, cx);
         self.model.insert_tab_at(record.closed_at, root, active);
+        self.model.set_tab_name(self.model.active_index(), name);
         self.focus_active(window, cx);
         self.persist_session(cx);
     }
@@ -1456,6 +1469,7 @@ impl WorkspaceView {
                 }
             }
             RestoreClosedTab => self.restore_closed_surface(window, cx),
+            OpenWorkspace => self.open_workspace_picker(window, cx),
             NextTab => {
                 self.end_address_edit(window, cx);
                 self.model.next_tab();
@@ -1756,7 +1770,7 @@ impl WorkspaceView {
             window,
             move |this, _, ev: &OptionPickerEvent, window, cx| {
                 if let OptionPickerEvent::Chosen(id) = ev {
-                    this.option_chosen(purpose, id, cx);
+                    this.option_chosen(purpose, id, window, cx);
                 }
                 this.option_picker = None;
                 this.focus_active(window, cx);
@@ -1767,7 +1781,106 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn option_chosen(&mut self, purpose: OptionPurpose, id: &str, cx: &mut Context<Self>) {
+    /// "Workspaces: Open..." (`workspace.openNamed`): a second menu listing
+    /// the saved workspaces; picking one restores its layout.
+    fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = AppState::get(cx)
+            .store
+            .workspaces
+            .iter()
+            .map(|w| crate::domain::option_picker::PickerOption {
+                id: w.id.clone(),
+                label: w.name.clone(),
+                current: false,
+            })
+            .collect();
+        self.open_option_picker(
+            OptionPurpose::Workspace,
+            "Open workspace",
+            options,
+            window,
+            cx,
+        );
+    }
+
+    /// `windowTabsManager.restoreFromState(workspace.state)`: the window's
+    /// tabs become the workspace's.
+    fn restore_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(saved) = AppState::get(cx)
+            .store
+            .workspaces
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| w.state.clone())
+        else {
+            return;
+        };
+        self.replace_tabs(saved, window, cx);
+    }
+
+    /// Replaces every tab with `saved`'s (the old panes are released; a
+    /// closed pane of a replaced tab can no longer come back).
+    fn replace_tabs(&mut self, saved: SavedWindow, window: &mut Window, cx: &mut Context<Self>) {
+        if saved.tabs.is_empty() {
+            return;
+        }
+        self.close_filter(cx);
+        self.end_address_edit(window, cx);
+        let old = self.model.all_panes();
+        let active_tab = saved.active_tab.min(saved.tabs.len() - 1);
+        let mut built = Vec::with_capacity(saved.tabs.len());
+        let mut names = Vec::with_capacity(saved.tabs.len());
+        for (idx, tab) in saved.tabs.into_iter().enumerate() {
+            let (root, active, name) =
+                self.materialize_saved_tab(tab, &[], idx == active_tab, window, cx);
+            built.push((root, active));
+            names.push(name);
+        }
+        self.model = Workspace::from_tabs(built, active_tab);
+        for (idx, name) in names.into_iter().enumerate() {
+            self.model.set_tab_name(idx, name);
+        }
+        self.remove_pane_entities(&old);
+        // Tab ids restart with the new tabs: old records would name them.
+        self.closed_panes.clear();
+        self.tabs.clear_reveal();
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Renames the tab at `index` (`renameTab`): a split tab only, and the
+    /// named layout is saved as a workspace (#228).
+    pub(crate) fn rename_tab(&mut self, index: usize, input: &str, cx: &mut Context<Self>) -> bool {
+        if !self.model.rename_tab(index, input) {
+            return false;
+        }
+        if let (Some((tab, _)), Some(name)) = (
+            self.capture_tab(index, cx),
+            self.model.tabs()[index].name.clone(),
+        ) {
+            let now = AppState::now_ms();
+            AppState::update_store(cx, |s| {
+                crate::domain::window_session::save_workspace(
+                    &mut s.workspaces,
+                    &name,
+                    SavedWindow::single(tab),
+                    now,
+                );
+            });
+        }
+        self.persist_session(cx);
+        cx.notify();
+        true
+    }
+
+    fn option_chosen(
+        &mut self,
+        purpose: OptionPurpose,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match purpose {
             OptionPurpose::ListColumns => {
                 if let Ok(n) = id.parse::<usize>() {
@@ -1787,6 +1900,7 @@ impl WorkspaceView {
                 });
                 AppState::set_folder_tile_size(cx, &folder, size);
             }
+            OptionPurpose::Workspace => self.restore_workspace(id, window, cx),
         }
     }
 
@@ -1866,6 +1980,7 @@ impl WorkspaceView {
             translucency_available: AppState::get(cx).platform_material.is_some(),
             folder_peek: AppState::get(cx).settings.folder_peek,
             bookmarked: AppState::get(cx).store.is_bookmarked(pane.state.path()),
+            has_workspaces: !AppState::get(cx).store.workspaces.is_empty(),
         }
     }
 
@@ -2430,14 +2545,18 @@ impl WorkspaceView {
             TabAction::Close(i) => self.close_tab_at(i, window, cx),
             TabAction::CloseOthers(i) => self.close_other_tabs_at(i, window, cx),
             TabAction::CloseRight(i) => self.close_tabs_to_right_at(i, window, cx),
+            // `duplicateTab`: a copy of the whole pane layout, right after
+            // it and active.
             TabAction::Duplicate(i) => {
-                let pane = self.model.tabs().get(i).map(|t| t.active);
-                if let Some(path) = pane
-                    .and_then(|p| self.panes.get(&p))
-                    .map(|p| p.read(cx).state.path().to_string())
-                {
-                    self.model.activate_tab(i);
-                    self.new_tab_at(&path, window, cx);
+                if let Some((saved, peeks)) = self.capture_tab(i, cx) {
+                    self.end_address_edit(window, cx);
+                    let (root, active, name) =
+                        self.materialize_saved_tab(saved, &peeks, true, window, cx);
+                    self.model.insert_tab_at(i + 1, root, active);
+                    self.model.set_tab_name(self.model.active_index(), name);
+                    self.tabs.clear_reveal();
+                    self.focus_active(window, cx);
+                    self.persist_session(cx);
                 }
             }
         }
@@ -3630,6 +3749,7 @@ fn modal_layer(layer: &'static str, view: impl IntoElement, priority: usize) -> 
 enum OptionPurpose {
     ListColumns,
     TileSize,
+    Workspace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

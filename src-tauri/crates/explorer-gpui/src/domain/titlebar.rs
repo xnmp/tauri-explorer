@@ -119,9 +119,92 @@ pub fn git_tab_label(cwd: &str, repo_root: &str) -> GitTabLabel {
     }
 }
 
+/// Between pane folder names in a split tab's plain-text title
+/// (`PANE_TITLE_SEPARATOR`).
+pub const PANE_TITLE_SEPARATOR: &str = " | ";
+
+/// The longest tab name kept. The WebView keeps any length; this only
+/// bounds what a paste can put in the session file.
+pub const MAX_TAB_NAME_CHARS: usize = 256;
+
+/// One pane of a split tab's title (`splitTabDisplay`, #1935): its folder
+/// name, whether it is the tab's focused pane, and its cell in the unit
+/// square `[x, y, w, h]` for the layout icon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitPaneTitle {
+    pub name: String,
+    pub focused: bool,
+    pub rect: [f32; 4],
+}
+
+/// How a multi-pane tab labels itself: each pane's folder (the active tab
+/// dims all but the focused one's), or the name it was renamed to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SplitTabLabel {
+    pub panes: Vec<SplitPaneTitle>,
+    pub custom: Option<String>,
+}
+
+impl SplitTabLabel {
+    /// The plain-text title (`multiPaneTitle`): the custom name, else every
+    /// pane's folder joined with " | ".
+    pub fn title(&self) -> String {
+        match &self.custom {
+            Some(name) => name.clone(),
+            None => self
+                .panes
+                .iter()
+                .map(|p| p.name.as_str())
+                .collect::<Vec<_>>()
+                .join(PANE_TITLE_SEPARATOR),
+        }
+    }
+}
+
+/// `canRenameTab`: only a tab with two or more panes can be renamed.
+pub fn can_rename_tab(pane_count: usize) -> bool {
+    pane_count > 1
+}
+
+/// `renameTab`'s name: trimmed; an empty one renames nothing.
+pub fn tab_name(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    (!trimmed.is_empty()).then(|| trimmed.chars().take(MAX_TAB_NAME_CHARS).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_split_title_joins_the_pane_folders_unless_renamed() {
+        let pane = |name: &str, focused| SplitPaneTitle {
+            name: name.into(),
+            focused,
+            rect: [0., 0., 0.5, 1.],
+        };
+        let mut label = SplitTabLabel {
+            panes: vec![pane("user", false), pane("home", true)],
+            custom: None,
+        };
+        assert_eq!(label.title(), "user | home");
+        label.custom = Some("My Workspace".into());
+        assert_eq!(label.title(), "My Workspace");
+    }
+
+    #[test]
+    fn only_split_tabs_rename_and_blank_names_rename_nothing() {
+        assert!(!can_rename_tab(1));
+        assert!(can_rename_tab(2));
+        assert_eq!(tab_name("  My Workspace \n"), Some("My Workspace".into()));
+        assert_eq!(tab_name("   "), None);
+        assert_eq!(tab_name(""), None);
+        let long = "x".repeat(10_000);
+        assert_eq!(
+            tab_name(&long).map(|n| n.chars().count()),
+            Some(MAX_TAB_NAME_CHARS)
+        );
+    }
 
     #[test]
     fn a_folder_inside_a_repository_shows_the_repo_then_the_folder() {

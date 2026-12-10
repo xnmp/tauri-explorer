@@ -1198,17 +1198,15 @@ fn tab_menu(cx: &mut TestAppContext, fx: &Fixture, i: usize, item: &str) {
         "Close Others" => 1,
         "Close to the Right" => 2,
         "Duplicate" => 3,
-        "Reopen Closed Tab" => 5,
+        "Reopen Closed Tab" => 4,
         other => panic!("{other}"),
     };
     cx.update_window(fx.handle, |_, w, cx| w.right_click(("tab", i), cx))
         .unwrap();
     settle(cx, fx);
-    assert!(find(cx, fx, "popup-menu").is_some(), "the tab menu");
-    cx.update_window(fx.handle, |_, w, cx| {
-        w.within("popup-menu").click(index, cx)
-    })
-    .unwrap();
+    assert!(find(cx, fx, "tab-menu").is_some(), "the tab menu");
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab-menu-item", index), cx))
+        .unwrap();
     settle(cx, fx);
 }
 
@@ -1250,4 +1248,315 @@ fn the_tab_menu_closes_others_to_the_right_duplicates_and_reopens(cx: &mut TestA
     settle(cx, &fx);
     keys(cx, &fx, "escape");
     assert_eq!(tab_ids(cx, &fx).len(), 3, "Escape closes the menu only");
+}
+
+// ── Split tab titles, rename and workspaces (#1935, #228, #229) ───────────
+
+fn pane_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    fx.ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes().len())
+}
+
+fn tab_texts(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> Vec<String> {
+    let id = ElementId::from(("tab", i));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&id))
+            .map(|t| t.text().to_string())
+            .filter(|t| !t.is_empty())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// Whether the active tab's pane name `k` is drawn dimmed (`opacity: 0.5`).
+fn pane_dimmed(cx: &mut TestAppContext, fx: &Fixture, k: usize) -> bool {
+    let tab = active_index(cx, fx);
+    cx.update_window(fx.handle, |_, w, _| {
+        let within = w.try_find(("tab", tab)).is_some();
+        assert!(within);
+        let dim = w.try_find(("tab-pane-dim", k)).is_some();
+        let plain = w.try_find(("tab-pane", k)).is_some();
+        assert!(dim != plain, "pane name {k} drawn exactly once");
+        dim
+    })
+    .unwrap()
+}
+
+/// Pictures | Documents: the split opens the parent, focused, which then
+/// goes to Documents.
+fn split_pictures_documents(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.dispatch_action(fx.handle, NavigateTo(wire(&fx.root.join("Pictures"))));
+    settle(cx, fx);
+    run(cx, fx, CommandId::ToggleDualPane);
+    assert_eq!(pane_count(cx, fx), 2);
+    cx.dispatch_action(fx.handle, NavigateTo(wire(&fx.root.join("Documents"))));
+    settle(cx, fx);
+}
+
+/// `split-tab-title.spec.ts`, `pane-tabs.spec.ts` "a multi-pane tab's title
+/// names both folders": one name per pane with a rule between them, the
+/// active tab dims all but the focused pane's name, and the layout icon
+/// fills the focused pane's cell; focus moving between panes moves both.
+#[gpui_kit::test]
+fn a_split_tab_names_each_pane_and_follows_focus(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    split_pictures_documents(cx, &fx);
+    assert_eq!(tab_texts(cx, &fx, 0), ["Pictures", "Documents"]);
+    assert!(
+        find(cx, &fx, ("tab-pane-sep", 1usize)).is_some(),
+        "one rule"
+    );
+    assert!(find(cx, &fx, ("tab-pane-sep", 2usize)).is_none());
+    let icon = find(cx, &fx, "tab-icon-split").expect("the split icon");
+    let focus = find(cx, &fx, "split-focus").expect("the focused cell");
+    let focus_x = focus.center().x - icon.left();
+    assert!(focus_x > icon.size.width / 2., "the right pane is focused");
+    assert!(pane_dimmed(cx, &fx, 0), "the other pane's name dims");
+    assert!(!pane_dimmed(cx, &fx, 1));
+
+    run(cx, &fx, CommandId::FocusNextPane);
+    let icon = find(cx, &fx, "tab-icon-split").unwrap();
+    let focus = find(cx, &fx, "split-focus").unwrap();
+    assert!(focus.center().x - icon.left() < icon.size.width / 2.);
+    assert!(!pane_dimmed(cx, &fx, 0));
+    assert!(pane_dimmed(cx, &fx, 1));
+
+    // Another tab active: the split tab dims nothing and fills no cell.
+    run(cx, &fx, CommandId::NewTab);
+    assert_eq!(tab_texts(cx, &fx, 0), ["Pictures", "Documents"]);
+    cx.update_window(fx.handle, |_, w, _| {
+        assert!(w.try_find(("tab-pane-dim", 0usize)).is_none());
+        assert!(w.try_find(("tab-pane-dim", 1usize)).is_none());
+        assert!(w.try_find("split-focus").is_none());
+    })
+    .unwrap();
+}
+
+/// `pane-tabs.spec.ts` "a multi-pane tab can be renamed and reopened from
+/// the command palette": a double click turns the title into a field,
+/// Enter names the tab and saves the layout as a workspace, and
+/// "Workspaces: Open..." brings the two-pane layout back with its name.
+#[gpui_kit::test]
+fn a_split_tab_renames_and_reopens_as_a_workspace(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    let palette_lists_workspaces = |cx: &mut TestAppContext| {
+        run(cx, &fx, CommandId::CommandPalette);
+        cx.update_window(fx.handle, |_, w, cx| w.input("Workspaces", cx))
+            .unwrap();
+        settle(cx, &fx);
+        let labels = cx.read_entity(&fx.ws, |ws, cx| {
+            ws.picker().expect("the palette").read(cx).item_labels()
+        });
+        labels.iter().any(|l| l == "Workspaces: Open...")
+    };
+    assert!(!palette_lists_workspaces(cx), "no workspace saved yet");
+    keys(cx, &fx, "escape");
+
+    split_pictures_documents(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.double_click(("tab", 0usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "tab-rename-input").is_some(),
+        "the rename field"
+    );
+    keys(cx, &fx, "ctrl-a");
+    cx.update_window(fx.handle, |_, w, cx| w.input("My Workspace", cx))
+        .unwrap();
+    keys(cx, &fx, "enter");
+    assert!(find(cx, &fx, "tab-rename-input").is_none());
+    assert_eq!(tab_texts(cx, &fx, 0), ["My Workspace"]);
+
+    // Collapse to one pane so the restore visibly changes the layout.
+    run(cx, &fx, CommandId::ToggleDualPane);
+    assert_eq!(pane_count(cx, &fx), 1);
+
+    assert!(palette_lists_workspaces(cx));
+    keys(cx, &fx, "enter");
+    let picker = fx
+        .ws
+        .read_with(cx, |ws, _| ws.option_picker())
+        .expect("the workspace list");
+    assert_eq!(picker.read_with(cx, |p, _| p.labels()), ["My Workspace"]);
+    keys(cx, &fx, "enter");
+    assert_eq!(pane_count(cx, &fx), 2, "the two-pane layout is back");
+    assert_eq!(tab_texts(cx, &fx, 0), ["My Workspace"], "with its name");
+    let paths: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .iter()
+            .map(|id| ws.pane(*id).unwrap().read(cx).state.path().to_string())
+            .collect()
+    });
+    assert_eq!(
+        paths,
+        [
+            wire(&fx.root.join("Pictures")),
+            wire(&fx.root.join("Documents"))
+        ]
+    );
+}
+
+/// `pane-tabs.spec.ts` "single-pane tabs cannot be renamed by double-click";
+/// Escape in the field keeps the old title.
+#[gpui_kit::test]
+fn only_a_split_tab_renames_and_escape_keeps_its_title(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    run(cx, &fx, CommandId::NewTab);
+    cx.update_window(fx.handle, |_, w, cx| w.double_click(("tab", 0usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-rename-input").is_none());
+
+    split_pictures_documents(cx, &fx);
+    let i = active_index(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.double_click(("tab", i), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-rename-input").is_some());
+    cx.update_window(fx.handle, |_, w, cx| w.input("Discarded", cx))
+        .unwrap();
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "tab-rename-input").is_none());
+    assert_eq!(tab_texts(cx, &fx, i), ["Pictures", "Documents"]);
+}
+
+fn right_click_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    input(
+        cx,
+        fx,
+        MouseDownEvent {
+            button: MouseButton::Right,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    input(
+        cx,
+        fx,
+        MouseUpEvent {
+            button: MouseButton::Right,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+/// Polish #12 (PS-12b), `WindowTabMenu.svelte`: the tab menu opens at the
+/// pointer, kept 8px inside the window, at least 190px wide with 13px rows
+/// padded 6/10; Reopen Closed Tab is disabled with nothing to reopen; the
+/// arrow keys move through the enabled rows (wrapping), Enter runs one and
+/// Escape closes it.
+#[gpui_kit::test]
+fn the_tab_menu_is_the_webviews_own_menu(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let at = tab(cx, &fx, 0).center();
+    right_click_at(cx, &fx, at);
+    let menu = find(cx, &fx, "tab-menu").expect("the tab menu");
+    assert!((menu.left() - at.x).abs() <= px(1.), "{menu:?} at {at:?}");
+    assert!((menu.top() - at.y).abs() <= px(1.));
+    assert!(menu.size.width >= px(190.));
+    let menu_id = ElementId::from(SharedString::from("tab-menu"));
+    let labels: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && t.path().contains(&menu_id))
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(
+        labels,
+        [
+            "Close",
+            "Close Others",
+            "Close to the Right",
+            "Duplicate",
+            "Reopen Closed Tab"
+        ]
+    );
+    let row = find(cx, &fx, ("tab-menu-item", 0usize)).unwrap();
+    // 13px type at the body's 1.5 line height (`font: inherit`), 6px
+    // above and below: 31.5px.
+    assert!((row.size.height - px(31.5)).abs() <= px(0.5), "{row:?}");
+    assert!(
+        (row.left() - menu.left() - px(5.)).abs() <= px(0.5),
+        "4px padding + 1px border"
+    );
+    // Reopen is disabled: a click on it does nothing.
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab-menu-item", 4usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "tab-menu").is_some(),
+        "a disabled row stays open"
+    );
+    // Up from Close wraps to Duplicate (Reopen is skipped); Enter runs it.
+    keys(cx, &fx, "up");
+    keys(cx, &fx, "enter");
+    assert!(find(cx, &fx, "tab-menu").is_none());
+    assert_eq!(tab_ids(cx, &fx).len(), 4, "Duplicate ran");
+    assert_eq!(active_index(cx, &fx), 1, "right after the clicked tab");
+
+    let at = tab(cx, &fx, 0).center();
+    right_click_at(cx, &fx, at);
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "tab-menu").is_none());
+    assert_eq!(tab_ids(cx, &fx).len(), 4);
+
+    // Near the window's right edge it stays 8px inside.
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 12);
+    let t = tab(cx, &fx, 11);
+    let at = point(t.right() - px(4.), t.center().y);
+    right_click_at(cx, &fx, at);
+    let menu = find(cx, &fx, "tab-menu").expect("the tab menu");
+    let width = window_width(cx, &fx);
+    assert!(
+        at.x + menu.size.width > width,
+        "the pointer is near the edge: {at:?} {menu:?} {width:?}"
+    );
+    assert!((width - menu.right() - px(8.)).abs() <= px(1.), "{menu:?}");
+}
+
+/// `window-tab-actions.ts` `duplicateTab`: a copy of the whole pane layout.
+#[gpui_kit::test]
+fn duplicating_a_split_tab_copies_its_layout(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    split_pictures_documents(cx, &fx);
+    tab_menu(cx, &fx, 0, "Duplicate");
+    assert_eq!(tab_ids(cx, &fx).len(), 2);
+    assert_eq!(active_index(cx, &fx), 1);
+    assert_eq!(pane_count(cx, &fx), 2, "both panes");
+    assert_eq!(tab_texts(cx, &fx, 1), ["Pictures", "Documents"]);
+}
+
+/// `pane-tabs.spec.ts` "the window has ONE tab strip; splitting adds panes,
+/// not tabs", "directional split creates a third pane", "generic New Pane
+/// command adds a pane": every split stays in the one tab.
+#[gpui_kit::test]
+fn splits_add_panes_to_the_tab_not_tabs(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    run(cx, &fx, CommandId::ToggleDualPane);
+    assert_eq!((tab_ids(cx, &fx).len(), pane_count(cx, &fx)), (1, 2));
+    keys(cx, &fx, "cmd-alt-;");
+    assert_eq!((tab_ids(cx, &fx).len(), pane_count(cx, &fx)), (1, 3));
+    let below = fx.ws.read_with(cx, |ws, _| {
+        let tab = ws.workspace().active_tab();
+        let rects = tab.root.rects();
+        rects.iter().find(|r| r.0 == tab.active).map(|r| r.2 > 0.01)
+    });
+    assert_eq!(below, Some(true), "Split Down puts the new pane below");
+    run(cx, &fx, CommandId::NewPane);
+    assert_eq!((tab_ids(cx, &fx).len(), pane_count(cx, &fx)), (1, 4));
 }

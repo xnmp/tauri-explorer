@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,7 +24,7 @@ use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::tab_reorder::{self, Moved, Released, TabDrag};
 use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
 use crate::domain::{paths, titlebar, wire};
-use crate::ui::actions::{self, Run};
+use crate::ui::actions;
 use crate::ui::app_state::AppState;
 use crate::ui::icons;
 use crate::ui::tab_search::{TabSearch, TabSearchEvent};
@@ -72,6 +72,28 @@ pub(super) struct TabStrip {
     /// them out, for the island seam painted under them.
     active_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     view_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// A split tab's inline rename (`.tab-rename-input`, #228).
+    rename: Option<TabRename>,
+    /// A tab's open context menu (`WindowTabMenu.svelte`).
+    menu: Option<TabMenu>,
+}
+
+/// An open tab menu: its tab (by id), where the pointer was (window
+/// pixels), the row with the keyboard, and whether that row shows it
+/// (`:focus-visible`: arrow keys, not the pointer that opened it).
+struct TabMenu {
+    tab: u64,
+    at: Point<Pixels>,
+    selected: Option<usize>,
+    lit: bool,
+    focus: FocusHandle,
+}
+
+/// The tab being renamed (by id, so a reorder keeps it) and its field.
+struct TabRename {
+    tab: u64,
+    input: Entity<InputState>,
+    _sub: Subscription,
 }
 
 impl TabStrip {
@@ -152,7 +174,13 @@ impl Geometry {
 /// the (disambiguated) folder name.
 enum TabLabel {
     Git(titlebar::GitTabLabel),
-    Plain { title: String, folder: String },
+    Plain {
+        title: String,
+        folder: String,
+    },
+    /// A tab with two or more panes (#1935): each pane's folder, or the
+    /// name it was renamed to (#228).
+    Split(titlebar::SplitTabLabel),
 }
 
 impl TabLabel {
@@ -163,6 +191,7 @@ impl TabLabel {
                 None => g.name.to_string(),
             },
             TabLabel::Plain { title, .. } => title.clone(),
+            TabLabel::Split(split) => split.title(),
         }
     }
 }
@@ -647,6 +676,265 @@ impl WorkspaceView {
         }
     }
 
+    /// Double-click (`startRename`): a split tab becomes active and its
+    /// title an input holding the current title, selected.
+    pub(super) fn start_tab_rename(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.model.tabs().get(index) else {
+            return;
+        };
+        if !titlebar::can_rename_tab(tab.panes().len()) {
+            return;
+        }
+        let tab_id = tab.id;
+        self.end_address_edit(window, cx);
+        self.model.activate_tab(index);
+        let text = self
+            .tab_labels(cx)
+            .get(index)
+            .map(|(label, _)| label.text())
+            .unwrap_or_default();
+        let len = text.len();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
+        input.update(cx, |st, cx| {
+            st.focus(window, cx);
+            st.set_selected_range(0..len, cx);
+        });
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                    this.commit_tab_rename(window, cx)
+                }
+                _ => {}
+            },
+        );
+        self.tabs.rename = Some(TabRename {
+            tab: tab_id,
+            input,
+            _sub: sub,
+        });
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Enter or leaving the field (`commitRename`).
+    fn commit_tab_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.tabs.rename.take() else {
+            return;
+        };
+        let text = rename.input.read(cx).value().to_string();
+        if let Some(index) = self.model.tab_by_id(rename.tab) {
+            self.rename_tab(index, &text, cx);
+        }
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
+    /// Escape: the tab keeps its title.
+    fn cancel_tab_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.rename.take().is_some() {
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// The tab being renamed, if any.
+    pub fn renaming_tab(&self) -> Option<u64> {
+        self.tabs.rename.as_ref().map(|r| r.tab)
+    }
+
+    /// A right press on tab `index` opens its menu at the pointer, its first
+    /// enabled row focused.
+    fn open_tab_menu(
+        &mut self,
+        index: usize,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.model.tabs().get(index) else {
+            return;
+        };
+        if self.tabs.rename.as_ref().is_some_and(|r| r.tab == tab.id) {
+            return;
+        }
+        let items = self.tab_menu_items(index, cx);
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        self.tabs.menu = Some(TabMenu {
+            tab: tab.id,
+            at,
+            selected: tab_strip::tab_menu_step(&items, None, 1),
+            lit: false,
+            focus,
+        });
+        cx.notify();
+    }
+
+    fn tab_menu_items(&self, index: usize, cx: &App) -> [tab_strip::TabMenuItem; 5] {
+        let can_restore = self.has_live_closed_pane() || !AppState::get(cx).closed_tabs.is_empty();
+        tab_strip::tab_menu_items(self.model.tabs().len(), index, can_restore)
+    }
+
+    /// Closes the tab menu (Escape, an outside press, the window resizing
+    /// or losing focus); the keyboard goes back to the list.
+    pub(super) fn close_tab_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.menu.take().is_some() {
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// The open menu's tab menu row `row` chosen: the menu closes, then the
+    /// action runs.
+    fn choose_tab_menu(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        use tab_strip::TabMenuAction as A;
+        let Some(menu) = self.tabs.menu.take() else {
+            return;
+        };
+        let Some(index) = self.model.tab_by_id(menu.tab) else {
+            return cx.notify();
+        };
+        let items = self.tab_menu_items(index, cx);
+        let Some(item) = items.get(row).filter(|i| !i.disabled) else {
+            return cx.notify();
+        };
+        self.focus_active(window, cx);
+        match item.action {
+            A::Close => self.run_tab(TabAction::Close(index), window, cx),
+            A::CloseOthers => self.run_tab(TabAction::CloseOthers(index), window, cx),
+            A::CloseRight => self.run_tab(TabAction::CloseRight(index), window, cx),
+            A::Duplicate => self.run_tab(TabAction::Duplicate(index), window, cx),
+            A::Reopen => self.run(CommandId::RestoreClosedTab, window, cx),
+        }
+        cx.notify();
+    }
+
+    fn tab_menu_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self
+            .tabs
+            .menu
+            .as_ref()
+            .and_then(|m| self.model.tab_by_id(m.tab))
+        else {
+            return;
+        };
+        let items = self.tab_menu_items(index, cx);
+        match e.keystroke.key.as_str() {
+            "escape" => self.close_tab_menu(window, cx),
+            key @ ("down" | "up") => {
+                if let Some(menu) = self.tabs.menu.as_mut() {
+                    let step = if key == "down" { 1 } else { -1 };
+                    menu.selected = tab_strip::tab_menu_step(&items, menu.selected, step);
+                    menu.lit = true;
+                }
+                cx.notify();
+            }
+            "enter" | "space" => {
+                if let Some(row) = self.tabs.menu.as_ref().and_then(|m| m.selected) {
+                    self.choose_tab_menu(row, window, cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// `WindowTabMenu.svelte`: min 190px, 4px padding, the solid background
+    /// with the surface stroke, `--radius-md` and the flyout shadow; 13px
+    /// rows padded 6/10 at `--radius-sm`, hovered or keyboard-focused rows
+    /// on `--control-fill-secondary`, disabled ones tertiary; 1px dividers
+    /// inset 4/6.
+    fn render_tab_menu(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let menu = self.tabs.menu.as_ref()?;
+        let index = self.model.tab_by_id(menu.tab)?;
+        let items = self.tab_menu_items(index, cx);
+        let fill = tk.c(|t| t.control_fill_secondary.over(t.background));
+        let rows = items.iter().enumerate().flat_map(|(row, item)| {
+            let lit = menu.lit && menu.selected == Some(row);
+            let sep = item.separator_before.then(|| {
+                div()
+                    .h(px(1.))
+                    .my(tk.px(4.))
+                    .mx(tk.px(6.))
+                    .bg(tk.c(|t| t.divider))
+                    .into_any_element()
+            });
+            let label = item.label;
+            let enabled = !item.disabled;
+            let row_el = div()
+                .id(("tab-menu-item", row))
+                .test_support()
+                .px(tk.px(10.))
+                .py(tk.px(6.))
+                .rounded(tk.px(8.))
+                .text_size(tk.px(13.))
+                .text_color(if enabled {
+                    tk.c(|t| t.text_primary)
+                } else {
+                    tk.c(|t| t.text_tertiary)
+                })
+                .when(lit, |d| d.bg(fill))
+                .when(enabled, |d| {
+                    d.cursor_pointer().hover(move |s| s.bg(fill)).on_click(
+                        cx.listener(move |this, _, w, cx| this.choose_tab_menu(row, w, cx)),
+                    )
+                })
+                .child(label.test_text(label))
+                .into_any_element();
+            sep.into_iter().chain(std::iter::once(row_el))
+        });
+        let flyout = |y: f32, blur: f32, alpha: f32| BoxShadow {
+            color: hsla(0., 0., 0., alpha),
+            offset: point(px(0.), tk.px(y)),
+            blur_radius: tk.px(blur),
+            spread_radius: px(0.),
+            inset: false,
+        };
+        let dark = tk.t.dark;
+        Some(
+            deferred(
+                anchored()
+                    .position(menu.at)
+                    .snap_to_window_with_margin(tk.px(8.))
+                    .child(
+                        div()
+                            .id("tab-menu")
+                            .test_support()
+                            .track_focus(&menu.focus)
+                            .on_key_down(cx.listener(Self::tab_menu_key))
+                            .on_mouse_down_out(
+                                cx.listener(|this, _, w, cx| this.close_tab_menu(w, cx)),
+                            )
+                            .occlude()
+                            .flex()
+                            .flex_col()
+                            .min_w(tk.px(190.))
+                            .p(tk.px(4.))
+                            .rounded(tk.px(12.))
+                            .bg(tk.c(|t| t.background))
+                            .border_1()
+                            .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                            .shadow(if dark {
+                                vec![flyout(8., 24., 0.5), flyout(2., 8., 0.3)]
+                            } else {
+                                vec![flyout(8., 24., 0.12), flyout(2., 8., 0.06)]
+                            })
+                            .font_family(crate::ui::theme::UI_FONT)
+                            .children(rows),
+                    ),
+            )
+            .with_priority(2)
+            .into_any_element(),
+        )
+    }
+
     pub(super) fn cancel_tab_drag(&mut self, cx: &mut Context<Self>) {
         if self.tabs.drag.take().is_some() {
             cx.notify();
@@ -664,11 +952,40 @@ impl WorkspaceView {
     fn tab_labels(&self, cx: &App) -> Vec<(TabLabel, String)> {
         // Off: every tab reads as its plain folder (#471).
         let git_titles = AppState::get(cx).settings.tab_title_git_root;
+        let pane_path = |id: &crate::model::workspace::PaneId| {
+            self.panes
+                .get(id)
+                .map(|p| p.read(cx).state.path().to_string())
+                .unwrap_or_default()
+        };
+        // Split tabs name every pane (`splitTabDisplay`); they take no part
+        // in disambiguation or the repository title.
+        let splits: Vec<Option<titlebar::SplitTabLabel>> = self
+            .model
+            .tabs()
+            .iter()
+            .map(|t| {
+                let rects = t.root.rects();
+                (rects.len() > 1).then(|| titlebar::SplitTabLabel {
+                    panes: rects
+                        .iter()
+                        .map(|&(id, x, y, w, h)| titlebar::SplitPaneTitle {
+                            name: wire::display(&paths::tab_title(&pane_path(&id))),
+                            focused: id == t.active,
+                            rect: [x, y, w, h],
+                        })
+                        .collect(),
+                    custom: t.name.clone(),
+                })
+            })
+            .collect();
         let (tab_paths, roots): (Vec<String>, Vec<Option<String>>) = self
             .model
             .tabs()
             .iter()
-            .map(|t| match self.panes.get(&t.active) {
+            .zip(&splits)
+            .filter(|(_, split)| split.is_none())
+            .map(|(t, _)| match self.panes.get(&t.active) {
                 Some(p) => {
                     let pane = p.read(cx);
                     (
@@ -688,18 +1005,31 @@ impl WorkspaceView {
             .map(|(p, _)| p.clone())
             .collect();
         let mut plain_titles = paths::disambiguate_titles(&plain).into_iter();
-        tab_paths
-            .into_iter()
-            .zip(roots)
-            .map(|(p, root)| {
-                let label = match root {
-                    Some(root) => TabLabel::Git(titlebar::git_tab_label(&p, &root)),
-                    None => TabLabel::Plain {
-                        title: wire::display(&plain_titles.next().unwrap_or_default()),
-                        folder: paths::basename(&p).to_string(),
-                    },
-                };
-                (label, p)
+        let mut singles = tab_paths.into_iter().zip(roots).map(|(p, root)| {
+            let label = match root {
+                Some(root) => TabLabel::Git(titlebar::git_tab_label(&p, &root)),
+                None => TabLabel::Plain {
+                    title: wire::display(&plain_titles.next().unwrap_or_default()),
+                    folder: paths::basename(&p).to_string(),
+                },
+            };
+            (label, p)
+        });
+        self.model
+            .tabs()
+            .iter()
+            .zip(splits)
+            .map(|(t, split)| match split {
+                Some(split) => (TabLabel::Split(split), pane_path(&t.active)),
+                None => singles.next().unwrap_or_else(|| {
+                    (
+                        TabLabel::Plain {
+                            title: String::new(),
+                            folder: String::new(),
+                        },
+                        String::new(),
+                    )
+                }),
             })
             .collect()
     }
@@ -831,8 +1161,16 @@ impl WorkspaceView {
                 let ledger_rule =
                     right_rule.filter(|_| !selected && i + 1 != active && dragged.is_none());
                 let tip: SharedString = wire::display(&path).into();
+                let tab_id = self.model.tabs()[i].id;
+                let rename_field = self
+                    .tabs
+                    .rename
+                    .as_ref()
+                    .filter(|r| r.tab == tab_id)
+                    .map(|r| r.input.clone());
+                let renaming = rename_field.is_some();
                 if is_dragged {
-                    ghost = Some((tab_icon(&label, tk), label.text()));
+                    ghost = Some((tab_icon(&label, selected, tk), label.text()));
                 }
                 div()
                     .id(("tab", i))
@@ -937,12 +1275,24 @@ impl WorkspaceView {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            // The rename field owns the pointer.
+                            if renaming {
+                                return;
+                            }
                             window.prevent_default();
                             this.press_tab(i, e.position, window, cx);
                         }),
                     )
-                    .on_click(cx.listener(move |this, _, w, cx| {
+                    .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
                         cx.stop_propagation();
+                        if renaming {
+                            return;
+                        }
+                        if e.click_count() >= 2
+                            && titlebar::can_rename_tab(this.model.tabs()[i].panes().len())
+                        {
+                            return this.start_tab_rename(i, w, cx);
+                        }
                         this.end_address_edit(w, cx);
                         this.model.activate_tab(i);
                         this.focus_active(w, cx);
@@ -957,7 +1307,7 @@ impl WorkspaceView {
                         div()
                             .flex_none()
                             .opacity(if selected { 1.0 } else { 0.85 })
-                            .child(tab_icon(&label, tk)),
+                            .child(tab_icon(&label, selected, tk)),
                     )
                     .when(!icon_only, |d| {
                         let close = div()
@@ -999,7 +1349,27 @@ impl WorkspaceView {
                                 hover: pill,
                             }
                         };
-                        d.child(tab_title(label, i, fade, tk)).child(close)
+                        let d = match rename_field.clone() {
+                            Some(input) => d.child(
+                                div()
+                                    .id("tab-rename-input")
+                                    .test_support()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .max_w(tk.px(130.))
+                                    .capture_key_down(cx.listener(
+                                        |this, e: &KeyDownEvent, w, cx| {
+                                            if e.keystroke.key == "escape" {
+                                                cx.stop_propagation();
+                                                this.cancel_tab_rename(w, cx);
+                                            }
+                                        },
+                                    ))
+                                    .child(Input::new(&input).xsmall()),
+                            ),
+                            None => d.child(tab_title(label, i, selected, fade, tk)),
+                        };
+                        d.child(close)
                     })
                     // Chrome-style fillets flare the active tab's base into
                     // the pane, with hairline sides that end where they
@@ -1049,25 +1419,13 @@ impl WorkspaceView {
                                 .bg(crate::ui::theme::hsla(rule)),
                         )
                     })
-                    .context_menu(move |menu: PopupMenu, _, _| {
-                        menu.menu("Close", Box::new(TabAction::Close(i)))
-                            .menu_with_disabled(
-                                "Close Others",
-                                Box::new(TabAction::CloseOthers(i)),
-                                count == 1,
-                            )
-                            .menu_with_disabled(
-                                "Close to the Right",
-                                Box::new(TabAction::CloseRight(i)),
-                                i + 1 == count,
-                            )
-                            .menu("Duplicate", Box::new(TabAction::Duplicate(i)))
-                            .separator()
-                            .menu(
-                                "Reopen Closed Tab",
-                                Box::new(Run(CommandId::RestoreClosedTab)),
-                            )
-                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                            cx.stop_propagation();
+                            this.open_tab_menu(i, e.position, w, cx);
+                        }),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -1346,6 +1704,7 @@ impl WorkspaceView {
                 .flex_none()
                 .child(bar)
                 .child(listeners)
+                .children(self.render_tab_menu(tk, cx))
                 .children(popover)
                 .children(ghost)
                 .into_any_element(),
@@ -1390,12 +1749,18 @@ impl WorkspaceView {
 
 /// `TabIcon.svelte`: the branch glyph inside a repository, a special
 /// folder's pack icon (#1499), else the accent folder.
-fn tab_icon(label: &TabLabel, tk: &Tokens) -> AnyElement {
+fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens) -> AnyElement {
     let size = f32::from(tk.px(16.));
     match label {
-        TabLabel::Git(_) => {
-            icons::artwork_image(icons::glyph("git-branch", tk.t.accent), size).into_any_element()
-        }
+        TabLabel::Git(_) => div()
+            .id("tab-icon-git")
+            .test_support()
+            .child(icons::artwork_image(
+                icons::glyph("git-branch", tk.t.accent),
+                size,
+            ))
+            .into_any_element(),
+        TabLabel::Split(split) => split_icon(split, selected, tk),
         TabLabel::Plain { folder, .. }
             if crate::domain::special_folders::special_folder_kind(folder).is_some() =>
         {
@@ -1418,12 +1783,90 @@ enum TitleFade {
     Hover { rest: Hsla, hover: Hsla },
 }
 
+/// `TabIcon.svelte`'s split icon (#1935): a miniature of the pane layout,
+/// a 12x11 frame at (2, 2.5) of the 16px box with a divider at each
+/// pane's leading edge, stroked 1.3px in the accent; on the active tab the
+/// focused pane's cell fills at 60%.
+fn split_icon(split: &titlebar::SplitTabLabel, selected: bool, tk: &Tokens) -> AnyElement {
+    const FRAME: (f32, f32, f32, f32) = (2., 2.5, 12., 11.);
+    const STROKE: f32 = 1.3;
+    let accent = tk.c(|t| t.accent);
+    let mut icon = div()
+        .id("tab-icon-split")
+        .test_support()
+        .relative()
+        .flex_none()
+        .size(tk.px(16.));
+    for (k, pane) in split.panes.iter().enumerate() {
+        let [rx, ry, rw, rh] = pane.rect;
+        let x = FRAME.0 + rx * FRAME.2;
+        let y = FRAME.1 + ry * FRAME.3;
+        let (w, h) = (rw * FRAME.2, rh * FRAME.3);
+        if pane.focused && selected {
+            icon = icon.child(
+                div()
+                    .id("split-focus")
+                    .test_support()
+                    .absolute()
+                    .left(tk.px(x + 1.4))
+                    .top(tk.px(y + 1.4))
+                    .w(tk.px((w - 2.8).max(0.5)))
+                    .h(tk.px((h - 2.8).max(0.5)))
+                    .rounded(tk.px(0.6))
+                    .bg(accent.opacity(0.6)),
+            );
+        }
+        if rx > 0. {
+            icon = icon.child(
+                div()
+                    .id(("split-divider-v", k))
+                    .absolute()
+                    .left(tk.px(x - STROKE / 2.))
+                    .top(tk.px(y))
+                    .w(tk.px(STROKE))
+                    .h(tk.px(h))
+                    .bg(accent),
+            );
+        }
+        if ry > 0. {
+            icon = icon.child(
+                div()
+                    .id(("split-divider-h", k))
+                    .absolute()
+                    .left(tk.px(x))
+                    .top(tk.px(y - STROKE / 2.))
+                    .w(tk.px(w))
+                    .h(tk.px(STROKE))
+                    .bg(accent),
+            );
+        }
+    }
+    icon.child(
+        div()
+            .absolute()
+            .left(tk.px(FRAME.0 - STROKE / 2.))
+            .top(tk.px(FRAME.1 - STROKE / 2.))
+            .w(tk.px(FRAME.2 + STROKE))
+            .h(tk.px(FRAME.3 + STROKE))
+            .rounded(tk.px(2. + STROKE / 2.))
+            .border(tk.px(STROKE))
+            .border_color(accent),
+    )
+    .into_any_element()
+}
+
 /// `.tab-title`: at most 150px, clipped with a 16px fade at its right edge
 /// instead of an ellipsis (`mask-image`), so a shrinking tab loses letters
 /// smoothly. Under an inactive tab's hovered close button the fade widens
 /// to 34px, solid from 16px. GPUI has no masks, so the fade is a gradient
 /// from transparent to the tab's fill laid over the text's end.
-fn tab_title(label: TabLabel, i: usize, fade: TitleFade, tk: &Tokens) -> AnyElement {
+fn tab_title(
+    label: TabLabel,
+    i: usize,
+    selected: bool,
+    fade: TitleFade,
+    tk: &Tokens,
+) -> AnyElement {
     let ramp = |c: Hsla, solid_from: f32| {
         linear_gradient(
             90.,
@@ -1488,6 +1931,51 @@ fn tab_title(label: TabLabel, i: usize, fade: TitleFade, tk: &Tokens) -> AnyElem
                     .overflow_hidden()
                     .child(git.name.clone().test_text(git.name)),
             ),
+        // A renamed split tab shows its name (`.tab-cwd`).
+        TabLabel::Split(titlebar::SplitTabLabel {
+            custom: Some(name), ..
+        }) => title.child(
+            div()
+                .id("tab-cwd")
+                .test_support()
+                .flex_none()
+                .child(name.clone().test_text(name)),
+        ),
+        // One name per pane, a 1px rule between them; the active tab dims
+        // all but the focused pane's (`.tab-pane`, `.tab-pane-sep`).
+        TabLabel::Split(split) => {
+            let mut title = title;
+            for (k, pane) in split.panes.into_iter().enumerate() {
+                if k > 0 {
+                    title = title.child(
+                        div()
+                            .id(("tab-pane-sep", k))
+                            .test_support()
+                            .flex_none()
+                            .self_center()
+                            .w(px(1.))
+                            .h(tk.px(12. * 0.95))
+                            .mx(tk.px(4. - 3.))
+                            .bg(tk.c(|t| t.text_primary).opacity(0.3)),
+                    );
+                }
+                let dim = selected && !pane.focused;
+                let name = pane.name;
+                title = title.child(
+                    div()
+                        .id(if dim {
+                            ElementId::from(("tab-pane-dim", k))
+                        } else {
+                            ElementId::from(("tab-pane", k))
+                        })
+                        .test_support()
+                        .flex_none()
+                        .when(dim, |d| d.opacity(0.5))
+                        .child(name.clone().test_text(name)),
+                );
+            }
+            title
+        }
     };
     title.child(overlay).into_any_element()
 }

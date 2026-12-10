@@ -243,6 +243,9 @@ pub struct Tab {
     pub id: u64,
     pub root: Node,
     pub active: PaneId,
+    /// The name a split tab was renamed to (`renameTab`, #228); shown only
+    /// while the tab has two or more panes.
+    pub name: Option<String>,
 }
 
 impl Tab {
@@ -274,6 +277,7 @@ impl Workspace {
                 id: 1,
                 root: Node::Leaf(first_pane),
                 active: first_pane,
+                name: None,
             }],
             active: 0,
             next_tab_id: 2,
@@ -291,6 +295,7 @@ impl Workspace {
                 id: i as u64 + 1,
                 root,
                 active: pane,
+                name: None,
             })
             .collect();
         let next_tab_id = built.len() as u64 + 1;
@@ -311,7 +316,15 @@ impl Workspace {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         let at = index.min(self.tabs.len());
-        self.tabs.insert(at, Tab { id, root, active });
+        self.tabs.insert(
+            at,
+            Tab {
+                id,
+                root,
+                active,
+                name: None,
+            },
+        );
         self.active = at;
         id
     }
@@ -372,10 +385,34 @@ impl Workspace {
             id: self.next_tab_id,
             root: Node::Leaf(pane),
             active: pane,
+            name: None,
         };
         self.next_tab_id += 1;
         self.tabs.insert(self.active + 1, tab);
         self.active += 1;
+    }
+
+    /// Renames the tab at `index` (`renameTab`): only a split tab, and only
+    /// to a non-blank name. True when it took the name.
+    pub fn rename_tab(&mut self, index: usize, input: &str) -> bool {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return false;
+        };
+        let Some(name) = crate::domain::titlebar::tab_name(input) else {
+            return false;
+        };
+        if !crate::domain::titlebar::can_rename_tab(tab.root.leaves().len()) {
+            return false;
+        }
+        tab.name = Some(name);
+        true
+    }
+
+    /// Restores a persisted tab name (a session or workspace restore).
+    pub fn set_tab_name(&mut self, index: usize, name: Option<String>) {
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.name = name.and_then(|n| crate::domain::titlebar::tab_name(&n));
+        }
     }
 
     pub fn activate_tab(&mut self, index: usize) {
@@ -607,6 +644,20 @@ mod tests {
         assert_eq!(w.active_pane(), 1, "left when it was last");
         assert_eq!(w.close_tab(0), Closed::Window(vec![1]));
         assert_eq!(w.close_tab(7), Closed::Nothing);
+    }
+
+    #[test]
+    fn only_a_split_tab_takes_a_name() {
+        let mut w = Workspace::new(1);
+        assert!(!w.rename_tab(0, "Solo"), "a lone pane keeps its folder");
+        assert_eq!(w.active_tab().name, None);
+        w.split(1, 2, Side::Right);
+        assert!(!w.rename_tab(0, "   "), "blank renames nothing");
+        assert!(w.rename_tab(0, " My Workspace "));
+        assert_eq!(w.active_tab().name.as_deref(), Some("My Workspace"));
+        assert!(!w.rename_tab(5, "x"), "no such tab");
+        w.set_tab_name(0, Some("  ".into()));
+        assert_eq!(w.active_tab().name, None, "a blank restored name is none");
     }
 
     #[test]

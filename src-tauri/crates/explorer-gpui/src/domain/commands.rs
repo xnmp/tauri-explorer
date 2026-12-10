@@ -123,6 +123,7 @@ pub enum CommandId {
     CloseSurface,
     CloseTab,
     RestoreClosedTab,
+    OpenWorkspace,
     NextTab,
     PrevTab,
     QuickOpen,
@@ -1020,6 +1021,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        OpenWorkspace,
+        "workspace.openNamed",
+        "Workspaces: Open...",
+        General,
+        None,
+        []
+    ),
+    cmd!(
         NextTab,
         "tabs.nextTab",
         "Next Tab",
@@ -1288,6 +1297,8 @@ pub struct Availability {
     pub folder_peek: bool,
     /// The active pane's folder is a bookmark (`bookmarksStore.hasBookmark`).
     pub bookmarked: bool,
+    /// Saved workspaces exist (`workspacesStore.count > 0`).
+    pub has_workspaces: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -1341,6 +1352,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.several_tabs
     } else if id == CommandId::RestoreClosedTab {
         ctx.can_restore_tab
+    } else if id == CommandId::OpenWorkspace {
+        ctx.has_workspaces
     } else if matches!(
         id,
         CommandId::FocusNextPane

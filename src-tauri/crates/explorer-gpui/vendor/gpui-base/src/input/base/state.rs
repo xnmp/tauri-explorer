@@ -535,6 +535,10 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(super) placeholder_color: Option<Hsla>,
     // explorer-gpui patch: spaces ending a wrapped row hang (`pre-wrap`).
     pub(super) hang_spaces: bool,
+    // explorer-gpui patch: an exact (fractional) row pitch, where GPUI's text
+    // style rounds a line height to whole pixels (`line-height: 1.4` at 13px
+    // and 140% is 25.48px in WebKit, 25 here).
+    pub(super) line_pitch: Option<Pixels>,
     pub(super) masked: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
@@ -957,6 +961,24 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
+    /// explorer-gpui patch: rows step exactly `pitch` apart (and the caret,
+    /// selections and the auto-grown height follow), instead of the text
+    /// style's line height, which GPUI rounds to whole pixels. `None` (the
+    /// default) keeps upstream's rounded line.
+    pub fn set_line_pitch(&mut self, pitch: Option<Pixels>, cx: &mut Context<Self>) {
+        let pitch = pitch.filter(|p| f32::from(*p).is_finite() && *p > Pixels::ZERO);
+        if self.line_pitch != pitch {
+            self.line_pitch = pitch;
+            cx.notify();
+        }
+    }
+
+    /// The row pitch the element lays rows out at: [`Self::set_line_pitch`]'s,
+    /// else the window's (rounded) line height.
+    pub(super) fn row_pitch(&self, window: &Window) -> Pixels {
+        self.line_pitch.unwrap_or_else(|| window.line_height())
+    }
+
     /// explorer-gpui patch: spaces (and tabs) ending a wrapped row hang past
     /// the wrap width, as CSS's `white-space: pre-wrap` (a `<textarea>`'s)
     /// hangs them, instead of counting toward it: a space typed after a word
@@ -1129,6 +1151,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             row_align: None,
             placeholder_color: None,
             hang_spaces: false,
+            line_pitch: None,
             masked: false,
             clean_on_escape: false,
             submit_on_enter: false,

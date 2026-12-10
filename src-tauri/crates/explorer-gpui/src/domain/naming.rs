@@ -124,6 +124,41 @@ pub const RENAME_BOX_HEIGHT: f32 = RENAME_LINE + 2.0 * 2.0 + 2.0 * 1.0;
 
 /// The Tiles box's line: `.tile-rename`'s `line-height: 1.4` at 13px.
 pub const RENAME_TILE_LINE: f32 = 13.0 * 1.4;
+/// `.rename-input`'s padding down (`padding: 2px 6px`) and border
+/// (`EntryName.svelte:297-300`).
+pub const RENAME_PAD_Y: f32 = 2.0;
+pub const RENAME_EDGE: f32 = 1.0;
+/// `.rename-input { border-radius: var(--radius-sm) }` (`EntryName.svelte:301`),
+/// `--radius-sm: 8px` (`+page.svelte:399`); it was drawn at 4px (PX-T1).
+pub const RENAME_RADIUS: f32 = 8.0;
+
+/// The Tiles box's height in design px for a draft laid out in `rows`
+/// lines at `zoom` (1.4 at 140%; PX2-N1). `autoSizeRename` sets `height:
+/// scrollHeight + 2` (`EntryName.svelte:167-168`, `box-sizing:
+/// border-box`). `scrollHeight` is the padding box (the lines and 2px
+/// padding above and below) snapped to whole device pixels and reported in
+/// CSS px the way WebKit's `adjustForAbsoluteZoom` does: zoomed in, one
+/// device pixel more, divided by the zoom, then truncated after a 0.01
+/// nudge (`roundForImpreciseConversion`). So at 140% one line is 24px, two
+/// 43 and three 61 (33.6, 60.2 and 85.4 device px: the parity run's boxes
+/// fill 31, 58 and 83 device rows inside their 1px edges); at 100% 24, 42
+/// and 61. A broken zoom counts as 100%.
+pub fn tile_rename_box_height(rows: usize, zoom: f32) -> f32 {
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    let padding_box = rows.max(1) as f32 * RENAME_TILE_LINE + 2.0 * RENAME_PAD_Y;
+    let device = (padding_box * zoom).round();
+    let scroll_height = if zoom == 1.0 {
+        device
+    } else {
+        let device = if zoom > 1.0 { device + 1.0 } else { device };
+        (device / zoom + 0.01).floor()
+    };
+    scroll_height + 2.0 * RENAME_EDGE
+}
 /// The Tiles box's width bounds (`autoSizeRename`'s `MIN`, `MAX`).
 pub const RENAME_TILE_MIN: f32 = 64.0;
 pub const RENAME_TILE_MAX: f32 = 200.0;
@@ -242,6 +277,28 @@ mod tests {
             available_output_name("a.b.jpg", "_x", |_| true, 7),
             "a.b_x_7.jpg"
         );
+    }
+
+    /// PX2-N1: `height: scrollHeight + 2`, with WebKit's zoomed
+    /// `scrollHeight` (literal values from `EntryName.svelte:167-168` and
+    /// the 18.2px line plus 2px padding each side).
+    #[test]
+    fn a_tiles_rename_box_is_its_scroll_height_plus_its_edges() {
+        // 100%: 22.2 -> 22, 40.4 -> 40, 58.6 -> 59 (+ 2).
+        assert_eq!(tile_rename_box_height(1, 1.0), 24.0);
+        assert_eq!(tile_rename_box_height(2, 1.0), 42.0);
+        assert_eq!(tile_rename_box_height(3, 1.0), 61.0);
+        // 140%: 31.08 -> 31 -> 32/1.4 = 22.86 -> 22; 56.56 -> 57 -> 41;
+        // 82.04 -> 82 -> 59 (+ 2).
+        assert_eq!(tile_rename_box_height(1, 1.4), 24.0);
+        assert_eq!(tile_rename_box_height(2, 1.4), 43.0);
+        assert_eq!(tile_rename_box_height(3, 1.4), 61.0);
+        // No rows still draws one; a broken zoom is 100%.
+        assert_eq!(tile_rename_box_height(0, 1.4), 24.0);
+        assert_eq!(tile_rename_box_height(2, f32::NAN), 42.0);
+        assert_eq!(tile_rename_box_height(2, 0.0), 42.0);
+        // A huge draft grows with its rows, never overflowing.
+        assert!(tile_rename_box_height(10_000, 1.4).is_finite());
     }
 
     #[test]

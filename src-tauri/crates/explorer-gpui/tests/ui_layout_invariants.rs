@@ -692,11 +692,10 @@ fn the_rename_box_holds_its_invariants(cx: &mut TestAppContext) {
                             "{tag}: 64-200px: {:?}",
                             b.rect
                         );
-                        // The line is drawn at whole device px.
-                        let line = (naming::RENAME_TILE_LINE * z).round().max(1.0);
-                        let tall = 6.0 * z + line * b.lines.len() as f32;
+                        // WebKit's zoomed `scrollHeight + 2` (PX2-N1).
+                        let tall = naming::tile_rename_box_height(b.lines.len(), z) * z;
                         assert!(
-                            (b.rect.height() - tall).abs() <= 1.5,
+                            (b.rect.height() - tall).abs() <= 1.0,
                             "{tag}: as tall as its {} lines: {:?}",
                             b.lines.len(),
                             b.rect

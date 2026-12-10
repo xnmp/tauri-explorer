@@ -11,11 +11,12 @@ publish = false
 [workspace]
 exclude = ["vendor"]
 
-# gpui-pre 0.3.15 (gpui-kit's default GPUI) with one patch: FileDrop events
-# set mouse input modality (README § Third-party code).
-# gpui-base 0.12.0 (gpui-kit's input element) with one patch: a text area's
-# rows can be centred, and its placeholder can take its own colour (README
+# gpui-pre 0.3.15 (gpui-kit's default GPUI) with two patches: FileDrop events
+# set mouse input modality, and tests can read the painted shadows (README
 # § Third-party code).
+# gpui-base 0.12.0 (gpui-kit's input element) with one patch: a text area's
+# rows can be centred and take a set pitch, and its placeholder can take its
+# own colour (README § Third-party code).
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-base = { path = "vendor/gpui-base" }

@@ -94,6 +94,24 @@ impl EditField {
         each!(self, e => e.update(cx, |st, cx| st.set_value(value, window, cx)))
     }
 
+    /// How many rows the draft was last laid out in (one for a one-line
+    /// field).
+    pub fn rows(&self, cx: &App) -> usize {
+        match self {
+            EditField::Line(_) => 1,
+            EditField::Wrap(e) => e.read(cx).display_map().wrap_row_count().max(1),
+        }
+    }
+
+    /// The wrapping box's rows step exactly `pitch` apart (`line-height:
+    /// 1.4` at the zoom, unrounded: PX2-N2); the one-line field keeps its
+    /// line.
+    pub fn set_line_pitch(&self, pitch: Pixels, cx: &mut App) {
+        if let EditField::Wrap(e) = self {
+            e.update(cx, |st, cx| st.set_line_pitch(Some(pitch), cx));
+        }
+    }
+
     /// The draft as last laid out, one string per drawn line: the wrapping
     /// box's soft-wrapped rows, the one-line field's single line.
     pub fn drawn_lines(&self, cx: &App) -> Vec<String> {

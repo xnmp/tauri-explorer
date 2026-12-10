@@ -3722,7 +3722,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let state = self.state.read(cx);
-        let line_height = window.line_height();
+        // explorer-gpui patch: an exact row pitch (`set_line_pitch`).
+        let line_height = state.row_pitch(window);
 
         let mut style = Style::default();
         style.size.width = relative(1.).into();
@@ -3861,7 +3862,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             });
         }
 
-        let line_height = window.line_height();
+        let line_height = self.state.read(cx).row_pitch(window);
         let token_elements = self.measure_tokens(
             (text_width - RIGHT_MARGIN).max(px(1.)),
             line_height,
@@ -4551,7 +4552,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         }
 
         // Paint multi line text
-        let line_height = window.line_height();
+        let line_height = self.state.read(cx).row_pitch(window);
         let origin = bounds.origin;
 
         let active_line_color = editor_style

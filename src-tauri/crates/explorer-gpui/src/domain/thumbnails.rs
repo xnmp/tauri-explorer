@@ -97,6 +97,16 @@ pub const TILE_ICON_GAP: f32 = 4.0;
 /// The tile's bottom border, its selection underline (`SELECTION_BAR`).
 /// Part of the tile's height: the WebView's `rowHeight` counts it too.
 pub const TILE_SELECTION_BAR: f32 = 3.0;
+/// The tile's transparent top edge (`.tile-item { border: 1px solid
+/// transparent }`, `TileSurface.svelte:63`): the icon and name sit this
+/// much below the top padding (PX-T1).
+pub const TILE_TOP_EDGE: f32 = 1.0;
+/// The name's own top padding inside its block (`.name-tiles {
+/// padding-top: 1px }`, `EntryNameLabel.svelte:89`).
+pub const TILE_NAME_PAD_TOP: f32 = 1.0;
+/// One line of a tile's name: 13px at `line-height: 1.4`
+/// (`EntryNameLabel.svelte:86`).
+pub const TILE_NAME_LINE: f32 = 13.0 * 1.4;
 
 /// One tile size's geometry (`tileLayout`), as the Tiles grid lays it out.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -131,6 +141,27 @@ impl TileLayout {
     /// The icon square in px.
     pub fn icon(&self) -> f32 {
         self.tile.display as f32
+    }
+
+    /// The tile's own box (PX-T1): its 1px top edge, paddings, icon, gap,
+    /// name block and 3px underline. `rowHeight` reserves only 2px of
+    /// border, so the box is 2px taller than [`TileLayout::height`] and
+    /// runs that far into the row gap (Small's 2px gap leaves rows
+    /// touching). A layout that clears the bar has a shorter box.
+    pub fn box_height(&self, bar: bool) -> f32 {
+        let bar = if bar { TILE_SELECTION_BAR } else { 0.0 };
+        self.pad_top
+            + self.icon()
+            + TILE_ICON_GAP
+            + TILE_NAME_BLOCK
+            + self.pad_bottom
+            + TILE_TOP_EDGE
+            + bar
+    }
+
+    /// The row pitch: `rowHeight` (the tile's reserved height and the gap).
+    pub fn row_pitch(&self) -> f32 {
+        self.height + self.gap
     }
 }
 
@@ -495,6 +526,26 @@ mod tests {
         assert_eq!(small.inset_x, 5.0);
         assert_eq!(large.inset_x, 9.0);
         assert_eq!(TileLayout::default().size, ThumbnailSize::Small);
+    }
+
+    /// PX-T1: a tile's box is `border-top 1px + padding + icon + 4 + 37 +
+    /// padding + border-bottom 3px` (`TileSurface.svelte:58-65`), 105px
+    /// for Small (as tall as its row: rows touch) and 131px for Medium
+    /// (4px between rows), while the pitch stays `rowHeight`.
+    #[test]
+    fn a_tiles_box_counts_its_top_edge_and_underline() {
+        let small = tile_layout(ThumbnailSize::Small);
+        assert_eq!(
+            small.box_height(true),
+            1.0 + 6.0 + 48.0 + 4.0 + 37.0 + 6.0 + 3.0
+        );
+        assert_eq!(small.box_height(true), 105.0);
+        assert_eq!(small.row_pitch(), 105.0);
+        let medium = tile_layout(ThumbnailSize::Medium);
+        assert_eq!(medium.box_height(true), 131.0);
+        assert_eq!(medium.row_pitch(), 135.0);
+        // Without the bar (Soft Cards, Hairline Ledger) only the edge stays.
+        assert_eq!(medium.box_height(false), 128.0);
     }
 
     #[test]

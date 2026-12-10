@@ -1382,6 +1382,47 @@ fn quick_open_rows_box_and_debug_block_follow_the_webview(cx: &mut TestAppContex
     }
 }
 
+/// PX4-N2 (`QuickOpen.svelte:620-641` `.debug-breakdown { font-family:
+/// monospace; font-size: 9px }`, its total an 11px `<b>`): WebKit sets the
+/// zoomed sizes as they are (12.6px and 15.4px at 140%), so each debug
+/// line is exactly 1.4 times as wide as at 100%. Rounding the sizes to
+/// whole pixels (13px, 15px) set the parts 3% wider and the total 3%
+/// narrower.
+#[gpui_kit::test]
+fn quick_open_debug_lines_scale_with_the_zoom_unrounded(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
+    let mut widths = Vec::new();
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        run(cx, &fx, CommandId::QuickOpen);
+        cx.simulate_input(fx.handle, "o");
+        cx.executor().advance_clock(Duration::from_millis(400));
+        settle(cx, &fx);
+        let lines = debug_lines(cx, &fx, "quick-open-debug-0".into());
+        assert!(lines.len() >= 2, "{zoom}%: {lines:?}");
+        widths.push(lines);
+        cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+            .unwrap();
+        settle(cx, &fx);
+    }
+    let (at100, at140) = (&widths[0], &widths[1]);
+    assert_eq!(
+        at100.iter().map(|l| &l.0).collect::<Vec<_>>(),
+        at140.iter().map(|l| &l.0).collect::<Vec<_>>(),
+        "the same lines at both zooms"
+    );
+    // Element bounds snap to whole pixels, so within 1px; a 9-glyph part
+    // was 2px over at 13px.
+    for (a, b) in at100.iter().zip(at140) {
+        let (text, a, b) = (&b.0, f32::from(a.1.size.width), f32::from(b.1.size.width));
+        assert!(
+            (b - a * 1.4).abs() <= 1.0,
+            "{text:?}: {b}px at 140%, want {} (1.4 x {a})",
+            a * 1.4
+        );
+    }
+}
+
 /// Opens the palette and gives it `n` Git targets, as a graph pane does
 /// (four rows per commit up to 50 commits, two per local branch and per
 /// stash, `Picker::set_git_targets`). Returns the picker and its row count.

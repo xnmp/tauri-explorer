@@ -539,8 +539,8 @@ impl Focusable for PaneView {
 
 /// The rename box's look (`.rename-input`), for whichever element draws it.
 /// `.rename-input`'s padding (across, down) and edge, design px.
-const RENAME_PAD: (f32, f32) = (6., 2.);
-const RENAME_EDGE: f32 = 1.;
+const RENAME_PAD: (f32, f32) = (6., naming::RENAME_PAD_Y);
+const RENAME_EDGE: f32 = naming::RENAME_EDGE;
 
 struct BoxLook {
     width: Pixels,
@@ -2477,9 +2477,12 @@ impl PaneView {
                     line: tk.px(naming::RENAME_LINE),
                     text: tk.px(13.),
                 },
+                // 13px type on an 18.2px line at the zoom, unrounded
+                // (PX2-N2): `tk.px` set 18px type on a 25px line at 140%,
+                // where WebKit sets 18.2 on 25.48.
                 EditPlacement::Tile => FieldLook::Wrapped {
-                    line: tk.px(naming::RENAME_TILE_LINE),
-                    text: tk.px(13.),
+                    line: px(naming::RENAME_TILE_LINE * tk.scale),
+                    text: px(13. * tk.scale),
                     wrap: tk.px(naming::RENAME_TILE_WRAP),
                     inner: tk.px(naming::rename_box_width(self.edit_text_width, true)
                         - naming::RENAME_BOX_CHROME),
@@ -2542,17 +2545,20 @@ impl PaneView {
             pad: (tk.px(RENAME_PAD.0), tk.px(RENAME_PAD.1)),
             edge_width: tk.px(RENAME_EDGE),
             edge,
-            radius: tk.px(4.),
+            radius: tk.px(naming::RENAME_RADIUS),
             fill: tk.c(|t| {
                 let crate::domain::theme::Rgba(r, g, b, _) = t.background;
                 crate::domain::theme::Rgba(r, g, b, 255)
             }),
             shadows: vec![
+                // `box-shadow: 0 0 0 1px`, zoomed and not snapped: 1.4px
+                // at 140%, which with the 1px edge reads as WebKit's 3px
+                // ring (PX2-N1); `tk.px` rounded it to 1.
                 BoxShadow {
                     color: edge,
                     offset: point(px(0.), px(0.)),
                     blur_radius: px(0.),
-                    spread_radius: tk.px(1.),
+                    spread_radius: px(tk.scale),
                     inset: false,
                 },
                 BoxShadow {
@@ -2615,6 +2621,8 @@ impl PaneView {
             // at its old width's offset, jumping sideways (RN).
             EditPlacement::Tile => {
                 let box_width = f32::from(width);
+                let rows = field.rows(cx);
+                field.set_line_pitch(px(naming::RENAME_TILE_LINE * tk.scale), cx);
                 let at = self.tile_edit_left.clone();
                 let list = self.list_bounds.clone();
                 div()
@@ -2640,6 +2648,8 @@ impl PaneView {
                                 .absolute()
                                 .top(-tk.px(2.))
                                 .left_0()
+                                // `height: scrollHeight + 2` (PX2-N1).
+                                .h(px(naming::tile_rename_box_height(rows, tk.scale) * tk.scale))
                                 .into_any_element(),
                             Some(at),
                         ))

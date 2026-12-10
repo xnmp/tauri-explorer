@@ -1503,8 +1503,11 @@ fn a_long_tiles_rename_wraps_between_words(cx: &mut TestAppContext) {
     keys(cx, &fx, "f2");
     let p = pane(cx, &fx);
     let one = find(cx, &fx, "rename-editor").unwrap();
-    let line = one.size.height - px(2. * 2. + 2.);
-    assert!(near(line, px(18.2), 0.5), "a 1.4 line at 13px: {one:?}");
+    assert!(near(one.size.height, px(24.), 0.5), "one row: {one:?}");
+    // `autoSizeRename` (`EntryName.svelte:167-168`): `scrollHeight + 2`,
+    // the rows at 13px * 1.4 plus 2px padding each side, rounded, then
+    // the 1px edges.
+    let tall_as = |rows: usize| px((rows as f32 * 18.2 + 4.).round() + 2.);
     // The stem is selected: typing replaces it, `.png` stays.
     for ch in "summer holiday photos from the old lake house".chars() {
         type_one_frame(cx, &fx, ch);
@@ -1516,11 +1519,7 @@ fn a_long_tiles_rename_wraps_between_words(cx: &mut TestAppContext) {
             "{ch:?}: drawn in its place on the keystroke's own frame"
         );
         assert!(
-            near(
-                now.size.height,
-                one.size.height + line * (lines.len() - 1) as f32,
-                1.0
-            ),
+            near(now.size.height, tall_as(lines.len()), 0.5),
             "{ch:?}: as tall as its lines: {now:?} for {lines:?}"
         );
         assert!(near(now.center().x, one.center().x, 0.5), "{ch:?}: centred");
@@ -1542,11 +1541,7 @@ fn a_long_tiles_rename_wraps_between_words(cx: &mut TestAppContext) {
     let tall = find(cx, &fx, "rename-editor").unwrap();
     assert!(lines.len() > 12, "{} lines", lines.len());
     assert!(
-        near(
-            tall.size.height,
-            one.size.height + line * (lines.len() - 1) as f32,
-            1.0
-        ),
+        near(tall.size.height, tall_as(lines.len()), 0.5),
         "every line shows: {tall:?} for {} lines",
         lines.len()
     );
@@ -1702,6 +1697,195 @@ fn a_space_typed_at_a_full_tiles_rename_row_hangs(cx: &mut TestAppContext) {
         }
         keys(cx, &fx, "escape");
     }
+}
+
+// ── Tiles geometry and the rename box (batch TILES) ─────────────────────
+
+/// Records a mismatch instead of stopping, so one run lists every
+/// measurement that is off.
+macro_rules! check {
+    ($bad:expr, $ok:expr, $($msg:tt)+) => {
+        let ok: bool = $ok;
+        if !ok {
+            $bad.push(format!($($msg)+));
+        }
+    };
+}
+
+/// The bounds of every text line drawn under `scope`, top to bottom.
+fn line_boxes(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<Bounds<Pixels>> {
+    let want = gpui_kit::ElementId::from(SharedString::from(scope.to_string()));
+    let mut lines: Vec<Bounds<Pixels>> = with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .map(|t| t.bounds())
+            .collect()
+    });
+    lines.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+    lines
+}
+
+/// PX-T1 (`TilesView.svelte:91` `viewportPadding="8px"`;
+/// `TileSurface.svelte:58-65` `.tile-item { padding: var(--tile-padding);
+/// border: 1px solid transparent; border-bottom-width: 3px }`;
+/// `tile-layout.ts:120-136` Small: padding 6px 4px 6px, gap 2px, 48px icon;
+/// `EntryNameLabel.svelte:77-90` `.name-tiles { padding-top: 1px;
+/// line-height: 1.4 }` at 13px; `TileSurface.svelte:78-85` the 37px name
+/// block): the grid starts 8px down the list; a Small tile's box is
+/// 1 + 6 + 48 + 4 + 37 + 6 + 3 = 105px, and rows step `rowHeight` (103px
+/// plus the 2px gap); the name's first line starts 1 + 6 + 48 + 4 + 1 =
+/// 60px into the tile and the next 18.2px below it, at both zooms.
+#[gpui_kit::test]
+fn tiles_sit_where_the_webview_lays_out_their_box_and_name(cx: &mut TestAppContext) {
+    let mut bad = Vec::new();
+    for zoom in [100f64, 140.] {
+        let z = zoom as f32 / 100.;
+        let fx = fixture_with(
+            cx,
+            |root| {
+                for i in 0..30 {
+                    fs::write(root.join(format!("hylian-crest-{i:02}.png")), "x").unwrap();
+                }
+            },
+            (1100., 640.),
+            |s| s.zoom_level = zoom,
+        );
+        run(cx, &fx, CommandId::ViewTiles);
+        let list = list_box(cx, &fx);
+        let first = entry(cx, &fx, "hylian-crest-00.png").expect("the first tile");
+        check!(
+            bad,
+            near(first.top() - list.top(), px(8. * z), 0.5),
+            "{zoom}%: the grid starts 8px down: {first:?} in {list:?}"
+        );
+        check!(
+            bad,
+            near(first.size.height, px(105. * z), 0.75),
+            "{zoom}%: a Small tile's box is 105px: {first:?}"
+        );
+        let below = (1..30)
+            .map(|i| entry(cx, &fx, &format!("hylian-crest-{i:02}.png")).expect("a tile"))
+            .find(|b| b.top() > first.top())
+            .expect("a second row");
+        check!(
+            bad,
+            near(below.top() - first.top(), px(105. * z), 0.5),
+            "{zoom}%: rows step 105px: {first:?} then {below:?}"
+        );
+        let path = s(&fx.root.join("hylian-crest-00.png"));
+        let lines = line_boxes(cx, &fx, &format!("tile-name-{path}"));
+        assert_eq!(lines.len(), 2, "{zoom}%: the name wraps to two lines");
+        let line = 18.2 * z;
+        // A line's text is centred in its 18.2px box.
+        let first_box_top = lines[0].center().y - px(line / 2.);
+        check!(
+            bad,
+            near(first_box_top - first.top(), px(60. * z), 0.5),
+            "{zoom}%: the name starts 60px into its tile: {lines:?} in {first:?}"
+        );
+        check!(
+            bad,
+            near(lines[1].top() - lines[0].top(), px(line), 0.25),
+            "{zoom}%: the name's lines are 18.2px apart: {lines:?}"
+        );
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// PX-T1, PX2-N1, PX2-N2 (`EntryName.svelte:294-307` `.rename-input {
+/// padding: 2px 6px; border: 1px solid accent; border-radius:
+/// var(--radius-sm); box-shadow: 0 0 0 1px accent }`, `+page.svelte:399`
+/// `--radius-sm: 8px`; `:346-366` `.tile-rename { line-height: 1.4 }` at
+/// 13px; `:151-198` `autoSizeRename` sets the height to `scrollHeight + 2`):
+/// the Tiles rename box's rows are 18.2px apart; it is 24px tall for one
+/// row and 42px (100%) or 43px (140%, WebKit's zoomed `scrollHeight`
+/// rounds up) for two; its corners are 8px; its ring is 1px outside it.
+#[gpui_kit::test]
+fn the_tiles_rename_box_has_the_webviews_height_ring_and_pitch(cx: &mut TestAppContext) {
+    let mut bad = Vec::new();
+    for (zoom, one, two) in [(100f64, 24f32, 42f32), (140., 24., 43.)] {
+        let z = zoom as f32 / 100.;
+        let fx = crest_fixture(cx, zoom);
+        run(cx, &fx, CommandId::ViewTiles);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "crest");
+        assert_eq!(edit_lines(cx, &p).len(), 1, "{zoom}%: one row");
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        check!(
+            bad,
+            near(box_.size.height, px(one * z), 0.5),
+            "{zoom}%: one row is {one}px tall: {box_:?}"
+        );
+
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let scaled = |v: Pixels| f32::from(v) * scale;
+        let frame = quads
+            .iter()
+            .rev()
+            .find(|q| {
+                (q.bounds.origin.x.0 - scaled(box_.left())).abs() < 1.0
+                    && (q.bounds.origin.y.0 - scaled(box_.top())).abs() < 1.0
+                    && (q.bounds.size.width.0 - scaled(box_.size.width)).abs() < 1.0
+                    && q.border_widths.top.0 > 0.0
+            })
+            .expect("the box's bordered frame");
+        check!(
+            bad,
+            (frame.corner_radii.top_left.0 - 8. * z * scale).abs() < 0.75,
+            "{zoom}%: the corners are 8px, not {}",
+            frame.corner_radii.top_left.0 / scale / z
+        );
+        let shadows = with_window(cx, &fx, |w, _| w.painted_shadows());
+        let ring = shadows
+            .iter()
+            .filter(|sh| sh.blur_radius.0 == 0.0)
+            .find(|sh| {
+                let b = sh.shape_bounds;
+                b.origin.x.0 <= scaled(box_.left())
+                    && b.origin.y.0 <= scaled(box_.top())
+                    && (b.origin.x.0 - scaled(box_.left())).abs() < 4.0 * z * scale
+                    && (b.origin.y.0 - scaled(box_.top())).abs() < 4.0 * z * scale
+            })
+            .expect("the box's ring");
+        // The ring paints whole device pixels outward (`cover_bounds`):
+        // CSS's 1px ring is 1.4 device px at 140%, which covers 2.
+        let outset = scaled(box_.left()) - ring.shape_bounds.origin.x.0;
+        check!(
+            bad,
+            near(px(outset), px((z * scale).ceil()), 0.01),
+            "{zoom}%: the ring sits {} device px outside the box, not {outset}",
+            (z * scale).ceil()
+        );
+
+        type_text(cx, &fx, " of the hyrule royal family");
+        let rows = edit_lines(cx, &p);
+        assert_eq!(rows.len(), 2, "{zoom}%: two rows: {rows:?}");
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        check!(
+            bad,
+            near(box_.size.height, px(two * z), 0.5),
+            "{zoom}%: two rows are {two}px tall: {box_:?}"
+        );
+        let first = p
+            .read_with(cx, |p, cx| p.edit_range_bounds(0..1, cx))
+            .expect("laid out");
+        let second = p
+            .read_with(cx, |p, cx| {
+                p.edit_range_bounds(rows[0].len()..rows[0].len() + 1, cx)
+            })
+            .expect("laid out");
+        check!(
+            bad,
+            near(second.top() - first.top(), px(18.2 * z), 0.25),
+            "{zoom}%: rows are 18.2px apart: {first:?} then {second:?}"
+        );
+        keys(cx, &fx, "escape");
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 /// TXT-R2: the Tiles box is the WebView's `<textarea>`, whose 1px edge and
@@ -4351,6 +4535,150 @@ fn the_submenu_flip_scenes_hover_lands_on_the_list_row(cx: &mut TestAppContext) 
     assert!(
         near_px(sub.bottom(), f32::from(list_row.bottom()) + 6. * 1.2, 1.5),
         "flipped up, its bottom 6px below the row's: {sub:?} {list_row:?}"
+    );
+}
+
+/// The caret's quads inside `inside`: thin and at least a line tall.
+fn caret_quads(cx: &mut TestAppContext, fx: &Fixture, inside: Bounds<Pixels>) -> usize {
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    quads
+        .iter()
+        .filter(|q| {
+            let (x, y) = (q.bounds.origin.x.0 / scale, q.bounds.origin.y.0 / scale);
+            let (w, h) = (
+                q.bounds.size.width.0 / scale,
+                q.bounds.size.height.0 / scale,
+            );
+            w > 0.0
+                && w <= 3.0
+                && h >= 12.0
+                && inside.contains(&point(px(x), px(y)))
+                && inside.contains(&point(px(x + w), px(y + h - 0.5)))
+        })
+        .count()
+}
+
+/// TXT-R5: a focused field draws its caret only while its window is active:
+/// deactivation blurs the input, whose blur stops the blink
+/// (`InputBaseState::on_blur`), and `show_cursor` needs an active window.
+/// GPUI's Wayland window is active only while it holds the seat's keyboard
+/// focus (gpui-pre-linux `wl_keyboard` Enter/Leave), which the parity cage
+/// withdraws each time a `wtype` call's virtual keyboard goes away, so
+/// every capture after typing showed no caret: the window was inactive,
+/// not the blink between two phases. The rename stays open meanwhile, and
+/// the caret is back as soon as the window is active again.
+#[gpui_kit::test]
+fn a_focused_rename_draws_its_caret_only_in_an_active_window(cx: &mut TestAppContext) {
+    let fx = crest_fixture(cx, 140.);
+    // A steady caret, so the blink's phase cannot hide it (the test
+    // executor runs the blink's timers while it settles).
+    cx.update(|cx| {
+        gpui_kit::base::Theme::global_mut(cx).cursor_blink =
+            gpui_kit::base::input::CursorBlink::steady();
+    });
+    run(cx, &fx, CommandId::ViewTiles);
+    select_name(cx, &fx, "hylian-crest.png");
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "crest");
+    let box_ = find(cx, &fx, "rename-editor").expect("the box");
+    assert_eq!(caret_quads(cx, &fx, box_), 1, "active: one caret");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "rename-editor").is_some(),
+        "the rename stays open while the window is away"
+    );
+    assert_eq!(caret_quads(cx, &fx, box_), 0, "inactive: no caret");
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(caret_quads(cx, &fx, box_), 1, "active again: the caret");
+}
+
+/// NV2-P2: the `context-menu-submenu-flip` scene's input as the cage
+/// delivers it to the release build. The view is switched by keys (the
+/// palette, through wtype), after which the compositor drops the seat's
+/// keyboard and the window goes inactive (GPUI's Wayland activity is its
+/// keyboard focus); each `parityctl pointer` call is its own virtual
+/// pointer, so the right-click's pointer leaves the window when that call
+/// ends and the next call's pointer enters it afresh. Small tiles (the
+/// scene's default) at 120% in a 1600x1000 window. The hover still lands
+/// on List and opens its submenu: the menu's geometry, a stale first move
+/// and the window's activity do not move the hover a row down.
+#[gpui_kit::test]
+fn the_submenu_flip_scenes_hover_survives_the_cages_device_churn(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join(name(0)), "x").unwrap();
+        },
+        (1600., 1000.),
+        |s| {
+            s.zoom_level = 120.;
+            s.folder_peek = false;
+        },
+    );
+    run(cx, &fx, CommandId::ViewTiles);
+    keys(cx, &fx, "escape");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    let send = |cx: &mut TestAppContext, event: gpui_kit::PlatformInput| {
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(event, cx);
+        });
+        settle(cx, &fx);
+    };
+    let moved = |at: Point<Pixels>| {
+        gpui_kit::MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    let corner = point(px(1200.), px(520.));
+    send(cx, moved(corner));
+    send(
+        cx,
+        gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Right,
+            position: corner,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    send(
+        cx,
+        gpui_kit::MouseUpEvent {
+            button: gpui_kit::MouseButton::Right,
+            position: corner,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    assert!(find(cx, &fx, "popup-menu").is_some(), "the menu opens");
+    send(
+        cx,
+        gpui_kit::MouseExitEvent {
+            position: corner,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+    let ix = row_of(cx, &fx, "popup-menu", "List");
+    let list_row = with_window(cx, &fx, |w, _| w.within("popup-menu").find(ix).bounds());
+    let (first, hover) = (point(px(1300.), px(761.)), point(px(1300.), px(802.)));
+    assert!(list_row.contains(&hover), "{hover:?} on List {list_row:?}");
+    send(cx, moved(first));
+    send(cx, moved(hover));
+    assert!(
+        find(cx, &fx, "list-submenu").is_some(),
+        "the List submenu opens under the pointer at {hover:?}"
     );
 }
 

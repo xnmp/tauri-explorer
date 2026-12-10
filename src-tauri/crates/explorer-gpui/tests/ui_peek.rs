@@ -880,11 +880,13 @@ fn a_stacked_tiles_panel_joins_its_parent_tile_through_a_ribbon(cx: &mut TestApp
     let below = bounds(cx, &fx, id("tile-panel", &alpha));
     let ribbon = bounds(cx, &fx, id("tile-ribbon", &big));
     let outline = bounds(cx, &fx, id("tile-outline", &big));
-    // From the parent tile's bottom edge to the label's top edge.
-    assert!(
-        near(ribbon.top(), tile.bottom(), 1.0),
-        "{ribbon:?} {tile:?}"
-    );
+    // From the parent tile's row bottom (`rowTop + tileHeight`,
+    // `tile-panel-outline.ts:192`; `tileHeight = rowHeight - gap`,
+    // `tile-panels.ts:519`: 103px for Small) to the label's top edge. The
+    // tile's box runs 2px further (its 1px top edge and 3px underline,
+    // `TileSurface.svelte:58-65`), as in the WebView.
+    let row_bottom = tile.top() + px(103.);
+    assert!(near(ribbon.top(), row_bottom, 1.0), "{ribbon:?} {tile:?}");
     assert!(
         near(ribbon.bottom(), label.top(), 1.0),
         "{ribbon:?} {label:?}"
@@ -902,7 +904,7 @@ fn a_stacked_tiles_panel_joins_its_parent_tile_through_a_ribbon(cx: &mut TestApp
     assert!(channel >= below.right() + px(11.), "{ribbon:?} {below:?}");
     // The panel's turn of the row leaves room for the bend above alpha's panel.
     assert!(
-        below.top() - tile.bottom() >= px(76. - 1.),
+        below.top() - row_bottom >= px(76. - 1.),
         "{tile:?} {below:?}"
     );
     // One contour: the parent highlight round the tile down to the panel.
@@ -2687,8 +2689,9 @@ fn an_above_tiles_band_near_the_top_moves_its_row_down_by_the_shortfall(cx: &mut
     advance(cx, &fx, 300);
     let row = bounds(cx, &fx, tile.clone()).top();
     let p = bounds(cx, &fx, panel.clone());
-    // The panel's top is at the viewport's top (the grid's 6px padding)…
-    assert!(near(p.top(), grid.top() + px(6.), 1.0), "{p:?} {grid:?}");
+    // The panel's top is at the viewport's top (the grid's 8px padding,
+    // `TilePanelsView.svelte:191` `viewportPadding="8px"`)…
+    assert!(near(p.top(), grid.top() + px(8.), 1.0), "{p:?} {grid:?}");
     // …and the row sits right below it: it moved down by the shortfall.
     assert!(near(row, p.bottom() + px(BAND_GAP), 1.0), "{row:?} {p:?}");
     assert!(

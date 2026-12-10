@@ -389,6 +389,10 @@ function createSettingsStore() {
     if (!result.ok) return "unusable";
     const raw = result.data;
     const parsed = parseSettingsBlob(raw);
+    // Preview pane visibility is per-window (#2110): every window writes the
+    // shared file, so another window's toggle must not open or close this
+    // one's. The file value only seeds new windows through `init`.
+    if (parsed) parsed.settings.showPreviewPane = settings.showPreviewPane;
     const decision = decideConfigReload({
       raw,
       normalized: parsed ? JSON.stringify(persistedSettings(parsed.settings, parsed.extras)) : null,

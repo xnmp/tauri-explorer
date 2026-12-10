@@ -144,4 +144,11 @@ pointer clicks need a pause after the move. The output is sized by
 - Use real temp dirs and real git repos. Never mock git.
 - Fixtures go through the `ManualWatcher` and recording-launcher seams in
   `ui/app_state.rs`.
+- Every suite that can trash, delete or write user data includes
+  `tests/common` (`mod common;`): its sandbox sets private XDG homes before
+  `main`, in the temp dir where `tempfile` makes fixtures, so trash lands in
+  the private home trash. Never make a fixture on another filesystem
+  (`tempdir_in` elsewhere) in such a suite, and call
+  `common::sandbox::assert_trashed_privately` after a trash
+  (`docs/lessons/2022-gpui-tests-trash-topdir.md`).
 - The README lists the GPUI test gotchas.

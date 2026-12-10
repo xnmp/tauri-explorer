@@ -1810,6 +1810,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `tests/platform_image_crop.rs` — `model::image_crop::Native` against the native spec's fixtures: every format's saved pixels, EXIF-oriented PNG/JPEG/AVIF, replace, changed-source and bad-name refusals.
 - `tests/ui_language_models.rs` — Language models settings suite: profile edits and saves, conflict, check/test, write-only keys, test cancelled on close.
 - `tests/platform_ai_plugins.rs` — the shell's platform ports against the real shared services in a private XDG profile (loopback OpenAI-compatible fake, installed-package index).
+- `tests/common/sandbox.rs` — before `main` (a `ctor`), points every suite's XDG data/config/cache/state homes at a private folder in the temp dir, on the fixtures' filesystem, so a trashed fixture lands in the private home trash, never a topdir trash or the user's; `assert_trashed_privately` is the leak guard (`docs/lessons/2022-gpui-tests-trash-topdir.md`).
 - `tests/common/paint.rs` — the last frame's painted quads and a quad-shader model: which colour is on top at a point (title row and chrome suites).
 - `tests/common/mod.rs` — helpers shared by the headless suites, including settling on mutations still running on the platform runtime off GPUI's test scheduler.
 - `tests/ui_details_metadata.rs` — headless Length and Date opened columns suite (#995, #1525, #1526): values, sorting, renames/moves/deletes keeping Date opened current.

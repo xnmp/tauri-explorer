@@ -529,6 +529,9 @@ fn an_os_drop_of_our_own_drag_is_shared_with_its_window(cx: &mut TestAppContext)
         !fx.root.join("beta/zeta.md").exists(),
         "undone from the source window"
     );
+    // Undoing a copy trashes the copy: into the sandbox's trash only
+    // (`docs/lessons/2022-gpui-tests-trash-topdir.md`).
+    common::sandbox::assert_trashed_privately(&fx.root);
     assert!(source.is_file());
 
     // The drag is over: a later drop of the same file is another app's.

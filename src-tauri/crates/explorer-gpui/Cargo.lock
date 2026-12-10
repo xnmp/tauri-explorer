@@ -2537,6 +2537,7 @@ dependencies = [
  "blitz-traits",
  "chrono",
  "cpal",
+ "ctor",
  "dirs 7.0.0",
  "explorer-core",
  "explorer-platform",

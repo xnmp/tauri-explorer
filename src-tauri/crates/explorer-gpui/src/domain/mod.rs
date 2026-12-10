@@ -62,6 +62,7 @@ pub mod row_thumbnails;
 pub mod selection;
 pub mod settings;
 pub mod special_folders;
+pub mod spring_load;
 pub mod status;
 pub mod syntax;
 pub mod tab_reorder;

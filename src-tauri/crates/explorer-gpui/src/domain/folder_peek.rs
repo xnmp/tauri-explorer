@@ -57,6 +57,20 @@ impl ExpandedPaths {
         self.paths.get(path).copied()
     }
 
+    /// These open folders plus `temporary` ones (spring-loaded peeks, #1242),
+    /// which take ordinal 0: they never outrank a user peek for a watch, and
+    /// are never remembered as the user's.
+    pub fn with_temporary(&self, temporary: &[String]) -> std::borrow::Cow<'_, Self> {
+        if temporary.iter().all(|p| self.contains(p)) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut all = self.clone();
+        for path in temporary {
+            all.paths.entry(path.clone()).or_insert(0);
+        }
+        std::borrow::Cow::Owned(all)
+    }
+
     /// Paths in opening order.
     pub fn paths(&self) -> Vec<String> {
         let mut all: Vec<(&String, &u64)> = self.paths.iter().collect();

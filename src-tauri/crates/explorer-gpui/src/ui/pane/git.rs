@@ -262,7 +262,7 @@ impl PaneView {
     /// of repositories no open peek belongs to any more.
     pub(super) fn prune_peek_git(&mut self) {
         let state = &self.state;
-        self.git.peek.retain(|dir| state.is_expanded(dir));
+        self.git.peek.retain(|dir| state.is_open(dir));
         let roots = self.git.peek.roots();
         self.git.peek_watches.retain(|root, _| roots.contains(root));
     }

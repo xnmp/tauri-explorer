@@ -56,7 +56,7 @@ L:1236-git-palette-live-targets	lesson	1236: open palette with `Git:` misses Git
 L:1239-list-column-flow	lesson	List column flow (#1239, phase 2)	Vertical column-flow layout; synchronous ResizeObserver geometry	list view,columns,resize,scroll sideways	N/A-WEBVIEW	-	-	file-list-views
 L:1240-folder-peek-list	lesson	List cards (#1240, folder peek phase 3)	Peek cards in List; stable header node, each-block identity	peek,card,focus lost,rename blur	RULE	HONOURED-UNTESTED	-	folder-peek
 L:1241-folder-peek-tiles	lesson	Tiles panels (#1241, folder peek phase 4)	Tiles peek panels; row-group virtual items	peek,tiles,panel,virtualization	RULE	HONOURED-TESTED	-	folder-peek
-L:1242-folder-peek-spring-load	lesson	Spring-loaded peeks (#1242, folder peek phase 5)	Drag hover opens temporary peek, separate from expanded	drag hover,spring load,peek,watch eviction	RULE	FEATURE-NOT-PORTED	-	folder-peek
+L:1242-folder-peek-spring-load	lesson	Spring-loaded peeks (#1242, folder peek phase 5)	Drag hover opens temporary peek, separate from expanded	drag hover,spring load,peek,watch eviction	RULE	HONOURED-TESTED	-	folder-peek
 L:1244-preview-plain-text-colour	lesson	Plain text must not guess a syntax language (#1244)	highlight.js auto-detect colored licenses/logs	preview,license,wrong colours,syntax guess	RULE	HONOURED-TESTED	-	preview
 L:1245-preview-font-size	lesson	Markdown descendants must follow the preview font setting (#1245)	Hardcoded px in CSS for markdown code/tables	preview font,markdown,code size,tables	N/A-WEBVIEW	-	-	preview
 L:1246-selectable-icon-packs	lesson	Selectable file icon packs	SVG icon cutout dark on dark; screenshot scale	icon,TS badge,dark tile,pixel assertion	N/A-WEBVIEW	-	-	themes-zoom
@@ -64,7 +64,7 @@ L:1254-native-git-watch-readiness	lesson	1254 — Native Git-watch readiness use
 L:1255-minimal-icon-color-assertion	lesson	Assert glyph colors through the file-icon slot	Test selector race on placeholder replacement	flaky,icon colour,video tile	N/A-INFRA	-	-	thumbnails
 L:1260-peek-overflow-ancestor-notifications	lesson	1260 — An evicted peek can receive an ancestor refresh	Lease-less peek refreshed via ancestor watch event	peek,watcher,refresh,windows modify	RULE	HONOURED-TESTED	-	folder-peek
 L:1267-thumbnail-cache-key-shape	lesson	#1267: thumbnail-cache invalidation never matched	Cache key shape mismatch; paths with colons	thumbnail stale,crop,cache,colon path	SHARED-BACKEND	SHARED	-	thumbnails
-L:1269-spring-load-gesture-identity	lesson	#1269: spring-load follow-ups	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	FEATURE-NOT-PORTED	-	folder-peek
+L:1269-spring-load-gesture-identity	lesson	#1269: spring-load follow-ups	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	HONOURED-TESTED	-	folder-peek
 L:1270-command-palette-late-registrations	lesson	1270: command palette misses commands registered after it opens	Plain Map not reactive; revision write loop	palette,plugin commands,late registration	DUP	-	-	palette-commands
 L:1275-tiles-motion-test-clock	lesson	Tiles motion sampling must use controlled time	rAF-throttled animation probe flaky	flaky,animation,webkit,height samples	N/A-INFRA	-	-	folder-peek
 L:1281-merge-base-jump-filter-reload-race	lesson	1281: a debounced path-filter reload retired the merge-base jump	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	HONOURED-TESTED	-	git-graph
@@ -744,7 +744,7 @@ C:91059588c	commit	fix: place caretless Details Open action at the Name column's
 C:f2f5b3a0c	commit	fix: magnify HTML previews instead of reflowing them on zoom (#1361) (#1363)	Frame laid out at pane/scale reflows responsive pages	html zoom,reflow,scrollbars,narrow dock	RULE	HONOURED-TESTED	-	preview
 C:6a4d26aa4	commit	fix: restore accent-edge row selection; keep clicks off the keyboard ring (#1351)	Script focus inherits :focus-visible after keyboard use	click,focus ring,selected row,macos	RULE	HONOURED-TESTED	-	keyboard-focus
 C:35d91d2be	commit	fix: verify list peek can collapse after full expansion (#1337)	list peek collapse after full expansion	peek,collapse,list	RULE	HONOURED-TESTED	-	folder-peek
-C:7a323751a	commit	fix: refine folder peeks and Preview content (#1326)	folder peek and preview content refinements	peek,folder,preview	RULE	FEATURE-NOT-PORTED	-	folder-peek
+C:7a323751a	commit	fix: refine folder peeks and Preview content (#1326)	folder peek and preview content refinements	peek,folder,preview	RULE	HONOURED-TESTED	-	folder-peek
 C:5ea389e46	commit	fix: add hover navigation to caretless folder peeks (#1316) (#1321)	Hover Open button for caretless peek rows	open folder,mouse,hover button,peek	RULE	HONOURED-UNTESTED	-	folder-peek
 C:7aec0e7fe	commit	fix: remove bounding boxes from List folder peeks (#1311) (#1315)	Decorative CSS pseudo-elements boxed peek cards	list peek,box,border,visual	N/A-WEBVIEW	-	-	folder-peek
 C:5ce57099c	commit	fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313)	Obsolete saved override shadows new default chord	alt+m t,terminal,sidebar,wrong shortcut	RULE	HONOURED-UNTESTED	-	keybindings
@@ -753,7 +753,7 @@ C:186ea0486	commit	fix: solid selected tint on an open Tiles folder so axe can m
 C:1a1503a20	commit	fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296)	CSS borders/outline for peek tab	tiles,peek,selected tab,focus ring	RULE	HONOURED-UNTESTED	-	folder-peek
 C:8926fb8a6	commit	fix: route post-dragend native drops to their captured target (#1283) (#1287)	post-dragend native drop to captured target	drop,dragend,native,webview	N/A-WEBVIEW	-	-	dnd
 C:afe5cc888	commit	fix: cancel pending path-filter reload when merge-base jump starts (#1281) (#1286)	Reload cancels in-flight merge-base lookup	merge base,jump,path filter,race	RULE	HONOURED-TESTED	-	git-graph
-C:af653188c	commit	fix: spring-load gesture identity, lost-Leave fallback and late-drop routing (#1269) (#1282)	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	FEATURE-NOT-PORTED	-	folder-peek
+C:af653188c	commit	fix: spring-load gesture identity, lost-Leave fallback and late-drop routing (#1269) (#1282)	Gesture identity across drag session, lost Leave	spring load,drag,peek closes,lost leave	RULE	HONOURED-TESTED	-	folder-peek
 C:7d4fb2285	commit	fix: thumbnail-cache invalidation and rename match real cache keys (#1267) (#1276)	Cache key shape mismatch; paths with colons	thumbnail stale,crop,cache,colon path	SHARED-BACKEND	SHARED	-	thumbnails
 C:3b787b13c	commit	fix: open command palette tracks late plugin command registrations (#1270) (#1271)	Plain Map not reactive; revision write loop	palette,plugin commands,late registration	DUP	-	-	palette-commands
 C:d7ff25b27	commit	fix: make native peek overflow check follow ancestor notifications (#1260) (#1261)	Lease-less peek refreshed via ancestor watch event	peek,watcher,refresh,windows modify	RULE	HONOURED-TESTED	-	folder-peek

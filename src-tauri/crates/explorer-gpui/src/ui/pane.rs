@@ -53,6 +53,7 @@ mod list;
 mod marquee;
 mod miller;
 mod peek;
+mod spring;
 mod thumbnail;
 mod tiles;
 
@@ -375,6 +376,8 @@ pub struct PaneView {
     bin_revision: u64,
     /// Folder Peek scans, watches and pointer state.
     peek: peek::PanePeek,
+    /// Spring-loaded peeks during a drag (#1242).
+    spring: spring::PaneSpring,
     /// Miller columns: ancestor listings, their watches and the width drag.
     miller: miller::PaneMiller,
     /// Watches on the folders whose tile previews are drawn.
@@ -509,6 +512,7 @@ impl PaneView {
             bin: RecycleBin::default(),
             bin_revision: 0,
             peek: peek::PanePeek::default(),
+            spring: spring::PaneSpring::default(),
             miller: miller::PaneMiller::new(AppState::dir_change_seq(cx)),
             preview_watches: Default::default(),
             loaded,
@@ -3104,7 +3108,7 @@ impl PaneView {
 
     /// Makes `el` a drop target that moves (or with the copy modifier,
     /// copies) dragged entries into `target`.
-    fn drop_into<E: InteractiveElement + StatefulInteractiveElement + Styled>(
+    fn drop_into<E: InteractiveElement + StatefulInteractiveElement + Styled + ParentElement>(
         &self,
         el: E,
         target: String,
@@ -3112,6 +3116,9 @@ impl PaneView {
     ) -> E {
         let restore_target = target.clone();
         let external_target = target.clone();
+        // While a drag runs, every drop target is a spring anchor for the
+        // folder it drops into (lesson 1242: identity, not geometry).
+        let el = self.spring_anchor(el, target.clone(), 0.0, cx);
         el.drag_over::<EntryDrag>(|s, _, _, cx| {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
         })
@@ -3872,6 +3879,7 @@ impl Render for PaneView {
         self.marquee.hits.borrow_mut().clear();
         self.marquee.header.set(None);
         let band = self.render_marquee(&tk, cx);
+        let spring = self.render_spring(cx);
         let body = match self.render_placeholder(&tk, cx) {
             _ if self.in_bin() => self.render_bin(&tk, cx),
             Some(p) => p,
@@ -3946,6 +3954,16 @@ impl Render for PaneView {
                 let dest = this.state.path().to_string();
                 this.restore_dropped(d, dest, w, cx);
             }))
+            .on_drag_move::<EntryDrag>(cx.listener(|this, e: &DragMoveEvent<EntryDrag>, _, cx| {
+                let paths = e.drag(cx).paths.clone();
+                this.spring_drag_move(e.event.position, e.bounds, &paths, cx)
+            }))
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                |this, e: &DragMoveEvent<ExternalPaths>, _, cx| {
+                    let paths = e.drag(cx).paths().to_vec();
+                    this.spring_drag_move(e.event.position, e.bounds, &paths, cx)
+                },
+            ))
             .on_drop(cx.listener(|this, d: &EntryDrag, w, cx| {
                 // The listed folder: skip what is already in it, and an
                 // ancestor (a Miller column's entry) that contains it.
@@ -4081,7 +4099,8 @@ impl Render for PaneView {
                 .size_full(),
             )
             .child(body)
-            .child(band);
+            .child(band)
+            .children(spring);
         // The commit graph replaces the file list while it is shown
         // (`git.showGraph`); the SCM panel stays beside it (#333).
         let main = match self.graph() {

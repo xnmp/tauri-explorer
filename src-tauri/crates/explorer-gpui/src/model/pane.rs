@@ -20,6 +20,7 @@ use crate::domain::paths;
 use crate::domain::preview::sibling_file_index;
 use crate::domain::row_thumbnails::RowMetrics;
 use crate::domain::selection::{Selection, VisibleRows};
+use crate::domain::spring_load::{self, SpringEvent, SpringState};
 use crate::domain::status::KindCounts;
 use crate::domain::thumbnails::TileLayout;
 use crate::model::peek::{self, PeekLoad, PeekSession, Tree};
@@ -289,7 +290,8 @@ impl PaneState {
         self.ai = Default::default();
         self.type_ahead.clear();
         // Expansions outlive navigation (paths are absolute); their listings
-        // are re-read on return.
+        // are re-read on return. Spring-loaded peeks do not (lesson 1242).
+        self.peek.spring = SpringState::default();
         self.peek.drop_filter_scan();
         self.peek.mark_all_stale();
         self.tree = None;
@@ -723,7 +725,9 @@ impl PaneState {
     /// shows. Remembered membership survives a capability of "none".
     fn rebuild_tree(&mut self) {
         let active = self.capability != PeekCapability::None
-            && (!self.peek.expanded.is_empty() || !self.effective_filter().trim().is_empty());
+            && (!self.peek.expanded.is_empty()
+                || !self.peek.spring.open.is_empty()
+                || !self.effective_filter().trim().is_empty());
         self.tree = match (&self.listing, active) {
             (Some(listing), true) if listing.path_wire() == self.path() => {
                 let manual = &self.manual_hidden;
@@ -868,6 +872,8 @@ impl PaneState {
             .as_ref()
             .map(|t| t.rows.open.clone())
             .unwrap_or_default();
+        // Spring-loaded peeks have no ordinal: they never take a user
+        // peek's watch (lesson 1242).
         folder_peek::choose_peek_watches(
             &reachable,
             &self.peek.expanded,
@@ -908,6 +914,34 @@ impl PaneState {
                 })
             }
         }
+    }
+
+    /// Steps the pane's spring-loaded peeks (#1242). Returns whether the
+    /// open temporary peeks changed (the tree was rebuilt).
+    pub fn spring(&mut self, event: SpringEvent) -> bool {
+        let next = spring_load::step(&self.peek.spring, event);
+        let changed = next.open != self.peek.spring.open;
+        self.peek.spring = next;
+        if changed {
+            self.rebuild_tree();
+        }
+        changed
+    }
+
+    /// The folder whose spring delay runs.
+    pub fn spring_pending(&self) -> Option<&str> {
+        self.peek.spring.pending.as_deref()
+    }
+
+    /// Whether `path` shows open: a user peek or a spring-loaded one.
+    pub fn is_open(&self, path: &str) -> bool {
+        self.is_expanded(path)
+            || (self.capability != PeekCapability::None && self.peek.spring.is_open(path))
+    }
+
+    /// Whether `path` is a spring-loaded (temporary) peek.
+    pub fn is_spring_open(&self, path: &str) -> bool {
+        self.peek.spring.is_open(path)
     }
 
     pub fn is_expanded(&self, path: &str) -> bool {

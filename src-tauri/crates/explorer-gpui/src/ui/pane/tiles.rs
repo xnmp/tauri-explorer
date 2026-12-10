@@ -235,7 +235,7 @@ impl PaneView {
         let texts = self.entry_texts(pos, now, cx)?;
         let selected = self.state.selection.is_selected(&texts.path);
         let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
-        let open = self.state.is_expanded(&texts.path);
+        let open = self.state.is_open(&texts.path);
         // An open folder's tile is its panel's tab (spec §9.3).
         let tab = self
             .tile_model_sides()
@@ -398,7 +398,7 @@ impl PaneView {
         if !is_dir || !self.carets_shown(cx) || !folder_peek::can_peek_at(capability, depth) {
             return None;
         }
-        let open = self.state.is_expanded(path);
+        let open = self.state.is_open(path);
         let side = open
             .then(|| {
                 self.tile_model_sides()
@@ -684,6 +684,33 @@ impl PaneView {
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child(m.clone().test_text(m))
             });
+        // `TilePanel.svelte`'s mask: an edge with tiles scrolled past it
+        // fades out. GPUI has no alpha mask, so the panel's surface fades
+        // in over the tiles instead (as the List card does).
+        let (fade_top, fade_bottom) = tile_panels::panel_fades(spec.content_height, b.height, top);
+        // Attached or stacked, the panel's surface is `pressed` over the
+        // pane (its outline's fill, or its own box).
+        let surface = tk.c(|t| t.pressed.over(t.background));
+        let fade = |edge: &str, bottom: bool| {
+            div()
+                .id(SharedString::from(format!("tile-panel-fade-{edge}-{path}")))
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(tk.px(crate::domain::list_flow::CARD_FADE))
+                .when(bottom, |d| d.bottom_0())
+                .when(!bottom, |d| d.top_0())
+                .bg(linear_gradient(
+                    if bottom { 180. } else { 0. },
+                    linear_color_stop(surface.opacity(0.), 0.),
+                    linear_color_stop(surface, 1.),
+                ))
+                .test_support()
+        };
+        let fades = [
+            fade_top.then(|| fade("top", false)),
+            fade_bottom.then(|| fade("bottom", true)),
+        ];
         let target = path.to_string();
         let scroll_path = path.to_string();
         let panel = div()
@@ -723,9 +750,18 @@ impl PaneView {
                 }
             }))
             .children(message)
-            .children(tiles);
+            .children(tiles)
+            .children(fades.into_iter().flatten());
         // A press in the panel between tiles is not the grid's background.
         let panel = self.claim_press(panel, cx);
+        // A temporary panel's gap to its tile belongs to no element: a
+        // bridge keeps it inside the peek (`[data-spring-bridge]`).
+        let panel = if self.state.is_spring_open(&target) {
+            let bridge = tile_panels::BAND_GAP * Tokens::get(cx).scale;
+            self.spring_anchor(panel, target.clone(), bridge, cx)
+        } else {
+            panel
+        };
         out.push(self.drop_into(panel, target, cx).into_any_element());
         if let Some((x0, width)) = b.label {
             out.push(self.stacked_label(spec, x0, width, group_top + b.top, tk, cx));
@@ -768,6 +804,10 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        // A temporary panel has no height of its own to remember.
+        if self.state.is_spring_open(path) {
+            return None;
+        }
         let range = model.grip_range(path)?;
         let edge = if b.side == BandSide::Above {
             group_top + b.top

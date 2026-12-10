@@ -16,6 +16,7 @@ use crate::domain::folder_peek::{
     FILTER_MAX_DEPTH, FILTER_MAX_DIRECTORIES, FILTER_MAX_ENTRIES, LOADING_DELAY,
 };
 use crate::domain::list_flow::ListPeekMemory;
+use crate::domain::spring_load::SpringState;
 use crate::domain::tile_panels::BandSide;
 
 /// Remembered listings of closed peeks kept for an instant reopen (#1509).
@@ -63,6 +64,10 @@ pub struct PeekSession {
     filter_scan: Option<FilterScan>,
     /// Open folders reachable at the last `loads`.
     reachable: std::collections::HashSet<String>,
+    /// Spring-loaded (temporary) peeks during a drag (#1242): projected into
+    /// the tree and its loads, never into `expanded`, list memory or tile
+    /// heights.
+    pub spring: SpringState,
 }
 
 impl PeekSession {
@@ -87,6 +92,11 @@ impl PeekSession {
             self.tile_sides.remove(path);
         }
         open
+    }
+
+    /// The folders the tree shows open: the user's and the spring-loaded.
+    pub fn open_folders(&self) -> std::borrow::Cow<'_, ExpandedPaths> {
+        self.expanded.with_temporary(&self.spring.open)
     }
 
     pub fn collapse_all(&mut self) {
@@ -183,17 +193,19 @@ impl PeekSession {
     }
 
     fn evict(&mut self) {
-        if self.listings.len() <= LISTING_CACHE + self.expanded.len() {
+        // Spring-loaded peeks are open too: their listings stay while shown.
+        let open = self.open_folders().into_owned();
+        if self.listings.len() <= LISTING_CACHE + open.len() {
             return;
         }
         let mut closed: Vec<(u64, String)> = self
             .listings
             .iter()
-            .filter(|(p, l)| !self.expanded.contains(p) && l.pending.is_none())
+            .filter(|(p, l)| !open.contains(p) && l.pending.is_none())
             .map(|(p, l)| (l.used, p.clone()))
             .collect();
         closed.sort();
-        let excess = self.listings.len() - (LISTING_CACHE + self.expanded.len());
+        let excess = self.listings.len() - (LISTING_CACHE + open.len());
         for (_, path) in closed.into_iter().take(excess) {
             self.listings.remove(&path);
         }
@@ -488,7 +500,7 @@ pub fn build_tree_in(
     let rows = folder_peek::flatten(
         &root_path,
         root_children,
-        &session.expanded,
+        &session.open_folders(),
         capability,
         filtered,
         |path| {

@@ -1586,6 +1586,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
 - `src/domain/settings.rs` — `Settings` (WebView `settings.json` keys, sanitize) and the Settings dialog rows: `SettingKey`, controls, sections, WebView labels, pure `with`/`get`, search matching.
 - `src/domain/special_folders.rs` — special-folder kinds ported from `special-folders.ts` (names, hues, GVfs Drive roots, Drive palette), bundled `icons/folder-glyphs/*.svg`, bottom-left badge boxes and the badge SVG fragment.
+- `src/domain/spring_load.rs` — spring-loaded Folder Peek state machine (#1242, `spring-load.ts`): 600ms delay, identity-based inside test, nested close, refusals (Tiles nesting, dragged folders), cap.
 - `src/domain/status.rs` — status-bar listing/selection summaries.
 - `src/domain/tab_reorder.rs` — tab drag-reorder (#1749): resting slots from the strip layout, `target_index` (slot under the pointer, nearer neighbour in a gap), live `shifts`, and the `TabDrag` press/drag/release gesture with its 5px threshold.
 - `src/domain/tab_strip.rs` — Chrome-style tab sizing (`layout`: 220px cap, 120px active floor, 32px icon target, icon-only under 64px, overflow), tab search admission and `filter_open_tabs`, edge-scroll speed, `reveal_delta`/`reveal_scroll` (#1705, #1881).
@@ -1681,6 +1682,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/ui/pane/list.rs` — List view: classic row-major grid (Folder Peek off) or the column flow with peek cards, "+N more"/Less, card grip and wheel, keyboard and reveal.
 - `src/ui/pane/marquee.rs` — marquee in the pane: records each entry's painted bounds and content mask, starts on a background press, window-level move/release/press listeners, re-hit after every frame (scroll), selection gesture for the preview, the band.
 - `src/ui/pane/peek.rs` — Folder Peek in the pane: capability sync, peek scans/watches/filter scans, toggles, two-step Escape, caret-less notice, carets, Open action, guides, Details status rows.
+- `src/ui/pane/spring.rs` — spring-loaded peeks in the pane: drag-move observations (row hits plus drop-target anchors and the Tiles gap bridge), the delay timer, and the drag's end after the drop.
 - `src/ui/pane/miller.rs` — Miller columns in the pane: the panel left of the list, column reads/probes off the UI thread, a watch per shown column, `AppState::dir_changes` re-reads, click to navigate, entry drags, entry and column-background drops, the right-edge resize.
 - `src/ui/pane/tiles.rs` — Tiles view: plain grid, or panels laid out by `domain::tile_panels` with painted tab-and-page outlines (`domain::tile_outline`), stacked labels, panel scrolling, spatial keys and reveal.
 - `src/ui/pane/thumbnail.rs` — a file's thumbnail in its icon box, shared by Tiles and by Details/List rows while row thumbnails are on (`ThumbnailImage.svelte`, `RowThumbnail.svelte`); Large/Extra Large folder tiles composite their images into the folder glyph.

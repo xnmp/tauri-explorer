@@ -1030,6 +1030,18 @@ pub fn resolve_tile_move(
     level.get(next).copied()
 }
 
+/// `panelFades`: which edges of a panel of `height` fade, its `content`
+/// scrolled to `scroll_top` (an edge with tiles scrolled past it).
+pub fn panel_fades(content: f32, height: f32, scroll_top: f32) -> (bool, bool) {
+    let max = (content - height.max(0.0)).max(0.0);
+    let top = if scroll_top.is_finite() {
+        scroll_top.clamp(0.0, max)
+    } else {
+        0.0
+    };
+    (top > 1.0, max - top > 1.0)
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1394,5 +1406,15 @@ mod tests {
         let top = m.panel_reveal_top("/r/0", last_row, 0.0);
         assert!((top - max).abs() < 0.01);
         assert_eq!(m.panel_reveal_top("/r/0", 0, top), 0.0);
+    }
+
+    #[test]
+    fn a_panel_fades_only_the_edges_with_tiles_scrolled_past() {
+        assert_eq!(panel_fades(100.0, 200.0, 0.0), (false, false), "it fits");
+        assert_eq!(panel_fades(500.0, 200.0, 0.0), (false, true));
+        assert_eq!(panel_fades(500.0, 200.0, 150.0), (true, true));
+        assert_eq!(panel_fades(500.0, 200.0, 300.0), (true, false));
+        assert_eq!(panel_fades(500.0, 200.0, 9999.0), (true, false), "clamped");
+        assert_eq!(panel_fades(500.0, 200.0, f32::NAN), (false, true));
     }
 }

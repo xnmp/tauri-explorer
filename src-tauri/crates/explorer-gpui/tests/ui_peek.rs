@@ -1519,3 +1519,324 @@ fn list_columns_are_offered_only_while_folder_peek_is_off(cx: &mut TestAppContex
         3
     );
 }
+
+// ── Spring-loaded peeks (#1242) ─────────────────────────────────────────────
+
+fn centre(cx: &mut TestAppContext, fx: &Fixture, el: SharedString) -> Point<Pixels> {
+    bounds(cx, fx, el).center()
+}
+
+fn held_move(cx: &mut TestAppContext, fx: &Fixture, to: Point<Pixels>) {
+    pointer(
+        cx,
+        fx,
+        MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+}
+
+fn move_onto(cx: &mut TestAppContext, fx: &Fixture, el: SharedString) {
+    let at = centre(cx, fx, el);
+    held_move(cx, fx, at);
+}
+
+/// Presses on `from` and drags to `to` without releasing.
+fn hold_drag(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    hover(cx, fx, from);
+    pointer(
+        cx,
+        fx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        held_move(
+            cx,
+            fx,
+            point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f),
+        );
+    }
+}
+
+fn release(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    pointer(
+        cx,
+        fx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+fn spring_open(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    pane(cx, fx, |p| p.peek.spring.open.clone())
+}
+
+/// `folder-peek-spring-load.spec.ts` "opens after 600ms and not before,
+/// without touching the expanded set or stored heights", "crossing from the
+/// folder into its peek keeps it open", "a drop on a file row inside the
+/// peek moves the file into the folder", and the drop ends the gesture: in
+/// Details, List and Tiles.
+#[gpui_kit::test]
+fn holding_a_drag_on_a_folder_springs_its_peek_open_and_a_drop_inside_lands_there(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(cx, |root| fs::write(root.join("tile.txt"), "t").unwrap());
+    let alpha = fx.root.join("alpha");
+    for (view, child, file) in [
+        (CommandId::ViewDetails, "entry", "notes.txt"),
+        (CommandId::ViewList, "list-card", "zeta.md"),
+        (CommandId::ViewTiles, "tile-panel", "tile.txt"),
+    ] {
+        run(cx, &fx, view);
+        let from = centre(cx, &fx, id("entry", &fx.root.join(file)));
+        let over = centre(cx, &fx, id("entry", &alpha));
+        hold_drag(cx, &fx, from, over);
+        advance(cx, &fx, 500);
+        assert!(
+            spring_open(cx, &fx).is_empty(),
+            "{view:?}: not before 600ms"
+        );
+        advance(cx, &fx, 150);
+        assert_eq!(spring_open(cx, &fx), [s(&alpha)], "{view:?}");
+        let surface = if child == "entry" {
+            id("entry", &alpha.join("one.txt"))
+        } else {
+            id(child, &alpha)
+        };
+        assert!(
+            find(cx, &fx, surface.clone()).is_some(),
+            "{view:?}: the peek shows"
+        );
+        assert!(
+            pane(cx, &fx, |p| p.peek.expanded.is_empty()
+                && p.peek.list.preferred_rows(&s(&alpha)).is_none()
+                && p.peek.list.stage(&s(&alpha)).is_none()
+                && p.peek.tile_heights.is_empty()),
+            "{view:?}: a temporary peek is never the user's"
+        );
+        if child == "tile-panel" {
+            // The gap between the tile and its panel belongs to no element:
+            // a bridge keeps the point inside the peek (lesson 1242).
+            let tile = bounds(cx, &fx, id("entry", &alpha));
+            let panel = bounds(cx, &fx, id("tile-panel", &alpha));
+            assert!(panel.top() > tile.bottom() + px(2.), "{tile:?} {panel:?}");
+            let gap = point(tile.center().x, (tile.bottom() + panel.top()) / 2.);
+            held_move(cx, &fx, gap);
+            assert_eq!(spring_open(cx, &fx), [s(&alpha)], "the band gap keeps it");
+        }
+        // Into the peek: it stays open, and the drop lands in its folder.
+        let inside = centre(cx, &fx, surface);
+        held_move(cx, &fx, inside);
+        assert_eq!(
+            spring_open(cx, &fx),
+            [s(&alpha)],
+            "{view:?}: inside keeps it"
+        );
+        release(cx, &fx, inside);
+        settle(cx, &fx);
+        assert!(alpha.join(file).is_file(), "{view:?}: dropped into alpha");
+        assert!(
+            spring_open(cx, &fx).is_empty(),
+            "{view:?}: the drop closes it"
+        );
+        assert!(find(cx, &fx, id("entry", &alpha.join("one.txt"))).is_none());
+    }
+}
+
+/// "crossing from the folder into its peek keeps it open; leaving both
+/// closes it", "a folder inside a temporary peek springs open in turn;
+/// leaving it keeps the outer peek", and a cancelled drag closes every one.
+#[gpui_kit::test]
+fn leaving_a_spring_peek_closes_it_and_nested_springs_close_with_their_outer(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    let inner = alpha.join("inner");
+    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
+    let to = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, to);
+    advance(cx, &fx, 650);
+    move_onto(cx, &fx, id("entry", &inner));
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha), s(&inner)]);
+    assert!(find(cx, &fx, id("entry", &inner.join("deep.txt"))).is_some());
+    // Back to the outer peek's rows: the inner one closes.
+    move_onto(cx, &fx, id("entry", &alpha.join("two.txt")));
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    // Out of both: everything closes.
+    let outside = centre(cx, &fx, id("entry", &fx.root.join("notes.txt")));
+    held_move(cx, &fx, outside);
+    assert!(spring_open(cx, &fx).is_empty());
+    // Spring again, then cancel (release where nothing takes the drop).
+    move_onto(cx, &fx, id("entry", &alpha));
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    held_move(cx, &fx, outside);
+    move_onto(cx, &fx, id("entry", &alpha));
+    release(cx, &fx, point(px(5.), px(5.)));
+    settle(cx, &fx);
+    assert!(spring_open(cx, &fx).is_empty(), "the drag's end closes it");
+    advance(cx, &fx, 700);
+    assert!(
+        spring_open(cx, &fx).is_empty(),
+        "no delay outlives the drag"
+    );
+    assert!(fx.root.join("zeta.md").is_file(), "nothing moved");
+    // Navigation drops a pane's temporary peeks (lesson 1242).
+    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
+    let to = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, to);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    run(cx, &fx, CommandId::GoUp);
+    assert!(spring_open(cx, &fx).is_empty(), "navigation clears them");
+    release(cx, &fx, point(px(5.), px(5.)));
+}
+
+/// "a folder inside a panel does not spring (panels do not nest)", "with
+/// Folder Peek off nothing springs open", and a dragged folder never
+/// springs open over itself.
+#[gpui_kit::test]
+fn panels_do_not_nest_and_nothing_springs_with_folder_peek_off(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let alpha = fx.root.join("alpha");
+    let inner = alpha.join("inner");
+    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
+    let to = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, to);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    move_onto(cx, &fx, id("entry", &inner));
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)], "panels do not nest");
+    release(cx, &fx, point(px(5.), px(5.)));
+    settle(cx, &fx);
+    // A folder dragged over itself.
+    run(cx, &fx, CommandId::ViewDetails);
+    let beta = centre(cx, &fx, id("entry", &fx.root.join("beta")));
+    hold_drag(cx, &fx, beta, point(beta.x + px(30.), beta.y));
+    advance(cx, &fx, 650);
+    assert!(spring_open(cx, &fx).is_empty(), "never over itself");
+    release(cx, &fx, point(px(5.), px(5.)));
+    settle(cx, &fx);
+    // Folder Peek off.
+    settings(cx, &fx, |s| s.folder_peek = false);
+    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
+    let to = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, to);
+    advance(cx, &fx, 650);
+    assert!(spring_open(cx, &fx).is_empty(), "Folder Peek off");
+    release(cx, &fx, point(px(5.), px(5.)));
+}
+
+/// Files dragged in from another application spring folders open too (the
+/// WebView's native receiver drives the same controller), and the drop
+/// inside the temporary peek copies into its folder; leaving the window
+/// closes it.
+#[gpui_kit::test]
+fn files_dragged_in_from_the_os_spring_a_folder_open(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    let outside = tempfile::tempdir().unwrap();
+    let source = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    fs::write(&source, "ext").unwrap();
+    let over = centre(cx, &fx, id("entry", &alpha));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+        position: over,
+        paths: gpui_kit::ExternalPaths([source.clone()].into_iter().collect()),
+    });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position: over });
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    let inside = centre(cx, &fx, id("entry", &alpha.join("one.txt")));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position: inside });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position: inside });
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(alpha.join("ext.txt")).ok().as_deref(),
+        Some("ext"),
+        "dropped into the temporary peek's folder"
+    );
+    assert!(spring_open(cx, &fx).is_empty());
+    // A drag that leaves the window closes its springs.
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+        position: over,
+        paths: gpui_kit::ExternalPaths([source.clone()].into_iter().collect()),
+    });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position: over });
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Exited);
+    settle(cx, &fx);
+    assert!(
+        spring_open(cx, &fx).is_empty(),
+        "leaving the window closes it"
+    );
+}
+
+/// `folder-peek-tiles.spec.ts` (RM-19): a Tiles panel fades the edges that
+/// have tiles scrolled past them, as the List card does; a panel that fits
+/// has none.
+#[gpui_kit::test]
+fn tiles_panel_edges_fade_only_where_tiles_are_scrolled_past(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        fs::create_dir(root.join("many")).unwrap();
+        for i in 0..60 {
+            fs::write(root.join(format!("many/m{i:02}.txt")), "").unwrap();
+        }
+    });
+    run(cx, &fx, CommandId::ViewTiles);
+    let many = fx.root.join("many");
+    click(cx, &fx, id("caret", &many));
+    let panel = bounds(cx, &fx, id("tile-panel", &many));
+    let bottom = bounds(cx, &fx, id("tile-panel-fade-bottom", &many));
+    assert!(
+        near(bottom.bottom(), panel.bottom(), 1.0),
+        "{bottom:?} {panel:?}"
+    );
+    assert!(near(bottom.size.height, px(28.), 0.5), "{bottom:?}");
+    assert!(find(cx, &fx, id("tile-panel-fade-top", &many)).is_none());
+    // Scrolled to its end: the top fades, the bottom does not.
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::ScrollWheelEvent {
+        position: panel.center(),
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        source: Default::default(),
+    });
+    settle(cx, &fx);
+    let top = bounds(cx, &fx, id("tile-panel-fade-top", &many));
+    assert!(near(top.top(), panel.top(), 1.0), "{top:?} {panel:?}");
+    assert!(find(cx, &fx, id("tile-panel-fade-bottom", &many)).is_none());
+    // A panel that fits has no fade.
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    assert!(find(cx, &fx, id("tile-panel", &alpha)).is_some());
+    assert!(find(cx, &fx, id("tile-panel-fade-bottom", &alpha)).is_none());
+    assert!(find(cx, &fx, id("tile-panel-fade-top", &alpha)).is_none());
+}

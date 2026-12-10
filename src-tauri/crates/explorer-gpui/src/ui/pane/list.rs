@@ -509,6 +509,10 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut out = Vec::new();
+        // A temporary card's height is never remembered (lesson 1242).
+        if self.state.is_spring_open(&card.path) {
+            return out;
+        }
         let rows = self.flow_rows();
         let content = card.content();
         let top = self.card_top(&card.path);

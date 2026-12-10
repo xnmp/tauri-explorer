@@ -3794,7 +3794,9 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let (display_text, text_color) = if is_empty {
             (
                 &Rope::from(placeholder.as_str()),
-                dim(state.editor_style.muted_foreground),
+                dim(state
+                    .placeholder_color
+                    .unwrap_or(state.editor_style.muted_foreground)),
             )
         } else if state.masked {
             (
@@ -4053,7 +4055,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
             line.align = if state.is_single_line() || state.is_code_editor() {
                 state.text_align
             } else {
-                line.start_align()
+                // explorer-gpui patch: a text area's own row alignment.
+                state.row_align.unwrap_or_else(|| line.start_align())
             };
         }
 

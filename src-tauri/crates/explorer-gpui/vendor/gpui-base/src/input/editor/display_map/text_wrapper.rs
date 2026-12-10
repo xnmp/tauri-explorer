@@ -1571,10 +1571,17 @@ impl LineLayout {
     /// painted, so the caret, a selection and a click land where it is drawn.
     pub(crate) fn row_x(&self, line_index: usize, content_width: Pixels) -> Pixels {
         let indent = self.line_indent(line_index);
-        let width = self
-            .wrapped_lines
-            .get(line_index)
-            .map_or(px(0.), |line| line.width);
+        let last = line_index + 1 == self.wrapped_lines.len();
+        let width = self.wrapped_lines.get(line_index).map_or(px(0.), |line| {
+            // explorer-gpui patch (README § Third-party code): a centred
+            // row is centred without the spaces ending it at a soft wrap,
+            // which hang past the edge as CSS's `pre-wrap` spaces do.
+            if self.align == TextAlign::Center && !last {
+                line.x_for_index(line.text.trim_end().len())
+            } else {
+                line.width
+            }
+        });
         indent
             + match self.align {
                 TextAlign::Left => px(0.),

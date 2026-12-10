@@ -526,6 +526,13 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) disabled: bool,
     pub(crate) readonly: bool,
     pub(crate) text_align: TextAlign,
+    // explorer-gpui patch (README § Third-party code): a text area's rows
+    // take one alignment (`text-align: center` on a `<textarea>`), and the
+    // placeholder its own colour (`::placeholder`). The component crate
+    // projects its theme's muted colour onto `editor_style` every frame, so
+    // that cannot carry a per-field placeholder colour.
+    pub(super) row_align: Option<TextAlign>,
+    pub(super) placeholder_color: Option<Hsla>,
     pub(super) masked: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
@@ -934,6 +941,25 @@ impl<M: InputModeKind> InputBaseState<M> {
             .code_actions(code_actions)
     }
 
+    /// explorer-gpui patch: align every row of a text area (each wrapped
+    /// row on its own, by its own width) to `align`, or `None` for each
+    /// paragraph's natural start edge. The caret, selections and clicks
+    /// follow the drawn rows (`LineLayout::row_x`). Fields and code editors
+    /// keep [`Self::set_text_align`].
+    pub fn set_row_align(&mut self, align: Option<TextAlign>, cx: &mut Context<Self>) {
+        if self.row_align != align {
+            self.row_align = align;
+            cx.notify();
+        }
+    }
+
+    /// explorer-gpui patch: the placeholder's colour, or `None` for the
+    /// editor style's muted colour. Like [`Self::set_editor_style`], this
+    /// does not notify, so it can be called while rendering.
+    pub fn set_placeholder_color(&mut self, color: Option<Hsla>) {
+        self.placeholder_color = color;
+    }
+
     pub fn set_text_align(&mut self, text_align: TextAlign, cx: &mut Context<Self>) {
         if !self.is_single_line() || self.text_align == text_align {
             return;
@@ -1061,6 +1087,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             disabled: false,
             readonly: false,
             text_align: TextAlign::Left,
+            row_align: None,
+            placeholder_color: None,
             masked: false,
             clean_on_escape: false,
             submit_on_enter: false,

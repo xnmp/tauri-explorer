@@ -505,7 +505,7 @@ for _mode in ("details", "list", "tiles"):
                  ("wait", 0.8)],
           notes="A:181: Details/List the box capped at 340px over the next columns, rows unmoved; "
                 "Tiles 200px wide, wrapped and grown in height over the tiles below, which keep "
-                "their places.")
+                "their places, each wrapped line centred (RN-R1).")
 # Batch RN (the user's recording: hylian-crest.png renamed in Tiles): the
 # box mid-edit, typed over the selected stem of notes.md, then the whole
 # name, in Tiles at 100% and at 150%, and in List.
@@ -515,8 +515,8 @@ for _typed, _tag in (("hyl", "typing"), ("hylian-crest", "typed")):
                  ("type", _typed), ("wait", 0.8)],
           notes=f"RN: the box centred on the notes.md tile, one line ('{_typed}.md', never broken "
                 "inside a word or '.md'), 64px wide for 'hyl.md' and about 8px wider than the text for "
-                "'hylian-crest.md'; no scrollbar; GPUI's text is left-aligned in the box where the "
-                "WebView centres it (a 4px difference on one line, polish spec item 57).")
+                "'hylian-crest.md'; no scrollbar; the text centred in the box (RN-R1, polish spec "
+                "item 57).")
 scene("rename-tiles-typed-zoomed", "Tiles rename mid-edit at 150%",
       settings={"zoomLevel": 150},
       steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),

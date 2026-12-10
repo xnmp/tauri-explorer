@@ -385,3 +385,7 @@ GPUI facts that cost time:
 +            ) => InputModality::Mouse,
              PlatformInput::Touch(_) => InputModality::Touch,
 ```
+
+`vendor/gpui-base` is gpui-base 0.12.0 from crates.io (the input element gpui-kit 0.12.0's `Input` and `Textarea` draw; Apache-2.0, `vendor/gpui-base/LICENSE-APACHE`), wired in and excluded the same way. Its `tests/` and `benches/` directories and the `[[test]]`/`[[bench]]` tables naming them are left out; the unpatched copy was built and the rename tests run before the patch. The patch (each hunk marked `explorer-gpui patch`) is in `src/input/base/state.rs`, `base/element.rs` and `editor/display_map/text_wrapper.rs`; offer it upstream, then drop the vendored copy:
+- `InputBaseState::set_row_align(Option<TextAlign>)`: a text area's rows take one alignment instead of each paragraph's reading edge (`.tile-rename { text-align: center }`, `RN-R1`). Each wrapped row is aligned by its own width, a centred row without the break space that ends it (CSS hangs it); the caret, selections and clicks already go through the same `LineLayout::row_x`. `set_text_align` stays one-line only, as upstream.
+- `InputBaseState::set_placeholder_color(Option<Hsla>)`: the placeholder's colour (`::placeholder`, `KIT-A-R2`). gpui-component's `Input` projects its theme's muted colour onto the editor style every frame, so that cannot carry a field's own.

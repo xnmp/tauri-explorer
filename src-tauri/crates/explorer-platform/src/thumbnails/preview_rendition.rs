@@ -19,7 +19,7 @@
 //! `$HOME/**/*` does not match `~/.cache/...`.
 
 use super::{
-    check_image_file_size, decode_image_ungated, decode_limits, diag,
+    check_image_file_size, decode_avif_frame, decode_image_ungated, decode_limits, diag,
     generate_namespaced_cache_key, get_cache_dir, maybe_prune_with_budget, with_decode_gate,
     with_inflight_lock, write_file_atomic, PruneBudget,
 };
@@ -60,10 +60,10 @@ const MAX_MAX_EDGE: u32 = 4096;
 
 const JPEG_QUALITY: i32 = 88;
 
-/// Extensions a rendition may be made for. GIF (usually animated) and AVIF
-/// (webviews and decoders disagree on its rotation/aperture) stay originals, as
-/// does every format the webview renders itself (SVG) or the decoder lacks.
-const RENDITION_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp"];
+/// Extensions a rendition may be made for. GIF (usually animated) stays the
+/// original, as does every format the webview renders itself (SVG) or the
+/// decoder lacks. AVIF is handled by [`generate_avif`].
+const RENDITION_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "bmp", "avif"];
 
 /// What the Preview pane should load for an image.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -360,7 +360,46 @@ fn generate(
     if let (ImageFormat::Jpeg, Some(orientation)) = (header.format, header.orientation) {
         image.apply_orientation(orientation);
     }
-    let encoded = encode(&image, header.icc_profile.as_deref())?;
+    store(image, header.icc_profile.as_deref(), cache_dir, cache_key)
+}
+
+fn is_avif(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("avif"))
+}
+
+/// A still AVIF's rendition, whatever its size (#2107). The webview cannot be
+/// relied on for AVIF: WebKitGTK builds without an AVIF decoder fail it, and
+/// the backend fallback (`read_image_data_url`) re-encodes the whole frame as
+/// a lossless PNG that photo-sized AVIFs push past its 32 MB cap. The bundled
+/// decoder the thumbnails use (first frame, orientation and aperture applied)
+/// renders it the same way in every webview. An animated sequence (None) stays
+/// the original so a webview that can play it still does.
+fn generate_avif(
+    source: &Path,
+    max_edge: u32,
+    cache_dir: &Path,
+    cache_key: &str,
+) -> Result<Option<PathBuf>, AppError> {
+    check_image_file_size(source)?;
+    let frame = decode_avif_frame(source)?;
+    if frame.frame_count > 1 {
+        return Ok(None);
+    }
+    let image = downscale(frame.image, max_edge);
+    let icc_profile = (!frame.icc_profile.is_empty()).then_some(frame.icc_profile.as_slice());
+    store(image, icc_profile, cache_dir, cache_key).map(Some)
+}
+
+/// Encodes `image` and writes it to the rendition cache atomically.
+fn store(
+    image: DynamicImage,
+    icc_profile: Option<&[u8]>,
+    cache_dir: &Path,
+    cache_key: &str,
+) -> Result<PathBuf, AppError> {
+    let encoded = encode(&image, icc_profile)?;
     drop(image);
     fs::create_dir_all(cache_dir)?;
     let path = cache_dir.join(format!("{cache_key}.preview.{}", encoded.extension));
@@ -407,6 +446,14 @@ pub(crate) fn resolve_preview_image(
     with_inflight_lock(&cache_key, || {
         if let Some(path) = cached_rendition(cache_dir, &cache_key) {
             return Ok((rendition(path), Resolution::CacheHit));
+        }
+        if is_avif(source) {
+            let (generated, gate_wait) =
+                with_decode_gate(|| generate_avif(source, max_edge, cache_dir, &cache_key));
+            return Ok(match generated? {
+                Some(path) => (rendition(path), Resolution::Generated { gate_wait }),
+                None => (PreviewImageSource::Original, Resolution::Original),
+            });
         }
         let header = read_header(source)?;
         if keeps_original(&header, max_edge) {

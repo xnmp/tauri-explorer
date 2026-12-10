@@ -571,14 +571,29 @@ fn is_avif(path: &Path) -> bool {
 /// 10/12-bit samples rescaled to the full 16-bit range. Release builds do not
 /// enable image's dav1d-backed decoder, so `ImageReader` cannot open AVIF there.
 fn decode_avif(path: &Path) -> Result<image::DynamicImage, AppError> {
+    decode_avif_frame(path).map(|frame| frame.image)
+}
+
+/// An AVIF's first frame as the thumbnail and preview-rendition paths see it.
+pub(crate) struct AvifFirstFrame {
+    pub image: image::DynamicImage,
+    /// Embedded ICC profile; empty when the file signals colour by CICP only.
+    pub icc_profile: Vec<u8>,
+    /// Frames in the file: more than one for an animated (AVIS) sequence.
+    pub frame_count: u32,
+}
+
+pub(crate) fn decode_avif_frame(path: &Path) -> Result<AvifFirstFrame, AppError> {
     let bytes = fs::read(path)?;
     decode_avif_bytes(&bytes)
 }
 
-fn decode_avif_bytes(bytes: &[u8]) -> Result<image::DynamicImage, AppError> {
+fn decode_avif_bytes(bytes: &[u8]) -> Result<AvifFirstFrame, AppError> {
     let failure = |e: String| AppError::Other(format!("Failed to decode AVIF: {e}"));
     let frame = explorer_avif::decode_frame(bytes, 0).map_err(failure)?;
     let meta = frame.metadata;
+    let icc_profile = frame.icc_profile;
+    let frame_count = meta.frame_count;
     if meta.width == 0
         || meta.height == 0
         || meta.width > MAX_IMAGE_DIM
@@ -590,7 +605,7 @@ fn decode_avif_bytes(bytes: &[u8]) -> Result<image::DynamicImage, AppError> {
         )));
     }
     let invalid = || failure("decoded buffer does not match its dimensions".into());
-    match meta.depth {
+    let image = match meta.depth {
         8 => image::RgbaImage::from_raw(meta.width, meta.height, frame.pixels)
             .map(image::DynamicImage::ImageRgba8)
             .ok_or_else(invalid),
@@ -611,7 +626,12 @@ fn decode_avif_bytes(bytes: &[u8]) -> Result<image::DynamicImage, AppError> {
                 .ok_or_else(invalid)
         }
         depth => Err(failure(format!("unsupported sample depth {depth}"))),
-    }
+    }?;
+    Ok(AvifFirstFrame {
+        image,
+        icc_profile,
+        frame_count,
+    })
 }
 
 /// rust-icns classifies combined monochrome+alpha images as masks, excluding

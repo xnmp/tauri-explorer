@@ -1,0 +1,36 @@
+# #2107 — AVIF had thumbnails but no preview
+
+**Symptom:** on Arch/GNOME Wayland (WebKitGTK), AVIF files showed thumbnails
+but the Preview pane showed nothing.
+
+**Cause:** thumbnails decode AVIF in the backend (bundled `explorer_avif`,
+#1659), but the Preview pane left AVIF to the webview. Both preview paths
+could fail:
+
+1. The asset-protocol original needs the webview's own AVIF decoder, which a
+   WebKitGTK build may lack.
+2. The backend fallback (`read_image_data_url`) re-encodes the whole first
+   frame as a lossless RGBA PNG (16-bit for 10/12-bit sources) and rejects it
+   above 32 MB. A 12 MP 8-bit photo is already ~25 MB as PNG; 10-bit or larger
+   photos exceed the cap, so the fallback errored too.
+
+AVIF was excluded from preview renditions (`RENDITION_EXTENSIONS`, both sides)
+because webviews disagree on its rotation/aperture — but that is an argument
+*for* the backend decode, which applies both.
+
+**Fix:** a still AVIF always gets a preview rendition
+(`thumbnails/preview_rendition.rs::generate_avif`), decoded by the same bundled
+decoder as its thumbnail, fitted to the requested edge (never upscaled) and
+cached as JPEG/PNG with its ICC profile. `domain/preview-rendition.ts` asks for
+one. Animated AVIF stays the original (a capable webview still plays it; the
+first-frame PNG fallback covers the rest). Fullscreen still upgrades to the
+original and keeps the rendition if that fails (`state/preview-resolution.ts`).
+
+**Lesson:** when a format "works" on one surface through a backend decoder,
+a surface that hands the same file to the webview is untested on webviews
+without that codec. A fallback whose output is a lossless re-encode is bounded
+by decoded size, not file size: check its cap against realistic photo sizes.
+
+**Testing note:** Vitest's dependency optimizer fails ("Could not resolve
+'node:module' … Tsconfig not found") when the checkout path has a dot-directory
+component such as `.claude/worktrees/…`; run the suite from a copy elsewhere.

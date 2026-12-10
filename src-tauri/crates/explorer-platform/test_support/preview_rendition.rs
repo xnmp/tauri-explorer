@@ -564,3 +564,102 @@ fn an_oversized_file_is_rejected_before_its_header_is_read() {
     let error = resolve_preview_image(&fx.path("huge.jpg"), 1024, fx.cache.path()).unwrap_err();
     assert!(error.to_string().contains("too large"), "{error}");
 }
+
+/// AVIF fixtures shared with the crop and thumbnail tests.
+fn avif_fixture(name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    match name {
+        "gradient-4000x3000-10bit.avif" => {
+            root.join("tests/fixtures/gradient-4000x3000-10bit.avif")
+        }
+        _ => root.join("test_support/fixtures").join(name),
+    }
+}
+
+/// #2107: a photo-sized, 10-bit AVIF must not depend on the webview's AVIF
+/// support or the full-frame PNG fallback; the pane gets a fitted rendition
+/// decoded by the bundled decoder, as its thumbnail is.
+#[test]
+fn a_large_avif_gets_a_rendition_fitted_to_the_edge() {
+    let fx = Fixture::new();
+    fs::copy(
+        avif_fixture("gradient-4000x3000-10bit.avif"),
+        fx.path("photo.AVIF"),
+    )
+    .unwrap();
+
+    let (answer, resolution) = fx.resolve("photo.AVIF", 2048);
+    assert!(
+        matches!(resolution, Resolution::Generated { .. }),
+        "{resolution:?}"
+    );
+    let path = rendition_path(&answer);
+    assert_eq!(path.extension().unwrap(), "jpg", "opaque AVIF → JPEG");
+    let decoded = image::open(&path).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (2048, 1536));
+
+    // The second request is served from the cache without decoding again.
+    assert_eq!(
+        fx.resolve("photo.AVIF", 2048),
+        (answer, Resolution::CacheHit)
+    );
+}
+
+/// #2107: even a still AVIF within the edge is rendered by the backend
+/// decoder (never upscaled), with its orientation applied, instead of being
+/// left to a webview that may not decode AVIF at all.
+#[test]
+fn a_small_still_avif_gets_an_upright_rendition_at_its_own_size() {
+    let fx = Fixture::new();
+    let fixture = avif_fixture("image-crop-oriented.avif");
+    fs::copy(&fixture, fx.path("small.avif")).unwrap();
+
+    let decoded = image::open(rendition_path(&fx.resolve("small.avif", 1024).0)).unwrap();
+    let expected = explorer_avif::decode_frame(&fs::read(&fixture).unwrap(), 0).unwrap();
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (expected.metadata.width, expected.metadata.height)
+    );
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (8, 12),
+        "orientation applied"
+    );
+}
+
+#[test]
+fn a_high_bit_depth_avif_gets_a_rendition() {
+    let fx = Fixture::new();
+    fs::copy(
+        avif_fixture("image-crop-sixteen-bit.avif"),
+        fx.path("deep.avif"),
+    )
+    .unwrap();
+    let decoded = image::open(rendition_path(&fx.resolve("deep.avif", 1024).0)).unwrap();
+    assert!(decoded.width() > 0 && decoded.height() > 0);
+}
+
+/// An animated AVIF stays the original so a webview that can play it does;
+/// one that cannot falls back to the backend's first-frame PNG.
+#[test]
+fn an_animated_avif_stays_the_original() {
+    let fx = Fixture::new();
+    fs::copy(
+        avif_fixture("image-crop-animation.avif"),
+        fx.path("anim.avif"),
+    )
+    .unwrap();
+    assert_eq!(
+        fx.resolve("anim.avif", 1024),
+        (PreviewImageSource::Original, Resolution::Original)
+    );
+    assert!(fx.cache_entries().is_empty());
+}
+
+#[test]
+fn a_corrupt_avif_is_an_error_not_a_rendition() {
+    let fx = Fixture::new();
+    fs::write(fx.path("broken.avif"), b"not an avif").unwrap();
+    assert!(resolve_preview_image(&fx.path("broken.avif"), 1024, fx.cache.path()).is_err());
+    assert!(fx.cache_entries().is_empty());
+}

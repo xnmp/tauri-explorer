@@ -464,7 +464,7 @@ scene("split-pane-hover", "Split panes: the pointer over the inactive pane",
       steps=SPLIT + [("pointer", "move", "520", "600"), ("wait", 0.6)],
       notes="PS-35b: .explorer-pane.inactive:hover lifts the left pane to 0.9 with a text-tertiary edge.")
 scene("tab-menu", "Tab context menu",
-      steps=[("key", "ctrl+t"), ("wait", 1.0), ("pointer", "move", "150", "19", "click", "right"),
+      steps=[("key", "ctrl+t"), ("wait", 1.0), ("pointer", "move", "150", "30", "click", "right"),
              ("wait", 0.8)],
       notes="LB:pane-tabs: right-click on the first tab: Close Tab, Close Other Tabs, Close Tabs to "
             "the Right, Duplicate Tab, Reopen Closed Tab (WindowTabMenu.svelte), at the pointer.")

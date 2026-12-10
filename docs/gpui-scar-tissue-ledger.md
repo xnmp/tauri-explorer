@@ -34,11 +34,11 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 418 | 84 | 89 | 3 | 29 | 132 | 38 | 0 | 36 | 7 |
+| Lessons (`docs/lessons/`) | 419 | 84 | 89 | 3 | 29 | 133 | 38 | 0 | 36 | 7 |
 | Archive (`lessons_learnt.md`) | 222 | 65 | 19 | 3 | 7 | 80 | 41 | 0 | 7 | 0 |
 | Fix commits on `dev` | 878 | 270 | 148 | 48 | 40 | 212 | 94 | 0 | 63 | 3 |
 | Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 31 | 8 | 0 | 12 | 0 |
-| **Total** | 1708 | 438 | 369 | 57 | 80 | 455 | 181 | 0 | 118 | 10 |
+| **Total** | 1709 | 438 | 369 | 57 | 80 | 456 | 181 | 0 | 118 | 10 |
 
 Batch GG2 (2026-12-10: git graph network operations with Cancel, pull, remote branch delete, GitHub PR badges/dropdown/mutations, resolved author avatars with Gravatar consent, shared status scans, cache watch leases) moved 11 rows to HONOURED-TESTED: `L:1082-pr-action-verification`, `L:505-git-graph-tab-cache-capacity`, `L:514-git-avatar-image-validation`, `f6691c7bf`, `3f6b61ed4`, R:gg-04, R:gg-08, R:gg-09, R:gg-10 and R:gg-12 from FEATURE-NOT-PORTED, and A:203 from VIOLATED (the last VIOLATED row). Counts recomputed from the TSV.
 
@@ -541,8 +541,9 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 - `bbe1ee481`: fix: suppress hyprpaper stdout/stderr when restarting
 - `da3141f5f`: fix: restart hyprpaper instead of IPC for reliable wallpaper changes
 
-### file-list-views (8)
+### file-list-views (9)
 
+- [L:2022-gpui-vendored-gpui-base](lessons/2022-gpui-vendored-gpui-base.md): Patching the GPUI input element: vendor gpui-base, not gpui-component (#2022)
 - [L:2022-gpui-textarea-wrap-inset](lessons/2022-gpui-textarea-wrap-inset.md): GPUI multi-line editor: its own inset, its wrap reserve, and a frame-late row count (#2022)
 - [L:678-empty-folder-marker-invalidation](lessons/678-empty-folder-marker-invalidation.md): Empty-folder marker invalidation
 - [L:994-details-image-resolution](lessons/994-details-image-resolution.md): Details image resolution
@@ -902,6 +903,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:2022-gpui-fullscreen-preview-occlusion](lessons/2022-gpui-fullscreen-preview-occlusion.md) | full-window overlays occlude the layers below. | RULE | HONOURED-TESTED | ui/workspace.rs wraps the fullscreen preview in an `occlude()`d layer: tests/ui_preview.rs::a_fullscreen_image_zooms_and_pans asserts a press on the picture leaves the list selection alone (fails without it). |
 | [L:2022-gpui-preview-stale-measurement](lessons/2022-gpui-preview-stale-measurement.md) | size the preview picture from this frame's bounds, never an earlier frame's measurement. | RULE | HONOURED-TESTED | ui/preview/fit.rs lays the picture out in prepaint; fullscreen hides the header and info rows: tests/ui_preview.rs::fullscreen_fits_and_centres_the_picture_in_its_first_frame, leaving_fullscreen_restores_the_docked_picture_in_its_first_frame, fullscreen_covers_the_window_without_the_pane_chrome (all fail on the pre-fix code). |
 | [L:2022-gpui-textarea-wrap-inset](lessons/2022-gpui-textarea-wrap-inset.md) | a wrapping editor lays out at a fixed wrap width with the kit's inset and reserve handed back; a deferred box is placed from this frame's layout. | RULE | HONOURED-TESTED | ui/pane/edit_field.rs `FieldLook::Wrapped`, `Clipped::shift`; tests `ui_file_views::{a_tiles_rename_box_holds_still_on_every_keystroke, a_long_tiles_rename_wraps_between_words}` (batch RN, each fails with its part reverted) |
+| [L:2022-gpui-vendored-gpui-base](lessons/2022-gpui-vendored-gpui-base.md) | a text area's alignment goes through `LineLayout::row_x` so paint, caret and clicks agree; a centred row hangs its break space; a field's placeholder colour is its own state, not the re-projected editor style. | RULE | HONOURED-TESTED | vendor/gpui-base patch (README § Third-party code), `ui/pane/edit_field.rs`, `ui/field.rs` `Look::placeholder`; tests `ui_file_views::a_tiles_rename_centres_every_line_and_a_click_lands_on_its_glyph`, `ui_fields::each_fields_placeholder_takes_its_css_colour` (batch TXT, each fails with its part reverted) |
 | [L:2022-gpui-tab-fillets](lessons/2022-gpui-tab-fillets.md) | a concave hole stays transparent; the tab scroller must not clip the last tab's foot. | RULE | HONOURED-TESTED | ui/workspace/tabs.rs `fillet_foot`, `Geometry::overhang`: tests/ui_tabs.rs every_active_tab_stands_on_both_feet and hovering_an_inactive_tab_shows_only_its_pill (both revert-checked). |
 | [L:2022-gpui-preview-watch-thrash](lessons/2022-gpui-preview-watch-thrash.md) | a bounded watch set never evicts what is on screen; a landing re-read invalidates only on a real difference. | RULE | HONOURED-TESTED | ui/pane/thumbnail.rs reconciles preview-folder watches once per frame through `domain::folder_preview::preview_watch_set`, and a landing compares the folder's modified time and preview before starting a new epoch: tests/ui_thumbnail_size.rs::many_folder_previews_on_screen_settle_without_registering_again, a_preview_watch_landing_on_an_unchanged_folder_starts_no_new_epoch (both fail on the pre-fix code). |
 | [L:2022-gpui-layout-tokens](lessons/2022-gpui-layout-tokens.md) | layouts are resolved from the WebView's stylesheets with real specificity; island children never paint into rounded corners; bounds canvases are pinned to their parent's corner. | RULE | HONOURED-TESTED | domain/layout.rs golden tests (`floating_islands_resolves_its_stylesheet_values`, `a_user_layout_builds_on_its_base`); tests/ui_layouts.rs `islands_keep_their_corners_and_gutters_clear`, `the_island_seam_follows_the_selected_tab` |

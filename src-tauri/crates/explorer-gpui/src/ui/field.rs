@@ -94,7 +94,14 @@ pub struct Look {
     pub disabled_opacity: f32,
     /// `font-family: var(--font-mono)`.
     pub mono: bool,
+    /// `::placeholder { color }`: the class's own rule, else the engine's
+    /// default ([`UA_PLACEHOLDER`]).
+    pub placeholder: Option<fn(&ThemeTokens) -> Rgba>,
 }
+
+/// WebKit's user-agent `::placeholder { color: darkGray }` (`html.css`),
+/// for a class that sets no placeholder colour of its own.
+pub const UA_PLACEHOLDER: Rgba = Rgba::hex(0xa9a9a9);
 
 /// What the field is doing now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -141,13 +148,16 @@ impl Field {
             invalid: |t| t.critical,
             disabled_opacity: 1.,
             mono: false,
+            placeholder: None,
         };
         match self {
             // `padding: 10px var(--spacing-md)`, 14px (`--font-size-body`),
             // `border-bottom: 2px var(--control-stroke-secondary)`, hover
             // `--control-fill-secondary`, focus accent all round, disabled .5
             // (`modal.css:71-110`).
+            // `::placeholder { color: var(--text-tertiary) }` (`modal.css:87-89`).
             Field::Modal => Look {
+                placeholder: Some(|t| t.text_tertiary),
                 pad: (10., 12.),
                 text: 14.,
                 line: line(14.),
@@ -181,7 +191,9 @@ impl Field {
             },
             // `padding: 10px 14px`, 14px, focus accent, disabled .6
             // (`plugin-dialog.css:151-174`).
+            // `::placeholder` `--text-tertiary` (`plugin-dialog.css:167-169`).
             Field::PluginPrompt => Look {
+                placeholder: Some(|t| t.text_tertiary),
                 pad: (10., 14.),
                 text: 14.,
                 line: line(14.),
@@ -191,7 +203,9 @@ impl Field {
             // `height: 32px; line-height: 18px; padding: 6px 10px`, 13px,
             // hover `--control-fill-secondary`, focus accent, disabled .5
             // (`settings-form.css:23-54`).
+            // `::placeholder` `--text-tertiary` (`settings-form.css:40-42`).
             Field::Settings => Look {
+                placeholder: Some(|t| t.text_tertiary),
                 pad: (6., 10.),
                 line: 18.,
                 height: Some(32.),
@@ -257,6 +271,11 @@ impl Field {
         }
     }
 
+    /// The placeholder's colour under theme `t`.
+    pub fn placeholder(self, t: &ThemeTokens) -> Rgba {
+        self.look().placeholder.map_or(UA_PLACEHOLDER, |p| p(t))
+    }
+
     /// The field's paint in `status` under theme `t`.
     pub fn chrome(self, status: Status, t: &ThemeTokens) -> Chrome {
         let look = self.look();
@@ -320,7 +339,53 @@ pub struct TextField {
     disabled: bool,
     invalid: bool,
     centred: bool,
+    resize: Option<Entity<AreaResize>>,
     style: StyleRefinement,
+}
+
+/// The most a `resize: vertical` drag makes a field (design px). The CSS
+/// sets no `max-height`, so WebKit follows the pointer as far as it goes;
+/// this bound only keeps a runaway drag from laying out a box without end.
+pub const AREA_MAX_HEIGHT: f32 = 1200.;
+
+/// A `resize: vertical` drag's border-box height (design px): the height
+/// when the drag began plus the pointer's travel, never under `min`, the
+/// field's own height (WebKit keeps a textarea at least the size it had
+/// when first resized: `Element::minimumSizeForResizing`), nor over
+/// [`AREA_MAX_HEIGHT`]. A broken travel keeps the height it began at.
+pub fn dragged_height(start: f32, travel: f32, min: f32) -> f32 {
+    let to = start + travel;
+    let to = if to.is_finite() { to } else { start };
+    to.min(AREA_MAX_HEIGHT).max(min)
+}
+
+/// A textarea's vertical resize (`resize: vertical`): the height its grip
+/// was dragged to, and the drag in progress. The view that owns the field
+/// keeps one per field ([`TextField::resizable`]).
+#[derive(Debug, Default)]
+pub struct AreaResize {
+    /// The border-box height once dragged (design px).
+    height: Option<f32>,
+    /// The drag: the pointer's window y and the height when it began.
+    from: Option<(f32, f32)>,
+}
+
+impl AreaResize {
+    /// The dragged border-box height (design px), if the grip was used.
+    pub fn height(&self) -> Option<f32> {
+        self.height
+    }
+}
+
+/// A grip being dragged: the [`AreaResize`] it resizes.
+struct AreaGrip(EntityId);
+
+struct AreaGripView;
+
+impl Render for AreaGripView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
 }
 
 impl TextField {
@@ -348,8 +413,16 @@ impl TextField {
             disabled: false,
             invalid: false,
             centred: false,
+            resize: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// `resize: vertical`: a corner grip drags a multi-line field's height,
+    /// kept in `resize`, from its rows' height up to [`AREA_MAX_HEIGHT`].
+    pub fn resizable(mut self, resize: &Entity<AreaResize>) -> Self {
+        self.resize = Some(resize.clone());
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -395,6 +468,11 @@ impl RenderOnce for TextField {
             invalid: self.invalid,
         };
         let chrome = self.field.chrome(status, &tk.t);
+        let placeholder = Some(hsla(self.field.placeholder(&tk.t)));
+        match &self.editor {
+            Editor::Line(e) => e.update(cx, |s, _| s.set_placeholder_color(placeholder)),
+            Editor::Area(e, _) => e.update(cx, |s, _| s.set_placeholder_color(placeholder)),
+        }
         let hover = self
             .field
             .chrome(
@@ -412,6 +490,12 @@ impl RenderOnce for TextField {
             Editor::Line(_) => 0.,
             Editor::Area(..) => AREA_INSET,
         };
+        let grip = match (&self.editor, &self.resize) {
+            (Editor::Area(_, rows), Some(resize)) => {
+                Some(area_grip(resize, self.field.height(*rows), &tk))
+            }
+            _ => None,
+        };
         let editor = match self.editor {
             // `Styled::h`: `Input::h` sizes only a multi-line editor.
             Editor::Line(e) => Styled::h(
@@ -426,14 +510,23 @@ impl RenderOnce for TextField {
                 tk.px(look.line),
             )
             .into_any_element(),
-            Editor::Area(e, rows) => Textarea::new(&e)
-                .appearance(false)
-                .disabled(self.disabled)
-                .xsmall()
-                .text_size(tk.px(look.text))
-                .line_height(tk.px(look.line))
-                .h(tk.px(look.line * rows as f32))
-                .into_any_element(),
+            Editor::Area(e, rows) => {
+                // A dragged height adds to the rows' text area.
+                let natural = self.field.height(rows);
+                let extra = self
+                    .resize
+                    .as_ref()
+                    .and_then(|r| r.read(cx).height)
+                    .map_or(0., |h| h - natural);
+                Textarea::new(&e)
+                    .appearance(false)
+                    .disabled(self.disabled)
+                    .xsmall()
+                    .text_size(tk.px(look.text))
+                    .line_height(tk.px(look.line))
+                    .h(tk.px(look.line * rows as f32 + extra))
+                    .into_any_element()
+            }
         };
         let mut frame = div()
             .id(self.id)
@@ -493,8 +586,57 @@ impl RenderOnce for TextField {
                     .border_color(hsla(color))
             }))
             .child(div().flex_1().min_w_0().child(editor))
+            .children(grip)
             .test_support()
     }
+}
+
+/// A resizable textarea's corner grip (the UA resizer of `resize:
+/// vertical`; the SCM message box's glyph): a press starts a drag that
+/// moves the field's bottom edge with the pointer ([`dragged_height`]),
+/// wherever the pointer goes until the button is released.
+fn area_grip(resize: &Entity<AreaResize>, natural: f32, tk: &Tokens) -> AnyElement {
+    let id = resize.entity_id();
+    let scale = tk.scale;
+    let down = resize.clone();
+    let moved = resize.clone();
+    div()
+        .id("area-grip")
+        .test_support()
+        .absolute()
+        .right(tk.px(1.))
+        .bottom(tk.px(1.))
+        .size(tk.px(10.))
+        .cursor(CursorStyle::ResizeUpDown)
+        .child(crate::ui::icons::artwork_image(
+            crate::ui::icons::glyph("resize-grip", tk.t.text_tertiary),
+            f32::from(tk.px(10.)),
+        ))
+        .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+            let y = f32::from(e.position.y);
+            down.update(cx, |r, _| r.from = Some((y, r.height.unwrap_or(natural))));
+            cx.stop_propagation();
+        })
+        .on_drag(AreaGrip(id), |_, _, _, cx| cx.new(|_| AreaGripView))
+        .on_drag_move::<AreaGrip>(move |e, window, cx| {
+            if e.drag(cx).0 != id {
+                return;
+            }
+            let y = f32::from(e.event.position.y);
+            let changed = moved.update(cx, |r, _| {
+                let Some((y0, h0)) = r.from else {
+                    return false;
+                };
+                let next = dragged_height(h0, (y - y0) / scale, natural);
+                let changed = r.height != Some(next);
+                r.height = Some(next);
+                changed
+            });
+            if changed {
+                window.refresh();
+            }
+        })
+        .into_any_element()
 }
 
 /// The shared chrome of the pane filter (`FilterBar.svelte` `.filter-bar`)
@@ -590,9 +732,37 @@ pub fn pill(
         .text_color(tk.c(|t| t.text_primary))
 }
 
+/// The address pill's inset top highlight (`.breadcrumbs-container`'s
+/// `box-shadow: inset 0 1px 0 var(--address-bar-highlight)`,
+/// `NavigationBar.svelte:565`): a layer filling the padding box of a
+/// pill with a 1px border whose corners are `radius`, its top edge
+/// `colour`, thinning round the inner corners as the shadow does. Drawn as
+/// a quad edge rather than a GPUI inset shadow, which GPUI paints from the
+/// border box under the border; the pill's first child, so it paints over
+/// the fill and under the content, as CSS paints a shadow.
+pub fn top_highlight(colour: Rgba, radius: f32, tk: &Tokens) -> Div {
+    let layer = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .border_t(tk.px(1.))
+        .border_color(hsla(colour));
+    if radius >= 999. {
+        layer.rounded_full()
+    } else {
+        layer.rounded(tk.px((radius - 1.).max(0.)))
+    }
+}
+
 /// The transparent, borderless input inside a [`pill`] (`.filter-input`,
-/// `.path-input`): the pill's full width, 13px on a CSS `normal` line.
-pub fn pill_input(state: &Entity<InputState>, tk: &Tokens) -> Input {
+/// `.path-input`): the pill's full width, 13px on a CSS `normal` line, its
+/// placeholder `--text-tertiary` (`FilterBar.svelte:218-220`,
+/// `BreadcrumbAutocomplete.svelte:192-194`).
+pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Input {
+    let placeholder = Some(tk.c(|t| t.text_tertiary));
+    state.update(cx, |s, _| s.set_placeholder_color(placeholder));
     Styled::h(
         Input::new(state)
             .appearance(false)
@@ -602,4 +772,21 @@ pub fn pill_input(state: &Entity<InputState>, tk: &Tokens) -> Input {
             .text_size(tk.px(PILL_TEXT)),
         tk.px(PILL_TEXT * NORMAL_LINE),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dragged_height, AREA_MAX_HEIGHT};
+
+    /// A grip drag follows the pointer between the field's own height and
+    /// the cap; a broken travel (NaN, infinite) keeps where it began.
+    #[test]
+    fn a_grip_drag_stays_between_the_fields_height_and_the_cap() {
+        assert_eq!(dragged_height(176., 40., 176.), 216.);
+        assert_eq!(dragged_height(216., -300., 176.), 176.);
+        assert_eq!(dragged_height(176., 1e9, 176.), AREA_MAX_HEIGHT);
+        assert_eq!(dragged_height(200., f32::NAN, 176.), 200.);
+        assert_eq!(dragged_height(200., f32::INFINITY, 176.), 200.);
+        assert_eq!(dragged_height(200., f32::NEG_INFINITY, 176.), 200.);
+    }
 }

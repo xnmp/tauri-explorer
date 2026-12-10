@@ -1553,6 +1553,89 @@ fn a_long_tiles_rename_wraps_between_words(cx: &mut TestAppContext) {
     keys(cx, &fx, "escape");
 }
 
+/// The left and right of each drawn line of the open rename's draft
+/// (window px), its trailing break space left out (CSS hangs it).
+fn drawn_line_spans(cx: &mut TestAppContext, p: &Entity<PaneView>) -> Vec<(Pixels, Pixels)> {
+    let lines = edit_lines(cx, p);
+    let mut start = 0;
+    let mut spans = Vec::new();
+    for line in lines {
+        let shown = line.trim_end();
+        let first = shown.chars().next().map_or(0, char::len_utf8);
+        let last = shown.chars().last().map_or(0, char::len_utf8);
+        let end = start + shown.len();
+        let (a, b) = p.read_with(cx, |p, cx| {
+            (
+                p.edit_range_bounds(start..start + first, cx),
+                p.edit_range_bounds(end - last..end, cx),
+            )
+        });
+        let (a, b) = (
+            a.expect("first glyph laid out"),
+            b.expect("last glyph laid out"),
+        );
+        spans.push((a.left(), b.right()));
+        start += line.len();
+    }
+    spans
+}
+
+/// RN-R1: `.tile-rename { text-align: center }`. A one-line draft and
+/// each wrapped line of a long one are centred in the box (the kit's
+/// multi-line editor had no alignment; the vendored gpui-base gives its
+/// rows one), and a click puts the caret on the glyph drawn under the
+/// pointer, at both zooms.
+#[gpui_kit::test]
+fn a_tiles_rename_centres_every_line_and_a_click_lands_on_its_glyph(cx: &mut TestAppContext) {
+    for zoom in [100f64, 150.] {
+        let fx = crest_fixture(cx, zoom);
+        run(cx, &fx, CommandId::ViewTiles);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        let centred = |cx: &mut TestAppContext, tag: &str| {
+            let box_ = find(cx, &fx, "rename-editor").expect("the box");
+            let spans = drawn_line_spans(cx, &p);
+            for (i, (l, r)) in spans.iter().enumerate() {
+                assert!(
+                    near((*l + *r) / 2., box_.center().x, 1.0),
+                    "{tag} at {zoom}%, line {i}: {l:?}..{r:?} centred in {box_:?}"
+                );
+                assert!(
+                    *l >= box_.left() && *r <= box_.right(),
+                    "{tag} at {zoom}%, line {i}: inside the box"
+                );
+            }
+            spans
+        };
+        assert_eq!(centred(cx, "one line").len(), 1);
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "summer holiday photos from the old lake house.png");
+        let spans = centred(cx, "wrapped");
+        assert!(spans.len() >= 2, "it wraps: {spans:?}");
+        let widths: Vec<f32> = spans.iter().map(|(l, r)| f32::from(*r - *l)).collect();
+        assert!(
+            widths.windows(2).any(|w| (w[0] - w[1]).abs() > 4.),
+            "lines of different widths start at different x: {spans:?}"
+        );
+        // A press on the left quarter of a glyph on the second line puts
+        // the caret before that glyph.
+        let lines = edit_lines(cx, &p);
+        let at = lines[0].len() + 2;
+        let glyph = p
+            .read_with(cx, |p, cx| p.edit_range_bounds(at..at + 1, cx))
+            .expect("laid out");
+        let target = point(glyph.left() + glyph.size.width / 4., glyph.center().y);
+        click(cx, &fx, target);
+        assert_eq!(
+            p.read_with(cx, |p, cx| p.edit_selection(cx)),
+            Some(at..at),
+            "{zoom}%: the caret goes where {glyph:?} is drawn"
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// A:181: a rename kept across a switch into Tiles changes to the wrapping
 /// box with its draft and the keyboard, and back again.
 #[gpui_kit::test]

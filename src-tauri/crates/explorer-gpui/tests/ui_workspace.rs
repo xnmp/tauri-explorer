@@ -1994,6 +1994,17 @@ fn the_filter_is_a_pill_beside_the_address_bar_and_its_clear_closes_it(cx: &mut 
         !drawn(cx, &fx, "filter-clear".into()),
         "no clear button while empty"
     );
+    // KIT-A-R2: `.filter-input::placeholder { color: var(--text-tertiary) }`
+    // (`FilterBar.svelte:218-220`), not the kit's muted colour.
+    let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let placeholder = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.filter_placeholder_colour(cx))
+        .expect("the bar is open");
+    assert!(
+        common::paint::same(placeholder, explorer_gpui::ui::theme::hsla(t.text_tertiary)),
+        "the placeholder is --text-tertiary: {placeholder:?}"
+    );
     type_text(cx, &fx, "ta");
     assert_eq!(names(cx, &fx), ["beta", "zeta.md"]);
     for zoom in [100u32, 150] {
@@ -2094,6 +2105,55 @@ fn the_address_field_edits_inside_the_address_bars_pill(cx: &mut TestAppContext)
             .is_some_and(|c| common::paint::same(c, explorer_gpui::ui::theme::hsla(t.accent))),
         "focused: the accent edge"
     );
+}
+
+/// `KIT-A-R4`: the address pill draws `.breadcrumbs-container`'s `box-shadow:
+/// inset 0 1px 0 var(--address-bar-highlight)` (`NavigationBar.svelte:565`):
+/// a 1px line just inside its top edge in the theme's colour (`light.css:62`
+/// white at .5, `dark.css:67` white at .04), the fill below it; Hairline
+/// Ledger's `box-shadow: none` drops it, and while the address field is
+/// focused `:focus-within`'s glow replaces it.
+#[gpui_kit::test]
+fn the_address_pill_draws_its_inset_top_highlight(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::theme::Rgba;
+    let hsla = explorer_gpui::ui::theme::hsla;
+    for (layout, drawn) in [
+        (explorer_gpui::domain::layout::DEFAULT_ID, true),
+        ("hairline-ledger", false),
+    ] {
+        let fx = fixture_with(cx, |s| s.settings.layout_theme = layout.to_string());
+        let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+        let line = if t.dark {
+            Rgba(255, 255, 255, 10)
+        } else {
+            Rgba(255, 255, 255, 128)
+        };
+        let is_line =
+            |c: Option<gpui_kit::Hsla>| c.is_some_and(|c| common::paint::same(c, hsla(line)));
+        let crumbs = find_bounds(cx, &fx, "breadcrumbs");
+        let x = f32::from(crumbs.center().x);
+        let top = f32::from(crumbs.top());
+        assert_eq!(
+            is_line(top_colour(cx, &fx, (x, top + 1.5))),
+            drawn,
+            "{layout}: the line inside the top edge"
+        );
+        assert!(
+            !is_line(top_colour(cx, &fx, (x, top + 3.5))),
+            "{layout}: one pixel tall"
+        );
+        assert!(
+            !is_line(top_colour(cx, &fx, (x, top + 0.5))),
+            "{layout}: under the border, not over it"
+        );
+        keys(cx, &fx, "ctrl-l");
+        let edit = find_bounds(cx, &fx, "address-bar-edit");
+        let at = (f32::from(edit.center().x), f32::from(edit.top()) + 1.5);
+        assert!(
+            !is_line(top_colour(cx, &fx, at)),
+            "{layout}: the focused field's glow replaces it"
+        );
+    }
 }
 
 /// `KIT-3`: the new-folder box is `.new-folder-input`: accent-edged while

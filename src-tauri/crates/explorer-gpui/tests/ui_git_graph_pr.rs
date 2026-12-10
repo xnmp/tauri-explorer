@@ -149,6 +149,49 @@ fn create_pr_from_a_branch_chip_reports_its_url_and_badges_it(cx: &mut TestAppCo
 /// nothing; the text wraps inside the box. Enter in Title or Base branch
 /// submits the form, refused while either is empty, as the disabled submit
 /// button refuses implicit submission.
+/// KIT-A-R1: the description is `resize: vertical`
+/// (`GitGraphDialogs.svelte:234`): its corner grip drags its bottom edge
+/// with the pointer, never under its four rows (WebKit's
+/// `minimumSizeForResizing`).
+#[gpui_kit::test]
+fn the_pr_description_grip_drags_its_height(cx: &mut TestAppContext) {
+    let t = prs(cx, FakeGitHub::with_prs(default_prs()));
+    let fx = &t.fx;
+    create_from_chip(cx, fx, "release");
+    let rows = bounds(cx, fx, "graph-pr-description");
+    let grip = bounds(cx, fx, "area-grip");
+    assert!(
+        grip.right() <= rows.right() && grip.bottom() <= rows.bottom(),
+        "the grip is in the corner: {grip:?} in {rows:?}"
+    );
+    let from = grip.center();
+    common::drag(
+        cx,
+        fx.handle,
+        from,
+        gpui_kit::point(from.x, from.y + gpui_kit::px(30.)),
+    );
+    settle(cx, fx);
+    let grown = bounds(cx, fx, "graph-pr-description");
+    assert!(
+        (f32::from(grown.size.height - rows.size.height) - 30.).abs() <= 1.,
+        "the edge follows the pointer: {rows:?} then {grown:?}"
+    );
+    let from = bounds(cx, fx, "area-grip").center();
+    common::drag(
+        cx,
+        fx.handle,
+        from,
+        gpui_kit::point(from.x, from.y - gpui_kit::px(200.)),
+    );
+    settle(cx, fx);
+    let back = bounds(cx, fx, "graph-pr-description");
+    assert!(
+        (back.size.height - rows.size.height).abs() <= gpui_kit::px(0.5),
+        "never under its four rows: {back:?}"
+    );
+}
+
 #[gpui_kit::test]
 fn the_pr_description_takes_lines_and_enter_in_a_field_submits(cx: &mut TestAppContext) {
     let t = prs(cx, FakeGitHub::with_prs(default_prs()));

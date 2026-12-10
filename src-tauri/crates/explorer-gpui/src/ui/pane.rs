@@ -2312,6 +2312,25 @@ impl PaneView {
             .and_then(|(field, _)| field.text_start(cx))
     }
 
+    /// Where the open editor laid out its draft's bytes `range` (one drawn
+    /// line), in window px.
+    pub fn edit_range_bounds(
+        &self,
+        range: std::ops::Range<usize>,
+        cx: &App,
+    ) -> Option<Bounds<Pixels>> {
+        self.edit_input
+            .as_ref()
+            .and_then(|(field, _)| field.range_bounds(range, cx))
+    }
+
+    /// The open editor's selection (a caret when empty), in draft bytes.
+    pub fn edit_selection(&self, cx: &App) -> Option<std::ops::Range<usize>> {
+        self.edit_input
+            .as_ref()
+            .map(|(field, _)| field.selected_range(cx))
+    }
+
     /// The open inline editor's text as last drawn, one string per line
     /// (a Tiles box wraps), if one is open.
     pub fn edit_lines(&self, cx: &App) -> Option<Vec<String>> {
@@ -2424,6 +2443,8 @@ impl PaneView {
                     line: tk.px(naming::RENAME_TILE_LINE),
                     text: tk.px(13.),
                     wrap: tk.px(naming::RENAME_TILE_WRAP),
+                    inner: tk.px(naming::rename_box_width(self.edit_text_width, true)
+                        - naming::RENAME_BOX_CHROME),
                 },
             }));
         let hint = hint.zip(self.editor_bounds.get()).map(|(name, at)| {

@@ -538,6 +538,14 @@ impl WorkspaceView {
             .map(|(input, _)| input.read(cx).value().to_string())
     }
 
+    /// The colour the filter bar's input paints its placeholder in, while
+    /// it is open.
+    pub fn filter_placeholder_colour(&self, cx: &App) -> Option<Hsla> {
+        self.filter
+            .as_ref()
+            .map(|(input, _)| input.read(cx).placeholder_paint_color())
+    }
+
     /// Whether the address field has keyboard focus.
     pub fn address_focused(&self, window: &Window, cx: &App) -> bool {
         self.address
@@ -3082,7 +3090,12 @@ impl WorkspaceView {
                         .with_size(tk.px(14.))
                         .text_color(tk.c(|t| t.text_tertiary)),
                 )
-                .child(div().flex_1().min_w_0().child(field::pill_input(input, tk)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(field::pill_input(input, tk, cx)),
+                )
                 // `.filter-clear`, shown once there is text: closes the bar.
                 .when(has_text, |d| {
                     d.child(
@@ -3142,13 +3155,23 @@ impl WorkspaceView {
                 radius: ab.radius,
                 pad_x: ab.pad_x,
             };
+            // The inset highlight, replaced by `:focus-within`'s glow.
+            let highlight = ab.highlight.filter(|_| !focused);
             field::pill("address-bar-edit", pill_box, chrome, tk)
                 .flex_1()
+                .when_some(highlight, |d, c| {
+                    d.child(field::top_highlight(c, ab.radius, tk))
+                })
                 .when(ab.mono, |d| d.font_family(theme::mono_font(cx)))
                 .key_context(tab_keys::FIELD)
                 .on_action(cx.listener(Self::address_tab))
                 .capture_key_down(cx.listener(Self::address_key))
-                .child(div().flex_1().min_w_0().child(field::pill_input(input, tk)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(field::pill_input(input, tk, cx)),
+                )
                 .when(!self.suggestions.is_empty(), |d| {
                     d.child(deferred(
                         anchored().snap_to_window_with_margin(px(8.)).child(
@@ -3312,6 +3335,9 @@ impl WorkspaceView {
                 .overflow_hidden()
                 .cursor_text()
                 .relative()
+                .when_some(ab.highlight, |d, c| {
+                    d.child(field::top_highlight(c, ab.radius, tk))
+                })
                 .child(
                     canvas(
                         move |bounds, window, _| {

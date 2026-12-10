@@ -703,7 +703,7 @@ impl PdfViewer {
             let (keys, outcome) = std::mem::take(&mut self.control_keys).key_down(
                 i,
                 &e.keystroke.key,
-                false,
+                e.keystroke.modifiers.modified(),
                 e.is_held,
             );
             self.control_keys = keys;
@@ -1108,6 +1108,10 @@ pub(super) fn ring(width: Pixels, radius: Pixels, color: Hsla) -> Div {
 
 impl Render for PdfViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A toolbar button that lost focus drops its armed Space.
+        let controls = &self.controls;
+        self.control_keys = std::mem::take(&mut self.control_keys)
+            .focus(|&i| controls.get(i).is_some_and(|h| h.is_focused(window)));
         let unit = self.unit;
         self.render_with(unit, window, cx)
     }

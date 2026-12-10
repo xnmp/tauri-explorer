@@ -664,10 +664,11 @@ impl ImageEditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A modifier leaves the key to shortcuts (`isNativeControlActivation`).
         let (keys, outcome) = std::mem::take(&mut self.button_keys).key_down(
             target,
             &e.keystroke.key,
-            false,
+            e.keystroke.modifiers.modified(),
             e.is_held,
         );
         self.button_keys = keys;
@@ -1636,6 +1637,9 @@ impl ImageEditorView {
 
 impl Render for ImageEditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A button that lost focus drops its armed Space.
+        let keys = std::mem::take(&mut self.button_keys);
+        self.button_keys = keys.focus(|&t| self.target_focus(t, cx).is_focused(window));
         let tk = Tokens::get(cx);
         let viewport = window.viewport_size();
         let design_w = f32::from(viewport.width) / tk.scale;

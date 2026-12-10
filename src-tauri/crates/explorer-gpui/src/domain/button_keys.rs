@@ -5,9 +5,13 @@
 //! presses once on its release, so a held Space presses once. Either key is
 //! the button's: it never reaches the page behind it.
 //!
+//! A button that loses focus is disarmed (the element leaves `:active`), so
+//! a Space released after focus left and came back presses nothing.
+//!
 //! Pure: [`ButtonKeys`] remembers which button Space armed (any identity the
 //! shell picks, a focus handle or an index); the shell feeds it the focused
-//! button's keys and acts on the outcome.
+//! button's keys, and on each frame which button holds focus
+//! ([`ButtonKeys::focus`]), and acts on the outcome.
 
 /// What a key does on a focused button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +51,17 @@ impl<T: PartialEq> ButtonKeys<T> {
                 KeyOutcome::Consume,
             ),
             _ => (Self::default(), KeyOutcome::Pass),
+        }
+    }
+
+    /// The focus as the frame finds it: an armed button that no longer
+    /// holds it (`focused` says it does not) was blurred, and is disarmed.
+    /// The shell calls this on every frame, before any key reaches it, so
+    /// a blur and a return between two key events still disarm.
+    pub fn focus(self, focused: impl FnOnce(&T) -> bool) -> Self {
+        match self.armed {
+            Some(ref button) if !focused(button) => Self::default(),
+            _ => self,
         }
     }
 
@@ -108,6 +123,23 @@ mod tests {
         assert_eq!(o, KeyOutcome::Press);
         let (k, _) = k.key_up(1, "enter");
         assert_eq!(k.key_up(1, "space").1, KeyOutcome::Press);
+    }
+
+    #[test]
+    fn a_blur_disarms_and_a_focused_button_stays_armed() {
+        let (k, _) = down(ButtonKeys::default(), 1, "space", false);
+        let k = k.focus(|b| *b == 1);
+        assert_eq!(
+            k.clone().key_up(1, "space").1,
+            KeyOutcome::Press,
+            "still focused"
+        );
+        // Focus left (and came back before the release): no press.
+        let k = k.focus(|_| false);
+        assert_eq!(k.key_up(1, "space").1, KeyOutcome::Pass);
+        // Nothing armed: a frame asks nothing.
+        let k: ButtonKeys<u8> = ButtonKeys::default().focus(|_| unreachable!());
+        assert_eq!(k, ButtonKeys::default());
     }
 
     #[test]

@@ -110,6 +110,10 @@ impl PreviewView {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect();
         }
+        // A bar button that lost focus drops its armed Space.
+        let controls = &self.html.controls;
+        self.html.keys = std::mem::take(&mut self.html.keys)
+            .focus(|&i| controls.get(i).is_some_and(|h| h.is_focused(window)));
         let zoom = self.html.zoom;
         let pane = self.html.pane.get();
         let unit = tk.scale;
@@ -347,7 +351,7 @@ impl PreviewView {
             return;
         };
         let k = &e.keystroke;
-        let modified = k.modifiers.control || k.modifiers.alt || k.modifiers.platform;
+        let modified = k.modifiers.modified();
         let (keys, outcome) =
             std::mem::take(&mut self.html.keys).key_down(i, &k.key, modified, e.is_held);
         self.html.keys = keys;

@@ -1276,4 +1276,27 @@ fn the_editor_buttons_press_on_enter_and_on_spaces_release(cx: &mut TestAppConte
     assert!(twice > once, "Enter's press pressed it");
     key_event(cx, &fx, false, "enter", false);
     assert_eq!(zoom(cx), twice, "Enter's release pressed nothing");
+    // A modifier leaves the key to shortcuts (`isNativeControlActivation`).
+    for chord in ["ctrl-enter", "shift-enter", "alt-space", "shift-space"] {
+        key_event(cx, &fx, true, chord, false);
+        key_event(cx, &fx, false, chord, false);
+        assert_eq!(zoom(cx), twice, "{chord} is not the button's");
+    }
+}
+
+/// Review round 4: Space armed on a button that then loses focus presses
+/// nothing on its release, focus back or not (`ButtonKeys::focus`).
+#[gpui_kit::test]
+fn a_space_armed_on_a_blurred_editor_button_presses_nothing(cx: &mut TestAppContext) {
+    let fx = fixture_sized(cx, 640., 480.);
+    open(cx, &fx);
+    let zoom = |cx: &mut TestAppContext| read(cx, &fx, |v| v.view_zoom());
+    let start = zoom(cx);
+    focus_on(cx, &fx, Target::ZoomIn);
+    key_event(cx, &fx, true, "space", false);
+    keys(cx, &fx, "tab");
+    assert_ne!(focused(cx, &fx), Some(Target::ZoomIn));
+    focus_on(cx, &fx, Target::ZoomIn);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(zoom(cx), start, "the blur disarmed it");
 }

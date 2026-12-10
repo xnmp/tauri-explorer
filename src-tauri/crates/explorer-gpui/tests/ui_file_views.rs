@@ -653,6 +653,44 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
     assert!(find(cx, &fx, "nav-focus-ring").is_none());
 }
 
+/// Review round 4: Space armed on a button that then loses focus presses
+/// nothing on its release, even with focus back by then (the button left
+/// `:active` on the blur; `ButtonKeys::focus`).
+#[gpui_kit::test]
+fn a_space_armed_on_a_blurred_button_presses_nothing(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| fs::create_dir_all(root.join("sub")).unwrap(),
+        (1100., 700.),
+        |_| {},
+    );
+    let p = pane(cx, &fx);
+    let at = |cx: &mut TestAppContext| p.read_with(cx, |p, _| p.state.path().to_string());
+    let sub = s(&fx.root.join("sub"));
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+    for _ in 0..3 {
+        keys(cx, &fx, "tab");
+    }
+    let back = p.read_with(cx, |p, _| p.nav_focus(0).clone());
+    assert!(with_window(cx, &fx, {
+        let back = back.clone();
+        move |w, _| back.is_focused(w)
+    }));
+    key_event(cx, &fx, true, "space", false);
+    let list = p.read_with(cx, |p, _| p.focus_handle_ref().clone());
+    with_window(cx, &fx, move |w, cx| list.focus(w, cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, move |w, cx| back.focus(w, cx));
+    settle(cx, &fx);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), sub, "the blur disarmed Back");
+    // A fresh press and release still presses.
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), s(&fx.root), "Space pressed Back");
+}
+
 /// "short scrollport keeps four reachable slots" (DV-PR1-1): a List pane
 /// under four slots tall keeps its 4-row columns and scrolls down to them:
 /// the arrows reveal the fourth row inside the pane, a vertical wheel

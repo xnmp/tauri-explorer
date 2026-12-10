@@ -1,11 +1,16 @@
-//! The HTML preview's page zoom (#1332, #1352, #1361; `HtmlPreview.svelte`).
+//! The HTML preview: its page and zoom (#1332, #1352, #1361,
+//! LB:html-preview-r1; `HtmlPreview.svelte`).
 //!
 //! The WebView shows a file's HTML in a sandboxed frame: no scripts, no
-//! same-origin access, no remote subresources. The shell draws it through
-//! the `TextView`'s HTML reader instead, which runs no script and fetches
-//! nothing (only `data:` images, `picture::document_source`), so file
-//! markup never reaches the shell. As the frame does, the document is laid
-//! out as a desktop page and zoom scales it (`domain::html_zoom`): Fit
+//! same-origin access, no remote subresources. The shell has the helper
+//! child lay the document out with its CSS (Blitz, `model::html_raster`)
+//! and draw the tiles near the viewport (`domain::html_tiles`), so file
+//! markup never reaches the shell's process. Should the helper fail (no
+//! binary, a crash, its deadline), the `TextView`'s HTML reader shows the
+//! document's text instead, unstyled; it too runs no script and fetches
+//! nothing (only `data:` images, `picture::document_source`). As the frame
+//! does, the document is laid out as a desktop page and zoom scales it
+//! (`domain::html_zoom`): Fit
 //! shows the page in full, zooming in magnifies it and the viewport scrolls
 //! sideways, about the visible centre (both ways: the page scrolls down
 //! in painted pixels, which a zoom rescales). A reload of the same file
@@ -13,7 +18,9 @@
 //! stops that Enter and Space press, as `<button>`s.
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -21,7 +28,11 @@ use gpui_kit::*;
 
 use super::{fit, pdf::ring, PreviewView};
 use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
+use crate::domain::html_tiles::{self, Paint, Tile, TILE};
 use crate::domain::html_zoom::{self, Zoom};
+use crate::model::html_raster::{HtmlJob, Request};
+use crate::model::svg_worker::Outcome;
+use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 
 /// The page's default text size and body margin (a browser's).
@@ -48,6 +59,105 @@ pub struct HtmlState {
     controls: Vec<FocusHandle>,
     /// The buttons' Enter and Space, by [`CONTROLS`] index.
     keys: ButtonKeys<usize>,
+    /// The viewport's height (design pixels) as last laid out.
+    pane_height: Rc<Cell<f32>>,
+    /// The page the helper draws.
+    page: Page,
+}
+
+/// The tiles of one paint of the page.
+struct Painted {
+    paint: Paint,
+    /// The document's height (CSS pixels), once the helper has said.
+    height: Option<f32>,
+    tiles: HashMap<Tile, Arc<RenderImage>>,
+}
+
+impl Painted {
+    fn new(paint: Paint) -> Self {
+        Self {
+            paint,
+            height: None,
+            tiles: HashMap::new(),
+        }
+    }
+
+    fn images(self) -> impl Iterator<Item = Arc<RenderImage>> {
+        self.tiles.into_values()
+    }
+}
+
+/// How the shown document is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HtmlEngine {
+    /// The helper has not answered yet: the page is blank, as the frame
+    /// is until it has laid out.
+    Pending,
+    /// The helper's tiles.
+    Page,
+    /// The helper could not draw it: the reader's text.
+    Reader,
+}
+
+/// The helper's page of the shown document (LB:html-preview-r1).
+#[derive(Default)]
+struct Page {
+    /// The preview content (load generation) it shows.
+    generation: u64,
+    source: Option<Arc<str>>,
+    current: Option<Painted>,
+    /// The last paint's tiles, drawn under the current ones until those
+    /// cover the view (a zoom or resize does not flash white).
+    stale: Option<Painted>,
+    /// Tiles asked for and not answered.
+    asked: Vec<Tile>,
+    /// The job drawing them: dropping it kills its child.
+    task: Option<Task<()>>,
+    /// The helper could not draw this document.
+    failed: bool,
+    /// Pictures to drop from GPUI's atlas at the next render.
+    retired: Vec<Arc<RenderImage>>,
+    /// The scroll offsets (logical pixels) the tiles were last asked for.
+    asked_at: Rc<Cell<Point<Pixels>>>,
+}
+
+impl Page {
+    fn retire(&mut self, painted: Option<Painted>) {
+        if let Some(painted) = painted {
+            self.retired.extend(painted.images());
+        }
+    }
+
+    /// Lets go of everything for another document; `keep` keeps the
+    /// current tiles as stale ones (a reload of the same file).
+    fn reset(&mut self, generation: u64, source: Arc<str>, keep: bool) {
+        let current = self.current.take();
+        let stale = self.stale.take();
+        self.retire(stale);
+        if keep {
+            self.stale = current;
+        } else {
+            self.retire(current);
+        }
+        self.generation = generation;
+        self.source = Some(source);
+        self.asked.clear();
+        self.task = None;
+        self.failed = false;
+    }
+}
+
+/// What tests see of the helper's page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HtmlPageInfo {
+    pub engine: HtmlEngine,
+    pub paint: Option<Paint>,
+    /// The document's height, CSS pixels.
+    pub height: Option<f32>,
+    /// The tiles held, with their sizes (device pixels).
+    pub tiles: Vec<(Tile, (u32, u32))>,
+    /// The last paint's tiles still drawn under these.
+    pub stale: usize,
 }
 
 /// A button of the HTML zoom bar.
@@ -88,16 +198,204 @@ impl PreviewView {
         (self.html.zoom, self.html.pane.get())
     }
 
+    /// The helper's page of the shown document.
+    pub fn html_page(&self) -> HtmlPageInfo {
+        let page = &self.html.page;
+        let engine = if page.failed {
+            HtmlEngine::Reader
+        } else if page
+            .current
+            .as_ref()
+            .is_some_and(|c| c.height.is_some() || !c.tiles.is_empty())
+        {
+            HtmlEngine::Page
+        } else {
+            HtmlEngine::Pending
+        };
+        let mut tiles: Vec<(Tile, (u32, u32))> = page
+            .current
+            .iter()
+            .flat_map(|c| c.tiles.iter())
+            .map(|(t, image)| {
+                let size = image.size(0);
+                (
+                    *t,
+                    (size.width.0.max(0) as u32, size.height.0.max(0) as u32),
+                )
+            })
+            .collect();
+        tiles.sort();
+        HtmlPageInfo {
+            engine,
+            paint: page.current.as_ref().map(|c| c.paint),
+            height: page.current.as_ref().and_then(|c| c.height),
+            tiles,
+            stale: page.stale.as_ref().map_or(0, |s| s.tiles.len()),
+        }
+    }
+
+    /// The page's pixel (RGBA) at `(x, y)` CSS pixels, from the tiles held.
+    pub fn html_pixel(&self, x: f32, y: f32) -> Option<[u8; 4]> {
+        let current = self.html.page.current.as_ref()?;
+        let (px, py) = (x * current.paint.scale, y * current.paint.scale);
+        if !(px >= 0.0 && py >= 0.0) {
+            return None;
+        }
+        let tile = Tile {
+            row: (py / TILE as f32) as u32,
+            col: (px / TILE as f32) as u32,
+        };
+        let image = current.tiles.get(&tile)?;
+        let size = image.size(0);
+        let (tx, ty) = (px as u32 - tile.col * TILE, py as u32 - tile.row * TILE);
+        let (w, h) = (size.width.0 as u32, size.height.0 as u32);
+        if tx >= w || ty >= h {
+            return None;
+        }
+        let bytes = image.as_bytes(0)?;
+        let at = ((ty * w + tx) * 4) as usize;
+        let p = bytes.get(at..at + 4)?;
+        Some([p[2], p[1], p[0], p[3]])
+    }
+
+    /// Scrolls the page to `top` logical pixels down, as the wheel would.
+    pub fn scroll_html_page(&mut self, top: f32, cx: &mut Context<Self>) {
+        let scroll = &self.html.page_scroll;
+        scroll.set_offset(point(scroll.offset().x, px(-top.max(0.0))));
+        cx.notify();
+    }
+
+    /// Whether no page job runs.
+    pub fn html_idle(&self) -> bool {
+        self.html.page.task.is_none()
+    }
+
+    /// The document of `source` for the content shown now: a new
+    /// generation starts its page afresh (a reload of the same file keeps
+    /// the last tiles under the new ones).
+    fn sync_html_page(&mut self, source: &str, same_file: bool) {
+        if self.html.page.source.is_none() || self.html.page.generation != self.generation {
+            self.html
+                .page
+                .reset(self.generation, Arc::from(source), same_file);
+        }
+    }
+
+    /// Asks the helper for the tiles the view needs at `paint`, one job
+    /// at a time; lets go of the farthest past the cap and of the stale
+    /// paint once the current covers the view.
+    fn draw_html_page(&mut self, paint: Paint, view: [f32; 4], cx: &mut Context<Self>) {
+        let page = &mut self.html.page;
+        if page.failed {
+            return;
+        }
+        if page.current.as_ref().is_none_or(|c| !c.paint.same(&paint)) {
+            let current = page.current.take();
+            let stale = std::mem::replace(&mut page.stale, current);
+            page.retire(stale);
+            page.current = Some(Painted::new(paint));
+            page.asked.clear();
+            page.task = None;
+        }
+        let Some(current) = page.current.as_mut() else {
+            return;
+        };
+        let wanted = html_tiles::wanted(&paint, current.height, view);
+        let held: Vec<Tile> = current.tiles.keys().copied().collect();
+        let gone = html_tiles::evict(&held, &wanted, html_tiles::MAX_HELD);
+        let mut retired: Vec<Arc<RenderImage>> = gone
+            .iter()
+            .filter_map(|t| current.tiles.remove(t))
+            .collect();
+        let covered = current.height.is_some()
+            && wanted.iter().all(|t| {
+                current.tiles.contains_key(t)
+                    || current
+                        .paint
+                        .tile_size(current.height.unwrap_or(0.0), *t)
+                        .is_none()
+            });
+        let next = html_tiles::next_request(&wanted, |t| {
+            current.tiles.contains_key(t) || page.asked.contains(t)
+        });
+        page.retired.append(&mut retired);
+        if covered {
+            let stale = page.stale.take();
+            page.retire(stale);
+        }
+        if page.task.is_some() || next.is_empty() {
+            return;
+        }
+        let Some(source) = page.source.clone() else {
+            return;
+        };
+        let path = self.subject().map(|s| s.path.clone());
+        let request = Request {
+            source,
+            paint,
+            tiles: next.clone(),
+        };
+        let job = AppState::get(cx)
+            .svg
+            .run_reporting(path, HtmlJob(Arc::new(request)));
+        let page = &mut self.html.page;
+        page.asked = next;
+        let generation = page.generation;
+        page.task = Some(cx.spawn(async move |this, cx| {
+            let answer = job.await;
+            this.update(cx, |this, cx| {
+                let page = &mut this.html.page;
+                if page.generation != generation {
+                    return;
+                }
+                page.task = None;
+                page.asked.clear();
+                match answer {
+                    Ok(Ok(drawn)) => {
+                        // Another paint since: these are not shown.
+                        if let Some(current) =
+                            page.current.as_mut().filter(|c| c.paint.same(&paint))
+                        {
+                            current.height = Some(drawn.height);
+                            for (tile, frame) in drawn.tiles {
+                                let image = Arc::new(RenderImage::new(vec![frame]));
+                                if let Some(old) = current.tiles.insert(tile, image) {
+                                    page.retired.push(old);
+                                }
+                            }
+                        }
+                    }
+                    // Dropped, as nobody shows the file any more: a later
+                    // render asks again if it does.
+                    Err(Outcome::Superseded) => {}
+                    // Blitz refused it, the child failed or was killed at
+                    // its deadline: the reader shows the text.
+                    Ok(Err(_)) | Err(_) => {
+                        page.failed = true;
+                        let current = page.current.take();
+                        page.retire(current);
+                        let stale = page.stale.take();
+                        page.retire(stale);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
+    }
+
     /// The HTML document `view` of the file at `path` under its zoom
     /// controls.
     pub(super) fn render_html(
         &mut self,
         path: Option<String>,
+        source: &str,
         view: AnyElement,
         tk: &Tokens,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let same_file = self.html.path == path;
         if self.html.path != path {
             self.html.zoom = Zoom::Fit;
             self.html.path = path;
@@ -119,15 +417,62 @@ impl PreviewView {
         let zoom = self.html.zoom;
         let pane = self.html.pane.get();
         let unit = tk.scale;
+        self.sync_html_page(source, same_file);
+        // The page at this zoom, once the viewport is measured: its layout
+        // width and height (CSS pixels) and the device pixels a CSS pixel.
+        let frame = html_zoom::frame(zoom, pane);
+        let pane_height = self.html.pane_height.get();
+        let device = window.scale_factor();
+        let paint = (pane > 0.0 && pane_height > 0.0).then(|| {
+            html_tiles::paint(
+                frame.width,
+                pane_height / frame.scale,
+                frame.scale * unit,
+                device,
+            )
+        });
+        if let Some(paint) = paint {
+            // The view in the paint's device pixels.
+            let to_paint = paint.scale / (frame.scale * unit);
+            let x = -f32::from(self.html.scroll.offset().x);
+            let y = -f32::from(self.html.page_scroll.offset().y);
+            self.html.page.asked_at.set(point(px(x), px(y)));
+            let view = [
+                x * to_paint,
+                y * to_paint,
+                pane * unit * to_paint,
+                pane_height * unit * to_paint,
+            ];
+            self.draw_html_page(paint, view, cx);
+        }
+        for image in std::mem::take(&mut self.html.page.retired) {
+            cx.drop_image(image, Some(window));
+        }
+        let reader = self.html.page.failed;
+        let tiles = self.html_tiles(frame.scale * unit);
+        let page_height = self
+            .html
+            .page
+            .current
+            .as_ref()
+            .and_then(|c| c.height)
+            .map(|h| h * frame.scale * unit);
+        let asked_at = self.html.page.asked_at.clone();
+        let measured_height = self.html.pane_height.clone();
         let measured = self.html.pane.clone();
         let scroll = self.html.scroll.clone();
+        let scroll_x = self.html.scroll.clone();
         let page_scroll = self.html.page_scroll.clone();
         let anchor = self.html.anchor.clone();
         let weak = cx.entity().downgrade();
         let surface = fit::fit_to_bounds(move |bounds, _, cx| {
             let width = f32::from(bounds.size.width) / unit;
-            if (measured.get() - width).abs() > 0.01 {
+            let height = f32::from(bounds.size.height) / unit;
+            if (measured.get() - width).abs() > 0.01
+                || (measured_height.get() - height).abs() > 0.01
+            {
                 measured.set(width);
+                measured_height.set(height);
                 // The controls catch up after this frame, which already
                 // lays the page out for the new width.
                 let weak = weak.clone();
@@ -157,7 +502,7 @@ impl PreviewView {
                         .flex_none()
                         .w(px(frame.painted_width.floor() * unit))
                         .h_full()
-                        .child(
+                        .child(if reader {
                             div()
                                 .id("preview-html")
                                 .test_support()
@@ -166,8 +511,27 @@ impl PreviewView {
                                 .track_scroll(&page_scroll)
                                 .p(px(PAGE_MARGIN * s * unit))
                                 .text_size(px(PAGE_FONT * s * unit))
-                                .child(view),
-                        ),
+                                .child(view)
+                        } else {
+                            // The helper's tiles, placed on a sheet as tall
+                            // as the document (the viewport until known).
+                            div()
+                                .id("preview-html")
+                                .test_support()
+                                .aria_label("HTML preview")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(&page_scroll)
+                                .child(
+                                    div()
+                                        .id("html-page")
+                                        .test_support()
+                                        .relative()
+                                        .w_full()
+                                        .h(px(page_height.unwrap_or(f32::from(bounds.size.height))))
+                                        .children(tiles),
+                                )
+                        }),
                 )
                 // Laid out after the page: its height at the new scale is
                 // known, and the visible centre goes back down to where it
@@ -175,6 +539,18 @@ impl PreviewView {
                 .child(
                     canvas(
                         move |_, _, cx| {
+                            // Scrolled a good way from where the tiles were
+                            // asked for: render again to ask for more.
+                            let at = point(-scroll_x.offset().x, -page_scroll.offset().y);
+                            let asked = asked_at.get();
+                            let moved = (at.x - asked.x).abs().max((at.y - asked.y).abs());
+                            if !reader && moved > px(TILE as f32 / 8.0) {
+                                asked_at.set(at);
+                                let weak = weak.clone();
+                                cx.defer(move |cx| {
+                                    weak.update(cx, |_, cx| cx.notify()).ok();
+                                });
+                            }
                             let Some(fraction) = anchor.take() else {
                                 return;
                             };
@@ -212,6 +588,30 @@ impl PreviewView {
             .child(self.html_controls(zoom, pane, tk, window, cx))
             .child(surface)
             .into_any_element()
+    }
+
+    /// The held tiles as pictures on the sheet, the stale paint's under
+    /// the current's; `to_logical` is logical pixels a CSS pixel.
+    fn html_tiles(&self, to_logical: f32) -> Vec<AnyElement> {
+        let page = &self.html.page;
+        page.stale
+            .iter()
+            .chain(page.current.iter())
+            .flat_map(|painted| {
+                // Device pixels of this paint to logical pixels.
+                let k = to_logical / painted.paint.scale;
+                painted.tiles.iter().map(move |(tile, image)| {
+                    let size = image.size(0);
+                    img(ImageSource::Render(image.clone()))
+                        .absolute()
+                        .left(px((tile.col * TILE) as f32 * k))
+                        .top(px((tile.row * TILE) as f32 * k))
+                        .w(px(size.width.0 as f32 * k))
+                        .h(px(size.height.0 as f32 * k))
+                        .into_any_element()
+                })
+            })
+            .collect()
     }
 
     /// `.html-controls`: zoom out, the magnification, zoom in, Fit and 100%,

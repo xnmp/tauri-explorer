@@ -383,11 +383,15 @@ impl PreviewView {
         let shows = subject
             .as_ref()
             // The helper's documents: a picture, a PDF's pages, a Markdown
-            // file's formulas. Their jobs stop once it is not shown.
+            // file's formulas, an HTML page. Their jobs stop once it is
+            // not shown.
             .filter(|s| {
                 matches!(
                     s.kind(),
-                    PreviewKind::Image | PreviewKind::Pdf | PreviewKind::Markdown
+                    PreviewKind::Image
+                        | PreviewKind::Pdf
+                        | PreviewKind::Markdown
+                        | PreviewKind::Html
                 )
             })
             .map(|s| s.path.clone());
@@ -1814,7 +1818,7 @@ impl PreviewView {
                     .selectable(true)
                     .into_any_element();
                 let path = self.subject().map(|s| s.path.clone());
-                self.render_html(path, view, tk, window, cx)
+                self.render_html(path, source, view, tk, window, cx)
             }
             PreviewContent::Pdf { path } => self.render_pdf(path, tk, window, cx),
             PreviewContent::Video { path } => self.render_video(path, tk, window, cx),

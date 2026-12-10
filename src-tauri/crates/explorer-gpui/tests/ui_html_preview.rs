@@ -1,7 +1,9 @@
 //! Headless tests for the HTML preview (`e2e/html-preview.spec.ts`, #1332,
-//! #1352, #1361): HTML files in a temp dir, driven with simulated input.
-//! Each test asserts what the preview shows: the document's text, the zoom
-//! label, how wide the page is painted and where the viewport scrolls.
+//! #1352, #1361, LB:html-preview-r1): HTML files in a temp dir, driven with
+//! simulated input. Each test asserts what the preview shows: the page's
+//! pixels as the helper laid it out with its CSS (the shell's own binary as
+//! the helper, [`page_fixture`]), or without a helper the reader's text;
+//! the zoom label, how wide the page is painted and where it scrolls.
 
 mod common;
 
@@ -14,9 +16,12 @@ use std::time::Duration;
 
 use explorer_gpui::domain::html_zoom::Zoom;
 use explorer_gpui::model::preview::{Loader, PreviewContent, PreviewSubject};
+use explorer_gpui::model::svg_raster::{Helper, FAULTS_ENV};
+use explorer_gpui::model::svg_worker::SvgWorker;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
 use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::preview::html::HtmlEngine;
 use explorer_gpui::ui::preview::PreviewView;
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt as _;
@@ -44,6 +49,21 @@ fn wide_source() -> String {
     )
 }
 
+/// #1361's responsive page: three cards a row at desktop widths, and a
+/// `.wide-only` block (red here) past a 1500px breakpoint.
+fn cards_source() -> String {
+    let cards: String = (1..=6)
+        .map(|n| format!("<section class=\"card\" style=\"height:200px;background:#e8eefc\">Card {n}</section>"))
+        .collect();
+    format!("<!doctype html><html><body style=\"margin:0;font:16px sans-serif\"><style>.wide-only{{display:none}}@media (min-width:1500px){{.wide-only{{display:block;height:40px;background:#ff0000}}}}</style><main style=\"max-width:1100px;margin:0 auto;padding:24px\"><h1>Shortlist</h1><div class=\"wide-only\"></div><div style=\"display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px\">{cards}</div>{}</main></body></html>", "<p>Paragraph text.</p>".repeat(60))
+}
+
+/// #1352's fixed-width desktop layout: a 1200px box, wider than a docked
+/// pane.
+fn box_source() -> String {
+    "<!doctype html><html><body style=\"margin:0\"><div class=\"wide\" style=\"width:1200px;height:900px;background:#156e63\"><h1 style=\"color:white;margin:0;padding:24px\">Quarterly report</h1></div></body></html>".into()
+}
+
 struct Fixture {
     _dir: TempDir,
     root: PathBuf,
@@ -52,7 +72,26 @@ struct Fixture {
     watcher: ManualWatcher,
 }
 
+/// Without a helper: every page job fails at once and the reader shows
+/// the document's text (its geometry is the same as the page's).
 fn fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
+    fixture_with(cx, width, SvgWorker::new(None))
+}
+
+/// The shell's own binary as the helper, Blitz laying pages out.
+fn page_fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
+    page_fixture_with(cx, width, explorer_gpui::model::svg_worker::DEADLINE)
+}
+
+fn page_fixture_with(cx: &mut TestAppContext, width: f32, deadline: Duration) -> Fixture {
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap()
+        .keep();
+    let helper = Helper::at(env!("CARGO_BIN_EXE_explorer-gpui")).with_env(FAULTS_ENV, scratch);
+    fixture_with(cx, width, SvgWorker::with_deadline(Some(helper), deadline))
+}
+
+fn fixture_with(cx: &mut TestAppContext, width: f32, svg: SvgWorker) -> Fixture {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
@@ -61,6 +100,13 @@ fn fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
     fs::write(root.join("source.txt"), "<h1>Keep this as source</h1>").unwrap();
     fs::write(root.join("wide.html"), wide_source()).unwrap();
     fs::write(root.join("slow.html"), "<h1>Obsolete preview</h1>").unwrap();
+    fs::write(root.join("cards.html"), cards_source()).unwrap();
+    fs::write(root.join("box.html"), box_source()).unwrap();
+    fs::write(
+        root.join("hang.html"),
+        "<!doctype html><p>Hung page</p><!--te-fault:hang-->",
+    )
+    .unwrap();
     let lines: String = (0..300).map(|i| format!("<p>Line {i}</p>")).collect();
     fs::write(
         root.join("tall.html"),
@@ -75,6 +121,7 @@ fn fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.svg = Arc::new(svg);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let opts = WindowOptions {
@@ -100,12 +147,24 @@ fn fixture(cx: &mut TestAppContext, width: f32) -> Fixture {
     fx
 }
 
+/// Runs the scheduler and draws until the preview has loaded and its page
+/// job (a child process, in real time) has answered.
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
-    for _ in 0..4 {
-        cx.run_until_parked();
-        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
-            .unwrap();
+    for _ in 0..2000 {
+        for _ in 0..4 {
+            cx.run_until_parked();
+            cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+                .unwrap();
+        }
+        // A held load is the test's to release: only the page job waits.
+        let busy =
+            preview(cx, fx, |p| !p.html_idle()) || !cx.read(|cx| AppState::get(cx).svg.is_idle());
+        if !busy {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
+    panic!("the preview never settled");
 }
 
 fn preview<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&PreviewView) -> R) -> R {
@@ -612,4 +671,215 @@ fn a_space_armed_on_a_blurred_zoom_button_presses_nothing(cx: &mut TestAppContex
     key_event(cx, &fx, true, "space", false);
     key_event(cx, &fx, false, "space", false);
     assert!(label(cx, &fx) > fit, "a fresh Space presses it");
+}
+
+// ── The helper's page: CSS layout (LB:html-preview-r1, batch PV-a2) ───────
+
+/// The page's pixel (RGB) at `(x, y)` CSS pixels, if a tile holds it.
+fn pixel(cx: &mut TestAppContext, fx: &Fixture, x: f32, y: f32) -> Option<[u8; 3]> {
+    preview(cx, fx, |p| p.html_pixel(x, y)).map(|p| [p[0], p[1], p[2]])
+}
+
+/// The runs of `rgb` along the CSS row `y`, `0..width` CSS pixels.
+fn runs(cx: &mut TestAppContext, fx: &Fixture, y: f32, width: u32, rgb: [u8; 3]) -> (usize, usize) {
+    let (mut runs, mut wide, mut inside) = (0, 0, false);
+    for x in 0..width {
+        let hit = pixel(cx, fx, x as f32 + 0.5, y) == Some(rgb);
+        if hit {
+            wide += 1;
+            if !inside {
+                runs += 1;
+            }
+        }
+        inside = hit;
+    }
+    (runs, wide)
+}
+
+/// The spec's page laid out with its stylesheet: the body's background,
+/// the white card, the `h1` in `rgb(21, 110, 99)`; the script never ran and
+/// nothing was fetched (`model::html_raster` tests those at the child).
+/// A text file next to it stays its source.
+#[gpui_kit::test]
+fn the_page_is_laid_out_with_its_stylesheet(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "page.h");
+    let page = preview(cx, &fx, |p| p.html_page());
+    assert_eq!(page.engine, HtmlEngine::Page, "{page:?}");
+    assert!(!page.tiles.is_empty());
+    assert!(shown(cx, &fx, "html-page"));
+    // `body { margin: 24px; background: #f1f5f9 }`, `.card { background: white }`.
+    assert_eq!(pixel(cx, &fx, 4., 4.), Some([0xf1, 0xf5, 0xf9]));
+    assert_eq!(pixel(cx, &fx, 640., 30.), Some([255, 255, 255]));
+    let heading = (40..100)
+        .map(|y| runs(cx, &fx, y as f32, 400, [0x15, 0x6e, 0x63]).1)
+        .sum::<usize>();
+    assert!(heading > 50, "the h1 in rgb(21, 110, 99): {heading} pixels");
+    // The page's tiles are pictures: the stylesheet and script are not
+    // text anywhere.
+    let text = texts(cx, &fx);
+    assert!(!text.contains("parent.document") && !text.contains("#f1f5f9"));
+    select(cx, &fx, "so");
+    assert!(texts(cx, &fx).contains("<h1>Keep this as source</h1>"));
+    assert!(!shown(cx, &fx, "html-viewport"));
+}
+
+/// #1352: the 1200px box is 1200 CSS pixels of a page laid out 1280
+/// wide, at Fit in a docked pane and at 100%.
+#[gpui_kit::test]
+fn a_fixed_width_box_keeps_its_css_width_at_every_zoom(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "bo");
+    let fit = preview(cx, &fx, |p| p.html_page());
+    assert_eq!(fit.engine, HtmlEngine::Page);
+    assert_eq!(fit.paint.unwrap().width, 1280, "the desktop layout");
+    let (count, wide) = runs(cx, &fx, 400., 1280, [0x15, 0x6e, 0x63]);
+    assert_eq!(count, 1);
+    assert!((1195..=1205).contains(&wide), "{wide} CSS pixels at Fit");
+    click(cx, &fx, "html-actual");
+    let actual = preview(cx, &fx, |p| p.html_page());
+    assert_eq!(actual.paint.unwrap().width, 1280, "zoom never reflows");
+    assert!(actual.paint.unwrap().scale > fit.paint.unwrap().scale);
+    let (_, wide) = runs(cx, &fx, 400., 1280, [0x15, 0x6e, 0x63]);
+    assert!((1195..=1205).contains(&wide), "{wide} CSS pixels at 100%");
+}
+
+/// #1361: the responsive grid keeps three cards a row at Fit, 100% and
+/// smaller zooms (the layout never reflows), and the 1500px breakpoint
+/// stays off in a docked pane.
+#[gpui_kit::test]
+fn the_responsive_grid_keeps_three_cards_a_row_at_every_zoom(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "ca");
+    let card = [0xe8, 0xee, 0xfc];
+    // 24px padding, the h1, then the first row of 200px cards.
+    let row = |cx: &mut TestAppContext| {
+        let y = (60..400)
+            .map(|y| y as f32)
+            .find(|y| pixel(cx, &fx, 640., *y) == Some(card) || runs(cx, &fx, *y, 1280, card).0 > 0)
+            .expect("a row of cards");
+        runs(cx, &fx, y + 20., 1280, card).0
+    };
+    assert_eq!(row(cx), 3, "Fit");
+    for step in ["html-actual", "html-zoom-out", "html-zoom-out"] {
+        click(cx, &fx, step);
+        assert_eq!(
+            preview(cx, &fx, |p| p.html_page()).paint.unwrap().width,
+            1280
+        );
+        assert_eq!(row(cx), 3, "after {step}");
+    }
+    let red = (0..200).any(|y| runs(cx, &fx, y as f32, 1280, [255, 0, 0]).0 > 0);
+    assert!(!red, "no wide layout in a docked pane");
+}
+
+/// #1361: fullscreen in a wide window lays the page out past the 1500px
+/// breakpoint, and zooming in magnifies that layout rather than reflowing
+/// it to a narrower one.
+#[gpui_kit::test]
+fn a_wide_pane_keeps_its_breakpoint_when_zoomed_in(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 2200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "ca");
+    click(cx, &fx, "html-fullscreen");
+    let wide_only = |cx: &mut TestAppContext| {
+        let width = preview(cx, &fx, |p| p.html_page()).paint.unwrap().width;
+        (0..200).any(|y| runs(cx, &fx, y as f32, width, [255, 0, 0]).0 > 0)
+    };
+    let laid_out = preview(cx, &fx, |p| p.html_page()).paint.unwrap();
+    assert!(laid_out.width > 1500, "{laid_out:?}");
+    assert!(wide_only(cx), ".wide-only shows past 1500px");
+    while label(cx, &fx) != 200 {
+        click(cx, &fx, "html-zoom-in");
+    }
+    let zoomed = preview(cx, &fx, |p| p.html_page()).paint.unwrap();
+    assert_eq!(zoomed.width, laid_out.width, "the same layout");
+    assert!(wide_only(cx), "still the wide layout, magnified");
+}
+
+/// A long page costs what is on screen: the tiles held are those near the
+/// view, the next ones are drawn as it scrolls, and the old paint's tiles
+/// go once a zoom's cover the view.
+#[gpui_kit::test]
+fn a_long_page_draws_the_tiles_near_the_view(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "ta");
+    let page = preview(cx, &fx, |p| p.html_page());
+    assert_eq!(page.engine, HtmlEngine::Page);
+    let paint = page.paint.unwrap();
+    let height = page.height.unwrap();
+    let (_, rows) = paint.grid(height);
+    let deepest = |page: &explorer_gpui::ui::preview::html::HtmlPageInfo| {
+        page.tiles.iter().map(|(t, _)| t.row).max().unwrap()
+    };
+    assert!(rows > 3, "a page of {rows} rows");
+    assert!(
+        deepest(&page) < rows - 1,
+        "the bottom is not drawn yet: {page:?}"
+    );
+    click(cx, &fx, "html-actual");
+    let zoomed = preview(cx, &fx, |p| p.html_page());
+    assert!(zoomed.paint.unwrap().scale > paint.scale);
+    assert_eq!(
+        zoomed.stale, 0,
+        "Fit's tiles went once 100%'s covered the view"
+    );
+    // Down the page a screen at a time, to the end (the test window takes
+    // only the first wheel over the page, so the offset is set as the
+    // wheel sets it).
+    let mut top = 0.;
+    while top < height {
+        top += 500.;
+        fx.ws.update(cx, |ws, cx| {
+            ws.preview().update(cx, |p, cx| p.scroll_html_page(top, cx))
+        });
+        settle(cx, &fx);
+    }
+    let page = preview(cx, &fx, |p| p.html_page());
+    let paint = page.paint.unwrap();
+    let (_, rows) = paint.grid(page.height.unwrap());
+    assert_eq!(deepest(&page), rows - 1, "scrolled to the end: {page:?}");
+    // Every row was drawn on the way down, but no more than the cap stay:
+    // the farthest from the view went.
+    assert!(
+        page.tiles.len() <= explorer_gpui::domain::html_tiles::MAX_HELD,
+        "{} tiles held",
+        page.tiles.len()
+    );
+    assert!(
+        !page.tiles.iter().any(|(t, _)| t.row == 0),
+        "the top went: {page:?}"
+    );
+}
+
+/// Without a helper (or when it fails), the reader shows the text.
+#[gpui_kit::test]
+fn without_the_helper_the_reader_shows_the_text(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "page.h");
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_page()).engine,
+        HtmlEngine::Reader
+    );
+    assert!(texts(cx, &fx).contains("Project overview"));
+}
+
+/// A page the helper hangs on is killed at the deadline and falls back to
+/// the reader's text.
+#[gpui_kit::test]
+fn a_hung_page_falls_back_to_the_reader(cx: &mut TestAppContext) {
+    let fx = page_fixture_with(cx, 1200., Duration::from_millis(800));
+    show_preview(cx, &fx);
+    select(cx, &fx, "ha");
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_page()).engine,
+        HtmlEngine::Reader
+    );
+    assert!(texts(cx, &fx).contains("Hung page"));
+    assert!(cx.read(|cx| AppState::get(cx).svg.child().is_none()));
 }

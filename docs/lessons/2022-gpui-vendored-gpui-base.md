@@ -37,3 +37,10 @@ field its own placeholder colour (`::placeholder`, `KIT-A-R2`). Gotchas:
 - **Build the vendored copy unpatched first** (and run a suite against it),
   so a later failure is the patch's, not the vendoring's. The lockfile
   change is the crate's `source`/`checksum` lines only.
+- **The editor's hitbox is its content area only.** A frame the shell
+  draws around it (the rename box's edge and padding) swallows presses
+  that the WebView's `<textarea>` takes as its own. Clamping the press into
+  the content area and handing it to the editor (`InputBaseState::press`,
+  a public wrapper over the private mouse-down handler) keeps Shift, drag
+  and double-click as on the text; recomputing an offset in the shell
+  would not (`TXT-R2`).

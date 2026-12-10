@@ -960,6 +960,20 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.placeholder_color = color;
     }
 
+    /// explorer-gpui patch: a press that a frame drawn around the editor
+    /// took (its padding or edge), handled exactly as a press on the text
+    /// at `event.position`: the caret goes to the nearest place, Shift
+    /// extends, a drag selects, more clicks select a word or line. The
+    /// caller moves the position into the editor's visible text area.
+    pub fn press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_mouse_down(event, window, cx);
+    }
+
     /// explorer-gpui patch: the colour the placeholder is painted in (as of
     /// the last render, which resolves the editor style).
     pub fn placeholder_paint_color(&self) -> Hsla {

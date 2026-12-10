@@ -124,6 +124,28 @@ impl EditField {
         each!(self, e => e.read(cx).range_to_bounds(&range))
     }
 
+    /// A press on the rename box's own frame (its padding or edge), which
+    /// in the WebView is the `<input>`'s or `<textarea>`'s and places the
+    /// caret: handled as a press on the text at the nearest point of
+    /// `text`, the box's content area (TXT-R2). A press already inside
+    /// `text` is the editor's own and is left to it.
+    pub fn press_frame(
+        &self,
+        event: &MouseDownEvent,
+        text: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(at) = nearest_inside(event.position, text) else {
+            return;
+        };
+        let event = MouseDownEvent {
+            position: at,
+            ..event.clone()
+        };
+        each!(self, e => e.update(cx, |st, cx| st.press(&event, window, cx)))
+    }
+
     /// Listens to the field's events.
     pub fn subscribe<V: 'static>(
         &self,
@@ -223,6 +245,19 @@ impl EditField {
             }
         }
     }
+}
+
+/// `at` moved into `area` (a hair inside its far edges, which hit testing
+/// leaves out), or `None` when it is inside already or `area` is empty.
+fn nearest_inside(at: Point<Pixels>, area: Bounds<Pixels>) -> Option<Point<Pixels>> {
+    if area.size.width <= px(1.) || area.size.height <= px(1.) || area.contains(&at) {
+        return None;
+    }
+    let clamp = |v: Pixels, lo: Pixels, len: Pixels| v.max(lo).min(lo + len - px(0.5));
+    Some(point(
+        clamp(at.x, area.left(), area.size.width),
+        clamp(at.y, area.top(), area.size.height),
+    ))
 }
 
 /// The Tiles box grows to every line of its draft (`autoSizeRename`'s

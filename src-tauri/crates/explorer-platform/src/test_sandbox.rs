@@ -12,6 +12,11 @@
 //! Recycle Bin lists; and with the inherited data home, a fixture on the home
 //! filesystem goes to the user's own trash.
 //!
+//! A variable that already names a directory inside the temp directory is
+//! kept: a test that re-runs itself as a child with its own private profile
+//! (the installed-plugin native fixtures, `/tmp/te-lifecycle-native.*`) has
+//! already left the user's homes, and its guards check that path.
+//!
 //! Linux only: macOS and Windows trash through the OS and ignore the
 //! variables.
 
@@ -49,11 +54,25 @@ fn enter() {
 }
 
 fn try_enter() -> Result<(), String> {
-    let inherited_data_home = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")));
     let temp = fs::canonicalize(std::env::temp_dir()).map_err(|e| e.to_string())?;
+    let already_private = |var: &str| {
+        std::env::var_os(var)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .filter(|p| {
+                let p = fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+                p != temp && (p.starts_with(&temp) || p.starts_with(std::env::temp_dir()))
+            })
+    };
+    let kept_data_home = already_private("XDG_DATA_HOME");
+    let inherited_data_home = if kept_data_home.is_some() {
+        None
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".local/share")))
+    };
     sweep(&temp);
     let root = temp.join(format!("{PREFIX}{}", std::process::id()));
     // A reused pid's leftovers; a symlink is removed, not followed.
@@ -68,9 +87,17 @@ fn try_enter() -> Result<(), String> {
     ] {
         let dir = root.join(sub);
         fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        std::env::set_var(var, &dir);
+        if already_private(var).is_none() {
+            std::env::set_var(var, &dir);
+        }
     }
-    let data = fs::canonicalize(root.join("data")).map_err(|e| e.to_string())?;
+    let data = match kept_data_home {
+        Some(kept) => {
+            fs::create_dir_all(&kept).map_err(|e| format!("{}: {e}", kept.display()))?;
+            fs::canonicalize(kept).map_err(|e| e.to_string())?
+        }
+        None => fs::canonicalize(root.join("data")).map_err(|e| e.to_string())?,
+    };
     let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).map_err(|e| e.to_string());
     if dev(&std::env::temp_dir())? != dev(&data)? {
         return Err("the temp directory and the data home are on different filesystems".into());

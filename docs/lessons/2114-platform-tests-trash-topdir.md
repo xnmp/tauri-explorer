@@ -26,3 +26,9 @@ Other platform and app tests that trash already isolate themselves
 the fixture root); only the git test used the process-wide home. A new test that
 calls `Context::new()` or `move_multiple_to_trash` in the lib's test process is
 covered by the sandbox; call the guard after it trashes.
+
+The sandbox keeps an XDG variable that already names a directory inside the
+temp directory. The installed-plugin model tests re-run themselves under
+`xvfb-run` with a private `/tmp/te-lifecycle-native.*` profile and assert that
+path ("Never use the user profile"); overwriting it in the child's
+constructor failed both tests on CI.

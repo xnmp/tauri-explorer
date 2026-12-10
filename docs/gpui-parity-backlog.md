@@ -870,40 +870,41 @@ Scar rows (3):
 
 ### Batch TM: Terminal
 
-Terminal residuals: selection and copy, line editing, external terminal, drops, resize. Items: 2 ledger, 4 polish/README/other, 19 scar. Default proof: **T+R**.
+Terminal residuals: selection and copy, line editing, external terminal, drops, resize. Items: 2 ledger, 4 polish/README/other, 19 scar; batch TM added residual `TM-R1`. Default proof: **T+R**.
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
-| `LB:terminal-resize-contract` | `e2e/terminal-resize-contract.spec.ts` | Partial | The top edge follows the pointer, commits terminalPanelHeight on release and the grid and PTY follow (ui_terminal::the_grid_fits_the_panel_and_the_shell_sees_the_size); turning the flag off ends the shell; keyboard resizing of the separator and zoom variants not ported | Gaps in note Ported; T+R |
-| `LN:terminal-resize` | `e2e-tauri/specs/terminal-resize.spec.ts` | Partial | A drag resizes the grid and the PTY (stty size matches) with the shell usable afterwards; zoomed drags and keyboard resizing unverified | Gaps in note Ported; T+R |
-| `RM-1` | Terminal (README not-ported) | Open | Text selection and copy in the terminal. | T+R |
-| `RM-2` | Terminal (README not-ported) | Open | Line-editing shortcut settings. | T+R |
-| `RM-3` | Terminal (README not-ported) | Open | External terminal app (Terminal Here with the panel off). | T+R |
-| `RM-4` | Terminal (README not-ported) | Open | Dropping files onto the terminal. | T+R |
+| `LB:terminal-resize-contract` | `e2e/terminal-resize-contract.spec.ts` | Ported (batch TM; `ui_terminal::the_grid_fits_the_panel_and_the_shell_sees_the_size`, `a_zoomed_drag_follows_the_pointer_and_commits_on_release`, `a_blur_or_hiding_the_panel_retires_the_drag`, `a_height_set_elsewhere_replaces_an_active_draft`, `the_separator_steps_with_the_arrows_and_jumps_to_the_bounds`, `turning_the_terminal_off_mid_drag_keeps_what_was_published`, `a_window_resize_or_zoom_change_ends_the_drag_where_it_was`; each guard mutation-checked) | The terminal's top edge runs the preview dock's `domain::dock_resize` machine (`Target::TerminalHeight`, 96-800, inverted): the draft follows the pointer in design pixels at any zoom and `terminalPanelHeight` is saved once on release; a window blur or resize, a zoom change, hiding the panel or turning Terminal off ends it where it was (a published draft is kept), a height set elsewhere replaces an active draft, and a second press is ignored. The separator is a Tab stop: Up/Down step 10px and Home/End jump to the bounds, each saved at once, with the keyboard staying on it. The grid and PTY follow every size | Gaps in note Ported; T+R |
+| `LN:terminal-resize` | `e2e-tauri/specs/terminal-resize.spec.ts` | Ported (batch TM; `ui_terminal::the_grid_fits_the_panel_and_the_shell_sees_the_size`, `a_zoomed_drag_over_scrollback_and_a_keyboard_step_leave_a_usable_shell`) | A real `/bin/sh` in a PTY: a drag resizes the grid and the PTY (`stty size` at the next prompt matches), and at 150% zoom a drag over paged-back scrollback and a keyboard step both leave the shell usable, the PTY at the painted size | Gaps in note Ported; T+R |
+| `RM-1` | Terminal (README not-ported) | Ported (batch TM; `ui_terminal::the_pointer_selects_shell_output_and_ctrl_c_copies_it`, `shift_page_up_pages_through_the_scrollback`, `the_terminal_lines_stay_inside_the_grid`; `model::terminal::tests::mouse_selections_select_cells_words_and_lines`, `a_selection_follows_its_text_through_the_scrollback`; `domain::terminal_keys::tests::copy_needs_a_selection_paste_and_paging_never_reach_the_shell`) | Pointer selection on the alacritty grid as xterm.js does it: a drag selects cells, a double click a word (xterm's `wordSeparator`), a triple click the line, painted in the accent at 35% over the cell; Ctrl+C (Cmd+C on macOS) copies a selection and clears it, and without one is SIGINT again; typing or a paste clears the selection and returns to the live screen; Shift+PageUp/PageDown page the scrollback. Mutation-checked: no Copy arm, no clear on input | T+R |
+| `RM-2` | Terminal (README not-ported) | Ported (batch TM; `ui_terminal::line_editing_shortcuts_record_clear_reset_and_reach_the_shell`, `ui_settings::the_line_editing_list_rows_span_it_and_their_recorders_line_up`; `domain::terminal_keys::tests::user_line_editing_bindings_inject_their_sequence`, `the_recorder_binds_clears_cancels_and_waits_past_modifiers`; `domain::settings::tests::terminal_shortcuts_read_leniently_and_bind_clear_and_reset`; scene `settings-terminal-shortcuts` added for the coordinator) | Settings › Terminal › Line-Editing Shortcuts (#375, #404): eight actions with a 160px recorder each; the next press is recorded (an app chord such as Ctrl+P included, which runs nothing), Escape cancels without closing Settings, Backspace or Delete alone clears to "unbound" (`""`, the key keeps its native behaviour), the reset removes the user entry, a blur cancels; macOS defaults Home/End/Alt+Arrows. A bound key sends the action's readline sequence ahead of the default encoding (mutation-checked) | T+R |
+| `RM-3` | Terminal (README not-ported) | Ported (batch TM; `ui_terminal::terminal_here_with_the_panel_off_opens_the_terminal_app`, `ui_workspace::open_in_terminal_starts_the_users_terminal_at_the_folder`) | With the integrated terminal off, Terminal Here (Alt+M T) opens `terminalApp` through the shell's recording-launcher seam (`AppState::terminal`, the platform's `open_in_terminal`) in the active pane's folder, spawning no shell; a failure toasts "Open terminal failed: …"; Toggle Terminal is unavailable (`when: enableTerminal`); turned on, the chord toggles the panel again (mutation-checked) | T+R |
+| `RM-4` | Terminal (README not-ported) | Partial (real-compositor check pending: coordinator, an OS file drop onto the open terminal; residual `TM-R1`) | Rows dragged from a pane and OS file drops land on the panel (accent fill and inset outline while over it, the grid never moving) and type their shell-quoted paths at the prompt as Alt+T does, focusing the shell, running nothing and moving nothing (`ui_terminal::dropping_files_on_the_terminal_types_their_quoted_paths`, mutation-checked for both drops; `the_terminal_lines_stay_inside_the_grid` checks the outline's box). The OS-drop half is driven with a press before the release: see `TM-R1` | T+R |
+| `TM-R1` | OS drops while the terminal is open (found by batch TM, `RM-4`) | Partial (real-compositor check pending: coordinator; T: `ui_terminal::an_os_drop_reaches_the_pane_while_the_terminal_is_open`, ignored) | In the headless harness, once the terminal panel is open the platform's OS-drop sequence (FileDrop Entered, then Submit) delivers its release to no mouse listener at all, for every target: a drop onto the files list is lost too. Already so at `8e473c688`, before this batch. Without the terminal the same drop copies in (`ui_workspace::a_drop_from_another_application_copies`); a press before the release restores delivery. Suspect: gpui-fast's `fast::layers::input::before_dispatch` rebuilding stale layers on the release while the external drag is held. Check on a real compositor; if it reproduces, fix upstream in gpui-fast and un-ignore the test | The ignored test passes; T+R |
 
 Scar rows (19):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `A:197` | FEATURE-NOT-PORTED | terminal | 2026-07-10 fix/terminal-shortcut-precedence (#249): app shortcuts died while terminal focused |
-| `C:c9248d576` | FEATURE-NOT-PORTED | terminal | fix: quote PowerShell terminal paths verbatim (#1597) (#1912) |
-| `C:a75672a26` | FEATURE-NOT-PORTED | terminal | fix: prune stale zsh shims and isolate PTY tests (#883) (#904) |
-| `C:5cef5c6a4` | FEATURE-NOT-PORTED | terminal | fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780) |
-| `C:7a734c62e` | FEATURE-NOT-PORTED | terminal | fix: keep Alt+M T available from terminal focus (#618) |
-| `C:6e9c930e1` | FEATURE-NOT-PORTED | terminal | fix: let terminal apps own non-core keybindings (#583) |
-| `C:1a526c2e2` | FEATURE-NOT-PORTED | terminal | fix: terminal keeps primary-modifier clipboard combos on mac (#403) |
-| `C:6ee2fdb60` | FEATURE-NOT-PORTED | terminal | fix: terminal cd sync speaks the spawned shell's dialect (#409, #418) |
-| `C:8ab1d9886` | FEATURE-NOT-PORTED | terminal | fix: spawn wsl.exe for terminals opened in WSL folders on Windows (#378) |
-| `C:261efaed0` | FEATURE-NOT-PORTED | terminal | fix: terminal-focused Ctrl+C copies selection, Ctrl+V pastes into shell (#374) |
-| `C:72eb4bab6` | FEATURE-NOT-PORTED | terminal | fix: count injected terminal cds so stale echoes can't drag tabs (#364) |
-| `C:305772604` | FEATURE-NOT-PORTED | terminal | fix: terminal cwd sync no longer races fast tab switches (#266) |
-| `C:c2c582d3d` | FEATURE-NOT-PORTED | terminal | fix: app-bound Ctrl shortcuts win over the shell in the terminal (#260) |
-| `C:cdc1655ac` | FEATURE-NOT-PORTED | terminal | fix: app shortcuts take precedence over the shell while terminal focused (#249) |
-| `C:d61d9c11b` | FEATURE-NOT-PORTED | terminal | fix: Alt+M T toggles the integrated terminal instead of only opening it (#250) |
-| `C:b7e53d755` | FEATURE-NOT-PORTED | terminal | fix: terminal opened blank when the prompt raced listener registration (#201) |
-| `C:044673a8f` | FEATURE-NOT-PORTED | terminal | fix: terminal/plugin hardening batch (#154) |
-| `C:304b53b65` | FEATURE-NOT-PORTED | terminal | fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150) |
-| `C:175b99bcb` | FEATURE-NOT-PORTED | terminal | fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage) |
+| `A:197` | HONOURED-TESTED | terminal | 2026-07-10 fix/terminal-shortcut-precedence (#249): app shortcuts died while terminal focused |
+| `C:c9248d576` | HONOURED-TESTED | terminal | fix: quote PowerShell terminal paths verbatim (#1597) (#1912) |
+| `C:a75672a26` | SHARED-BACKEND | terminal | fix: prune stale zsh shims and isolate PTY tests (#883) (#904) |
+| `C:5cef5c6a4` | SHARED-BACKEND | terminal | fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780) |
+| `C:7a734c62e` | HONOURED-TESTED | terminal | fix: keep Alt+M T available from terminal focus (#618) |
+| `C:6e9c930e1` | HONOURED-TESTED | terminal | fix: let terminal apps own non-core keybindings (#583) |
+| `C:1a526c2e2` | HONOURED-TESTED | terminal | fix: terminal keeps primary-modifier clipboard combos on mac (#403) |
+| `C:6ee2fdb60` | HONOURED-TESTED | terminal | fix: terminal cd sync speaks the spawned shell's dialect (#409, #418) |
+| `C:8ab1d9886` | SHARED-BACKEND | terminal | fix: spawn wsl.exe for terminals opened in WSL folders on Windows (#378) |
+| `C:261efaed0` | HONOURED-TESTED | terminal | fix: terminal-focused Ctrl+C copies selection, Ctrl+V pastes into shell (#374) |
+| `C:72eb4bab6` | HONOURED-TESTED | terminal | fix: count injected terminal cds so stale echoes can't drag tabs (#364) |
+| `C:305772604` | HONOURED-TESTED | terminal | fix: terminal cwd sync no longer races fast tab switches (#266) |
+| `C:c2c582d3d` | HONOURED-TESTED | terminal | fix: app-bound Ctrl shortcuts win over the shell in the terminal (#260) |
+| `C:cdc1655ac` | HONOURED-TESTED | terminal | fix: app shortcuts take precedence over the shell while terminal focused (#249) |
+| `C:d61d9c11b` | HONOURED-TESTED | terminal | fix: Alt+M T toggles the integrated terminal instead of only opening it (#250) |
+| `C:b7e53d755` | SHARED-BACKEND | terminal | fix: terminal opened blank when the prompt raced listener registration (#201) |
+| `C:044673a8f` | HONOURED-TESTED | terminal | fix: terminal/plugin hardening batch (#154) |
+| `C:304b53b65` | HONOURED-TESTED | terminal | fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150) |
+| `C:175b99bcb` | HONOURED-TESTED | terminal | fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage) |
 
 ### Batch PL: Plugins, AI and extensions
 

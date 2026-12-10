@@ -1276,7 +1276,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:194 | 2026-07-10 fix/fullscreen-preview-pan-zoom-center (#236): fullscreen image off-center; no pan/zoom | N/A-WEBVIEW | - | CSS viewport units and zoom. |
 | A:195 | 2026-07-10 fix/marquee-zoom-offset (#241): marquee drifted at zoom AGAIN | N/A-WEBVIEW | - | CSS zoom coordinate converters; marquee not ported anyway. |
 | A:196 | drop-target highlight is stable while over folder. | RULE | HONOURED-UNTESTED | GPUI uses drag_over styling via hit-test (pane.rs:1197), not dragleave pairs; no UI test. |
-| A:197 | shell owns plain/single-Ctrl keys, app owns Alt/Meta/Ctrl+Shift. | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
+| A:197 | shell owns plain/single-Ctrl keys, app owns Alt/Meta/Ctrl+Shift. | RULE | HONOURED-TESTED | batch TM: the WebView later replaced #249's split (app owns Alt/Meta/Ctrl+Shift) with #583's core allowlist, which the shell follows: a focused terminal owns every key but Quick Open, the palette, Ctrl+PageUp/Down and the toggle chord (`domain::terminal_keys::KeyRouter`, an interceptor before bindings), so app shortcuts no longer die there. `tests/ui_terminal.rs::a_focused_terminal_owns_explorer_shortcuts_but_not_core_navigation`, `a_user_binding_on_ctrl_p_does_not_take_it_from_a_focused_terminal`; `domain::terminal_keys::tests::only_core_navigation_leaves_a_focused_terminal`. |
 | A:198 | 2026-07-10 fix/theme-switch-consistency (#251, #164): theme commit reverted itself | N/A-WEBVIEW | - | Svelte effect teardown semantics. |
 | A:199 | 2026-07-10 fix/pane-split-hotkeys (#244): Super/Cmd bindings never fired on Linux | N/A-WEBVIEW | - | WebKitGTK event.metaKey omission; GPUI gets native modifiers and parses cmd/super/win (domain/keybindings.rs:72). |
 | A:200 | multi-file drag moves every selected file. | RULE | HONOURED-UNTESTED | GPUI EntryDrag carries Vec<PathBuf> (pane.rs:1186, drop at :1199-1205); ExternalPaths typed. No DnD UI test. |
@@ -1330,7 +1330,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `c52d99173` | fix: call the trash "Recycle Bin" on Windows (#1919) (#1928) | RULE | HONOURED-UNTESTED | Re-checked 2026-12-06: the WebView delete dialog (`DeleteDialog.svelte`) and sidebar also say "Recycle Bin" on every OS, so the GPUI dialog matches. The trash toast now goes through `domain::trash_label` (`6d5c07617`, unit-tested by `domain::trash_label::tests::windows_says_recycle_bin_and_others_keep_trash`); its wiring changes nothing on Linux, so no test there catches a regression. |
 | `b0664a76d` | fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922) | RULE | FEATURE-NOT-PORTED | Deferred (needs GPUI support): same as L:1903-windows-backdrop-inactive |
 | `fcc2dd9c4` | fix: clear plugin start failures once the package is disabled or removed (#1597) (#1915) | RULE | HONOURED-TESTED | Same as L:1597-plugin-stale-start-failure. |
-| `c9248d576` | fix: quote PowerShell terminal paths verbatim (#1597) (#1912) | RULE | FEATURE-NOT-PORTED | Same fix as L:1597-powershell-terminal-quoting. |
+| `c9248d576` | fix: quote PowerShell terminal paths verbatim (#1597) (#1912) | RULE | HONOURED-TESTED | batch TM: same fix as L:1597-powershell-terminal-quoting: `domain::terminal_shell` quotes PowerShell verbatim (`-LiteralPath`, doubled U+0027/U+2018-201B): `powershell_quotes_verbatim_and_doubles_every_single_quote`, `cd_sync_clears_the_line_in_the_shells_dialect`. |
 | `57b78535b` | fix: label every media-thumbnail extension as media (#1597) (#1908) | RULE | HONOURED-UNTESTED | Same fix as L:1597-media-extension-tables. |
 | `1ece445ec` | fix: restore the selected tab's accent in Floating Islands (#1891) (#1898) | N/A-WEBVIEW | - | Same fix as L:1891-islands-tab-accent. |
 | `8132bf635` | fix: report issue dialog fits small and zoomed windows (#1892) (#1897) | N/A-WEBVIEW | - | Same fix as L:1892-report-dialog-small-window. |
@@ -1493,7 +1493,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `5f67c3bbd` | fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945) | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `6da9bd031` | fix: stop config watch handover deadlocking against the notify callback (#913) (#935) | SHARED-BACKEND | SHARED | batch E (2026-12-07): same as L:913. |
 | `50946c6d7` | fix: claim a Cut before moving it so only one paste moves it (#871) (#908) | RULE | HONOURED-TESTED | Same rule as L:871: tests/ui_clipboard.rs::a_cut_another_paste_holds_is_not_moved_twice. |
-| `a75672a26` | terminal shell shims. | RULE | FEATURE-NOT-PORTED | Feature absent in GPUI (README Not ported / no code). |
+| `a75672a26` | terminal shell shims. | SHARED-BACKEND | SHARED | batch TM: the zsh shim (pruning stale ones) is the platform's `terminal` spawn, as L:779; the shell's PTY tests are isolated (`tests/ui_terminal.rs::hermetic_shell`: `/bin/sh`, no `ENV`, a fixed `PS1`). |
 | `1d68fa931` | plugin failure attribution. | RULE | HONOURED-TESTED | Failures are attributed to the owning plugin's name (ui_plugins::a_failing_plugin_action_is_reported_under_its_name_and_others_still_work). |
 | `7167ded7a` | report draft ownership. | RULE | HONOURED-TESTED | batch G: as L:851. |
 | `4c3fec510` | fix: keep frozen dependencies in release builds (#840) | N/A-INFRA | - | frozen deps in release builds |
@@ -1501,7 +1501,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `77a0e7cea` | fix: durable move retirement follow-ups (#760) (#790) | SHARED-BACKEND | SHARED | batch E (2026-12-07): same as L:760. |
 | `32f831360` | fix: stop a reused symlink inode from disowning a new artifact root (#788) (#789) | SHARED-BACKEND | SHARED | batch E (2026-12-07): same as L:788. |
 | `252ef918a` | fix: keep plugin failures with the plugin that caused them (#782) (#783) | RULE | HONOURED-TESTED | Same as L:782-plugin-failure-isolation. |
-| `5cef5c6a4` | fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780) | RULE | FEATURE-NOT-PORTED | Same fix as L:779-zsh-shim-race. |
+| `5cef5c6a4` | fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780) | SHARED-BACKEND | SHARED | batch TM: same fix as L:779-zsh-shim-race; the shim is written by the platform's `terminal` spawn. |
 | `bbf742dc6` | fix: keep terminal input in order on its way to the PTY (#709) (#775) | SHARED-BACKEND | SHARED | Same fix as L:709-terminal-input-order (batch F). |
 | `44d53520e` | fix: bind permanent deletion to the selected object (#739) (#762) | RULE | HONOURED-UNTESTED | Fixed (#2022/#2028). Same fix as L:739-permanent-delete-identity. |
 | `6f8b86fde` | rename undo admission. | RULE | HONOURED-UNTESTED | batch E (2026-12-07): see L:749 (`ShellOperations::rename`). |
@@ -1550,7 +1550,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `3a907337a` | fix: consolidate Windows installation (#581) | N/A-INFRA | - | Packaging/installer scripts |
 | `fed0ebea0` | fix: await pane loads during manager teardown (#614) | N/A-WEBVIEW | - | Svelte tab-manager disposal ordering; GPUI drops entities with tasks |
 | `f03fc32c0` | context menu offers Copy Path. | RULE | HONOURED-TESTED | tests/ui_workspace.rs:565 context_menu_copy_path_writes_the_clipboard |
-| `7a734c62e` | fix: keep Alt+M T available from terminal focus (#618) | RULE | FEATURE-NOT-PORTED | Terminal not ported |
+| `7a734c62e` | fix: keep Alt+M T available from terminal focus (#618) | RULE | HONOURED-TESTED | batch TM: the toggle chord escapes a focused terminal and other Alt+M chords do not: `domain::terminal_keys::tests::the_toggle_chord_escapes_and_other_alt_m_chords_do_not` (mutation-checked: a prefix routed to the shell fails it), `tests/ui_terminal.rs::alt_m_t_opens_a_live_shell_and_toggles_it_without_ending_it`, `a_configured_toggle_chord_runs_from_a_focused_terminal`. |
 | `bbff4cd1d` | fix: reload bookmark and folder-view config changes (#613) | RULE | FEATURE-NOT-PORTED | batch E (2026-12-07): the shell reads neither bookmarks.json nor folder-views.json (its bookmarks live in gpui-state.json); ui_settings::only_a_settings_json_change_reloads_settings asserts those names reload nothing. |
 | `7f11b38d6` | sidebar Recycle Bin gated by setting. | RULE | HONOURED-UNTESTED | src-tauri/crates/explorer-gpui/src/ui/sidebar.rs:108 show_recycle_bin (hidden if Trash/files absent); untested |
 | `ef02d3e2e` | repo flag only if git validates. | RULE | HONOURED-TESTED | Fixed in `c8d2f9181` (2026-12-06). Guarded by `tests/ui_git.rs::only_folders_git_opens_get_the_repository_icon`; each fails with the fix reverted. |
@@ -1567,7 +1567,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `46b5ec8e0` | fix: lazy dialog chunk-load failure no longer soft-locks hotkeys (#584) | N/A-WEBVIEW | - | Same fix as L:584-lazy-dialog-import-softlock. |
 | `76f25366c` | fix: lazy-dialog-load-failure soft-locks all hotkeys (#584) | N/A-WEBVIEW | - | Same fix as L:584-lazy-dialog-import-softlock. |
 | `2789f1529` | fix: make report fallback toast opaque (#582) | N/A-WEBVIEW | - | CSS opacity |
-| `6e9c930e1` | fix: let terminal apps own non-core keybindings (#583) | RULE | FEATURE-NOT-PORTED | Terminal not ported |
+| `6e9c930e1` | fix: let terminal apps own non-core keybindings (#583) | RULE | HONOURED-TESTED | batch TM: terminal apps own non-core keys (`KeyRouter`): `tests/ui_terminal.rs::a_focused_terminal_owns_explorer_shortcuts_but_not_core_navigation`, `a_user_binding_on_ctrl_p_does_not_take_it_from_a_focused_terminal`; `domain::terminal_keys::tests::only_core_navigation_leaves_a_focused_terminal`. |
 | `1e5beba4a` | fix: document FileChooser portal enablement (#580) | N/A-INFRA | - | Packaging documentation for Tauri app |
 | `7ffa930d6` | fix: instrument preview and directory navigation failures (#572) | N/A-INFRA | - | Log instrumentation only |
 | `6a098f000` | fix: prevent badge git status from taking index locks (#565) | SHARED-BACKEND | SHARED | Shared explorer-platform git_badge_status.rs test at :715; GPUI calls get_git_status_sync at src-tauri/crates/explorer-gpui/src/model/git.rs:93 |
@@ -1620,8 +1620,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `144b5f87f` | graph F5 shows refresh feedback. | RULE | HONOURED-TESTED | tests/ui_git_graph.rs:793 f5_fetches_every_remote_then_reloads asserts Refreshing/Fetched toasts |
 | `8d0ff5825` | fix: clipboard read failures surface readably and only when they matter (#401) | RULE | HONOURED-TESTED | A failed clipboard read is reported when nothing pastes: tests/ui_clipboard.rs::an_unreadable_clipboard_is_reported_when_nothing_pastes. |
 | `eda51e541` | fix: terminal counter-zooms so xterm selection aligns under app zoom (#419) | N/A-WEBVIEW | - | xterm.js under CSS zoom |
-| `1a526c2e2` | fix: terminal keeps primary-modifier clipboard combos on mac (#403) | RULE | FEATURE-NOT-PORTED | Terminal not ported |
-| `6ee2fdb60` | fix: terminal cd sync speaks the spawned shell's dialect (#409, #418) | RULE | FEATURE-NOT-PORTED | Terminal not ported |
+| `1a526c2e2` | fix: terminal keeps primary-modifier clipboard combos on mac (#403) | RULE | HONOURED-TESTED | batch TM: `domain::terminal_keys::key_action` takes the primary modifier per platform: on macOS Cmd+C copies a selection and Cmd+V pastes while Ctrl+C and Ctrl+V reach the shell (0x03, 0x16): `copy_needs_a_selection_paste_and_paging_never_reach_the_shell`. |
+| `6ee2fdb60` | fix: terminal cd sync speaks the spawned shell's dialect (#409, #418) | RULE | HONOURED-TESTED | batch TM: cd sync speaks the spawned shell's dialect (`ShellProfile::from_spawn_info`, `cd_sync_sequence`): `domain::terminal_shell::tests::cd_sync_clears_the_line_in_the_shells_dialect`, `spawn_info_names_the_dialect`. |
 | `c4f973878` | fix: SCM rows with empty diffs dropped; diffs survive poll refreshes (#395, #396) | SHARED-BACKEND | SHARED | explorer-platform git_scm.rs:317 filter; GPUI calls git_scm::collect_status at src-tauri/crates/explorer-gpui/src/model/git.rs:174 |
 | `3c49a9814` | build dirs deferred not skipped. | RULE | HONOURED-TESTED | src/model/quick_open.rs:249 finds_matches_and_skips_hidden_and_vcs_dirs asserts node_modules hit ranks below primary |
 | `9d98a9834` | fix: SCM panel no longer invents modified files on Windows (#392) | SHARED-BACKEND | SHARED | explorer-platform git_scm.rs:326 filemode handling; GPUI scm uses git_scm at src-tauri/crates/explorer-gpui/src/model/git.rs:174 |
@@ -1632,10 +1632,10 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `87aa3b6f4` | fix: stretched merge edges cross out of the child dot immediately (#390) | RULE | HONOURED-TESTED | Ported in `domain::git_graph::stretched_edge` + `ui/git_graph.rs` (`lanes_canvas`/`expanded_lanes_canvas`); tested in `domain::git_graph::tests::stretched_merge_edges_cross_out_of_child_dot_immediately` and `tests/ui_git_graph.rs::inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata`. |
 | `8156aee6c` | fix: let Windows Mica/Acrylic show through the islands (#382) | N/A-WEBVIEW | - | WebView transparency/backdrop |
 | `a2907cad6` | fix: fullscreen preview clipped to the preview island on Windows (#379) | N/A-WEBVIEW | - | CSS containing block |
-| `8ab1d9886` | WSL folders open terminal via wsl.exe. | RULE | FEATURE-NOT-PORTED | No terminal in GPUI (README Not ported). |
+| `8ab1d9886` | WSL folders open terminal via wsl.exe. | SHARED-BACKEND | SHARED | batch TM: the platform's `terminal` spawn starts `wsl.exe` in the Linux path for a `\\wsl$` folder and reports the distro; the shell then speaks Linux paths both ways (`domain::terminal_shell::tests::wsl_shells_speak_linux_paths_both_ways`). |
 | `5c6519675` | SCM rows scoped to browsed folder, separator-tolerant. | RULE | HONOURED-TESTED | domain/git.rs:370 rows_in_dir_scopes_to_the_browsed_folder (POSIX only; GPUI paths are wire strings, Unix-only). |
-| `261efaed0` | terminal Ctrl+C copies when selection. | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
-| `72eb4bab6` | injected cd echoes must not navigate pane. | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
+| `261efaed0` | terminal Ctrl+C copies when selection. | RULE | HONOURED-TESTED | batch TM (RM-1): with a selection Ctrl+C copies it and clears it, without one it is SIGINT; Ctrl+V pastes into the shell, not files: `tests/ui_terminal.rs::the_pointer_selects_shell_output_and_ctrl_c_copies_it` (mutation-checked: no Copy arm fails it), `ctrl_v_pastes_clipboard_text_into_the_shell_not_files`. |
+| `72eb4bab6` | injected cd echoes must not navigate pane. | RULE | HONOURED-TESTED | batch TM: injected cds are counted (`InjectedCds`, bounded), so an echo of ours never navigates: `domain::terminal_shell::tests::injected_echoes_are_counted_and_bounded`. |
 | `34f6e2730` | open graph follows pane dir, closes outside repo. | RULE | HONOURED-TESTED | Fixed in `c8d2f9181` (2026-12-06). Guarded by `tests/ui_git_graph.rs::the_open_graph_follows_the_pane_to_another_repository_or_closes`; each fails with the fix reverted. |
 | `3f9a10c16` | external repo changes reload open graph. | RULE | HONOURED-TESTED | tests/ui_git_graph.rs:527 an_external_commit_refreshes_the_open_graph |
 | `ce96adea0` | fix: emit repo roots without trailing separator as cache keys (#369) | SHARED-BACKEND | SHARED | explorer_platform::git_common::workdir_key; GPUI model/git.rs:12,64 uses it. |
@@ -1659,12 +1659,12 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `5d8c98cae` | fix: custom translucent ghost for single-file drags too (#269) | N/A-WEBVIEW | - | DOM drag-image styling. |
 | `4ab4dbac1` | fix: multi-file drag ghost opacity lowered to 0.6 (#269) | N/A-WEBVIEW | - | DOM drag-image styling. |
 | `ecad14ee7` | fix: active tab side hairlines end at the fillet tangent point (#268) | N/A-WEBVIEW | - | CSS tab visuals. |
-| `305772604` | cwd sync must not race tab switches. | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
+| `305772604` | cwd sync must not race tab switches. | RULE | HONOURED-TESTED | batch TM: `CwdFollow` decides against the live active path, queues behind a busy command and flushes only where still wanted: `domain::terminal_shell::tests::following_syncs_once_per_path_and_shell_and_reconciles_at_start`, `a_cd_queued_behind_a_busy_command_flushes_only_where_still_wanted`; `tests/ui_terminal.rs::a_cd_behind_a_busy_command_waits_and_a_dead_shell_ends_the_wait`. |
 | `3b3f87747` | fix: multi-file drag ghost shows a fanned stack with a count badge (#258) | N/A-WEBVIEW | - | DOM drag-image visual. |
 | `4e18cba6c` | fix: taller folder silhouette so tile folders match thumbnail size (#264) | N/A-WEBVIEW | - | SVG icon styling. |
 | `bbca17c4a` | fix: terminal repaints on theme switch under WebKitGTK (#261) | N/A-WEBVIEW | - | WebKitGTK repaint workaround. |
 | `1f266798c` | fix: git graph context menu opaque + one-click reopen on other commits (#263) | N/A-WEBVIEW | - | DOM/CSS menu behaviour; GPUI uses popup menus. |
-| `c2c582d3d` | app Ctrl shortcuts beat shell in terminal. | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
+| `c2c582d3d` | app Ctrl shortcuts beat shell in terminal. | RULE | HONOURED-TESTED | batch TM: the core Ctrl shortcuts (Quick Open, palette, tab cycling) win over the shell; every other key is the shell's (#583 superseded #260's wider set): `tests/ui_terminal.rs::a_focused_terminal_owns_explorer_shortcuts_but_not_core_navigation`, `a_user_binding_on_ctrl_p_does_not_take_it_from_a_focused_terminal`; `domain::terminal_keys::tests::only_core_navigation_leaves_a_focused_terminal`. |
 | `48ea0feac` | inline create editor visible in all three views. | RULE | HONOURED-UNTESTED | ui/pane.rs:741 shared inline editor; tests/ui_workspace.rs:375 covers one view only. |
 | `4c20710e3` | fix: hairline border traces the active tab's fillet curves (#262) | N/A-WEBVIEW | - | CSS tab visuals. |
 | `8ace34fc8` | fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259) | N/A-WEBVIEW | - | DOM img fade; GPUI has no thumbnails. |
@@ -1679,8 +1679,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `1d503adc1` | dir-into-itself refused even if canonicalize fails. | RULE | HONOURED-UNTESTED | model/fs_ops.rs:228 dest.starts_with(source) is checked lexically first; no test for the failure path. |
 | `ba0bcff2b` | extraction rejects escaping/symlink entries. | RULE | FEATURE-NOT-PORTED | GPUI has no extract; only ZIP preview listing. |
 | `1bc42db42` | loading not cleared by sibling fetch. | RULE | HONOURED-UNTESTED | model/git.rs:20-45 ticket model, stale ticket cannot clear pending. |
-| `cdc1655ac` | fix: app shortcuts take precedence over the shell while terminal focused (#249) | RULE | FEATURE-NOT-PORTED | DUP-ish of c2c582d3d. No terminal in GPUI. |
-| `d61d9c11b` | Alt+M T toggles terminal. | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
+| `cdc1655ac` | fix: app shortcuts take precedence over the shell while terminal focused (#249) | RULE | HONOURED-TESTED | batch TM: as `c2c582d3d`: `tests/ui_terminal.rs::a_focused_terminal_owns_explorer_shortcuts_but_not_core_navigation`, `a_user_binding_on_ctrl_p_does_not_take_it_from_a_focused_terminal`; `domain::terminal_keys::tests::only_core_navigation_leaves_a_focused_terminal`. |
+| `d61d9c11b` | Alt+M T toggles terminal. | RULE | HONOURED-TESTED | batch TM: Alt+M T toggles the panel and keeps its shell: `tests/ui_terminal.rs::alt_m_t_opens_a_live_shell_and_toggles_it_without_ending_it`. |
 | `709551b0e` | fix: remove redundant repo-path header from git graph (#245) | N/A-WEBVIEW | - | Visual layout tweak. |
 | `fa5efb6f7` | fix: folder drop-target highlight no longer blinks while dragging over it (#242) | N/A-WEBVIEW | - | DOM dragenter/leave ordering. |
 | `badb4983c` | fix: marquee coordinate conversions use standardized CSS zoom on every engine (#241) | N/A-WEBVIEW | - | Engine CSS zoom behaviour; no marquee in GPUI. |
@@ -1702,7 +1702,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `377cdd833` | fix: security audit Tier 2 — nano-banana injection surface, asset denies, plugin docs (#209) | RULE | HONOURED-UNTESTED | The injection surface is the shared explorer_platform::nano_banana (staged neutral names, --allowed-tools edit_image); the shell passes the prompt as request data only. |
 | `9e0a71f9c` | bound image decode dims/alloc. | RULE | UNCLEAR | ui/preview.rs:563 img(path) no explicit limits (model/preview.rs:275 reads header only). Resolve: preview a huge-dimension PNG. |
 | `c4ffc6254` | fix: mod palette landed inside portal's cfg gate, breaking non-Linux builds (#204) | N/A-INFRA | - | Tauri crate build gating. |
-| `b7e53d755` | fix: terminal opened blank when the prompt raced listener registration (#201) | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
+| `b7e53d755` | fix: terminal opened blank when the prompt raced listener registration (#201) | SHARED-BACKEND | SHARED | batch TM: the platform's `terminal` spawn takes the output sink as an argument and starts the PTY reader with it, so no prompt can arrive before the listener; every `tests/ui_terminal.rs` test waits for the first prompt. |
 | `70d244b1f` | fix: harden terminal smoke against PTY-init races (#199) | N/A-INFRA | - | Test harness. |
 | `b75bcc31f` | fix: platform-specific asset-protocol scopes — macOS boot crash (#194) | N/A-WEBVIEW | - | Tauri conf asset protocol. |
 | `41442cc4f` | fix: CI hardening — perf noise floor, deracing tests (#189) | N/A-INFRA | - | CI/test. |
@@ -1717,14 +1717,14 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `472672bbe` | stage-from-diff follows file across index. | RULE | HONOURED-TESTED | batch SC: Stage from the diff follows the file to its staged diff, Unstage back, Discard closes; ui_scm_actions::the_diff_follows_its_file_through_stage_unstage_and_discard (revert-checked). |
 | `4ec00e9d7` | fix: macOS clipboard image paste (#162) | SHARED-BACKEND | SHARED | Platform clipboard backend. |
 | `703ec8222` | native drag-out URIs percent-encoded. | RULE | FEATURE-NOT-PORTED | GPUI has in-app EntryDrag only, no drag-out. |
-| `044673a8f` | fix: terminal/plugin hardening batch (#154) | RULE | FEATURE-NOT-PORTED | No terminal or plugins in GPUI. |
+| `044673a8f` | fix: terminal/plugin hardening batch (#154) | RULE | HONOURED-TESTED | batch TM: a dead shell stops the queued-cd poll (the exit handler and a failed status both end it): `tests/ui_terminal.rs::a_cd_behind_a_busy_command_waits_and_a_dead_shell_ends_the_wait` (mutation-checked: fails with both removed); cmd's `%` limitation characterized by `domain::terminal_shell::tests::cmd_paths_go_verbatim_in_double_quotes`; OSC 7 parsing is the platform's. |
 | `56e630899` | fix: guard virtual scheme:// paths out of real-fs operations (#152) | RULE | HONOURED-TESTED | 2026-12-07: AI Organize never offers a `scheme://` location (domain::ai_suggest candidates_skip_the_files_folder_duplicates_and_virtual_locations). Plugin menu actions are also left out of the Recycle Bin (ui::menus::MenuModel::of), a half no test covers. |
 | `9d3e44b35` | fix: list-view marquee E2E used the wrong background point (#130) | N/A-INFRA | - | Test only. |
 | `a970be650` | fix: multi-item drag-and-drop is one undoable operation (#163) | RULE | HONOURED-TESTED | batch E (2026-12-07): ui_history::one_undo_reverts_a_multi_item_drop. |
 | `9a92b0bf7` | fix: mock-invoke coverage for 8 unmocked commands (#117) | N/A-WEBVIEW | - | mock-invoke only. |
 | `b67e9f864` | fix: USB drive anchor shows icon then letter, not letter-in-icon (#159) | N/A-WEBVIEW | - | Visual styling. |
 | `feefb3084` | fix: hide desktop.ini (and Thumbs.db) by default (#160) | SHARED-BACKEND | SHARED | explorer_core dir_arena.rs:819 hidden names; GPUI lists via PaneModel. |
-| `304b53b65` | fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150) | RULE | FEATURE-NOT-PORTED | No terminal in GPUI. |
+| `304b53b65` | fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150) | RULE | HONOURED-TESTED | batch TM: Windows shells clear the line with ESC, never Ctrl+U: `domain::terminal_shell::tests::cd_sync_clears_the_line_in_the_shells_dialect`. |
 | `f57df1adb` | fix: plugin enable/disable race leaving a disabled plugin active (#151) | RULE | HONOURED-UNTESTED | 2026-12-07: package actions run one at a time (ui::plugins_dialog busy gate); built-in switches apply synchronously, so the last request wins. No test observes an overlap (the in-memory catalogue answers at once). |
 | `434b54306` | fix: don't resurrect a cleared Gemini API key (#153) | RULE | HONOURED-TESTED | 2026-12-07: keys are write-only through the host service and the draft is replaced by its answer; a save after Clear keeps the credential cleared (ui_language_models::an_api_key_is_write_only_and_cleared_from_its_field). |
 | `57613bf34` | no lock().unwrap() on std Mutex. | RULE | HONOURED-UNTESTED | GPUI non-test code only uses futures::lock::Mutex (scm.rs:43, app_state.rs:40, git_graph.rs:122), no poisoning. |
@@ -2028,7 +2028,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `d68859846` | fix: support multi-file drag and drop | DUP | - | Duplicate of C:a2d7f5d3a |
 | `698b1f82b` | nav buttons yield to address bar when narrow. | RULE | UNCLEAR | GPUI truncates crumbs by measured width (workspace.rs:82) but nav-button hiding not seen; resolve by narrowing window. |
 | `ac3f5effd` | fix: hide nav icons when address bar space is limited | DUP | - | Duplicate of C:698b1f82b |
-| `175b99bcb` | fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage) | RULE | FEATURE-NOT-PORTED | Rule: chord keys must not reach the terminal; GPUI has no terminal |
+| `175b99bcb` | fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage) | RULE | HONOURED-TESTED | batch TM: chord keys never reach the PTY: `tests/ui_terminal.rs::alt_m_t_opens_a_live_shell_and_toggles_it_without_ending_it` (the next prompt line holds only what was typed), `domain::terminal_keys::tests::the_toggle_chord_escapes_and_other_alt_m_chords_do_not` (mutation-checked). |
 | `d9d58112f` | fix: change chord shortcuts from Alt+M to Ctrl+M prefix | DUP | - | Duplicate of C:1ac6b0172 (the change that was reverted) |
 | `5c22044e6` | filename matches outrank path matches. | RULE | HONOURED-TESTED | src/domain/fuzzy.rs:159 filename_matches_outrank_directory_matches; quick_open.rs:274 |
 | `d6da5298e` | fix: weight filename matches higher in QuickOpen scoring | DUP | - | Duplicate of C:5c22044e6 |

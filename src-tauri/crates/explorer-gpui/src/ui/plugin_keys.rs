@@ -8,13 +8,13 @@
 //! stored key (the WebView's field shows the stored value instead).
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 
 use crate::model::ai::Secret;
 use crate::model::image_jobs::KeyedPlugin;
 use crate::ui::app_state::AppState;
+use crate::ui::field::{Field, TextField};
 use crate::ui::settings::text_button;
 use crate::ui::theme::Tokens;
 
@@ -200,7 +200,14 @@ impl Render for PluginKeysView {
                                 .flex_1()
                                 .min_w_0()
                                 .max_w(tk.px(280.))
-                                .child(Input::new(&r.input).small())
+                                .child(
+                                    TextField::new(
+                                        SharedString::from(format!("plugin-key-input-{id}")),
+                                        Field::PluginSetting,
+                                        &r.input,
+                                    )
+                                    .w_full(),
+                                )
                                 .test_support(),
                         )
                         .child(

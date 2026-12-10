@@ -70,11 +70,11 @@ fn badge(oid: &str, n: u64) -> String {
 
 fn type_into(cx: &mut TestAppContext, fx: &Fixture, which: usize, text: &str) {
     let g = graph(cx, fx);
-    let inputs = g.read_with(cx, |g, _| g.pr_dialog_inputs().expect("dialog open"));
-    let input = inputs[which].clone();
+    let (inputs, body) = g.read_with(cx, |g, _| g.pr_dialog_inputs().expect("dialog open"));
     let text = text.to_string();
-    cx.update_window(fx.handle, |_, w, cx| {
-        input.update(cx, |s, cx| s.set_value(text, w, cx))
+    cx.update_window(fx.handle, |_, w, cx| match inputs.get(which) {
+        Some(input) => input.update(cx, |s, cx| s.set_value(text, w, cx)),
+        None => body.update(cx, |s, cx| s.set_value(text, w, cx)),
     })
     .unwrap();
     settle(cx, fx);
@@ -142,6 +142,70 @@ fn create_pr_from_a_branch_chip_reports_its_url_and_badges_it(cx: &mut TestAppCo
     );
     assert!(exists(cx, fx, &badge(&t.head, 99)), "the new PR is badged");
     assert_eq!(texts_in(cx, fx, &badge(&t.head, 99)), ["\u{21c4} #99"]);
+}
+
+/// `KIT-4`: the description is a four-row `<textarea>` inside a `<form>`
+/// (`GitGraphDialogs.svelte:181-191`). Enter there adds a line and sends
+/// nothing; the text wraps inside the box. Enter in Title or Base branch
+/// submits the form, refused while either is empty, as the disabled submit
+/// button refuses implicit submission.
+#[gpui_kit::test]
+fn the_pr_description_takes_lines_and_enter_in_a_field_submits(cx: &mut TestAppContext) {
+    let t = prs(cx, FakeGitHub::with_prs(default_prs()));
+    let fx = &t.fx;
+    create_from_chip(cx, fx, "release");
+
+    // Enter in the empty title: nothing is sent, the dialog stays.
+    keys(cx, fx, "enter");
+    assert!(
+        t.fake.acts().is_empty(),
+        "empty title and base refuse Enter"
+    );
+    assert!(exists(cx, fx, "graph-pr-dialog"));
+
+    type_into(cx, fx, 0, "Multi-line PR");
+    type_into(cx, fx, 1, "dev");
+    click(cx, fx, "graph-pr-description");
+    keys(cx, fx, "f i r s t enter s e c o n d");
+    let g = graph(cx, fx);
+    let (_, body) = g.read_with(cx, |g, _| g.pr_dialog_inputs().expect("dialog open"));
+    let typed = body.read_with(cx, |b, _| b.value().to_string());
+    assert_eq!(
+        typed, "first\nsecond",
+        "Enter in the description adds a line"
+    );
+    assert!(t.fake.acts().is_empty(), "and sends nothing");
+
+    // Four rows tall: 4 x 14px lines at CSS `normal` plus 8px padding and
+    // the 1px edge, as wide as the title field above it.
+    let area = bounds(cx, fx, "graph-pr-description");
+    let title = bounds(cx, fx, "graph-pr-title");
+    let rows = (f32::from(area.size.height) - 18.) / (14. * 1.2109375);
+    assert!((rows - 4.).abs() < 0.1, "four rows: {area:?}");
+    assert_eq!(
+        area.size.width, title.size.width,
+        "spans the form like the title"
+    );
+
+    // Enter in the title submits the whole form, the description's lines
+    // included.
+    click(cx, fx, "graph-pr-title");
+    t.fake
+        .answer(Answer::ok("https://github.com/mock/project/pull/99").then(default_prs()));
+    keys(cx, fx, "enter");
+    assert_eq!(
+        t.fake.acts(),
+        vec![(
+            wire(&fx.root),
+            PrRequest::Create {
+                repo_slug: "mock/project".into(),
+                head_branch: "release".into(),
+                title: "Multi-line PR".into(),
+                body: "first\nsecond".into(),
+                base: "dev".into(),
+            }
+        )]
+    );
 }
 
 #[gpui_kit::test]

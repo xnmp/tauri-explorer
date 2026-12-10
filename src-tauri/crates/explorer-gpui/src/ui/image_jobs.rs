@@ -8,8 +8,7 @@
 //! reaches this view: it only learns whether one is stored.
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -17,6 +16,7 @@ use crate::domain::toast::ToastKind;
 use crate::domain::wire;
 use crate::model::image_jobs::{ImageKind, ImageRequest, NANO_MODELS, UPSCALE_FACTORS};
 use crate::ui::app_state::AppState;
+use crate::ui::field::{Field, TextField};
 use crate::ui::settings::{backdrop, card, close_button, text_button, DialogEvent, RADIUS_SM};
 use crate::ui::theme::Tokens;
 use crate::ui::workspace::WorkspaceView;
@@ -382,7 +382,15 @@ impl Render for ImageJobView {
                                 .id("image-job-prompt")
                                 .test_support()
                                 .w_full()
-                                .child(Input::new(&self.prompt).small().disabled(submitting))
+                                .child(
+                                    TextField::new(
+                                        "image-job-prompt-input",
+                                        Field::PluginPrompt,
+                                        &self.prompt,
+                                    )
+                                    .disabled(submitting)
+                                    .w_full(),
+                                )
                                 .into_any_element(),
                         );
                     }
@@ -411,7 +419,15 @@ impl Render for ImageJobView {
                         .id("image-job-output")
                         .test_support()
                         .w_full()
-                        .child(Input::new(&self.output).small().disabled(submitting))
+                        .child(
+                            TextField::new(
+                                "image-job-output-input",
+                                Field::PluginPrompt,
+                                &self.output,
+                            )
+                            .disabled(submitting)
+                            .w_full(),
+                        )
                         .into_any_element(),
                 );
                 let generate = if submitting {

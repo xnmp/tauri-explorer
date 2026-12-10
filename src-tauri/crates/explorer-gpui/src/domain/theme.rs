@@ -145,6 +145,9 @@ pub struct ThemeTokens {
     pub pressed: Rgba,
     pub divider: Rgba,
     pub control_stroke: Rgba,
+    /// `--control-stroke-secondary`: the 2px bottom edge of a dialog's
+    /// text field at rest (`modal.css` `.form-field input`).
+    pub control_stroke_secondary: Rgba,
     /// `--control-fill`: inputs, selects, buttons and switches at rest.
     pub control_fill: Rgba,
     /// `--control-fill-secondary`: the same controls hovered.
@@ -313,6 +316,7 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     pressed: Rgba::with_alpha(0x000000, 0.022),
     divider: Rgba::with_alpha(0x000000, 0.06),
     control_stroke: Rgba::with_alpha(0x000000, 0.05),
+    control_stroke_secondary: Rgba::with_alpha(0x000000, 0.14),
     control_fill: Rgba::with_alpha(0xffffff, 0.7),
     control_fill_secondary: Rgba::with_alpha(0xf9f9f9, 0.5),
     surface_stroke: Rgba::with_alpha(0x000000, 0.05),
@@ -367,6 +371,7 @@ pub const DARK: ThemeTokens = ThemeTokens {
     pressed: Rgba::with_alpha(0xffffff, 0.04),
     divider: Rgba::with_alpha(0xffffff, 0.06),
     control_stroke: Rgba::with_alpha(0xffffff, 0.10),
+    control_stroke_secondary: Rgba::with_alpha(0xffffff, 0.08),
     control_fill: Rgba::with_alpha(0xffffff, 0.07),
     control_fill_secondary: Rgba::with_alpha(0xffffff, 0.09),
     surface_stroke: Rgba::with_alpha(0xffffff, 0.08),
@@ -589,6 +594,7 @@ impl ThemeTokens {
             pressed: c("subtle-fill-tertiary", base.pressed),
             divider: c("divider", base.divider),
             control_stroke: c("control-stroke", base.control_stroke),
+            control_stroke_secondary: c("control-stroke-secondary", base.control_stroke_secondary),
             control_fill: c("control-fill", base.control_fill),
             control_fill_secondary: c("control-fill-secondary", base.control_fill_secondary),
             surface_stroke: c("surface-stroke", base.surface_stroke),

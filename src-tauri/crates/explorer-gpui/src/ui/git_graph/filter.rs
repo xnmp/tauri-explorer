@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -21,6 +21,7 @@ use crate::domain::git_graph::{
 use crate::model::git_graph::{self as model, GraphFilter, MergeBaseState, MergeBaseStep};
 use crate::model::store::SavedGraphFilter;
 use crate::ui::app_state::AppState;
+use crate::ui::field::{Field, TextField};
 use crate::ui::theme::Tokens;
 
 use super::{CheckRow, GitGraphView, GraphEvent};
@@ -614,18 +615,24 @@ impl GitGraphView {
                 .children(
                     self.path_input
                         .as_ref()
-                        .map(|(i, _)| Input::new(i).cleanable(true)),
+                        .map(|(i, _)| branch_filter_field("graph-path-filter", i, &tk)),
                 )
                 .child(heading("BRANCHES"))
                 .children(
                     self.branch_search_input
                         .as_ref()
-                        .map(|(i, _)| Input::new(i).cleanable(true)),
+                        .map(|(i, _)| branch_filter_field("graph-branch-search", i, &tk)),
                 )
                 .children(rows)
                 .into_any_element(),
         )
     }
+}
+
+/// `.bf-search` / `.bf-path-search`: a plain text input with a 6px margin
+/// (`GitGraphBranchFilter.svelte:272-280`; no clear button).
+fn branch_filter_field(id: &'static str, input: &Entity<InputState>, tk: &Tokens) -> TextField {
+    TextField::new(id, Field::BranchFilter, input).m(tk.px(6.))
 }
 
 fn ref_display_label(full_ref: &str) -> String {

@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -23,6 +23,7 @@ use crate::domain::toast::ToastKind;
 use crate::domain::user_report::{self as rules, DiagnosticKind, Kind};
 use crate::model::user_report::{Attachment, Submission};
 use crate::ui::app_state::AppState;
+use crate::ui::field::{Field as FieldClass, TextField};
 use crate::ui::settings::{backdrop, text_button, DialogEvent};
 use crate::ui::theme::Tokens;
 
@@ -898,7 +899,9 @@ impl Render for ReportView {
                     .flex_col()
                     .gap(tk.px(4.))
                     .child(label("Title", &tk))
-                    .child(Input::new(&self.title)),
+                    .child(
+                        TextField::new("report-title", FieldClass::Report, &self.title).w_full(),
+                    ),
             )
             .child(
                 div()
@@ -906,7 +909,11 @@ impl Render for ReportView {
                     .flex_col()
                     .gap(tk.px(4.))
                     .child(label("Description (optional)", &tk))
-                    .child(Textarea::new(&self.body).h(tk.px(140.))),
+                    // `<textarea rows="8">`, at least 130px.
+                    .child(
+                        TextField::area("report-description", FieldClass::Report, &self.body, 8)
+                            .w_full(),
+                    ),
             )
             .child(
                 div()
@@ -917,7 +924,10 @@ impl Render for ReportView {
                         "How can we reach you? (GitHub handle, email \u{2014} optional)",
                         &tk,
                     ))
-                    .child(Input::new(&self.contact)),
+                    .child(
+                        TextField::new("report-contact", FieldClass::Report, &self.contact)
+                            .w_full(),
+                    ),
             );
 
         // Images and videos.

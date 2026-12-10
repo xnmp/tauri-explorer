@@ -1225,7 +1225,7 @@ fn zips(dir: &Path) -> Vec<String> {
     fs::read_dir(dir)
         .unwrap()
         .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n.ends_with(".zip"))
         .collect()
 }
@@ -1822,7 +1822,7 @@ fn tiles_panel_edges_fade_only_where_tiles_are_scrolled_past(cx: &mut TestAppCon
     assert!(find(cx, &fx, id("tile-panel-fade-top", &many)).is_none());
     // Scrolled to its end: the top fades, the bottom does not.
     let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
-    vcx.simulate_event(gpui_kit::ScrollWheelEvent {
+    vcx.simulate_event(gpui_kit::ScrollEvent {
         position: panel.center(),
         delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-5000.))),
         modifiers: Modifiers::default(),

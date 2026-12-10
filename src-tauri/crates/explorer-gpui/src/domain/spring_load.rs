@@ -99,7 +99,7 @@ fn candidate(open: &[String], observation: &SpringObservation) -> Option<String>
     {
         return None;
     }
-    if open.len() >= SPRING_CAP || open.iter().any(|p| *p == folder.path) {
+    if open.len() >= SPRING_CAP || open.contains(&folder.path) {
         return None;
     }
     Some(folder.path.clone())

@@ -720,6 +720,10 @@ pub fn run(launch: Launch) {
             state.plugin_events = Some(events_rx);
             state.url_opener = report::app_opener();
             state.pdf_links = crate::model::pdf::platform_links();
+            // Video previews: ffmpeg children and the default output device.
+            state.video_decoder =
+                std::sync::Arc::new(crate::model::video::ffmpeg::Ffmpeg::platform());
+            state.audio_sink = std::sync::Arc::new(crate::model::video::speaker::Speaker);
             state.recent_errors = report::app_errors();
             state.report_clipboard = report::app_clipboard();
             state.wallpaper = file_actions::app_wallpaper();
@@ -758,6 +762,7 @@ pub fn run(launch: Launch) {
             })
             .detach();
             init(state, cx);
+            preview::video::follow_ffmpeg_setting(cx);
             drives::start(cx);
             #[cfg(target_os = "linux")]
             if let Some(owner) = owner {

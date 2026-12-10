@@ -168,6 +168,34 @@ scene("preview-pdf-bottom", "Preview docked bottom: PDF",
       settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select_docked("report"), final_wait=3.0,
       notes="The page fits the short dock, centred under the toolbar.")
 
+# Batch PV-b: the video player, in fixtures.py's video folder. Each scene
+# stays paused on the first frame (nothing plays, so captures are stable):
+# docked right, fullscreen by a click on the frame (#1058: a docked click
+# enters fullscreen without playing), at the 160px minimum at 150% (#972:
+# play and seek stay reachable), the unsupported message with Download and
+# Open externally, and Tiles with the clip's frame, the video badges and
+# the cover art.
+VIDEO = "Parity video clips"  # fixtures.VIDEO_NAME
+scene("preview-video", "Preview pane: video, paused on its first frame", path=VIDEO,
+      settings=PREVIEW, steps=select("clip"), final_wait=3.0,
+      notes="video-preview.spec.ts: the red first frame fitted in the stage, the badge, "
+            "the controls row (play, time, seek bar, speaker, fullscreen).")
+scene("preview-video-fullscreen", "Video preview, fullscreen", path=VIDEO, settings=PREVIEW,
+      steps=select("clip") + [("wait", 2.0), ("click_preview", "left"), ("wait", 2.0)],
+      final_wait=3.0,
+      notes="video-click-fullscreen.spec.ts: still paused on the first frame, decoded at the "
+            "larger size, the badge 52/12px from the top right.")
+scene("preview-video-narrow", "Video preview at the 160px minimum, 150%", path=VIDEO,
+      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 150}, steps=select("clip"),
+      final_wait=3.0,
+      notes="preview-containment.spec.ts (#972): the controls wrap; play and seek stay inside.")
+scene("preview-video-unsupported", "Video preview: a file it cannot play", path=VIDEO,
+      settings=PREVIEW, steps=select("broken"), final_wait=3.0,
+      notes="The unsupported message with Download and Open externally, and the badge.")
+scene("tiles-video", "Tiles over videos and audio", path=VIDEO, steps=view("tiles"), final_wait=4.0,
+      notes="video-indicators.spec.ts (#823): the clip's frame with the video badge, the broken "
+            "video's icon with the badge, the FLAC's cover art without one.")
+
 # Pointer scenes. Neither app opens these by keyboard. The click target is
 # found in each app's own probe capture (`locate`): the row the type-ahead
 # selected, by its selection bar, and the preview image, as the largest

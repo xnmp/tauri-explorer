@@ -202,6 +202,26 @@ pub fn is_thumbnailable(name: &str) -> bool {
     explorer_platform::thumbnails::is_supported_image(std::path::Path::new(name))
 }
 
+/// Videos and audio files, whose thumbnail is a frame or the cover art,
+/// made by ffmpeg (`isVideoFile`, the backend's video and audio
+/// extensions; `get_video_thumbnail_data`, #823).
+pub fn is_media(name: &str) -> bool {
+    let path = std::path::Path::new(name);
+    explorer_platform::thumbnails::is_supported_video(path)
+        || explorer_platform::thumbnails::is_supported_audio(path)
+}
+
+/// `isVideoMediaFile`: a video (not audio cover art) carries the video badge.
+pub fn is_video(name: &str) -> bool {
+    explorer_platform::thumbnails::is_supported_video(std::path::Path::new(name))
+}
+
+/// Whether a file asks for a thumbnail: images, video frames and audio
+/// cover art; folders and other files keep their icon.
+pub fn wants_thumbnail(name: &str, is_dir: bool) -> bool {
+    !is_dir && (is_thumbnailable(name) || is_media(name))
+}
+
 /// Where one key stands.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Slot<T> {
@@ -494,6 +514,21 @@ mod tests {
             "made again at 192px"
         );
         assert_eq!(cache.request(&small, (), now()), Some(1));
+    }
+
+    #[test]
+    fn videos_and_audio_get_frames_and_only_videos_a_badge() {
+        assert!(wants_thumbnail("clip.MP4", false));
+        assert!(wants_thumbnail("song.mp3", false), "cover art");
+        assert!(wants_thumbnail("photo.png", false));
+        assert!(
+            !wants_thumbnail("clip.mp4", true),
+            "a folder named like a video"
+        );
+        assert!(!wants_thumbnail("notes.txt", false));
+        assert!(is_media("clip.webm") && is_media("song.flac"));
+        assert!(!is_media("photo.png"));
+        assert!(is_video("clip.mkv") && !is_video("song.mp3") && !is_video("photo.png"));
     }
 
     #[test]

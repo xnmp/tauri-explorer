@@ -1,0 +1,1184 @@
+//! Headless tests for the video preview (`e2e/video-preview.spec.ts`,
+//! `video-click-fullscreen.spec.ts`, `video-preview-resolution.spec.ts`,
+//! `video-indicators.spec.ts`, native `video-preview.spec.ts`,
+//! `video-preview-lifecycle.spec.ts`, `video-companion-audio.spec.ts`).
+//!
+//! The decoder, the sound output and the clock are the fakes of
+//! `model::video::testing`: frames are solid red for the first three
+//! seconds and blue after (as the checked-in fixture is), the clock moves
+//! only when a test moves it, and no audio device opens. The player starts
+//! no process, but the platform still runs its own: the Details view's
+//! duration column probes media with ffmpeg (`media_duration`), and the
+//! FFmpeg-path test runs a stand-in binary. `model::video::ffmpeg`'s own
+//! tests decode the real fixture.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::video_player::{Probe, VideoStream};
+use explorer_gpui::model::video::testing::{FakeDecoder, FakeMedia, FakeSink, ManualClock};
+use explorer_gpui::model::video::ProbeError;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::preview::video::{self, Control, VideoPlayer};
+use explorer_gpui::ui::preview::PreviewView;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, InputEvent as _,
+    Pixels, Point, TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+const CLIP: &[u8] = include_bytes!("../../../../src/lib/api/fixtures/video-preview.webm");
+const RED: [u8; 4] = [255, 0, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+    decoder: Arc<FakeDecoder>,
+    sink: Arc<FakeSink>,
+    clock: ManualClock,
+    launched: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+fn probe(width: u32, height: u32, audio: bool) -> Probe {
+    Probe {
+        duration: 6.0,
+        video: Some(VideoStream {
+            width,
+            height,
+            fps: 10.0,
+        }),
+        audio,
+    }
+}
+
+/// root/{a-first.txt, broken.webm, clip.webm, gone.mp4, talk.webm,
+/// z-last.txt}: clip is a silent 1920x1080 video, talk has sound, broken
+/// probes but cannot decode, gone vanished after listing.
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, explorer_gpui::ui::app_state::BlockingPool::Executor)
+}
+
+/// [`fixture`], its blocking work (the probe) on `blocking`.
+fn fixture_with(
+    cx: &mut TestAppContext,
+    blocking: explorer_gpui::ui::app_state::BlockingPool,
+) -> Fixture {
+    cx.executor().allow_parking();
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("a-first.txt"), "first").unwrap();
+    for name in ["broken.webm", "clip.webm", "gone.mp4", "talk.webm"] {
+        fs::write(root.join(name), CLIP).unwrap();
+    }
+    fs::write(root.join("z-last.txt"), "last").unwrap();
+    let decoder = Arc::new(FakeDecoder::default());
+    decoder.add("clip.webm", FakeMedia::colors(probe(1920, 1080, false)));
+    decoder.add("talk.webm", FakeMedia::colors(probe(1920, 1080, true)));
+    decoder.add(
+        "broken.webm",
+        FakeMedia::colors(probe(320, 180, false)).failing_decode(),
+    );
+    decoder.add("gone.mp4", FakeMedia::error(ProbeError::Unavailable));
+    let clock = ManualClock::default();
+    let sink = Arc::new(FakeSink::new(clock.clone()));
+    let launched = Arc::new(Mutex::new(Vec::new()));
+    let watcher = ManualWatcher::default();
+    let start = explorer_gpui::domain::wire::to_wire(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = blocking;
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        let record = launched.clone();
+        state.launcher = Arc::new(move |p: &Path, _: Option<u32>| {
+            record.lock().unwrap().push(p.to_path_buf());
+            Ok(())
+        });
+        state.video_decoder = decoder.clone();
+        state.audio_sink = sink.clone();
+        state.media_clock = Arc::new(clock.clone());
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1200.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+        decoder,
+        sink,
+        clock,
+        launched,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+/// Runs the scheduler and draws until the preview and its player are idle
+/// (the codec sniff runs on the platform runtime, in real time).
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    for _ in 0..500 {
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+                .unwrap();
+        }
+        let busy = preview(cx, fx, |p| p.is_loading())
+            || player(cx, fx).is_some_and(|v| !v.read_with(cx, |v, _| v.is_idle()));
+        if !busy {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the preview never settled");
+}
+
+fn preview<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&PreviewView) -> R) -> R {
+    fx.ws.read_with(cx, |ws, cx| f(ws.preview().read(cx)))
+}
+
+fn player(cx: &mut TestAppContext, fx: &Fixture) -> Option<Entity<VideoPlayer>> {
+    preview(cx, fx, |p| p.video().cloned())
+}
+
+fn video<R>(cx: &mut TestAppContext, fx: &Fixture, f: impl FnOnce(&VideoPlayer) -> R) -> R {
+    let v = player(cx, fx).expect("a video is shown");
+    v.read_with(cx, |v, _| f(v))
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn lapse(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, fx);
+}
+
+/// Plays `seconds` of media time: the clock moves, then the tick runs.
+fn play_for(cx: &mut TestAppContext, fx: &Fixture, seconds: f64) {
+    fx.clock.advance(seconds);
+    cx.executor().advance_clock(video::TICK);
+    settle(cx, fx);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn update_settings(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut explorer_gpui::domain::settings::Settings),
+) {
+    cx.update(|cx| AppState::update_settings(cx, f));
+    settle(cx, fx);
+}
+
+fn select(cx: &mut TestAppContext, fx: &Fixture, prefix: &str) {
+    lapse(cx, fx);
+    let strokes: Vec<String> = prefix.chars().map(String::from).collect();
+    keys(cx, fx, &strokes.join(" "));
+    lapse(cx, fx);
+}
+
+/// Selects the file by `prefix` and shows the preview.
+fn open(cx: &mut TestAppContext, fx: &Fixture, prefix: &str) {
+    select(cx, fx, prefix);
+    if !exists(cx, fx, "preview-pane") {
+        keys(cx, fx, "space");
+    }
+    assert!(player(cx, fx).is_some(), "{prefix}: the player shows");
+}
+
+fn bounds(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Bounds<Pixels> {
+    let id = id.into();
+    with_window(cx, fx, |w, _| w.find(id).bounds())
+}
+
+fn exists(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> bool {
+    let id = id.into();
+    with_window(cx, fx, |w, _| w.try_find(id).is_some())
+}
+
+fn label(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) -> String {
+    with_window(cx, fx, |w, _| {
+        w.find(id)
+            .label()
+            .map(|l| l.to_string())
+            .unwrap_or_default()
+    })
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) {
+    with_window(cx, fx, |w, cx| w.click(id, cx));
+    settle(cx, fx);
+}
+
+/// Two presses at the centre of `id`, counted 1 and 2, each its own
+/// platform event (as a real double click arrives): what the first does is
+/// seen by the second.
+fn double_click(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) {
+    let at = bounds(cx, fx, id).center();
+    input(cx, fx, moved(at));
+    for count in 1..=2 {
+        input(
+            cx,
+            fx,
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: Default::default(),
+                click_count: count,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+        );
+        input(
+            cx,
+            fx,
+            gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: Default::default(),
+                click_count: count,
+            }
+            .to_platform_input(),
+        );
+    }
+}
+
+fn hover(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) {
+    with_window(cx, fx, |w, cx| w.hover(id, cx));
+    settle(cx, fx);
+}
+
+fn input(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn moved(at: Point<Pixels>) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseMoveEvent {
+        position: at,
+        pressed_button: None,
+        modifiers: Default::default(),
+    }
+    .to_platform_input()
+}
+
+fn wheel(at: Point<Pixels>, dy: f32) -> gpui_kit::PlatformInput {
+    gpui_kit::ScrollEvent {
+        position: at,
+        delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(dy))),
+        modifiers: Default::default(),
+        touch_phase: gpui_kit::TouchPhase::Moved,
+        source: Default::default(),
+    }
+    .to_platform_input()
+}
+
+fn fullscreen(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    preview(cx, fx, |p| p.is_fullscreen())
+}
+
+fn colour(cx: &mut TestAppContext, fx: &Fixture) -> Option<[u8; 4]> {
+    video(cx, fx, |v| v.shown_frame().map(|(_, _, c)| c))
+}
+
+fn playing(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    video(cx, fx, |v| v.is_playing())
+}
+
+fn time(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    video(cx, fx, |v| v.time_label())
+}
+
+fn focus(cx: &mut TestAppContext, fx: &Fixture, control: Option<Control>) {
+    let v = player(cx, fx).unwrap();
+    with_window(cx, fx, |w, cx| {
+        v.update(cx, |v, cx| match control {
+            Some(c) => v.focus_control(c, w, cx),
+            None => v.focus_player(w, cx),
+        })
+    });
+    settle(cx, fx);
+}
+
+fn focused(cx: &mut TestAppContext, fx: &Fixture) -> Option<Control> {
+    let v = player(cx, fx).unwrap();
+    with_window(cx, fx, |w, cx| v.read(cx).focused_control(w))
+}
+
+fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    let e = px(0.75);
+    inner.left() >= outer.left() - e
+        && inner.right() <= outer.right() + e
+        && inner.top() >= outer.top() - e
+        && inner.bottom() <= outer.bottom() + e
+}
+
+// ── The player (`video-preview.spec.ts`, native `video-preview.spec.ts`) ──
+
+/// A video opens paused on its first frame, decoded at the stage's size
+/// rather than the file's (#665: tiles ask for small frames, the preview
+/// for its own), with its time, controls and badge.
+#[gpui_kit::test]
+fn a_video_opens_paused_on_its_first_frame_at_the_stage_size(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    assert_eq!(video(cx, &fx, |v| v.message()), None, "loaded");
+    assert!(!playing(cx, &fx), "paused");
+    assert_eq!(colour(cx, &fx), Some(RED), "the first frame shows");
+    assert_eq!(time(cx, &fx), "0:00 / 0:06");
+    let stage = bounds(cx, &fx, "video-stage");
+    let scale = with_window(cx, &fx, |w, _| w.scale_factor());
+    let (w, h) = video(cx, &fx, |v| v.frame_size()).unwrap();
+    assert!(
+        (w as f32) <= f32::from(stage.size.width) * scale + 2.
+            && (h as f32) <= f32::from(stage.size.height) * scale + 2.,
+        "frames fit the stage ({w}x{h} in {stage:?}), not 1920x1080"
+    );
+    assert!(w < 1920 && (w as f32 / h as f32 - 16. / 9.).abs() < 0.05);
+    // The picture is contained and centred in the stage.
+    let picture = bounds(cx, &fx, "video-picture");
+    assert!(inside(picture, stage), "{picture:?} in {stage:?}");
+    assert!(f32::from((picture.center() - stage.center()).x).abs() < 1.);
+    assert_eq!(label(cx, &fx, "video-play"), "Play video");
+    assert_eq!(label(cx, &fx, "video-speaker"), "Mute video");
+    assert_eq!(label(cx, &fx, "video-fullscreen"), "View video fullscreen");
+    assert_eq!(
+        label(cx, &fx, "video-preview"),
+        "Video player for clip.webm"
+    );
+    assert_eq!(
+        label(cx, &fx, "preview-content"),
+        "Preview of clip.webm (video)"
+    );
+    // Only the first frame was asked for, once, at the start.
+    assert_eq!(fx.decoder.video_starts(), [0.0]);
+    assert_eq!(fx.decoder.live_video(), 1);
+    assert_eq!(fx.sink.opened(), 0, "a paused video opens no sound");
+}
+
+/// The badge (`video-indicators.spec.ts`): 8px inside the content's top
+/// right docked, 52/12px fullscreen, also over a video that cannot play;
+/// never over another file.
+#[gpui_kit::test]
+fn the_preview_badge_marks_videos_docked_and_fullscreen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for zoom in [100., 150.] {
+        update_settings(cx, &fx, |s| s.zoom_level = zoom);
+        open(cx, &fx, "cl");
+        let z = zoom as f32 / 100.;
+        let content = bounds(cx, &fx, "preview-content");
+        let badge = bounds(cx, &fx, "video-preview-marker");
+        assert!((f32::from(badge.top() - content.top()) - 8. * z).abs() < 1.);
+        assert!((f32::from(content.right() - badge.right()) - 8. * z).abs() < 1.);
+        assert!((f32::from(badge.size.width) - 20. * z).abs() < 1.);
+        focus(cx, &fx, None);
+        keys(cx, &fx, "f");
+        assert!(fullscreen(cx, &fx));
+        let window = with_window(cx, &fx, |w, _| w.viewport_size());
+        let badge = bounds(cx, &fx, "video-preview-marker");
+        assert!((f32::from(badge.top()) - 52.).abs() < 1., "{badge:?}");
+        assert!((f32::from(window.width - badge.right()) - 12.).abs() < 1.);
+        keys(cx, &fx, "escape");
+        select(cx, &fx, "br");
+        assert!(
+            exists(cx, &fx, "video-preview-marker"),
+            "a failed video keeps it"
+        );
+        select(cx, &fx, "a-");
+        assert!(!exists(cx, &fx, "video-preview-marker"), "text has none");
+    }
+}
+
+/// Play runs on the clock, frames change on time, the end pauses, and the
+/// player's keys seek, play and mute (`videoKeyAction`).
+#[gpui_kit::test]
+fn play_follows_the_clock_and_the_keys_seek_play_and_mute(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    click(cx, &fx, "video-play");
+    assert!(playing(cx, &fx));
+    assert_eq!(label(cx, &fx, "video-play"), "Pause video");
+    play_for(cx, &fx, 1.0);
+    assert_eq!(time(cx, &fx), "0:01 / 0:06");
+    assert_eq!(colour(cx, &fx), Some(RED));
+    play_for(cx, &fx, 2.5);
+    assert_eq!(colour(cx, &fx), Some(BLUE), "the frame due at 3.5s");
+    play_for(cx, &fx, 5.0);
+    assert!(!playing(cx, &fx), "the end pauses");
+    assert_eq!(time(cx, &fx), "0:06 / 0:06");
+    // Keys, with the keyboard on the player.
+    focus(cx, &fx, None);
+    keys(cx, &fx, "home");
+    assert_eq!(time(cx, &fx), "0:00 / 0:06");
+    assert_eq!(colour(cx, &fx), Some(RED));
+    keys(cx, &fx, "right");
+    assert_eq!(time(cx, &fx), "0:05 / 0:06");
+    assert_eq!(colour(cx, &fx), Some(BLUE), "a seek shows its frame paused");
+    keys(cx, &fx, "left");
+    assert_eq!(time(cx, &fx), "0:00 / 0:06");
+    keys(cx, &fx, "space");
+    assert!(playing(cx, &fx), "Space plays");
+    keys(cx, &fx, "k");
+    assert!(!playing(cx, &fx), "K pauses");
+    keys(cx, &fx, "m");
+    assert_eq!(label(cx, &fx, "video-speaker"), "Unmute video");
+    keys(cx, &fx, "down");
+    assert!(video(cx, &fx, |v| v.sound().volume) < 1.0);
+    assert_eq!(
+        selected(cx, &fx),
+        ["clip.webm"],
+        "the keys stayed in the player"
+    );
+}
+
+fn selected(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
+            .collect()
+    })
+}
+
+/// A focused button takes Space and Enter for itself, once; a range keeps
+/// every key (`KeyTarget`).
+#[gpui_kit::test]
+fn buttons_press_on_space_and_ranges_keep_their_keys(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    focus(cx, &fx, Some(Control::Speaker));
+    keys(cx, &fx, "space");
+    assert_eq!(
+        label(cx, &fx, "video-speaker"),
+        "Unmute video",
+        "Space pressed it"
+    );
+    assert!(!playing(cx, &fx), "and did not play");
+    keys(cx, &fx, "enter");
+    assert_eq!(label(cx, &fx, "video-speaker"), "Mute video");
+    focus(cx, &fx, Some(Control::Seek));
+    keys(cx, &fx, "end");
+    assert_eq!(time(cx, &fx), "0:06 / 0:06");
+    keys(cx, &fx, "space");
+    assert!(!playing(cx, &fx), "the seek bar keeps Space");
+    for _ in 0..10 {
+        keys(cx, &fx, "left");
+    }
+    let at = video(cx, &fx, |v| v.position());
+    assert!((at - 5.0).abs() < 0.01, "ten 0.1s steps back: {at}");
+}
+
+/// A press on the seek bar seeks to that point of the file.
+#[gpui_kit::test]
+fn the_seek_bar_seeks_where_it_is_pressed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    let bar = bounds(cx, &fx, "video-seek");
+    with_window(cx, &fx, |w, cx| {
+        w.click_at(
+            "video-seek",
+            point(bar.size.width * 0.75, bar.size.height / 2.),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    let at = video(cx, &fx, |v| v.position());
+    assert!((at - 4.5).abs() < 0.3, "75% of 6s: {at}");
+    assert_eq!(colour(cx, &fx), Some(BLUE));
+    assert_eq!(focused(cx, &fx), Some(Control::Seek));
+}
+
+// ── Click and fullscreen (#1926, #2010) ──────────────────────────────────
+
+/// Docked, a click on the picture enters fullscreen without playing; in
+/// fullscreen a click plays and pauses; a double click there leaves
+/// fullscreen with playback as it was. Docked, a double click stays in
+/// fullscreen. F and the button toggle; Escape leaves.
+#[gpui_kit::test]
+fn clicks_enter_fullscreen_and_toggle_play_and_a_double_click_leaves(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    click(cx, &fx, "video-stage");
+    assert!(fullscreen(cx, &fx), "a docked click enters fullscreen");
+    assert!(!playing(cx, &fx), "without playing");
+    assert_eq!(label(cx, &fx, "video-fullscreen"), "Exit video fullscreen");
+    click(cx, &fx, "video-stage");
+    assert!(playing(cx, &fx), "a fullscreen click plays");
+    click(cx, &fx, "video-stage");
+    assert!(!playing(cx, &fx), "and pauses");
+    double_click(cx, &fx, "video-stage");
+    assert!(!fullscreen(cx, &fx), "a fullscreen double click leaves");
+    assert!(!playing(cx, &fx), "its two clicks cancel out");
+    double_click(cx, &fx, "video-stage");
+    assert!(
+        fullscreen(cx, &fx),
+        "a docked double click stays fullscreen"
+    );
+    assert!(playing(cx, &fx), "its second click, in fullscreen, played");
+    keys(cx, &fx, "k");
+    keys(cx, &fx, "escape");
+    assert!(!fullscreen(cx, &fx));
+    click(cx, &fx, "video-fullscreen");
+    assert!(fullscreen(cx, &fx), "the button enters");
+    // Fullscreen, the player owns Space and the arrows even with the
+    // keyboard on the preview itself.
+    keys(cx, &fx, "space");
+    assert!(playing(cx, &fx), "Space plays fullscreen");
+    keys(cx, &fx, "k");
+    keys(cx, &fx, "right");
+    assert_eq!(
+        time(cx, &fx),
+        "0:05 / 0:06",
+        "Right seeks, not the next file"
+    );
+    assert_eq!(selected(cx, &fx), ["clip.webm"]);
+    keys(cx, &fx, "f");
+    assert!(!fullscreen(cx, &fx), "F leaves");
+}
+
+/// A larger stage decodes larger frames (#665): fullscreen asks again at
+/// its size, from where playback stands.
+#[gpui_kit::test]
+fn fullscreen_decodes_at_the_larger_size(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    let docked = video(cx, &fx, |v| v.frame_size()).unwrap();
+    focus(cx, &fx, None);
+    keys(cx, &fx, "right");
+    keys(cx, &fx, "f");
+    let full = video(cx, &fx, |v| v.frame_size()).unwrap();
+    assert!(full.0 > docked.0, "{full:?} > {docked:?}");
+    assert_eq!(video(cx, &fx, |v| v.shown_frame().unwrap().1), full);
+    let last = *fx.decoder.video_requests().last().unwrap();
+    assert_eq!((last.width, last.height), full);
+    assert!((last.start - 5.0).abs() < 1e-6, "from where it stood");
+    assert_eq!(fx.decoder.live_video(), 1, "the docked stream was killed");
+}
+
+/// End, Right near the end and a fullscreen switch after playback ended
+/// all decode from at or past the last frame: the last frame shows, paused
+/// at the end, never "not supported" (the WebView pauses on it).
+#[gpui_kit::test]
+fn the_end_shows_the_last_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    focus(cx, &fx, None);
+    let at_the_end = |cx: &mut TestAppContext, why: &str| {
+        assert_eq!(video(cx, &fx, |v| v.message()), None, "{why}");
+        assert!(video(cx, &fx, |v| v.is_ready()), "{why}: still playable");
+        let (pts, size, centre) = video(cx, &fx, |v| v.shown_frame()).unwrap();
+        assert!(pts > 5.5, "{why}: the last frame, not {pts}");
+        assert_eq!(centre, [0, 0, 255, 255], "{why}");
+        assert_eq!(time(cx, &fx), "0:06 / 0:06", "{why}");
+        size
+    };
+    keys(cx, &fx, "end");
+    at_the_end(cx, "End");
+    keys(cx, &fx, "home");
+    keys(cx, &fx, "right");
+    assert!(video(cx, &fx, |v| v.shown_frame().unwrap().0) < 5.5);
+    keys(cx, &fx, "right");
+    let docked = at_the_end(cx, "Right within five seconds of the end");
+    keys(cx, &fx, "home");
+    keys(cx, &fx, "space");
+    play_for(cx, &fx, 6.5);
+    assert!(!playing(cx, &fx), "ended");
+    keys(cx, &fx, "f");
+    assert!(fullscreen(cx, &fx));
+    let full = at_the_end(cx, "fullscreen after the end");
+    assert!(full.0 > docked.0, "decoded larger: {full:?}");
+}
+
+/// A frame leaves the GPU atlas with its player: when another file is
+/// selected and when the preview is hidden, not when the window closes.
+#[gpui_kit::test]
+fn a_released_player_takes_its_frame_out_of_the_atlas(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for leave in ["another file", "the preview hidden"] {
+        open(cx, &fx, "cl");
+        let image = video(cx, &fx, |v| v.shown_image()).unwrap();
+        assert!(
+            with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)),
+            "{leave}: drawn, in the atlas"
+        );
+        if leave == "another file" {
+            select(cx, &fx, "z-");
+        } else {
+            run(cx, &fx, CommandId::TogglePreviewPane);
+            assert!(!exists(cx, &fx, "preview-pane"));
+        }
+        assert!(player(cx, &fx).is_none(), "{leave}");
+        assert!(
+            !with_window(cx, &fx, |w, _| w.has_image_atlas_entry(&image)),
+            "{leave}: the frame left the atlas"
+        );
+        if leave == "another file" {
+            run(cx, &fx, CommandId::TogglePreviewPane);
+            run(cx, &fx, CommandId::TogglePreviewPane);
+        }
+    }
+}
+
+/// Leaving a video while ffmpeg still probes it (a stalled mount) stops
+/// the probe at once rather than at its deadline.
+#[gpui_kit::test]
+fn leaving_a_video_stops_its_probe(cx: &mut TestAppContext) {
+    // The probe blocks, so it runs on the platform's blocking threads, as
+    // in the app.
+    let fx = fixture_with(cx, explorer_gpui::ui::app_state::BlockingPool::Platform);
+    fs::write(fx.root.join("slow.webm"), CLIP).unwrap();
+    fx.decoder.add(
+        "slow.webm",
+        FakeMedia::colors(probe(320, 180, false)).slow_probe(),
+    );
+    fx.watcher.changed(&fx.root);
+    select(cx, &fx, "sl");
+    // Shown, without waiting for the probe.
+    cx.simulate_keystrokes(fx.handle, "space");
+    cx.run_until_parked();
+    let probing = player(cx, &fx).expect("the player shows");
+    assert!(!probing.read_with(cx, |v, _| v.is_idle()), "still probing");
+    drop(probing);
+    cx.simulate_keystrokes(fx.handle, "space");
+    cx.run_until_parked();
+    assert!(player(cx, &fx).is_none(), "the preview is hidden");
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while fx.decoder.cancelled_probes() == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the probe ran on after its player went"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+// ── Sound (`video-companion-audio.spec.ts`, #1425) ───────────────────────
+
+/// A video with sound plays it from where playback stands, on the sound's
+/// clock; pausing drops the stream and a seek restarts it there.
+#[gpui_kit::test]
+fn sound_plays_from_the_position_and_drives_the_clock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    focus(cx, &fx, None);
+    keys(cx, &fx, "right");
+    keys(cx, &fx, "space");
+    assert_eq!(fx.decoder.audio_starts(), [5.0], "the sound starts at 0:05");
+    assert_eq!(fx.sink.sounding(), 1);
+    fx.sink.stall(true);
+    play_for(cx, &fx, 0.5);
+    assert_eq!(
+        time(cx, &fx),
+        "0:05 / 0:06",
+        "a stalled device holds the picture"
+    );
+    assert_eq!(
+        video(cx, &fx, |v| v.audio_note()),
+        Some("Preparing audio\u{2026}")
+    );
+    fx.sink.stall(false);
+    play_for(cx, &fx, 0.6);
+    assert!(video(cx, &fx, |v| v.position()) > 5.4);
+    assert_eq!(video(cx, &fx, |v| v.audio_note()), None);
+    keys(cx, &fx, "k");
+    assert_eq!(fx.sink.sounding(), 0, "pausing stops the sound");
+    assert_eq!(fx.decoder.live_audio(), 0, "and kills its decoder");
+    keys(cx, &fx, "home");
+    keys(cx, &fx, "space");
+    assert_eq!(fx.decoder.audio_starts(), [5.0, 0.0]);
+    // Pause, seek and resume reuse the one device the player opened.
+    keys(cx, &fx, "right");
+    assert_eq!(fx.decoder.audio_starts(), [5.0, 0.0, 5.0]);
+    assert_eq!((fx.sink.opened(), fx.sink.open_now()), (1, 1));
+}
+
+/// Paused on a seek whose decode hangs: the player keeps its picture,
+/// says it is loading after a moment, and looks at the stream only when
+/// woken (no 60 Hz ticks); the frame, once decoded, shows at once.
+#[gpui_kit::test]
+fn a_paused_hung_seek_waits_quietly_for_its_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    assert_eq!(colour(cx, &fx), Some(RED));
+    focus(cx, &fx, None);
+    fx.decoder.hold_frames(true);
+    keys(cx, &fx, "right");
+    assert_eq!(colour(cx, &fx), Some(RED), "the last picture stays");
+    let pulls = fx.decoder.pulls();
+    fx.clock.advance(explorer_gpui::model::video::LOADING_GRACE);
+    for _ in 0..600 {
+        cx.executor().advance_clock(video::TICK);
+        cx.run_until_parked();
+    }
+    assert!(video(cx, &fx, |v| v.loading()), "it says it is loading");
+    assert!(exists(cx, &fx, "video-loading"));
+    assert_eq!(colour(cx, &fx), Some(RED), "over the kept picture");
+    let looked = fx.decoder.pulls() - pulls;
+    assert!(looked <= 3, "{looked} looks in ten seconds of waiting");
+    fx.decoder.hold_frames(false);
+    settle(cx, &fx);
+    assert_eq!(colour(cx, &fx), Some(BLUE), "the seek's frame, woken by it");
+    assert!(!video(cx, &fx, |v| v.loading()));
+    assert!(!exists(cx, &fx, "video-loading"));
+}
+
+/// A device that never plays is given up after the grace period: "Audio
+/// unavailable", and the picture runs on without it. The sound stays
+/// ready: once the device plays, the note goes and sound leads again.
+#[gpui_kit::test]
+fn silent_output_falls_back_to_the_monotonic_clock(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    fx.sink.stall(true);
+    click(cx, &fx, "video-play");
+    play_for(cx, &fx, 3.1);
+    assert_eq!(
+        video(cx, &fx, |v| v.audio_note()),
+        Some("Audio unavailable")
+    );
+    play_for(cx, &fx, 1.0);
+    assert!(video(cx, &fx, |v| v.position()) >= 0.9, "the picture moves");
+    fx.sink.stall(false);
+    // It flows: the sound restarts at the clock, then plays.
+    play_for(cx, &fx, 0.5);
+    play_for(cx, &fx, 0.1);
+    assert_eq!(video(cx, &fx, |v| v.audio_note()), None);
+    assert_eq!(fx.sink.sounding(), 1);
+}
+
+/// The speaker mutes and unmutes (#1425: back to the last audible level),
+/// the volume reaches the output, the popup opens on hover and on keyboard
+/// focus, Tab moves from the speaker into its slider, Escape collapses it,
+/// and the wheel over the speaker steps the volume.
+#[gpui_kit::test]
+fn the_speaker_and_its_slider_set_the_sound(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    click(cx, &fx, "video-play");
+    assert_eq!(fx.sink.gains(), [1.0]);
+    click(cx, &fx, "video-speaker");
+    assert_eq!(label(cx, &fx, "video-speaker"), "Unmute video");
+    assert_eq!(fx.sink.gains(), [0.0], "muted at the output");
+    click(cx, &fx, "video-speaker");
+    assert_eq!(fx.sink.gains(), [1.0], "unmuted at its level");
+    // Hover opens the popup above the speaker.
+    input(cx, &fx, moved(point(px(5.), px(5.))));
+    assert!(!exists(cx, &fx, "video-volume-popup"));
+    hover(cx, &fx, "video-speaker");
+    assert!(video(cx, &fx, |v| v.volume_open()));
+    let speaker = bounds(cx, &fx, "video-speaker");
+    let popup = bounds(cx, &fx, "video-volume-popup");
+    assert!(
+        popup.bottom() <= speaker.top() + px(1.),
+        "{popup:?} above {speaker:?}"
+    );
+    assert!((f32::from(popup.center().x - speaker.center().x)).abs() < 1.);
+    let slider = bounds(cx, &fx, "video-volume");
+    // Press near the slider's bottom: almost silent.
+    with_window(cx, &fx, |w, cx| {
+        w.click_at(
+            "video-volume",
+            point(slider.size.width / 2., slider.size.height - px(8.)),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    let low = video(cx, &fx, |v| v.sound().volume);
+    assert!(low < 0.1, "{low}");
+    assert!((fx.sink.gains()[0] - low).abs() < 1e-6);
+    // Unmute from zero restores the last audible volume (#1425).
+    let v = player(cx, &fx).unwrap();
+    v.update(cx, |v, cx| v.set_volume(0.0, cx));
+    settle(cx, &fx);
+    assert_eq!(label(cx, &fx, "video-speaker"), "Unmute video");
+    click(cx, &fx, "video-speaker");
+    assert!((video(cx, &fx, |v| v.sound().volume) - low).abs() < 1e-6);
+    // The wheel over the speaker.
+    let at = bounds(cx, &fx, "video-speaker").center();
+    let before = video(cx, &fx, |v| v.sound().volume);
+    // GPUI's delta is positive towards the top (a browser's deltaY < 0).
+    input(cx, &fx, wheel(at, 10.));
+    assert!(video(cx, &fx, |v| v.sound().volume) > before);
+    // Keyboard: the popup opens on the focused speaker, Tab enters it,
+    // Shift+Tab comes back, Escape collapses it on the speaker.
+    input(cx, &fx, moved(point(px(5.), px(5.))));
+    assert!(!video(cx, &fx, |v| v.volume_open()), "leaving closes it");
+    focus(cx, &fx, Some(Control::Play));
+    keys(cx, &fx, "tab");
+    assert_eq!(focused(cx, &fx), Some(Control::Speaker));
+    assert!(
+        video(cx, &fx, |v| v.volume_open()),
+        "keyboard focus opens it"
+    );
+    keys(cx, &fx, "tab");
+    assert_eq!(
+        focused(cx, &fx),
+        Some(Control::Volume),
+        "Tab enters the slider"
+    );
+    let before = video(cx, &fx, |v| v.sound().volume);
+    keys(cx, &fx, "up");
+    assert!(video(cx, &fx, |v| v.sound().volume) > before);
+    keys(cx, &fx, "shift-tab");
+    assert_eq!(focused(cx, &fx), Some(Control::Speaker));
+    keys(cx, &fx, "tab");
+    keys(cx, &fx, "escape");
+    assert_eq!(
+        focused(cx, &fx),
+        Some(Control::Speaker),
+        "Escape keeps the speaker"
+    );
+    assert!(
+        !video(cx, &fx, |v| v.volume_open()),
+        "and collapses the popup"
+    );
+    assert!(!fullscreen(cx, &fx));
+    keys(cx, &fx, "tab");
+    assert_eq!(
+        focused(cx, &fx),
+        Some(Control::Fullscreen),
+        "collapsed, Tab skips it"
+    );
+}
+
+// ── Failures (`video-preview.spec.ts` unsupported/unavailable) ───────────
+
+/// A video that cannot be decoded shows the unsupported message naming its
+/// codec, with Download and Open externally; one that vanished shows the
+/// unavailable message with Open externally only. Open launches the file.
+#[gpui_kit::test]
+fn unplayable_videos_explain_and_offer_download_and_open(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "br");
+    let message = video(cx, &fx, |v| v.message()).unwrap();
+    assert!(
+        message.starts_with("This video format or codec is not supported by your system."),
+        "{message}"
+    );
+    assert!(
+        message.contains("VP8") || message.contains("vp8"),
+        "the sniff names it: {message}"
+    );
+    assert!(exists(cx, &fx, "video-download"));
+    assert_eq!(fx.decoder.live_video(), 0, "the failed stream is gone");
+    // The failed stage keeps room for the message and its buttons (#972).
+    let stage = bounds(cx, &fx, "video-stage");
+    for id in ["video-download", "video-open"] {
+        assert!(inside(bounds(cx, &fx, id), stage), "{id} inside {stage:?}");
+    }
+    assert_eq!(label(cx, &fx, "video-play"), "Play video");
+    click(cx, &fx, "video-play");
+    assert!(!playing(cx, &fx), "disabled");
+    click(cx, &fx, "video-open");
+    assert_eq!(
+        *fx.launched.lock().unwrap(),
+        [fx.root.join("broken.webm")],
+        "opened externally"
+    );
+    // A copy that cannot be written says so; the next attempt clears it.
+    click(cx, &fx, "video-download");
+    let nowhere = fx.root.join("missing-folder").join("copy.webm");
+    cx.simulate_new_path_selection(move |_| Some(nowhere));
+    for _ in 0..200 {
+        settle(cx, &fx);
+        if video(cx, &fx, |v| v.save_error().is_some()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let error = video(cx, &fx, |v| v.save_error().map(String::from)).unwrap();
+    assert!(error.starts_with("Cannot save copy: "), "{error}");
+    assert!(exists(cx, &fx, "video-save-error"));
+    // Download: the save dialog, then a copy.
+    click(cx, &fx, "video-download");
+    let target = fx.root.join("saved-copy.webm");
+    let chosen = target.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    for _ in 0..200 {
+        settle(cx, &fx);
+        if target.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(fs::read(&target).unwrap(), CLIP, "the copy is the file");
+    assert_eq!(video(cx, &fx, |v| v.save_error().map(String::from)), None);
+
+    select(cx, &fx, "go");
+    assert_eq!(
+        video(cx, &fx, |v| v.message()).as_deref(),
+        Some("Cannot load this video. It may have changed or become unavailable.")
+    );
+    assert!(!exists(cx, &fx, "video-download"), "nothing to download");
+    assert!(exists(cx, &fx, "video-open"));
+}
+
+/// Without a decoder (no ffmpeg), every video is unsupported.
+#[gpui_kit::test]
+fn without_ffmpeg_a_video_is_unsupported(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().video_decoder = Arc::new(explorer_gpui::model::video::NoDecoder)
+    });
+    open(cx, &fx, "cl");
+    let message = video(cx, &fx, |v| v.message()).unwrap();
+    assert!(message.contains("not supported"), "{message}");
+    assert!(video(cx, &fx, |v| v.offers_download()));
+}
+
+// ── Lifecycle (`video-preview-lifecycle.spec.ts`) ─────────────────────────
+
+/// Another file, a hidden preview or a closed window stops the video and
+/// kills its decoders and sound at once.
+#[gpui_kit::test]
+fn leaving_a_video_stops_it_and_kills_its_decoders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    click(cx, &fx, "video-play");
+    assert_eq!((fx.decoder.live_video(), fx.decoder.live_audio()), (1, 1));
+    select(cx, &fx, "z-");
+    assert!(player(cx, &fx).is_none());
+    assert_eq!(
+        (
+            fx.decoder.live_video(),
+            fx.decoder.live_audio(),
+            fx.sink.open_now()
+        ),
+        (0, 0, 0),
+        "another file stops it"
+    );
+    select(cx, &fx, "ta");
+    click(cx, &fx, "video-play");
+    assert_eq!(fx.sink.open_now(), 1);
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert!(!exists(cx, &fx, "preview-pane"));
+    assert_eq!(
+        (
+            fx.decoder.live_video(),
+            fx.decoder.live_audio(),
+            fx.sink.open_now()
+        ),
+        (0, 0, 0),
+        "hiding the preview stops it"
+    );
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    click(cx, &fx, "video-play");
+    assert_eq!(fx.decoder.live_audio(), 1);
+    let Fixture {
+        handle,
+        ws,
+        decoder,
+        sink,
+        ..
+    } = fx;
+    drop(ws);
+    cx.update(|cx| handle.update(cx, |_, w, _| w.remove_window()).unwrap());
+    cx.run_until_parked();
+    assert_eq!(
+        (decoder.live_video(), decoder.live_audio(), sink.open_now()),
+        (0, 0, 0),
+        "closing the window stops it"
+    );
+}
+
+/// A file changed on disk reloads into a new player from its start.
+#[gpui_kit::test]
+fn a_rewritten_video_reopens_from_its_start(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    focus(cx, &fx, None);
+    keys(cx, &fx, "right");
+    let first = player(cx, &fx).unwrap().entity_id();
+    fs::write(fx.root.join("clip.webm"), [CLIP, b"x"].concat()).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    lapse(cx, &fx);
+    let second = player(cx, &fx).unwrap();
+    assert_ne!(first, second.entity_id(), "a new player");
+    drop(second);
+    assert_eq!(time(cx, &fx), "0:00 / 0:06");
+    assert_eq!(fx.decoder.live_video(), 1, "the old one's stream is gone");
+}
+
+// ── Layout (#972, `preview-containment.spec.ts`) ─────────────────────────
+
+/// From 440px the transport, seek bar and note share one row; narrower,
+/// the seek bar takes a second. Every control lies inside the bar.
+#[gpui_kit::test]
+fn the_controls_take_one_row_from_440px(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    for (width, one_row) in [(300., false), (520., true)] {
+        update_settings(cx, &fx, |s| s.preview_pane_width = width);
+        let bar = bounds(cx, &fx, "video-controls");
+        let play = bounds(cx, &fx, "video-play");
+        let seek = bounds(cx, &fx, "video-seek");
+        let full = bounds(cx, &fx, "video-fullscreen");
+        for b in [play, seek, full] {
+            assert!(inside(b, bar), "{width}: {b:?} in {bar:?}");
+        }
+        let same_row = (f32::from(seek.center().y - play.center().y)).abs() < 4.;
+        assert_eq!(same_row, one_row, "{width}px: {play:?} {seek:?}");
+        assert!(seek.size.width > px(40.), "{width}: a usable seek bar");
+    }
+}
+
+/// Every dock at its default and minimum size, at 80/100/150%, in a split
+/// window: the pane stays in the window, the stage keeps a visible strip,
+/// and Play, Seek and Fullscreen stay reachable by scrolling the player
+/// (#972); a failed stage keeps its message and buttons whole.
+#[gpui_kit::test]
+fn a_video_is_contained_with_reachable_controls_in_every_dock(cx: &mut TestAppContext) {
+    use common::layout;
+    let fx = fixture(cx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1100.), px(720.)));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::SplitRight);
+    open(cx, &fx, "cl");
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    for dock in [
+        CommandId::PreviewPanePositionRight,
+        CommandId::PreviewPanePositionBottom,
+        CommandId::PreviewPanePositionTop,
+    ] {
+        for (size_name, width, height) in [("default", 0., 0.), ("minimum", 160., 120.)] {
+            for zoom in [80u32, 100, 150] {
+                update_settings(cx, &fx, |s| {
+                    s.zoom_level = f64::from(zoom);
+                    s.preview_pane_width = width;
+                    s.preview_pane_height = height;
+                });
+                run(cx, &fx, dock);
+                let z = zoom as f32 / 100.;
+                for file in ["cl", "br"] {
+                    select(cx, &fx, file);
+                    let at = format!("{file} in a {size_name} {dock:?} dock at {zoom}%");
+                    let pane = bounds(cx, &fx, "preview-pane");
+                    assert!(
+                        pane.right() <= window.width + px(1.)
+                            && pane.bottom() <= window.height + px(1.),
+                        "{at}: pane {pane:?} in {window:?}"
+                    );
+                    let stage = bounds(cx, &fx, "video-stage");
+                    let floor = if file == "br" { 96. } else { 24. };
+                    assert!(
+                        stage.size.height >= px(floor * z - 1.),
+                        "{at}: a visible stage ({stage:?})"
+                    );
+                    let player = bounds(cx, &fx, "video-preview");
+                    // The spec's oracle: Play and Seek usable. The transport
+                    // may run past a narrow player, which then scrolls
+                    // sideways, as `.video-preview { overflow: auto }` does.
+                    for id in ["video-play", "video-seek"] {
+                        let b = bounds(cx, &fx, id);
+                        assert!(
+                            b.size.width > px(0.)
+                                && b.left() >= player.left() - px(1.)
+                                && b.right() <= player.right() + px(1.),
+                            "{at}: {id} {b:?} across {player:?}"
+                        );
+                    }
+                    if file == "br" {
+                        for id in ["video-download", "video-open"] {
+                            assert!(inside(bounds(cx, &fx, id), stage), "{at}: {id} whole");
+                        }
+                    }
+                    let pane_rect = layout::Rect::of(pane);
+                    let surface =
+                        with_window(cx, &fx, |w, _| layout::preview_surface(w, pane_rect, &at));
+                    layout::assert_clean(&surface, &at);
+                }
+                // The player scrolls its controls into reach.
+                select(cx, &fx, "cl");
+                let player = bounds(cx, &fx, "video-preview");
+                input(cx, &fx, wheel(player.center(), 400.));
+                let fs = bounds(cx, &fx, "video-fullscreen");
+                let at = format!("scrolled, {size_name} {dock:?} at {zoom}%");
+                assert!(
+                    fs.top() >= player.top() - px(1.) && fs.bottom() <= player.bottom() + px(1.),
+                    "{at}: fullscreen {fs:?} reachable in {player:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The FFmpeg-path setting reaches the platform the decoder asks
+/// (`a284dfade`): a binary named there is the one used, and clearing it
+/// goes back to finding one.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_ffmpeg_path_setting_names_the_decoder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // A binary that runs (`-version` succeeds) without being ffmpeg.
+    let Some(stand_in) = ["/usr/bin/true", "/bin/true"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| p.exists())
+    else {
+        return;
+    };
+    let named = fx.root.join("my-ffmpeg");
+    std::os::unix::fs::symlink(&stand_in, &named).unwrap();
+    cx.update(video::follow_ffmpeg_setting);
+    let wire = explorer_gpui::domain::wire::to_wire(&named);
+    update_settings(cx, &fx, |s| s.ffmpeg_path = wire);
+    let found = explorer_platform::thumbnails::ffmpeg_path();
+    update_settings(cx, &fx, |s| s.ffmpeg_path = String::new());
+    assert_eq!(found, Some(named.clone()), "the named binary");
+    assert_ne!(
+        explorer_platform::thumbnails::ffmpeg_path(),
+        Some(named),
+        "cleared, the platform finds its own"
+    );
+}

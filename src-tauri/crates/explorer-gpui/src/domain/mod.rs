@@ -88,5 +88,6 @@ pub mod toast;
 pub mod trash_label;
 pub mod user_report;
 pub mod vibrancy_opacity;
+pub mod video_player;
 pub mod window_session;
 pub mod wire;

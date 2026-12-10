@@ -95,11 +95,11 @@ impl Default for RowMetrics {
     }
 }
 
-/// Whether a row asks for a thumbnail (`rowThumbnailKind`): images do;
-/// folders and other files keep their icon at the box size. Video frames
-/// are not made in this shell yet, so videos keep their icon too.
+/// Whether a row asks for a thumbnail (`rowThumbnailKind`): images, and
+/// videos (a frame) and audio (its cover art); folders and other files
+/// keep their icon at the box size.
 pub fn wants_thumbnail(name: &str, is_dir: bool) -> bool {
-    !is_dir && thumbnails::is_thumbnailable(name)
+    thumbnails::wants_thumbnail(name, is_dir)
 }
 
 #[cfg(test)]
@@ -124,9 +124,11 @@ mod tests {
     }
 
     #[test]
-    fn only_image_files_ask_for_a_thumbnail() {
+    fn images_and_media_files_ask_for_a_thumbnail() {
         assert!(wants_thumbnail("photo.JPG", false));
         assert!(wants_thumbnail("shot.png", false));
+        assert!(wants_thumbnail("clip.mp4", false), "a video frame");
+        assert!(wants_thumbnail("song.mp3", false), "cover art");
         assert!(!wants_thumbnail("vacation", true));
         assert!(
             !wants_thumbnail("album.png", true),

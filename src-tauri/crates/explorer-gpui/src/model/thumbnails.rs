@@ -30,15 +30,18 @@ impl Bitmap {
 }
 
 /// The thumbnail of `path` (a wire path) at `size`; `None` when the backend
-/// cannot make one (unsupported, too large, unreadable, gone).
+/// cannot make one (unsupported, too large, unreadable, gone, or no ffmpeg
+/// for a video). A video's is a frame and an audio file's its cover art,
+/// both made by the backend's ffmpeg (`getVideoThumbnailData`, #823).
 pub fn load(path: String, size: TileSize) -> impl Future<Output = Option<Bitmap>> {
     crate::model::platform::spawn(async move {
-        let uri = explorer_platform::thumbnails::get_thumbnail_data(
-            path,
-            Some(size.generate),
-            Some(size.quality),
-        )
-        .await
+        let media = crate::domain::thumbnails::is_media(&path);
+        let (generate, quality) = (Some(size.generate), Some(size.quality));
+        let uri = if media {
+            explorer_platform::thumbnails::get_video_thumbnail_data(path, generate, quality).await
+        } else {
+            explorer_platform::thumbnails::get_thumbnail_data(path, generate, quality).await
+        }
         .ok()?;
         tokio::task::spawn_blocking(move || decode_data_uri(&uri))
             .await

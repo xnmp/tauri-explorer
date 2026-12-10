@@ -50,6 +50,7 @@ pub mod terminal;
 pub mod thumbnails;
 pub mod trash;
 pub mod user_report;
+pub mod video;
 pub mod watch;
 pub mod workspace;
 

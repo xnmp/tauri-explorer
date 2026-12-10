@@ -24,7 +24,7 @@ use gpui_kit::{
 };
 
 use crate::domain::image_budget::{DocumentBudget, RGBA};
-use crate::domain::preview::{data_url_bytes, is_data_url};
+use crate::domain::preview::{classify, data_url_bytes, is_data_url, PreviewKind};
 use crate::domain::wire;
 use crate::model::picture::{self, Loaded, NoPicture};
 use crate::model::svg_worker::SvgWorker;
@@ -73,7 +73,20 @@ impl Asset for PreviewPicture {
         let decode = sizes.lock().unwrap().start(&source);
         async move {
             let path = wire::native(&source);
-            let drawn = match contained(|| picture::load_file(&path)) {
+            // An audio file's picture is its cover art (`audio-cover`).
+            let audio = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| classify(n, false) == PreviewKind::AudioCover);
+            let loaded = if audio {
+                match crate::model::preview::audio_cover(source.clone()).await {
+                    Some(bytes) => contained(|| picture::load_bytes(bytes)),
+                    None => Err(NoPicture),
+                }
+            } else {
+                contained(|| picture::load_file(&path))
+            };
+            let drawn = match loaded {
                 Ok(loaded) => frames(loaded, svg, Some(source.clone())).await,
                 Err(e) => Err(e),
             };

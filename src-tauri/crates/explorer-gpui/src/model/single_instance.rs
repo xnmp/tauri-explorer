@@ -355,9 +355,16 @@ fn try_lock(lock: &File) -> std::io::Result<bool> {
 /// Sends one attempt to the owner listening on `socket`; `true` only when
 /// the owner answers that it took it.
 fn forward(socket: &Path, envelope: &Envelope, wait: Duration) -> bool {
-    let Ok(mut stream) = UnixStream::connect(socket) else {
+    let Ok(stream) = UnixStream::connect(socket) else {
         return false;
     };
+    forward_on(stream, envelope, wait)
+}
+
+/// [`forward`] on a connected `stream`. Every way out hangs up.
+fn forward_on(stream: UnixStream, envelope: &Envelope, wait: Duration) -> bool {
+    let attempt = Attempt(stream);
+    let mut stream = &attempt.0;
     let wait = wait.max(Duration::from_millis(1));
     let sent = (|| {
         stream.set_write_timeout(Some(wait))?;
@@ -373,6 +380,18 @@ fn forward(socket: &Path, envelope: &Envelope, wait: Duration) -> bool {
     let mut answer = Vec::new();
     let _ = BufReader::new(stream.take(ANSWER.len() as u64)).read_until(b'\n', &mut answer);
     answer == ANSWER
+}
+
+/// One attempt's connection. Dropped, it hangs up so the owner sees the
+/// attempt end: shut down, not only closed, since a child another thread
+/// forks holds a copy of the descriptor until it execs, and a closed copy
+/// alone is no hang-up while one lives.
+struct Attempt(UnixStream);
+
+impl Drop for Attempt {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 impl Owner {
@@ -532,6 +551,7 @@ impl Drop for Serving {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::fd::FromRawFd as _;
 
     /// Short waits: an answer within 500ms, an accept within 400ms.
     const FAST: Timing = Timing {
@@ -795,6 +815,44 @@ mod tests {
         let (_serving, rx) = serve_all(owner);
         assert!(sender.join().unwrap(), "handed over once the owner serves");
         assert_eq!(opened(&rx, Duration::from_millis(800)), ["/B"]);
+    }
+
+    /// A sender that gives up is seen to hang up even while a forked child
+    /// (another thread's ffmpeg, between fork and exec) holds a copy of
+    /// its socket.
+    #[test]
+    fn a_sender_that_gives_up_hangs_up_despite_a_forked_copy() {
+        let (sender, owner_side) = UnixStream::pair().unwrap();
+        // SAFETY: duplicates a descriptor `sender` keeps open; the copy is
+        // owned (and closed) by `forked`.
+        let forked = unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::dup(sender.as_raw_fd())) };
+        assert!(!hung_up(&owner_side));
+        drop(Attempt(sender));
+        assert!(hung_up(&owner_side), "seen while the copy lives");
+        drop(forked);
+    }
+
+    /// An attempt whose write fails (an owner that stopped reading) hangs
+    /// up too, even while a forked child holds a copy of its socket.
+    #[test]
+    fn an_attempt_that_cannot_write_hangs_up_too() {
+        let (sender, owner_side) = UnixStream::pair().unwrap();
+        // SAFETY: duplicates a descriptor `sender` keeps open; the copy is
+        // owned (and closed) by `forked`.
+        let forked = unsafe { std::os::fd::OwnedFd::from_raw_fd(libc::dup(sender.as_raw_fd())) };
+        let envelope = Envelope {
+            id: "big".into(),
+            // More than the socket buffers hold: the write times out.
+            request: request(&"x".repeat(8 << 20), false),
+        };
+        assert!(!forward_on(sender, &envelope, Duration::from_millis(50)));
+        // What it wrote is not a hang-up; what follows is.
+        owner_side.set_nonblocking(true).unwrap();
+        let mut sink = [0u8; 64 * 1024];
+        while (&owner_side).read(&mut sink).is_ok_and(|n| n > 0) {}
+        owner_side.set_nonblocking(false).unwrap();
+        assert!(hung_up(&owner_side), "seen while the copy lives");
+        drop(forked);
     }
 
     /// A launch that gave up (exited with an error) while its requests sat

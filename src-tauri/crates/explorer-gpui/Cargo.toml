@@ -100,8 +100,19 @@ anyrender = "=0.16.0"
 anyrender_vello_cpu = { version = "=0.20.0", default-features = false }
 kurbo = "0.13.1"
 
+# The video copy's save dialog reads the portal's `file://` answer
+# (`model::save_dialog`); already in GPUI's graph.
+url = "2"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# The titled save dialog (`model::save_dialog`): the FileChooser portal,
+# parented to the window through its raw handle. Both are already in
+# GPUI's graph (it asks the same portal, untitled).
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "raw_handle", "wayland"] }
+raw-window-handle = "0.6"
 
 # The SVG rasteriser's Job object (`model::svg_raster`): a memory and CPU
 # limit, and death with the shell. Already in the graph (0.61).

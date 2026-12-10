@@ -536,6 +536,114 @@ fn the_seek_bar_seeks_where_it_is_pressed(cx: &mut TestAppContext) {
     assert_eq!(focused(cx, &fx), Some(Control::Seek));
 }
 
+/// PV-b-P2: the seek thumb is the 20px circle WebKitGTK draws (the range
+/// box's height), whole inside the bar at both ends and centred on the
+/// position between them.
+#[gpui_kit::test]
+fn the_seek_thumb_is_a_20px_circle_at_the_position(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    let bar = bounds(cx, &fx, "video-seek");
+    let thumb = bounds(cx, &fx, "video-seek-thumb");
+    let side = bar.size.height;
+    assert!(
+        (thumb.size.width - side).abs() < px(0.5) && (thumb.size.height - side).abs() < px(0.5),
+        "a thumb as tall as the 20px range: {thumb:?} in {bar:?}"
+    );
+    assert!(
+        (thumb.left() - bar.left()).abs() < px(0.5),
+        "at 0:00 it starts the bar"
+    );
+    assert!((thumb.center().y - bar.center().y).abs() < px(0.5));
+    // Halfway: centred on the bar.
+    with_window(cx, &fx, |w, cx| {
+        w.click_at(
+            "video-seek",
+            point(bar.size.width / 2., bar.size.height / 2.),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    let at = video(cx, &fx, |v| v.position());
+    let thumb = bounds(cx, &fx, "video-seek-thumb");
+    let travel = f32::from(bar.size.width - side);
+    let expected = bar.left() + side / 2. + px(travel * (at / 6.0) as f32);
+    assert!(
+        (thumb.center().x - expected).abs() < px(1.),
+        "{thumb:?} at {at}s of 6 along {bar:?}"
+    );
+    // The end: whole inside the bar's right edge.
+    keys(cx, &fx, "end");
+    let thumb = bounds(cx, &fx, "video-seek-thumb");
+    assert!(
+        (thumb.right() - bar.right()).abs() < px(0.5),
+        "{thumb:?} ends {bar:?}"
+    );
+}
+
+/// PV-b-R2: the buttons' hover titles name their keys and follow the
+/// player (`title`); the tooltip itself is the coordinator's
+/// real-compositor check (GPUI's test platform shows none).
+#[gpui_kit::test]
+fn the_buttons_name_their_keys_in_hover_titles(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    let title = |cx: &mut TestAppContext, c| video(cx, &fx, |v| v.title(c));
+    assert_eq!(title(cx, Control::Play), Some("Play (Space)"));
+    assert_eq!(title(cx, Control::Speaker), Some("Mute (M)"));
+    assert_eq!(title(cx, Control::Fullscreen), Some("Fullscreen (F)"));
+    assert_eq!(title(cx, Control::Seek), None, "ranges have none");
+    click(cx, &fx, "video-play");
+    assert_eq!(title(cx, Control::Play), Some("Pause (Space)"));
+    click(cx, &fx, "video-speaker");
+    assert_eq!(title(cx, Control::Speaker), Some("Unmute (M)"));
+}
+
+/// PV-b-R2: the volume popup fades in and out over 120ms ease-out
+/// (`.volume-popup`'s opacity transition), and appears and goes at once
+/// under reduced motion.
+#[gpui_kit::test]
+fn the_volume_popup_fades_in_and_out_over_120ms(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    open(cx, &fx, "ta");
+    let opacity = |cx: &mut TestAppContext| video(cx, &fx, |v| v.volume_popup_opacity());
+    input(cx, &fx, moved(point(px(5.), px(5.))));
+    hover(cx, &fx, "video-speaker");
+    assert!(video(cx, &fx, |v| v.volume_open()));
+    assert_eq!(opacity(cx), 0.0, "it starts transparent");
+    assert!(exists(cx, &fx, "video-volume-popup"), "but there to hover");
+    fx.clock.advance(0.06);
+    settle(cx, &fx);
+    let half = opacity(cx);
+    assert!(
+        half > 0.5 && half < 1.0,
+        "ease-out, ahead of linear: {half}"
+    );
+    assert!(exists(cx, &fx, "video-volume-popup"));
+    fx.clock.advance(0.07);
+    settle(cx, &fx);
+    assert_eq!(opacity(cx), 1.0);
+    // Leaving fades it out; it stays drawn until it is gone.
+    input(cx, &fx, moved(point(px(5.), px(5.))));
+    assert!(!video(cx, &fx, |v| v.volume_open()));
+    assert!(exists(cx, &fx, "video-volume-popup"), "still fading");
+    fx.clock.advance(0.06);
+    settle(cx, &fx);
+    let out = opacity(cx);
+    assert!(out > 0.0 && out < 0.5, "{out}");
+    fx.clock.advance(0.07);
+    settle(cx, &fx);
+    assert_eq!(opacity(cx), 0.0);
+    assert!(!exists(cx, &fx, "video-volume-popup"));
+    // Reduced motion: no transition either way.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    hover(cx, &fx, "video-speaker");
+    assert_eq!(opacity(cx), 1.0);
+    input(cx, &fx, moved(point(px(5.), px(5.))));
+    assert!(!exists(cx, &fx, "video-volume-popup"));
+}
+
 // ── Click and fullscreen (#1926, #2010) ──────────────────────────────────
 
 /// Docked, a click on the picture enters fullscreen without playing; in
@@ -822,11 +930,12 @@ fn the_speaker_and_its_slider_set_the_sound(cx: &mut TestAppContext) {
     );
     assert!((f32::from(popup.center().x - speaker.center().x)).abs() < 1.);
     let slider = bounds(cx, &fx, "video-volume");
-    // Press near the slider's bottom: almost silent.
+    // Press near the slider's bottom, just above where the 20px thumb's
+    // centre stops: almost silent.
     with_window(cx, &fx, |w, cx| {
         w.click_at(
             "video-volume",
-            point(slider.size.width / 2., slider.size.height - px(8.)),
+            point(slider.size.width / 2., slider.size.height - px(14.)),
             cx,
         )
     });
@@ -959,6 +1068,36 @@ fn unplayable_videos_explain_and_offer_download_and_open(cx: &mut TestAppContext
     );
     assert!(!exists(cx, &fx, "video-download"), "nothing to download");
     assert!(exists(cx, &fx, "video-open"));
+}
+
+/// PV-b-P1: an unsupported video keeps the stage's full height above the
+/// controls (`.video-stage { flex: 1 }`), its message and buttons centred
+/// in it (`.video-message`), and the buttons are the player's borderless
+/// ones (the pixel check holds their look).
+#[gpui_kit::test]
+fn an_unsupported_video_centres_its_message_in_a_full_height_stage(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "br");
+    let pane = bounds(cx, &fx, "preview-pane");
+    let stage = bounds(cx, &fx, "video-stage");
+    let controls = bounds(cx, &fx, "video-controls");
+    assert!(
+        (stage.bottom() - controls.top()).abs() < px(1.),
+        "the controls sit under the stage: {stage:?} {controls:?}"
+    );
+    assert!(
+        stage.size.height > pane.size.height * 0.4,
+        "the stage keeps the player's height, not its message's: {stage:?} in {pane:?}"
+    );
+    let text = bounds(cx, &fx, "video-message-text");
+    let last = bounds(cx, &fx, "video-open");
+    let above = text.top() - stage.top();
+    let below = stage.bottom() - last.bottom();
+    assert!(
+        (above - below).abs() < px(2.),
+        "centred: {above:?} above, {below:?} below in {stage:?}"
+    );
+    assert!(above > px(40.), "not at the top: {above:?}");
 }
 
 /// Without a decoder (no ffmpeg), every video is unsupported.

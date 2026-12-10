@@ -181,7 +181,8 @@ VIDEO = "Parity video clips"  # fixtures.VIDEO_NAME
 scene("preview-video", "Preview pane: video, paused on its first frame", path=VIDEO,
       settings=PREVIEW, steps=select("clip"), final_wait=3.0,
       notes="video-preview.spec.ts: the red first frame fitted in the stage, the badge, "
-            "the controls row (play, time, seek bar, speaker, fullscreen).")
+            "the controls row (play, time, seek bar, speaker, fullscreen); the seek bar's "
+            "20px white thumb on a 4px track (PV-b-P2).")
 scene("preview-video-fullscreen", "Video preview, fullscreen", path=VIDEO, settings=PREVIEW,
       steps=select("clip") + [("wait", 2.0), ("click_preview", "left"), ("wait", 2.0)],
       final_wait=3.0,
@@ -193,7 +194,8 @@ scene("preview-video-narrow", "Video preview at the 160px minimum, 150%", path=V
       notes="preview-containment.spec.ts (#972): the controls wrap; play and seek stay inside.")
 scene("preview-video-unsupported", "Video preview: a file it cannot play", path=VIDEO,
       settings=PREVIEW, steps=select("broken"), final_wait=3.0,
-      notes="The unsupported message with Download and Open externally, and the badge.")
+      notes="The unsupported message with borderless Download and Open externally, centred "
+            "in the full-height stage over the controls (PV-b-P1), and the badge.")
 scene("tiles-video", "Tiles over videos and audio", path=VIDEO, steps=view("tiles"), final_wait=4.0,
       notes="video-indicators.spec.ts (#823): the clip's frame with the video badge, the broken "
             "video's icon with the badge, the FLAC's cover art without one.")

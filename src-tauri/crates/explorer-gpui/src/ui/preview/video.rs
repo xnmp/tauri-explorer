@@ -53,9 +53,8 @@ const POPUP_HEIGHT: f32 = 120.;
 const POPUP_BRIDGE: f32 = 6.;
 /// The upright slider's track length (`.volume-slider { width: 88px }`).
 const VOLUME_TRACK: f32 = 88.;
-/// A range input's box and its thumb.
+/// A range input's box (its thumb is `vp::range_look`'s).
 const RANGE_HEIGHT: f32 = 20.;
-const THUMB: f32 = 12.;
 
 /// What the player asks of the preview around it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +194,16 @@ enum Drag {
     Volume,
 }
 
+/// The Download dialog: `pick_file({ mode: "save", title: "Save a copy of
+/// video", filename })`, opening in the video's folder.
+pub fn save_request(directory: PathBuf, name: &str) -> crate::model::save_dialog::SaveRequest {
+    crate::model::save_dialog::SaveRequest {
+        title: "Save a copy of video",
+        directory,
+        name: name.to_string(),
+    }
+}
+
 pub struct VideoPlayer {
     /// Window pixels per CSS pixel of its chrome: the app zoom docked, 1
     /// fullscreen (the preview sets it before each frame).
@@ -217,6 +226,9 @@ pub struct VideoPlayer {
     volume_keyboard: bool,
     /// Escape collapsed the popup until the pointer or focus comes back.
     volume_dismissed: bool,
+    /// The popup's opacity transition and its level in the last frame.
+    popup_fade: Option<vp::Fade>,
+    popup_level: f32,
     drag: Option<Drag>,
     /// Whether the current click sequence began in fullscreen (#2010).
     fullscreen_at_first_click: bool,
@@ -279,6 +291,8 @@ impl VideoPlayer {
             popup_hovered: false,
             volume_keyboard: false,
             volume_dismissed: false,
+            popup_fade: None,
+            popup_level: 0.0,
             drag: None,
             fullscreen_at_first_click: false,
             save_error: None,
@@ -475,6 +489,26 @@ impl VideoPlayer {
         } else {
             None
         }
+    }
+
+    /// A button's hover title (`title`): Play/Pause and Mute/Unmute follow
+    /// the player and name their keys.
+    pub fn title(&self, control: Control) -> Option<&'static str> {
+        match control {
+            Control::Play if self.is_playing() => Some("Pause (Space)"),
+            Control::Play => Some("Play (Space)"),
+            Control::Speaker if vp::volume_level(self.sound) == VolumeLevel::Muted => {
+                Some("Unmute (M)")
+            }
+            Control::Speaker => Some("Mute (M)"),
+            Control::Fullscreen => Some("Fullscreen (F)"),
+            _ => None,
+        }
+    }
+
+    /// The volume popup's opacity in the last frame (0 when not drawn).
+    pub fn volume_popup_opacity(&self) -> f32 {
+        self.popup_level
     }
 
     /// Whether the volume popup is open.
@@ -860,7 +894,7 @@ impl VideoPlayer {
                 let Some(bounds) = self.seek_bounds.get() else {
                     return;
                 };
-                let inset = px(THUMB * self.unit / 2.0);
+                let inset = px(vp::RANGE_THUMB * self.unit / 2.0);
                 let width = (bounds.size.width - inset * 2.0).max(px(1.0));
                 let fraction = f32::from(at.x - bounds.origin.x - inset) / f32::from(width);
                 let time = fraction.clamp(0.0, 1.0) as f64 * self.duration();
@@ -878,7 +912,7 @@ impl VideoPlayer {
                 let Some(bounds) = self.volume_bounds.get() else {
                     return;
                 };
-                let inset = px(THUMB * self.unit / 2.0);
+                let inset = px(vp::RANGE_THUMB * self.unit / 2.0);
                 let height = (bounds.size.height - inset * 2.0).max(px(1.0));
                 let fraction = f32::from(bounds.origin.y + bounds.size.height - inset - at.y)
                     / f32::from(height);
@@ -907,20 +941,25 @@ impl VideoPlayer {
 
     /// `saveVideoCopy`: a save dialog named after the file, then the
     /// platform's copy.
-    fn download(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_error = None;
         let native = wire::native(&self.path);
         let directory = native
             .parent()
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
-        let chosen = cx.prompt_for_new_path(&directory, Some(&self.name));
+        let chosen = crate::model::save_dialog::prompt(
+            AppState::get(cx).save_dialog,
+            save_request(directory, &self.name),
+            window,
+            cx,
+        );
         let source = self.path.clone();
         self.action_task = Some(cx.spawn(async move |this, cx| {
             let destination = match chosen.await {
-                Ok(Ok(Some(destination))) => destination,
-                Ok(Ok(None)) | Err(_) => return,
-                Ok(Err(error)) => {
+                Ok(Some(destination)) => destination,
+                Ok(None) => return,
+                Err(error) => {
                     this.update(cx, |this, cx| {
                         this.save_error = Some(format!("Cannot save copy: {error}"));
                         cx.notify();
@@ -961,6 +1000,7 @@ impl VideoPlayer {
         let unit = self.unit;
         let u = move |v: f32| px(v * unit);
         let enabled = self.enabled(control);
+        let title = self.title(control);
         let focused =
             self.controls[control.index()].is_focused(window) && window.last_input_was_keyboard();
         let id: &'static str = match control {
@@ -996,6 +1036,11 @@ impl VideoPlayer {
             .when(focused, |d| {
                 d.child(ring(u(2.), u(4.), tk.c(|t| t.focus_stroke)))
             })
+            .when_some(title, |d, title| {
+                d.tooltip(move |window, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(title).build(window, cx)
+                })
+            })
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
@@ -1007,8 +1052,9 @@ impl VideoPlayer {
             .into_any_element()
     }
 
-    /// A range input: a 4px track, filled to `fraction` in the accent, and
-    /// a 12px thumb; upright for the volume slider.
+    /// A range input as WebKitGTK draws it (`vp::range_look`): a 4px
+    /// track filled to `fraction` in the accent and a 20px white thumb
+    /// ringed in grey; upright for the volume slider.
     fn range(
         &self,
         control: Control,
@@ -1030,24 +1076,28 @@ impl VideoPlayer {
         };
         let focused =
             self.controls[control.index()].is_focused(window) && window.last_input_was_keyboard();
+        let look = vp::range_look(tk.t.dark);
+        let colour =
+            |[r, g, b, a]: [u8; 4]| crate::ui::theme::hsla(crate::domain::theme::Rgba(r, g, b, a));
         let accent = tk.c(|t| t.accent);
-        let rail = tk.c(|t| t.control_stroke);
+        let rail = colour(look.track_fill);
         let bounds = if upright {
             self.volume_bounds.clone()
         } else {
             self.seek_bounds.clone()
         };
-        let id = if upright {
-            "video-volume"
+        let (id, thumb_id) = if upright {
+            ("video-volume", "video-volume-thumb")
         } else {
-            "video-seek"
+            ("video-seek", "video-seek-thumb")
         };
+        let thumb_side = look.thumb;
         let track = canvas(
             |_, _, _| {},
             move |b, _, window, _| {
-                let inset = px(THUMB * unit / 2.0);
-                let thick = px(4.0 * unit);
-                let (rail_box, fill_box, thumb_at) = if upright {
+                let inset = px(thumb_side * unit / 2.0);
+                let thick = px(look.track * unit);
+                let (rail_box, fill_box) = if upright {
                     let x = b.origin.x + (b.size.width - thick) / 2.0;
                     let top = b.origin.y + inset;
                     let len = (b.size.height - inset * 2.0).max(px(0.));
@@ -1055,7 +1105,6 @@ impl VideoPlayer {
                     (
                         Bounds::new(point(x, top), size(thick, len)),
                         Bounds::new(point(x, top + len - filled), size(thick, filled)),
-                        point(b.origin.x + b.size.width / 2.0, top + len - filled),
                     )
                 } else {
                     let y = b.origin.y + (b.size.height - thick) / 2.0;
@@ -1065,26 +1114,42 @@ impl VideoPlayer {
                     (
                         Bounds::new(point(left, y), size(len, thick)),
                         Bounds::new(point(left, y), size(filled, thick)),
-                        point(left + filled, b.origin.y + b.size.height / 2.0),
                     )
                 };
                 window.paint_quad(fill(rail_box, rail).corner_radii(thick / 2.0));
                 window.paint_quad(fill(fill_box, accent).corner_radii(thick / 2.0));
-                let r = px(THUMB * unit / 2.0);
-                window.paint_quad(
-                    fill(
-                        Bounds::new(
-                            point(thumb_at.x - r, thumb_at.y - r),
-                            size(r * 2.0, r * 2.0),
-                        ),
-                        accent,
-                    )
-                    .corner_radii(r),
-                );
             },
         )
         .absolute()
         .size_full();
+        // The thumb travels a box one thumb shorter than the range, so it
+        // sits whole inside at both ends (`fraction` of the way along).
+        let thumb = div()
+            .id(thumb_id)
+            .test_support()
+            .absolute()
+            .size(u(thumb_side))
+            .rounded_full()
+            .bg(colour(look.thumb_fill))
+            .border(u(look.thumb_border))
+            .border_color(colour(look.thumb_stroke))
+            .map(|d| {
+                if upright {
+                    d.left_0().top(relative(1.0 - fraction))
+                } else {
+                    d.top_0().left(relative(fraction))
+                }
+            });
+        let travel = div()
+            .absolute()
+            .map(|d| {
+                if upright {
+                    d.left_0().right_0().top_0().bottom(u(thumb_side))
+                } else {
+                    d.top_0().bottom_0().left_0().right(u(thumb_side))
+                }
+            })
+            .child(thumb);
         div()
             .id(id)
             .test_support()
@@ -1098,6 +1163,7 @@ impl VideoPlayer {
             .when(enabled, |d| d.cursor_pointer())
             .on_prepaint(move |b, _, _| bounds.set(Some(b)))
             .child(track)
+            .child(travel)
             .when(focused, |d| {
                 d.child(ring(u(2.), u(4.), tk.c(|t| t.focus_stroke)))
             })
@@ -1178,7 +1244,10 @@ impl VideoPlayer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.volume_open() {
+        // Drawn while wanted (transparent as its fade begins, but there to
+        // hover) and while it fades out.
+        let level = self.popup_level;
+        if !self.popup_fade.is_some_and(|f| f.open) && level <= 0.0 {
             return None;
         }
         let speaker = self.speaker_bounds.get()?;
@@ -1210,6 +1279,7 @@ impl VideoPlayer {
                         .id("video-volume-popup")
                         .test_support()
                         .occlude()
+                        .opacity(level)
                         .w(u(POPUP_WIDTH))
                         .h(u(POPUP_HEIGHT))
                         .pb(u(POPUP_BRIDGE))
@@ -1319,13 +1389,13 @@ impl VideoPlayer {
             // the buttons.
             let buttons: Vec<AnyElement> = match &self.status {
                 Status::Failed { unsupported, .. } => {
-                    let stroke = tk.c(|t| t.control_stroke);
+                    // The player's borderless `button`s.
                     let download = unsupported.then(|| {
                         self.button(
                             Control::Download,
                             "Download",
                             "Download".into_any_element(),
-                            |d| d.border_1().border_color(stroke),
+                            |d| d,
                             window,
                             cx,
                         )
@@ -1334,7 +1404,7 @@ impl VideoPlayer {
                         Control::Open,
                         "Open externally",
                         "Open externally".into_any_element(),
-                        |d| d.border_1().border_color(stroke),
+                        |d| d,
                         window,
                         cx,
                     );
@@ -1348,10 +1418,11 @@ impl VideoPlayer {
                 .aria_label(text.clone())
                 .map(|d| {
                     if failed {
-                        // In flow: the failed stage grows to hold the whole
-                        // message and its buttons, and the player scrolls
-                        // to them (#972).
-                        d.w_full().flex_1()
+                        // In flow, filling the stage: centred in it while
+                        // it fits, else the stage grows to hold the whole
+                        // message and its buttons and the player scrolls
+                        // to them (#972; `justify-content: safe center`).
+                        d.w_full().flex_grow(1.).flex_shrink_0()
                     } else {
                         d.absolute().top_0().left_0().size_full()
                     }
@@ -1368,7 +1439,13 @@ impl VideoPlayer {
                 .text_size(u(12.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .on_click(|_, _, cx| cx.stop_propagation())
-                .child(div().w_full().child(text))
+                .child(
+                    div()
+                        .id("video-message-text")
+                        .test_support()
+                        .w_full()
+                        .child(text),
+                )
                 .when_some(self.save_error.clone(), |d, error| {
                     d.child(
                         div()
@@ -1389,7 +1466,11 @@ impl VideoPlayer {
             .bg(solid(&tk))
             .map(|d| {
                 if failed {
-                    d.flex_none()
+                    // `flex: 1; flex-shrink: 0`: the stage keeps the
+                    // player's height above the controls, never less than
+                    // its message.
+                    d.flex_grow(1.)
+                        .flex_shrink_0()
                         .flex()
                         .flex_col()
                         .min_h(u(vp::FAILED_STAGE_MIN_HEIGHT))
@@ -1593,6 +1674,16 @@ impl VideoPlayer {
                 }
             });
         let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        // `.volume-popup`'s 120ms opacity transition, both ways (none under
+        // reduced motion), on the media clock.
+        let now = AppState::get(cx).media_clock.now();
+        let still = cx.reduce_motion();
+        let fade = vp::Fade::toward(self.popup_fade, self.volume_open(), now, still);
+        self.popup_fade = Some(fade);
+        self.popup_level = fade.level(now, still);
+        if !fade.settled(now, still) {
+            window.request_animation_frame();
+        }
         let popup = self.volume_popup(unit, window, cx);
         let stage = self.render_stage(unit, window, cx);
         div()

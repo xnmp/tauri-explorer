@@ -330,6 +330,132 @@ pub const STAGE_MIN_HEIGHT: f32 = 24.0;
 /// and its buttons.
 pub const FAILED_STAGE_MIN_HEIGHT: f32 = 96.0;
 
+// ── The volume popup's fade ──────────────────────────────────────────────
+
+/// `.volume-popup { transition: opacity 120ms ease-out }`, in seconds.
+pub const POPUP_FADE: f64 = 0.120;
+
+/// CSS `ease-out` (`cubic-bezier(0, 0, 0.58, 1)`) at progress `t`.
+pub fn ease_out(t: f32) -> f32 {
+    if !t.is_finite() || t >= 1.0 {
+        return 1.0;
+    }
+    if t <= 0.0 {
+        return 0.0;
+    }
+    let bezier = |p1: f32, p2: f32, s: f32| {
+        let r = 1.0 - s;
+        3.0 * r * r * s * p1 + 3.0 * r * s * s * p2 + s * s * s
+    };
+    // x(s) rises monotonically: bisect for the s where it reaches t.
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..32 {
+        let mid = (lo + hi) / 2.0;
+        if bezier(0.0, 0.58, mid) < t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    bezier(0.0, 1.0, (lo + hi) / 2.0)
+}
+
+/// The popup's opacity transition: toward open (1) or closed (0), from
+/// the opacity it had when the wanted state last changed. A reversal
+/// mid-way takes the share of the 120ms it undoes (CSS's reversing
+/// shortening).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fade {
+    pub open: bool,
+    from: f32,
+    /// Media-clock seconds when it began.
+    since: f64,
+}
+
+impl Fade {
+    /// The transition once the popup is wanted `open` at `now`: `previous`
+    /// carries on while it heads the same way, else a new one starts from
+    /// where it stands.
+    pub fn toward(previous: Option<Fade>, open: bool, now: f64, reduce_motion: bool) -> Fade {
+        match previous {
+            Some(fade) if fade.open == open => fade,
+            Some(fade) => Fade {
+                open,
+                from: fade.level(now, reduce_motion),
+                since: now,
+            },
+            None => Fade {
+                open,
+                from: 0.0,
+                since: now,
+            },
+        }
+    }
+
+    fn target(&self) -> f32 {
+        if self.open {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
+    /// The opacity at `now`; reduced motion jumps (`transition: none`).
+    pub fn level(&self, now: f64, reduce_motion: bool) -> f32 {
+        let target = self.target();
+        let span = (target - self.from).abs() as f64 * POPUP_FADE;
+        let elapsed = now - self.since;
+        if reduce_motion || span <= 0.0 || !elapsed.is_finite() || elapsed >= span {
+            return target;
+        }
+        let t = (elapsed.max(0.0) / span) as f32;
+        self.from + (target - self.from) * ease_out(t)
+    }
+
+    /// Whether it has arrived (nothing more to draw).
+    pub fn settled(&self, now: f64, reduce_motion: bool) -> bool {
+        self.level(now, reduce_motion) == self.target()
+    }
+}
+
+// ── Range inputs ─────────────────────────────────────────────────────────
+
+/// A range input as WebKitGTK draws it (`RenderThemeAdwaita`, with
+/// `accent-color` filling the track up to the thumb): in CSS pixels and
+/// sRGB with alpha.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RangeLook {
+    pub thumb: f32,
+    pub thumb_border: f32,
+    pub track: f32,
+    pub thumb_fill: [u8; 4],
+    pub thumb_stroke: [u8; 4],
+    pub track_fill: [u8; 4],
+}
+
+/// The thumb's side: a press maps along the range less half a thumb at
+/// each end, where the thumb's centre can go.
+pub const RANGE_THUMB: f32 = 20.0;
+
+/// Measured from the WebView's seek bar (parity run `2026-12-10-105422`,
+/// light theme at 140% and 150%): a 20px white thumb ringed by black at
+/// 50/255, on a 4px track of black at 40/255. Dark themes (`color-scheme:
+/// dark`) turn the track white at the same alpha.
+pub fn range_look(dark: bool) -> RangeLook {
+    RangeLook {
+        thumb: RANGE_THUMB,
+        thumb_border: 1.0,
+        track: 4.0,
+        thumb_fill: [255, 255, 255, 255],
+        thumb_stroke: [0, 0, 0, 50],
+        track_fill: if dark {
+            [255, 255, 255, 40]
+        } else {
+            [0, 0, 0, 40]
+        },
+    }
+}
+
 /// The largest side a frame is decoded at.
 pub const MAX_FRAME_SIDE: u32 = 4096;
 
@@ -911,5 +1037,60 @@ mod tests {
         assert_eq!(open.position(100.0, 0.0), 100.0);
         assert!(!open.at_end(100.0, 0.0));
         assert!(due(1.0, 1.0) && due(0.5, 1.0) && !due(1.1, 1.0));
+    }
+
+    #[test]
+    fn ease_out_is_css_ease_out() {
+        assert_eq!(ease_out(0.0), 0.0);
+        assert!((ease_out(1.0) - 1.0).abs() < 1e-5);
+        // cubic-bezier(0, 0, 0.58, 1) at x = 0.5 is about 0.69: ahead of
+        // linear, as ease-out is.
+        assert!((ease_out(0.5) - 0.69).abs() < 0.02, "{}", ease_out(0.5));
+        let mut last = 0.0;
+        for i in 1..=20 {
+            let y = ease_out(i as f32 / 20.0);
+            assert!(y >= last, "monotonic");
+            last = y;
+        }
+        assert_eq!(ease_out(f32::NAN), ease_out(1.0));
+        assert_eq!(ease_out(-3.0), 0.0);
+    }
+
+    #[test]
+    fn the_popup_fades_in_and_out_over_120ms_and_reverses_from_where_it_stands() {
+        let open = Fade::toward(None, true, 10.0, false);
+        assert_eq!(open.level(10.0, false), 0.0, "from transparent");
+        let half = open.level(10.06, false);
+        assert!(half > 0.5 && half < 1.0, "{half}");
+        assert_eq!(open.level(10.12, false), 1.0);
+        assert!(open.settled(10.2, false) && !open.settled(10.05, false));
+        // Still opening: the same transition carries on.
+        assert_eq!(Fade::toward(Some(open), true, 10.05, false), open);
+        // Closing mid-way starts from where it stood and takes the share
+        // of the 120ms it undoes.
+        let close = Fade::toward(Some(open), false, 10.06, false);
+        assert_eq!(close.level(10.06, false), half);
+        let back = half as f64 * POPUP_FADE;
+        assert!(close.level(10.06 + back / 2.0, false) < half);
+        assert_eq!(close.level(10.06 + back + 1e-6, false), 0.0);
+        // Reduced motion: no transition.
+        assert_eq!(open.level(10.0, true), 1.0);
+        assert_eq!(close.level(10.06, true), 0.0);
+        // A clock that runs backwards or breaks never strands it.
+        assert_eq!(open.level(f64::NAN, false), 1.0);
+        assert_eq!(open.level(9.0, false), 0.0);
+    }
+
+    #[test]
+    fn ranges_look_like_webkitgtks() {
+        let light = range_look(false);
+        assert_eq!(
+            (light.thumb, light.thumb_border, light.track),
+            (20.0, 1.0, 4.0)
+        );
+        assert_eq!(light.thumb_fill, [255, 255, 255, 255], "a white thumb");
+        assert_eq!(light.thumb_stroke, [0, 0, 0, 50]);
+        assert_eq!(light.track_fill, [0, 0, 0, 40]);
+        assert_eq!(range_look(true).track_fill, [255, 255, 255, 40]);
     }
 }

@@ -14,6 +14,7 @@ pub mod git_graph;
 pub mod git_graph_ops;
 pub mod git_network;
 pub mod github;
+pub mod html_raster;
 pub mod image_crop;
 pub mod image_jobs;
 pub mod jobs;
@@ -23,7 +24,6 @@ pub mod launch;
 /// identically. Retire-when: it moves into `explorer-platform` (#2023).
 #[path = "../../../../src/launch_args.rs"]
 pub mod launch_args;
-pub mod html_raster;
 pub mod math_raster;
 pub mod miller;
 pub mod mutations;
@@ -39,6 +39,7 @@ pub mod plugins;
 pub mod preview;
 pub mod quick_open;
 pub mod recovery;
+pub mod save_dialog;
 pub mod settings_file;
 /// One shell per profile (W-R1); Linux only, like the Tauri shell's.
 #[cfg(target_os = "linux")]

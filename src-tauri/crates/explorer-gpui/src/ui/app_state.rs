@@ -305,6 +305,9 @@ pub struct AppState {
     /// The monotonic clock a silent video plays on (tests install
     /// `model::video::testing::ManualClock`).
     pub media_clock: Arc<dyn crate::model::video::MediaClock>,
+    /// The video copy's save dialog: GPUI's untitled one here (tests answer
+    /// it), the portal with its title in the app (`ui::run`).
+    pub save_dialog: crate::model::save_dialog::SaveDialog,
     /// The wall clock at the executor instant it was read: job times are
     /// epoch milliseconds that follow the executor's clock (tests advance it).
     pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
@@ -600,6 +603,7 @@ impl AppState {
             video_decoder: Arc::new(crate::model::video::NoDecoder),
             audio_sink: Arc::new(crate::model::video::NoSpeaker),
             media_clock: Arc::new(crate::model::video::Monotonic::default()),
+            save_dialog: crate::model::save_dialog::SaveDialog::Gpui,
             clock_base: Default::default(),
         }
     }

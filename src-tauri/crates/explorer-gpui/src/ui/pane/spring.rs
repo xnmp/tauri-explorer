@@ -32,6 +32,11 @@ pub(super) struct PaneSpring {
     /// gap): inside their peek, and they take its drops
     /// (`[data-spring-bridge]`).
     pub bridges: Rc<RefCell<Vec<HitItem>>>,
+    /// Details row gutters painted this frame during a drag (a layout's
+    /// `--layout-row-inset`), each with the drop target of the row it
+    /// frames: they resolve like that row for hover and drop
+    /// (`spring-rows.ts`: a Details row wrapper resolves like the row).
+    gutters: Rc<RefCell<Vec<Gutter>>>,
     /// A List folder's row where it was when its temporary card opened: a
     /// card that does not fit moves its header to the next column, and the
     /// vacated slot stays inside the peek and takes its drops
@@ -43,6 +48,9 @@ pub(super) struct PaneSpring {
     /// ends the older one first.
     gesture: Option<usize>,
 }
+
+/// A row's gutter and the drop target of that row.
+type Gutter = (HitItem, Option<String>);
 
 fn covers(hit: &HitItem, x: f32, y: f32) -> bool {
     let (b, c) = (&hit.bounds, &hit.clip);
@@ -102,7 +110,7 @@ impl PaneView {
     }
 
     /// The temporary peek whose bridge lies under window point `at`.
-    pub(super) fn spring_bridge_at(&self, at: Point<Pixels>) -> Option<String> {
+    fn spring_bridge_at(&self, at: Point<Pixels>) -> Option<String> {
         let (x, y) = (f32::from(at.x), f32::from(at.y));
         self.spring
             .bridges
@@ -112,6 +120,46 @@ impl PaneView {
             .filter(|h| self.state.is_spring_open(&h.path))
             .find(|h| covers(h, x, y))
             .map(|h| h.path.clone())
+    }
+
+    /// Where a drop that reached the pane background at `at` lands, when
+    /// not in the listed folder: a spring bridge's temporary peek folder,
+    /// or the drop target of the row whose inset gutter is under it.
+    pub(super) fn spring_drop_at(&self, at: Point<Pixels>) -> Option<String> {
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        self.spring_bridge_at(at).or_else(|| {
+            self.spring
+                .gutters
+                .borrow()
+                .iter()
+                .find(|(h, _)| covers(h, x, y))
+                .and_then(|(_, target)| target.clone())
+        })
+    }
+
+    /// Records `el` (a Details row's inset wrapper) while a drag is active
+    /// as a gutter of row `row`, whose drops land in `target`.
+    pub(super) fn spring_gutter<E: gpui_kit::base::ElementExt>(
+        &self,
+        el: E,
+        row: String,
+        target: Option<String>,
+        cx: &App,
+    ) -> E {
+        if !cx.has_active_drag() {
+            return el;
+        }
+        let gutters = self.spring.gutters.clone();
+        el.on_prepaint(move |bounds, window, _| {
+            gutters.borrow_mut().push((
+                HitItem {
+                    path: row,
+                    bounds: rect_of(bounds),
+                    clip: rect_of(window.content_mask().bounds),
+                },
+                target,
+            ));
+        })
     }
 
     /// The observation for a drag at window point `at` (`inside`: the point
@@ -127,6 +175,8 @@ impl PaneView {
             return SpringObservation::default();
         }
         let (x, y) = (f32::from(at.x), f32::from(at.y));
+        let gutters = self.spring.gutters.borrow();
+        let under = || gutters.iter().filter(|(h, _)| covers(h, x, y));
         let rows: Vec<String> = self
             .marquee
             .hits
@@ -134,6 +184,7 @@ impl PaneView {
             .iter()
             .filter(|h| covers(h, x, y))
             .map(|h| h.path.clone())
+            .chain(under().map(|(h, _)| h.path.clone()))
             .collect();
         let folder = rows.iter().find_map(|path| {
             let place = self.state.place_of(path)?;
@@ -160,6 +211,7 @@ impl PaneView {
                 .filter(|h| covers(h, x, y))
                 .map(|h| h.path.clone()),
         );
+        anchors.extend(under().flat_map(|(_, target)| target.clone()));
         anchors.extend(
             self.spring
                 .vacated
@@ -303,12 +355,17 @@ impl PaneView {
     }
 
     /// Window listeners while temporary peeks are open or pending: a release
-    /// anywhere ends the drag after the drop's own handlers ran (they
-    /// resolved their folder from this frame). A drag that already ended
+    /// anywhere ends the drag after the drop's own handlers ran. Rows and
+    /// surfaces captured their folder at paint, but a bridge's drop asks
+    /// whether its peek is still open (`spring_bridge_at`), so ending in the
+    /// capture phase would send a drop on a bridge to the pane's folder
+    /// (`ui_peek::a_list_folder_whose_card_wraps_stays_open_and_takes_the_drop_in_its_old_slot`
+    /// and the Tiles gap drop fail without the deferral). A drag that already ended
     /// without a release seen here ends now.
     pub(super) fn render_spring(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.spring.anchors.borrow_mut().clear();
         self.spring.bridges.borrow_mut().clear();
+        self.spring.gutters.borrow_mut().clear();
         if self.state.peek.spring.is_idle() {
             return None;
         }

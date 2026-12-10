@@ -1968,3 +1968,30 @@ fn a_tiles_spring_from_a_scrolled_grid_keeps_the_hovered_tile_in_place(cx: &mut 
     );
     release(cx, &fx, point(px(5.), px(5.)));
 }
+
+/// A layout's row inset (`--layout-row-inset`, Soft Cards' 3px) leaves a
+/// gutter beside every Details row; under a drag it still belongs to the
+/// row it frames (`spring-rows.ts`: a Details row wrapper resolves like the
+/// row), so crossing it inside a temporary peek keeps the peek open.
+#[gpui_kit::test]
+fn a_row_insets_gutter_inside_a_spring_peek_keeps_it_open(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    settings(cx, &fx, |s| s.layout_theme = "soft-cards".into());
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    let from = centre(cx, &fx, id("entry", &fx.root.join("zeta.md")));
+    let to = centre(cx, &fx, id("entry", &alpha));
+    hold_drag(cx, &fx, from, to);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)]);
+    // The left gutter (the rows overflow the pane on the right here).
+    let row = bounds(cx, &fx, id("entry", &alpha.join("two.txt")));
+    let gutter = point(row.left() - px(1.5), row.center().y);
+    held_move(cx, &fx, gutter);
+    assert_eq!(spring_open(cx, &fx), [s(&alpha)], "the gutter keeps it");
+    // A drop there lands where the row's would: in the peek's folder.
+    release(cx, &fx, gutter);
+    settle(cx, &fx);
+    assert!(alpha.join("zeta.md").is_file(), "dropped into alpha");
+    assert!(spring_open(cx, &fx).is_empty(), "the drop closes it");
+}

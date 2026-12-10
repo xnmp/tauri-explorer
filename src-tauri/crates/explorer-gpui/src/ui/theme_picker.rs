@@ -470,12 +470,22 @@ impl Render for ThemePicker {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(name.clone().test_text(name))
                                 .when(choice.id == original, |d| {
+                                    // `.current-tag` (`ThemePicker.svelte:332-341`): an inline
+                                    // span, so its fill is the 10px face's
+                                    // content area (the `normal` line) and
+                                    // its 2px padding, not the name's 1.5
+                                    // line (PX6-N5). `letter-spacing:
+                                    // 0.05em` has no GPUI API (`PS-2`).
                                     d.child(
                                         div()
+                                            .id(("theme-current", i))
+                                            .test_support()
+                                            .flex_none()
                                             .px(tk.px(6.))
                                             .py(tk.px(2.))
                                             .rounded(tk.px(4.))
                                             .text_size(tk.px(10.))
+                                            .line_height(tk.px(10. * NORMAL_LINE))
                                             .bg(if is_selected {
                                                 white().opacity(0.2)
                                             } else {
@@ -545,7 +555,13 @@ impl Render for ThemePicker {
                             .flex()
                             .items_center()
                             .gap(tk.px(8.))
-                            .p(tk.px(16.))
+                            // 16px padding round the emoji's 27px line: one
+                            // authored height and the divider, as the
+                            // palette's header, so the rounded padding and
+                            // line do not come out 2px short at 140%
+                            // (PX6-N5).
+                            .h(tk.px(2. * 16. + 18. * 1.5) + px(1.))
+                            .px(tk.px(16.))
                             .border_b_1()
                             .border_color(tk.c(|t| t.divider.over(t.background)))
                             .child(

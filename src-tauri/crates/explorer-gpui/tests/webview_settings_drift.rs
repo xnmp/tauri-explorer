@@ -261,6 +261,83 @@ fn the_registry_lists_hand_written_view_commands_before_generated_toggles() {
     assert_eq!(sorted, order, "generated toggles in TOGGLE_SETTINGS order");
 }
 
+/// Every command id the WebView registers, in its registry order:
+/// `registerAllCommands` (`command-definitions.ts`) spreads each module's
+/// array in turn, and `viewCommands` ends with `generateToggleCommands()`.
+/// An id is a line opening `id: "..."` or `id: '...'` at an entry's top
+/// level (nested option objects open with `{`).
+fn webview_registry_ids() -> Vec<String> {
+    let defs = webview_source("src/lib/state/command-definitions.ts");
+    let start = defs.find("const allCommands = [").expect("allCommands");
+    let end = start + defs[start..].find("];").expect("end of allCommands");
+    let arrays: Vec<&str> = defs[start..end]
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("..."))
+        .map(|n| n.trim_end_matches(','))
+        .collect();
+    assert!(arrays.len() > 10, "{arrays:?}");
+    let modules: Vec<String> = [
+        "navigation-commands",
+        "file-commands",
+        "view-commands",
+        "pane-commands",
+        "general-commands",
+    ]
+    .iter()
+    .map(|m| webview_source(&format!("src/lib/state/commands/{m}.ts")))
+    .collect();
+    let mut ids = Vec::new();
+    for name in arrays {
+        let opening = format!("export const {name}: Command[] = [");
+        let source = modules
+            .iter()
+            .find(|m| m.contains(&opening))
+            .unwrap_or_else(|| panic!("no module exports {name}"));
+        let at = source.find(&opening).unwrap();
+        let body = &source[at..at + source[at..].find("\n];").expect("end of array")];
+        for line in body.lines().map(str::trim) {
+            if line.starts_with("...generateToggleCommands()") {
+                ids.extend(generated_toggle_ids());
+            } else if let Some(rest) = line
+                .strip_prefix("id: \"")
+                .or_else(|| line.strip_prefix("id: '"))
+            {
+                ids.push(rest.split(['"', '\'']).next().unwrap().to_string());
+            }
+        }
+    }
+    ids
+}
+
+/// PX6-N2: palette ties keep registry order, so every command both apps
+/// have sits in the WebView's registry order. Before, the "toggle" query
+/// listed Toggle Floating Islands Layout before Toggle Dark/Light Theme
+/// and the generated toggles' neighbours apart from the WebView's.
+#[test]
+fn the_registry_keeps_the_webviews_command_order() {
+    use explorer_gpui::domain::commands::COMMANDS;
+    let web = webview_registry_ids();
+    assert!(web.len() > 120, "parsed {} ids", web.len());
+    for id in [
+        "navigation.openRecycleBin",
+        "view.focusFilesSidebar",
+        "general.filterCurrentDir",
+    ] {
+        assert!(web.iter().any(|w| w == id), "{id} not parsed");
+    }
+    let ours: Vec<&str> = COMMANDS
+        .iter()
+        .map(|c| c.key)
+        .filter(|k| web.iter().any(|w| w == k))
+        .collect();
+    let theirs: Vec<&str> = web
+        .iter()
+        .map(String::as_str)
+        .filter(|w| COMMANDS.iter().any(|c| c.key == *w))
+        .collect();
+    assert_eq!(ours, theirs);
+}
+
 /// `KEYBINDING_DEFAULT_CHANGES` in `src/lib/domain/keybinding-migration.ts`
 /// as `(version, commandId, previous)`.
 fn webview_keybinding_ledger() -> Vec<(u64, String, Option<String>)> {

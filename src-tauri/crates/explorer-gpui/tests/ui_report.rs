@@ -1165,6 +1165,57 @@ fn the_card_is_capped_at_480_and_its_controls_take_the_webviews_sizes(cx: &mut T
     );
 }
 
+/// PX6-N4: `.close` (`UserReportDialog.svelte:523`) sets only its border,
+/// fill and 22px type; the page's `* { padding: 0 }` (`+page.svelte:346-350`)
+/// beats the UA's `1px 6px`, so the glyph ends at the card's padding
+/// edge, and the header is the title's 27px line (`h2 { font-size: 18px }`
+/// on the page's 1.5; the button's `normal` line is 26.6px). GPUI kept the
+/// UA padding: the glyph 6px in (9px at 140%) and the header 39px at 140%.
+#[gpui_kit::test]
+fn the_close_glyph_ends_at_the_cards_padding_edge(cx: &mut TestAppContext) {
+    use common::layout::Rect;
+    for zoom in [100f32, 140., 175.] {
+        let fx = fixture_with(
+            cx,
+            Options {
+                window: (1600., 1000.),
+                ..Default::default()
+            },
+        );
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        open(cx, &fx);
+        let z = zoom / 100.;
+        let (card, header, glyph) = cx
+            .update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                let want = ElementId::from(gpui_kit::SharedString::from("report-close"));
+                let glyph = gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .find(|t| t.path().contains(&want))
+                    .map(|t| Rect::of(t.bounds()))
+                    .expect("the close glyph");
+                (
+                    Rect::of(w.find("report-dialog").bounds()),
+                    Rect::of(w.find("report-header").bounds()),
+                    glyph,
+                )
+            })
+            .unwrap();
+        let ctx = format!("{zoom}%: card {card:?}, header {header:?}, glyph {glyph:?}");
+        // The card's 1px edge and 24px padding.
+        let inner = card.x1 - 1. - (24. * z).round();
+        assert!(
+            (glyph.x1 - inner).abs() <= 0.5,
+            "{ctx}: ends at the padding edge"
+        );
+        assert!(
+            (header.height() - 27. * z).abs() <= 0.75,
+            "{ctx}: the title's line"
+        );
+    }
+}
+
 /// DLG-12: the dialog's parts stay inside the card and the window, texts
 /// inside their parts, and nothing overlaps, at 100% and 140% zoom, in a
 /// roomy and a small window.
@@ -1207,7 +1258,8 @@ fn the_dialog_lays_out_cleanly_at_every_zoom_and_window_size(cx: &mut TestAppCon
                             | "report-attach-clipboard"
                             | "report-add-files"
                             | "report-kind-bug"
-                            | "report-kind-feature" => Some(Role::Item),
+                            | "report-kind-feature"
+                            | "report-close" => Some(Role::Item),
                             _ => None,
                         },
                     )

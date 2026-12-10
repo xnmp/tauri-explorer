@@ -753,6 +753,84 @@ fn the_theme_picker_opens_fifteen_zoomed_vh_down_with_its_emoji(cx: &mut TestApp
     }
 }
 
+/// PX6-N5: `.search-container` (`ThemePicker.svelte:251-257`) is 16px
+/// padding round the emoji's 27px line (`.search-prefix`, 18px on the
+/// page's 1.5) and its divider: 60px, the divider 82.6px under the card's
+/// edge at 140%, where GPUI's rounded padding and line came out 2px
+/// short. `.current-tag` (`:332-341`) is an inline span: its fill is the
+/// 10px face's `normal` line and 2px padding, 16.1px, not the name's
+/// 21px line. Rows, swatches and the pill keep the layout invariants.
+#[gpui_kit::test]
+fn the_theme_picker_header_and_current_pill_have_the_css_heights(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    for zoom in [100f32, 140., 175.] {
+        for (w, h) in [(1600f32, 1000f32), (800., 700.)] {
+            open_picker_on(cx, &fx, "nord", zoom);
+            gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+                .simulate_resize(size(px(w), px(h)));
+            settle(cx, &fx);
+            let z = zoom / 100.;
+            let ctx = format!("{w}x{h} at {zoom}%");
+            let (card, header, pill, row) = cx
+                .update_window(fx.handle, |_, win, _| {
+                    let pill = layout::observed(win, "theme-picker")
+                        .into_iter()
+                        .find(|o| o.id().starts_with("theme-current-"))
+                        .map(|o| o.rect);
+                    (
+                        Rect::of(win.find("theme-picker").bounds()),
+                        Rect::of(win.find("theme-picker-header").bounds()),
+                        pill,
+                        Rect::of(win.find("theme-option-selected").bounds()),
+                    )
+                })
+                .unwrap();
+            let pill = pill.unwrap_or_else(|| panic!("{ctx}: the CURRENT pill"));
+            assert!(
+                (header.y1 - (card.y0 + 1.) - (59. * z + 1.)).abs() <= 0.75,
+                "{ctx}: header {header:?} in card {card:?}, want {}",
+                59. * z + 1.
+            );
+            let want = (10. * 1.2109375 + 4.) * z;
+            assert!(
+                (pill.height() - want).abs() <= 1.0,
+                "{ctx}: pill {pill:?}, want {want} tall"
+            );
+            assert!(
+                pill.y0 >= row.y0 && pill.y1 <= row.y1,
+                "{ctx}: inside its row"
+            );
+            let surface = cx
+                .update_window(fx.handle, |_, win, _| {
+                    let list = Rect::of(win.find("theme-picker-list").bounds());
+                    layout::collect(
+                        win,
+                        "theme list",
+                        &["theme-picker-list"],
+                        list,
+                        Axis::Y,
+                        |id| {
+                            if id.starts_with("theme-option") {
+                                Some(Role::Item)
+                            } else if id.starts_with("theme-current-")
+                                || id.starts_with("theme-swatch-")
+                            {
+                                Some(Role::Part)
+                            } else {
+                                None
+                            }
+                        },
+                    )
+                })
+                .unwrap();
+            assert!(surface.nodes.len() > 3, "{ctx}: rows observed");
+            layout::assert_clean(&surface, &ctx);
+            keys(cx, &fx, "escape");
+        }
+    }
+}
+
 /// Opens the picker on `theme` (saved first) at `zoom` in a 1600x1000
 /// window, the parity run's.
 fn open_picker_on(cx: &mut TestAppContext, fx: &Fixture, theme: &str, zoom: f32) {

@@ -941,13 +941,20 @@ impl Picker {
                         d.child(tag(format!("{}%", hit.score.round()), false, selected, tk))
                     }
                 })
-                // `.downvote-btn`: on the hovered or selected row.
+                // `.downvote-btn` (`QuickOpen.svelte:572-590`, `margin-left` `:580`): on the
+                // hovered or selected row, a 24px square with no padding
+                // round its 14px glyph, pulled 4px into the row's 12px gap
+                // (`margin-left: -4px`, PX6-N3).
                 .child(
                     div()
                         .id(("quick-open-downvote", ix))
                         .test_support()
                         .flex_none()
-                        .p(tk.px(4.))
+                        .size(tk.px(24.))
+                        .ml(-tk.px(4.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .rounded(tk.px(4.))
                         .cursor_pointer()
                         .opacity(if selected { 1.0 } else { 0.0 })
@@ -998,6 +1005,9 @@ pub const LIST_MAX: f32 = 400.0;
 const INPUT_LINE: f32 = 16.0 * NORMAL_LINE;
 /// `.commands-list { padding: 8px }`.
 const LIST_PADDING: f32 = 8.0;
+/// `.no-results { padding: 24px }` (`QuickOpen.svelte:611-616`,
+/// `CommandPalette.svelte:407-412`).
+const EMPTY_PADDING: f32 = 24.0;
 /// A Quick Open row with a debug block of `lines` lines, if shown: the
 /// block (`.debug-breakdown`, `QuickOpen.svelte:620-641`) is a 13.2px total
 /// (11px at line-height 1.2) over 10.8px parts, 1px apart. Past three
@@ -1401,12 +1411,18 @@ impl Render for Picker {
                         )
                     })
                     .children(empty.map(|e| {
+                        // `.no-results { padding: 24px }` round a 14px line
+                        // on the page's 1.5: one authored height, 69px, as
+                        // the header's, so the rounded padding and line do
+                        // not add up to 2px more at 140% (PX6-N7).
                         div()
                             .id("picker-empty")
                             .test_support()
                             .w_full()
-                            .p(tk.px(24.))
+                            .h(tk.px(2. * EMPTY_PADDING + 14. * 1.5))
+                            .px(tk.px(EMPTY_PADDING))
                             .flex()
+                            .items_center()
                             .justify_center()
                             .text_size(tk.px(14.))
                             .text_color(e.color(&tk))

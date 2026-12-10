@@ -75,7 +75,7 @@ L:1299-preview-source-pixels	lesson	Preview pixel metadata must describe the sou
 L:1304-tiles-tab-solid-selection	lesson	#1304: keep tile text over solid backgrounds	axe cannot measure contrast over gradient	contrast,gradient,axe,tiles	N/A-WEBVIEW	-	-	themes-zoom
 L:1307-caretless-notice-cooldown	lesson	#1307 — Avoid repeated caret-less Folder Peek advice	Toast rate-limit state outside views	toast spam,double click,cooldown	RULE	HONOURED-TESTED	-	folder-peek
 L:1308-restore-tab-peeks	lesson	#1308 — Restore peek membership with closed tabs	Closed-tab stack carries peek expansion seed	reopen tab,collapsed,ctrl+shift+t	RULE	HONOURED-TESTED	-	folder-peek
-L:1309-legacy-sidebar-binding	lesson	#1309 — Old Files Sidebar binding conflicts with Terminal	Obsolete saved override shadows new default chord	alt+m t,terminal,sidebar,wrong shortcut	RULE	HONOURED-UNTESTED	-	keybindings
+L:1309-legacy-sidebar-binding	lesson	#1309 — Old Files Sidebar binding conflicts with Terminal	Obsolete saved override shadows new default chord	alt+m t,terminal,sidebar,wrong shortcut	RULE	HONOURED-TESTED	-	keybindings
 L:1310-sidebar-rebind-alias	lesson	#1310 — Sidebar rebinding left another command on the old chord	Alias command kept obsolete default chord	rebind,old chord,sidebar,terminal	DUP	-	-	keybindings
 L:1311-unboxed-list-peeks	lesson	#1311 — Remove List peek bounding boxes	Decorative CSS pseudo-elements boxed peek cards	list peek,box,border,visual	N/A-WEBVIEW	-	-	folder-peek
 L:1316-caretless-folder-open	lesson	#1316 — Mouse navigation with peek carets hidden	Hover Open button for caretless peek rows	open folder,mouse,hover button,peek	RULE	HONOURED-UNTESTED	-	folder-peek
@@ -747,7 +747,7 @@ C:35d91d2be	commit	fix: verify list peek can collapse after full expansion (#133
 C:7a323751a	commit	fix: refine folder peeks and Preview content (#1326)	folder peek and preview content refinements	peek,folder,preview	RULE	HONOURED-TESTED	-	folder-peek
 C:5ea389e46	commit	fix: add hover navigation to caretless folder peeks (#1316) (#1321)	Hover Open button for caretless peek rows	open folder,mouse,hover button,peek	RULE	HONOURED-UNTESTED	-	folder-peek
 C:7aec0e7fe	commit	fix: remove bounding boxes from List folder peeks (#1311) (#1315)	Decorative CSS pseudo-elements boxed peek cards	list peek,box,border,visual	N/A-WEBVIEW	-	-	folder-peek
-C:5ce57099c	commit	fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313)	Obsolete saved override shadows new default chord	alt+m t,terminal,sidebar,wrong shortcut	RULE	HONOURED-UNTESTED	-	keybindings
+C:5ce57099c	commit	fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313)	Obsolete saved override shadows new default chord	alt+m t,terminal,sidebar,wrong shortcut	RULE	HONOURED-TESTED	-	keybindings
 C:924a928e7	commit	fix: restore tab peeks and reduce repeated double-click advice (#1312)	tab peeks and double-click advice	tab peek,advice	RULE	HONOURED-TESTED	-	folder-peek
 C:186ea0486	commit	fix: solid selected tint on an open Tiles folder so axe can measure it (#1304) (#1305)	axe cannot measure contrast over gradient	contrast,gradient,axe,tiles	N/A-WEBVIEW	-	-	themes-zoom
 C:1a1503a20	commit	fix: seamless selected tab and grid-sized tiles in Tiles peek panels (#1294) (#1296)	CSS borders/outline for peek tab	tiles,peek,selected tab,focus ring	RULE	HONOURED-UNTESTED	-	folder-peek

@@ -695,6 +695,29 @@ mod tests {
             .collect()
     }
 
+    /// Scar `L:1309-legacy-sidebar-binding` (#1309, #1313): an obsolete
+    /// `view.focusFilesSidebar` override on Alt+M T must not take Open
+    /// Terminal's chord. The WebView strips that one value once on load
+    /// (`migrateLegacySidebarBinding`); the shell, which now has the Files
+    /// Sidebar command (PX6-N2), never stored it (its import refused the
+    /// unknown id before), and an import of it against a profile that keeps
+    /// Alt+M T for the terminal is refused as a conflict.
+    #[test]
+    fn a_stale_files_sidebar_chord_cannot_take_the_terminals() {
+        let pinned =
+            crate::domain::keybinding_migration::migrate(&Overrides::new(), 0, true).bindings;
+        assert_eq!(effective(&pinned, OpenTerminal).as_deref(), Some("alt-m t"));
+        let done = import(&pinned, r#"{"view.focusFilesSidebar": "Alt+M T"}"#).unwrap();
+        assert_eq!(done.conflicting, ["view.focusFilesSidebar"]);
+        assert_eq!(effective(&done.next, FocusFilesSidebar), None);
+        let on_chord: Vec<CommandId> = bindings(&done.next)
+            .into_iter()
+            .filter(|(_, k)| k == "alt-m t")
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(on_chord, [OpenTerminal]);
+    }
+
     /// `PX2-N15`: a row is 45px at 100% and 61.2 device px at 140%, 4px
     /// apart in a group (49 and 66.8 device px a row: the parity run's 66.7)
     /// and 16 between groups; a title is 16.5 + 4 + a device-pixel rule +

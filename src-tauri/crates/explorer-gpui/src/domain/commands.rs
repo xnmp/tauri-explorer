@@ -53,6 +53,7 @@ pub enum CommandId {
     TogglePreviewInfo,
     ToggleGitStatus,
     ToggleScmPanel,
+    FocusFilesSidebar,
     // Folder Peek
     PeekFolder,
     CollapseAllPeeks,
@@ -255,6 +256,30 @@ pub const COMMANDS: &[CommandSpec] = &[
         ["reload", "update"]
     ),
     cmd!(
+        GitGraphRefresh,
+        "gitGraph.refresh",
+        "Git Graph: Refresh (fetch from remotes)",
+        Navigation,
+        Some("f5"),
+        []
+    ),
+    cmd!(
+        GitGraphSelectOlderOnLine,
+        "gitGraph.selectOlderOnLine",
+        "Git Graph: Select Older Commit on Branch Line",
+        Navigation,
+        Some("ctrl-down"),
+        []
+    ),
+    cmd!(
+        GitGraphSelectNewerOnLine,
+        "gitGraph.selectNewerOnLine",
+        "Git Graph: Select Newer Commit on Branch Line",
+        Navigation,
+        Some("ctrl-up"),
+        []
+    ),
+    cmd!(
         CropImage,
         "file.cropImage",
         "Crop Image\u{2026}",
@@ -311,22 +336,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
-        CopyToOtherPane,
-        "pane.copyToOther",
-        "Copy to Other Pane",
-        File,
-        Some("ctrl-shift-f5"),
-        []
-    ),
-    cmd!(
-        MoveToOtherPane,
-        "pane.moveToOther",
-        "Move to Other Pane",
-        File,
-        Some("f6"),
-        []
-    ),
-    cmd!(
         Copy,
         "edit.copy",
         "Copy",
@@ -336,15 +345,15 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd!(Cut, "edit.cut", "Cut", Edit, Some("ctrl-x"), []),
     cmd!(Paste, "edit.paste", "Paste", Edit, Some("ctrl-v"), []),
+    cmd!(Undo, "edit.undo", "Undo", Edit, Some("ctrl-z"), []),
     cmd!(
-        PasteImage,
-        "edit.pasteImage",
-        "Paste Image from Clipboard",
+        GitGraphUndo,
+        "gitGraph.undo",
+        "Git Graph: Undo Last Operation",
         Edit,
-        Some("ctrl-shift-v"),
+        Some("ctrl-z"),
         []
     ),
-    cmd!(Undo, "edit.undo", "Undo", Edit, Some("ctrl-z"), []),
     cmd!(Redo, "edit.redo", "Redo", Edit, Some("ctrl-y"), []),
     cmd!(
         RedoAlt,
@@ -352,6 +361,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         "Redo (Alt)",
         Edit,
         Some("ctrl-shift-z"),
+        []
+    ),
+    cmd!(
+        PasteImage,
+        "edit.pasteImage",
+        "Paste Image from Clipboard",
+        Edit,
+        Some("ctrl-shift-v"),
         []
     ),
     cmd!(
@@ -371,6 +388,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        PeekFolder,
+        "view.peekFolder",
+        "Peek into Folder",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        CollapseAllPeeks,
+        "view.collapseAllPeeks",
+        "Collapse All Peeks",
+        View,
+        None,
+        []
+    ),
+    cmd!(
         ViewDetails,
         "view.details",
         "Details View",
@@ -386,62 +419,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         None,
         ["thumbnails", "icons", "grid"]
-    ),
-    cmd!(
-        SortByName,
-        "view.sortByName",
-        "Sort by Name",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        SortByModified,
-        "view.sortByDateModified",
-        "Sort by Date Modified",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        SortBySize,
-        "view.sortBySize",
-        "Sort by Size",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        SortByType,
-        "view.sortByType",
-        "Sort by Type",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        SortByLength,
-        "view.sortByLength",
-        "Sort by Length",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        PeekFolder,
-        "view.peekFolder",
-        "Peek into Folder",
-        View,
-        None,
-        []
-    ),
-    cmd!(
-        CollapseAllPeeks,
-        "view.collapseAllPeeks",
-        "Collapse All Peeks",
-        View,
-        None,
-        []
     ),
     cmd!(
         ToggleMillerColumns,
@@ -492,141 +469,53 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
-        GitShowGraph,
-        "git.showGraph",
-        "Git: Toggle Commit Graph",
-        General,
-        Some("ctrl-alt-g"),
-        []
-    ),
-    cmd!(
-        GitFetch,
-        "git.fetch",
-        "Git: Fetch from Origin",
-        General,
-        None,
-        []
-    ),
-    cmd!(
-        GitOpenIssues,
-        "git.openIssues",
-        "Git: Open Issues in Browser",
-        General,
-        None,
-        []
-    ),
-    cmd!(
-        GitGraphRefresh,
-        "gitGraph.refresh",
-        "Git Graph: Refresh (fetch from remotes)",
-        Navigation,
-        Some("f5"),
-        []
-    ),
-    cmd!(
-        GitGraphSelectOlderOnLine,
-        "gitGraph.selectOlderOnLine",
-        "Git Graph: Select Older Commit on Branch Line",
-        Navigation,
-        Some("ctrl-down"),
-        []
-    ),
-    cmd!(
-        GitGraphSelectNewerOnLine,
-        "gitGraph.selectNewerOnLine",
-        "Git Graph: Select Newer Commit on Branch Line",
-        Navigation,
-        Some("ctrl-up"),
-        []
-    ),
-    cmd!(
-        GitGraphUndo,
-        "gitGraph.undo",
-        "Git Graph: Undo Last Operation",
-        Edit,
-        Some("ctrl-z"),
-        []
-    ),
-    cmd!(
-        CyclePreviewPanePosition,
-        "view.cyclePreviewPanePosition",
-        "Cycle Preview Pane Position",
-        View,
-        Some("alt-shift-p"),
-        []
-    ),
-    cmd!(
-        PreviewPanePositionRight,
-        "view.previewPanePositionRight",
-        "Dock Preview Pane Right",
+        SortByName,
+        "view.sortByName",
+        "Sort by Name",
         View,
         None,
         []
     ),
     cmd!(
-        PreviewPanePositionBottom,
-        "view.previewPanePositionBottom",
-        "Dock Preview Pane Bottom",
+        SortByModified,
+        "view.sortByDateModified",
+        "Sort by Date Modified",
         View,
         None,
         []
     ),
     cmd!(
-        PreviewPanePositionTop,
-        "view.previewPanePositionTop",
-        "Dock Preview Pane Top",
+        SortBySize,
+        "view.sortBySize",
+        "Sort by Size",
         View,
         None,
         []
     ),
     cmd!(
-        PreviewPanePositionAuto,
-        "view.previewPanePositionAuto",
-        "Dock Preview Pane Auto",
+        SortByType,
+        "view.sortByType",
+        "Sort by Type",
         View,
         None,
         []
     ),
     cmd!(
-        SwitchTheme,
-        "view.switchTheme",
-        "Switch Theme...",
-        View,
-        Some("ctrl-k ctrl-t"),
-        ["colors", "appearance", "color scheme", "skin"]
-    ),
-    cmd!(
-        SwitchLayout,
-        "view.switchLayout",
-        "Switch Layout...",
-        View,
-        None,
-        ["layout theme", "islands", "appearance"]
-    ),
-    // Classic List only: Folder Peek's column flow sizes itself from the
-    // pane height (`view-commands.ts`, `when: !settingsStore.folderPeek`).
-    cmd!(
-        SetListColumns,
-        "view.setListColumns",
-        "Set List View Column Count",
+        SortByLength,
+        "view.sortByLength",
+        "Sort by Length",
         View,
         None,
         []
     ),
+    // `view.focusFilesSidebar` (`view-commands.ts:182-195`): hides the
+    // sidebar when it shows the Files view, else shows it on that view;
+    // Files is the only sidebar view (`sidebar-views.svelte.ts`), so it
+    // toggles the sidebar. No badge: it is not a settings toggle.
     cmd!(
-        SetTileSize,
-        "view.setTileSize",
-        "Tile View: Set Size",
-        View,
-        None,
-        []
-    ),
-    // Keeps the retired floatingIslands toggle's id, so its keybindings
-    // still work; it switches the layout theme (#1306).
-    cmd!(
-        ToggleFloatingIslands,
-        "setting.toggle.floatingIslands",
-        "Toggle Floating Islands Layout",
+        FocusFilesSidebar,
+        "view.focusFilesSidebar",
+        "Toggle Files Sidebar (Bookmarks & Recent)",
         View,
         None,
         []
@@ -670,6 +559,90 @@ pub const COMMANDS: &[CommandSpec] = &[
         View,
         Some("ctrl-0"),
         ["font size", "scale", "actual size"]
+    ),
+    // Classic List only: Folder Peek's column flow sizes itself from the
+    // pane height (`view-commands.ts`, `when: !settingsStore.folderPeek`).
+    cmd!(
+        SetListColumns,
+        "view.setListColumns",
+        "Set List View Column Count",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SetTileSize,
+        "view.setTileSize",
+        "Tile View: Set Size",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SwitchTheme,
+        "view.switchTheme",
+        "Switch Theme...",
+        View,
+        Some("ctrl-k ctrl-t"),
+        ["colors", "appearance", "color scheme", "skin"]
+    ),
+    cmd!(
+        SwitchLayout,
+        "view.switchLayout",
+        "Switch Layout...",
+        View,
+        None,
+        ["layout theme", "islands", "appearance"]
+    ),
+    // Keeps the retired floatingIslands toggle's id, so its keybindings
+    // still work; it switches the layout theme (#1306).
+    cmd!(
+        ToggleFloatingIslands,
+        "setting.toggle.floatingIslands",
+        "Toggle Floating Islands Layout",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        CyclePreviewPanePosition,
+        "view.cyclePreviewPanePosition",
+        "Cycle Preview Pane Position",
+        View,
+        Some("alt-shift-p"),
+        []
+    ),
+    cmd!(
+        PreviewPanePositionRight,
+        "view.previewPanePositionRight",
+        "Dock Preview Pane Right",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionBottom,
+        "view.previewPanePositionBottom",
+        "Dock Preview Pane Bottom",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionTop,
+        "view.previewPanePositionTop",
+        "Dock Preview Pane Top",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        PreviewPanePositionAuto,
+        "view.previewPanePositionAuto",
+        "Dock Preview Pane Auto",
+        View,
+        None,
+        []
     ),
     // Generated settings toggles, in `TOGGLE_SETTINGS` order, follow every
     // hand-written view command, as `viewCommands` spreads
@@ -994,6 +967,58 @@ pub const COMMANDS: &[CommandSpec] = &[
     ),
     cmd!(ClosePane, "pane.close", "Close Pane", View, None, []),
     cmd!(
+        CopyToOtherPane,
+        "pane.copyToOther",
+        "Copy to Other Pane",
+        File,
+        Some("ctrl-shift-f5"),
+        []
+    ),
+    cmd!(
+        MoveToOtherPane,
+        "pane.moveToOther",
+        "Move to Other Pane",
+        File,
+        Some("f6"),
+        []
+    ),
+    cmd!(
+        BookmarkCurrent,
+        "bookmarks.addCurrent",
+        "Bookmark Current Folder",
+        Bookmarks,
+        None,
+        ["favorites", "favourites", "pin", "star"]
+    ),
+    cmd!(
+        RemoveCurrentBookmark,
+        "bookmarks.removeCurrent",
+        "Remove Current Bookmark",
+        Bookmarks,
+        None,
+        ["unfavorite", "unpin", "unstar"]
+    ),
+    // `recent.openRecent` (`general-commands.ts`): Quick Open, which lists
+    // recent files for an empty query.
+    cmd!(
+        OpenRecent,
+        "recent.openRecent",
+        "Open Recent...",
+        General,
+        Some("ctrl-r"),
+        []
+    ),
+    // `recent.clearHistory` (`general-commands.ts`): empties Quick Open's
+    // recent list, offered while it has entries (KEYS-R2).
+    cmd!(
+        ClearRecentFiles,
+        "recent.clearHistory",
+        "Clear Recent Files",
+        General,
+        None,
+        []
+    ),
+    cmd!(
         NewWindow,
         "window.newWindow",
         "New Window",
@@ -1034,14 +1059,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
-        OpenWorkspace,
-        "workspace.openNamed",
-        "Workspaces: Open...",
-        General,
-        None,
-        []
-    ),
-    cmd!(
         NextTab,
         "tabs.nextTab",
         "Next Tab",
@@ -1058,32 +1075,125 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        GitShowGraph,
+        "git.showGraph",
+        "Git: Toggle Commit Graph",
+        General,
+        Some("ctrl-alt-g"),
+        []
+    ),
+    cmd!(
+        GitOpenIssues,
+        "git.openIssues",
+        "Git: Open Issues in Browser",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        GitFetch,
+        "git.fetch",
+        "Git: Fetch from Origin",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        OpenTerminal,
+        "general.openTerminal",
+        "Terminal Here",
+        General,
+        Some("ctrl-`"),
+        ["console", "shell", "command line", "cli"]
+    ),
+    cmd!(
+        InsertPathsIntoTerminal,
+        "general.insertPathsIntoTerminal",
+        "Insert Selected Paths into Terminal",
+        General,
+        Some("alt-t"),
+        []
+    ),
+    cmd!(
+        OpenWorkspace,
+        "workspace.openNamed",
+        "Workspaces: Open...",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        OpenJobsPanel,
+        "general.openJobsPanel",
+        "Jobs Panel",
+        General,
+        None,
+        ["background jobs", "progress", "image generation"]
+    ),
+    cmd!(
+        InstallPlugin,
+        "plugins.installPackage",
+        "Install Plugin\u{2026}",
+        Plugins,
+        None,
+        ["teplugin", "package", "extension"]
+    ),
+    cmd!(About, "help.about", "About", General, None, []),
+    cmd!(
+        OpenSettings,
+        "general.openSettings",
+        "Settings",
+        General,
+        None,
+        ["preferences", "options", "configuration"]
+    ),
+    cmd!(
+        OpenPlugins,
+        "plugins.openSettings",
+        "Plugins",
+        Plugins,
+        None,
+        ["extensions", "packages", "add-ons"]
+    ),
+    cmd!(
+        OpenKeybindings,
+        "general.openKeybindings",
+        "Keyboard Shortcuts",
+        General,
+        Some("ctrl-k ctrl-s"),
+        ["keybindings", "hotkeys", "rebind"]
+    ),
+    cmd!(
+        FileRecovery,
+        "general.fileRecovery",
+        "File Recovery",
+        General,
+        None,
+        ["recover", "interrupted", "restore", "crash"]
+    ),
+    cmd!(
+        ReportIssue,
+        "help.reportIssue",
+        "Report Issue",
+        General,
+        Some("alt-i"),
+        []
+    ),
+    cmd!(
+        ShortcutCheatsheet,
+        "help.shortcuts",
+        "Keyboard Shortcut Reference",
+        General,
+        Some("ctrl-/"),
+        ["cheatsheet", "keybindings", "hotkeys", "help"]
+    ),
+    cmd!(
         QuickOpen,
         "general.openQuickOpen",
         "Quick Open",
         General,
         Some("ctrl-p"),
         ["go to file", "find file", "open file", "fuzzy finder"]
-    ),
-    // `recent.openRecent` (`general-commands.ts`): Quick Open, which lists
-    // recent files for an empty query.
-    cmd!(
-        OpenRecent,
-        "recent.openRecent",
-        "Open Recent...",
-        General,
-        Some("ctrl-r"),
-        []
-    ),
-    // `recent.clearHistory` (`general-commands.ts`): empties Quick Open's
-    // recent list, offered while it has entries (KEYS-R2).
-    cmd!(
-        ClearRecentFiles,
-        "recent.clearHistory",
-        "Clear Recent Files",
-        General,
-        None,
-        []
     ),
     cmd!(
         CommandPalette,
@@ -1108,103 +1218,6 @@ pub const COMMANDS: &[CommandSpec] = &[
         General,
         Some("ctrl-f"),
         ["filter", "find in folder"]
-    ),
-    cmd!(
-        OpenSettings,
-        "general.openSettings",
-        "Settings",
-        General,
-        None,
-        ["preferences", "options", "configuration"]
-    ),
-    cmd!(
-        OpenKeybindings,
-        "general.openKeybindings",
-        "Keyboard Shortcuts",
-        General,
-        Some("ctrl-k ctrl-s"),
-        ["keybindings", "hotkeys", "rebind"]
-    ),
-    cmd!(
-        ShortcutCheatsheet,
-        "help.shortcuts",
-        "Keyboard Shortcut Reference",
-        General,
-        Some("ctrl-/"),
-        ["cheatsheet", "keybindings", "hotkeys", "help"]
-    ),
-    cmd!(
-        FileRecovery,
-        "general.fileRecovery",
-        "File Recovery",
-        General,
-        None,
-        ["recover", "interrupted", "restore", "crash"]
-    ),
-    cmd!(About, "help.about", "About", General, None, []),
-    cmd!(
-        OpenJobsPanel,
-        "general.openJobsPanel",
-        "Jobs Panel",
-        General,
-        None,
-        ["background jobs", "progress", "image generation"]
-    ),
-    cmd!(
-        ReportIssue,
-        "help.reportIssue",
-        "Report Issue",
-        General,
-        Some("alt-i"),
-        []
-    ),
-    cmd!(
-        OpenTerminal,
-        "general.openTerminal",
-        "Terminal Here",
-        General,
-        Some("ctrl-`"),
-        ["console", "shell", "command line", "cli"]
-    ),
-    cmd!(
-        InsertPathsIntoTerminal,
-        "general.insertPathsIntoTerminal",
-        "Insert Selected Paths into Terminal",
-        General,
-        Some("alt-t"),
-        []
-    ),
-    cmd!(
-        BookmarkCurrent,
-        "bookmarks.addCurrent",
-        "Bookmark Current Folder",
-        Bookmarks,
-        None,
-        ["favorites", "favourites", "pin", "star"]
-    ),
-    cmd!(
-        RemoveCurrentBookmark,
-        "bookmarks.removeCurrent",
-        "Remove Current Bookmark",
-        Bookmarks,
-        None,
-        ["unfavorite", "unpin", "unstar"]
-    ),
-    cmd!(
-        OpenPlugins,
-        "plugins.openSettings",
-        "Plugins",
-        Plugins,
-        None,
-        ["extensions", "packages", "add-ons"]
-    ),
-    cmd!(
-        InstallPlugin,
-        "plugins.installPackage",
-        "Install Plugin\u{2026}",
-        Plugins,
-        None,
-        ["teplugin", "package", "extension"]
     ),
 ];
 
@@ -1276,6 +1289,16 @@ pub fn is_git_graph_scoped(id: CommandId) -> bool {
         id,
         GitGraphRefresh | GitGraphSelectOlderOnLine | GitGraphSelectNewerOnLine | GitGraphUndo
     )
+}
+
+/// Whether the palette lists `id`. The WebView marks the palette's own
+/// command and Quick Open `hidden: true` (`general-commands.ts:472`,
+/// `:483`): `getCommandsByFrecency` and `getAvailableCommands`
+/// (`commands.svelte.ts:106-118`, `:166-170`) skip them, so neither row
+/// shows for an empty list or a query, although their keys still record a
+/// use (PX6-N1).
+pub fn listed_in_palette(id: CommandId) -> bool {
+    !matches!(id, CommandId::QuickOpen | CommandId::CommandPalette)
 }
 
 /// What started a command. The WebView's `executeCommand`
@@ -1684,7 +1707,7 @@ pub fn search_scored(
     let q = query.trim().to_lowercase();
     let candidates: Vec<(Hit, String, &str, String, &[&str])> = COMMANDS
         .iter()
-        .filter(|c| available(c.id))
+        .filter(|c| listed_in_palette(c.id) && available(c.id))
         .map(|c| {
             let shortcut = shortcut(c.id)
                 .map(|k| display_shortcut(&k))
@@ -2083,6 +2106,7 @@ mod tests {
         let rest: Vec<Hit> = empty[3..].iter().map(|(h, _)| *h).collect();
         let registry: Vec<Hit> = COMMANDS
             .iter()
+            .filter(|c| listed_in_palette(c.id))
             .map(|c| Hit::Command(c.id))
             .filter(|h| !matches!(h, Hit::Command(ZoomOut | ZoomReset | Rename)))
             .chain([Hit::Extra(0)])
@@ -2336,7 +2360,32 @@ mod tests {
     fn unmatched_tokens_filter_out_and_availability_is_respected() {
         assert!(search("zzzz", |_| true).is_empty());
         assert!(!search("paste", |id| id != CommandId::Paste).contains(&CommandId::Paste));
-        assert_eq!(search("   ", |_| true).len(), COMMANDS.len());
+        // Every command but the two the WebView hides (PX6-N1).
+        assert_eq!(search("   ", |_| true).len(), COMMANDS.len() - 2);
+    }
+
+    /// PX6-N1: `hidden: true` (`general-commands.ts:472`, `:483`) keeps
+    /// Quick Open and the palette out of the palette, for any query and
+    /// whatever their history.
+    #[test]
+    fn the_palette_hides_quick_open_and_itself() {
+        use crate::domain::frecency::Standing;
+        let used = |_: Hit| {
+            Some(Standing {
+                score: 9.0,
+                place: 0,
+            })
+        };
+        for q in ["", "quick open", "command palette", "ctrl+p", "general"] {
+            let hits: Vec<Hit> = search_scored(q, |_| true, |_| None, &[], used)
+                .into_iter()
+                .map(|(h, _)| h)
+                .collect();
+            for id in [CommandId::QuickOpen, CommandId::CommandPalette] {
+                assert!(!hits.contains(&Hit::Command(id)), "{q:?} lists {id:?}");
+            }
+        }
+        assert!(listed_in_palette(CommandId::Rename));
     }
 
     #[test]

@@ -1581,6 +1581,104 @@ fn a_long_palette_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
     }
 }
 
+/// PX6-N3: `.downvote-btn` (`QuickOpen.svelte:572-590`) is a 24px square
+/// with no padding, pulled 4px into the row's 12px gap (`margin-left:
+/// -4px`, `:580`): it ends at the row's 12px padding and starts 8px after
+/// the debug block. GPUI drew a 22px box (4px round the 14px glyph) a
+/// full 12px on, so the block and the name's column ended 2px short.
+#[gpui_kit::test]
+fn quick_open_downvote_is_a_24px_square_pulled_into_its_gap(cx: &mut TestAppContext) {
+    use common::layout::observed;
+    let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
+    for zoom in [100u32, 140, 175] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.0;
+        run(cx, &fx, CommandId::QuickOpen);
+        cx.simulate_input(fx.handle, "o");
+        cx.executor().advance_clock(Duration::from_millis(400));
+        settle(cx, &fx);
+        let els = cx
+            .update_window(fx.handle, |_, w, _| observed(w, "picker"))
+            .unwrap();
+        let find = |id: String| els.iter().find(|o| o.id() == id).map(|o| o.rect);
+        let mut checked = 0;
+        while let Some(row) = find(format!("picker-item-{checked}")) {
+            let k = checked;
+            let button = find(format!("quick-open-downvote-{k}")).expect("downvote");
+            let debug = find(format!("quick-open-debug-{k}")).expect("debug block");
+            let ctx = format!("{zoom}%, row {k}: row {row:?}, button {button:?}, debug {debug:?}");
+            assert!(
+                (button.width() - 24.0 * z).abs() <= 1.0
+                    && (button.height() - 24.0 * z).abs() <= 1.0,
+                "{ctx}: a 24px square"
+            );
+            assert!(
+                (row.x1 - 12.0 * z - button.x1).abs() <= 1.0,
+                "{ctx}: ends at the padding"
+            );
+            assert!(
+                (button.x0 - debug.x1 - 8.0 * z).abs() <= 1.0,
+                "{ctx}: 12px gap less the 4px pull"
+            );
+            checked += 1;
+        }
+        assert!(checked >= 2, "{zoom}%: rows for \"o\"");
+        press(cx, &fx, "escape");
+    }
+}
+
+/// PX6-N7: with nothing typed and no recents, `.no-results.hint`
+/// (`QuickOpen.svelte:374-375`, CSS `:611-620`) is 24px padding round a
+/// 14px line on the page's 1.5: 69px, 96.6 at 140%, where GPUI's rounded
+/// padding and line made 98 (the modal 2px taller). The header, hint and
+/// footer stack without gaps or overlap at each zoom.
+#[gpui_kit::test]
+fn quick_open_empty_hint_box_is_the_css_height(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = capture_fixture(cx, |_| {});
+    // Opening the fixture's folder made it a recent entry.
+    cx.update(|cx| AppState::update_store(cx, |s| s.clear_recent()));
+    for zoom in [100u32, 140, 175] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.0;
+        run(cx, &fx, CommandId::QuickOpen);
+        assert_eq!(
+            texts_of(cx, &fx, "picker-empty"),
+            ["Start typing to search files..."],
+            "{zoom}%: no recents, the hint; rows {:?}",
+            picker_labels(cx, &fx)
+        );
+        let header = Rect::of(get(cx, &fx, "picker-input-row"));
+        let empty = Rect::of(get(cx, &fx, "picker-empty"));
+        let footer = Rect::of(get(cx, &fx, "picker-footer"));
+        let card = Rect::of(get(cx, &fx, "picker"));
+        let ctx = format!("{zoom}%: header {header:?}, hint {empty:?}, footer {footer:?}");
+        assert!(
+            (empty.height() - 69.0 * z).abs() <= 0.5,
+            "{ctx}: the hint box is 69px"
+        );
+        assert!(
+            (empty.y0 - header.y1).abs() <= 0.5,
+            "{ctx}: under the header"
+        );
+        assert!(
+            (footer.y0 - empty.y1).abs() <= 0.5,
+            "{ctx}: the footer under it"
+        );
+        let surface = cx
+            .update_window(fx.handle, |_, w, _| {
+                layout::collect(w, "quick open", &["picker"], card, Axis::Y, |id| {
+                    matches!(id, "picker-input-row" | "picker-empty" | "picker-footer")
+                        .then_some(Role::Item)
+                })
+            })
+            .unwrap();
+        assert_eq!(surface.nodes.len(), 3, "{ctx}");
+        layout::assert_clean(&surface, &ctx);
+        press(cx, &fx, "escape");
+    }
+}
+
 /// The palette and Quick Open lists as layout surfaces (PX2-N4, N6, N7):
 /// rows inside the list and apart, spanning it less its 8px padding and,
 /// while the bar shows, its gutter; nothing under the scrollbar; each
@@ -2038,11 +2136,12 @@ fn in_row(b: Bounds<Pixels>, dx: f32, dy: f32) -> Point<Pixels> {
 #[gpui_kit::test]
 fn the_empty_palette_lists_used_commands_by_frecency(cx: &mut TestAppContext) {
     let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
-    // A fresh history: registry order, every row 0.
+    // A fresh history: registry order, every row 0. Opening the palette is
+    // a use, but the palette never lists itself (PX6-N1).
     run(cx, &fx, CommandId::CommandPalette);
     let fresh = picker_labels(cx, &fx);
     press(cx, &fx, "escape");
-    assert_eq!(fresh[0], "Command Palette", "opening it is a use too");
+    assert_eq!(fresh[0], "Open Recycle Bin", "{fresh:?}");
     // Toggle Hidden Files twice (by its key and from the palette), Toggle
     // Git Status Indicators once.
     run(cx, &fx, CommandId::ToggleHidden);
@@ -2054,30 +2153,26 @@ fn the_empty_palette_lists_used_commands_by_frecency(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::ToggleGitStatus);
     run(cx, &fx, CommandId::CommandPalette);
     let labels = picker_labels(cx, &fx);
-    // Command Palette has three uses now, Toggle Hidden Files two, Toggle
-    // Git Status one; each a moment ago, so ~1 point each.
+    // Toggle Hidden Files has two uses now, Toggle Git Status one; each a
+    // moment ago, so ~1 point each. Command Palette has three, unlisted.
     assert_eq!(
-        labels[..3],
-        [
-            "Command Palette",
-            "Toggle Hidden Files",
-            "Toggle Git Status Indicators"
-        ],
+        labels[..2],
+        ["Toggle Hidden Files", "Toggle Git Status Indicators"],
         "{labels:?}"
     );
+    assert_eq!(uses(cx, CommandId::CommandPalette), 3);
     let texts = |cx: &mut TestAppContext, ix: usize| -> Vec<String> {
         debug_lines(cx, &fx, format!("palette-debug-{ix}"))
             .into_iter()
             .map(|(t, _)| t)
             .collect()
     };
-    assert_eq!(texts(cx, 0), ["300", "frec:300"]);
-    assert_eq!(texts(cx, 1), ["200", "frec:200"]);
-    assert_eq!(texts(cx, 2), ["100", "frec:100"]);
-    assert_eq!(texts(cx, 3), ["0"]);
+    assert_eq!(texts(cx, 0), ["200", "frec:200"]);
+    assert_eq!(texts(cx, 1), ["100", "frec:100"]);
+    assert_eq!(texts(cx, 2), ["0"]);
     // The rest keep registry order after them.
-    let rest: Vec<&String> = fresh.iter().filter(|l| !labels[..3].contains(l)).collect();
-    assert_eq!(labels[3..].iter().collect::<Vec<_>>(), rest);
+    let rest: Vec<&String> = fresh.iter().filter(|l| !labels[..2].contains(l)).collect();
+    assert_eq!(labels[2..].iter().collect::<Vec<_>>(), rest);
     // A query adds `commandFrecencyPoints`: two uses are 20.
     cx.simulate_input(fx.handle, "hidden");
     settle(cx, &fx);
@@ -2090,6 +2185,49 @@ fn the_empty_palette_lists_used_commands_by_frecency(cx: &mut TestAppContext) {
     assert_eq!(lines[2], "frec:20");
     let total: u32 = lines[0].parse().unwrap();
     assert_eq!(lines[1], format!("fuzzy:{}", total - 20));
+    press(cx, &fx, "escape");
+}
+
+/// PX6-N1: `general.openQuickOpen` and `general.openCommandPalette` are
+/// `hidden: true` (`general-commands.ts:472`, `:483`), and both the empty
+/// list (`getCommandsByFrecency`, `commands.svelte.ts:106-118`) and a query
+/// (`getAvailableCommands`, `:166-170`) skip hidden commands. Their keys
+/// still record a use (`executeCommand` does not look at `hidden`), but
+/// the palette never shows either row, however often they run.
+#[gpui_kit::test]
+fn the_palette_never_lists_itself_or_quick_open(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    let palette = key_of(cx, CommandId::CommandPalette);
+    let quick_open = key_of(cx, CommandId::QuickOpen);
+    for _ in 0..3 {
+        cx.simulate_keystrokes(fx.handle, &quick_open);
+        settle(cx, &fx);
+        press(cx, &fx, "escape");
+    }
+    cx.simulate_keystrokes(fx.handle, &palette);
+    settle(cx, &fx);
+    assert_eq!(uses(cx, CommandId::CommandPalette), 1, "its key is a use");
+    assert_eq!(uses(cx, CommandId::QuickOpen), 3, "its key is a use");
+    let labels = picker_labels(cx, &fx);
+    assert_eq!(labels[0], "Open Recycle Bin", "{labels:?}");
+    for query in ["", "command palette", "quick open", "ctrl+shift+p"] {
+        cx.simulate_input(fx.handle, query);
+        settle(cx, &fx);
+        let labels = picker_labels(cx, &fx);
+        for hidden in ["Command Palette", "Quick Open"] {
+            assert!(
+                !labels.iter().any(|l| l == hidden),
+                "{query:?} lists {hidden}: {labels:?}"
+            );
+        }
+        cx.update_window(fx.handle, |_, w, cx| {
+            for _ in 0..query.len() {
+                w.press("backspace", cx);
+            }
+        })
+        .unwrap();
+        settle(cx, &fx);
+    }
     press(cx, &fx, "escape");
 }
 
@@ -2174,8 +2312,11 @@ fn only_a_key_or_the_palette_records_a_command_use(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_eq!(uses(cx, CommandId::CommandPalette), 1, "its key is a use");
     let labels = picker_labels(cx, &fx);
-    assert_eq!(labels[0], "Command Palette");
-    assert_ne!(labels[1], "Rename", "{labels:?}");
+    assert_eq!(labels[0], "Open Recycle Bin", "{labels:?}");
+    assert!(
+        !labels.contains(&"Command Palette".to_string()),
+        "{labels:?}"
+    );
     press(cx, &fx, "escape");
 
     // Rename by its key, then from the palette: two uses.
@@ -2218,6 +2359,57 @@ fn only_a_key_or_the_palette_records_a_command_use(cx: &mut TestAppContext) {
         "refused: Quick Open is a window modal"
     );
     press(cx, &fx, "escape");
+}
+
+/// PX6-N2, the parity scene `palette-toggles`: "toggle" scores every
+/// "Toggle ..." label alike (`scoreCommand`, 150 + 30), so the rows keep
+/// the WebView's registry order (`registerAllCommands`); the WebView's
+/// list holds "Toggle Files Sidebar (Bookmarks & Recent)"
+/// (`view-commands.ts:182-195`); and a fresh profile shows the new default
+/// chords, as the WebView's fresh profile does.
+#[gpui_kit::test]
+fn the_toggle_query_lists_the_webviews_rows_in_its_order(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    run(cx, &fx, CommandId::CommandPalette);
+    cx.simulate_input(fx.handle, "toggle");
+    settle(cx, &fx);
+    let labels = picker_labels(cx, &fx);
+    // The WebView's first rows for "toggle", from its registry.
+    assert_eq!(
+        labels[..10],
+        [
+            "Toggle Miller Columns",
+            "Toggle Source Control Panel",
+            "Toggle Files Sidebar (Bookmarks & Recent)",
+            "Toggle Dark/Light Theme",
+            "Toggle Terminal",
+            "Toggle Floating Islands Layout",
+            "Toggle Sidebar",
+            "Toggle Hidden Files",
+            "Toggle Window Controls",
+            "Toggle Address Bar",
+        ],
+        "{labels:?}"
+    );
+    let chips = |cx: &mut TestAppContext, ix: usize| texts_of(cx, &fx, ("picker-item", ix));
+    for (ix, chord) in [(0, "Ctrl+Shift+E"), (1, "Ctrl+Shift+G"), (6, "Ctrl+B")] {
+        let texts = chips(cx, ix);
+        assert!(texts.iter().any(|t| t == chord), "row {ix}: {texts:?}");
+        assert!(
+            !texts.iter().any(|t| t.contains("then")),
+            "row {ix}: {texts:?}"
+        );
+    }
+    // The Files Sidebar row has no chord and no badge, and runs as the
+    // sidebar toggle: the WebView's only sidebar view is Files.
+    assert!(texts_of(cx, &fx, ("palette-toggle", 2usize)).is_empty());
+    let shown = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_sidebar);
+    let before = shown(cx);
+    for _ in 0..2 {
+        press(cx, &fx, "down");
+    }
+    press(cx, &fx, "enter");
+    assert_eq!(shown(cx), !before, "ran Toggle Files Sidebar");
 }
 
 /// PQO-R2 (`CommandPalette.svelte:208-211`): a toggle's row shows ON or

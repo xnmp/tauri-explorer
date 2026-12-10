@@ -23,7 +23,7 @@ repo="$(cd "$crate/../../.." && pwd)"
 target="${PARITY_TARGET:-$repo/target-parity}"
 out="${PARITY_OUT:-$target/reports/$(date +%F-%H%M%S)}"
 
-for tool in cage grim wtype dbus-run-session gcc wayland-scanner pkg-config uv; do
+for tool in cage grim wtype dbus-run-session bwrap gcc wayland-scanner pkg-config uv; do
   command -v "$tool" >/dev/null || { echo "parity: missing $tool" >&2; exit 2; }
 done
 

@@ -7,6 +7,11 @@ Everything that keeps the harness off the user's screen lives here:
 * a headless `cage` with its own XDG_RUNTIME_DIR is the only display;
 * every app runs under `dbus-run-session` on a private bus with no
   activatable services, and with private XDG config/data/cache/state dirs;
+* every app runs in a `bwrap` mount namespace (`Sandbox.jail`) that shows
+  only the system's read-only trees, a private /tmp and /run, the sandbox
+  root and the app's binary, so trash discovery, which walks every mount,
+  sees no topdir trash of the user's (HARNESS-T1); `assert_jailed` checks
+  each app process's mounts and aborts the run otherwise;
 * `LeakMonitor` re-reads the user's Hyprland client list every second and
   kills this process tree on the first sign of a leaked window;
 * this process is a child subreaper, and every child carries a run token
@@ -221,6 +226,62 @@ def assert_private_env(env: dict[str, str], runtime_dir: Path, socket: str | Non
             raise SafetyAbort(f"child env {key}={value!r} is not private")
 
 
+# System trees an app may see, read-only, inside its jail: the OS, its
+# configuration and caches (NixOS keeps the store and the driver links under
+# /nix and /run). Nothing under the user's home or another user mount.
+JAIL_RO = ("/usr", "/etc", "/nix", "/var/cache/fontconfig", "/var/lib/dbus", "/run/current-system",
+           "/run/opengl-driver")
+JAIL_TOP_LINKS = ("/bin", "/sbin", "/lib", "/lib64")
+# Kernel filesystems, whose submounts are the kernel's, not the user's.
+JAIL_KERNEL = ("/proc", "/dev", "/sys")
+# Private, empty and writable inside the jail.
+JAIL_TMPFS = ("/tmp", "/var/tmp", "/run")
+
+
+def _mount_points(pid: int) -> list[tuple[str, str]]:
+    """(mount point, fs type) of every mount process `pid` sees."""
+    out = []
+    for line in Path(f"/proc/{pid}/mountinfo").read_text().splitlines():
+        left, _, right = line.partition(" - ")
+        point = left.split()[4].encode().decode("unicode_escape")
+        out.append((point, right.split()[0]))
+    return out
+
+
+def _under(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def assert_jailed(pids: list[int], sandbox_root: Path, binaries: list[Path]) -> None:
+    """Every app process runs in a mount namespace that shows only the
+    jail's mounts (HARNESS-T1): not ours, /tmp a fresh tmpfs, and no mount
+    the jail did not make, so no user mount and no topdir trash of the
+    user's. Fails closed."""
+    if not pids:
+        raise SafetyAbort("jail check: no app process to check")
+    ours = os.readlink("/proc/self/ns/mnt")
+    allowed_exact = {"/", str(sandbox_root), *(str(b) for b in binaries), *JAIL_TMPFS, *JAIL_RO}
+    checked = 0
+    for pid in pids:
+        try:
+            ns = os.readlink(f"/proc/{pid}/ns/mnt")
+            mounts = _mount_points(pid)
+        except OSError:
+            continue  # exited since it was listed
+        checked += 1
+        if ns == ours:
+            raise SafetyAbort(f"jail check: pid {pid} shares the harness's mount namespace (bwrap missing?)")
+        fstype = {point: fs for point, fs in mounts}
+        if fstype.get("/tmp") != "tmpfs":
+            raise SafetyAbort(f"jail check: pid {pid} sees /tmp as {fstype.get('/tmp')!r}, not a private tmpfs")
+        for point, _fs in mounts:
+            if point in allowed_exact or any(_under(point, k) for k in (*JAIL_KERNEL, *JAIL_RO)):
+                continue
+            raise SafetyAbort(f"jail check: pid {pid} sees an unexpected mount {point!r}")
+    if not checked:
+        raise SafetyAbort("jail check: every app process exited before it could be checked")
+
+
 @dataclass
 class Sandbox:
     root: Path
@@ -311,6 +372,35 @@ class Sandbox:
         assert_private_env(env, self.run, socket)
         return env
 
+    def jail(self, argv: list[str], binary: Path) -> list[str]:
+        """`argv` under bwrap (HARNESS-T1): a mount namespace holding the
+        system's read-only trees, a private /tmp, /var/tmp and /run, the
+        sandbox root (so its private XDG dirs, runtime dir with the cage and
+        D-Bus sockets, fixtures and stubs keep their paths) and `binary`.
+
+        The user's home and every user mount (a cloud drive, /data, the real
+        /tmp with its `.Trash-$UID`) are absent, so trash discovery finds only
+        the sandbox's home trash. Only the mount namespace is new: PIDs,
+        network and the environment (tokens included) are unchanged, so
+        `tagged` and the kills still find every process."""
+        root = str(self.root.resolve())
+        args = ["bwrap", "--die-with-parent"]
+        for top in JAIL_TOP_LINKS:
+            if os.path.islink(top):
+                args += ["--symlink", os.readlink(top), top]
+            elif os.path.isdir(top):
+                args += ["--ro-bind", top, top]
+        args += ["--proc", "/proc", "--dev", "/dev", "--dev-bind-try", "/dev/dri", "/dev/dri",
+                 "--ro-bind", "/sys", "/sys"]
+        for path in JAIL_TMPFS:
+            args += ["--tmpfs", path]
+        for path in JAIL_RO:
+            args += ["--ro-bind-try", path, path]
+        binary = binary.resolve()
+        args += ["--bind", root, root, "--ro-bind", str(binary), str(binary), "--chdir", str(self.home),
+                 "--"]
+        return args + argv
+
     def spawn(self, argv: list[str], env: dict[str, str], log_name: str) -> subprocess.Popen:
         assert_private_env(env, self.run, env.get("WAYLAND_DISPLAY"))
         log = open(self.logs / log_name, "ab")
@@ -335,6 +425,7 @@ class Compositor:
         self.width, self.height = width, height
         self.proc: subprocess.Popen | None = None
         self.socket: str | None = None
+        self.held: InputHold | None = None
 
     def __enter__(self) -> "Compositor":
         try:
@@ -384,7 +475,23 @@ class Compositor:
     def env(self, extra: dict[str, str] | None = None, launch: str | None = None) -> dict[str, str]:
         return self.sb.child_env(self.socket, extra, launch)
 
+    def hold_input(self, launch: str) -> "InputHold":
+        """Start the scene's held keyboard and pointer (TILES-R1), tagged
+        with the app's launch token so `kill_launch` ends it with the app."""
+        if self.held is None:
+            self.held = InputHold(self, launch)
+        return self.held
+
+    def release_input(self) -> None:
+        if self.held is not None:
+            self.held.close()
+            self.held = None
+
     def ctl(self, *args: str) -> None:
+        if args[0] == "pointer" and self.held is not None:
+            # The scene's one pointer: no device churn between steps.
+            self.held.pointer(*args[1:])
+            return
         if args[0] == "pointer":
             args = ("pointer", str(self.width), str(self.height), *args[1:])
         subprocess.run([str(self.parityctl), *args], env=self.env(), check=True, timeout=30,
@@ -402,9 +509,85 @@ class Compositor:
         return out.read_bytes()
 
     def __exit__(self, *exc) -> None:
+        self.release_input()
         if getattr(self, "launch", None) and self.proc is not None:
             kill_launch(self.launch, self.proc.pid)
             self.proc = None
+
+
+class InputHold:
+    """`parityctl hold`: one virtual keyboard and one virtual pointer for a
+    whole scene (TILES-R1).
+
+    The cage has no input devices of its own, so each one-shot wtype or
+    `parityctl pointer` call used to be the seat's only keyboard or pointer:
+    when it exited the seat lost that capability and wlroots sent
+    wl_keyboard.leave / wl_pointer.leave. GPUI's window then went inactive
+    (no caret) and dropped motion until a new enter. The hold keeps both
+    capabilities; wtype still types (its own keymap), and every pointer step
+    runs on the held pointer through the hold's stdin.
+
+    Started after the app maps, killed by PID with the app: it carries the
+    app's launch token, and `close` ends it by its own PID.
+    """
+
+    def __init__(self, comp: Compositor, launch: str):
+        self.comp = comp
+        env = comp.env(launch=launch)
+        assert_private_env(env, comp.sb.run, comp.socket)
+        self.log = open(comp.sb.logs / "parityctl-hold.log", "ab")
+        self.proc = subprocess.Popen(
+            [str(comp.parityctl), "hold", str(comp.width), str(comp.height)],
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self.log,
+            text=True,
+            bufsize=1,
+            start_new_session=True,
+            close_fds=True,
+            preexec_fn=_die_with_parent,
+        )
+        self._expect("ready", timeout=10)
+        # A new pointer enters the window wherever cage's cursor sits (the
+        # middle of the 1280x720 output cage started with), which would
+        # hover a row in scenes without pointer steps. Park it on the
+        # bottom-right pixel, the status bar's end, where neither app has a
+        # hover target.
+        self.pointer("move", str(comp.width - 1), str(comp.height - 1))
+
+    def _expect(self, word: str, timeout: float) -> None:
+        import select
+
+        assert self.proc.stdout is not None
+        ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
+        line = self.proc.stdout.readline().strip() if ready else ""
+        if line != word:
+            code = self.proc.poll()
+            raise RuntimeError(f"parityctl hold: expected {word!r}, got {line!r} (exit {code}); "
+                               "see logs/parityctl-hold.log")
+
+    def pointer(self, *ops: str) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(" ".join(ops) + "\n")
+        self.proc.stdin.flush()
+        self._expect("ok", timeout=30)
+
+    def close(self) -> None:
+        try:
+            if self.proc.stdin is not None:
+                self.proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+        kill_pids(lambda: [self.proc.pid] if _alive(self.proc.pid) else [])
+        _reap([self.proc.pid])
+        if self.proc.stdout is not None:
+            self.proc.stdout.close()
+        self.log.close()
 
 
 def capture_digest(path: Path) -> str:

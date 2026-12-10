@@ -33,8 +33,8 @@ import fixtures  # noqa: E402
 import locate  # noqa: E402
 import scenes as scene_defs  # noqa: E402
 from sandbox import (  # noqa: E402
-    Compositor, LeakMonitor, Sandbox, SafetyAbort, become_subreaper, capture_digest, kill_launch, kill_pids, kill_tree,
-    reap_orphans, tagged,
+    Compositor, LeakMonitor, Sandbox, SafetyAbort, assert_jailed, become_subreaper, capture_digest, kill_launch,
+    kill_pids, kill_tree, reap_orphans, tagged,
 )
 
 CRATE = HERE.parents[1]
@@ -80,6 +80,18 @@ def write_profile(sb: Sandbox, settings: dict, fixture_root: Path) -> None:
     (cfg / "gpui-state.json").write_text(json.dumps({"bookmarks": [str(p) for p in marks]}))
 
 
+def seed_trash(sb: Sandbox, names: list[str], fixture_root: Path) -> None:
+    """Entries in the sandbox's home trash (freedesktop layout), as if each
+    had been trashed from the fixture root. The fixture itself is untouched."""
+    trash = sb.xdg["data"] / "Trash"
+    (trash / "files").mkdir(parents=True, exist_ok=True)
+    (trash / "info").mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (trash / "files" / name).write_text(f"{name}: a trashed parity fixture\n")
+        (trash / "info" / f"{name}.trashinfo").write_text(
+            f"[Trash Info]\nPath={fixture_root / name}\nDeletionDate=2026-12-01T10:00:00\n")
+
+
 def app_command(app: str, binary: Path, sb: Sandbox, start: Path) -> tuple[list[str], dict[str, str]]:
     if app == "webview":
         extra = {
@@ -93,7 +105,15 @@ def app_command(app: str, binary: Path, sb: Sandbox, start: Path) -> tuple[list[
     # trailing sleep keeps dbus-run-session, and so the private bus, alive.
     argv = ["dbus-run-session", "--config-file", str(sb.dbus_config), "--",
             "/bin/sh", "-c", '"$0" "$@"; exec /usr/bin/sleep 100000', str(binary), str(start)]
-    return argv, extra
+    # In the bwrap jail (HARNESS-T1): trash discovery walks every mount, and
+    # outside it both apps listed the user's real topdir trashes.
+    return sb.jail(argv, binary), extra
+
+
+def check_jail(sb: Sandbox, launch: str, binary: Path) -> None:
+    """Every process of this launch but bwrap itself runs in the jail."""
+    pids = [pid for pid in tagged("PARITY_LAUNCH", launch) if _comm(pid) != "bwrap"]
+    assert_jailed(pids, sb.root.resolve(), [binary.resolve()])
 
 
 def is_blank(png: Path) -> bool:
@@ -121,6 +141,59 @@ def caret_only(a: Path, b: Path) -> bool:
     if len(xs) == 0:
         return True
     return int(xs.max() - xs.min()) < 6 and int(ys.max() - ys.min()) < 60
+
+
+def _changed_box(a: Path, b: Path):
+    import numpy as np
+    from PIL import Image
+
+    x = np.asarray(Image.open(a).convert("RGB"), dtype=np.int16)
+    y = np.asarray(Image.open(b).convert("RGB"), dtype=np.int16)
+    ys, xs = np.nonzero(np.abs(x - y).max(-1) > 8)
+    if len(xs) == 0:
+        return None
+    return int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+
+
+def caret_ink(png: Path, box) -> float:
+    """How far the pixels inside `box` stand out from the columns just
+    beside it: high with a caret drawn there, low over plain background."""
+    import numpy as np
+    from PIL import Image
+
+    img = np.asarray(Image.open(png).convert("RGB"), dtype=np.int16)
+    x0, x1, y0, y1 = box
+    h, w = img.shape[:2]
+    side = [c for c in (x0 - 3, x1 + 3) if 0 <= c < w]
+    if not side:
+        return 0.0
+    ring = img[y0:y1 + 1, side].reshape(-1, 3).mean(0)
+    return float(np.abs(img[y0:y1 + 1, x0:x1 + 1] - ring).max(-1).mean())
+
+
+def caret_on(comp: Compositor, scratch: Path, shot: Path, span: float = 1.3, step: float = 0.2) -> Path:
+    """The settled capture with any blinking caret in its drawn phase.
+
+    Two identical captures can both fall in a caret's hidden phase, and a
+    window whose caret blinks (GPUI's, now that the held keyboard keeps it
+    active: TILES-R1) would then be captured with or without its caret by
+    chance. Watch for longer than one blink cycle; if a capture differs from
+    the settled one only by a caret, keep whichever shows the caret."""
+    chosen = scratch / "caret-on.png"
+    shutil.copyfile(shot, chosen)
+    for i in range(int(span / step)):
+        time.sleep(step)
+        probe = scratch / "caret-probe.png"
+        comp.capture(probe)
+        box = _changed_box(chosen, probe)
+        if box is None:
+            continue
+        if not caret_only(chosen, probe):
+            break  # not a caret: the settled capture stands
+        if caret_ink(probe, box) > caret_ink(chosen, box):
+            shutil.copyfile(probe, chosen)
+        break
+    return chosen
 
 
 def wait_stable(comp: Compositor, scratch: Path, min_wait: float, timeout: float,
@@ -283,6 +356,7 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
     settings = {**base, **scene.get("settings", {}), **scene.get(f"settings_{app}", {})}
     sb.reset_profile()
     write_profile(sb, settings, fixture_root)
+    seed_trash(sb, scene.get("trash", []), fixture_root)
     start = fixture_root / scene.get("path", ".")
     steps = scene.get(app, scene.get("steps", []))
     result = {"scene": scene["name"], "app": app, "size": [w, h]}
@@ -301,6 +375,10 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
         try:
             boot, booted = wait_stable(comp, scratch, scene.get("boot_wait", 3.0), 45)
             monitor.check()
+            check_jail(sb, launch, binary)
+            # The app has mapped: from here one keyboard and one pointer
+            # stay on the seat until the app is killed (TILES-R1).
+            comp.hold_input(launch)
             # The theme check reads the window before any overlay dims it.
             if theme_vars is None:
                 theme_ok, theme_detail = False, f"theme {theme!r} not found in the user's themes or the app's"
@@ -310,6 +388,8 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
             for step in steps:
                 run_step(comp, step, scratch, targets)
             shot, settled = wait_stable(comp, scratch, scene.get("final_wait", 1.0), 12)
+            if settled:
+                shot = caret_on(comp, scratch, shot)
             monitor.check()
             if scene.get("verify") == "selected-row":
                 targets.verify_selected_row(shot)
@@ -328,6 +408,7 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
             shutil.copyfile(shot, out)
             result["capture"] = out.name
         finally:
+            comp.release_input()
             kill_launch(launch, proc.pid)
             reap_orphans()
     return result
@@ -341,13 +422,22 @@ def dry_run(sb: Sandbox, parityctl: Path, gpui: Path, fixture_root: Path, out_di
         launch = uuid.uuid4().hex
         proc = sb.spawn(argv, comp.env(extra, launch), "dryrun-gpui.log")
         try:
-            for _ in range(5):
+            # The real run's path: the app in its jail, then the held input.
+            time.sleep(2)
+            monitor.check()
+            check_jail(sb, launch, gpui)
+            print("dry run jail: the app's mounts are the jail's")
+            comp.hold_input(launch)
+            comp.ctl("pointer", "move", "800", "500")
+            print("dry run hold: keyboard and pointer held, a pointer step answered")
+            for _ in range(3):
                 time.sleep(1)
                 monitor.check()
             shot = out_dir / "dryrun.png"
             comp.capture(shot)
             print(f"dry run capture: {shot} blank={is_blank(shot)}")
         finally:
+            comp.release_input()
             kill_launch(launch, proc.pid)
 
 

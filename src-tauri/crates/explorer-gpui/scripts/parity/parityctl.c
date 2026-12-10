@@ -9,21 +9,40 @@
 //                                      (zwlr_virtual_pointer_v1), where OP is
 //                                      move X Y | click left|right | down B |
 //                                      up B | dblclick | scroll DY | sleep MS
+//   parityctl hold W H                 hold one virtual keyboard
+//                                      (zwp_virtual_keyboard_v1) and one
+//                                      virtual pointer for a whole scene, and
+//                                      run pointer OP lines read from stdin
+//                                      on that pointer ("ok"/"err" per line)
+//
+// Why hold (TILES-R1): the cage has no input devices but the virtual ones,
+// so when a one-shot wtype or `parityctl pointer` exits, the seat loses its
+// keyboard or pointer capability and wlroots sends wl_keyboard.leave or
+// wl_pointer.leave. GPUI's Wayland window is active only while it holds
+// keyboard focus (no caret otherwise) and ignores motion until a new enter.
+// A held keyboard and pointer keep both capabilities for the scene.
 //
 // It connects only to $WAYLAND_DISPLAY, which run_parity.py sets to the
 // private cage socket and never to the user's session.
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
+#include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
+#include <unistd.h>
 #include <linux/input-event-codes.h>
 #include <wayland-client.h>
 #include "wlr-output-management-unstable-v1-client-protocol.h"
 #include "wlr-virtual-pointer-unstable-v1-client-protocol.h"
+#include "virtual-keyboard-unstable-v1-client-protocol.h"
 
 static struct zwlr_output_manager_v1 *manager;
 static struct zwlr_virtual_pointer_manager_v1 *vpm;
+static struct zwp_virtual_keyboard_manager_v1 *vkm;
+static struct wl_seat *seat;
 static struct zwlr_output_head_v1 *heads[16];
 static int head_count;
 static uint32_t serial;
@@ -74,6 +93,10 @@ static void global(void *d, struct wl_registry *r, uint32_t name, const char *if
         manager = wl_registry_bind(r, name, &zwlr_output_manager_v1_interface, 1);
     else if (strcmp(iface, zwlr_virtual_pointer_manager_v1_interface.name) == 0)
         vpm = wl_registry_bind(r, name, &zwlr_virtual_pointer_manager_v1_interface, 1);
+    else if (strcmp(iface, zwp_virtual_keyboard_manager_v1_interface.name) == 0)
+        vkm = wl_registry_bind(r, name, &zwp_virtual_keyboard_manager_v1_interface, 1);
+    else if (strcmp(iface, wl_seat_interface.name) == 0 && !seat)
+        seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
 }
 static void global_remove(void *d, struct wl_registry *r, uint32_t name) {}
 static const struct wl_registry_listener reg_listener = {global, global_remove};
@@ -114,9 +137,9 @@ static int set_mode(struct wl_display *dpy, int w, int h) {
     return 0;
 }
 
-static int run_pointer(struct wl_display *dpy, int w, int h, int argc, char **argv) {
-    if (!vpm) { fprintf(stderr, "parityctl: no zwlr_virtual_pointer_manager_v1\n"); return 2; }
-    struct zwlr_virtual_pointer_v1 *p = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vpm, NULL);
+// Runs pointer OPs on `p`; returns 0, or 2 on a bad op.
+static int pointer_ops(struct wl_display *dpy, struct zwlr_virtual_pointer_v1 *p, int w, int h,
+                       int argc, char **argv) {
     for (int i = 0; i < argc; i++) {
         const char *op = argv[i];
         if (strcmp(op, "move") == 0 && i + 2 < argc) {
@@ -160,14 +183,102 @@ static int run_pointer(struct wl_display *dpy, int w, int h, int argc, char **ar
         }
         wl_display_roundtrip(dpy);
     }
+    return 0;
+}
+
+static int run_pointer(struct wl_display *dpy, int w, int h, int argc, char **argv) {
+    if (!vpm) { fprintf(stderr, "parityctl: no zwlr_virtual_pointer_manager_v1\n"); return 2; }
+    struct zwlr_virtual_pointer_v1 *p = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vpm, NULL);
+    int rc = pointer_ops(dpy, p, w, h, argc, argv);
     zwlr_virtual_pointer_v1_destroy(p);
     wl_display_roundtrip(dpy);
+    return rc;
+}
+
+// The held keyboard never types (wtype does, with its own keymap); it only
+// keeps the seat's keyboard capability. A keyboard must still carry a
+// keymap before the compositor hands it to clients: the plain US layout.
+static const char KEYMAP[] =
+    "xkb_keymap {\n"
+    "  xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n"
+    "  xkb_types { include \"complete\" };\n"
+    "  xkb_compat { include \"complete\" };\n"
+    "  xkb_symbols { include \"pc+us+inet(evdev)\" };\n"
+    "};\n";
+
+static int upload_keymap(struct zwp_virtual_keyboard_v1 *kb) {
+    size_t size = sizeof(KEYMAP);  // the trailing NUL included, as xkbcommon expects
+    int fd = memfd_create("parityctl-keymap", MFD_CLOEXEC);
+    if (fd < 0) return -1;
+    if (write(fd, KEYMAP, size) != (ssize_t)size) { close(fd); return -1; }
+    zwp_virtual_keyboard_v1_keymap(kb, WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1, fd, size);
+    close(fd);
     return 0;
+}
+
+// Splits `line` on whitespace into at most `max` words.
+static int split_words(char *line, char **words, int max) {
+    int n = 0;
+    for (char *tok = strtok(line, " \t\r\n"); tok && n < max; tok = strtok(NULL, " \t\r\n")) words[n++] = tok;
+    return n;
+}
+
+static int run_hold(struct wl_display *dpy, int w, int h) {
+    if (!vpm || !vkm || !seat) {
+        fprintf(stderr, "parityctl: hold needs zwlr_virtual_pointer_manager_v1, "
+                        "zwp_virtual_keyboard_manager_v1 and wl_seat\n");
+        return 2;
+    }
+    struct zwp_virtual_keyboard_v1 *kb = zwp_virtual_keyboard_manager_v1_create_virtual_keyboard(vkm, seat);
+    if (upload_keymap(kb) != 0) { fprintf(stderr, "parityctl: keymap upload failed\n"); return 2; }
+    struct zwlr_virtual_pointer_v1 *p = zwlr_virtual_pointer_manager_v1_create_virtual_pointer(vpm, seat);
+    if (wl_display_roundtrip(dpy) == -1) return 2;
+    printf("ready\n");
+    fflush(stdout);
+    // One command line at a time. Between lines, keep reading the display so
+    // the compositor's events never back up; stdin's EOF (the harness closed
+    // the pipe or died) ends the hold.
+    char line[4096];
+    size_t len = 0;
+    int rc = 0;
+    struct pollfd fds[2] = {{STDIN_FILENO, POLLIN, 0}, {wl_display_get_fd(dpy), POLLIN, 0}};
+    for (;;) {
+        wl_display_flush(dpy);
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            rc = 2;
+            break;
+        }
+        if (fds[1].revents & (POLLERR | POLLHUP)) { rc = 2; break; }
+        if ((fds[1].revents & POLLIN) && wl_display_dispatch(dpy) == -1) { rc = 2; break; }
+        if (!(fds[0].revents & (POLLIN | POLLHUP))) continue;
+        ssize_t got = read(STDIN_FILENO, line + len, sizeof(line) - 1 - len);
+        if (got <= 0) break;
+        len += (size_t)got;
+        line[len] = '\0';
+        char *nl;
+        while ((nl = strchr(line, '\n')) != NULL) {
+            *nl = '\0';
+            char *words[256];
+            int n = split_words(line, words, 256);
+            int op_rc = n > 0 ? pointer_ops(dpy, p, w, h, n, words) : 0;
+            fputs(op_rc == 0 ? "ok\n" : "err\n", stdout);
+            fflush(stdout);
+            size_t used = (size_t)(nl - line) + 1;
+            memmove(line, nl + 1, len - used + 1);
+            len -= used;
+        }
+        if (len == sizeof(line) - 1) { fprintf(stderr, "parityctl: command line too long\n"); rc = 2; break; }
+    }
+    zwlr_virtual_pointer_v1_destroy(p);
+    zwp_virtual_keyboard_v1_destroy(kb);
+    wl_display_roundtrip(dpy);
+    return rc;
 }
 
 int main(int argc, char **argv) {
     if (argc < 4) {
-        fprintf(stderr, "usage: parityctl mode W H | parityctl pointer W H OP...\n");
+        fprintf(stderr, "usage: parityctl mode W H | parityctl pointer W H OP... | parityctl hold W H\n");
         return 2;
     }
     if (!getenv("WAYLAND_DISPLAY") || getenv("HYPRLAND_INSTANCE_SIGNATURE")) {
@@ -182,6 +293,7 @@ int main(int argc, char **argv) {
     int w = atoi(argv[2]), h = atoi(argv[3]);
     int rc = strcmp(argv[1], "mode") == 0 ? set_mode(dpy, w, h)
            : strcmp(argv[1], "pointer") == 0 ? run_pointer(dpy, w, h, argc - 4, argv + 4)
+           : strcmp(argv[1], "hold") == 0 ? run_hold(dpy, w, h)
            : 2;
     wl_display_disconnect(dpy);
     return rc;

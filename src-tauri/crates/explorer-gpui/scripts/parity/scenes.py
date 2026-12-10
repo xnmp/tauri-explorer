@@ -7,14 +7,17 @@ A scene is a dict:
   size        (w, h) of the headless output, so of the maximized window
   path        start folder, relative to the fixture root
   settings    settings.json overrides on top of the user's settings + BASE
+  trash       names of files seeded into the sandbox's home trash (empty
+              otherwise), each with a .trashinfo naming the fixture root
   steps       input for both apps, or per-app lists under "webview"/"gpui";
               None for an app means "not reachable" (why_<app> says why)
   notes       what to look at
 
 Steps: ("key", chord...) through wtype ("ctrl+shift+p", "Return");
 ("type", text); ("wait", s); ("settle", timeout) waits for two identical
-captures; ("pointer", op...) through parityctl (move X Y, click left|right,
-dblclick, scroll DY, sleep MS), in output pixels; ("click_selected", button)
+captures; ("pointer", op...) on the scene's one held pointer (`parityctl
+hold`: move X Y, click left|right, dblclick, scroll DY, sleep MS), in output
+pixels, starting from the bottom-right pixel where it is parked; ("click_selected", button)
 and ("click_preview", button) click a target found in a probe capture of the
 app itself (`locate.py`). `verify="selected-row"` fails the scene if the
 click moved the selection.
@@ -673,22 +676,24 @@ scene("sidebar-row-menu", "Sidebar: a Bookmarks row's menu", settings=KIT_B,
       why_webview="The WebView's sidebar rows have no context menu (hover x buttons); GPUI-only, drawn "
                   "as the file menu.",
       notes="KIT-5: the row's one action in the file menu's chrome.")
-# The Recycle Bin rows' menu has no scene: the private trash is empty and a
-# scene must not change the fixture (`tests/ui_trash.rs` covers it). The
-# empty bin's background menu needs no entries (KIT-B-R1).
-# Disabled (HARNESS-T1): the apps list every mount's topdir trash
-# (/tmp/.Trash-$UID, a cloud mount's), not only the sandbox's, so this scene
-# showed the user's real trashed files and a misplaced click could restore or
-# delete them. Re-enable once the apps run in a mount namespace that hides them.
+# The bin's trash is the sandbox's home trash (XDG_DATA_HOME/Trash), reset
+# for every launch; a scene's `trash` names entries seeded into it (never
+# the fixture's files, which stay where they are). The apps run in the
+# harness's bwrap jail (HARNESS-T1), so no topdir trash of the user's
+# (/tmp/.Trash-$UID, a cloud mount's) is visible: before the jail both apps
+# listed the user's real trashed files here.
 scene("bin-background-menu", "Recycle Bin: background menu", settings=KIT_B,
-      webview=None, gpui=None,
-      why_webview="Disabled until the harness isolates the trash (HARNESS-T1).",
-      why_gpui="Disabled until the harness isolates the trash (HARNESS-T1).",
       steps=palette("Open Recycle Bin") + [("wait", 1.0),
                                            ("pointer", "move", "1000", "600", "click", "right"),
                                            ("wait", 1.0)],
       notes="KIT-B-R1: a right press in the empty bin opens the file menu's card with only 'Open in "
             "System File Manager' and its external-link glyph (trash.open-system), at the pointer.")
+scene("bin-row-shift-f10", "Recycle Bin: Shift+F10 on a row", settings=KIT_B,
+      trash=["old-draft.txt"],
+      steps=palette("Open Recycle Bin") + [("wait", 1.0), ("key", "Down"), ("wait", 0.6),
+                                           ("key", "shift+F10"), ("wait", 1.0)],
+      notes="KIT-B-R3: one seeded entry; Down puts the cursor on it and Shift+F10 opens its menu at "
+            "WebKit's keyboard anchor for the focused row (its left edge, 1px above its bottom).")
 scene("settings-slider", "Settings: Preview font size slider",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "preview font"), ("wait", 1.5)],
       notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "

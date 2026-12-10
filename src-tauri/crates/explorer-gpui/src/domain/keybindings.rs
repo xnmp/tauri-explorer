@@ -725,7 +725,7 @@ mod tests {
             .into_iter()
             .filter(|(_, k)| k == "alt-m t")
             .map(|(id, _)| id)
-            .last();
+            .next_back();
         assert_eq!(last, Some(OpenTerminal));
     }
 

@@ -4471,8 +4471,16 @@ impl PaneView {
                         .with_size(tk.px(48.))
                         .text_color(tk.c(|t| t.text_tertiary)),
                 )
-                .child(div().text_size(tk.px(14.)).child(title.to_string()))
-                .children(body.map(|b| div().text_size(tk.px(12.)).child(b)))
+                .child(
+                    div()
+                        .text_size(tk.px(14.))
+                        .child(SharedString::from(title.to_string()).test_text(title.to_string())),
+                )
+                .children(body.map(|b| {
+                    div()
+                        .text_size(tk.px(12.))
+                        .child(SharedString::from(b.clone()).test_text(b))
+                }))
                 .when(back, |d| {
                     d.child(
                         gpui_kit::component::button::Button::new("go-back")
@@ -4491,7 +4499,10 @@ impl PaneView {
         };
         if let Some(err) = self.state.error() {
             let body = match err {
-                LoadError::NotFound => "The folder does not exist.".to_string(),
+                // The listing's own error names the path (`Path not
+                // found: …`, explorer-core's `CoreError::NotFound`), as the
+                // WebView's `.error-message` shows it.
+                LoadError::NotFound => format!("Path not found: {}", self.state.path()),
                 LoadError::Other(m) => m.clone(),
             };
             return Some(msg(err.title(), Some(body), true, cx));

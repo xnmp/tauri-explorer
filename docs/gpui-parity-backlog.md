@@ -744,8 +744,8 @@ Address bar, breadcrumbs, tabs, split panes, startup and launch. Items: 14 ledge
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
-| `LB:address-bar` | `e2e/address-bar.spec.ts` | Partial | address_bar_navigates_to_a_typed_path; completion present; hiding the bar in Settings retires Ctrl+L (hiding_the_address_bar_retires_ctrl_l); no error state | Gaps in note Ported; T |
-| `LB:address-bar-shortcuts` | `e2e/address-bar-shortcuts.spec.ts` | Partial | Ctrl+L and Ctrl+A editing work; address_bar_navigates_to_a_typed_path; Ctrl+T from field unverified | Gaps in note Ported; T |
+| `LB:address-bar` | `e2e/address-bar.spec.ts` | Ported (T: `ui_workspace::address_bar_navigates_to_a_typed_path`, `a_typed_path_that_does_not_exist_shows_the_error_state` (fails with the old path-less message), `hiding_the_address_bar_retires_ctrl_l`) | Typed paths navigate, completion is present, hiding the bar retires Ctrl+L, and a path that does not exist shows "Unable to access folder" with "Path not found: <path>" (explorer-core's listing error, as the WebView shows it) and no rows. | Gaps in note Ported; T |
+| `LB:address-bar-shortcuts` | `e2e/address-bar-shortcuts.spec.ts` | Ported (T: `ui_workspace::ctrl_t_from_the_address_field_opens_a_new_tab`, `address_bar_navigates_to_a_typed_path`) | Ctrl+L and Ctrl+A editing work; Ctrl+T with the field focused opens and activates a new tab on the same folder (a guard: it already worked). | Gaps in note Ported; T |
 | `LB:context-menu-zoom-placement` | `e2e/context-menu-zoom-placement.spec.ts` | Partial | Context menu and zoom exist; pointer-placement clamping at zoom unverified | Gaps in note Ported; T |
 | `LB:navigation-hover-feedback` | `e2e/navigation-hover-feedback.spec.ts` | Partial | Breadcrumbs navigate; CSS hover settling not applicable | Gaps in note Ported; T |
 | `LB:new-tab-preview` | `e2e/new-tab-preview.spec.ts` | Partial | #1729 hold while a listing is pending (unit test); Ctrl+T seeded-selection frames unverified | Gaps in note Ported; T |

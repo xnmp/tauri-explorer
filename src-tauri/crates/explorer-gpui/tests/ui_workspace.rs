@@ -1975,6 +1975,52 @@ fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
     assert_eq!(path(cx, &fx), s(&fx.root.join("beta")));
 }
 
+/// `address-bar.spec.ts`: a typed path that does not exist shows the
+/// "Unable to access folder" state naming it, and no rows.
+#[gpui_kit::test]
+fn a_typed_path_that_does_not_exist_shows_the_error_state(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&fx.root.join("does-not-exist-xyz")));
+    press(cx, &fx, "enter");
+    let shown: Vec<String> = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    });
+    assert!(
+        shown.iter().any(|t| t == "Unable to access folder"),
+        "{shown:?}"
+    );
+    // The whole path: the crumb shows only its name, the status bar its
+    // path without the leading separator.
+    let missing = s(&fx.root.join("does-not-exist-xyz"));
+    assert!(
+        shown.iter().any(|t| t.contains(&missing)),
+        "the message names the path: {shown:?}"
+    );
+    assert_eq!(names(cx, &fx), Vec::<String>::new(), "no listing");
+}
+
+/// `address-bar-shortcuts.spec.ts`: Ctrl+T while the address field has
+/// the keyboard opens a new tab, which becomes the active one.
+#[gpui_kit::test]
+fn ctrl_t_from_the_address_field_opens_a_new_tab(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-l");
+    let ws = fx.ws.clone();
+    assert!(
+        with_window(cx, &fx, |w, cx| ws.read(cx).address_focused(w, cx)),
+        "the field has the keyboard"
+    );
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), 2);
+    let active = fx.ws.read_with(cx, |ws, _| ws.workspace().active_index());
+    assert_eq!(active, 1, "the new tab is active");
+    assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt", "zeta.md"]);
+}
+
 /// Address-bar suggestions list folders off the UI thread after a 150 ms
 /// trailing debounce (A:161), so typing never waits on `read_dir`, and a
 /// symlinked folder counts as a folder (A:127).

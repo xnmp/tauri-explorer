@@ -52,6 +52,22 @@ pub(super) struct PreviewWatches {
     drawn: RefCell<Vec<(String, Listed)>>,
     /// The set follows the frame once it is drawn.
     scheduled: Cell<bool>,
+    /// Folders whose watch the platform refused (inotify out of watches,
+    /// say): not asked for again at every frame that draws them, only once
+    /// the pane's listing reloads ([`PreviewWatches::listing_reloaded`],
+    /// as the peeks' refused watches wait for their next update). Bounded.
+    refused: Vec<String>,
+}
+
+/// Most refused folders remembered; the oldest is forgotten, and so asked
+/// for again, past it.
+const MAX_REFUSED_PREVIEW_WATCHES: usize = 64;
+
+impl PreviewWatches {
+    /// The listing reloaded: refused folders are asked for again.
+    pub(super) fn listing_reloaded(&mut self) {
+        self.refused.clear();
+    }
 }
 
 struct PreviewWatch {
@@ -87,12 +103,23 @@ impl PaneView {
         let listed = self.state.path().to_string();
         let child = |p: &str| crate::domain::paths::parent(p).as_deref() == Some(listed.as_str());
         let mut old = std::mem::take(&mut self.preview_watches.entries);
-        // A refused watch is asked for again when its folder is drawn.
-        old.retain(|w| child(&w.folder) && !w.slot.refused());
+        old.retain(|w| child(&w.folder));
+        // A refused watch waits for the listing's next reload.
+        let (refused, mut old): (Vec<_>, Vec<_>) = old.into_iter().partition(|w| w.slot.refused());
+        let remembered = &mut self.preview_watches.refused;
+        remembered.retain(|f| child(f));
+        for watch in refused {
+            if !remembered.contains(&watch.folder) {
+                remembered.push(watch.folder.clone());
+            }
+        }
+        let excess = remembered.len().saturating_sub(MAX_REFUSED_PREVIEW_WATCHES);
+        remembered.drain(..excess);
+        let remembered = remembered.clone();
         let held: Vec<String> = old.iter().map(|w| w.folder.clone()).collect();
         let on_screen: Vec<String> = drawn
             .iter()
-            .filter(|(f, _)| child(f))
+            .filter(|(f, _)| child(f) && !remembered.contains(f))
             .map(|(f, _)| f.clone())
             .collect();
         let keep = folder_preview::preview_watch_set(&held, &on_screen, MAX_PREVIEW_WATCHES);
@@ -140,35 +167,50 @@ impl PaneView {
         let listed = Rc::new(Cell::new(listed));
         let (path, drawn) = (folder.clone(), listed.clone());
         let slot = WatchSlot::new(registration, |reg| {
-            cx.spawn(async move |_, cx| {
+            cx.spawn(async move |pane, cx| {
                 // Landed (`watch_slot::landed`): a change before it went
                 // unheard, so the folder is read again. Only an answer
-                // that differs from the drawn one starts a new epoch, so an
-                // unchanged folder costs no repaint: its own modified time
-                // (an entry added or removed, and with it whether it is
-                // empty) and its preview (a photo rewritten in place).
+                // that differs from what is drawn starts a new epoch, so
+                // an unchanged folder costs no repaint. What is drawn is
+                // compared, not the folder's modified time, which a
+                // filesystem with coarse timestamps (FAT, exFAT, HFS+,
+                // SMB) leaves unchanged by an entry added in the listing's
+                // own tick: whether the folder is empty (its ghosting,
+                // through the platform's emptiness probe) and its preview
+                // (a photo rewritten in place).
                 let Some((_guard, mut changes, read)) = reg
                     .watch(|| {
                         cx.update(|cx| {
+                            let hidden = pane
+                                .read_with(cx, |pane, _| pane.state.show_hidden())
+                                .unwrap_or(false);
                             let native = crate::domain::wire::native(&path);
-                            let stat = AppState::spawn_blocking(cx, move || modified(&native));
+                            let empty = AppState::spawn_blocking(cx, move || {
+                                explorer_platform::files::emptiness::directory_is_empty(
+                                    &native, hidden,
+                                )
+                            });
                             let preview = crate::ui::mutations::tracked(
                                 crate::model::thumbnails::folder_preview(path.clone()),
                                 cx,
                             );
-                            async move { (stat.await, preview.await) }
+                            async move { (hidden, empty.await, preview.await) }
                         })
                     })
                     .await
                 else {
                     return;
                 };
-                let (version, fresh) = read.await;
+                let (hidden, empty, fresh) = read.await;
                 cx.update(|cx| {
                     let listed = drawn.get();
+                    let shown_empty = crate::ui::resolutions::known_empty(
+                        &crate::ui::resolutions::empty_key(path.clone(), hidden, listed, cx),
+                        cx,
+                    );
                     let key = crate::ui::resolutions::empty_key(path.clone(), false, listed, cx);
                     let shown = crate::ui::resolutions::known_folder_preview(&key, cx);
-                    if version != Some(listed) || shown.as_deref() != Some(&*fresh) {
+                    if shown_empty != Some(empty) || shown.as_deref() != Some(&*fresh) {
                         crate::ui::resolutions::contents_changed([path.as_str()], cx);
                     }
                 });
@@ -345,18 +387,6 @@ impl PaneView {
                 .into_any_element(),
         )
     }
-}
-
-/// `folder`'s modified time as a listing records it ([`Listed`]); `None`
-/// when it cannot be read.
-fn modified(folder: &std::path::Path) -> Option<Listed> {
-    let since = std::fs::metadata(folder)
-        .ok()?
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
-    Some((Some(since.as_secs() as i64), since.subsec_nanos()))
 }
 
 /// `object-fit: cover` in an `overflow: hidden` square of `side` design

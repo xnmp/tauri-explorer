@@ -780,6 +780,8 @@ impl PaneView {
 
     fn load(&mut self, request: LoadRequest, origin: LoadOrigin, cx: &mut Context<Self>) {
         self.loaded = true;
+        // Preview watches the platform refused are asked for again.
+        self.preview_watches.listing_reloaded();
         // A band belongs to the folder it was drawn over.
         if matches!(origin, LoadOrigin::Navigate | LoadOrigin::History) {
             self.cancel_marquee(cx);

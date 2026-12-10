@@ -635,8 +635,9 @@ fn a_hung_preview_folder_watch_registration_leaves_the_tiles_drawing(cx: &mut Te
     assert_eq!(fx.watcher.changed(&vacation), 1, "the folder is watched");
 }
 
-/// A folder preview whose watch the platform refused asks for it again at
-/// the folder's next draw (PV-a2-W1).
+/// A folder preview whose watch the platform refused is not asked for at
+/// every redraw: it waits for the pane's listing to reload, as a refused
+/// peek watch waits for its next update (PV-a2-W1).
 #[gpui_kit::test]
 fn a_refused_preview_folder_watch_is_tried_again(cx: &mut TestAppContext) {
     let fx = fixture(cx, |_| {});
@@ -646,11 +647,23 @@ fn a_refused_preview_folder_watch_is_tried_again(cx: &mut TestAppContext) {
     wait_for(cx, &fx, "vacation's preview", |cx| {
         folder_part(cx, &fx, "thumb", "vacation").is_some()
     });
+    redraw(cx, &fx, 5);
     assert_eq!(fx.watcher.live(&vacation), 0);
+    let asked = fx.watcher.asked(&vacation);
     fx.watcher.refuse(&vacation, false);
-    cx.update_window(fx.handle, |_, w, _| w.refresh()).unwrap();
-    settle(cx, &fx);
-    assert_eq!(fx.watcher.live(&vacation), 1, "the next draw registered it");
+    redraw(cx, &fx, 20);
+    assert_eq!(
+        fx.watcher.asked(&vacation),
+        asked,
+        "redraws asked for the refused watch again"
+    );
+    // The listing reloads (the root's watch hears a change).
+    assert_eq!(fx.watcher.changed(&fx.root), 1);
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    wait_for(cx, &fx, "the refused watch asked for again", |cx| {
+        redraw(cx, &fx, 1);
+        fx.watcher.live(&vacation) == 1
+    });
 }
 
 /// The folder previews' watch cap (`MAX_PREVIEW_WATCHES`).
@@ -855,6 +868,48 @@ fn a_file_added_to_an_empty_folder_while_its_preview_watch_registers_unghosts_it
         quiet(cx) == Some(true)
     });
     fs::write(empty.join("first.txt"), "x").unwrap();
+    assert_eq!(fx.watcher.changed(&empty), 0, "nothing hears it yet");
+    fx.watcher.release(&empty);
+    wait_for(cx, &fx, "the folder no longer ghosted", |cx| {
+        quiet(cx) == Some(false)
+    });
+}
+
+/// A file added to an empty folder in the same modified-time tick as its
+/// listing (a filesystem with coarse timestamps) still lifts the ghosting
+/// once the watch lands: what is drawn is compared, not the time.
+#[gpui_kit::test]
+fn a_file_added_in_the_listed_mtime_tick_while_the_watch_registers_unghosts_the_folder(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(
+        cx,
+        |root| fs::create_dir(root.join("empty")).unwrap(),
+        |_| {},
+    );
+    let empty = fx.root.join("empty");
+    fx.watcher.stall(&empty);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let p = path(&fx, "empty");
+    let quiet = |cx: &mut TestAppContext| {
+        pane.read_with(cx, |pane, cx| pane.ghost(&p, cx))
+            .map(|g| g.quiet_name)
+    };
+    wait_for(cx, &fx, "the empty folder ghosted", |cx| {
+        quiet(cx) == Some(true)
+    });
+    let listed = fs::metadata(&empty).unwrap().modified().unwrap();
+    fs::write(empty.join("first.txt"), "x").unwrap();
+    fs::File::open(&empty)
+        .unwrap()
+        .set_modified(listed)
+        .unwrap();
+    assert_eq!(
+        fs::metadata(&empty).unwrap().modified().unwrap(),
+        listed,
+        "the folder's modified time is the listed one"
+    );
     assert_eq!(fx.watcher.changed(&empty), 0, "nothing hears it yet");
     fx.watcher.release(&empty);
     wait_for(cx, &fx, "the folder no longer ghosted", |cx| {

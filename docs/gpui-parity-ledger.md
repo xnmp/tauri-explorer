@@ -10,8 +10,8 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 322 | 147 | 118 | 20 | 37 |
-| Native (`e2e-tauri/specs/`) | 65 | 23 | 32 | 2 | 8 |
+| Browser (`e2e/`) | 322 | 153 | 113 | 19 | 37 |
+| Native (`e2e-tauri/specs/`) | 65 | 24 | 31 | 2 | 8 |
 
 ## Verified outside the spec triage
 

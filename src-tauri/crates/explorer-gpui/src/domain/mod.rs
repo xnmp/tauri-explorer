@@ -64,6 +64,7 @@ pub mod preview;
 pub mod preview_image_cache;
 pub mod quick_open;
 pub mod refresh;
+pub mod removable_drive;
 pub mod row_thumbnails;
 pub mod selection;
 pub mod settings;

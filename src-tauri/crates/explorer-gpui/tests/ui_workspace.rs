@@ -4619,3 +4619,129 @@ fn right_clicking_back_lists_the_history_and_a_row_jumps(cx: &mut TestAppContext
     keys(cx, &fx, "ctrl-alt-right");
     assert_eq!(path(cx, &fx), s(&alpha), "the later slots remain");
 }
+
+/// `windows-fixes.spec.ts` "Context menu in empty folder": a right-click on
+/// the empty folder's placeholder still opens the folder's menu, with New
+/// folder in it, and New folder creates one there.
+#[gpui_kit::test]
+fn right_clicking_an_empty_folders_placeholder_opens_its_menu(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("alpha");
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&empty), cx));
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("empty-state")
+        .is_some()));
+    with_window(cx, &fx, |w, cx| w.right_click("empty-state", cx));
+    settle(cx, &fx);
+    let labels = texts_in(cx, &fx, "popup-menu");
+    assert!(
+        labels.contains(&"New folder".to_string()),
+        "the folder's menu offers New folder: {labels:?}"
+    );
+    // Paste, ─, New folder (items count separators).
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(2usize, cx));
+    settle(cx, &fx);
+    press(cx, &fx, "enter");
+    assert!(
+        empty.join("New folder").is_dir(),
+        "the menu acts on the empty folder"
+    );
+}
+
+fn removable(root: Option<&Path>) -> explorer_platform::files::drives::Drive {
+    explorer_platform::files::drives::Drive {
+        name: "USB".into(),
+        path: root.map(s),
+        device_id: Some("/org/freedesktop/UDisks2/block_devices/sdb1".into()),
+        kind: explorer_platform::files::drives::DriveKind::Removable,
+        detail: None,
+        provider: None,
+    }
+}
+
+fn set_drives(cx: &mut TestAppContext, drives: Vec<explorer_platform::files::drives::Drive>) {
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().drives = drives;
+        cx.refresh_windows();
+    });
+}
+
+/// `windows-fixes.spec.ts` "Removable drive removed": ejecting the drive a
+/// pane sits on (in a subfolder of it, too) shows "Removable drive removed"
+/// in place of the listing; remounting it lists the folder again, and Go
+/// back leaves it. A fixed drive's folder is never "removed".
+#[gpui_kit::test]
+fn ejecting_the_drive_a_pane_sits_on_shows_the_drive_gone_state(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let usb = fx.root.join("alpha");
+    fs::create_dir(usb.join("photos")).unwrap();
+    fs::write(usb.join("photos/a.jpg"), "x").unwrap();
+    set_drives(cx, vec![removable(Some(&usb))]);
+    let photos = usb.join("photos");
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&photos), cx));
+    settle(cx, &fx);
+    let gone = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| w.try_find("drive-gone-state").is_some())
+    };
+    let row = entry_id(&photos.join("a.jpg"));
+    assert!(!gone(cx));
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find(row.clone())
+        .is_some()));
+    // Ejected: the volume stays known without a mount root.
+    set_drives(cx, vec![removable(None)]);
+    settle(cx, &fx);
+    assert!(gone(cx), "the drive-gone state shows");
+    let shown = texts_in(cx, &fx, "drive-gone-state");
+    assert!(
+        shown.contains(&"Removable drive removed".to_string())
+            && shown
+                .iter()
+                .any(|t| t.starts_with("This drive was removed or ejected")),
+        "{shown:?}"
+    );
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find(row.clone()).is_none()),
+        "the rows give way to the state"
+    );
+    let surface = with_window(cx, &fx, |w, _| {
+        let area = common::layout::Rect::of(w.find("drive-gone-state").bounds());
+        common::layout::collect(
+            w,
+            "drive gone",
+            &["drive-gone-state"],
+            area,
+            common::layout::Axis::Y,
+            |id| match id {
+                "drive-gone-glyph" | "go-back" => Some(common::layout::Role::Item),
+                _ => None,
+            },
+        )
+    });
+    common::layout::assert_clean(&surface, "drive-gone state");
+    // Unplugged entirely, then back: the listing returns.
+    set_drives(cx, Vec::new());
+    settle(cx, &fx);
+    assert!(gone(cx), "still gone with the volume unlisted");
+    set_drives(cx, vec![removable(Some(&usb))]);
+    settle(cx, &fx);
+    assert!(!gone(cx), "remounted");
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find(row.clone())
+        .is_some()));
+    // Gone again; Go back leaves the drive for the folder before it.
+    set_drives(cx, Vec::new());
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click("go-back", cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+    assert!(!gone(cx), "left the drive");
+    // A folder never seen on a removable drive is a listing, not a removal.
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&photos), cx));
+    settle(cx, &fx);
+    assert!(!gone(cx), "no remembered drive, nothing removed");
+}

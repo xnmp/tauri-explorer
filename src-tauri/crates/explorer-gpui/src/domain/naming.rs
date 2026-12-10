@@ -159,6 +159,32 @@ pub fn tile_rename_box_height(rows: usize, zoom: f32) -> f32 {
     };
     scroll_height + 2.0 * RENAME_EDGE
 }
+
+/// The Tiles box's drawn height in zoomed px (PX2-N1): WebKit's height
+/// ([`tile_rename_box_height`]) at the zoom, unless the rows,
+/// `RENAME_TILE_LINE` apart unrounded, need more to end inside the bottom
+/// edge. `chrome` is what the shell draws above and below them that they
+/// cannot use (both edges and the top padding, in zoomed px, each rounded
+/// to whole pixels). WebKit's `scrollHeight` holds the rows and both
+/// paddings to within its rounding, so its rows always end inside the
+/// edge, at worst half a pixel into the bottom padding; the shell's
+/// insets round up below 100%, which would push the rows into the edge
+/// (4 rows at 50%: 0.4px), so there the box grows a pixel.
+pub fn tile_rename_box_px(rows: usize, zoom: f32, chrome: f32) -> f32 {
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    let chrome = if chrome.is_finite() {
+        chrome.max(0.0)
+    } else {
+        0.0
+    };
+    let webkit = tile_rename_box_height(rows, zoom) * zoom;
+    let rows_need = rows.max(1) as f32 * RENAME_TILE_LINE * zoom + chrome;
+    webkit.max(rows_need.ceil())
+}
 /// The Tiles box's width bounds (`autoSizeRename`'s `MIN`, `MAX`).
 pub const RENAME_TILE_MIN: f32 = 64.0;
 pub const RENAME_TILE_MAX: f32 = 200.0;
@@ -282,6 +308,29 @@ mod tests {
     /// PX2-N1: `height: scrollHeight + 2`, with WebKit's zoomed
     /// `scrollHeight` (literal values from `EntryName.svelte:167-168` and
     /// the 18.2px line plus 2px padding each side).
+    #[test]
+    fn a_tiles_rename_box_holds_its_rows_inside_its_drawn_insets() {
+        // 100%: 1px edges and 2px top padding; WebKit's box always holds
+        // the rows (one row: 18.2 + 4 in 24; four: 72.8 + 4 in 79).
+        for rows in 1..=12 {
+            let webkit = tile_rename_box_height(rows, 1.0);
+            assert_eq!(tile_rename_box_px(rows, 1.0, 4.0), webkit, "{rows}");
+            assert!(rows as f32 * 18.2 + 4.0 <= webkit, "{rows}");
+        }
+        // 140%, 1px edges and 3px top padding drawn (1.4 and 2.8 rounded):
+        // WebKit's 33.6 and 60.2 hold 25.48 + 5 and 50.96 + 5.
+        assert_eq!(tile_rename_box_px(1, 1.4, 5.0), 24.0 * 1.4);
+        assert_eq!(tile_rename_box_px(2, 1.4, 5.0), 43.0 * 1.4);
+        // 50%, edges and padding drawn 1px each: WebKit's 39 for 4 rows
+        // (78 at 50%) would end 0.4px into the bottom edge; 36.4 + 3 -> 40.
+        assert_eq!(tile_rename_box_height(4, 0.5) * 0.5, 39.0);
+        assert_eq!(tile_rename_box_px(4, 0.5, 3.0), 40.0);
+        // Broken inputs fall back to 100% and no chrome.
+        assert_eq!(tile_rename_box_px(1, f32::NAN, f32::NAN), 24.0);
+        assert_eq!(tile_rename_box_px(0, 1.0, -3.0), 24.0);
+        assert_eq!(tile_rename_box_px(1, -2.0, f32::INFINITY), 24.0);
+    }
+
     #[test]
     fn a_tiles_rename_box_is_its_scroll_height_plus_its_edges() {
         // 100%: 22.2 -> 22, 40.4 -> 40, 58.6 -> 59 (+ 2).

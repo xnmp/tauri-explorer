@@ -609,6 +609,8 @@ struct RenameBox {
     shown: Rect,
     text_start: Option<Rect>,
     lines: Vec<String>,
+    /// Each drawn line's first glyph, as the editor laid it out.
+    rows: Vec<Rect>,
     list: Rect,
 }
 
@@ -622,11 +624,23 @@ fn rename_box(cx: &mut TestAppContext, fx: &Fixture) -> RenameBox {
         let p = pane.read(cx);
         let edit = rect("rename-editor").expect("the rename box is drawn");
         let clip = p.rename_box_clip().map(Rect::of).expect("painted");
+        let lines = p.edit_lines(cx).expect("open");
+        let mut start = 0;
+        let rows = lines
+            .iter()
+            .filter_map(|l| {
+                let first = l.chars().next().map_or(0, char::len_utf8);
+                let r = p.edit_range_bounds(start..start + first, cx).map(Rect::of);
+                start += l.len();
+                r
+            })
+            .collect();
         RenameBox {
             rect: edit,
             shown: edit.intersect(&clip).expect("some of it shows"),
             text_start: p.edit_text_start(cx).map(Rect::of),
-            lines: p.edit_lines(cx).expect("open"),
+            lines,
+            rows,
             list: rect(&scope).expect("the list"),
         }
     })
@@ -692,14 +706,28 @@ fn the_rename_box_holds_its_invariants(cx: &mut TestAppContext) {
                             "{tag}: 64-200px: {:?}",
                             b.rect
                         );
-                        // WebKit's zoomed `scrollHeight + 2` (PX2-N1).
-                        let tall = naming::tile_rename_box_height(b.lines.len(), z) * z;
+                        // `.tile-rename`: 13px * 1.4 lines, 2px padding and a
+                        // 1px edge above and below; WebKit rounds its
+                        // `scrollHeight` to a whole CSS px (one more above
+                        // 100%), and each drawn edge rounds.
+                        let n = b.lines.len() as f32;
+                        let tall = (n * 18.2 + 6.0) * z;
                         assert!(
-                            (b.rect.height() - tall).abs() <= 1.0,
+                            b.rect.height() >= tall - 1.0 && b.rect.height() <= tall + z + 1.5,
                             "{tag}: as tall as its {} lines: {:?}",
                             b.lines.len(),
                             b.rect
                         );
+                        // Every laid-out line inside the box, its edge clear.
+                        assert_eq!(b.rows.len(), b.lines.len(), "{tag}: every line laid out");
+                        let edge = (z).round().max(1.0);
+                        for (i, r) in b.rows.iter().enumerate() {
+                            assert!(
+                                r.y0 >= b.rect.y0 + edge - 0.01 && r.y1 <= b.rect.y1 - edge + 0.01,
+                                "{tag}: line {i} {r:?} inside the edge of {:?}",
+                                b.rect
+                            );
+                        }
                         // `autoSizeRename`'s nudge: 8px inside the pane.
                         s.content =
                             Rect::new(b.list.x0 + 8.0, b.list.y0, b.list.x1 - 8.0, b.list.y1);

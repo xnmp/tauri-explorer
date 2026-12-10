@@ -11,9 +11,10 @@ publish = false
 [workspace]
 exclude = ["vendor"]
 
-# gpui-pre 0.3.15 (gpui-kit's default GPUI) with two patches: FileDrop events
-# set mouse input modality, and tests can read the painted shadows (README
-# § Third-party code).
+# gpui-pre 0.3.15 (gpui-kit's default GPUI) with three patches: FileDrop
+# events set mouse input modality, tests can read the painted shadows, and a
+# uniform list can place its items on an unrounded pitch (README § Third-party
+# code).
 # gpui-base 0.12.0 (gpui-kit's input element) with one patch: a text area's
 # rows can be centred and take a set pitch, and its placeholder can take its
 # own colour (README § Third-party code).

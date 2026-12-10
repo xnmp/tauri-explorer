@@ -38,6 +38,18 @@ const CREATE_TILE: usize = usize::MAX;
 /// drew the grid about 3 device px high at 140% (PX-T1).
 pub(super) const GRID_TOP: f32 = 8.0;
 
+/// A tile row's snapped edges in the grid's content: its top `y` design px
+/// down (the grid's top padding included) and its pitch, each edge rounded
+/// as WebKit snaps an absolutely placed row, and as the plain grid places
+/// its rows (`UniformList::item_pitch`). Both Tiles layouts place rows by
+/// it, so opening or closing a panel moves no row by rounding alone.
+pub(super) fn row_edges(y: f32, pitch: f32, tk: &Tokens) -> (Pixels, Pixels) {
+    let z = f64::from(tk.scale);
+    let edge = |v: f32| (f64::from(v) * z).round() as f32;
+    let top = edge(y);
+    (px(top), px(edge(y + pitch) - top))
+}
+
 /// Payload while dragging a Tiles panel's grip: the panel whose grip it is.
 #[derive(Clone)]
 pub struct TileGrip {
@@ -264,10 +276,14 @@ impl PaneView {
         // draw a selected tile's accent along its top too (PX-T1).
         el.flex()
             .flex_none()
-            // The box's CSS height at the zoom, set once: its parts rounded
-            // one by one summed past it (54 for 52.5 at 50%), and a Small
-            // box, as tall as its row's pitch, overlapped the next row.
-            .h(px(layout.box_height(self.tile_bar()) * tk.scale))
+            // Its share of the row the tile sits in (`row_edges`: the
+            // row's own snapped edges, `rowHeight` apart), so a box never
+            // runs past its row: a Small box is as tall as its row, as
+            // WebKit snaps both to the same edges. Its parts, rounded one
+            // by one, summed past the row (54 for 52.5 at 50%).
+            .h(relative(
+                layout.box_height(self.tile_bar()) / layout.row_pitch().max(1.0),
+            ))
             .flex_col()
             .items_center()
             .pt(tk.px(layout.pad_top + thumbnails::TILE_TOP_EDGE))
@@ -608,17 +624,16 @@ impl PaneView {
                     .map(|r| {
                         let start = r * columns;
                         let end = (start + columns).min(this.state.len() + creating);
-                        // One authored height per row, `rowHeight`
-                        // (`itemHeight={layout.rowHeight}`): a pitch summed
-                        // from rounded parts drifted a pixel a row at 140%
-                        // (148 for 147). The tile's box may run 2px past
-                        // the reserved height into the gap, as in the
-                        // WebView (`TileLayout::box_height`).
+                        // Rows `rowHeight` apart (`itemHeight=
+                        // {layout.rowHeight}`), each on its own snapped
+                        // edges (`item_pitch`, `row_edges`): a rounded
+                        // pitch drifted from the peek layout's rows (0.5px
+                        // a row at 50%).
                         div()
                             .w_full()
-                            .h(tk.px(this.state.tile_layout.row_pitch()))
+                            // The list's pitched row (`item_pitch`).
+                            .h_full()
                             .flex()
-                            .items_start()
                             .gap(tk.px(this.state.tile_layout.gap))
                             .px(tk.px(GRID_X))
                             // `repeat(columns, minmax(0, 1fr))`: tracks
@@ -643,9 +658,12 @@ impl PaneView {
                     .collect::<Vec<_>>()
             }),
         )
+        .item_pitch(
+            px(GRID_TOP * tk.scale),
+            px(self.state.tile_layout.row_pitch() * tk.scale),
+        )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .pt(tk.px(GRID_TOP))
         .when(self.rows_scroll.is_scrollable(), |l| {
             l.pr(tk.px(tk.t.scrollbar().gutter))
         });
@@ -739,13 +757,14 @@ impl PaneView {
                     self.tile(entry, now, x1 - x0, tk, cx)
                 };
                 if let Some(tile) = tile {
+                    let (top, height) = row_edges(row_y, self.state.tile_layout.row_pitch(), tk);
                     children.push(
                         div()
                             .absolute()
                             .left(tk.px(GRID_X + x0))
-                            .top(tk.px(row_y))
+                            .top(top)
                             .w(tk.px(x1 - x0))
-                            .h(tk.px(self.state.tile_layout.height))
+                            .h(height)
                             .child(tile)
                             .into_any_element(),
                     );

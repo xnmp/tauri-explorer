@@ -2655,8 +2655,14 @@ impl PaneView {
                                 .absolute()
                                 .top(-tk.px(2.))
                                 .left_0()
-                                // `height: scrollHeight + 2` (PX2-N1).
-                                .h(px(naming::tile_rename_box_height(rows, tk.scale) * tk.scale))
+                                // `height: scrollHeight + 2` (PX2-N1), or
+                                // what the rows need to end inside the
+                                // drawn bottom edge.
+                                .h(px(naming::tile_rename_box_px(
+                                    rows,
+                                    tk.scale,
+                                    f32::from(tk.px(RENAME_EDGE) * 2. + tk.px(RENAME_PAD.1)),
+                                )))
                                 .into_any_element(),
                             Some(at),
                         ))

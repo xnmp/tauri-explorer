@@ -5746,8 +5746,6 @@ dependencies = [
  "gdkx11-sys",
  "getrandom 0.4.3",
  "gif",
- "gio 0.22.10",
- "gio-unix",
  "git2",
  "gtk",
  "hex",

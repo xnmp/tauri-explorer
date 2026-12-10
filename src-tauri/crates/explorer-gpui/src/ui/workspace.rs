@@ -1018,6 +1018,12 @@ impl WorkspaceView {
         });
     }
 
+    /// A pane switch from the keyboard leaves no row focused, so no ring
+    /// (PS-47, `RowFocusRing::pane_switched`).
+    fn keyboard_pane_switched(&self, cx: &mut Context<Self>) {
+        crate::ui::pane::FocusRing::apply(self.ai.client, RowFocusRing::pane_switched, cx);
+    }
+
     fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_active_as(FocusReturn::Ordinary, window, cx);
     }
@@ -1551,6 +1557,7 @@ impl WorkspaceView {
                 };
                 if self.model.focus_direction(side) {
                     self.focus_active(window, cx);
+                    self.keyboard_pane_switched(cx);
                     self.persist_session(cx);
                 }
             }
@@ -1567,6 +1574,7 @@ impl WorkspaceView {
             FocusNextPane => {
                 if self.model.focus_next_pane() {
                     self.focus_active(window, cx);
+                    self.keyboard_pane_switched(cx);
                     self.persist_session(cx);
                 }
             }

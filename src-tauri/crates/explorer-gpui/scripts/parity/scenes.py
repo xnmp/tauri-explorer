@@ -556,6 +556,19 @@ scene("context-menu-submenu-flip", "View submenu flipped left and up, 120%",
             "(1200 + menu + 200*1.2 passes 8*1.2 inside the right edge) and upward, its bottom "
             "6px below the row's (the menu's bottom + 280*1.2 passes the window).")
 
+# Batch NV2, PS-47: the row focus ring on Tab into the list (the cursor row
+# is the list's roving Tab stop, so the ring shows even after a click) and
+# after a keyboard pane switch (no row holds focus, so no ring in either pane).
+scene("focus-ring-tab-in", "Focus ring after Tab into the list",
+      steps=select("notes") + [("click_selected", "left"), ("wait", 0.6), ("key", "shift+Tab"),
+                               ("wait", 0.4), ("key", "Tab"), ("wait", 0.8)],
+      notes="PS-47: the 2px focus-stroke ring on notes.md, which the click had hidden; Shift+Tab "
+            "went to the last column separator and Tab came back to the row.")
+scene("focus-ring-pane-switch", "Focus ring after a keyboard pane switch",
+      steps=SPLIT + [("key", "Down"), ("wait", 0.4), ("key", "alt+l"), ("wait", 0.8)],
+      notes="PS-47: after Down lit the right pane's row, Focus Pane Left (Alt+L) makes the left "
+            "pane active with no ring in either pane.")
+
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")
     out = []

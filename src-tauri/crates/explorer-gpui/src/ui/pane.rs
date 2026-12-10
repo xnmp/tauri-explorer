@@ -2171,6 +2171,9 @@ impl PaneView {
             // rows and panes there with `preventScroll`
             // (`L:trace-virtual-viewport`).
             self.list_stop_listener = Some(cx.on_focus(&self.list_stop, window, |this, w, cx| {
+                // Tab lands on the cursor row, the list's roving stop: a
+                // keyboard focus, so the ring shows (PS-47).
+                FocusRing::apply(this.client, RowFocusRing::tabbed_in, cx);
                 this.focus.focus(w, cx);
                 this.reveal_cursor_by_keyboard();
                 cx.notify();

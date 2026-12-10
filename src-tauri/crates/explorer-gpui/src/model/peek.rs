@@ -221,6 +221,15 @@ impl PeekSession {
             .any(|l| l.pending.is_some() && l.arena.is_none() && l.error.is_none())
     }
 
+    /// Whether `path` is scanning without a listing to show (`peekStatus`
+    /// "loading"): a reopened folder revalidating its remembered listing is
+    /// not.
+    pub fn is_loading(&self, path: &str) -> bool {
+        self.listings
+            .get(path)
+            .is_some_and(|l| l.pending.is_some() && l.arena.is_none() && l.error.is_none())
+    }
+
     /// When the next quiet "Loading…" row is due: the earliest pending scan
     /// without a listing whose delay has not passed by `now`.
     pub fn next_loading_reveal(&self, now: Instant) -> Option<Instant> {

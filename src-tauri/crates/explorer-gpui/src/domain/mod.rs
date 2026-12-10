@@ -79,6 +79,7 @@ pub mod theme_picker;
 pub mod thumbnails;
 pub mod tile_grid;
 pub mod tile_label;
+pub mod tile_motion;
 pub mod tile_outline;
 pub mod tile_panels;
 pub mod titlebar;

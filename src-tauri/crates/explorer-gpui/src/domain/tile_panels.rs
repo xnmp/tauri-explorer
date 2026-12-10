@@ -2,8 +2,8 @@
 //! contents in a panel, in a band below or above its grid row, or stacked
 //! under the row as a last resort. Pure placement and sizing ported from
 //! `domain/tile-panels.ts` (§9.1, §9.2), with the stacked ribbon's channel
-//! and the detour margins its bends need (§9.4). Panel motion is not
-//! ported: a panel moves to its new place at once.
+//! and the detour margins its bends need (§9.4). Open/close motion mixes
+//! two of these layouts (`domain::tile_motion`).
 
 use std::collections::HashMap;
 
@@ -551,6 +551,11 @@ pub struct PanelBox {
     pub height: f32,
     /// A stacked panel's label (x0, width), above the box.
     pub label: Option<(f32, f32)>,
+    /// How far a stacked label's tab rises above the box
+    /// ([`STACKED_LABEL_HEIGHT`] when laid out, less mid-motion).
+    pub label_height: f32,
+    /// 1 when laid out; an opening or closing panel fades mid-motion.
+    pub opacity: f32,
 }
 
 /// One grid row with its bands, computed, never measured.
@@ -765,6 +770,12 @@ pub fn build_model(
                     },
                     height: panel_height,
                     label,
+                    label_height: if label.is_some() {
+                        STACKED_LABEL_HEIGHT
+                    } else {
+                        0.0
+                    },
+                    opacity: 1.0,
                 });
             }
         };
@@ -805,11 +816,7 @@ pub fn build_model(
         });
         previous_trailing = trailing;
     }
-    let mut offsets = Vec::with_capacity(geometry.len() + 1);
-    offsets.push(0.0);
-    for g in &geometry {
-        offsets.push(offsets.last().copied().unwrap_or(0.0) + g.height.max(0.0));
-    }
+    let offsets = group_offsets(&geometry);
     let mut location = HashMap::new();
     for (i, &entry) in top.iter().enumerate() {
         location.insert(
@@ -842,6 +849,17 @@ pub fn build_model(
         location,
         bounds,
     }
+}
+
+/// `groupOffsets`: each group's top (prefix sums of the heights), one
+/// more than there are groups.
+pub fn group_offsets(geometry: &[GroupGeometry]) -> Vec<f32> {
+    let mut offsets = Vec::with_capacity(geometry.len() + 1);
+    offsets.push(0.0);
+    for g in geometry {
+        offsets.push(offsets.last().copied().unwrap_or(0.0) + g.height.max(0.0));
+    }
+    offsets
 }
 
 /// A rectangle in scroll-content coordinates.
@@ -1188,7 +1206,7 @@ pub fn panel_fades(content: f32, height: f32, scroll_top: f32) -> (bool, bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 
     #[test]
     fn grip_keys_move_the_far_edge_one_row_and_jump_to_the_bounds() {
@@ -1343,7 +1361,7 @@ mod tests {
         }
     }
 
-    fn source(path: &str, index: usize, entries: std::ops::Range<usize>) -> PanelSource {
+    pub(crate) fn source(path: &str, index: usize, entries: std::ops::Range<usize>) -> PanelSource {
         PanelSource {
             path: path.into(),
             index,
@@ -1614,7 +1632,7 @@ mod tests {
     /// `tests/tile-panels-fixture.ts`: AI Draft Archive(0) Archive(1)
     /// Career(2) Codex(3) Inbox(4) Personal(5), then 49 files; medium
     /// tiles at 7 columns (108px cells, 6px gap).
-    fn mock_model(open: &[&str], remembered: &[(&str, BandSide)]) -> (TileModel, f32) {
+    pub(crate) fn mock_model(open: &[&str], remembered: &[(&str, BandSide)]) -> (TileModel, f32) {
         const FOLDERS: [(&str, usize); 6] = [
             ("AI Draft Archive", 11),
             ("Archive", 50),

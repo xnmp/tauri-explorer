@@ -9,7 +9,7 @@
 
 use super::tile_panels::{
     ribbon_channel, tab_x, BandSide, GroupGeometry, PanelBox, Rect, RowMetrics, RIBBON_HALF,
-    R_PANEL, STACKED_LABEL_HEIGHT,
+    R_PANEL,
 };
 
 /// The tab's corner radius.
@@ -594,8 +594,10 @@ pub struct PanelOutline {
     pub ribbon: Option<Ribbon>,
 }
 
+/// A stacked label's top: its tab rises `label_height` above the panel
+/// (`STACKED_LABEL_HEIGHT` laid out, less mid-motion).
 fn label_top(b: &PanelBox) -> f32 {
-    b.top - STACKED_LABEL_HEIGHT
+    b.top - b.label_height.max(0.0)
 }
 
 /// The panel's and its label's rectangles, group-local.
@@ -870,6 +872,8 @@ mod tests {
             top: if side == BandSide::Above { 0.0 } else { 120.0 },
             height: 180.0,
             label: None,
+            label_height: 0.0,
+            opacity: 1.0,
         }
     }
 
@@ -1106,7 +1110,7 @@ mod tests {
         assert_eq!(centre[0].1, g.row_top + 129.0, "leaves the parent's bottom");
         assert_eq!(
             centre.last().unwrap().1,
-            b.top - STACKED_LABEL_HEIGHT,
+            b.top - crate::domain::tile_panels::STACKED_LABEL_HEIGHT,
             "enters the label"
         );
         // It leaves inside Codex's tab and enters inside its label.

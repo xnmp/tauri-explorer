@@ -55,6 +55,7 @@ mod miller;
 mod peek;
 mod spring;
 mod thumbnail;
+mod tile_motion;
 mod tiles;
 
 pub use bin::BinAction;
@@ -376,6 +377,8 @@ pub struct PaneView {
     bin_revision: u64,
     /// Folder Peek scans, watches and pointer state.
     peek: peek::PanePeek,
+    /// Tiles panels' open/close motion and scroll anchor.
+    tile_motion: tile_motion::TileMotion,
     /// Spring-loaded peeks during a drag (#1242).
     spring: spring::PaneSpring,
     /// Miller columns: ancestor listings, their watches and the width drag.
@@ -512,6 +515,7 @@ impl PaneView {
             bin: RecycleBin::default(),
             bin_revision: 0,
             peek: peek::PanePeek::default(),
+            tile_motion: tile_motion::TileMotion::default(),
             spring: spring::PaneSpring::default(),
             miller: miller::PaneMiller::new(AppState::dir_change_seq(cx)),
             preview_watches: Default::default(),
@@ -3883,6 +3887,9 @@ impl Render for PaneView {
         self.marquee.header.set(None);
         let band = self.render_marquee(&tk, cx);
         let spring = self.render_spring(cx);
+        if self.state.view != ViewMode::Tiles {
+            self.tile_motion.reset();
+        }
         let body = match self.render_placeholder(&tk, cx) {
             _ if self.in_bin() => self.render_bin(&tk, cx),
             Some(p) => p,

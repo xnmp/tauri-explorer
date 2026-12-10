@@ -17,6 +17,7 @@ use gpui_kit::*;
 use super::{load_error, PaneEvent, PaneView, ToastKind};
 use crate::domain::commands::CommandId;
 use crate::domain::folder_peek::{self, PeekCapability};
+use crate::domain::navigation::ViewMode;
 use crate::domain::wire::native;
 use crate::model::peek::filter_walk;
 use crate::model::trash;
@@ -292,21 +293,32 @@ impl PaneView {
     }
 
     /// Opens or closes a folder's peek (caret, click, command).
+    /// Tiles keeps the toggled row in place and reveals the opened panel
+    /// (`ui::pane::tile_motion`) instead of revealing the cursor.
     pub fn toggle_peek(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.before_peek_change();
         self.state.toggle_peek(path);
+        self.note_peek_change(path, true);
         if !self.state.is_expanded(path) {
             self.peek.card_scroll.remove(path);
         }
         self.pump_peeks(cx);
-        self.reveal_cursor();
+        if self.state.view != ViewMode::Tiles {
+            self.reveal_cursor();
+        }
         cx.notify();
     }
 
     pub fn collapse_all_peeks(&mut self, cx: &mut Context<Self>) {
+        self.before_peek_change();
         self.state.collapse_all_peeks();
+        let root = self.state.path().to_string();
+        self.note_peek_change(&root, true);
         self.peek.card_scroll.clear();
         self.pump_peeks(cx);
-        self.reveal_cursor();
+        if self.state.view != ViewMode::Tiles {
+            self.reveal_cursor();
+        }
         cx.notify();
     }
 

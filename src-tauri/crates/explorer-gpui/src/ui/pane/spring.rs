@@ -279,10 +279,25 @@ impl PaneView {
             _ => None,
         };
         let was_flat = self.state.tree().is_none();
+        let before = self.state.peek.spring.open.clone();
+        if opened.is_some() {
+            self.before_peek_change();
+        }
         let changed = self.state.spring(event);
         self.arm_spring(cx);
         if !changed {
             return;
+        }
+        // A temporary panel opens and closes with the user's motion, but is
+        // never revealed: scrolling would move it from under the drag.
+        let after = &self.state.peek.spring.open;
+        let toggled = after
+            .iter()
+            .find(|p| !before.contains(p))
+            .or_else(|| before.iter().find(|p| !after.contains(p)))
+            .cloned();
+        if let Some(path) = toggled {
+            self.note_peek_change(&path, false);
         }
         // Forget what only temporary peeks used.
         let state = &self.state;

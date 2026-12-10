@@ -213,8 +213,12 @@ impl PreviewView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         // A closed preview shows nothing: the SVG worker forgets it.
         let owner = cx.entity_id().as_u64();
-        cx.on_release(move |_, cx| picture::released(owner, cx))
-            .detach();
+        cx.on_release(move |this: &mut Self, cx| {
+            picture::released(owner, cx);
+            let math = AppState::get(cx).math.clone();
+            this.math.release(&math, cx);
+        })
+        .detach();
         Self {
             state: PreviewState::default(),
             load_task: None,
@@ -1735,6 +1739,9 @@ impl PreviewView {
         // New content drops the last one's math job, killing its child.
         let math_cache = AppState::get(cx).math.clone();
         self.math.sync(self.generation, &math_cache);
+        // What it let go of leaves the atlas now, whatever is shown next
+        // (PV-a-R2).
+        math_cache.drop_retired(window, cx);
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {

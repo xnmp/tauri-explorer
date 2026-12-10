@@ -1,7 +1,8 @@
 //! Mouse reporting and alternate scroll: what a click, drag or wheel over
 //! the terminal sends to an application that asked for the mouse
 //! (xterm.js `CoreMouseService` and its `DEFAULT`/`SGR` encodings, and
-//! `Viewport`'s wheel-to-arrows in the alternate screen). Pure: the panel
+//! the wheel-to-arrows of a buffer without scrollback), as xterm.js 6.0.0
+//! (the version the WebView pins) does them. Pure: the panel
 //! reads the modes from the emulator and writes the bytes.
 
 /// Which mouse events the application asked for (DECSET 1000/1002/1003;
@@ -25,10 +26,9 @@ pub struct MouseModes {
     pub tracking: Tracking,
     /// 1006: `ESC [ < b ; x ; y M/m` instead of `ESC [ M bxy`.
     pub sgr: bool,
-    /// The alternate screen (1049) is shown: it has no scrollback.
+    /// The alternate screen (1049) is shown: it has no scrollback, so the
+    /// wheel sends arrow keys (xterm.js never reads DECSET 1007).
     pub alt_screen: bool,
-    /// 1007: the wheel in the alternate screen sends arrow keys.
-    pub alternate_scroll: bool,
     /// DECCKM: those arrows are `ESC O A/B`.
     pub app_cursor: bool,
 }
@@ -61,10 +61,13 @@ pub struct Mods {
     pub ctrl: bool,
 }
 
-/// Whether the application takes the pointer: tracking is on and Shift is
-/// not held (xterm.js `shouldForceSelection`: Shift keeps selecting).
-pub fn app_takes_pointer(modes: &MouseModes, shift: bool) -> bool {
-    modes.tracking != Tracking::Off && !shift
+/// Whether the application takes a press: tracking is on and the
+/// modifiers do not force a selection (xterm.js `shouldForceSelection`:
+/// Shift off macOS; on macOS only Option with
+/// `macOptionClickForcesSelection`, which the WebView leaves off).
+pub fn app_takes_pointer(modes: &MouseModes, mods: Mods, mac: bool) -> bool {
+    let forces_selection = !mac && mods.shift;
+    modes.tracking != Tracking::Off && !forces_selection
 }
 
 /// The bytes `event` at screen cell `(col, row)` (0-based) sends, `None`
@@ -131,19 +134,26 @@ pub enum Wheel {
 }
 
 /// The wheel (xterm.js's `wheel` listeners): reported while the
-/// application tracks the mouse (Shift too: it forces only selection), one
-/// arrow key per wheel event in the alternate screen with alternate scroll
-/// on, else the scrollback.
+/// application tracks the mouse, one arrow key per wheel event while the
+/// buffer has no scrollback (the alternate screen), else the scrollback.
+/// With Shift held `consumeWheelEvent` takes no lines, so neither a report
+/// nor an arrow is sent.
 pub fn wheel(modes: &MouseModes, lines: i32, mods: Mods, col: usize, row: usize) -> Wheel {
     if lines == 0 {
         return Wheel::Nothing;
     }
     let up = lines > 0;
     if modes.tracking != Tracking::Off {
+        if mods.shift {
+            return Wheel::Nothing;
+        }
         return report(modes, MouseEvent::Wheel { up }, mods, col, row)
             .map_or(Wheel::Nothing, Wheel::Send);
     }
-    if modes.alt_screen && modes.alternate_scroll {
+    if modes.alt_screen {
+        if mods.shift {
+            return Wheel::Nothing;
+        }
         let arrow: &[u8] = match (modes.app_cursor, up) {
             (true, true) => b"\x1bOA",
             (true, false) => b"\x1bOB",
@@ -151,9 +161,6 @@ pub fn wheel(modes: &MouseModes, lines: i32, mods: Mods, col: usize, row: usize)
             (false, false) => b"\x1b[B",
         };
         return Wheel::Send(arrow.to_vec());
-    }
-    if modes.alt_screen {
-        return Wheel::Nothing;
     }
     Wheel::Scroll(lines)
 }
@@ -284,18 +291,30 @@ mod tests {
         );
     }
 
-    /// Shift keeps selecting while the application tracks the mouse.
+    /// xterm.js 6 `shouldForceSelection`: off macOS Shift keeps the
+    /// pointer for selection; on macOS only Option does, and only with
+    /// `macOptionClickForcesSelection`, which the WebView leaves off, so a
+    /// Shift+click is reported there.
     #[test]
-    fn shift_keeps_the_pointer_for_selection() {
+    fn shift_forces_selection_except_on_macos() {
         let m = modes(Tracking::Drag, true);
-        assert!(app_takes_pointer(&m, false));
-        assert!(!app_takes_pointer(&m, true));
-        assert!(!app_takes_pointer(&MouseModes::default(), false));
+        let shift = Mods {
+            shift: true,
+            ..NONE
+        };
+        let option = Mods { alt: true, ..NONE };
+        assert!(app_takes_pointer(&m, NONE, false));
+        assert!(!app_takes_pointer(&m, shift, false));
+        assert!(app_takes_pointer(&m, option, false));
+        assert!(app_takes_pointer(&m, shift, true));
+        assert!(app_takes_pointer(&m, option, true));
+        assert!(!app_takes_pointer(&MouseModes::default(), NONE, false));
     }
 
-    /// The wheel: reported while tracked, one arrow per wheel event in the
-    /// alternate screen (application cursor mode included), the scrollback
-    /// otherwise.
+    /// xterm.js 6's wheel: reported while tracked, but `consumeWheelEvent`
+    /// takes nothing with Shift held (no report, no arrows); one arrow per
+    /// wheel event while the buffer has no scrollback (the alternate
+    /// screen), whatever DECSET 1007 says; the scrollback otherwise.
     #[test]
     fn the_wheel_reports_sends_arrows_or_scrolls() {
         let shift = Mods {
@@ -306,25 +325,23 @@ mod tests {
             wheel(&MouseModes::default(), 3, NONE, 0, 0),
             Wheel::Scroll(3)
         );
+        assert_eq!(
+            wheel(&MouseModes::default(), 3, shift, 0, 0),
+            Wheel::Scroll(3)
+        );
         assert_eq!(wheel(&MouseModes::default(), 0, NONE, 0, 0), Wheel::Nothing);
         let alt = MouseModes {
             alt_screen: true,
-            alternate_scroll: true,
             ..MouseModes::default()
         };
         assert_eq!(wheel(&alt, 2, NONE, 0, 0), Wheel::Send(b"\x1b[A".to_vec()));
         assert_eq!(wheel(&alt, -1, NONE, 0, 0), Wheel::Send(b"\x1b[B".to_vec()));
+        assert_eq!(wheel(&alt, 1, shift, 0, 0), Wheel::Nothing);
         let app = MouseModes {
             app_cursor: true,
             ..alt
         };
         assert_eq!(wheel(&app, -2, NONE, 0, 0), Wheel::Send(b"\x1bOB".to_vec()));
-        // 1007 off: the alternate screen has no scrollback to scroll.
-        let off = MouseModes {
-            alternate_scroll: false,
-            ..alt
-        };
-        assert_eq!(wheel(&off, 2, NONE, 0, 0), Wheel::Nothing);
         let tracked = MouseModes {
             tracking: Tracking::Click,
             sgr: true,
@@ -334,10 +351,11 @@ mod tests {
             wheel(&tracked, 1, NONE, 1, 1),
             Wheel::Send(b"\x1b[<64;2;2M".to_vec())
         );
-        // Shift is reported with the wheel (it forces only selection).
-        assert_eq!(
-            wheel(&tracked, 1, shift, 1, 1),
-            Wheel::Send(b"\x1b[<68;2;2M".to_vec())
-        );
+        assert_eq!(wheel(&tracked, 1, shift, 1, 1), Wheel::Nothing);
+        let tracked_main = MouseModes {
+            alt_screen: false,
+            ..tracked
+        };
+        assert_eq!(wheel(&tracked_main, 1, shift, 1, 1), Wheel::Nothing);
     }
 }

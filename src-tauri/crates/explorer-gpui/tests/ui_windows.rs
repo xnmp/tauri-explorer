@@ -490,7 +490,7 @@ fn an_os_drop_of_our_own_drag_is_shared_with_its_window(cx: &mut TestAppContext)
     let target = centre(cx, child, format!("pane-{}", 1));
     let drop_files = |cx: &mut TestAppContext, files: Vec<PathBuf>| {
         // The platform's own sequence, straight after the Escape pressed
-        // there (`mutations::keep_os_drags_hoverable`).
+        // there (the vendored gpui-pre's FileDrop modality patch).
         let mut vcx = gpui_kit::VisualTestContext::from_window(child, cx);
         vcx.simulate_event(FileDropEvent::Entered {
             position: target,

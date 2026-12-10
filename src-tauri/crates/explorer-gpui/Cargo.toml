@@ -9,6 +9,12 @@ publish = false
 # Standalone workspace: GPUI's dependency graph and upstream rev churn must not
 # perturb the shipping Tauri workspace's lockfile or its --workspace CI jobs.
 [workspace]
+exclude = ["vendor"]
+
+# gpui-pre 0.3.15 (gpui-kit's default GPUI) with one patch: FileDrop events
+# set mouse input modality (README § Third-party code).
+[patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
 
 [[bin]]
 name = "explorer-gpui"

@@ -186,6 +186,7 @@ pub fn key_action(
     press: &KeyPress<'_>,
     modes: Modes,
     mac: bool,
+    meta: bool,
     has_selection: bool,
     shortcuts: &BTreeMap<String, String>,
 ) -> KeyAction {
@@ -195,7 +196,7 @@ pub fn key_action(
     if primary_only(press, mac) && press.key == "v" {
         return KeyAction::Paste;
     }
-    if let Some(sequence) = line_editing(press, shortcuts) {
+    if let Some(sequence) = line_editing(press, shortcuts, meta) {
         return KeyAction::Write(sequence.to_vec());
     }
     if press.shift && matches!(press.key, "pageup" | "pagedown") {
@@ -318,11 +319,12 @@ pub fn line_binding_for(
 pub fn line_editing(
     press: &KeyPress<'_>,
     shortcuts: &BTreeMap<String, String>,
+    meta: bool,
 ) -> Option<&'static [u8]> {
     if press.is_modifier() {
         return None;
     }
-    let stroke = press.stroke();
+    let stroke = as_webview_sees(press, meta).stroke();
     LINE_ACTIONS
         .iter()
         .find(|action| {
@@ -366,7 +368,7 @@ pub enum LineRecord {
 }
 
 /// The recorder's answer to one key press.
-pub fn record_line_key(press: &KeyPress<'_>) -> LineRecord {
+pub fn record_line_key(press: &KeyPress<'_>, meta: bool) -> LineRecord {
     if press.is_modifier() {
         return LineRecord::Continue;
     }
@@ -377,9 +379,29 @@ pub fn record_line_key(press: &KeyPress<'_>) -> LineRecord {
     if plain && matches!(press.key, "backspace" | "delete") {
         return LineRecord::Clear;
     }
-    match webview_press(press) {
+    match webview_press(&as_webview_sees(press, meta)) {
         Some(binding) => LineRecord::Bind(binding),
         None => LineRecord::Continue,
+    }
+}
+
+/// Whether this platform's WebView reports Cmd (macOS) or the Windows key
+/// as `metaKey`. WebKitGTK never does for Super, so on Linux and the BSDs
+/// a terminal line-editing binding neither records nor sees it.
+pub const PLATFORM_META: bool = !cfg!(any(
+    target_os = "linux",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+));
+
+/// `press` as the WebView's key event carries it: without Cmd/Super where
+/// the platform reports no `metaKey` (`meta` false).
+fn as_webview_sees<'a>(press: &KeyPress<'a>, meta: bool) -> KeyPress<'a> {
+    KeyPress {
+        cmd: press.cmd && meta,
+        ..*press
     }
 }
 
@@ -387,14 +409,12 @@ pub fn record_line_key(press: &KeyPress<'_>) -> LineRecord {
 /// order Ctrl, Meta, Shift, Alt, then the key as it persists.
 fn webview_press(press: &KeyPress<'_>) -> Option<String> {
     // The key alone in GPUI spelling, with Shift for an upper-case letter,
-    // spelled as the WebView persists it ("Shift+?", "Left").
+    // spelled as the WebView persists it ("A", "Shift+?", "Shift+1").
     let key = keybindings::stroke_string(false, false, press.shift, false, press.key)?;
     let shown = keybindings::to_webview(&key);
-    let shift = key.starts_with("shift-");
-    let key = if shift {
-        shown.strip_prefix("Shift+").unwrap_or(&shown)
-    } else {
-        &shown
+    let (shift, key) = match shown.strip_prefix("Shift+") {
+        Some(rest) if !rest.is_empty() => (true, rest),
+        _ => (false, shown.as_str()),
     };
     let primary = press.ctrl || press.cmd;
     let parts = [
@@ -661,6 +681,7 @@ mod tests {
             &p,
             Modes::default(),
             mac,
+            true,
             selection,
             &effective_line_shortcuts(&user, mac),
         )
@@ -776,27 +797,30 @@ mod tests {
             ..press("backspace")
         };
         assert_eq!(
-            record_line_key(&alt_bs),
+            record_line_key(&alt_bs, true),
             LineRecord::Bind("Alt+Backspace".into())
         );
-        assert_eq!(record_line_key(&press("backspace")), LineRecord::Clear);
-        assert_eq!(record_line_key(&press("delete")), LineRecord::Clear);
-        assert_eq!(record_line_key(&press("escape")), LineRecord::Cancel);
-        assert_eq!(record_line_key(&press("shift")), LineRecord::Continue);
         assert_eq!(
-            record_line_key(&press("home")),
+            record_line_key(&press("backspace"), true),
+            LineRecord::Clear
+        );
+        assert_eq!(record_line_key(&press("delete"), true), LineRecord::Clear);
+        assert_eq!(record_line_key(&press("escape"), true), LineRecord::Cancel);
+        assert_eq!(record_line_key(&press("shift"), true), LineRecord::Continue);
+        assert_eq!(
+            record_line_key(&press("home"), true),
             LineRecord::Bind("Home".into())
         );
         let ctrl_shift_k = KeyPress {
             shift: true,
             ..ctrl("k")
         };
-        let LineRecord::Bind(b) = record_line_key(&ctrl_shift_k) else {
+        let LineRecord::Bind(b) = record_line_key(&ctrl_shift_k, true) else {
             panic!("bound");
         };
         // What it records, it matches.
         let user: BTreeMap<String, String> = [("killLineForward".to_string(), b)].into();
-        assert_eq!(line_editing(&ctrl_shift_k, &user), Some(&b"\x0b"[..]));
+        assert_eq!(line_editing(&ctrl_shift_k, &user, true), Some(&b"\x0b"[..]));
         assert_eq!(line_binding_label("Alt+Left"), "Alt+\u{2190}");
         assert_eq!(line_binding_label("Ctrl+Bogus"), "Ctrl+Bogus");
     }
@@ -820,11 +844,11 @@ mod tests {
             ..cmd_left
         };
         assert_eq!(
-            record_line_key(&cmd_left),
+            record_line_key(&cmd_left, true),
             LineRecord::Bind("Ctrl+Left".into())
         );
         assert_eq!(
-            record_line_key(&both),
+            record_line_key(&both, true),
             LineRecord::Bind("Ctrl+Meta+Left".into())
         );
         let all = KeyPress {
@@ -835,19 +859,20 @@ mod tests {
             ..press("k")
         };
         assert_eq!(
-            record_line_key(&all),
+            record_line_key(&all, true),
             LineRecord::Bind("Ctrl+Meta+Shift+Alt+K".into())
         );
         let bound = |b: &str| -> BTreeMap<String, String> {
             [("beginningOfLine".to_string(), b.to_string())].into()
         };
-        let fires = |p: &KeyPress<'_>, b: &str| line_editing(p, &bound(b)).is_some();
+        let fires = |p: &KeyPress<'_>, b: &str| line_editing(p, &bound(b), true).is_some();
         // A macOS Cmd+Left fires a stored "Ctrl+Left", through the whole
         // key path; so does Ctrl+Left, but not both held.
         assert_eq!(
             key_action(
                 &cmd_left,
                 Modes::default(),
+                true,
                 true,
                 false,
                 &bound("Ctrl+Left")
@@ -869,28 +894,108 @@ mod tests {
         assert!(fires(&press("left"), "Left"));
     }
 
-    /// TM review L2: Shift+/ records as "Shift+?" like the WebView's
-    /// `event.key`, and that binding fires on Shift+/.
+    /// TM review round 2: on Linux the WebView never sees Super (WebKitGTK
+    /// sets no `metaKey`), so Super+K records as "K" and Super never makes
+    /// a "Ctrl" binding fire; macOS Cmd and the Windows key still count as
+    /// "Ctrl" (`meta`: the platform reports them).
     #[test]
-    fn shifted_punctuation_records_as_the_typed_character() {
-        let shift_slash = KeyPress {
-            shift: true,
-            ..press("/")
-        };
-        let LineRecord::Bind(b) = record_line_key(&shift_slash) else {
-            panic!("bound");
-        };
-        assert_eq!(b, "Shift+?");
-        let user: BTreeMap<String, String> = [("killLineForward".to_string(), b)].into();
-        assert_eq!(line_editing(&shift_slash, &user), Some(&b"\x0b"[..]));
-        let shift_one = KeyPress {
-            shift: true,
-            ..press("1")
+    fn linux_super_is_not_the_webviews_ctrl() {
+        let super_k = KeyPress {
+            cmd: true,
+            ..press("k")
         };
         assert_eq!(
-            record_line_key(&shift_one),
-            LineRecord::Bind("Shift+1".into())
+            record_line_key(&super_k, false),
+            LineRecord::Bind("K".into())
         );
+        assert_eq!(
+            record_line_key(&super_k, true),
+            LineRecord::Bind("Ctrl+K".into())
+        );
+        let bound = |b: &str| -> BTreeMap<String, String> {
+            [("killLineForward".to_string(), b.to_string())].into()
+        };
+        assert_eq!(line_editing(&super_k, &bound("Ctrl+K"), false), None);
+        assert_eq!(
+            line_editing(&super_k, &bound("Ctrl+K"), true),
+            Some(&b"\x0b"[..])
+        );
+        // As the WebView, Super+K on Linux is K.
+        assert_eq!(
+            line_editing(&super_k, &bound("K"), false),
+            Some(&b"\x0b"[..])
+        );
+        let ctrl_super_k = KeyPress {
+            ctrl: true,
+            ..super_k
+        };
+        assert_eq!(
+            record_line_key(&ctrl_super_k, false),
+            LineRecord::Bind("Ctrl+K".into())
+        );
+        // The platform flag: Linux and the BSDs report no meta.
+        assert_eq!(
+            PLATFORM_META,
+            !cfg!(any(
+                target_os = "linux",
+                target_os = "freebsd",
+                target_os = "openbsd",
+                target_os = "netbsd",
+                target_os = "dragonfly"
+            ))
+        );
+    }
+
+    /// TM review L2 (round 2): GPUI's real press for Shift+/ is `?` without
+    /// Shift (and `!` for Shift+1); it records as the WebView's "Shift+?"
+    /// ("Shift+1") and a stored WebView binding fires on it.
+    #[test]
+    fn shifted_punctuation_records_as_the_typed_character() {
+        let typed_press = |key: &'static str| KeyPress {
+            key_char: Some(key),
+            ..press(key)
+        };
+        for (p, webview) in [
+            (typed_press("?"), "Shift+?"),
+            (typed_press("!"), "Shift+1"),
+            (
+                KeyPress {
+                    ctrl: true,
+                    ..typed_press("?")
+                },
+                "Ctrl+Shift+?",
+            ),
+            (
+                KeyPress {
+                    ctrl: true,
+                    alt: true,
+                    ..typed_press("?")
+                },
+                "Ctrl+Shift+Alt+?",
+            ),
+        ] {
+            assert_eq!(
+                record_line_key(&p, true),
+                LineRecord::Bind(webview.into()),
+                "{webview}"
+            );
+            let user: BTreeMap<String, String> =
+                [("killLineForward".to_string(), webview.to_string())].into();
+            assert_eq!(
+                line_editing(&p, &user, true),
+                Some(&b"\x0b"[..]),
+                "{webview} fires"
+            );
+        }
+        // Shift+? is not plain ?, nor Ctrl+?.
+        let user: BTreeMap<String, String> =
+            [("killLineForward".to_string(), "Shift+?".to_string())].into();
+        let ctrl_q = KeyPress {
+            ctrl: true,
+            ..typed_press("?")
+        };
+        assert_eq!(line_editing(&ctrl_q, &user, true), None);
+        assert_eq!(line_editing(&typed_press("/"), &user, true), None);
     }
 
     /// #374, #403: the primary clipboard modifier + C copies only with a

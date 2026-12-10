@@ -1574,6 +1574,35 @@ fn line_editing_shortcuts_record_clear_reset_and_reach_the_shell(cx: &mut TestAp
     run_text(cx, &fx, "", "keep");
 }
 
+/// TM review round 2, H2: a key pressed while an OS drag is over the
+/// window (after typing before it, too) leaves the drop landing. FileDrop
+/// events must put the window back in mouse modality themselves, Submit
+/// included: nothing else moves between that key and the release.
+#[gpui_kit::test]
+fn an_os_drop_with_a_key_pressed_mid_drag_lands(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let outside = tempfile::tempdir().unwrap();
+    let a = fs::canonicalize(outside.path()).unwrap().join("mid.txt");
+    fs::write(&a, "mid").unwrap();
+    focus_files(cx, &fx);
+    type_keys(cx, &fx, "s");
+    let pane = named_bounds(cx, &fx, "pane-1".into());
+    let at = Point::new(pane.center().x, pane.bottom() - px(20.));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+        position: at,
+        paths: gpui_kit::ExternalPaths([a.clone()].into_iter().collect()),
+    });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position: at });
+    keys(cx, &fx, "down");
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position: at });
+    settle(cx, &fx);
+    wait_until(cx, &fx, "the copy into the folder", |_| {
+        fx.root.join("mid.txt").exists()
+    });
+}
+
 /// TM review H2: an OS file drop right after a key press lands. GPUI
 /// leaves the window in keyboard modality for file-drop events, and hit
 /// tests then report nothing hovered, so the drop reached no target
@@ -1749,7 +1778,8 @@ fn an_application_tracking_the_mouse_hears_clicks_and_shift_drag_selects(cx: &mu
 }
 
 /// xterm.js's wheel in the alternate screen (vim, less, tmux without mouse
-/// tracking): one arrow key per wheel event, not the scrollback.
+/// tracking): one arrow key per wheel event, not the scrollback, even with
+/// DECSET 1007 off (xterm.js 6 never reads it).
 #[gpui_kit::test]
 fn the_wheel_in_the_alternate_screen_sends_arrow_keys(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -1757,7 +1787,7 @@ fn the_wheel_in_the_alternate_screen_sends_arrow_keys(cx: &mut TestAppContext) {
     start_program(
         cx,
         &fx,
-        "stty -icanon -echo min 1; printf '\\033[?1049hALT\\n'; \
+        "stty -icanon -echo min 1; printf '\\033[?1049h\\033[?1007lALT\\n'; \
          x=$(dd bs=1 count=6 2>/dev/null | cat -v); \
          printf '\\033[?1049l'; stty sane; echo \"got $x\"",
         "ALT",
@@ -1801,16 +1831,9 @@ fn wide_characters_paint_two_cells_and_select_by_cell(cx: &mut TestAppContext) {
             ui::terminal::TerminalPanel::cell_size(w, cx)
         })
         .unwrap();
-    // "c" runs on with the row's trailing blanks, so only its start counts.
-    for (col, cols) in [
-        (0, Some(1)),
-        (1, Some(2)),
-        (3, Some(2)),
-        (5, Some(1)),
-        (6, Some(2)),
-        (8, None),
-    ] {
-        let id = format!("terminal-run-{row}-{col}");
+    // Each wide character paints in a two-cell box at its column.
+    for col in [1, 3, 6] {
+        let id = format!("terminal-wide-{row}-{col}");
         let run = named_bounds(cx, &fx, id.clone());
         let x = f32::from(run.origin.x - line.origin.x);
         assert!(
@@ -1818,13 +1841,25 @@ fn wide_characters_paint_two_cells_and_select_by_cell(cx: &mut TestAppContext) {
             "{id} starts at {x}, not column {col}"
         );
         let width = f32::from(run.size.width);
-        if let Some(cols) = cols {
-            assert!(
-                (width - cw * cols as f32).abs() < 0.5,
-                "{id} is {width} wide, not {cols} cells"
-            );
-        }
+        assert!(
+            (width - cw * 2.0).abs() < 0.5,
+            "{id} is {width} wide, not 2 cells"
+        );
     }
+    // The row's text keeps one advance per column (each wide character two
+    // blank cells under its box): exactly as wide as the all-narrow prompt
+    // row under it, both spanning the grid.
+    let text_width = |cx: &mut TestAppContext, row: usize| {
+        let b = cx
+            .update_window(fx.handle, |_, w, _| w.find(("terminal-text", row)).bounds())
+            .unwrap();
+        f32::from(b.size.width)
+    };
+    let (wide_row, prompt_row) = (text_width(cx, row), text_width(cx, row + 1));
+    assert!(
+        (wide_row - prompt_row).abs() < 0.5,
+        "the row with wide characters is {wide_row} wide, the prompt row {prompt_row}"
+    );
     let from = cell(cx, &fx, row, 1, false);
     input(cx, &fx, mouse_down(from, 1));
     let to = cell(cx, &fx, row, 5, true);
@@ -1860,4 +1895,116 @@ fn ctrl_c_on_a_blank_selection_copies_it_and_keeps_the_line(cx: &mut TestAppCont
     assert_ne!(clipboard_text(cx).as_deref(), Some("before"), "copied");
     assert_eq!(selection(cx, &fx), None, "cleared");
     run_text(cx, &fx, "", "kept");
+}
+
+/// TM review round 2: an application that enables focus reporting (DECSET
+/// 1004: vim's FocusGained autoread, tmux `focus-events`) hears `ESC [ O`
+/// when the terminal loses the keyboard (to the files, or with its window)
+/// and `ESC [ I` when it gets it back (xterm.js `CoreBrowserTerminal`'s
+/// textarea focus and blur).
+#[gpui_kit::test]
+fn focus_reporting_tells_the_application_of_focus_and_blur(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    open_terminal(cx, &fx);
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1004hARMED\\n'; \
+         x=$(dd bs=1 count=12 2>/dev/null | cat -v); \
+         printf '\\033[?1004l'; stty sane; echo \"got $x\"",
+        "ARMED",
+    );
+    focus_files(cx, &fx);
+    assert!(!terminal_focused(cx, &fx));
+    let t = terminal(cx, &fx).expect("terminal");
+    cx.update_window(fx.handle, |_, w, cx| {
+        let focus = t.read(cx).focus_handle().clone();
+        focus.focus(w, cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(terminal_focused(cx, &fx));
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    wait_until(cx, &fx, "blur, focus, window out and back reported", |cx| {
+        painted(cx, &fx).iter().any(|l| l == "got ^[[O^[[I^[[O^[[I")
+    });
+}
+
+/// TM review round 2 (xterm.js listens on the document while a reported
+/// button is held): a drag in an application that tracks drags (1002)
+/// keeps reporting when the pointer leaves the grid, clamped to the edge
+/// cell, and the release outside is reported too.
+#[gpui_kit::test]
+fn a_reported_drag_follows_the_pointer_out_of_the_grid(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    // Press 0;3;2M (9 bytes), move 32;6;1M (10), release 0;6;1m (9).
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1002h\\033[?1006hARMED\\n'; \
+         x=$(dd bs=1 count=28 2>/dev/null | cat -v); \
+         printf '\\033[?1002l\\033[?1006l'; stty sane; echo \"got $x\"",
+        "ARMED",
+    );
+    let grid = bounds(cx, &fx, "terminal-grid");
+    let at = cell(cx, &fx, 1, 2, false);
+    // Over the files, above the grid, in column 5's x.
+    let out = Point::new(cell(cx, &fx, 0, 5, false).x, grid.origin.y - px(40.));
+    input(cx, &fx, mouse_down(at, 1));
+    input(cx, &fx, mouse_move(out));
+    input(cx, &fx, mouse_up(out, 1));
+    wait_until(cx, &fx, "the drag and release outside", |cx| {
+        painted(cx, &fx)
+            .iter()
+            .any(|l| l == "got ^[[<0;3;2M^[[<32;6;1M^[[<0;6;1m")
+    });
+}
+
+/// TM review round 2, item 4: the panel's frame cost on a full screen of
+/// alternating colours (every cell its own run), about 200×50. Run with
+/// `cargo test --release --test ui_terminal -- --ignored measure_terminal`;
+/// prints the median frame time.
+#[gpui_kit::test]
+#[ignore = "measurement"]
+fn measure_terminal_full_screen_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(gpui_kit::size(px(1800.), px(1000.)));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.terminal_panel_height = 800.0));
+    open_terminal(cx, &fx);
+    settle(cx, &fx);
+    let t = terminal(cx, &fx).expect("terminal");
+    run_text(
+        cx,
+        &fx,
+        "awk 'BEGIN{for(r=0;r<60;r++){l=\"\";for(c=0;c<200;c++){l=l sprintf(\"\\033[3%dmx\",c%2+1)}print l}printf \"\\033[0mDONE\\n\"}'",
+        "DONE",
+    );
+    let size = t.read_with(cx, |t, _| t.grid_size());
+    let mut times = Vec::new();
+    for _ in 0..60 {
+        let started = Instant::now();
+        cx.update_window(fx.handle, |_, w, cx| {
+            t.update(cx, |_, cx| cx.notify());
+            w.render_frame(cx);
+        })
+        .unwrap();
+        times.push(started.elapsed());
+    }
+    times.sort();
+    eprintln!(
+        "MEASURE grid {}x{}: median {:?}, p90 {:?}, min {:?}",
+        size.cols,
+        size.rows,
+        times[times.len() / 2],
+        times[times.len() * 9 / 10],
+        times[0]
+    );
 }

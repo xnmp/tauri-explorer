@@ -3552,16 +3552,6 @@ impl Render for WorkspaceView {
                 this.focus_active(w, cx);
             }))
             .children(tabs)
-            // A window-wide listener, so an OS file drag after a key press
-            // still reaches its drop target (`mutations::keep_os_drags_hoverable`).
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    |_, _, window, _| crate::ui::mutations::keep_os_drags_hoverable(window),
-                )
-                .absolute()
-                .size_0(),
-            )
             // `.main-content`: the sidebar beside the panes; the terminal
             // runs the window's full width under both, as in the WebView
             // (`TerminalPanel` is a sibling of `.main-content`).

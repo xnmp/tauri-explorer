@@ -292,6 +292,11 @@ impl TerminalSession {
         }
     }
 
+    /// DECSET 1004: the application wants focus in/out reports.
+    pub fn focus_reporting(&self) -> bool {
+        self.term.mode().contains(TermMode::FOCUS_IN_OUT)
+    }
+
     /// The modes that decide what the mouse sends (`domain::terminal_mouse`).
     pub fn mouse_modes(&self) -> MouseModes {
         let mode = self.term.mode();
@@ -308,7 +313,6 @@ impl TerminalSession {
             tracking,
             sgr: mode.contains(TermMode::SGR_MOUSE),
             alt_screen: mode.contains(TermMode::ALT_SCREEN),
-            alternate_scroll: mode.contains(TermMode::ALTERNATE_SCROLL),
             app_cursor: mode.contains(TermMode::APP_CURSOR),
         }
     }
@@ -587,19 +591,12 @@ mod tests {
     }
 
     /// TM review M2: the mouse modes follow DECSET 1000/1002/1003, 1006,
-    /// the alternate screen and 1007 (on until the application turns it
-    /// off, as in xterm.js).
+    /// the alternate screen and application cursor keys.
     #[test]
     fn mouse_modes_follow_the_application() {
         use crate::domain::terminal_mouse::{MouseModes, Tracking};
         let mut s = session();
-        assert_eq!(
-            s.mouse_modes(),
-            MouseModes {
-                alternate_scroll: true,
-                ..MouseModes::default()
-            }
-        );
+        assert_eq!(s.mouse_modes(), MouseModes::default());
         feed(&mut s, "\x1b[?1000h\x1b[?1006h");
         assert_eq!(s.mouse_modes().tracking, Tracking::Click);
         assert!(s.mouse_modes().sgr);
@@ -611,8 +608,9 @@ mod tests {
         let m = s.mouse_modes();
         assert_eq!(m.tracking, Tracking::Off);
         assert!(m.alt_screen && m.app_cursor);
-        feed(&mut s, "\x1b[?1007l");
-        assert!(!s.mouse_modes().alternate_scroll);
+        assert!(!s.focus_reporting());
+        feed(&mut s, "\x1b[?1004h");
+        assert!(s.focus_reporting());
     }
 
     #[test]

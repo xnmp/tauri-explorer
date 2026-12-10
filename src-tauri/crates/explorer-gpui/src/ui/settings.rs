@@ -689,7 +689,10 @@ impl SettingsView {
             cmd: m.platform,
         };
         use crate::domain::terminal_keys::LineRecord;
-        let binding = match crate::domain::terminal_keys::record_line_key(&press) {
+        let binding = match crate::domain::terminal_keys::record_line_key(
+            &press,
+            crate::domain::terminal_keys::PLATFORM_META,
+        ) {
             LineRecord::Continue => return,
             LineRecord::Cancel => None,
             LineRecord::Clear => Some(String::new()),

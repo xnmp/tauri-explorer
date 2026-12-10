@@ -20,6 +20,7 @@ use crate::domain::paths;
 use crate::domain::preview::sibling_file_index;
 use crate::domain::row_thumbnails::RowMetrics;
 use crate::domain::selection::{Selection, VisibleRows};
+use crate::domain::sort_prefs::{SortKey, SortPref};
 use crate::domain::spring_load::{self, SpringEvent, SpringState};
 use crate::domain::status::KindCounts;
 use crate::domain::thumbnails::TileLayout;
@@ -482,6 +483,47 @@ impl PaneState {
         self.reproject();
         self.rebuild_positions();
         self.rebuild_tree();
+    }
+
+    /// The folder's sort as the persisted preference records it
+    /// (`domain::sort_prefs`, RM-21).
+    pub fn sort_pref(&self) -> SortPref {
+        match self.meta_sort() {
+            Some((field, direction)) => SortPref::meta(field, direction),
+            None => SortPref::field(self.sort()),
+        }
+    }
+
+    /// Adopts the folder's remembered sort (`getSortPref` as a listing
+    /// lands). The listing on screen re-sorts only when it is this folder's.
+    pub fn restore_sort(&mut self, pref: SortPref) {
+        if self.sort_pref() == pref {
+            return;
+        }
+        let path = self.path().to_string();
+        match pref.key {
+            SortKey::Field(field) => {
+                self.meta_sort_by_dir.remove(&path);
+                self.sort_by_dir.insert(
+                    path.clone(),
+                    SortSpec {
+                        field,
+                        direction: pref.direction,
+                    },
+                );
+            }
+            SortKey::Meta(field) => {
+                self.meta_sort_by_dir
+                    .insert(path.clone(), (field, pref.direction));
+            }
+        }
+        let shown = self.listing.as_ref().is_some_and(|l| l.path_wire() == path);
+        if shown {
+            self.meta_order = None;
+            self.reproject();
+            self.rebuild_positions();
+            self.rebuild_tree();
+        }
     }
 
     /// [`Self::click_sort`] for Length or Date opened. The order follows

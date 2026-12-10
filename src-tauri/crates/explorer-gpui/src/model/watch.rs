@@ -31,11 +31,25 @@ pub type Watched = Option<(WatchGuard, Changes)>;
 /// platform's inotify or ReadDirectoryChangesW registration; a hung mount
 /// holds either), as work for a blocking pool, never the UI thread
 /// (`DirWatcher::registration`).
-pub struct PendingWatch {
-    pub work: Box<dyn FnOnce() -> Watched + Send>,
+/// `W` is what the work makes: a directory watch ([`Watched`]) or a config
+/// watch (`model::config_watch`). Run it with
+/// `AppState::spawn_registration`, which awaits the gate and then the work
+/// on the blocking pool.
+pub struct PendingWatch<W = Watched> {
+    pub work: Box<dyn FnOnce() -> W + Send>,
     /// Opens when the work may start: a test source's stalled
     /// registration ([`ManualWatcher::stall`]). `None` starts it at once.
     pub gate: Option<futures::channel::oneshot::Receiver<()>>,
+}
+
+impl<W> PendingWatch<W> {
+    /// Work that may start at once.
+    pub fn ready(work: impl FnOnce() -> W + Send + 'static) -> Self {
+        Self {
+            work: Box::new(work),
+            gate: None,
+        }
+    }
 }
 
 pub trait DirWatcher {
@@ -49,8 +63,12 @@ pub trait DirWatcher {
 
     /// Watches a repository's whole work tree (and its `.git`), as the
     /// WebView's git watch does (`git_watch/target.rs`): reports every change
-    /// except access and git's own lock-file churn.
+    /// except access and git's own lock-file churn. Blocks on the root's
+    /// `stat`: use [`DirWatcher::repo_registration`] from the UI thread.
     fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)>;
+
+    /// [`DirWatcher::watch_repo`] as work for a blocking pool.
+    fn repo_registration(&self, root: &Path) -> PendingWatch;
 }
 
 /// Whether a change to `paths` under the repository at `root` can change
@@ -92,10 +110,12 @@ impl DirWatcher for NotifyWatcher {
 
     fn registration(&self, dir: &Path) -> PendingWatch {
         let dir = dir.to_path_buf();
-        PendingWatch {
-            work: Box::new(move || NotifyWatcher.watch(&dir)),
-            gate: None,
-        }
+        PendingWatch::ready(move || NotifyWatcher.watch(&dir))
+    }
+
+    fn repo_registration(&self, root: &Path) -> PendingWatch {
+        let root = root.to_path_buf();
+        PendingWatch::ready(move || NotifyWatcher.watch_repo(&root))
     }
 
     /// The recursive registration walks the whole tree, so it runs on the
@@ -413,18 +433,7 @@ impl DirWatcher for ManualWatcher {
     }
 
     fn registration(&self, dir: &Path) -> PendingWatch {
-        let gate = {
-            let mut inner = self.inner();
-            inner
-                .stalled
-                .iter_mut()
-                .find(|(p, _)| p == dir)
-                .map(|(_, gates)| {
-                    let (tx, rx) = futures::channel::oneshot::channel();
-                    gates.push(tx);
-                    rx
-                })
-        };
+        let gate = self.gate(dir);
         let (watcher, dir) = (self.clone(), dir.to_path_buf());
         PendingWatch {
             work: Box::new(move || watcher.watch(&dir)),
@@ -435,6 +444,27 @@ impl DirWatcher for ManualWatcher {
     /// Announced with `changed(root)`.
     fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)> {
         self.watch(root)
+    }
+
+    /// Stalls, refuses and counts like [`DirWatcher::registration`].
+    fn repo_registration(&self, root: &Path) -> PendingWatch {
+        self.registration(root)
+    }
+}
+
+impl ManualWatcher {
+    /// The gate a registration of `dir` waits on while `dir` is stalled.
+    fn gate(&self, dir: &Path) -> Option<futures::channel::oneshot::Receiver<()>> {
+        let mut inner = self.inner();
+        inner
+            .stalled
+            .iter_mut()
+            .find(|(p, _)| p == dir)
+            .map(|(_, gates)| {
+                let (tx, rx) = futures::channel::oneshot::channel();
+                gates.push(tx);
+                rx
+            })
     }
 }
 

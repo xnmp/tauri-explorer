@@ -521,3 +521,41 @@ fn manually_hidden_folders_leave_their_column(cx: &mut TestAppContext) {
         ["A", "b", "Beta", "dots", "empty"]
     );
 }
+
+/// A column's watch registers on the blocking pool, never the UI thread
+/// (PV-a2-W1): while it hangs (a hung mount) the columns still draw and
+/// the panel still toggles, a registration for a column hidden meanwhile
+/// is dropped when it lands, and showing the column again watches it.
+#[gpui_kit::test]
+fn a_hung_column_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let a = fx.root.join("a");
+    fx.watcher.stall(&a);
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert!(
+        column_texts(cx, &fx, 0).contains(&"b".into()),
+        "the column lists while its watch registers"
+    );
+    assert_eq!(fx.watcher.changed(&a), 0, "not registered yet");
+    run(cx, &fx, CommandId::MillerLayers1);
+    fx.watcher.release(&a);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.live(&a), 0, "the late registration is dropped");
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert_eq!(fx.watcher.changed(&a), 1, "shown again, it is watched");
+}
+
+/// A column the platform refuses to watch is asked for again at the next
+/// update of the columns (PV-a2-W1).
+#[gpui_kit::test]
+fn a_refused_column_watch_is_tried_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let a = fx.root.join("a");
+    fx.watcher.refuse(&a, true);
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert_eq!(fx.watcher.live(&a), 0);
+    fx.watcher.refuse(&a, false);
+    run(cx, &fx, CommandId::MillerLayers3);
+    assert_eq!(fx.watcher.live(&a), 1, "the next update registered it");
+}

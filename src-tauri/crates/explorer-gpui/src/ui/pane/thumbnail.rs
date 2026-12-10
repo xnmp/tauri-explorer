@@ -17,10 +17,10 @@ use crate::domain::lazy_cache::Lookup;
 use crate::domain::row_thumbnails::{self, ROW_THUMBNAIL_TILE};
 use crate::domain::theme::Rgba;
 use crate::domain::thumbnails::{ThumbKey, TileSize};
-use crate::model::watch::WatchGuard;
 use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, rgb_hex, Artwork};
 use crate::ui::theme::Tokens;
+use crate::ui::watch_slot::WatchSlot;
 
 /// Most folder previews watched at once per pane. `NotifyWatcher` makes one
 /// watcher (an inotify instance and two threads) per folder, and Linux allows
@@ -35,7 +35,7 @@ const MAX_PREVIEW_WATCHES: usize = 12;
 /// and only folders of the listed folder are kept.
 #[derive(Default)]
 pub(super) struct PreviewWatches {
-    entries: RefCell<Vec<(String, WatchGuard, Task<()>)>>,
+    entries: RefCell<Vec<(String, WatchSlot)>>,
 }
 
 impl PaneView {
@@ -44,26 +44,36 @@ impl PaneView {
     fn watch_preview_folder(&self, folder: &str, cx: &mut Context<Self>) {
         let listed = self.state.path().to_string();
         let mut entries = self.preview_watches.entries.borrow_mut();
-        entries.retain(|(p, _, _)| crate::domain::paths::parent(p).as_deref() == Some(&listed));
-        if let Some(i) = entries.iter().position(|(p, _, _)| p == folder) {
+        // A refused watch is asked for again at the folder's next draw.
+        entries.retain(|(p, slot)| {
+            crate::domain::paths::parent(p).as_deref() == Some(&listed) && !slot.refused()
+        });
+        if let Some(i) = entries.iter().position(|(p, _)| p == folder) {
             let entry = entries.remove(i);
             entries.push(entry);
             return;
         }
-        let watcher = AppState::get(cx).watcher.clone();
-        let Some((guard, mut changes)) = watcher.watch(&crate::domain::wire::native(folder)) else {
-            return;
-        };
+        // Registered off the UI thread (PV-a2-W1): this runs while the
+        // tile draws, and a hung mount must not freeze it.
+        let pending = AppState::get(cx)
+            .watcher
+            .registration(&crate::domain::wire::native(folder));
+        let registration = AppState::spawn_registration(cx, pending);
         let path = folder.to_string();
-        let task = cx.spawn(async move |_, cx| {
-            while changes.next().await.is_some() {
-                while changes.try_recv().is_ok() {}
-                // A new epoch for the folder: its preview is read again.
-                // Dropping the watch ends the stream, and this task with it.
-                cx.update(|cx| crate::ui::resolutions::contents_changed([path.as_str()], cx));
-            }
+        let slot = WatchSlot::new(registration, |reg| {
+            cx.spawn(async move |_, cx| {
+                let Some((_guard, mut changes)) = reg.watch().await else {
+                    return;
+                };
+                while changes.next().await.is_some() {
+                    while changes.try_recv().is_ok() {}
+                    // A new epoch for the folder: its preview is read again.
+                    // Dropping the watch ends the stream, and this task with it.
+                    cx.update(|cx| crate::ui::resolutions::contents_changed([path.as_str()], cx));
+                }
+            })
         });
-        entries.push((folder.to_string(), guard, task));
+        entries.push((folder.to_string(), slot));
         if entries.len() > MAX_PREVIEW_WATCHES {
             drop(entries.remove(0));
         }

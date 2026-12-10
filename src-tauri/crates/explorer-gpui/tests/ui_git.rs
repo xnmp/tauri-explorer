@@ -1233,3 +1233,30 @@ fn the_scm_fields_keep_delete_backspace_and_select_all(cx: &mut TestAppContext) 
         assert!(!dialog, "{field}: no delete prompt");
     }
 }
+
+/// The repository's watch registers on the blocking pool, never the UI
+/// thread (PV-a2-W1): while it hangs the badges still load, a registration
+/// whose indicators were turned off meanwhile is dropped when it lands,
+/// and turning them on again watches the repository.
+#[gpui_kit::test]
+fn a_hung_repository_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    let fx = open(cx, dir, root.clone(), false);
+    let sub = root.join("sub");
+    navigate(cx, &fx, &sub);
+    fx.watcher.stall(&root);
+    run(cx, &fx, CommandId::ToggleGitStatus);
+    assert_eq!(chip(cx, &fx, &sub, "inner.txt").as_deref(), Some("M"));
+    assert_eq!(fx.watcher.changed(&root), 0, "not registered yet");
+    run(cx, &fx, CommandId::ToggleGitStatus);
+    fx.watcher.release(&root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(
+        fx.watcher.live(&root),
+        0,
+        "the late registration is dropped"
+    );
+    run(cx, &fx, CommandId::ToggleGitStatus);
+    assert_eq!(fx.watcher.changed(&root), 1, "on again, it is watched");
+}

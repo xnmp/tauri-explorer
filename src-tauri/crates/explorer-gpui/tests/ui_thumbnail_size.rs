@@ -616,3 +616,21 @@ fn small_and_medium_tiles_never_show_folder_previews(cx: &mut TestAppContext) {
     let square = folder_part(cx, &fx, "thumb", "vacation").unwrap();
     assert!(near(square.size.width, 128.), "{square:?}");
 }
+
+/// A previewed folder's watch registers on the blocking pool, never the UI
+/// thread (PV-a2-W1): the tile draws while it hangs, and the folder is
+/// heard once it lands.
+#[gpui_kit::test]
+fn a_hung_preview_folder_watch_registration_leaves_the_tiles_drawing(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let vacation = fx.root.join("vacation");
+    fx.watcher.stall(&vacation);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    assert_eq!(fx.watcher.changed(&vacation), 0, "not registered yet");
+    fx.watcher.release(&vacation);
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.changed(&vacation), 1, "the folder is watched");
+}

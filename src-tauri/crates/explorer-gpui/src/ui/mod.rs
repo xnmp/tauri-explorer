@@ -50,6 +50,7 @@ pub mod theme;
 pub mod theme_picker;
 pub mod thumbnails;
 pub mod translucency;
+pub mod watch_slot;
 pub mod window_chrome;
 pub mod workspace;
 
@@ -191,12 +192,14 @@ fn watch_settings(cx: &mut App) {
     let Some(dir) = AppState::get(cx).settings_dir() else {
         return;
     };
-    let _ = std::fs::create_dir_all(&dir);
-    let Some((guard, mut changes)) = AppState::get(cx).config_watcher.watch(&dir) else {
-        return;
-    };
+    // Registered off the UI thread (PV-a2-W1): creating and watching a
+    // config folder on a hung mount must not hold the first frame.
+    let pending = AppState::get(cx).config_watcher.registration(&dir);
+    let registration = AppState::spawn_registration(cx, pending);
     cx.spawn(async move |cx| {
-        let _guard = guard;
+        let Some((_guard, mut changes)) = registration.await else {
+            return;
+        };
         while let Some(name) = changes.next().await {
             let mut kinds = vec![config_watch::reload_for(&name)];
             cx.background_executor()

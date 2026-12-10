@@ -19,10 +19,10 @@ use crate::domain::commands::CommandId;
 use crate::domain::miller::{self, ColumnEntry, ColumnSpec};
 use crate::domain::wire::native;
 use crate::model::miller::{Load, MillerListings, Probe};
-use crate::model::watch::WatchGuard;
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::theme::Tokens;
+use crate::ui::watch_slot::WatchSlot;
 
 /// Debounce for a watched column's re-read (the WebView's 150 ms).
 const REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
@@ -34,7 +34,7 @@ pub struct MillerResize;
 #[derive(Default)]
 pub(super) struct PaneMiller {
     pub listings: MillerListings,
-    watches: HashMap<String, (WatchGuard, Task<()>)>,
+    watches: HashMap<String, WatchSlot>,
     refreshes: HashMap<String, Task<()>>,
     /// The last [`AppState::dir_changes`] entry this pane applied.
     changes_seen: u64,
@@ -191,29 +191,37 @@ impl PaneView {
     /// Watches exactly the shown columns (A:056).
     fn update_miller_watches(&mut self, cx: &mut Context<Self>) {
         let wanted = self.miller.listings.shown().to_vec();
-        self.miller.watches.retain(|p, _| wanted.contains(p));
+        // A refused watch is asked for again; a hidden column's watch, or
+        // its registration still running, is dropped (PV-a2-W1).
+        self.miller
+            .watches
+            .retain(|p, slot| wanted.contains(p) && !slot.refused());
         self.miller.refreshes.retain(|p, _| wanted.contains(p));
         let watcher = AppState::get(cx).watcher.clone();
         for path in wanted {
             if self.miller.watches.contains_key(&path) {
                 continue;
             }
-            let Some((guard, mut rx)) = watcher.watch(&native(&path)) else {
-                continue;
-            };
             let watched = path.clone();
-            let task = cx.spawn(async move |this, cx| {
-                while rx.next().await.is_some() {
-                    while rx.try_recv().is_ok() {}
-                    if this
-                        .update(cx, |this, cx| this.miller_watch_event(&watched, cx))
-                        .is_err()
-                    {
-                        break;
+            let registration =
+                AppState::spawn_registration(cx, watcher.registration(&native(&path)));
+            let slot = WatchSlot::new(registration, |reg| {
+                cx.spawn(async move |this, cx| {
+                    let Some((_guard, mut rx)) = reg.watch().await else {
+                        return;
+                    };
+                    while rx.next().await.is_some() {
+                        while rx.try_recv().is_ok() {}
+                        if this
+                            .update(cx, |this, cx| this.miller_watch_event(&watched, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
-                }
+                })
             });
-            self.miller.watches.insert(path, (guard, task));
+            self.miller.watches.insert(path, slot);
         }
     }
 

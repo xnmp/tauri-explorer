@@ -3627,14 +3627,19 @@ fn twelve_hidden_graphs_remount_from_cache_without_reloading(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_change_during_the_first_load_keeps_its_snapshot_out_of_the_cache(cx: &mut TestAppContext) {
     let (fx, _) = fixture(cx);
-    // Show the graph and report a change in one step, before any of the
-    // load's work has run.
+    // Show the graph, and report a change once its read has started
+    // (the graph reads after its watch registers, PV-a2-W1) and before any
+    // of the read's work has run.
     let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
     let (watcher, root) = (fx.watcher.clone(), fx.root.clone());
-    let heard = pane.update(cx, |p, cx| {
-        p.restore_graph(&s(&root), cx);
-        watcher.changed(&root)
-    });
+    let loads =
+        |cx: &mut TestAppContext| cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    let before = loads(cx);
+    pane.update(cx, |p, cx| p.restore_graph(&s(&root), cx));
+    while loads(cx) == before {
+        assert!(cx.executor().tick(), "the graph's read never started");
+    }
+    let heard = watcher.changed(&root);
     assert!(
         heard > 0,
         "the change reaches the graph's watch while its load runs"
@@ -3716,4 +3721,59 @@ fn staged_and_unstaged_diffs_of_one_file_open_independently(cx: &mut TestAppCont
     let reopened = diff(cx);
     assert!(reopened.contains("working content") && reopened.contains("base content"));
     assert!(!reopened.contains("staged content"), "{reopened}");
+}
+
+/// The graph's repository watch registers on the blocking pool, never the
+/// UI thread (PV-a2-W1), and the graph reads its history once watched:
+/// while the registration hangs the window answers and the graph can be
+/// closed; the late registration is then dropped when it lands.
+#[gpui_kit::test]
+fn a_hung_graph_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    let before = fx.watcher.live(&fx.root);
+    fx.watcher.stall(&fx.root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"));
+    assert!(row_oids(cx, &fx).is_empty(), "read once it is watched");
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"), "closes while it hangs");
+    fx.watcher.release(&fx.root);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(
+        fx.watcher.live(&fx.root),
+        before,
+        "the late registration is dropped"
+    );
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!row_oids(cx, &fx).is_empty());
+    assert!(
+        fx.watcher.live(&fx.root) > before,
+        "shown again, it is watched"
+    );
+}
+
+/// A cached snapshot is trusted on remount only while its watch lease
+/// listens: a lease whose registration still hangs (PV-a2-W1) heard
+/// nothing, so the remount reads the history again.
+#[gpui_kit::test]
+fn a_lease_still_registering_does_not_vouch_for_a_snapshot(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    assert!(cx.update(|cx| !AppState::get(cx).git_graph_cache.is_empty()));
+    fx.watcher.stall(&fx.root);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().git_graph_leases.clear();
+        explorer_gpui::ui::git_graph::lease_cached_repos(cx);
+    });
+    settle(cx, &fx);
+    let loads =
+        |cx: &mut TestAppContext| cx.update(|cx| AppState::get(cx).git_graph_cache.log_loads);
+    let before = loads(cx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    fx.watcher.release(&fx.root);
+    settle(cx, &fx);
+    assert_eq!(loads(cx), before + 1, "the remount read its history again");
 }

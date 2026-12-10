@@ -75,8 +75,7 @@ pub struct AppState {
     /// One repository watch per root `git_graph_cache` holds, so a change
     /// while no graph of it is shown still evicts its snapshots (the hidden
     /// graph's watch lease, #505; `ui::git_graph::lease_cached_repos`).
-    pub git_graph_leases:
-        std::collections::HashMap<String, (crate::model::watch::WatchGuard, gpui_kit::Task<()>)>,
+    pub git_graph_leases: std::collections::HashMap<String, crate::ui::watch_slot::WatchSlot>,
     /// The working-tree status scans the graph and the SCM panel share
     /// (A:203, `model::status_scan`).
     pub status_scans: Arc<crate::model::status_scan::StatusScans>,
@@ -754,6 +753,27 @@ impl AppState {
         R: Send + 'static,
     {
         Self::get(cx).blocking.spawn(cx.background_executor(), work)
+    }
+
+    /// Runs a watch registration ([`crate::model::watch::PendingWatch`])
+    /// off the UI thread: its gate (a test's stalled registration), then
+    /// its work on the blocking pool, since a registration `stat`s the
+    /// folder and a hung mount holds it. Dropping the task before it lands
+    /// drops the watch it makes with it, so a caller that keeps the task in
+    /// the slot it fills, and checks on landing that the slot still wants
+    /// it, leaks no late watch.
+    pub fn spawn_registration<W: Send + 'static>(
+        cx: &App,
+        pending: crate::model::watch::PendingWatch<W>,
+    ) -> Task<W> {
+        let crate::model::watch::PendingWatch { work, gate } = pending;
+        let (pool, executor) = (Self::get(cx).blocking, cx.background_executor().clone());
+        cx.background_executor().spawn(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            pool.spawn(&executor, work).await
+        })
     }
 
     pub fn get(cx: &App) -> &AppState {

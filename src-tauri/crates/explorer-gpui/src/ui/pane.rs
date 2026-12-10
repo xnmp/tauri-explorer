@@ -746,6 +746,27 @@ impl PaneView {
         }
     }
 
+    // ── Sorting ─────────────────────────────────────────────────────────────
+
+    /// A header click or a palette "Sort by …": the same field again flips
+    /// the direction (A:050), and the folder remembers it (RM-21).
+    pub fn sort_by(&mut self, field: SortField, cx: &mut Context<Self>) {
+        self.state.click_sort(field);
+        self.remember_sort(cx);
+    }
+
+    /// [`Self::sort_by`] for Length or Date opened.
+    pub fn sort_by_meta(&mut self, field: MetaField, cx: &mut Context<Self>) {
+        self.state.click_meta_sort(field);
+        self.remember_sort(cx);
+    }
+
+    /// `saveSortPref`: the folder's sort outlives navigation and restarts.
+    fn remember_sort(&mut self, cx: &mut Context<Self>) {
+        let (path, pref) = (self.state.path().to_string(), self.state.sort_pref());
+        AppState::update_store(cx, |s| s.sort_prefs.set(&path, pref));
+    }
+
     // ── Loading & watching ─────────────────────────────────────────────────
 
     fn start_load(&mut self, request: LoadRequest, cx: &mut Context<Self>) {
@@ -768,6 +789,17 @@ impl PaneView {
         // included, re-reads them).
         self.refresh_git(cx);
         let LoadRequest { ticket, path } = request;
+        // The folder's remembered sort orders the listing as it lands
+        // (`getSortPref` on each load), so another pane's or window's
+        // choice is adopted at the next read (RM-21).
+        if let Some(pref) = AppState::get(cx)
+            .store
+            .sort_prefs
+            .get(&path)
+            .filter(|_| path == self.state.path())
+        {
+            self.state.restore_sort(pref);
+        }
         if self.cadence.0 != path {
             self.cadence = (path.clone(), Cadence::default());
         }
@@ -885,16 +917,8 @@ impl PaneView {
             return None;
         }
         self._watch = None;
-        let state = AppState::get(cx);
-        let crate::model::watch::PendingWatch { work, gate } =
-            state.watcher.registration(&native(path));
-        let (pool, executor) = (state.blocking, cx.background_executor().clone());
-        Some(cx.background_executor().spawn(async move {
-            if let Some(gate) = gate {
-                let _ = gate.await;
-            }
-            pool.spawn(&executor, work).await
-        }))
+        let pending = AppState::get(cx).watcher.registration(&native(path));
+        Some(AppState::spawn_registration(cx, pending))
     }
 
     /// Hears `path`'s changes through the watch that registered for it;
@@ -1113,11 +1137,11 @@ impl PaneView {
             ViewDetails => self.set_view(ViewMode::Details, cx),
             ViewList => self.set_view(ViewMode::List, cx),
             ViewTiles => self.set_view(ViewMode::Tiles, cx),
-            SortByName => self.state.click_sort(SortField::Name),
-            SortByModified => self.state.click_sort(SortField::Modified),
-            SortBySize => self.state.click_sort(SortField::Size),
-            SortByType => self.state.click_sort(SortField::Type),
-            SortByLength => self.state.click_meta_sort(MetaField::Length),
+            SortByName => self.sort_by(SortField::Name, cx),
+            SortByModified => self.sort_by(SortField::Modified, cx),
+            SortBySize => self.sort_by(SortField::Size, cx),
+            SortByType => self.sort_by(SortField::Type, cx),
+            SortByLength => self.sort_by_meta(MetaField::Length, cx),
             GoHome => {
                 let home = AppState::get(cx).home.clone();
                 self.navigate(&home, cx);
@@ -4137,7 +4161,7 @@ impl PaneView {
                         d.cursor_pointer()
                             .hover(move |s| s.bg(hover).text_color(primary))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.click_sort(field);
+                                this.sort_by(field, cx);
                                 cx.notify();
                             }))
                     })
@@ -4145,7 +4169,7 @@ impl PaneView {
                         d.cursor_pointer()
                             .hover(move |s| s.bg(hover).text_color(primary))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.state.click_meta_sort(field);
+                                this.sort_by_meta(field, cx);
                                 cx.notify();
                             }))
                     });

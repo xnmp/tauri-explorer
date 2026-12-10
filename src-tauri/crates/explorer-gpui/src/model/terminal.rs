@@ -13,13 +13,15 @@ use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line, Point};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Processor};
 use futures::channel::mpsc;
 
 use crate::domain::terminal_keys::Modes;
+use crate::domain::terminal_mouse::{MouseModes, Tracking};
 use crate::domain::terminal_shell::ShellProfile;
 use crate::domain::terminal_theme::TerminalPalette;
 use crate::domain::theme::Rgba;
@@ -79,6 +81,30 @@ impl Dimensions for GridSize {
 
 /// Lines of scrollback the grid keeps.
 const SCROLLBACK: usize = 5000;
+
+/// xterm.js's `wordSeparator`: what ends a double-click word selection.
+const WORD_SEPARATORS: &str = " ()[]{}',\"`";
+
+/// How a mouse selection grows (xterm.js: drag, double click, triple
+/// click).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionKind {
+    /// Cell by cell.
+    Cells,
+    /// Whole words.
+    Words,
+    /// Whole lines.
+    Lines,
+}
+
+/// A cell on the visible screen and which half of it the pointer is over
+/// (a selection starting on a cell's right half leaves that cell out).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenCell {
+    pub row: usize,
+    pub col: usize,
+    pub right_half: bool,
+}
 
 /// A terminal colour before the theme resolves it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,6 +175,14 @@ pub struct Span {
     pub strikeout: bool,
     /// The cursor's cell (block cursor).
     pub cursor: bool,
+    /// Inside the mouse selection.
+    pub selected: bool,
+    /// The grid columns the span covers: the panel paints it that wide, so
+    /// the next span starts on its own column whatever the font's glyphs.
+    pub cols: u16,
+    /// One double-width character (CJK, emoji) over two columns; never
+    /// merged with its neighbours.
+    pub wide: bool,
 }
 
 /// One terminal and its emulator state.
@@ -173,6 +207,7 @@ impl TerminalSession {
         let replies = Replies::default();
         let config = Config {
             scrolling_history: SCROLLBACK,
+            semantic_escape_chars: WORD_SEPARATORS.to_string(),
             ..Config::default()
         };
         Self {
@@ -257,6 +292,31 @@ impl TerminalSession {
         }
     }
 
+    /// DECSET 1004: the application wants focus in/out reports.
+    pub fn focus_reporting(&self) -> bool {
+        self.term.mode().contains(TermMode::FOCUS_IN_OUT)
+    }
+
+    /// The modes that decide what the mouse sends (`domain::terminal_mouse`).
+    pub fn mouse_modes(&self) -> MouseModes {
+        let mode = self.term.mode();
+        let tracking = if mode.contains(TermMode::MOUSE_MOTION) {
+            Tracking::Motion
+        } else if mode.contains(TermMode::MOUSE_DRAG) {
+            Tracking::Drag
+        } else if mode.contains(TermMode::MOUSE_REPORT_CLICK) {
+            Tracking::Click
+        } else {
+            Tracking::Off
+        };
+        MouseModes {
+            tracking,
+            sgr: mode.contains(TermMode::SGR_MOUSE),
+            alt_screen: mode.contains(TermMode::ALT_SCREEN),
+            app_cursor: mode.contains(TermMode::APP_CURSOR),
+        }
+    }
+
     /// Scrolls the view through the scrollback (positive: up, into history).
     pub fn scroll(&mut self, lines: i32) {
         self.term.scroll_display(Scroll::Delta(lines));
@@ -271,6 +331,59 @@ impl TerminalSession {
         self.term.grid().display_offset()
     }
 
+    // ── Selection (xterm.js `SelectionService`) ──────────────────────────
+
+    /// The grid point of a visible cell, through the scrollback offset.
+    fn grid_point(&self, cell: ScreenCell) -> (Point, Side) {
+        let row = cell.row.min(self.size.rows.saturating_sub(1) as usize);
+        let col = cell.col.min(self.size.cols.saturating_sub(1) as usize);
+        let line = row as i32 - self.term.grid().display_offset() as i32;
+        let side = if cell.right_half {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        (Point::new(Line(line), Column(col)), side)
+    }
+
+    /// A press starts a selection at `cell`; words and lines select the
+    /// one under the pointer at once.
+    pub fn start_selection(&mut self, cell: ScreenCell, kind: SelectionKind) {
+        let (point, side) = self.grid_point(cell);
+        let ty = match kind {
+            SelectionKind::Cells => SelectionType::Simple,
+            SelectionKind::Words => SelectionType::Semantic,
+            SelectionKind::Lines => SelectionType::Lines,
+        };
+        self.term.selection = Some(Selection::new(ty, point, side));
+    }
+
+    /// The pointer moved to `cell` with the button held.
+    pub fn extend_selection(&mut self, cell: ScreenCell) {
+        let (point, side) = self.grid_point(cell);
+        if let Some(selection) = self.term.selection.as_mut() {
+            selection.update(point, side);
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.term.selection = None;
+    }
+
+    /// The selected text, `None` when nothing is selected (a click without
+    /// a drag selects nothing).
+    pub fn selection_text(&self) -> Option<String> {
+        self.term
+            .selection_to_string()
+            .filter(|text| !text.is_empty())
+    }
+
+    /// Whether a selection covers any cell (xterm.js `hasSelection`: a
+    /// non-empty range), blank cells included; a click covers none.
+    pub fn has_selection(&self) -> bool {
+        self.term.selection.as_ref().is_some_and(|s| !s.is_empty())
+    }
+
     /// The visible screen as styled spans per line.
     pub fn lines(&self) -> Vec<Vec<Span>> {
         let rows = self.size.rows as usize;
@@ -279,6 +392,7 @@ impl TerminalSession {
         let offset = content.display_offset;
         let show_cursor = offset == 0 && content.mode.contains(TermMode::SHOW_CURSOR);
         let cursor = content.cursor.point;
+        let selection = content.selection;
         let mut lines: Vec<Vec<Span>> = vec![Vec::new(); rows];
         for indexed in content.display_iter {
             let Ok(row) = usize::try_from(indexed.point.line.0 + offset as i32) else {
@@ -288,12 +402,11 @@ impl TerminalSession {
                 continue;
             }
             let cell = indexed.cell;
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
+            // A wide character's second column is painted by the character.
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                 continue;
             }
+            let wide = cell.flags.contains(Flags::WIDE_CHAR);
             let bold = cell.flags.contains(Flags::BOLD);
             let mut fg = CellColor::from_alacritty(cell.fg, bold);
             let mut bg = match CellColor::from_alacritty(cell.bg, false) {
@@ -307,11 +420,12 @@ impl TerminalSession {
             }
             let is_cursor = show_cursor && indexed.point == cursor;
             let mut text = String::new();
-            text.push(if cell.flags.contains(Flags::HIDDEN) || cell.c == '\t' {
-                ' '
-            } else {
-                cell.c
-            });
+            // The blank a wide character that did not fit leaves at a line's
+            // end paints as a space.
+            let blank = cell.flags.contains(Flags::HIDDEN)
+                || cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER)
+                || cell.c == '\t';
+            text.push(if blank { ' ' } else { cell.c });
             if let Some(zero) = cell.zerowidth() {
                 text.extend(zero.iter());
             }
@@ -324,11 +438,21 @@ impl TerminalSession {
                 underline: cell.flags.intersects(Flags::ALL_UNDERLINES),
                 strikeout: cell.flags.contains(Flags::STRIKEOUT),
                 cursor: is_cursor,
+                selected: selection.is_some_and(|range| range.contains(indexed.point)),
+                cols: if wide { 2 } else { 1 },
+                wide,
             };
             let line = &mut lines[row];
             match line.last_mut() {
-                Some(last) if !span.cursor && !last.cursor && same_look(last, &span) => {
-                    last.text.push_str(&span.text)
+                Some(last)
+                    if !span.cursor
+                        && !last.cursor
+                        && !span.wide
+                        && !last.wide
+                        && same_look(last, &span) =>
+                {
+                    last.text.push_str(&span.text);
+                    last.cols += 1;
                 }
                 _ => line.push(span),
             }
@@ -365,6 +489,7 @@ impl TerminalSession {
 fn same_look(a: &Span, b: &Span) -> bool {
     a.fg == b.fg
         && a.bg == b.bg
+        && a.selected == b.selected
         && a.bold == b.bold
         && a.italic == b.italic
         && a.underline == b.underline
@@ -465,6 +590,29 @@ mod tests {
         assert!(s.modes().bracketed_paste);
     }
 
+    /// TM review M2: the mouse modes follow DECSET 1000/1002/1003, 1006,
+    /// the alternate screen and application cursor keys.
+    #[test]
+    fn mouse_modes_follow_the_application() {
+        use crate::domain::terminal_mouse::{MouseModes, Tracking};
+        let mut s = session();
+        assert_eq!(s.mouse_modes(), MouseModes::default());
+        feed(&mut s, "\x1b[?1000h\x1b[?1006h");
+        assert_eq!(s.mouse_modes().tracking, Tracking::Click);
+        assert!(s.mouse_modes().sgr);
+        feed(&mut s, "\x1b[?1002h");
+        assert_eq!(s.mouse_modes().tracking, Tracking::Drag);
+        feed(&mut s, "\x1b[?1003h");
+        assert_eq!(s.mouse_modes().tracking, Tracking::Motion);
+        feed(&mut s, "\x1b[?1003l\x1b[?1049h\x1b[?1h");
+        let m = s.mouse_modes();
+        assert_eq!(m.tracking, Tracking::Off);
+        assert!(m.alt_screen && m.app_cursor);
+        assert!(!s.focus_reporting());
+        feed(&mut s, "\x1b[?1004h");
+        assert!(s.focus_reporting());
+    }
+
     #[test]
     fn resizing_rewraps_and_reports_only_real_changes() {
         let mut s = session();
@@ -504,6 +652,138 @@ mod tests {
         assert!(!s.closed(), "output may still be in flight");
         s.close();
         assert!(s.closed());
+    }
+
+    fn at(row: usize, col: usize) -> ScreenCell {
+        ScreenCell {
+            row,
+            col,
+            right_half: false,
+        }
+    }
+
+    fn right(row: usize, col: usize) -> ScreenCell {
+        ScreenCell {
+            right_half: true,
+            ..at(row, col)
+        }
+    }
+
+    /// RM-1: a drag selects cell by cell (the press's right half leaves its
+    /// cell out), a double click a word, a triple click the line; a click
+    /// alone selects nothing, and the selected cells paint as selected.
+    #[test]
+    fn mouse_selections_select_cells_words_and_lines() {
+        let mut s = TerminalSession::new(GridSize::clamped(30, 4));
+        feed(&mut s, "echo hello-world (x)\r\nsecond line");
+        s.start_selection(at(0, 5), SelectionKind::Cells);
+        assert_eq!(s.selection_text(), None, "a click selects nothing");
+        s.extend_selection(at(0, 9));
+        assert_eq!(
+            s.selection_text().as_deref(),
+            Some("hell"),
+            "the end cell's left half leaves it out"
+        );
+        s.extend_selection(right(0, 9));
+        assert_eq!(s.selection_text().as_deref(), Some("hello"));
+        let line = &s.lines()[0];
+        let selected: String = line
+            .iter()
+            .filter(|span| span.selected)
+            .map(|span| span.text.as_str())
+            .collect();
+        assert_eq!(selected, "hello");
+        s.start_selection(
+            ScreenCell {
+                right_half: true,
+                ..at(0, 4)
+            },
+            SelectionKind::Cells,
+        );
+        s.extend_selection(right(0, 9));
+        assert_eq!(s.selection_text().as_deref(), Some("hello"));
+        s.start_selection(at(0, 7), SelectionKind::Words);
+        assert_eq!(
+            s.selection_text().as_deref(),
+            Some("hello-world"),
+            "xterm's separators: '-' is part of a word, '(' is not"
+        );
+        s.start_selection(at(1, 2), SelectionKind::Lines);
+        assert_eq!(s.selection_text().as_deref(), Some("second line\n"));
+        // Across lines.
+        s.start_selection(at(0, 17), SelectionKind::Cells);
+        s.extend_selection(right(1, 5));
+        assert_eq!(s.selection_text().as_deref(), Some("(x)\nsecond"));
+        s.clear_selection();
+        assert!(!s.has_selection());
+        assert!(s.lines().iter().flatten().all(|span| !span.selected));
+    }
+
+    /// TM review L4: a drag over blank cells is a selection (xterm.js
+    /// `hasSelection`: the range is not empty), though its text is empty;
+    /// a click is not.
+    #[test]
+    fn a_drag_over_blank_cells_is_a_selection() {
+        let mut s = TerminalSession::new(GridSize::clamped(20, 4));
+        feed(&mut s, "ab");
+        s.start_selection(at(2, 1), SelectionKind::Cells);
+        assert!(!s.has_selection(), "a click");
+        s.extend_selection(right(2, 6));
+        assert!(s.has_selection());
+        assert_eq!(s.selection_text().unwrap_or_default().trim(), "");
+        s.clear_selection();
+        assert!(!s.has_selection());
+    }
+
+    /// TM review L1: a wide character (CJK, emoji) takes two cells; a drag
+    /// that reaches either of its cells selects all of it, and the columns
+    /// after it keep their grid positions. The painted spans give each
+    /// wide character its own two-cell span.
+    #[test]
+    fn wide_characters_take_two_cells_and_select_whole() {
+        let mut s = TerminalSession::new(GridSize::clamped(20, 3));
+        // a=0, 中=1-2, 文=3-4, b=5, 😀=6-7, c=8
+        feed(&mut s, "a中文b😀c");
+        s.start_selection(at(0, 1), SelectionKind::Cells);
+        s.extend_selection(right(0, 5));
+        assert_eq!(s.selection_text().as_deref(), Some("中文b"));
+        // From the second half of 中 to the first half of 😀's spacer.
+        s.start_selection(at(0, 2), SelectionKind::Cells);
+        s.extend_selection(right(0, 7));
+        assert_eq!(s.selection_text().as_deref(), Some("中文b😀"));
+        s.start_selection(at(0, 8), SelectionKind::Cells);
+        s.extend_selection(right(0, 8));
+        assert_eq!(s.selection_text().as_deref(), Some("c"));
+        // Painted: narrow runs and one span per wide character, with the
+        // columns each covers.
+        s.clear_selection();
+        let line = &s.lines()[0];
+        let cells: Vec<(&str, u16)> = line
+            .iter()
+            .take(5)
+            .map(|span| (span.text.as_str(), span.cols))
+            .collect();
+        assert_eq!(cells, [("a", 1), ("中", 2), ("文", 2), ("b", 1), ("😀", 2)]);
+        assert!(line[1].wide && !line[0].wide);
+        let total: u16 = line.iter().map(|span| span.cols).sum();
+        assert_eq!(total, 20, "the spans cover the row");
+    }
+
+    /// A selection made in the scrollback names the history's text, and
+    /// stays on that text as output scrolls it.
+    #[test]
+    fn a_selection_follows_its_text_through_the_scrollback() {
+        let mut s = session();
+        for i in 0..10 {
+            feed(&mut s, &format!("line{i}\r\n"));
+        }
+        s.scroll(3);
+        let top = s.text().lines().next().unwrap().to_string();
+        s.start_selection(at(0, 0), SelectionKind::Lines);
+        assert_eq!(s.selection_text(), Some(format!("{top}\n")));
+        s.scroll_to_bottom();
+        feed(&mut s, "more\r\nand more\r\n");
+        assert_eq!(s.selection_text(), Some(format!("{top}\n")));
     }
 
     #[test]

@@ -77,6 +77,8 @@ def source_files():
     return sorted(
         p for p in allfiles
         if p.startswith(SOURCE_ROOTS) and p.endswith(SOURCE_EXTS)
+        # Vendored third-party crates (explorer-gpui's `vendor/`) are not ours to map.
+        and "/vendor/" not in p
     )
 
 

@@ -306,6 +306,11 @@ for mode in ("details", "list", "tiles"):
           settings={**GIT_STATUS, **PEEK}, steps=view(mode), final_wait=2.0,
           notes="explorer-demo-repo: the Git-coloured folder with its centred branch glyph; ordinary folders keep theirs.")
 scene("terminal", "Terminal panel", steps=palette("Toggle Terminal") + [("wait", 2.5)])
+# Batch TM (RM-2): Settings filtered to the Terminal section's line-editing
+# recorders: eight rows, a 160px recorder each, "unbound" on Linux.
+scene("settings-terminal-shortcuts", "Settings: terminal line-editing shortcuts",
+      steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "line editing"), ("wait", 1.5)],
+      notes="TerminalShortcutSettings.svelte: label, recorder button (mono, centred), no reset without a user entry.")
 
 
 # Layout themes (#2022). Each scene forces the layout through settings.json's

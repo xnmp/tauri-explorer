@@ -73,6 +73,7 @@ pub mod tab_reorder;
 pub mod tab_strip;
 pub mod tab_transfer;
 pub mod terminal_keys;
+pub mod terminal_mouse;
 pub mod terminal_shell;
 pub mod terminal_theme;
 pub mod text_connections;

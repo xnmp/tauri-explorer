@@ -14,6 +14,9 @@
 //! (`zeroIsDefault`); a gesture never writes zero.
 
 use crate::domain::preview::DockPosition;
+use crate::domain::settings::{
+    clamp_terminal_height, Settings, TERMINAL_HEIGHT_DEFAULT, TERMINAL_HEIGHT_RANGE,
+};
 
 /// The setting a dock size lives in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +25,33 @@ pub enum Target {
     Width,
     /// `previewPaneHeight` (top and bottom docks).
     Height,
+    /// `terminalPanelHeight` (the terminal, docked under the panes).
+    TerminalHeight,
+}
+
+impl Target {
+    /// The raw stored size.
+    pub fn read(self, s: &Settings) -> f32 {
+        match self {
+            Target::Width => s.preview_pane_width,
+            Target::Height => s.preview_pane_height,
+            Target::TerminalHeight => s.terminal_panel_height,
+        }
+    }
+
+    /// Saves a committed size (the terminal keeps whole pixels,
+    /// `setTerminalPanelHeight`).
+    pub fn write(self, s: &mut Settings, value: f32) {
+        match self {
+            Target::Width => s.preview_pane_width = value,
+            Target::Height => s.preview_pane_height = value,
+            Target::TerminalHeight => s.terminal_panel_height = clamp_terminal_height(value),
+        }
+    }
+
+    fn vertical(self) -> bool {
+        !matches!(self, Target::Width)
+    }
 }
 
 /// One dock edge's size bounds and drag direction (`previewResizeSpec`).
@@ -34,6 +64,8 @@ pub struct DockSpec {
     /// The handle grows the dock when moved in the negative direction
     /// (left for a right dock, up for a bottom dock).
     pub invert: bool,
+    /// Whole pixels, the draft included (`integer` in `boundSize`).
+    pub integer: bool,
 }
 
 /// `NUMERIC_SETTINGS.previewPaneWidth` with the 280px default.
@@ -43,6 +75,26 @@ const HEIGHT: (f32, f32, f32) = (120.0, 600.0, 240.0);
 
 /// One arrow key's step (`resizeSizeFromKey`).
 pub const KEY_STEP: f32 = 10.0;
+
+/// The terminal's top edge (`TerminalPanel.svelte`'s `useControlledSize`:
+/// `terminalPanelHeight` 96-800, default 240, the y axis inverted: up
+/// grows it).
+pub const TERMINAL: DockSpec = DockSpec {
+    target: Target::TerminalHeight,
+    min: TERMINAL_HEIGHT_RANGE.0,
+    max: TERMINAL_HEIGHT_RANGE.1,
+    default: TERMINAL_HEIGHT_DEFAULT,
+    invert: true,
+    integer: true,
+};
+
+/// The terminal's resize source as the settings read now.
+pub fn terminal_source(settings: &Settings) -> Source {
+    Source {
+        spec: TERMINAL,
+        stored: settings.terminal_panel_height,
+    }
+}
 
 /// The spec for a resolved dock edge.
 pub fn spec(position: DockPosition) -> DockSpec {
@@ -57,6 +109,7 @@ pub fn spec(position: DockPosition) -> DockSpec {
         max,
         default,
         invert,
+        integer: false,
     }
 }
 
@@ -89,6 +142,7 @@ impl DockKey {
 
 impl DockSpec {
     fn bound(&self, value: f32) -> f32 {
+        let value = if self.integer { value.round() } else { value };
         value.clamp(self.min, self.max)
     }
 
@@ -115,9 +169,10 @@ impl DockSpec {
     /// The size after a separator key, or `None` for a key this axis
     /// ignores: Home and End jump to the bounds, the axis' arrows step.
     pub fn after_key(&self, value: f32, key: DockKey) -> Option<f32> {
-        let (negative, positive) = match self.target {
-            Target::Width => (DockKey::Left, DockKey::Right),
-            Target::Height => (DockKey::Up, DockKey::Down),
+        let (negative, positive) = if self.target.vertical() {
+            (DockKey::Up, DockKey::Down)
+        } else {
+            (DockKey::Left, DockKey::Right)
         };
         let sign = if self.invert { -1.0 } else { 1.0 };
         match key {
@@ -308,6 +363,31 @@ mod tests {
             spec: spec(DockPosition::Bottom),
             stored,
         }
+    }
+
+    /// TM review L3: the terminal's draft is whole pixels while it is
+    /// dragged, not only once saved (`useControlledSize`'s `integer: true`,
+    /// `boundSize`); the preview's stays fractional (#975).
+    #[test]
+    fn the_terminal_draft_rounds_to_whole_pixels() {
+        let now = Source {
+            spec: TERMINAL,
+            stored: 240.0,
+        };
+        let mut r = DockResize::default();
+        r.start(500.0, 1.5, None, &now);
+        // Up 10 window px at 150%: 6.67 design px taller.
+        r.drag(490.0, &now);
+        assert_eq!(r.value(&now), 247.0);
+        r.drag(489.0, &now);
+        assert_eq!(r.value(&now), 247.0);
+        assert_eq!(r.end(&now).map(|c| c.value), Some(247.0));
+        assert_eq!(TERMINAL.resolve(240.4), 240.0);
+        let mut p = DockResize::default();
+        let preview = bottom(240.0);
+        p.start(500.0, 1.5, None, &preview);
+        p.drag(490.0, &preview);
+        assert!((p.value(&preview) - (240.0 + 10.0 / 1.5)).abs() < 1e-3);
     }
 
     #[test]

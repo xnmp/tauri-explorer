@@ -1400,7 +1400,21 @@ pub fn display_shortcut(keystrokes: &str) -> String {
                     other => other.to_string(),
                 })
                 .collect();
-            parts.push(display_key(key));
+            // GPUI's shifted symbol ("?", "!") is the WebView's Shift +
+            // `event.key` ("Shift+?") or digit ("Shift+1").
+            match crate::domain::keybindings::webview_shifted_key(key) {
+                Some(webview) => {
+                    if !parts.iter().any(|p| p == "Shift") {
+                        let at = parts
+                            .iter()
+                            .take_while(|p| *p == "Ctrl" || *p == "Alt")
+                            .count();
+                        parts.insert(at, "Shift".to_string());
+                    }
+                    parts.push(webview.to_string());
+                }
+                None => parts.push(display_key(key)),
+            }
             parts.join("+")
         })
         .collect::<Vec<_>>()

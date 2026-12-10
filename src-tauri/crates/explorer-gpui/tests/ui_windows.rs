@@ -489,13 +489,8 @@ fn an_os_drop_of_our_own_drag_is_shared_with_its_window(cx: &mut TestAppContext)
     let start = centre(cx, fx.handle, entry_id(&source));
     let target = centre(cx, child, format!("pane-{}", 1));
     let drop_files = |cx: &mut TestAppContext, files: Vec<PathBuf>| {
-        // GPUI ignores drops while the window's last input was a key (a
-        // file drop does not switch it back to the mouse); the user moved
-        // the pointer since pressing Escape there.
-        cx.update_window(child, |_, w, cx| {
-            w.pointer_move(target, Some(MouseButton::Left), cx)
-        })
-        .unwrap();
+        // The platform's own sequence, straight after the Escape pressed
+        // there (the vendored gpui-pre's FileDrop modality patch).
         let mut vcx = gpui_kit::VisualTestContext::from_window(child, cx);
         vcx.simulate_event(FileDropEvent::Entered {
             position: target,
@@ -579,10 +574,6 @@ fn os_drop(
     files: Vec<PathBuf>,
 ) {
     use gpui_kit::{ExternalPaths, FileDropEvent};
-    cx.update_window(to, |_, w, cx| {
-        w.pointer_move(target, Some(MouseButton::Left), cx)
-    })
-    .unwrap();
     let mut vcx = gpui_kit::VisualTestContext::from_window(to, cx);
     vcx.simulate_event(FileDropEvent::Entered {
         position: target,

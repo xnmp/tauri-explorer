@@ -26,17 +26,24 @@ impl WorkspaceView {
         self.terminal.visible && self.terminal.panel.is_some()
     }
 
-    /// Alt+M T / "Toggle Terminal" (#250): opens and focuses the panel, or
-    /// hides it and gives the keyboard back to the files.
+    /// "Terminal Here" (Alt+M T, `general.openTerminal`): with the
+    /// integrated terminal on, toggles the panel (#250); with it off, opens
+    /// the external terminal app (`terminalApp`) in the active pane's
+    /// folder (#237, RM-3), a failure toasting in this window.
+    pub(super) fn terminal_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if AppState::get(cx).settings.enable_terminal {
+            self.toggle_terminal(window, cx);
+        } else {
+            let folder = self.active_pane().read(cx).state.path().to_string();
+            crate::ui::file_actions::open_terminal(folder, window, cx);
+        }
+    }
+
+    /// "Toggle Terminal" (#250): opens and focuses the panel, or hides it
+    /// and gives the keyboard back to the files. Unavailable while the
+    /// integrated terminal is off (`when: enableTerminal`).
     pub(super) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !AppState::get(cx).settings.enable_terminal {
-            // The WebView opens the external terminal app here; this shell
-            // has none.
-            self.show_toast(
-                ToastKind::Info,
-                "The integrated terminal is off (Settings \u{203a} Experimental)".into(),
-                cx,
-            );
             return;
         }
         if self.terminal_visible() {
@@ -70,6 +77,9 @@ impl WorkspaceView {
     }
 
     fn hide_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Hiding ends a resize where it was; later input of that pointer
+        // goes nowhere.
+        self.end_terminal_resize(cx);
         self.terminal.visible = false;
         self.focus_active(window, cx);
         cx.notify();
@@ -110,6 +120,9 @@ impl WorkspaceView {
             TerminalEvent::Hide => self.hide_terminal(window, cx),
             // A folder that is gone shows the pane's own error.
             TerminalEvent::Navigate(path) => self.navigate_active(path, cx),
+            TerminalEvent::CdQueued => {
+                self.show_toast(ToastKind::Info, crate::ui::terminal::CD_QUEUED.into(), cx)
+            }
         }
     }
 
@@ -151,9 +164,27 @@ impl WorkspaceView {
         )
     }
 
-    /// The feature flag went off: the panel goes away and its shell ends.
+    /// Ends the panel's resize gesture, saving a moved draft (a window blur
+    /// or resize, a zoom change, hiding, the feature turned off).
+    pub(super) fn end_terminal_resize(&self, cx: &mut Context<Self>) {
+        if let Some(panel) = self.terminal() {
+            panel.update(cx, |p, cx| p.end_resize(cx));
+        }
+    }
+
+    /// The window's viewport changed: a resize begun at another size ends.
+    pub(super) fn terminal_viewport_changed(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) {
+        if let Some(panel) = self.terminal() {
+            panel.update(cx, |p, cx| p.viewport_changed(viewport, cx));
+        }
+    }
+
+    /// The feature flag went off: the panel goes away and its shell ends;
+    /// a published resize draft is kept (`terminal-resize-contract.spec.ts`
+    /// "disabling Terminal after a published drag preserves the size").
     pub(super) fn terminal_setting_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !AppState::get(cx).settings.enable_terminal && self.terminal.panel.is_some() {
+            self.end_terminal_resize(cx);
             let had_focus = self
                 .terminal()
                 .is_some_and(|p| p.read(cx).focus_handle().contains_focused(window, cx));

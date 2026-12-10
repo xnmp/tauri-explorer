@@ -128,6 +128,7 @@ pub enum CommandId {
     PrevTab,
     QuickOpen,
     OpenRecent,
+    ClearRecentFiles,
     CommandPalette,
     OpenContentSearch,
     FilterCurrentDir,
@@ -1074,6 +1075,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         Some("ctrl-r"),
         []
     ),
+    // `recent.clearHistory` (`general-commands.ts`): empties Quick Open's
+    // recent list, offered while it has entries (KEYS-R2).
+    cmd!(
+        ClearRecentFiles,
+        "recent.clearHistory",
+        "Clear Recent Files",
+        General,
+        None,
+        []
+    ),
     cmd!(
         CommandPalette,
         "general.openCommandPalette",
@@ -1313,6 +1324,8 @@ pub struct Availability {
     pub bookmarked: bool,
     /// Saved workspaces exist (`workspacesStore.count > 0`).
     pub has_workspaces: bool,
+    /// Quick Open's recent list has entries (`recentFilesStore.count > 0`).
+    pub has_recent: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -1368,6 +1381,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.can_restore_tab
     } else if id == CommandId::OpenWorkspace {
         ctx.has_workspaces
+    } else if id == CommandId::ClearRecentFiles {
+        ctx.has_recent
     } else if matches!(
         id,
         CommandId::FocusNextPane
@@ -1556,12 +1571,12 @@ pub fn score_command(
             return 0;
         }
     }
-    score + ((frecency * 10.0).round().clamp(0.0, 30.0) as u32)
+    score + crate::domain::frecency::command_points(frecency)
 }
 
-/// Palette results for `query` over the default shortcuts, best first. An
-/// empty query lists every command in registry order (frecency ordering is
-/// applied by the caller).
+/// Palette results for `query` over the default shortcuts and no command
+/// history, best first. An empty query lists every command in registry
+/// order.
 pub fn search(query: &str, available: impl Fn(CommandId) -> bool) -> Vec<CommandId> {
     search_all(
         query,
@@ -1595,7 +1610,7 @@ pub fn search_all(
     shortcut: impl Fn(CommandId) -> Option<String>,
     extras: &[String],
 ) -> Vec<Hit> {
-    search_scored(query, available, shortcut, extras)
+    search_scored(query, available, shortcut, extras, |_| 0.0)
         .into_iter()
         .map(|(hit, _)| hit)
         .collect()
@@ -1603,9 +1618,9 @@ pub fn search_all(
 
 /// A palette row's score as Quick Open's debug toggle shows it
 /// (`CommandPalette.svelte` `filteredScored`, `:52-86`): the total, its
-/// fuzzy part and its frecency part. The shell keeps no command frecency
-/// yet (backlog `PQO-R1`), so the frecency part is 0 and an empty query
-/// scores every row 0 (`total: Math.round(frecency * 100)`).
+/// fuzzy part and its frecency part. An empty query scores a row its
+/// frecency alone (`Math.round(frecency * 100)` as both total and
+/// frecency); a query adds `commandFrecencyPoints` to the match's score.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Score {
     pub total: u32,
@@ -1628,13 +1643,23 @@ impl Score {
     }
 }
 
-/// [`search_all`] with each row's [`Score`].
+/// [`search_all`] with each row's [`Score`], ranked with each row's
+/// command frecency (`frecency`, `getCommandFrecencyScore`; 0 for a row
+/// that keeps none, as the Git targets do).
+///
+/// - An empty query (`CommandPalette.svelte:55-62`) lists the rows with a
+///   positive frecency first, best first (`getCommandsByFrecency`), then
+///   the rest in registry order, extras last.
+/// - A query (`:65-85`) scores each row by `scoreCommand` with its
+///   frecency bonus; ties keep registry order.
 pub fn search_scored(
     query: &str,
     available: impl Fn(CommandId) -> bool,
     shortcut: impl Fn(CommandId) -> Option<String>,
     extras: &[String],
+    frecency: impl Fn(Hit) -> f64,
 ) -> Vec<(Hit, Score)> {
+    use crate::domain::frecency::{command_points, empty_query_points};
     let q = query.trim().to_lowercase();
     let candidates: Vec<(Hit, String, &str, String, &[&str])> = COMMANDS
         .iter()
@@ -1663,39 +1688,70 @@ pub fn search_scored(
         }))
         .collect();
     if q.is_empty() {
-        return candidates
+        let mut rows: Vec<(Hit, f64)> = candidates
             .into_iter()
-            .map(|c| (c.0, Score::default()))
+            .map(|c| (c.0, frecency(c.0)))
+            .collect();
+        // Stable: rows without history keep registry order after the
+        // ranked ones.
+        rows.sort_by(|a, b| b.1.max(0.0).total_cmp(&a.1.max(0.0)));
+        return rows
+            .into_iter()
+            .map(|(hit, f)| {
+                let points = empty_query_points(f);
+                (
+                    hit,
+                    Score {
+                        total: points,
+                        fuzzy: 0,
+                        frecency: points,
+                    },
+                )
+            })
             .collect();
     }
-    let mut scored: Vec<(u32, usize, Hit)> = candidates
+    let mut scored: Vec<(u32, usize, Hit, u32)> = candidates
         .into_iter()
         .enumerate()
         .filter_map(|(order, (hit, label, category, shortcut, keywords))| {
-            let s = score_command(
-                &label,
-                &category.to_lowercase(),
-                &shortcut,
-                keywords,
-                &q,
-                0.0,
-            );
-            (s > 0).then_some((s, order, hit))
+            let f = frecency(hit);
+            let s = score_command(&label, &category.to_lowercase(), &shortcut, keywords, &q, f);
+            (s > 0).then_some((s, order, hit, command_points(f)))
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     scored
         .into_iter()
-        .map(|(total, _, hit)| {
-            // `fuzzyPts = total - frecencyPts`; frecency is 0 (`PQO-R1`).
+        .map(|(total, _, hit, frecency)| {
+            // `fuzzyPts = total - frecencyPts`.
             let score = Score {
                 total,
-                fuzzy: total,
-                frecency: 0,
+                fuzzy: total - frecency,
+                frecency,
             };
             (hit, score)
         })
         .collect()
+}
+
+/// A palette toggle's state, for its ON/OFF badge (`Command.toggleState`,
+/// `CommandPalette.svelte:208-211`): every generated setting toggle
+/// (`settings-toggles.ts` `generateToggleCommands`, here
+/// [`SETTING_TOGGLES`] plus the two the window handles itself), Toggle
+/// Floating Islands Layout (the layout is Floating Islands) and Dock
+/// Preview Pane Auto (`view-commands.ts:310`, `:376`). `None` for a
+/// command without a badge.
+pub fn toggle_state(id: CommandId, settings: &crate::domain::settings::Settings) -> Option<bool> {
+    use crate::domain::settings::SettingValue;
+    match id {
+        CommandId::TogglePreviewPane => Some(settings.show_preview_pane),
+        CommandId::ToggleScmTreeView => Some(settings.scm_tree_view),
+        CommandId::ToggleFloatingIslands => {
+            Some(settings.layout_theme == crate::domain::layout::FLOATING_ISLANDS_ID)
+        }
+        CommandId::PreviewPanePositionAuto => Some(settings.preview_pane_position == "auto"),
+        _ => setting_toggle(id).map(|key| matches!(settings.get(key), SettingValue::Bool(true))),
+    }
 }
 
 #[cfg(test)]
@@ -1947,10 +2003,10 @@ mod tests {
     #[test]
     fn palette_scores_read_as_the_webviews_debug_breakdown() {
         let none = |_| None;
-        let empty = search_scored("", |_| true, none, &[]);
+        let empty = search_scored("", |_| true, none, &[], |_| 0.0);
         assert!(empty.iter().all(|(_, s)| *s == Score::default()));
         assert_eq!(Score::default().debug_lines(), ["0"]);
-        let hits = search_scored("rename", |_| true, none, &[]);
+        let hits = search_scored("rename", |_| true, none, &[], |_| 0.0);
         let (_, top) = hits.first().copied().expect("a match");
         assert!(top.total > 0 && top.fuzzy == top.total && top.frecency == 0);
         assert_eq!(
@@ -1965,6 +2021,149 @@ mod tests {
         assert_eq!(both.debug_lines(), ["130", "fuzzy:100", "frec:30"]);
     }
 
+    /// PQO-R1, `CommandPalette.svelte:52-86`: an empty query lists the
+    /// commands with history first, best first, each scored
+    /// `Math.round(frecency * 100)` (`frec:` too), then the rest in
+    /// registry order with 0; a query adds `commandFrecencyPoints` (capped
+    /// at 30) to the match, which shows as `frec:` beside `fuzzy:`.
+    #[test]
+    fn command_frecency_orders_the_empty_palette_and_adds_to_a_query() {
+        use CommandId::*;
+        let none = |_| None;
+        let frecency = |hit: Hit| match hit {
+            Hit::Command(ZoomReset) => 1.5,
+            Hit::Command(Rename) => 0.5,
+            Hit::Command(ZoomOut) => 4.0,
+            _ => 0.0,
+        };
+        let empty = search_scored("", |_| true, none, &[String::from("Git: x")], frecency);
+        let head: Vec<(Hit, Score)> = empty.iter().take(3).copied().collect();
+        let s = |total| Score {
+            total,
+            fuzzy: 0,
+            frecency: total,
+        };
+        assert_eq!(
+            head,
+            [
+                (Hit::Command(ZoomOut), s(400)),
+                (Hit::Command(ZoomReset), s(150)),
+                (Hit::Command(Rename), s(50)),
+            ]
+        );
+        assert_eq!(s(150).debug_lines(), ["150", "frec:150"]);
+        // The rest keep registry order; the extra stays last.
+        let rest: Vec<Hit> = empty[3..].iter().map(|(h, _)| *h).collect();
+        let registry: Vec<Hit> = COMMANDS
+            .iter()
+            .map(|c| Hit::Command(c.id))
+            .filter(|h| !matches!(h, Hit::Command(ZoomOut | ZoomReset | Rename)))
+            .chain([Hit::Extra(0)])
+            .collect();
+        assert_eq!(rest, registry);
+        assert!(empty[3..].iter().all(|(_, sc)| *sc == Score::default()));
+        // "zoom": In and Out tie at 170 without history; Out's 4.0 adds the
+        // capped 30, Reset's 1.5 adds 15 (120 + 15).
+        let zoom = search_scored("zoom", |_| true, none, &[], frecency);
+        assert_eq!(
+            zoom,
+            [
+                (
+                    Hit::Command(ZoomOut),
+                    Score {
+                        total: 200,
+                        fuzzy: 170,
+                        frecency: 30
+                    }
+                ),
+                (
+                    Hit::Command(ZoomIn),
+                    Score {
+                        total: 170,
+                        fuzzy: 170,
+                        frecency: 0
+                    }
+                ),
+                (
+                    Hit::Command(ZoomReset),
+                    Score {
+                        total: 135,
+                        fuzzy: 120,
+                        frecency: 15
+                    }
+                ),
+            ]
+        );
+        assert_eq!(zoom[0].1.debug_lines(), ["200", "fuzzy:170", "frec:30"]);
+        // History never lists a command that does not match the query.
+        assert!(search_scored("zzzz", |_| true, none, &[], frecency).is_empty());
+        // Nor one that cannot run now.
+        let empty = search_scored("", |id| id != ZoomOut, none, &[], frecency);
+        assert_eq!(empty[0].0, Hit::Command(ZoomReset));
+    }
+
+    /// PQO-R2, `CommandPalette.svelte:208-211`: commands with a
+    /// `toggleState` badge ON or OFF from the setting they flip; others
+    /// have none.
+    #[test]
+    fn toggles_report_their_settings_state_for_the_badge() {
+        use crate::domain::settings::Settings;
+        use CommandId::*;
+        let mut s = Settings {
+            show_hidden: true,
+            show_sidebar: false,
+            show_preview_pane: true,
+            scm_tree_view: false,
+            quick_open_debug: true,
+            layout_theme: crate::domain::layout::FLOATING_ISLANDS_ID.into(),
+            preview_pane_position: "auto".into(),
+            ..Settings::default()
+        };
+        assert_eq!(toggle_state(ToggleHidden, &s), Some(true));
+        assert_eq!(toggle_state(ToggleSidebar, &s), Some(false));
+        assert_eq!(toggle_state(TogglePreviewPane, &s), Some(true));
+        assert_eq!(toggle_state(ToggleScmTreeView, &s), Some(false));
+        assert_eq!(toggle_state(ToggleQuickOpenDebug, &s), Some(true));
+        assert_eq!(toggle_state(ToggleFloatingIslands, &s), Some(true));
+        assert_eq!(toggle_state(PreviewPanePositionAuto, &s), Some(true));
+        s.layout_theme = crate::domain::layout::DEFAULT_ID.into();
+        s.preview_pane_position = "right".into();
+        assert_eq!(toggle_state(ToggleFloatingIslands, &s), Some(false));
+        assert_eq!(toggle_state(PreviewPanePositionAuto, &s), Some(false));
+        // Every generated setting toggle has a badge.
+        for (id, _) in SETTING_TOGGLES {
+            assert!(toggle_state(*id, &s).is_some(), "{id:?}");
+        }
+        // Plain commands and toggles of non-settings state do not.
+        for id in [
+            Rename,
+            ZoomIn,
+            ToggleTheme,
+            ToggleTerminal,
+            ToggleDualPane,
+            CommandPalette,
+        ] {
+            assert_eq!(toggle_state(id, &s), None, "{id:?}");
+        }
+    }
+
+    /// KEYS-R2: "Clear Recent Files" (`recent.clearHistory`) is offered
+    /// only while the recent list has entries (`when: count > 0`).
+    #[test]
+    fn clear_recent_files_needs_recent_entries() {
+        let id = CommandId::ClearRecentFiles;
+        assert_eq!(spec(id).key, "recent.clearHistory");
+        assert_eq!(spec(id).label, "Clear Recent Files");
+        assert!(spec(id).shortcut.is_none());
+        assert!(!available(id, Availability::default()));
+        let with = Availability {
+            has_recent: true,
+            ..Availability::default()
+        };
+        assert!(available(id, with));
+        assert_eq!(search("clear recent", |c| available(c, with))[0], id);
+    }
+
     /// Orderings and totals worked out by hand from the WebView's
     /// `scoreCommand` (`domain/command-score.ts`, frecency 0, no shortcuts):
     /// label substring +100 and prefix +50, category +30, keyword +25, then
@@ -1976,7 +2175,7 @@ mod tests {
         use CommandId::*;
         let none = |_| None;
         let ranked = |q: &str| -> Vec<(CommandId, u32)> {
-            search_scored(q, |_| true, none, &[])
+            search_scored(q, |_| true, none, &[], |_| 0.0)
                 .into_iter()
                 .map(|(hit, s)| match hit {
                     Hit::Command(id) => (id, s.total),

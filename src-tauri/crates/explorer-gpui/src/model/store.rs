@@ -3,7 +3,10 @@
 //!
 //! The WebView shell keeps these in `localStorage`, which a native process
 //! cannot read; this shell persists the same shapes as JSON under the user
-//! config directory (`tauri-explorer/gpui-state.json`). Settings are not
+//! config directory (`tauri-explorer/gpui-state.json`). The WebView's recent
+//! files and folder frecency now live in the shared SQLite history
+//! (`explorer_platform::shared_history`, #2043), which this store does not
+//! use yet (backlog `PICK2-R2`). Settings are not
 //! here: both shells share `settings.json` (`model/settings_file.rs`); an
 //! old file's `settings` object only seeds a missing `settings.json`.
 
@@ -19,7 +22,6 @@ pub const MAX_FRECENCY_ENTRIES: usize = 200;
 pub const MAX_ACCESSES_PER_ENTRY: usize = 10;
 /// `recent-files.svelte.ts` `MAX_ENTRIES`.
 pub const MAX_RECENT_ENTRIES: usize = 50;
-const MS_PER_HOUR: f64 = 3_600_000.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FrecencyEntry {
@@ -30,13 +32,8 @@ pub struct FrecencyEntry {
     pub dismissed: bool,
 }
 
-/// `computeFrecencyScore`: Σ 1 / (hours since access + 1).
-pub fn frecency_score(accesses: &[i64], now_ms: i64) -> f64 {
-    accesses
-        .iter()
-        .map(|&ts| 1.0 / (((now_ms - ts) as f64 / MS_PER_HOUR).max(0.0) + 1.0))
-        .sum()
-}
+/// `computeFrecencyScore` (`domain::frecency::score`).
+pub use crate::domain::frecency::score as frecency_score;
 
 /// One opened file or visited folder (`recentFilesStore`): what Quick Open
 /// lists for an empty query and matches a typed one against.
@@ -60,6 +57,11 @@ pub struct Store {
     pub frecency: Vec<FrecencyEntry>,
     /// Opened files and visited folders, newest first.
     pub recent: Vec<RecentEntry>,
+    /// The command palette's command history (`command-frecency`, a
+    /// `localStorage` key in the WebView, so per shell: PICK2-R1), in its
+    /// shape: `[{ id, accesses }]`.
+    #[serde(deserialize_with = "lenient_command_frecency")]
+    pub command_frecency: Vec<crate::domain::frecency::CommandUse>,
     /// Keybinding overrides in the WebView's `explorer-keybindings` shape:
     /// command id → shortcut ("Ctrl+Shift+C") or `null` (unbound).
     #[serde(deserialize_with = "lenient_overrides")]
@@ -230,6 +232,23 @@ fn lenient_sort_prefs<'de, D: Deserializer<'de>>(
         Either::Prefs(prefs) => prefs,
         Either::Other(_) => Default::default(),
     })
+}
+
+/// Keeps each well-formed command history entry, so a hand edit drops one
+/// entry instead of resetting the store.
+fn lenient_command_frecency<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::domain::frecency::CommandUse>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default())
 }
 
 fn lenient_workspaces<'de, D: Deserializer<'de>>(
@@ -512,6 +531,25 @@ impl Store {
         self.recent.retain(|e| e.path != path);
     }
 
+    /// Empties Quick Open's recent list (`recentFilesStore.clear`, the
+    /// "Clear Recent Files" command). Folder frecency, and so the sidebar's
+    /// Recent, stays.
+    pub fn clear_recent(&mut self) {
+        self.recent.clear();
+    }
+
+    /// The palette ran command `id` (its WebView id) at `now_ms`
+    /// (`trackCommandUsage`).
+    pub fn track_command(&mut self, id: &str, now_ms: i64) {
+        self.command_frecency =
+            crate::domain::frecency::track_command(&self.command_frecency, id, now_ms);
+    }
+
+    /// Command `id`'s frecency now (`getCommandFrecencyScore`).
+    pub fn command_frecency_of(&self, id: &str, now_ms: i64) -> f64 {
+        crate::domain::frecency::command_score(&self.command_frecency, id, now_ms)
+    }
+
     /// Sidebar "Recent": frecency-ranked folders, excluding bookmarks, system
     /// rows, home, filesystem roots, the trash folder (#1893) and dismissed
     /// entries (`isRecentLocationListed`).
@@ -769,6 +807,52 @@ mod tests {
             s.add_recent(&format!("/d{i}"), true);
         }
         assert_eq!(s.recent.len(), MAX_RECENT_ENTRIES);
+    }
+
+    /// KEYS-R2 (`recentFilesStore.clear`): the recent list empties; folder
+    /// frecency, which the sidebar's Recent ranks, stays.
+    #[test]
+    fn clearing_recents_keeps_folder_frecency() {
+        let mut s = Store::default();
+        s.record_access("/work", 0);
+        s.add_recent("/work/a.txt", false);
+        s.add_recent("/work", true);
+        s.clear_recent();
+        assert!(s.recent.is_empty());
+        assert_eq!(s.recent_folders("/home/u", None, 0, 6), ["/work"]);
+    }
+
+    /// PQO-R1: the command history is saved in the WebView's
+    /// `command-frecency` shape and read back; a malformed entry drops
+    /// alone, a malformed list leaves an empty history and the rest of the
+    /// store.
+    #[test]
+    fn command_frecency_round_trips_and_reads_leniently() {
+        let mut s = Store::default();
+        s.track_command("view.zoomIn", 1_000);
+        s.track_command("view.zoomIn", 2_000);
+        let json: serde_json::Value = serde_json::from_slice(&s.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            json["commandFrecency"],
+            serde_json::json!([{ "id": "view.zoomIn", "accesses": [1000, 2000] }])
+        );
+        let back: Store = serde_json::from_value(json).unwrap();
+        assert_eq!(back.command_frecency, s.command_frecency);
+        assert!((back.command_frecency_of("view.zoomIn", 2_000) - 2.0).abs() < 1e-3);
+        assert_eq!(back.command_frecency_of("file.rename", 2_000), 0.0);
+        let mixed: Store = serde_json::from_value(serde_json::json!({
+            "bookmarks": ["/b"],
+            "commandFrecency": [{ "id": "a", "accesses": [1] }, { "id": 3 }, "x"],
+        }))
+        .unwrap();
+        assert_eq!(mixed.command_frecency.len(), 1);
+        let broken: Store = serde_json::from_value(serde_json::json!({
+            "bookmarks": ["/b"],
+            "commandFrecency": "nope",
+        }))
+        .unwrap();
+        assert!(broken.command_frecency.is_empty());
+        assert_eq!(broken.bookmarks, ["/b"]);
     }
 
     #[test]

@@ -1223,10 +1223,11 @@ fn debug_lines(cx: &mut TestAppContext, fx: &Fixture, id: String) -> Vec<(String
 /// PX2-N5: the per-row "0" is `CommandPalette.svelte`'s
 /// `.debug-breakdown` (`:212-222`), shown while Quick Open's debug toggle
 /// (`settingsStore.quickOpenDebug`) is on: the row's total score, then its
-/// fuzzy and frecency parts when non-zero. An empty query scores every
-/// command 0 (`total: Math.round(frecency * 100)`); a query scores by
-/// `scoreCommand`, all of it fuzzy. The block sits left of the shortcut,
-/// 12px from it, inside the row.
+/// fuzzy and frecency parts when non-zero. An empty query scores a command
+/// its frecency (`total: Math.round(frecency * 100)`), 0 for one never run
+/// (row 1 here; opening the palette ranks Command Palette first, PQO-R1);
+/// a query scores by `scoreCommand`, all of it fuzzy for a command never
+/// run. The block sits left of the shortcut, 12px from it, inside the row.
 #[gpui_kit::test]
 fn the_palette_shows_each_rows_score_while_debug_is_on(cx: &mut TestAppContext) {
     let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
@@ -1548,6 +1549,13 @@ fn a_long_palette_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
 fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext) {
     use common::layout::{self, Axis, Rect, Role, Span};
     let fx = capture_fixture(cx, |_| {});
+    // A recent file, for the empty Quick Open's "recent" pills (PX4-N1).
+    let root = cx.read_entity(&fx.ws, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| s.add_recent(&format!("{root}/notes.md"), false))
+    });
     for debug in [false, true] {
         cx.update(|cx| AppState::update_settings(cx, |s| s.quick_open_debug = debug));
         for width in [900.0f32, 1600.] {
@@ -1558,6 +1566,9 @@ fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext)
                 for (open, query) in [
                     (CommandId::CommandPalette, ""),
                     (CommandId::CommandPalette, "rename"),
+                    // The ON/OFF badges (PQO-R2).
+                    (CommandId::CommandPalette, "toggle"),
+                    (CommandId::QuickOpen, ""),
                     (CommandId::QuickOpen, "o"),
                 ] {
                     run(cx, &fx, open);
@@ -1574,7 +1585,9 @@ fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext)
                                 if id.starts_with("picker-item-") {
                                     Some(Role::Item)
                                 } else if id.starts_with("palette-debug-")
+                                    || id.starts_with("palette-toggle-")
                                     || id.starts_with("quick-open-debug-")
+                                    || id.starts_with("quick-open-recent-")
                                     || id.starts_with("quick-open-downvote-")
                                 {
                                     Some(Role::Part)
@@ -1943,4 +1956,362 @@ fn fractional_rows_hold_their_css_edges_to_the_end_of_a_long_column(cx: &mut Tes
             );
         }
     }
+}
+
+/// The picker's highlighted row.
+fn picker_selected(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    cx.read_entity(&fx.ws, |ws, cx| {
+        ws.picker().expect("picker open").read(cx).selected
+    })
+}
+
+fn press(cx: &mut TestAppContext, fx: &Fixture, key: &str) {
+    cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// The texts drawn inside element `id`.
+fn texts_of(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Vec<String> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&id))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// A point `dx` right of the left edge of row `b`, `dy` below its centre.
+fn in_row(b: Bounds<Pixels>, dx: f32, dy: f32) -> Point<Pixels> {
+    point(b.left() + px(dx), b.center().y + px(dy))
+}
+
+/// PQO-R1 (`CommandPalette.svelte:52-86`, `commands.svelte.ts`
+/// `trackCommandUsage`/`getCommandsByFrecency`): every command run records
+/// its use, however it started; the empty palette then lists the commands
+/// by frecency, best first, before the rest in registry order, and the
+/// debug block shows `frec:`; a typed query adds the capped bonus.
+#[gpui_kit::test]
+fn the_empty_palette_lists_used_commands_by_frecency(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
+    // A fresh history: registry order, every row 0.
+    run(cx, &fx, CommandId::CommandPalette);
+    let fresh = picker_labels(cx, &fx);
+    press(cx, &fx, "escape");
+    assert_eq!(fresh[0], "Command Palette", "opening it is a use too");
+    // Toggle Hidden Files twice (by its key and from the palette), Toggle
+    // Git Status Indicators once.
+    run(cx, &fx, CommandId::ToggleHidden);
+    run(cx, &fx, CommandId::CommandPalette);
+    cx.simulate_input(fx.handle, "toggle hidden files");
+    settle(cx, &fx);
+    assert_eq!(picker_labels(cx, &fx)[0], "Toggle Hidden Files");
+    press(cx, &fx, "enter");
+    run(cx, &fx, CommandId::ToggleGitStatus);
+    run(cx, &fx, CommandId::CommandPalette);
+    let labels = picker_labels(cx, &fx);
+    // Command Palette has three uses now, Toggle Hidden Files two, Toggle
+    // Git Status one; each a moment ago, so ~1 point each.
+    assert_eq!(
+        labels[..3],
+        [
+            "Command Palette",
+            "Toggle Hidden Files",
+            "Toggle Git Status Indicators"
+        ],
+        "{labels:?}"
+    );
+    let texts = |cx: &mut TestAppContext, ix: usize| -> Vec<String> {
+        debug_lines(cx, &fx, format!("palette-debug-{ix}"))
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect()
+    };
+    assert_eq!(texts(cx, 0), ["300", "frec:300"]);
+    assert_eq!(texts(cx, 1), ["200", "frec:200"]);
+    assert_eq!(texts(cx, 2), ["100", "frec:100"]);
+    assert_eq!(texts(cx, 3), ["0"]);
+    // The rest keep registry order after them.
+    let rest: Vec<&String> = fresh.iter().filter(|l| !labels[..3].contains(l)).collect();
+    assert_eq!(labels[3..].iter().collect::<Vec<_>>(), rest);
+    // A query adds `commandFrecencyPoints`: two uses are 20.
+    cx.simulate_input(fx.handle, "hidden");
+    settle(cx, &fx);
+    let row = picker_labels(cx, &fx)
+        .iter()
+        .position(|l| l == "Toggle Hidden Files")
+        .expect("listed");
+    let lines = texts(cx, row);
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert_eq!(lines[2], "frec:20");
+    let total: u32 = lines[0].parse().unwrap();
+    assert_eq!(lines[1], format!("fuzzy:{}", total - 20));
+    press(cx, &fx, "escape");
+}
+
+/// PQO-R2 (`CommandPalette.svelte:208-211`): a toggle's row shows ON or
+/// OFF after its label, as its setting is now; other rows show none.
+#[gpui_kit::test]
+fn palette_toggles_show_their_state_as_on_or_off(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |s| {
+        s.show_hidden = false;
+        s.show_status_bar = true;
+    });
+    let badge = |cx: &mut TestAppContext, ix: usize| texts_of(cx, &fx, ("palette-toggle", ix));
+    run(cx, &fx, CommandId::CommandPalette);
+    for (query, label, want) in [
+        ("toggle hidden files", "Toggle Hidden Files", "OFF"),
+        ("toggle status bar", "Toggle Status Bar", "ON"),
+    ] {
+        cx.simulate_input(fx.handle, query);
+        settle(cx, &fx);
+        assert_eq!(picker_labels(cx, &fx)[0], label);
+        assert_eq!(badge(cx, 0), [want], "{label}");
+        // The badge sits after the label, inside the row.
+        let row = picker_boxes(cx, &fx, 1).rows[0];
+        let pill = find(cx, &fx, ("palette-toggle", 0usize)).expect("badge");
+        assert!(row.contains(&pill.center()), "{pill:?} in {row:?}");
+        cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-a", cx))
+            .unwrap();
+        cx.update_window(fx.handle, |_, w, cx| w.press("backspace", cx))
+            .unwrap();
+        settle(cx, &fx);
+    }
+    // Running a toggle flips the badge the next time.
+    cx.simulate_input(fx.handle, "toggle hidden files");
+    settle(cx, &fx);
+    press(cx, &fx, "enter");
+    run(cx, &fx, CommandId::CommandPalette);
+    cx.simulate_input(fx.handle, "toggle hidden files");
+    settle(cx, &fx);
+    assert_eq!(badge(cx, 0), ["ON"]);
+    // A plain command has none.
+    cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-a", cx))
+        .unwrap();
+    cx.simulate_input(fx.handle, "zoom in");
+    settle(cx, &fx);
+    assert_eq!(picker_labels(cx, &fx)[0], "Zoom In");
+    assert!(badge(cx, 0).is_empty());
+    press(cx, &fx, "escape");
+}
+
+/// PQO-R4 (`CommandPalette.svelte:204`, `use-pointer-intent.svelte.ts`;
+/// scar `A:072`, `9482140ed`, `55913e428`): entering a row selects it only
+/// once the pointer has moved past the 6px dead zone after the 150ms grace;
+/// the pointer resting where the palette opened, drift, and rows the
+/// keyboard scrolls under a still pointer never take the highlight.
+#[gpui_kit::test]
+fn palette_hover_selects_only_after_a_deliberate_move(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    run(cx, &fx, CommandId::CommandPalette);
+    let rows = picker_boxes(cx, &fx, 6).rows;
+    assert_eq!(picker_selected(cx, &fx), 0);
+    // Within the grace period: the pointer arrives over row 3 and moves a
+    // long way inside it, then into row 4. Nothing is selected.
+    mouse_move(cx, &fx, in_row(rows[3], 40., 0.), false);
+    mouse_move(cx, &fx, in_row(rows[3], 140., 0.), false);
+    mouse_move(cx, &fx, in_row(rows[4], 140., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), 0, "moves in the grace period");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    // Drift of 3px: no selection, though the pointer re-enters row 3.
+    mouse_move(cx, &fx, in_row(rows[4], 143., 0.), false);
+    mouse_move(cx, &fx, in_row(rows[4], 140., -2.), false);
+    assert_eq!(picker_selected(cx, &fx), 0, "drift");
+    // A deliberate move inside row 4, then into row 3: row 3.
+    mouse_move(cx, &fx, in_row(rows[4], 160., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), 0, "no row entered yet");
+    mouse_move(cx, &fx, in_row(rows[3], 160., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), 3, "entered after a real move");
+    // The keyboard moves the highlight; drift over row 3 leaves it.
+    press(cx, &fx, "down");
+    assert_eq!(picker_selected(cx, &fx), 4);
+    mouse_move(cx, &fx, in_row(rows[3], 163., 0.), false);
+    mouse_move(cx, &fx, in_row(rows[2], 163., 0.), false);
+    assert_eq!(
+        picker_selected(cx, &fx),
+        4,
+        "the first move after a key re-anchors"
+    );
+    mouse_move(cx, &fx, in_row(rows[2], 190., 0.), false);
+    mouse_move(cx, &fx, in_row(rows[1], 190., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), 1);
+    // Up from the first row wraps to the last and scrolls the list: the
+    // rows now under the still pointer do not take the highlight.
+    press(cx, &fx, "up");
+    press(cx, &fx, "up");
+    let last = picker_labels(cx, &fx).len() - 1;
+    assert_eq!(picker_selected(cx, &fx), last);
+    mouse_move(cx, &fx, in_row(rows[1], 192., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), last, "scrolled under the pointer");
+    press(cx, &fx, "escape");
+}
+
+/// PQO-R4 on windowed rows (`ui::frac_rows`): after a wheel scroll half way
+/// down a 2,000-row palette, the rows built for the new view select under
+/// the pointer by their own index.
+#[gpui_kit::test]
+fn palette_hover_selects_windowed_rows_after_a_scroll(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    let (_, total) = long_palette(cx, &fx, 2000);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.scroll(
+            "picker-scroll",
+            gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-1000.0 * 41.0))),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let list = get(cx, &fx, "picker-list");
+    let built = built_rows(cx, &fx, total);
+    let in_view: Vec<(usize, Bounds<Pixels>)> = built
+        .into_iter()
+        .filter(|(_, b)| b.top() >= list.top() && b.bottom() <= list.bottom())
+        .collect();
+    let (a, ra) = in_view[2];
+    let (b, rb) = in_view[4];
+    assert!(a > 900, "scrolled: row {a} in view");
+    mouse_move(cx, &fx, in_row(ra, 40., 0.), false);
+    mouse_move(cx, &fx, in_row(ra, 80., 0.), false);
+    mouse_move(cx, &fx, in_row(rb, 80., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), b);
+    mouse_move(cx, &fx, in_row(ra, 80., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), a);
+    press(cx, &fx, "escape");
+}
+
+/// PQO-R4 (`QuickOpen.svelte:150-155`, `handleRowMouseMove`): a
+/// deliberate move over a Quick Open row selects it, a still or drifting
+/// pointer does not, and neither keyboard navigation nor typing (new
+/// results under the pointer) gives the highlight to the row under it.
+#[gpui_kit::test]
+fn quick_open_hover_selects_on_a_deliberate_move_only(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    run(cx, &fx, CommandId::QuickOpen);
+    cx.simulate_input(fx.handle, "o");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    let rows = picker_boxes(cx, &fx, 4).rows;
+    assert!(rows.len() >= 3, "rows for \"o\": {rows:?}");
+    assert_eq!(picker_selected(cx, &fx), 0);
+    // The pointer comes to rest over row 2 and drifts: nothing.
+    mouse_move(cx, &fx, in_row(rows[2], 40., 0.), false);
+    mouse_move(cx, &fx, in_row(rows[2], 43., 2.), false);
+    assert_eq!(picker_selected(cx, &fx), 0, "drift");
+    // A real move inside the row selects it (mousemove, not enter).
+    mouse_move(cx, &fx, in_row(rows[2], 60., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), 2);
+    // Up: row 1; drift over row 2 leaves it there.
+    press(cx, &fx, "up");
+    assert_eq!(picker_selected(cx, &fx), 1);
+    mouse_move(cx, &fx, in_row(rows[2], 63., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), 1, "drift after a key");
+    // Typing re-ranks under the pointer: the highlight goes to the top.
+    cx.simulate_input(fx.handle, "t");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    let rows = picker_boxes(cx, &fx, 4).rows;
+    assert!(rows.len() >= 3, "rows for \"ot\": {rows:?}");
+    assert_eq!(picker_selected(cx, &fx), 0);
+    mouse_move(cx, &fx, in_row(rows[2], 65., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), 0, "drift after new results");
+    mouse_move(cx, &fx, in_row(rows[2], 90., 0.), false);
+    assert_eq!(picker_selected(cx, &fx), 2);
+    press(cx, &fx, "escape");
+}
+
+/// PX4-N1 (`QuickOpen.svelte:336-372`): with nothing typed the recent rows
+/// show the "recent" pill, never a score block, debug on or off, and keep
+/// the 61px row; a typed query's rows show the score block.
+#[gpui_kit::test]
+fn quick_open_recent_rows_show_the_recent_pill_in_debug(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
+    let root = cx.read_entity(&fx.ws, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            s.add_recent(&format!("{root}/notes.md"), false);
+            s.add_recent(&format!("{root}/Documents"), true);
+        })
+    });
+    run(cx, &fx, CommandId::QuickOpen);
+    let n = picker_labels(cx, &fx).len();
+    assert!(n >= 2, "recent rows: {:?}", picker_labels(cx, &fx));
+    for ix in 0..n {
+        assert!(
+            find(
+                cx,
+                &fx,
+                SharedString::from(format!("quick-open-debug-{ix}"))
+            )
+            .is_none(),
+            "row {ix} has no score block"
+        );
+        assert_eq!(
+            texts_of(cx, &fx, ("quick-open-recent", ix)),
+            ["recent"],
+            "row {ix} shows the pill"
+        );
+    }
+    let b = picker_boxes(cx, &fx, n);
+    for row in &b.rows {
+        assert!(close(row.size.height, 61.0, 0.75), "{row:?}");
+    }
+    cx.simulate_input(fx.handle, "notes");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert!(find(cx, &fx, SharedString::from("quick-open-debug-0")).is_some());
+    assert!(find(cx, &fx, ("quick-open-recent", 0usize)).is_none());
+    press(cx, &fx, "escape");
+}
+
+/// KEYS-R2 (`general-commands.ts` `recent.clearHistory`) and PQO-R3
+/// (`QuickOpen.svelte:374-376`): "Clear Recent Files" empties Quick Open's
+/// recent list; Quick Open then prompts with the `.no-results.hint` text,
+/// drawn in `--text-tertiary`, and the command is no longer offered.
+#[gpui_kit::test]
+fn clear_recent_files_empties_quick_open_and_shows_the_hint(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::picker::{empty_text, EmptyText, PickerKind};
+    let fx = capture_fixture(cx, |_| {});
+    let root = cx.read_entity(&fx.ws, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| s.add_recent(&format!("{root}/notes.md"), false))
+    });
+    run(cx, &fx, CommandId::QuickOpen);
+    assert!(!picker_labels(cx, &fx).is_empty());
+    press(cx, &fx, "escape");
+    run(cx, &fx, CommandId::CommandPalette);
+    cx.simulate_input(fx.handle, "clear recent files");
+    settle(cx, &fx);
+    assert_eq!(picker_labels(cx, &fx)[0], "Clear Recent Files");
+    press(cx, &fx, "enter");
+    assert!(cx.read(|cx| AppState::get(cx).store.recent.is_empty()));
+    run(cx, &fx, CommandId::QuickOpen);
+    assert!(picker_labels(cx, &fx).is_empty());
+    let hint = "Start typing to search files...";
+    assert_eq!(texts_of(cx, &fx, "picker-empty"), [hint]);
+    assert_eq!(
+        empty_text(PickerKind::QuickOpen, false, false),
+        Some(EmptyText::Hint(hint))
+    );
+    // A settled query with no match is a result, in the secondary colour.
+    assert_eq!(
+        empty_text(PickerKind::QuickOpen, true, false),
+        Some(EmptyText::Result("No matching files found"))
+    );
+    assert_eq!(empty_text(PickerKind::QuickOpen, true, true), None);
+    press(cx, &fx, "escape");
+    // Nothing to clear: the palette does not offer it.
+    run(cx, &fx, CommandId::CommandPalette);
+    cx.simulate_input(fx.handle, "clear recent files");
+    settle(cx, &fx);
+    assert!(!picker_labels(cx, &fx).contains(&"Clear Recent Files".to_string()));
+    press(cx, &fx, "escape");
 }

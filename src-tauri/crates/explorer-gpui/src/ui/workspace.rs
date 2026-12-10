@@ -1800,6 +1800,7 @@ impl WorkspaceView {
             // `recent.openRecent` opens Quick Open, whose empty query lists
             // the recent files (`general-commands.ts`).
             QuickOpen | OpenRecent => self.open_picker(PickerKind::QuickOpen, window, cx),
+            ClearRecentFiles => AppState::update_store(cx, |s| s.clear_recent()),
             OpenContentSearch => self.open_content_search(window, cx),
             CommandPalette => self.open_picker(PickerKind::Commands, window, cx),
             BookmarkCurrent | RemoveCurrentBookmark => {
@@ -2111,6 +2112,7 @@ impl WorkspaceView {
             folder_peek: AppState::get(cx).settings.folder_peek,
             bookmarked: AppState::get(cx).store.is_bookmarked(pane.state.path()),
             has_workspaces: !AppState::get(cx).store.workspaces.is_empty(),
+            has_recent: !AppState::get(cx).store.recent.is_empty(),
         }
     }
 
@@ -2648,6 +2650,10 @@ impl WorkspaceView {
                 }
                 PickerEvent::RunPlugin(key) => {
                     this.focus_active(window, cx);
+                    // A plugin command is a registry command in the WebView,
+                    // so `executeCommand` records its use too (PQO-R1).
+                    let now = AppState::now_ms();
+                    AppState::update_store_soon(cx, |s| s.track_command(key, now));
                     this.run_plugin(key, window, cx);
                 }
                 PickerEvent::RunGitTarget(action) => {
@@ -4007,17 +4013,20 @@ impl Render for WorkspaceView {
             // run, wherever in the window it would be handled (a pane's
             // file-list commands included) and however it was started.
             // The recent-actions trail (#1688) records every command run,
-            // by its WebView id only. A command the rename box keeps (an
-            // exclusive field) is not run, so not recorded either.
+            // by its WebView id only, and so does the palette's command
+            // history (`executeCommand`'s `trackCommandUsage`, PQO-R1),
+            // whichever way the command started. A command the rename box
+            // keeps (an exclusive field) is not run, so not recorded either.
             .capture_action(cx.listener(|this, a: &Run, window, cx| {
                 if !this.admits(a.0, cx) {
                     cx.stop_propagation();
                     return;
                 }
                 if !this.modal_open(cx) && !this.active_pane().read(cx).edit_focused(window, cx) {
-                    explorer_platform::recent_actions::record(
-                        crate::domain::commands::spec(a.0).key,
-                    )
+                    let key = crate::domain::commands::spec(a.0).key;
+                    explorer_platform::recent_actions::record(key);
+                    let now = AppState::now_ms();
+                    AppState::update_store_soon(cx, |s| s.track_command(key, now));
                 }
             }))
             // An open dialog or picker owns the keyboard

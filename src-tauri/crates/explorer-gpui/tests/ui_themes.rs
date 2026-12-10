@@ -1091,3 +1091,93 @@ fn theme_rows_are_as_tall_as_their_description(cx: &mut TestAppContext) {
         keys(cx, &fx, "escape");
     }
 }
+
+fn pointer_to(cx: &mut TestAppContext, fx: &Fixture, x: f32, y: f32) {
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_mouse_move(
+        gpui_kit::point(px(x), px(y)),
+        None,
+        gpui_kit::Modifiers::none(),
+    );
+    settle(cx, fx);
+}
+
+/// The theme id of visible picker row `i`.
+fn row_theme(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> String {
+    fx.ws.read_with(cx, |ws, cx| {
+        let name = ws.theme_picker().unwrap().read(cx).names()[i].clone();
+        AppState::get(cx)
+            .themes
+            .themes()
+            .iter()
+            .find(|t| t.name == name)
+            .unwrap()
+            .id
+            .clone()
+    })
+}
+
+/// FRAC-R5 (`ThemePicker.svelte:203`, `mouseMoved` `:41`, `:167`): once the
+/// pointer has moved, entering a row selects it and so previews it live;
+/// the pointer resting where the picker opened, or a row the keyboard
+/// moved under it, does not; Escape still restores the saved theme.
+#[gpui_kit::test]
+fn hovering_a_theme_row_selects_and_previews_it_after_the_mouse_moves(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_picker_on(cx, &fx, "dark", 100.);
+    let saved_accent = accent(cx);
+    let start = selected(cx, &fx);
+    let rows = picker_rows(cx, &fx);
+    let sel = rows
+        .iter()
+        .position(|(i, _)| row_theme(cx, &fx, *i) == start.clone().unwrap())
+        .expect("the current theme's row is built");
+    // Two rows that are not the selection, apart.
+    let others: Vec<(usize, common::layout::Rect)> = rows
+        .iter()
+        .copied()
+        .filter(|(i, _)| *i != rows[sel].0)
+        .collect();
+    let (a, ra) = others[0];
+    let (b, rb) = others[1];
+    let mid = |r: common::layout::Rect, dx: f32| ((r.x0 + 40. + dx), (r.y0 + r.y1) / 2.);
+    // The first move only brings the pointer over row a: nothing changes.
+    let (x, y) = mid(ra, 0.);
+    pointer_to(cx, &fx, x, y);
+    assert_eq!(
+        selected(cx, &fx),
+        start,
+        "the pointer arriving selects nothing"
+    );
+    assert_eq!(accent(cx), saved_accent);
+    // Moving on inside row a enters nothing new; entering row b selects it
+    // and previews its theme.
+    let (x, y) = mid(ra, 20.);
+    pointer_to(cx, &fx, x, y);
+    assert_eq!(selected(cx, &fx), start);
+    let (x, y) = mid(rb, 20.);
+    pointer_to(cx, &fx, x, y);
+    let b_id = row_theme(cx, &fx, b);
+    assert_eq!(selected(cx, &fx).as_deref(), Some(b_id.as_str()));
+    let b_accent = cx.read(|cx| {
+        let themes = AppState::get(cx).themes.clone();
+        themes.tokens(&b_id, false).accent
+    });
+    assert_eq!(accent(cx), b_accent, "row b previews");
+    // The keyboard moves the selection; the row under the pointer does
+    // not take it back until the pointer moves into another row.
+    keys(cx, &fx, "down");
+    let after_key = selected(cx, &fx);
+    assert_ne!(after_key.as_deref(), Some(b_id.as_str()));
+    let (x, y) = mid(rb, 22.);
+    pointer_to(cx, &fx, x, y);
+    assert_eq!(selected(cx, &fx), after_key, "still over row b");
+    let (x, y) = mid(ra, 22.);
+    pointer_to(cx, &fx, x, y);
+    let a_id = row_theme(cx, &fx, a);
+    assert_eq!(selected(cx, &fx).as_deref(), Some(a_id.as_str()));
+    // Escape: the saved theme draws again and stays saved.
+    keys(cx, &fx, "escape");
+    assert!(!picker_open(cx, &fx));
+    assert_eq!(accent(cx), saved_accent);
+    assert_ne!(saved_theme(&fx).as_deref(), Some(a_id.as_str()));
+}

@@ -51,6 +51,12 @@ pub struct ThemePicker {
     /// width and type size in window px; a change clears it).
     wraps: std::collections::HashMap<String, usize>,
     wrap_at: (Pixels, Pixels),
+    /// Hover selects (and so previews) only once the pointer has moved
+    /// since the picker opened or the keyboard last moved the selection
+    /// (`mouseMoved`, `ThemePicker.svelte:41`, `:167`, `:203`; FRAC-R5), as
+    /// `OptionPicker` does: a pointer resting where the picker opens, or a
+    /// row arrowed under it, never takes the selection.
+    pointer_moved: bool,
     closed: bool,
     _sub: Subscription,
 }
@@ -132,6 +138,7 @@ impl ThemePicker {
             scroll_pending: true,
             wraps: Default::default(),
             wrap_at: Default::default(),
+            pointer_moved: false,
             closed: false,
             _sub: sub,
         }
@@ -146,7 +153,15 @@ impl ThemePicker {
         self.list.selected().map(|c| c.id.clone())
     }
 
+    /// Previews the selection and scrolls it into view (the keyboard, a
+    /// filter).
     fn preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.preview_selected(window, cx);
+        self.reveal_selected(window, cx);
+    }
+
+    /// The live preview of the selection (`ThemePicker.svelte:88-92`).
+    fn preview_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.selected_id() {
             match self.kind {
                 Kind::Color => theme::preview(&id, window, cx),
@@ -154,8 +169,18 @@ impl ThemePicker {
             }
             window.refresh();
         }
-        self.reveal_selected(window, cx);
         cx.notify();
+    }
+
+    /// The pointer entered visible row `index`: once it has moved, the row
+    /// becomes the selection and previews (`onmouseenter`,
+    /// `ThemePicker.svelte:203`). It is under the pointer, so nothing
+    /// scrolls.
+    fn hover_row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pointer_moved && !self.closed && self.list.selected_index() != Some(index) {
+            self.list.hover(index);
+            self.preview_selected(window, cx);
+        }
     }
 
     /// The card's width: 600px, at most `90vw` as WebKit zooms viewport
@@ -303,6 +328,9 @@ impl ThemePicker {
             "pageup" => self.list.page(false),
             _ => return,
         }
+        // The keyboard moved the selection: a row under the still pointer
+        // must not take it back (`mouseMoved = false`).
+        self.pointer_moved = false;
         cx.stop_propagation();
         if !self.closed {
             self.preview(window, cx);
@@ -401,6 +429,11 @@ impl Render for ThemePicker {
                     }
                     this.commit(window, cx);
                 }))
+                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                    if *hovered {
+                        this.hover_row(i, window, cx);
+                    }
+                }))
                 // `.swatch` (`ThemePicker.svelte:212`, `:302-308`): the
                 // theme's accent ringed 1px in its divider, the border
                 // laid over the swatch's own fill as CSS
@@ -479,6 +512,10 @@ impl Render for ThemePicker {
             .pt(top)
             .bg(black().opacity(0.4))
             .occlude()
+            // The overlay's `onmousemove={() => { mouseMoved = true; }}`.
+            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, _| {
+                this.pointer_moved = true;
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, window, cx| this.cancel(window, cx)),

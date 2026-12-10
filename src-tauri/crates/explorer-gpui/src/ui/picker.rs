@@ -14,6 +14,7 @@ use gpui_kit::*;
 use crate::domain::commands::{self, spec, Availability, CommandId, Hit};
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
+use crate::domain::pointer_intent::PointerIntent;
 use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEntry};
 use crate::domain::row_window::Rows;
 use crate::domain::{paths, wire};
@@ -83,6 +84,10 @@ pub struct Picker {
     /// The palette rows' scores, one per item (`Quick Open debug`).
     scores: Vec<commands::Score>,
     pub selected: usize,
+    /// Hover selects a row only after a deliberate pointer move (PQO-R4,
+    /// `usePointerIntent`): armed at open, reset by the keyboard (and in
+    /// Quick Open by typing and by new results).
+    pointer: PointerIntent,
     /// The recursive search is pending (debounce or stream not yet done).
     pub searching: bool,
     /// Entries the running search has scanned (`totalScanned`).
@@ -132,6 +137,7 @@ impl Picker {
             address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
             terminal_enabled: AppState::get(cx).settings.enable_terminal,
             folder_peek: AppState::get(cx).settings.folder_peek,
+            has_recent: !AppState::get(cx).store.recent.is_empty(),
             ..Availability::default()
         };
         Self::with_git(kind, cwd, available, Vec::new(), window, cx)
@@ -157,6 +163,11 @@ impl Picker {
             |this, input, ev: &InputEvent, _, cx| match ev {
                 InputEvent::Change => {
                     let q = input.read(cx).value().to_string();
+                    // `handleInput`: Quick Open re-anchors the pointer; the
+                    // palette does not.
+                    if this.kind == PickerKind::QuickOpen {
+                        this.pointer.reset();
+                    }
                     this.query(&q, cx);
                 }
                 InputEvent::PressEnter { .. } => this.confirm(cx),
@@ -170,6 +181,7 @@ impl Picker {
             items: Vec::new(),
             scores: Vec::new(),
             selected: 0,
+            pointer: PointerIntent::armed(cx.background_executor().now()),
             searching: false,
             scanned: 0,
             raw: Vec::new(),
@@ -258,12 +270,21 @@ impl Picker {
                     .map(|t| t.label.clone())
                     .chain(self.plugin_commands.iter().map(|(_, l)| l.clone()))
                     .collect();
-                let overrides = &AppState::get(cx).store.keybindings;
+                let store = &AppState::get(cx).store;
+                let now = AppState::now_ms();
+                let plugins = &self.plugin_commands;
+                // Git targets keep no history (`trackFrecency: false`).
+                let frecency = |hit: Hit| match hit {
+                    Hit::Command(id) => store.command_frecency_of(spec(id).key, now),
+                    Hit::Extra(i) if i < git => 0.0,
+                    Hit::Extra(i) => store.command_frecency_of(&plugins[i - git].0, now),
+                };
                 (self.items, self.scores) = commands::search_scored(
                     q,
                     |id| commands::available(id, available),
-                    |id| keybindings::effective(overrides, id),
+                    |id| keybindings::effective(&store.keybindings, id),
                     &labels,
+                    frecency,
                 )
                 .into_iter()
                 .map(|(hit, score)| {
@@ -391,6 +412,9 @@ impl Picker {
                         this.raw = batch.results;
                         this.scanned = batch.total_scanned;
                         this.publish(&query, cx);
+                        // `onBackendResults`: rows re-ranked under a still
+                        // pointer must not take the highlight.
+                        this.pointer.reset();
                         if done {
                             this.searching = false;
                         }
@@ -487,6 +511,7 @@ impl Picker {
             return;
         }
         self.selected = (self.selected as isize + delta).rem_euclid(n as isize) as usize;
+        self.pointer.reset();
         self.reveal_selected(cx);
         cx.notify();
     }
@@ -499,8 +524,27 @@ impl Picker {
             return;
         }
         self.selected = (self.selected as isize + delta).clamp(0, n as isize - 1) as usize;
+        self.pointer.reset();
         self.reveal_selected(cx);
         cx.notify();
+    }
+
+    /// A pointer move over the picker card (`pointer.track`), in window px.
+    fn track_pointer(&mut self, at: Point<Pixels>, cx: &App) {
+        let z = Tokens::get(cx).scale;
+        let now = cx.background_executor().now();
+        self.pointer
+            .track((f32::from(at.x) / z, f32::from(at.y) / z), now);
+    }
+
+    /// The pointer over row `ix`: it becomes the highlight once the pointer
+    /// has moved deliberately (`CommandPalette.svelte:204`,
+    /// `QuickOpen.svelte:150-155`). No scroll: the row is under the pointer.
+    fn hover_row(&mut self, ix: usize, cx: &mut Context<Self>) {
+        if self.pointer.moved() && self.selected != ix && ix < self.items.len() {
+            self.selected = ix;
+            cx.notify();
+        }
     }
 
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
@@ -599,7 +643,7 @@ impl Picker {
     /// 10px); Quick Open rows stack the name over its path, and grow with
     /// a debug block taller than that ([`quick_open_row`]).
     fn rows(&self, cx: &App) -> Rows {
-        let debug = AppState::get(cx).settings.quick_open_debug;
+        let debug = AppState::get(cx).settings.quick_open_debug && !self.showing_recent(cx);
         let heights: Vec<f32> = self
             .items
             .iter()
@@ -670,7 +714,26 @@ impl Picker {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = ix;
                 this.confirm(cx);
-            }));
+            }))
+            .map(|d| match self.kind {
+                // `handleRowMouseMove`: a move over the row feeds the
+                // tracker, then selects the row once it reads as deliberate.
+                PickerKind::QuickOpen => {
+                    d.on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                        this.track_pointer(e.position, cx);
+                        this.hover_row(ix, cx);
+                    }))
+                }
+                // `onmouseenter`: entering the row selects it once the
+                // pointer has moved (the card tracks the moves).
+                PickerKind::Commands => {
+                    d.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.hover_row(ix, cx);
+                        }
+                    }))
+                }
+            });
         let category = |label: &'static str| {
             div()
                 .flex_none()
@@ -732,8 +795,10 @@ impl Picker {
         match &self.items[ix] {
             Item::Command(id) => {
                 let s = spec(*id);
+                let toggle = commands::toggle_state(*id, &AppState::get(cx).settings);
                 base.child(category(s.category.label()))
                     .child(label(s.label.to_string()))
+                    .children(toggle.map(|on| toggle_badge(ix, on, selected, tk)))
                     .children(debug)
                     .children(
                         crate::ui::actions::shortcut(cx, *id)
@@ -801,7 +866,12 @@ impl Picker {
                         ),
                 )
                 .map(|d| {
-                    if AppState::get(cx).settings.quick_open_debug {
+                    if self.showing_recent(cx) {
+                        // The empty query's recent rows always show the
+                        // pill, never a score block (`QuickOpen.svelte:357`,
+                        // PX4-N1).
+                        d.child(recent_badge(ix, selected, tk))
+                    } else if AppState::get(cx).settings.quick_open_debug {
                         // `.debug-breakdown` (`QuickOpen.svelte:296-316`,
                         // `:620-641`): the effective score, then each part,
                         // stacked 1px apart in 9px monospace at line-height
@@ -833,8 +903,6 @@ impl Picker {
                                 )
                                 .children(lines.map(|l| l.clone().test_text(l))),
                         )
-                    } else if self.showing_recent(cx) {
-                        d.child(pill("recent", selected, tk))
                     } else if hit.is_dir {
                         // `.result-kind`: folder-tinted.
                         d.child(tag("folder".into(), true, selected, tk))
@@ -856,6 +924,9 @@ impl Picker {
                         .group_hover("picker-row", |s| s.opacity(1.0))
                         .gtk_tooltip("Downvote \u{2014} lowers this result's ranking. Not permanent: it recovers if you open it again. (Ctrl+Delete)",)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        // `onmousemove={(e) => e.stopPropagation()}`: a
+                        // move over the button neither tracks nor selects.
+                        .on_mouse_move(|_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.downvote(ix, cx);
@@ -1009,23 +1080,98 @@ fn tag(text: String, folder: bool, selected: bool, tk: &Tokens) -> Div {
         .child(text)
 }
 
-fn pill(text: &'static str, selected: bool, tk: &Tokens) -> Div {
+/// `.result-kind.recent-badge` (`QuickOpen.svelte:357`, CSS `:528-546`,
+/// `:566-570`): 10px `--text-tertiary` on `--subtle-fill-secondary`, 2px/6px
+/// padding, 4px radius; on the selected row the fill turns translucent
+/// white and the text keeps its colour (the selected rule recolours only
+/// `.result-score`).
+fn recent_badge(ix: usize, selected: bool, tk: &Tokens) -> impl IntoElement {
     div()
+        .id(("quick-open-recent", ix))
+        .test_support()
         .flex_none()
         .px(tk.px(6.))
         .py(tk.px(2.))
         .rounded(px(4.))
-        .text_size(tk.px(11.))
+        .text_size(tk.px(10.))
+        .text_color(tk.c(|t| t.text_tertiary))
         .map(|d| {
             if selected {
                 d.bg(white().opacity(0.2))
-                    .text_color(tk.c(|t| t.text_on_accent))
             } else {
                 d.bg(tk.c(|t| t.hover.over(t.background)))
-                    .text_color(tk.c(|t| t.text_secondary))
             }
         })
-        .child(text)
+        .child("recent".test_text("recent"))
+}
+
+/// `.toggle-badge` (`CommandPalette.svelte:208-211`, CSS `:348-370`): a
+/// pill (1px/7px padding) of 10px bold text after the label. OFF: on
+/// `--subtle-fill-tertiary` in `--text-tertiary` with a `--control-stroke`
+/// edge; ON: the accent at 22% in `--accent-text` with an edge of the
+/// accent at 40%; on the selected row translucent white, on-accent text,
+/// no visible edge. (`letter-spacing: 0.04em` has no GPUI counterpart.)
+fn toggle_badge(ix: usize, on: bool, selected: bool, tk: &Tokens) -> impl IntoElement {
+    let text = if on { "ON" } else { "OFF" };
+    div()
+        .id(("palette-toggle", ix))
+        .test_support()
+        .flex_none()
+        .px(tk.px(7.))
+        .py(tk.px(1.))
+        .rounded_full()
+        .border_1()
+        .text_size(tk.px(10.))
+        .font_weight(FontWeight::BOLD)
+        .map(|d| match (selected, on) {
+            (true, _) => d
+                .bg(white().opacity(0.2))
+                .border_color(transparent_black())
+                .text_color(tk.c(|t| t.text_on_accent)),
+            (false, true) => d
+                .bg(tk.c(|t| t.accent.mix_transparent(22.0).over(t.background)))
+                .border_color(tk.c(|t| t.accent.mix_transparent(40.0).over(t.background)))
+                .text_color(tk.c(|t| t.status_text.accent)),
+            (false, false) => d
+                .bg(tk.c(|t| t.pressed.over(t.background)))
+                .border_color(tk.c(|t| t.control_stroke.over(t.background)))
+                .text_color(tk.c(|t| t.text_tertiary)),
+        })
+        .child(text.test_text(text))
+}
+
+/// What the list shows when it has no rows (`.no-results`), if anything,
+/// and in which colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmptyText {
+    /// `.no-results`: an outcome, in `--text-secondary`.
+    Result(&'static str),
+    /// `.no-results.hint`: a prompt, in `--text-tertiary`
+    /// (`QuickOpen.svelte:374-376`, `:618-620`; PQO-R3).
+    Hint(&'static str),
+}
+
+impl EmptyText {
+    pub fn text(self) -> &'static str {
+        match self {
+            EmptyText::Result(t) | EmptyText::Hint(t) => t,
+        }
+    }
+}
+
+/// The empty list's text: Quick Open keeps its rows while the walk runs and
+/// reports "no match" only once it settled; with nothing typed and no recent
+/// entries it prompts. The palette always lists commands for an empty
+/// query, so its own hint (`CommandPalette.svelte:239-241`) cannot show.
+pub fn empty_text(kind: PickerKind, has_query: bool, searching: bool) -> Option<EmptyText> {
+    match kind {
+        PickerKind::Commands => Some(EmptyText::Result("No matching commands")),
+        PickerKind::QuickOpen if !has_query => {
+            Some(EmptyText::Hint("Start typing to search files..."))
+        }
+        PickerKind::QuickOpen if searching => None,
+        PickerKind::QuickOpen => Some(EmptyText::Result("No matching files found")),
+    }
 }
 
 impl Render for Picker {
@@ -1043,14 +1189,10 @@ impl Render for Picker {
             cx,
         );
         let has_query = !self.input.read(cx).value().trim().is_empty();
-        // `.no-results`: Quick Open keeps its rows while the walk runs and
-        // reports "no match" only once it settled.
-        let empty_text = match self.kind {
-            _ if !self.items.is_empty() => None,
-            PickerKind::Commands => Some("No matching commands"),
-            PickerKind::QuickOpen if !has_query => Some("Start typing to search files..."),
-            PickerKind::QuickOpen if self.searching => None,
-            PickerKind::QuickOpen => Some("No matching files found"),
+        let empty = if self.items.is_empty() {
+            empty_text(self.kind, has_query, self.searching)
+        } else {
+            None
         };
         let status = (self.kind == PickerKind::QuickOpen && self.searching).then_some(self.scanned);
         let count = self.items.len();
@@ -1136,6 +1278,10 @@ impl Render for Picker {
                     .shadow(vec![shadow])
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    // The dialog's `onmousemove={(e) => pointer.track(..)}`.
+                    .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| {
+                        this.track_pointer(e.position, cx)
+                    }))
                     .capture_key_down(cx.listener(Self::key))
                     // Input row: the palette's ">" prompt or Quick Open's
                     // magnifier, then a borderless 16px field.
@@ -1222,15 +1368,20 @@ impl Render for Picker {
                                 .child("RECENT"),
                         )
                     })
-                    .children(empty_text.map(|t| {
+                    .children(empty.map(|e| {
                         div()
+                            .id("picker-empty")
+                            .test_support()
                             .w_full()
                             .p(tk.px(24.))
                             .flex()
                             .justify_center()
                             .text_size(tk.px(14.))
-                            .text_color(tk.c(|t| t.text_secondary))
-                            .child(t)
+                            .text_color(match e {
+                                EmptyText::Result(_) => tk.c(|t| t.text_secondary),
+                                EmptyText::Hint(_) => tk.c(|t| t.text_tertiary),
+                            })
+                            .child(e.text().test_text(e.text()))
                     }))
                     .when(count > 0, |d| {
                         d.child(

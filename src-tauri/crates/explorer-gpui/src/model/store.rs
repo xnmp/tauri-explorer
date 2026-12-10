@@ -1,12 +1,14 @@
-//! Persisted user state: bookmarks, frecency history and keybinding
-//! overrides.
+//! Persisted user state: bookmarks, keybinding overrides and the shell's
+//! other per-profile preferences.
 //!
 //! The WebView shell keeps these in `localStorage`, which a native process
 //! cannot read; this shell persists the same shapes as JSON under the user
-//! config directory (`tauri-explorer/gpui-state.json`). The WebView's recent
-//! files and folder frecency now live in the shared SQLite history
-//! (`explorer_platform::shared_history`, #2043), which this store does not
-//! use yet (backlog `PICK2-R2`). Settings are not
+//! config directory (`tauri-explorer/gpui-state.json`). Recent files and
+//! folder frecency are the shared SQLite history both shells use
+//! (`model::history`, PICK2-R2): `recent` and `frecency` here are this
+//! process's view of it, and the file copy of them is what this shell
+//! handed the database as its one-time seed (it is written only until the
+//! database is first reached, see [`Store::handed_over`]). Settings are not
 //! here: both shells share `settings.json` (`model/settings_file.rs`); an
 //! old file's `settings` object only seeds a missing `settings.json`.
 
@@ -30,6 +32,15 @@ pub struct FrecencyEntry {
     pub accesses: Vec<i64>,
     #[serde(default, rename = "dismissedFromRecent")]
     pub dismissed: bool,
+    /// The shared history's revision of this entry (0 when it did not come
+    /// from the database): a prune names it, so an entry recorded again
+    /// since the existence check survives (`Mutation::Prune`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub revision: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 /// `computeFrecencyScore` (`domain::frecency::score`).
@@ -42,6 +53,9 @@ pub use crate::domain::frecency::score as frecency_score;
 pub struct RecentEntry {
     pub path: String,
     pub is_dir: bool,
+    /// As [`FrecencyEntry::revision`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -102,6 +116,14 @@ pub struct Store {
     /// so a save here does not drop them.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
+    /// The recent and frecency lists this process seeded the shared history
+    /// with, once it reached the database (`model::history`). From then on
+    /// the file keeps these instead of the live view: the database owns the
+    /// history, and an older build, or a lost database, still finds what the
+    /// file held at the hand-over. `None` while the database is unreached
+    /// (the file mirrors the view, so the history survives a restart).
+    #[serde(skip)]
+    pub handed_over: Option<crate::model::history::Lists>,
 }
 
 /// The keybinding ledger's stamp file beside `gpui-state.json`
@@ -398,7 +420,16 @@ impl Store {
 
     /// The file's contents for this state.
     pub fn to_bytes(&self) -> std::io::Result<Vec<u8>> {
-        serde_json::to_vec_pretty(self).map_err(std::io::Error::other)
+        let written = match &self.handed_over {
+            None => serde_json::to_vec_pretty(self),
+            Some(lists) => serde_json::to_vec_pretty(&Store {
+                recent: lists.recent.clone(),
+                frecency: lists.frecency.clone(),
+                handed_over: None,
+                ..self.clone()
+            }),
+        };
+        written.map_err(std::io::Error::other)
     }
 
     pub fn is_bookmarked(&self, path: &str) -> bool {
@@ -448,6 +479,7 @@ impl Store {
                     path: path.to_string(),
                     accesses: vec![now_ms],
                     dismissed: false,
+                    revision: 0,
                 });
                 if self.frecency.len() > MAX_FRECENCY_ENTRIES {
                     // Evict the lowest-scoring entry.
@@ -479,6 +511,7 @@ impl Store {
             RecentEntry {
                 path: path.to_string(),
                 is_dir,
+                revision: 0,
             },
         );
         self.recent.truncate(MAX_RECENT_ENTRIES);

@@ -145,6 +145,11 @@ signed self-update (`self_update.rs`: `tauri-plugin-updater`,
 (it maps Tauri's `BundleType`), both commands, the `tauri.conf.json`
 endpoint-pin test, and passes its own `CARGO_PKG_VERSION` to the notice.
 
+The shared recent-files and folder-frecency history (`shared_history`, #2043)
+owns its database path too (#2123): `store::default_path` is
+`<data_local_dir>/tauri-explorer/history.sqlite`, so the app's two commands
+forward to `store::access_default` and any other shell opens the same file.
+
 Settings, config watch, reports and load diagnostics moved too (#2044):
 `config` (persistence, theme and layout listing), `config_watch` (watcher,
 symlink handover, debounce; `start_config_watcher` calls back with each settled

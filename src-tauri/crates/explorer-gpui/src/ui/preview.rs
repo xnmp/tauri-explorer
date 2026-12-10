@@ -430,8 +430,8 @@ impl PreviewView {
         // revisit as on a load.
         let record = |subject: &PreviewSubject, cx: &mut Context<Self>| {
             if !subject.is_dir {
-                let (path, now) = (subject.path.clone(), AppState::now_ms());
-                AppState::update_store_soon(cx, |s| s.record_file_action(&path, now));
+                let file = subject.path.clone();
+                AppState::update_history(cx, [crate::model::history::Op::FileAction { file }]);
             }
         };
         match (subject, remembered) {

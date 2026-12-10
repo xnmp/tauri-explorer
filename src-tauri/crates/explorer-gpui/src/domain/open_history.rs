@@ -59,7 +59,9 @@ pub fn key(path: &str) -> String {
     let windows =
         (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':') || trimmed.starts_with("//");
     if windows {
-        lower
+        // `toLowerCase`, not ASCII only: a non-ASCII Windows name must key
+        // the WebView's row (shared history, PICK2-R2).
+        trimmed.to_lowercase()
     } else {
         trimmed.to_string()
     }
@@ -215,6 +217,7 @@ mod tests {
         assert_eq!(key("/"), "/");
         assert_eq!(key("C:\\Users\\Me\\A.TXT"), "c:/users/me/a.txt");
         assert_eq!(key("\\\\wsl$\\Ubuntu\\Home\\A"), "//wsl$/Ubuntu/Home/A");
+        assert_eq!(key("C:/Users/ÜNAL/Ä.txt"), "c:/users/ünal/ä.txt");
     }
 
     #[test]

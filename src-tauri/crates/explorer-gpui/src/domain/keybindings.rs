@@ -727,9 +727,13 @@ mod tests {
         assert!(conflicts(&o, Copy, "ctrl-shift-c").is_empty());
         // A single key shadows chords that start with it, and vice versa.
         let prefix: Vec<CommandId> = conflicts(&o, Copy, "alt-m").iter().map(|c| c.id).collect();
-        assert!(prefix.contains(&ToggleSidebar) && prefix.contains(&ToggleScmPanel));
-        assert_eq!(conflicts(&o, Copy, "alt-m b")[0].id, ToggleSidebar);
+        assert!(prefix.contains(&ToggleAddressBar) && prefix.contains(&ToggleStatusBar));
+        assert_eq!(conflicts(&o, Copy, "alt-m d")[0].id, ToggleAddressBar);
         assert!(conflicts(&o, Copy, "alt-m z").is_empty());
+        // Ctrl+K alone would shadow both of its default chords (#2104).
+        let ctrl_k: Vec<CommandId> = conflicts(&o, Copy, "ctrl-k").iter().map(|c| c.id).collect();
+        assert_eq!(ctrl_k, [SwitchTheme, OpenKeybindings]);
+        assert!(conflicts(&o, Copy, "ctrl-k ctrl-x").is_empty());
         // F5 belongs to Refresh in the window and to the graph's refresh in
         // its own scope: no conflict across scopes.
         assert!(conflicts(&o, GitGraphRefresh, "f5").is_empty());
@@ -1032,12 +1036,12 @@ mod tests {
             "no.suchCommand": "Ctrl+Q",
             "view.toggleSidebar": "Ctrl+Nonsense+",
             "edit.copy": 42,
-            "edit.paste": "Alt+M T"
+            "edit.paste": "Ctrl+`"
         }"#;
         let done = import(&Overrides::new(), text).unwrap();
         assert_eq!(done.applied, 1);
         assert_eq!(effective(&done.next, GoUp).as_deref(), Some("ctrl-shift-y"));
-        // Alt+M T is Terminal Here's, which the import keeps.
+        // Ctrl+` is Terminal Here's, which the import keeps.
         assert_eq!(done.conflicting, ["edit.paste"]);
         assert_eq!(effective(&done.next, Paste).as_deref(), Some("ctrl-v"));
         let mut invalid = done.invalid.clone();
@@ -1060,8 +1064,8 @@ mod tests {
     fn a_rejected_entry_that_keeps_its_binding_rejects_what_took_it() {
         // Go Up takes Terminal Here's keys and Terminal Here moves onto
         // Paste's, which Paste keeps: Terminal Here is rejected, keeps
-        // Alt+M T, so Go Up must be rejected too.
-        let text = r#"{"navigation.goUp": "Alt+M T", "general.openTerminal": "Ctrl+V"}"#;
+        // Ctrl+`, so Go Up must be rejected too.
+        let text = r#"{"navigation.goUp": "Ctrl+`", "general.openTerminal": "Ctrl+V"}"#;
         let done = import(&Overrides::new(), text).unwrap();
         assert_eq!(done.applied, 0);
         let mut skipped = done.conflicting.clone();
@@ -1069,7 +1073,7 @@ mod tests {
         assert_eq!(skipped, ["general.openTerminal", "navigation.goUp"]);
         assert_eq!(done.next, Overrides::new());
         // Freeing Paste's keys in the same file lets both through.
-        let text = r#"{"navigation.goUp": "Alt+M T", "general.openTerminal": "Ctrl+V", "edit.paste": null}"#;
+        let text = r#"{"navigation.goUp": "Ctrl+`", "general.openTerminal": "Ctrl+V", "edit.paste": null}"#;
         let done = import(&Overrides::new(), text).unwrap();
         assert_eq!((done.applied, done.conflicting.len()), (3, 0));
         assert_eq!(

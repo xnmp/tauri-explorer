@@ -1600,7 +1600,7 @@ pub const ROWS: &[SettingRow] = &[
         EnableTerminal,
         Experimental,
         "Integrated Terminal",
-        "Enable the embedded terminal panel (Alt+M T)",
+        "Enable the embedded terminal panel",
         search: "Feature flag: the embedded terminal panel and its toggle shortcut",
         ["experimental", "feature flag"],
         TOGGLE
@@ -1883,7 +1883,7 @@ mod tests {
         );
         assert_eq!(
             shown(SettingKey::EnableTerminal, None),
-            "Enable the embedded terminal panel (Alt+M T)"
+            "Enable the embedded terminal panel"
         );
         assert_eq!(
             shown(SettingKey::EnableGitGraph, Some("Ctrl+Alt+G")),

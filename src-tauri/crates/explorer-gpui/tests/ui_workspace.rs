@@ -4129,11 +4129,11 @@ fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
         cx,
         &[
             ("navigation.goBack", Some("Ctrl+Shift+B")),
-            ("navigation.goForward", Some("Ctrl+Shift+G")),
+            ("navigation.goForward", Some("Ctrl+Shift+J")),
         ],
     );
     assert_eq!(nav_tip(cx, CommandId::GoBack), "Back (Ctrl+Shift+B)");
-    assert_eq!(nav_tip(cx, CommandId::GoForward), "Forward (Ctrl+Shift+G)");
+    assert_eq!(nav_tip(cx, CommandId::GoForward), "Forward (Ctrl+Shift+J)");
     let start = path(cx, &fx);
     keys(cx, &fx, "ctrl-l");
     type_text(cx, &fx, &s(&fx.root.join("alpha")));
@@ -4141,7 +4141,7 @@ fn nav_tooltips_name_the_effective_shortcut(cx: &mut TestAppContext) {
     assert_eq!(path(cx, &fx), s(&fx.root.join("alpha")));
     keys(cx, &fx, "ctrl-shift-b");
     assert_eq!(path(cx, &fx), start, "the rebound Back");
-    keys(cx, &fx, "ctrl-shift-g");
+    keys(cx, &fx, "ctrl-shift-j");
     assert_eq!(
         path(cx, &fx),
         s(&fx.root.join("alpha")),

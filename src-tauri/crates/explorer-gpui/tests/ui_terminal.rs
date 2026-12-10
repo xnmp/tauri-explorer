@@ -180,9 +180,26 @@ fn terminal_focused(cx: &mut TestAppContext, fx: &Fixture) -> bool {
     .unwrap()
 }
 
-/// Alt+M T, then the first prompt.
+/// Terminal Here's keys as bound now: Ctrl+` on a fresh profile, Alt+M T
+/// on one the keybinding ledger pinned ([`pin_legacy_chords`]).
+fn toggle_keys(cx: &mut TestAppContext) -> String {
+    cx.read(|cx| ui::actions::shortcut(cx, CommandId::OpenTerminal))
+        .expect("Terminal Here is bound")
+}
+
+/// A profile from before #2105: the keybinding ledger pinned the old
+/// chords (Alt+M T, Alt+M B, …), as `pinLegacyChords` does in
+/// `e2e/terminal-panel.spec.ts`, for tests of chord semantics.
+fn pin_legacy_chords(state: &mut AppState) {
+    state.store.keybindings =
+        explorer_gpui::domain::keybinding_migration::migrate(&state.store.keybindings, 0, true)
+            .bindings;
+}
+
+/// Terminal Here's keys, then the first prompt.
 fn open_terminal(cx: &mut TestAppContext, fx: &Fixture) -> Entity<ui::terminal::TerminalPanel> {
-    keys(cx, fx, "alt-m t");
+    let toggle = toggle_keys(cx);
+    keys(cx, fx, &toggle);
     wait_until(cx, fx, "the first prompt", |cx| {
         painted(cx, fx).iter().any(|l| l.starts_with("READY>"))
     });
@@ -214,9 +231,52 @@ fn focus_files(cx: &mut TestAppContext, fx: &Fixture) {
     settle(cx, fx);
 }
 
+/// DEVSYNC-1 (`terminal-panel.spec.ts` "Ctrl+` opens the panel ... and
+/// toggles it closed", "Ctrl+` toggles the terminal while it is focused
+/// (#608)"): on a fresh profile Ctrl+` opens a live shell, hides it from
+/// the focused shell and shows the same shell again; the backquote never
+/// reaches the shell, and the Ctrl+K chords, not terminal keys, are the
+/// shell's.
+#[gpui_kit::test]
+fn ctrl_backquote_opens_a_live_shell_and_toggles_it_from_the_focused_shell(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    assert_eq!(toggle_keys(cx), "ctrl-`");
+    let panel = open_terminal(cx, &fx);
+    assert!(terminal_focused(cx, &fx), "the shell has the keyboard");
+    let id = panel.read_with(cx, |p, _| p.terminal_id());
+    keys(cx, &fx, "ctrl-`");
+    assert!(!visible(cx, &fx), "hidden from the focused shell");
+    keys(cx, &fx, "ctrl-`");
+    assert!(visible(cx, &fx));
+    assert_eq!(panel.read_with(cx, |p, _| p.terminal_id()), id);
+    // Ctrl+K Ctrl+T is not a terminal key: both presses are the shell's
+    // (Ctrl+S would be the PTY's XOFF, so the check uses Ctrl+T), and
+    // Ctrl+C then discards the line they left.
+    keys(cx, &fx, "ctrl-k ctrl-t");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_none()),
+        "Ctrl+K Ctrl+T went to the shell"
+    );
+    let before = prompts(cx, &fx);
+    keys(cx, &fx, "ctrl-c");
+    wait_until(cx, &fx, "the discarded line", |cx| {
+        prompts(cx, &fx) > before
+    });
+    run_command(cx, &fx, "echo still-alive");
+    assert!(
+        painted(cx, &fx)
+            .iter()
+            .any(|l| l == "READY> echo still-alive"),
+        "{:?}",
+        painted(cx, &fx)
+    );
+}
+
 #[gpui_kit::test]
 fn alt_m_t_opens_a_live_shell_and_toggles_it_without_ending_it(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    let fx = fixture_with(cx, pin_legacy_chords);
     assert!(!visible(cx, &fx), "no panel at first");
     let panel = open_terminal(cx, &fx);
     assert!(visible(cx, &fx));
@@ -296,7 +356,7 @@ fn typed_keys_run_in_the_shell_and_its_output_is_painted(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn a_focused_terminal_owns_explorer_shortcuts_but_not_core_navigation(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    let fx = fixture_with(cx, pin_legacy_chords);
     open_terminal(cx, &fx);
     // Ctrl+C interrupts the half-typed line instead of copying files.
     type_keys(cx, &fx, "echo never");
@@ -517,7 +577,7 @@ fn the_feature_flag_hides_the_commands_and_ends_the_shell(cx: &mut TestAppContex
         assert!(Instant::now() < deadline, "the shell outlived the flag");
         std::thread::sleep(Duration::from_millis(20));
     }
-    // Alt+M T now opens nothing.
+    // Toggle Terminal now opens nothing.
     cx.dispatch_action(fx.handle, Run(CommandId::ToggleTerminal));
     settle(cx, &fx);
     assert!(!visible(cx, &fx));
@@ -611,6 +671,8 @@ fn a_user_binding_on_the_toggle_chord_does_not_take_it_from_a_focused_terminal(
         &fx,
         &[
             ("navigation.goUp", "Alt+M T"),
+            // Pinned: the default terminal toggle is no longer a chord.
+            ("general.openTerminal", "Alt+M T"),
             ("view.toggleTerminal", "Ctrl+Alt+T"),
         ],
     );
@@ -627,7 +689,7 @@ fn a_user_binding_on_the_toggle_chord_does_not_take_it_from_a_focused_terminal(
 /// does not open the terminal; a whole chord afterwards does.
 #[gpui_kit::test]
 fn leaving_the_window_cancels_a_started_chord(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    let fx = fixture_with(cx, pin_legacy_chords);
     cx.update_window(fx.handle, |_, w, _| w.activate_window())
         .unwrap();
     focus_files(cx, &fx);
@@ -649,7 +711,7 @@ fn leaving_the_window_cancels_a_started_chord(cx: &mut TestAppContext) {
 /// T is then the shell's and the panel stays.
 #[gpui_kit::test]
 fn leaving_the_window_cancels_a_toggle_chord_started_in_the_terminal(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    let fx = fixture_with(cx, pin_legacy_chords);
     cx.update_window(fx.handle, |_, w, _| w.activate_window())
         .unwrap();
     open_terminal(cx, &fx);
@@ -713,7 +775,7 @@ fn a_configured_toggle_chord_runs_from_a_focused_terminal(cx: &mut TestAppContex
 fn a_dialog_or_filter_opened_while_the_shell_starts_keeps_the_keyboard(cx: &mut TestAppContext) {
     for destination in ["dialog", "filter"] {
         let fx = fixture(cx);
-        cx.simulate_keystrokes(fx.handle, "alt-m t");
+        cx.simulate_keystrokes(fx.handle, "ctrl-`");
         if destination == "filter" {
             // The panel takes the keyboard as it opens (the WebView's comes
             // later, once its module loads), so Ctrl+F there would be the
@@ -767,7 +829,14 @@ fn a_stored_binding_for_an_unknown_command_does_not_take_the_terminal_chord(
     cx: &mut TestAppContext,
 ) {
     let fx = fixture(cx);
-    rebind(cx, &fx, &[("view.focusFilesSidebar", "Alt+M T")]);
+    rebind(
+        cx,
+        &fx,
+        &[
+            ("view.focusFilesSidebar", "Alt+M T"),
+            ("general.openTerminal", "Alt+M T"),
+        ],
+    );
     open_terminal(cx, &fx);
     assert!(visible(cx, &fx));
 }
@@ -1043,14 +1112,14 @@ fn a_blur_or_hiding_the_panel_retires_the_drag(cx: &mut TestAppContext) {
                 .unwrap();
             settle(cx, &fx);
         } else {
-            keys(cx, &fx, "alt-m t");
+            keys(cx, &fx, "ctrl-`");
             assert!(!visible(cx, &fx));
         }
         pointer_to(cx, &fx, up_by(at, 60.0));
         input(cx, &fx, mouse_up(up_by(at, 60.0), 1));
         assert_eq!(saved_height(cx, &fx), initial, "{retirement}");
         if retirement == "hide" {
-            keys(cx, &fx, "alt-m t");
+            keys(cx, &fx, "ctrl-`");
         }
         assert!(
             (panel_height(cx, &fx) - before).abs() < 1.0,
@@ -1241,7 +1310,7 @@ fn toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
 }
 
 /// RM-3, #237 (`general.openTerminal`): with the integrated terminal off,
-/// Alt+M T opens the user's terminal app in the active pane's folder and
+/// Ctrl+` opens the user's terminal app in the active pane's folder and
 /// shows no panel; a launch failure toasts; Toggle Terminal is unavailable
 /// (`when: enableTerminal`) and does nothing.
 #[gpui_kit::test]
@@ -1265,7 +1334,7 @@ fn terminal_here_with_the_panel_off_opens_the_terminal_app(cx: &mut TestAppConte
     fx.ws.update(cx, |ws, cx| ws.navigate_active(&sub, cx));
     settle(cx, &fx);
     focus_files(cx, &fx);
-    keys(cx, &fx, "alt-m t");
+    keys(cx, &fx, "ctrl-`");
     assert_eq!(
         asked.borrow().as_slice(),
         [(sub.clone(), Some("kitty".into()))]
@@ -1277,7 +1346,7 @@ fn terminal_here_with_the_panel_off_opens_the_terminal_app(cx: &mut TestAppConte
     assert_eq!(asked.borrow().len(), 1, "Toggle Terminal is unavailable");
     assert!(!visible(cx, &fx));
     cx.update(|cx| AppState::update_settings(cx, |s| s.terminal_app = "broken".into()));
-    keys(cx, &fx, "alt-m t");
+    keys(cx, &fx, "ctrl-`");
     assert_eq!(asked.borrow().len(), 2);
     assert!(
         toasts(cx, &fx).contains(&"Open terminal failed: No terminal emulator found".to_string()),

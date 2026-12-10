@@ -127,6 +127,7 @@ pub enum CommandId {
     NextTab,
     PrevTab,
     QuickOpen,
+    OpenRecent,
     CommandPalette,
     OpenContentSearch,
     FilterCurrentDir,
@@ -446,7 +447,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "view.toggleMillerColumns",
         "Toggle Miller Columns",
         View,
-        Some("alt-m e"),
+        Some("ctrl-shift-e"),
         []
     ),
     cmd!(
@@ -486,7 +487,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "view.toggleScmPanel",
         "Toggle Source Control Panel",
         View,
-        Some("alt-m g"),
+        Some("ctrl-shift-g"),
         []
     ),
     cmd!(
@@ -590,7 +591,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "view.switchTheme",
         "Switch Theme...",
         View,
-        None,
+        Some("ctrl-k ctrl-t"),
         ["colors", "appearance", "color scheme", "skin"]
     ),
     cmd!(
@@ -679,7 +680,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "view.toggleSidebar",
         "Toggle Sidebar",
         View,
-        Some("alt-m b"),
+        Some("ctrl-b"),
         []
     ),
     cmd!(
@@ -1063,6 +1064,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         Some("ctrl-p"),
         ["go to file", "find file", "open file", "fuzzy finder"]
     ),
+    // `recent.openRecent` (`general-commands.ts`): Quick Open, which lists
+    // recent files for an empty query.
+    cmd!(
+        OpenRecent,
+        "recent.openRecent",
+        "Open Recent...",
+        General,
+        Some("ctrl-r"),
+        []
+    ),
     cmd!(
         CommandPalette,
         "general.openCommandPalette",
@@ -1100,7 +1111,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "general.openKeybindings",
         "Keyboard Shortcuts",
         General,
-        None,
+        Some("ctrl-k ctrl-s"),
         ["keybindings", "hotkeys", "rebind"]
     ),
     cmd!(
@@ -1141,7 +1152,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         "general.openTerminal",
         "Terminal Here",
         General,
-        Some("alt-m t"),
+        Some("ctrl-`"),
         ["console", "shell", "command line", "cli"]
     ),
     cmd!(
@@ -2009,6 +2020,30 @@ mod tests {
             ]
         );
         assert!(tab[6..].iter().all(|(_, s)| *s == 15), "{tab:?}");
+    }
+
+    /// `command-definitions.test.ts` "gives fresh installs VSCode's panel
+    /// shortcuts (#2104)", in the WebView's persisted spelling.
+    #[test]
+    fn fresh_installs_get_vscodes_panel_shortcuts() {
+        let default = |key: &str| {
+            COMMANDS
+                .iter()
+                .find(|c| c.key == key)
+                .and_then(|c| c.shortcut)
+                .map(display_shortcut)
+        };
+        for (key, shortcut) in [
+            ("view.toggleSidebar", "Ctrl+B"),
+            ("general.openTerminal", "Ctrl+`"),
+            ("view.toggleScmPanel", "Ctrl+Shift+G"),
+            ("view.toggleMillerColumns", "Ctrl+Shift+E"),
+            ("general.openKeybindings", "Ctrl+K Ctrl+S"),
+            ("view.switchTheme", "Ctrl+K Ctrl+T"),
+            ("recent.openRecent", "Ctrl+R"),
+        ] {
+            assert_eq!(default(key).as_deref(), Some(shortcut), "{key}");
+        }
     }
 
     #[test]

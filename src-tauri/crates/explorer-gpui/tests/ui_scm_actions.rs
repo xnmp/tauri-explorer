@@ -154,7 +154,7 @@ fn open(
         launched,
     };
     settle(cx, &fx);
-    keys(cx, &fx, "alt-m g");
+    keys(cx, &fx, "ctrl-shift-g");
     assert!(exists(cx, &fx, "scm-panel"));
     fx
 }

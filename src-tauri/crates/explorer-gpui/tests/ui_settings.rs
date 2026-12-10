@@ -1525,9 +1525,10 @@ fn escape_cancels_recording_and_reset_restores_defaults(cx: &mut TestAppContext)
     click(cx, &fx, "kb-cancel-edit.copy");
     assert!(!exists(cx, &fx, "kb-status-edit.copy"));
 
+    // (Ctrl+K alone would conflict with the Ctrl+K chords, #2104.)
     record(cx, &fx, "edit.copy", false);
-    keys(cx, &fx, "ctrl-k");
-    assert_eq!(shown_shortcut(cx, &fx, "edit.copy"), ["Ctrl+K"]);
+    keys(cx, &fx, "ctrl-shift-k");
+    assert_eq!(shown_shortcut(cx, &fx, "edit.copy"), ["Ctrl+Shift+K"]);
     click(cx, &fx, "kb-reset-edit.copy");
     assert_eq!(shown_shortcut(cx, &fx, "edit.copy"), ["Ctrl+C"]);
     assert!(!exists(cx, &fx, "kb-reset-edit.copy"));
@@ -1535,7 +1536,7 @@ fn escape_cancels_recording_and_reset_restores_defaults(cx: &mut TestAppContext)
     // Both rows match the "copy" filter.
     let other_default = shown_shortcut(cx, &fx, "pane.copyToOther");
     record(cx, &fx, "edit.copy", false);
-    keys(cx, &fx, "ctrl-k");
+    keys(cx, &fx, "ctrl-shift-k");
     record(cx, &fx, "pane.copyToOther", false);
     // Ctrl+J is the Jobs Panel's window key: take a free chord.
     keys(cx, &fx, "ctrl-alt-j");
@@ -1684,6 +1685,160 @@ fn ctrl_slash_opens_the_cheatsheet_with_live_bindings(cx: &mut TestAppContext) {
     assert!(!texts.contains(&"Ctrl+C".to_string()));
     click(cx, &fx, "cheatsheet-edit");
     assert_eq!(overlay(cx, &fx), Some("keybindings"));
+}
+
+fn sidebar_shown(cx: &mut TestAppContext) -> bool {
+    cx.read(|cx| AppState::get(cx).settings.show_sidebar)
+}
+
+fn miller_layers(cx: &mut TestAppContext, fx: &Fixture) -> u8 {
+    fx.ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_layers(cx))
+}
+
+fn picker_kind(cx: &mut TestAppContext, fx: &Fixture) -> Option<ui::picker::PickerKind> {
+    fx.ws
+        .read_with(cx, |ws, cx| ws.picker().map(|p| p.read(cx).kind))
+}
+
+fn theme_picker_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_some())
+}
+
+/// DEVSYNC-1 (#2105, `keybindings-default-migration.test.ts` "gives a
+/// fresh install the new defaults", `command-definitions.test.ts`): on a
+/// fresh profile at 100% zoom, VSCode's shortcuts run the panel commands,
+/// the two Ctrl+K chords included (from a text field too, as the WebView's
+/// bound Ctrl keys pass through fields), and the cheatsheet lists them.
+#[gpui_kit::test]
+fn a_fresh_profile_runs_the_vscode_default_shortcuts(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert_eq!(cx.read(|cx| AppState::get(cx).settings.zoom_level), 100.);
+
+    keys(cx, &fx, "ctrl-k ctrl-s");
+    assert_eq!(overlay(cx, &fx), Some("keybindings"), "Ctrl+K Ctrl+S");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+
+    keys(cx, &fx, "ctrl-k ctrl-t");
+    assert!(theme_picker_open(cx, &fx), "Ctrl+K Ctrl+T");
+    keys(cx, &fx, "escape");
+    assert!(!theme_picker_open(cx, &fx));
+
+    keys(cx, &fx, "ctrl-r");
+    assert_eq!(
+        picker_kind(cx, &fx),
+        Some(ui::picker::PickerKind::QuickOpen),
+        "Ctrl+R"
+    );
+    keys(cx, &fx, "escape");
+    assert_eq!(picker_kind(cx, &fx), None);
+
+    assert!(sidebar_shown(cx));
+    keys(cx, &fx, "ctrl-b");
+    assert!(!sidebar_shown(cx), "Ctrl+B");
+    keys(cx, &fx, "ctrl-b");
+    assert!(sidebar_shown(cx));
+
+    let layers = miller_layers(cx, &fx);
+    keys(cx, &fx, "ctrl-shift-e");
+    assert_ne!(miller_layers(cx, &fx), layers, "Ctrl+Shift+E");
+    keys(cx, &fx, "ctrl-shift-e");
+    assert_eq!(miller_layers(cx, &fx), layers);
+
+    assert!(!exists(cx, &fx, "scm-panel"));
+    keys(cx, &fx, "ctrl-shift-g");
+    assert!(exists(cx, &fx, "scm-panel"), "Ctrl+Shift+G");
+    keys(cx, &fx, "ctrl-shift-g");
+    assert!(!exists(cx, &fx, "scm-panel"));
+
+    // The old chords are free: Alt+M B toggles nothing.
+    keys(cx, &fx, "alt-m b");
+    assert!(sidebar_shown(cx), "Alt+M B is no longer bound");
+
+    // From the filter field, the chord still runs and nothing is typed.
+    keys(cx, &fx, "ctrl-f");
+    keys(cx, &fx, "ctrl-k ctrl-s");
+    assert_eq!(overlay(cx, &fx), Some("keybindings"), "from a text field");
+    keys(cx, &fx, "escape");
+    let filter = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.filter().to_string()
+    });
+    assert_eq!(filter, "");
+
+    keys(cx, &fx, "ctrl-/");
+    let texts = texts_in(cx, &fx, "cheatsheet");
+    for expected in [
+        "Ctrl+B",
+        "Ctrl+K Ctrl+S",
+        "Ctrl+K Ctrl+T",
+        "Ctrl+R",
+        "Ctrl+Shift+G",
+        "Ctrl+Shift+E",
+        "Ctrl+`",
+    ] {
+        assert!(
+            texts.contains(&expected.to_string()),
+            "{expected} in {texts:?}"
+        );
+    }
+    assert!(!texts.iter().any(|t| t.starts_with("Alt+M B")), "{texts:?}");
+}
+
+/// DEVSYNC-1 (`keybindings-default-migration.test.ts` "keeps an existing
+/// install on the keys it learned", "pins once"): a profile a pre-#2105
+/// shell wrote keeps the old chords in the window, the ledger writes the
+/// WebView's pinned overrides and stamp once, and Reset to Default in the
+/// editor adopts the new key for good.
+#[gpui_kit::test]
+fn a_pre_2105_profile_keeps_its_chords_until_reset(cx: &mut TestAppContext) {
+    let fx = fixture_prepared(cx, None, |base| {
+        fs::write(
+            store_path(&base.join("config")),
+            r#"{"bookmarks":[],"keybindings":{}}"#,
+        )
+        .unwrap();
+    });
+    let pinned = serde_json::json!({
+        "view.toggleSidebar": "Alt+M B",
+        "general.openTerminal": "Alt+M T",
+        "view.toggleScmPanel": "Alt+M G",
+        "view.toggleMillerColumns": "Alt+M E",
+        "general.openKeybindings": null,
+        "view.switchTheme": null,
+        "recent.openRecent": null,
+    });
+    assert_eq!(state_file(&fx)["keybindings"], pinned);
+    assert_eq!(state_file(&fx)["keybindingsVersion"], Value::from(1));
+
+    keys(cx, &fx, "ctrl-b");
+    assert!(sidebar_shown(cx), "Ctrl+B is not bound here");
+    keys(cx, &fx, "alt-m b");
+    assert!(!sidebar_shown(cx), "Alt+M B still toggles the sidebar");
+    keys(cx, &fx, "alt-m b");
+    keys(cx, &fx, "ctrl-k ctrl-s");
+    assert_eq!(overlay(cx, &fx), None, "Keyboard Shortcuts has no key");
+    keys(cx, &fx, "ctrl-r");
+    assert_eq!(picker_kind(cx, &fx), None, "Open Recent has no key");
+
+    run(cx, &fx, CommandId::OpenKeybindings);
+    type_text(cx, &fx, "Toggle Sidebar");
+    assert_eq!(shown_shortcut(cx, &fx, "view.toggleSidebar"), ["Alt+M B"]);
+    click(cx, &fx, "kb-reset-view.toggleSidebar");
+    assert_eq!(shown_shortcut(cx, &fx, "view.toggleSidebar"), ["Ctrl+B"]);
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+    keys(cx, &fx, "ctrl-b");
+    assert!(!sidebar_shown(cx), "Ctrl+B after Reset");
+
+    // A restart neither pins again nor loses the other pins.
+    let restarted = reloaded(&fx);
+    assert_eq!(restarted.store.keybindings.get("view.toggleSidebar"), None);
+    assert_eq!(
+        restarted.store.keybindings.get("general.openTerminal"),
+        Some(&Some("Alt+M T".to_string()))
+    );
 }
 
 /// The cheatsheet as the WebView actually draws it (parity report):

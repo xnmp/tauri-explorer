@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::domain::keybinding_migration;
 use crate::domain::keybindings::Overrides;
 use crate::domain::paths;
 
@@ -63,6 +64,11 @@ pub struct Store {
     /// command id → shortcut ("Ctrl+Shift+C") or `null` (unbound).
     #[serde(deserialize_with = "lenient_overrides")]
     pub keybindings: Overrides,
+    /// The keybinding ledger stamp (`explorer-keybindings-version`,
+    /// `domain::keybinding_migration`): the default-shortcut changes this
+    /// profile has already been migrated past.
+    #[serde(deserialize_with = "lenient_version")]
+    pub keybindings_version: u64,
     /// Built-in plugin switches from before they moved to `settings.json`'s
     /// `pluginsEnabled`; `ui::plugins::start` moves them there once and
     /// empties this.
@@ -185,17 +191,13 @@ fn lenient_flags<'de, D: Deserializer<'de>>(
 /// would reset bookmarks and history).
 fn lenient_overrides<'de, D: Deserializer<'de>>(d: D) -> Result<Overrides, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    let Some(map) = value.as_object() else {
-        return Ok(Overrides::new());
-    };
-    Ok(map
-        .iter()
-        .filter_map(|(k, v)| match v {
-            serde_json::Value::Null => Some((k.clone(), None)),
-            serde_json::Value::String(s) => Some((k.clone(), Some(s.clone()))),
-            _ => None,
-        })
-        .collect())
+    Ok(keybinding_migration::stored_bindings(&value))
+}
+
+/// A keybinding ledger stamp that is not a usable number reads as 0.
+fn lenient_version<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(keybinding_migration::stored_version(Some(&value)))
 }
 
 /// A `sortPrefs` that is not an object reads as none remembered.
@@ -274,22 +276,52 @@ impl Store {
     /// evidence of corruption: it stays where it is, and
     /// [`Opened::persist`] is false so this session never writes over it.
     /// Temp files a crashed write left behind are swept first.
+    ///
+    /// The keybinding ledger runs here, once per profile
+    /// ([`Store::migrate_keybindings`]): any file at `path`, whatever it
+    /// holds, marks an existing profile, as the WebView counts any value
+    /// under its own keybinding keys. A store it changed is written at once
+    /// (when this session may write), so the ledger runs once, as
+    /// `loadUserShortcuts` saves its overrides and stamp.
     pub fn open(path: &Path, now_ms: i64) -> Opened {
         crate::model::atomic_file::sweep_stale_temps(path);
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
+        let (mut opened, existed) = match std::fs::read(path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Opened::fresh(Store::default());
+                (Opened::fresh(Store::default()), false)
             }
-            Err(e) => return Opened::unreadable(path, e),
+            Err(e) => (Opened::unreadable(path, e), true),
+            Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => {
+                (Opened::fresh(Store::default()), true)
+            }
+            Ok(bytes) => match serde_json::from_slice::<Store>(&bytes) {
+                Ok(store) => (Opened::fresh(store.capped()), true),
+                Err(e) => (Opened::corrupt(path, now_ms, e.to_string()), true),
+            },
         };
-        if bytes.iter().all(u8::is_ascii_whitespace) {
-            return Opened::fresh(Store::default());
+        if opened.store.migrate_keybindings(existed) && opened.persist {
+            if let Err(e) = opened.store.save(path) {
+                log::warn!("{} could not be saved: {e}", path.display());
+            }
         }
-        match serde_json::from_slice::<Store>(&bytes) {
-            Ok(store) => Opened::fresh(store.capped()),
-            Err(e) => Opened::corrupt(path, now_ms, e.to_string()),
+        opened
+    }
+
+    /// Applies the keybinding ledger (`domain::keybinding_migration`): an
+    /// `existing_install` keeps the previous defaults of every changed
+    /// command it does not already override; a fresh one keeps the new
+    /// defaults. Either way the stamp is raised, so it runs once. Returns
+    /// whether the store changed.
+    pub fn migrate_keybindings(&mut self, existing_install: bool) -> bool {
+        let migration = keybinding_migration::migrate(
+            &self.keybindings,
+            self.keybindings_version,
+            existing_install,
+        );
+        if migration.changed {
+            self.keybindings = migration.bindings;
+            self.keybindings_version = migration.version;
         }
+        migration.changed
     }
 
     fn capped(mut self) -> Self {
@@ -762,6 +794,15 @@ mod tests {
         assert_eq!(Store::load(&path), Store::default());
     }
 
+    /// The defaults a profile whose file could not be used starts from: a
+    /// file was there, so the keybinding ledger keeps the previous default
+    /// shortcuts (`model::store::Store::migrate_keybindings`).
+    fn existing_profile_defaults() -> Store {
+        let mut store = Store::default();
+        store.migrate_keybindings(true);
+        store
+    }
+
     /// W-R1: an unreadable store is never silently replaced by defaults.
     /// It is moved aside, byte for byte, the next save writes a fresh file
     /// beside it, and the caller has a notice naming where it went.
@@ -772,7 +813,7 @@ mod tests {
         let garbage = br#"{"bookmarks":["/kept"],"#.to_vec();
         std::fs::write(&path, &garbage).unwrap();
         let opened = Store::open(&path, 1_700_000_000_000);
-        assert_eq!(opened.store, Store::default());
+        assert_eq!(opened.store, existing_profile_defaults());
         let aside = opened.set_aside.clone().expect("moved aside");
         assert_eq!(
             aside.file_name().unwrap(),
@@ -803,7 +844,7 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         std::fs::write(path.join("inside"), b"kept").unwrap();
         let opened = Store::open(&path, 7);
-        assert_eq!(opened.store, Store::default());
+        assert_eq!(opened.store, existing_profile_defaults());
         assert!(!opened.persist, "nothing may replace it this session");
         assert_eq!(opened.set_aside, None, "not moved aside");
         assert!(path.is_dir());
@@ -960,5 +1001,325 @@ mod tests {
             .filter(|e| e.file_name().to_str().is_some_and(|n| n.contains(".tmp")))
             .collect();
         assert!(leftovers.is_empty(), "{leftovers:?}");
+    }
+
+    /// The cases of `tests/state/keybindings-default-migration.test.ts`
+    /// (#2104), over real profile files in a temp dir: a launch is
+    /// [`Store::open`] on `gpui-state.json`, as `AppState::new` does.
+    mod keybinding_ledger {
+        use super::*;
+        use crate::domain::commands::{display_shortcut, CommandId};
+        use crate::domain::keybindings;
+        use serde_json::{json, Value};
+
+        struct Profile {
+            _dir: tempfile::TempDir,
+            path: PathBuf,
+        }
+
+        fn profile(state: Option<&str>) -> Profile {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("gpui-state.json");
+            if let Some(text) = state {
+                std::fs::write(&path, text).unwrap();
+            }
+            Profile { _dir: dir, path }
+        }
+
+        fn launch(p: &Profile) -> Store {
+            Store::open(&p.path, 0).store
+        }
+
+        /// What the editor, menus and cheatsheet show for `id`
+        /// (`getShortcut`), in the WebView's spelling.
+        fn shortcut(store: &Store, id: CommandId) -> Option<String> {
+            keybindings::effective(&store.keybindings, id).map(|k| display_shortcut(&k))
+        }
+
+        fn file(p: &Profile) -> Value {
+            serde_json::from_slice(&std::fs::read(&p.path).unwrap()).unwrap()
+        }
+
+        /// The overrides the WebView's store holds after pinning a
+        /// pre-#2105 install (`migrateKeybindings({}, 0, true)`).
+        fn webview_pinned() -> Value {
+            json!({
+                "view.toggleSidebar": "Alt+M B",
+                "general.openTerminal": "Alt+M T",
+                "view.toggleScmPanel": "Alt+M G",
+                "view.toggleMillerColumns": "Alt+M E",
+                "general.openKeybindings": null,
+                "view.switchTheme": null,
+                "recent.openRecent": null,
+            })
+        }
+
+        #[test]
+        fn gives_a_fresh_install_the_new_defaults() {
+            let p = profile(None);
+            let store = launch(&p);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("Ctrl+B")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::OpenTerminal).as_deref(),
+                Some("Ctrl+`")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleMillerColumns).as_deref(),
+                Some("Ctrl+Shift+E")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::OpenKeybindings).as_deref(),
+                Some("Ctrl+K Ctrl+S")
+            );
+            // Stamped, nothing pinned: the next launch is not a migration.
+            assert_eq!(file(&p)["keybindings"], json!({}));
+            assert_eq!(file(&p)["keybindingsVersion"], json!(1));
+        }
+
+        #[test]
+        fn keeps_an_existing_install_on_the_keys_it_learned() {
+            // A pre-#2105 shell's file: no stamp.
+            let p = profile(Some(r#"{"bookmarks":["/b"],"keybindings":{}}"#));
+            let store = launch(&p);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("Alt+M B")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::OpenTerminal).as_deref(),
+                Some("Alt+M T")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleMillerColumns).as_deref(),
+                Some("Alt+M E")
+            );
+            assert_eq!(shortcut(&store, CommandId::OpenKeybindings), None);
+            // Unchanged defaults are untouched.
+            assert_eq!(
+                shortcut(&store, CommandId::QuickOpen).as_deref(),
+                Some("Ctrl+P")
+            );
+            assert_eq!(store.bookmarks, ["/b"], "nothing else moved");
+            assert_eq!(file(&p)["keybindings"], webview_pinned());
+            assert_eq!(file(&p)["keybindingsVersion"], json!(1));
+        }
+
+        #[test]
+        fn does_not_take_a_settings_file_alone_as_an_existing_install() {
+            // `settings.json` is shared with the WebView and written on a
+            // fresh install before any keybinding is read.
+            let p = profile(None);
+            std::fs::write(
+                p.path.with_file_name("settings.json"),
+                r#"{"enableTerminal": true}"#,
+            )
+            .unwrap();
+            assert_eq!(
+                shortcut(&launch(&p), CommandId::ToggleSidebar).as_deref(),
+                Some("Ctrl+B")
+            );
+        }
+
+        #[test]
+        fn survives_a_corrupt_stored_keybindings_value() {
+            let p = profile(Some(r#"{"keybindings": null}"#));
+            let store = launch(&p);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("Alt+M B")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::QuickOpen).as_deref(),
+                Some("Ctrl+P")
+            );
+        }
+
+        #[test]
+        fn an_unparseable_profile_still_counts_as_an_existing_install() {
+            // The file is set aside (W-R1); the keys it held stay put.
+            let p = profile(Some("{ not json"));
+            let store = launch(&p);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("Alt+M B")
+            );
+            assert_eq!(file(&p)["keybindings"], webview_pinned());
+        }
+
+        #[test]
+        fn keeps_an_existing_installs_own_customizations() {
+            let p = profile(Some(r#"{"keybindings":{"view.toggleSidebar":"F9"}}"#));
+            let store = launch(&p);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("F9")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::OpenTerminal).as_deref(),
+                Some("Alt+M T")
+            );
+        }
+
+        #[test]
+        fn pins_once_reset_to_default_adopts_the_new_default_and_survives_a_restart() {
+            let p = profile(Some(r#"{"keybindings":{}}"#));
+            let mut store = launch(&p);
+            store.keybindings = keybindings::reset(&store.keybindings, CommandId::ToggleSidebar);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("Ctrl+B")
+            );
+            store.save(&p.path).unwrap();
+            let store = launch(&p);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("Ctrl+B")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::OpenTerminal).as_deref(),
+                Some("Alt+M T")
+            );
+        }
+
+        #[test]
+        fn a_fresh_install_keeps_the_new_defaults_after_a_restart() {
+            let p = profile(None);
+            launch(&p);
+            assert_eq!(
+                shortcut(&launch(&p), CommandId::ToggleSidebar).as_deref(),
+                Some("Ctrl+B")
+            );
+        }
+
+        #[test]
+        fn a_newer_stamp_is_left_alone_and_never_lowered() {
+            let text = r#"{"keybindings":{},"keybindingsVersion":7}"#;
+            let p = profile(Some(text));
+            let store = launch(&p);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("Ctrl+B")
+            );
+            assert_eq!(
+                std::fs::read_to_string(&p.path).unwrap(),
+                text,
+                "not rewritten"
+            );
+            assert_eq!(store.keybindings_version, 7);
+        }
+
+        /// Cross-app agreement, WebView → shell: overrides in the shape the
+        /// WebView's store holds after its own migration (pinned, stamp 1)
+        /// are taken as they are; nothing is pinned again, and the shell
+        /// shows the keys the WebView shows.
+        #[test]
+        fn a_profile_the_webview_migrated_is_left_alone() {
+            let text =
+                json!({"keybindings": webview_pinned(), "keybindingsVersion": 1}).to_string();
+            let p = profile(Some(&text));
+            let store = launch(&p);
+            assert_eq!(
+                std::fs::read_to_string(&p.path).unwrap(),
+                text,
+                "not rewritten"
+            );
+            let shown: Vec<Option<String>> = [
+                CommandId::ToggleSidebar,
+                CommandId::OpenTerminal,
+                CommandId::ToggleScmPanel,
+                CommandId::ToggleMillerColumns,
+                CommandId::OpenKeybindings,
+                CommandId::SwitchTheme,
+                CommandId::OpenRecent,
+            ]
+            .iter()
+            .map(|id| shortcut(&store, *id))
+            .collect();
+            assert_eq!(
+                shown,
+                [
+                    Some("Alt+M B".to_string()),
+                    Some("Alt+M T".to_string()),
+                    Some("Alt+M G".to_string()),
+                    Some("Alt+M E".to_string()),
+                    None,
+                    None,
+                    None,
+                ]
+            );
+            // A WebView fresh install's overrides (stamped, none pinned)
+            // likewise keep the new defaults.
+            let p = profile(Some(
+                r#"{"keybindings":{"edit.copy":"Ctrl+Shift+Y"},"keybindingsVersion":1}"#,
+            ));
+            let store = launch(&p);
+            assert_eq!(
+                shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                Some("Ctrl+B")
+            );
+            assert_eq!(
+                shortcut(&store, CommandId::Copy).as_deref(),
+                Some("Ctrl+Shift+Y")
+            );
+        }
+
+        /// Cross-app agreement through `keybindings.json`: the WebView's
+        /// export of a migrated profile, imported into a fresh shell
+        /// profile, gives the shell the WebView's keys.
+        #[test]
+        fn a_webview_export_of_a_migrated_profile_imports_as_the_same_keys() {
+            let store = launch(&profile(None));
+            let text = serde_json::to_string_pretty(&webview_pinned()).unwrap();
+            let done = keybindings::import(&store.keybindings, &text).unwrap();
+            assert_eq!(done.status(), "Imported 7 shortcuts");
+            assert_eq!(serde_json::to_value(&done.next).unwrap(), webview_pinned());
+            assert_eq!(
+                keybindings::effective(&done.next, CommandId::ToggleSidebar).as_deref(),
+                Some("alt-m b")
+            );
+            assert_eq!(
+                keybindings::effective(&done.next, CommandId::SwitchTheme),
+                None
+            );
+        }
+
+        /// Cross-app agreement, shell → WebView: the overrides the shell
+        /// writes after migrating are exactly the object the WebView's
+        /// `migrateKeybindings` produces for the same profile, in its
+        /// spelling (`explorer-keybindings`), so the WebView reading them
+        /// (or the shell's Export, which writes this object) shows the
+        /// same keys, and its stamp check (1 ≥ 1) pins nothing again.
+        #[test]
+        fn the_shell_writes_what_the_webview_would_for_the_same_profile() {
+            for (before, overrides) in [
+                // Pre-#2105, no customizations.
+                (json!({}), webview_pinned()),
+                // Pre-#2105, one customized and one unbound changed command.
+                (
+                    json!({"view.toggleSidebar": "F9", "general.openTerminal": null, "edit.copy": "Ctrl+Shift+Y"}),
+                    json!({
+                        "view.toggleSidebar": "F9",
+                        "general.openTerminal": null,
+                        "edit.copy": "Ctrl+Shift+Y",
+                        "view.toggleScmPanel": "Alt+M G",
+                        "view.toggleMillerColumns": "Alt+M E",
+                        "general.openKeybindings": null,
+                        "view.switchTheme": null,
+                        "recent.openRecent": null,
+                    }),
+                ),
+            ] {
+                let p = profile(Some(&json!({ "keybindings": before }).to_string()));
+                let store = launch(&p);
+                assert_eq!(file(&p)["keybindings"], overrides, "{before}");
+                assert_eq!(file(&p)["keybindingsVersion"], json!(1));
+                let exported: Value =
+                    serde_json::from_str(&keybindings::export(&store.keybindings)).unwrap();
+                assert_eq!(exported, overrides, "the export the WebView imports");
+            }
+        }
     }
 }

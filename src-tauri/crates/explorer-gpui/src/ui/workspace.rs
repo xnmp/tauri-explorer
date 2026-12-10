@@ -1765,7 +1765,9 @@ impl WorkspaceView {
             // it): an unrendered input would swallow every key.
             FocusAddressBar => self.begin_address_edit(window, cx),
             FilterCurrentDir => self.open_filter(window, cx),
-            QuickOpen => self.open_picker(PickerKind::QuickOpen, window, cx),
+            // `recent.openRecent` opens Quick Open, whose empty query lists
+            // the recent files (`general-commands.ts`).
+            QuickOpen | OpenRecent => self.open_picker(PickerKind::QuickOpen, window, cx),
             OpenContentSearch => self.open_content_search(window, cx),
             CommandPalette => self.open_picker(PickerKind::Commands, window, cx),
             BookmarkCurrent | RemoveCurrentBookmark => {

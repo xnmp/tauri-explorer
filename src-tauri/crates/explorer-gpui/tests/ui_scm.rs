@@ -120,7 +120,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         watcher,
     };
     settle(cx, &fx);
-    keys(cx, &fx, "alt-m g");
+    keys(cx, &fx, "ctrl-shift-g");
     assert!(exists(cx, &fx, "scm-panel"));
     fx
 }
@@ -522,7 +522,7 @@ fn closing_the_panel_closes_its_diff(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     click(cx, &fx, "scm-row-changes-src/index.css");
     assert!(preview_diff(cx, &fx).0.is_some());
-    keys(cx, &fx, "alt-m g");
+    keys(cx, &fx, "ctrl-shift-g");
     assert!(!exists(cx, &fx, "scm-panel"));
     assert_eq!(preview_diff(cx, &fx).0, None, "no diff outlives its panel");
 }

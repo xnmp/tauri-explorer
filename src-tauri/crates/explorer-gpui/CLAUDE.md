@@ -136,6 +136,15 @@ ancestry); a fresh WebView pane ignores `viewMode` from settings, so views
 are switched through the palette; wtype needs a pause before its first key;
 pointer clicks need a pause after the move. The output is sized by
 `parityctl mode`, since wlroots' headless outputs start at 1280x720.
+The cage has no input devices of its own: a one-shot `wtype` or
+`parityctl pointer` exiting used to drop the seat's keyboard or pointer,
+leaving GPUI's window inactive (no caret) and deaf to motion until a new
+enter, so `parityctl hold` keeps one keyboard and one pointer per scene
+(parked on the bottom-right pixel) and the final capture keeps a blinking
+caret's drawn phase (TILES-R1). Both apps run in a `bwrap` mount namespace
+that hides the user's home, the real `/tmp` and every user mount, because
+trash discovery walks every mount (HARNESS-T1); a jail that does not hold
+aborts the run.
 
 ## Tests
 

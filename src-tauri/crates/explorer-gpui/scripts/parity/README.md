@@ -16,7 +16,8 @@ PARITY_CLEAN=1 ...run.sh                                          # delete the b
 
 Output goes to `target-parity/reports/<timestamp>/` (gitignored; `PARITY_OUT`
 overrides): `report.html` (side by side, delta heatmap, SSIM, the largest
-changed regions), `img/`, `scores.json`, `runs.json` (what ran, what was
+changed regions), `img/` (a scene one app skips keeps the other's capture
+there, unscored: HARNESS-T2), `scores.json`, `runs.json` (what ran, what was
 skipped and why, each capture's theme check and click targets) and the leak
 monitor's `clients-before.json` / `clients-after.json`. A hand-written
 `findings.json` (`{scene: text}`) in that folder is folded into the report.
@@ -28,8 +29,9 @@ wants every committed PNG read, so full image sets stay out of git unless a
 copy is asked for (`--copy-to`). `PARITY_CLEAN=1` removes
 `target-parity/gpui` and `target-parity/tauri` and keeps `reports/`.
 
-Needs: `cage` (wlroots 0.18+ with output management, virtual pointer and
-screencopy), `grim`, `wtype`, `dbus-run-session`, `gcc`, `wayland-scanner`,
+Needs: `cage` (wlroots 0.18+ with output management, virtual pointer,
+virtual keyboard and screencopy), `grim`, `wtype`, `dbus-run-session`,
+`bwrap` (bubblewrap, with unprivileged user namespaces), `gcc`, `wayland-scanner`,
 `pkg-config` with `wayland-client`, `uv` (supplies Pillow and numpy), and the
 Vulkan lavapipe ICD at `/usr/share/vulkan/icd.d/lvp_icd.json`. `oxipng` is
 used to shrink the report images when present. Linux only.
@@ -46,7 +48,7 @@ used to shrink the report images when present. Linux only.
 | `compare.py` | SSIM, delta heatmaps, changed regions, the HTML report, `--compare-to` deltas |
 | `geometry.py` | layout geometry (`compare.py --geometry`, #2022): finds each island by its outline (not its fill) and checks it against the scene's declared `expect` (`scenes.py`: `regions`, `stacks`, `rules`) in both captures: sub-pixel bounds and gaps within ±1 device pixel, all four corners (outside block ±3 levels, radius within ±1 device pixel, unmeasurable fails), fill, stroke and shadow ±3 levels; a missing, extra or miscounted island, or a run with no checks, fails; writes `geometry.json`. `--zoom` gives the scenes' default zoom for runs recorded without one |
 | `locate.py` | reads captures: click targets (the selected row's bar, the preview image), the theme check; `python3 locate.py` runs its self-test |
-| `parityctl.c` + `protocols/` | tiny Wayland client built at run time: sets the headless output's size (`zwlr_output_manager_v1`) and drives a virtual pointer (`zwlr_virtual_pointer_v1`) |
+| `parityctl.c` + `protocols/` | tiny Wayland client built at run time: sets the headless output's size (`zwlr_output_manager_v1`), drives a virtual pointer (`zwlr_virtual_pointer_v1`), and `hold` keeps one virtual keyboard (`zwp_virtual_keyboard_v1`) and one virtual pointer for a scene, running pointer steps read from its stdin |
 
 ## How a scene runs
 
@@ -59,10 +61,32 @@ used to shrink the report images when present. Linux only.
    the maximized window is exactly the scene size (1600x1000, or 900x700 for
    the narrow scenes).
 3. The app starts under `dbus-run-session` (private bus, no activatable
-   services) with the fixture folder as its argument. GPUI renders through
-   lavapipe; WebKitGTK runs with the DMA-BUF renderer off.
-4. Input: keys with `wtype` (each run pauses 200 ms first, or clients drop
-   the first key while switching to wtype's keymap), clicks with `parityctl`.
+   services) with the fixture folder as its argument, inside a `bwrap`
+   mount namespace (HARNESS-T1, `Sandbox.jail`): the system's read-only
+   trees (`/usr`, `/etc`, the top-level links, `/nix` and the NixOS
+   `/run` links when present, the fontconfig cache), kernel filesystems,
+   a private tmpfs `/tmp`, `/var/tmp` and `/run`, the sandbox root at its
+   own path, and the app's binary. The user's home, the real `/tmp` and
+   every user mount are absent, so trash discovery (which walks every
+   mount for `.Trash-$UID`) finds only the sandbox's home trash; the Recycle
+   Bin scenes show only what a scene's `trash` seeds there. After the app
+   maps, `assert_jailed` reads each app process's mounts and aborts the
+   run (exit 3) unless it is in its own namespace with a tmpfs `/tmp` and
+   only the jail's mounts. GPUI renders through lavapipe; WebKitGTK runs
+   with the DMA-BUF renderer off.
+4. Input: once the app has mapped, `parityctl hold` keeps one virtual
+   keyboard and one virtual pointer on the seat until the app is killed
+   (TILES-R1; it carries the app's launch token and is killed by PID with
+   it). The cage has no devices of its own, so before this each one-shot
+   `wtype` or `parityctl pointer` was the seat's only keyboard or pointer:
+   when it exited, wlroots sent `wl_keyboard.leave` / `wl_pointer.leave`,
+   GPUI's window went inactive (no caret, TXT-R5) and dropped motion until
+   a new enter (menu hover lost, NV2-P2). The held pointer is parked on the
+   output's bottom-right pixel when it appears (it enters where cage's
+   cursor sits, mid-window, and would hover a row), and every pointer step
+   runs on it. Keys with `wtype` (each run pauses 200 ms first, or clients
+   drop the first key while switching to wtype's keymap; the held keyboard
+   only keeps the capability), clicks with `parityctl`.
    Palette commands are typed by label, which both shells share. Clicks are
    never measured by hand: a pointer step takes a probe capture of the app
    at hand and finds its target there (`locate.py`): the row the type-ahead
@@ -84,7 +108,11 @@ used to shrink the report images when present. Linux only.
    only by a blinking caret (changes above 8/255 confined to one box at
    most 6x60 px: the WebView's Settings search field has focus, and
    WebKitGTK redraws text under the dialog's backdrop with a few levels of
-   noise), then every process of that launch is killed by PID.
+   noise). Then the capture is watched for one more blink cycle (1.3 s):
+   if a frame differs from it only by a caret, the one with the caret drawn
+   is kept (`caret_on`), since two identical frames can both fall in the
+   hidden phase and a blinking caret would otherwise show by chance. Then
+   every process of that launch is killed by PID.
 7. Both apps start in Details (`BASE_OVERRIDES`) and reach List or Tiles
    through the palette: the WebView ignores `viewMode` in a fresh profile,
    and a switch in one app but not the other changes the focus ring.
@@ -145,8 +173,15 @@ How the code meets them:
 - Rule 5: `kill_launch`/`kill_pids` signal PIDs gathered from `/proc`
   ancestry and environment tokens; the clipboard owner helper inherits the
   token. The temp root is removed unless `--keep-tmp`.
-- Rule 6: `--dry-run` (GPUI for 5 s, a grim capture, the monitor on). Do it
-  before the first real run on a machine.
+- Rule 6: `--dry-run` (GPUI for 5 s in its jail, the jail check, the held
+  input with one pointer step, a grim capture, the monitor on). Do it
+  before the first real run on a machine and after any harness change.
+
+Beyond the rules: the apps run in the `bwrap` jail above, so a click in a
+Recycle Bin scene can only reach the sandbox's trash, and a jail that does
+not hold (no new mount namespace, a host `/tmp`, an unexpected mount) aborts
+the run. `parityctl` refuses to start with `HYPRLAND_INSTANCE_SIGNATURE` set
+or without `WAYLAND_DISPLAY`, the hold included.
 
 Hardening beyond the rules: if Hyprland is running for this user but the
 launching shell lacks `HYPRLAND_INSTANCE_SIGNATURE` (tmux, ssh, an agent

@@ -193,6 +193,24 @@ def compare_scene(raw: Path, img_dir: Path, name: str) -> dict | None:
     }
 
 
+def keep_single(raw: Path, img_dir: Path, name: str) -> list[str]:
+    """A scene with one capture (the other app skipped or failed): keep that
+    capture in img/ (HARNESS-T2), since raw/ is deleted after the report.
+    Returns the apps whose image img/ now holds."""
+    kept = []
+    for app in ("webview", "gpui"):
+        fresh, out = raw / f"{name}--{app}.png", img_dir / f"{name}--{app}.png"
+        if fresh.exists():
+            Image.open(fresh).convert("RGB").save(out, optimize=True)
+            optimize(out)
+        if out.exists():
+            kept.append(app)
+    if len(kept) == 1:
+        # No partner, so no heatmap: drop one an earlier pair left behind.
+        (img_dir / f"{name}--diff.png").unlink(missing_ok=True)
+    return kept
+
+
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>GPUI vs WebView visual parity — {date}</title>
 <style>
 body{{font:14px/1.45 Inter,system-ui,sans-serif;background:#1e2326;color:#d3c6aa;margin:0;padding:24px 32px}}
@@ -244,6 +262,7 @@ def main() -> None:
         if res:
             res["title"] = s["title"]
             scores.append(res)
+        single = [] if res else keep_single(raw, img, name)
         body = [f'<h2 id="{name}">{html.escape(s["title"])} <span class="meta">({name}, {s["size"][0]}x{s["size"][1]})</span></h2>']
         if s.get("notes"):
             body.append(f'<p class="meta">{html.escape(s["notes"])}</p>')
@@ -259,6 +278,12 @@ def main() -> None:
             rows = "".join(f'<tr><td>{i + 1}</td><td>x {r["x"]}, y {r["y"]}</td><td>{r["w"]}x{r["h"]}</td><td>{r["changed_px"]}</td></tr>'
                            for i, r in enumerate(res["regions"]))
             body.append(f"<table><tr><th>#</th><th>origin</th><th>size</th><th>changed px</th></tr>{rows}</table>")
+        if len(single) == 1:
+            app = single[0]
+            label = "WebView (reference)" if app == "webview" else "GPUI"
+            body.append('<p class="meta">one app only: no score</p><div class="row">'
+                        f'<figure><img loading="lazy" src="img/{name}--{app}.png"><figcaption>{label}</figcaption></figure>'
+                        "</div>")
         if name in findings:
             body.append(f'<div class="notes">{html.escape(findings[name])}</div>')
         sections.append("\n".join(body))

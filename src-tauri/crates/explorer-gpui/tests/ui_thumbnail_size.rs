@@ -634,3 +634,21 @@ fn a_hung_preview_folder_watch_registration_leaves_the_tiles_drawing(cx: &mut Te
     settle(cx, &fx);
     assert_eq!(fx.watcher.changed(&vacation), 1, "the folder is watched");
 }
+
+/// A folder preview whose watch the platform refused asks for it again at
+/// the folder's next draw (PV-a2-W1).
+#[gpui_kit::test]
+fn a_refused_preview_folder_watch_is_tried_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let vacation = fx.root.join("vacation");
+    fx.watcher.refuse(&vacation, true);
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    assert_eq!(fx.watcher.live(&vacation), 0);
+    fx.watcher.refuse(&vacation, false);
+    cx.update_window(fx.handle, |_, w, _| w.refresh()).unwrap();
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.live(&vacation), 1, "the next draw registered it");
+}

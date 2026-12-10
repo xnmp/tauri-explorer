@@ -68,15 +68,35 @@ pub struct Registered {
 }
 
 impl Registered {
-    /// The watch once it registered; `None` (the slot marked refused) when
-    /// the platform refused it.
-    pub async fn watch(self) -> Option<(WatchGuard, Changes)> {
+    /// The watch once it registered, with what `landed` returned; `None`
+    /// (the slot marked refused) when the platform refused it, and then
+    /// `landed` never runs. See [`landed`] for what `landed` is for.
+    pub async fn watch<T>(self, landed: impl FnOnce() -> T) -> Option<(WatchGuard, Changes, T)> {
+        let phase = self.phase;
         let watched = self.registration.await;
-        self.phase.set(if watched.is_some() {
+        phase.set(if watched.is_some() {
             Phase::Listening
         } else {
             Phase::Refused
         });
-        watched
+        let (guard, changes) = watched?;
+        Some((guard, changes, landed()))
     }
+}
+
+/// Watch-before-list for a view that paints before its watch registers.
+///
+/// A view reads its folder (or repository, or config) at once so the first
+/// frame is not held by a hung registration, then registers the watch off
+/// the UI thread. A change between that read and the watch's landing is
+/// heard by nobody, so when the registration lands with a watch, `landed`
+/// runs once: the owner reads again, as if the watch had heard a change.
+/// Every watch a view keeps lands through here (`Registered::watch`, the
+/// config watch), so the re-read cannot be forgotten at one site.
+pub async fn landed<W: 'static, T>(
+    registration: Task<Option<W>>,
+    landed: impl FnOnce() -> T,
+) -> Option<(W, T)> {
+    let watched = registration.await?;
+    Some((watched, landed()))
 }

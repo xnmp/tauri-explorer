@@ -197,7 +197,18 @@ fn watch_settings(cx: &mut App) {
     let pending = AppState::get(cx).config_watcher.registration(&dir);
     let registration = AppState::spawn_registration(cx, pending);
     cx.spawn(async move |cx| {
-        let Some((_guard, mut changes)) = registration.await else {
+        // Landed (`watch_slot::landed`): settings, themes, layouts and folder
+        // views are read again, for an edit made while it registered.
+        let landed = crate::ui::watch_slot::landed(registration, || {
+            cx.update(|cx| {
+                AppState::reload_settings(cx);
+                AppState::reload_user_themes(cx);
+                AppState::reload_user_layouts(cx);
+                AppState::reload_folder_views(cx);
+            })
+        })
+        .await;
+        let Some(((_guard, mut changes), ())) = landed else {
             return;
         };
         while let Some(name) = changes.next().await {

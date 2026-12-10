@@ -72,6 +72,12 @@ pub struct AppState {
     pub git_undo: UndoLedger,
     /// Session-wide LRU git graph snapshot cache (#505).
     pub git_graph_cache: crate::model::git_graph::GraphSnapshotCache,
+    /// The repository roots a listening watch covers now, for a lease
+    /// that registered slowly (`model::git_graph::RepoCoverage`).
+    pub repo_coverage: crate::model::git_graph::RepoCoverage,
+    /// Registrations whose work is running, by target
+    /// (`PendingWatch::key`), each resolving when its work returns.
+    registrations: Arc<std::sync::Mutex<InFlight>>,
     /// One repository watch per root `git_graph_cache` holds, so a change
     /// while no graph of it is shown still evicts its snapshots (the hidden
     /// graph's watch lease, #505; `ui::git_graph::lease_cached_repos`).
@@ -379,6 +385,12 @@ struct SoonWrite {
     again: bool,
 }
 
+/// Registration work running per target (`AppState::spawn_registration`).
+type InFlight = std::collections::HashMap<
+    String,
+    futures::future::Shared<futures::channel::oneshot::Receiver<()>>,
+>;
+
 /// Where [`AppState::spawn_blocking`] runs its job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockingPool {
@@ -520,6 +532,8 @@ impl AppState {
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
+            repo_coverage: Default::default(),
+            registrations: Default::default(),
             git_graph_leases: Default::default(),
             status_scans: Arc::default(),
             git_commit_files: Default::default(),
@@ -766,13 +780,47 @@ impl AppState {
         cx: &App,
         pending: crate::model::watch::PendingWatch<W>,
     ) -> Task<W> {
-        let crate::model::watch::PendingWatch { work, gate } = pending;
-        let (pool, executor) = (Self::get(cx).blocking, cx.background_executor().clone());
+        let crate::model::watch::PendingWatch { work, gate, key } = pending;
+        let state = Self::get(cx);
+        let (pool, executor) = (state.blocking, cx.background_executor().clone());
+        let in_flight = state.registrations.clone();
         cx.background_executor().spawn(async move {
             if let Some(gate) = gate {
                 let _ = gate.await;
             }
-            pool.spawn(&executor, work).await
+            let Some(key) = key else {
+                return pool.spawn(&executor, work).await;
+            };
+            // One registration of a target at a time: wait for the work in
+            // flight (a hung mount's) to return before starting another.
+            let done = loop {
+                let running = {
+                    let mut map = in_flight.lock().unwrap_or_else(|e| e.into_inner());
+                    match map.get(&key) {
+                        Some(running) => running.clone(),
+                        None => {
+                            let (tx, rx) = futures::channel::oneshot::channel::<()>();
+                            map.insert(key.clone(), futures::FutureExt::shared(rx));
+                            break tx;
+                        }
+                    }
+                };
+                let _ = running.await;
+            };
+            let release = in_flight.clone();
+            pool.spawn(&executor, move || {
+                let watched = work();
+                // The work returned: the next registration of this target
+                // may start (it may be waiting even if this one's owner
+                // dropped its task, whose thread ran on).
+                release
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&key);
+                let _ = done.send(());
+                watched
+            })
+            .await
         })
     }
 

@@ -3777,3 +3777,102 @@ fn a_lease_still_registering_does_not_vouch_for_a_snapshot(cx: &mut TestAppConte
     settle(cx, &fx);
     assert_eq!(loads(cx), before + 1, "the remount read its history again");
 }
+
+/// DV2 review: a graph painted from the cache while its own watch registers
+/// reads again when the watch lands if the lease heard a change meanwhile.
+#[gpui_kit::test]
+fn a_cached_graph_reads_a_change_heard_while_its_watch_registers(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    assert!(cx.update(|cx| !AppState::get(cx).git_graph_cache.is_empty()));
+    fx.watcher.stall(&fx.root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"));
+    assert!(
+        graph(cx, &fx).read_with(cx, |g, _| g.hydrated_from_cache()),
+        "hydrated"
+    );
+    let new = commit(&fx.root, "n.txt", "n\n", "brand new", T0 + 5000);
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    fx.watcher.release(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    let rows = row_oids(cx, &fx);
+    assert_eq!(
+        rows.first(),
+        Some(&new),
+        "the open graph shows the new commit"
+    );
+}
+
+/// DV2 review: a lease that lands after its graph closed and the pane left
+/// the repository (nothing covered the gap) evicts the root's snapshots, so
+/// a reopened graph shows a commit made in the gap.
+#[gpui_kit::test]
+fn a_lease_landing_after_a_gap_does_not_vouch_for_the_snapshot(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    // A lease still registering when its graph went away.
+    fx.watcher.stall(&fx.root);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().git_graph_leases.clear();
+        explorer_gpui::ui::git_graph::lease_cached_repos(cx);
+    });
+    settle(cx, &fx);
+    // Leave the repository so the pane's own repo watch goes too.
+    let parent = s(fx.root.parent().unwrap());
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.navigate(&parent, cx));
+    settle(cx, &fx);
+    let new = commit(&fx.root, "n.txt", "n\n", "brand new", T0 + 5000);
+    fx.watcher.changed(&fx.root);
+    fx.watcher.release(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    let root = s(&fx.root);
+    pane.update(cx, |p, cx| p.navigate(&root, cx));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    let rows = row_oids(cx, &fx);
+    assert_eq!(
+        rows.first(),
+        Some(&new),
+        "the reopened graph shows the new commit"
+    );
+}
+
+/// A graph lease the platform refused is asked for again at the next lease
+/// update, instead of keeping a slot that hears nothing (PV-a2-W1).
+#[gpui_kit::test]
+fn a_refused_graph_lease_is_tried_again(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    fx.watcher.refuse(&fx.root, true);
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().git_graph_leases.clear();
+        explorer_gpui::ui::git_graph::lease_cached_repos(cx);
+    });
+    settle(cx, &fx);
+    let root = s(&fx.root);
+    let listening = |cx: &mut TestAppContext| {
+        let root = root.clone();
+        cx.update(move |cx| {
+            AppState::get(cx)
+                .git_graph_leases
+                .get(&root)
+                .is_some_and(|l| l.listening())
+        })
+    };
+    assert!(!listening(cx), "refused");
+    fx.watcher.refuse(&fx.root, false);
+    cx.update(explorer_gpui::ui::git_graph::lease_cached_repos);
+    settle(cx, &fx);
+    assert!(listening(cx), "the next update leased it");
+}

@@ -690,3 +690,149 @@ fn enter_or_space_on_a_focused_column_folder_navigates_without_previewing(cx: &m
         );
     }
 }
+
+/// DV2 review (watch-before-list): a column is listed before its watch
+/// registers; a folder made in between shows once the watch lands.
+#[gpui_kit::test]
+fn a_folder_made_while_a_columns_watch_registers_shows(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let a = fx.root.join("a");
+    fx.watcher.stall(&a);
+    run(cx, &fx, CommandId::MillerLayers2);
+    assert!(column_texts(cx, &fx, 0).contains(&"b".into()), "listed");
+    fs::create_dir(a.join("zz-new")).unwrap();
+    fx.watcher.release(&a);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.live(&a), 1, "now watched");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert!(
+        column_texts(cx, &fx, 0).contains(&"zz-new".into()),
+        "a folder made while the column's watch registered shows: {:?}",
+        column_texts(cx, &fx, 0)
+    );
+}
+
+/// DV2 review: a hung registration (a column on a hung mount, toggled on
+/// and off) holds one blocking thread however often its watch is asked
+/// for: the next registration of the same target starts only once the
+/// first one's work returns, even if the first one's owner let it go.
+#[gpui_kit::test]
+fn a_hung_registration_holds_one_thread_however_often_it_is_asked_for(cx: &mut TestAppContext) {
+    use explorer_gpui::model::watch::PendingWatch;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let _fx = fixture(cx);
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().blocking = explorer_gpui::ui::app_state::BlockingPool::Platform
+    });
+    let started = Arc::new(AtomicUsize::new(0));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Arc::new(std::sync::Mutex::new(held));
+    let ask = |cx: &mut TestAppContext| {
+        let (started, held) = (started.clone(), held.clone());
+        cx.update(|cx| {
+            AppState::spawn_registration(
+                cx,
+                PendingWatch::keyed("dir:/hung".into(), move || {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                }),
+            )
+        })
+    };
+    let wait = |cx: &mut TestAppContext, want: usize| {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if started.load(Ordering::SeqCst) >= want {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let first = ask(cx);
+    wait(cx, 1);
+    // The owner lets go and asks again, twice: no second thread starts.
+    drop(first);
+    let _second = ask(cx);
+    let third = ask(cx);
+    for _ in 0..20 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        started.load(Ordering::SeqCst),
+        1,
+        "one thread on the hung target"
+    );
+    // Another target is not held back.
+    let other_started = Arc::new(AtomicUsize::new(0));
+    let flag = other_started.clone();
+    let other = cx.update(|cx| {
+        AppState::spawn_registration(
+            cx,
+            PendingWatch::keyed("dir:/other".into(), move || {
+                flag.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+    });
+    for _ in 0..500 {
+        cx.run_until_parked();
+        if other_started.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(other_started.load(Ordering::SeqCst), 1);
+    drop(other);
+    // The mount answers: the waiting registrations run, one after another.
+    for _ in 0..3 {
+        release.send(()).unwrap();
+    }
+    wait(cx, 3);
+    assert_eq!(started.load(Ordering::SeqCst), 3);
+    drop(third);
+}
+
+/// RM-17: Tab walks forward through the column's entries and out of them
+/// (no focus trap): from the first folder to the next, and from the last
+/// to whatever follows the panel.
+#[gpui_kit::test]
+fn tab_walks_through_the_column_entries_and_out(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let (c, empty) = (s(&fx.root.join("a/b/c")), s(&fx.root.join("a/b/empty")));
+    let focused = |cx: &mut TestAppContext, path: &str| {
+        let ws = fx.ws.clone();
+        let path = path.to_string();
+        with_window(cx, &fx, move |w, cx| {
+            ws.read(cx)
+                .active_pane()
+                .read(cx)
+                .miller_focus(&path)
+                .is_some_and(|h| h.is_focused(w))
+        })
+    };
+    let handle = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_focus(&c));
+    let handle = handle.expect("the entry's focus");
+    with_window(cx, &fx, move |w, cx| handle.focus(w, cx));
+    settle(cx, &fx);
+    assert!(focused(cx, &c));
+    cx.simulate_keystrokes(fx.handle, "tab");
+    settle(cx, &fx);
+    assert!(focused(cx, &empty), "Tab moves to the next folder");
+    cx.simulate_keystrokes(fx.handle, "tab");
+    settle(cx, &fx);
+    assert!(
+        !focused(cx, &c) && !focused(cx, &empty),
+        "Tab leaves the column after its last folder"
+    );
+    assert_eq!(
+        pane_state(cx, &fx, |st| st.path().to_string()),
+        s(&fx.root.join("a/b/c")),
+        "Tab navigates nowhere"
+    );
+}

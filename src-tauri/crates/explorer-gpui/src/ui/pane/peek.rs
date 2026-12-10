@@ -266,7 +266,11 @@ impl PaneView {
                 AppState::spawn_registration(cx, watcher.registration(&native(&path)));
             let slot = crate::ui::watch_slot::WatchSlot::new(registration, |reg| {
                 cx.spawn(async move |this, cx| {
-                    let Some((_guard, mut rx)) = reg.watch().await else {
+                    // Landed: the folder is scanned again (`watch_slot::landed`).
+                    let Some((_guard, mut rx, Ok(()))) = reg
+                        .watch(|| this.update(cx, |this, cx| this.peek_changed(&watched, cx)))
+                        .await
+                    else {
                         return;
                     };
                     while rx.next().await.is_some() {

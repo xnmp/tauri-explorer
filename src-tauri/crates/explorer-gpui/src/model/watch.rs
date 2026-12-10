@@ -40,6 +40,12 @@ pub struct PendingWatch<W = Watched> {
     /// Opens when the work may start: a test source's stalled
     /// registration ([`ManualWatcher::stall`]). `None` starts it at once.
     pub gate: Option<futures::channel::oneshot::Receiver<()>>,
+    /// What the work registers (`"dir:<path>"`, `"repo:<path>"`): a second
+    /// registration of the same target waits until the first one's work
+    /// returns, so a hung mount holds one blocking thread however often
+    /// its watch is asked for (`AppState::spawn_registration`). `None` is
+    /// never held back.
+    pub key: Option<String>,
 }
 
 impl<W> PendingWatch<W> {
@@ -48,6 +54,15 @@ impl<W> PendingWatch<W> {
         Self {
             work: Box::new(work),
             gate: None,
+            key: None,
+        }
+    }
+
+    /// [`Self::ready`], one at a time per `key` (see [`Self::key`]).
+    pub fn keyed(key: String, work: impl FnOnce() -> W + Send + 'static) -> Self {
+        Self {
+            key: Some(key),
+            ..Self::ready(work)
         }
     }
 }
@@ -110,12 +125,16 @@ impl DirWatcher for NotifyWatcher {
 
     fn registration(&self, dir: &Path) -> PendingWatch {
         let dir = dir.to_path_buf();
-        PendingWatch::ready(move || NotifyWatcher.watch(&dir))
+        PendingWatch::keyed(format!("dir:{}", dir.display()), move || {
+            NotifyWatcher.watch(&dir)
+        })
     }
 
     fn repo_registration(&self, root: &Path) -> PendingWatch {
         let root = root.to_path_buf();
-        PendingWatch::ready(move || NotifyWatcher.watch_repo(&root))
+        PendingWatch::keyed(format!("repo:{}", root.display()), move || {
+            NotifyWatcher.watch_repo(&root)
+        })
     }
 
     /// The recursive registration walks the whole tree, so it runs on the
@@ -438,6 +457,7 @@ impl DirWatcher for ManualWatcher {
         PendingWatch {
             work: Box::new(move || watcher.watch(&dir)),
             gate,
+            key: None,
         }
     }
 

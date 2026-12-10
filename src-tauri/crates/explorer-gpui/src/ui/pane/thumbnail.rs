@@ -62,7 +62,16 @@ impl PaneView {
         let path = folder.to_string();
         let slot = WatchSlot::new(registration, |reg| {
             cx.spawn(async move |_, cx| {
-                let Some((_guard, mut changes)) = reg.watch().await else {
+                // Landed: a new epoch, so the preview is read again
+                // (`watch_slot::landed`).
+                let Some((_guard, mut changes, ())) = reg
+                    .watch(|| {
+                        cx.update(|cx| {
+                            crate::ui::resolutions::contents_changed([path.as_str()], cx)
+                        })
+                    })
+                    .await
+                else {
                     return;
                 };
                 while changes.next().await.is_some() {

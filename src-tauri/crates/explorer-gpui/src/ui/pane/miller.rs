@@ -227,7 +227,12 @@ impl PaneView {
                 AppState::spawn_registration(cx, watcher.registration(&native(&path)));
             let slot = WatchSlot::new(registration, |reg| {
                 cx.spawn(async move |this, cx| {
-                    let Some((_guard, mut rx)) = reg.watch().await else {
+                    // Landed: the column is read again, for a change made
+                    // after its first read (`watch_slot::landed`).
+                    let Some((_guard, mut rx, Ok(()))) = reg
+                        .watch(|| this.update(cx, |this, cx| this.miller_watch_event(&watched, cx)))
+                        .await
+                    else {
                         return;
                     };
                     while rx.next().await.is_some() {
@@ -698,16 +703,13 @@ impl PaneView {
     }
 
     /// A key outcome on a focused entry: a press goes into its folder, as
-    /// a click does, and never reaches the pane's Enter (Open) or Space
-    /// (Preview) (`preview-command.spec` "Miller folder Enter/Space").
+    /// a click does. The pane's Enter (Open) and Space (Preview) never see
+    /// the key: their bindings exclude the entry's `KeyedControl` context,
+    /// and no ancestor listens for raw keys, so nothing is stopped here
+    /// (`preview-command.spec` "Miller folder Enter/Space").
     fn miller_key(&mut self, outcome: KeyOutcome, target: &str, cx: &mut Context<Self>) {
-        match outcome {
-            KeyOutcome::Press => {
-                cx.stop_propagation();
-                self.navigate(target, cx);
-            }
-            KeyOutcome::Consume => cx.stop_propagation(),
-            KeyOutcome::Pass => {}
+        if outcome == KeyOutcome::Press {
+            self.navigate(target, cx);
         }
     }
 

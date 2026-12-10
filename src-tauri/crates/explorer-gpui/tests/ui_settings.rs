@@ -2283,3 +2283,22 @@ fn a_hung_config_watch_registration_leaves_the_window_working(cx: &mut TestAppCo
     settle(cx, &fx);
     assert!(names(cx, &fx).contains(&".hidden".to_string()));
 }
+
+/// Watch-before-list (DV2 review): the settings are read at launch, before
+/// the config watch registers; an edit made while it registers is adopted
+/// once it lands, though the watch never heard it.
+#[gpui_kit::test]
+fn a_settings_edit_made_while_the_config_watch_registers_is_adopted(cx: &mut TestAppContext) {
+    let config_watch = ManualConfigWatcher::default();
+    config_watch.stall();
+    let fx = fixture_config_watch(cx, None, |_| {}, false, config_watch);
+    assert!(!names(cx, &fx).contains(&".hidden".to_string()));
+    fs::write(fx.config.join("settings.json"), r#"{"showHidden": true}"#).unwrap();
+    fx.config_watch.release();
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(
+        names(cx, &fx).contains(&".hidden".to_string()),
+        "the edit made before the watch landed applies"
+    );
+}

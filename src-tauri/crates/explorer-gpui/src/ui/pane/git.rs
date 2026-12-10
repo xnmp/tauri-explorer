@@ -169,7 +169,20 @@ impl PaneView {
         let watched_root = root.clone();
         let slot = WatchSlot::new(registration, |reg| {
             cx.spawn(async move |this, cx| {
-                let Some((_guard, mut rx)) = reg.watch().await else {
+                // Landed: the badges are read again (`watch_slot::landed`),
+                // and while this watch listens it vouches for the root's
+                // cached graphs (`RepoCoverage`).
+                let Some((_guard, mut rx, Ok(_cover))) = reg
+                    .watch(|| {
+                        this.update(cx, |this, cx| {
+                            this.refresh_git(cx);
+                            cx.global_mut::<AppState>()
+                                .repo_coverage
+                                .cover(&watched_root)
+                        })
+                    })
+                    .await
+                else {
                     return;
                 };
                 while rx.next().await.is_some() {
@@ -290,17 +303,22 @@ impl PaneView {
             let registration = AppState::spawn_registration(cx, pending);
             let slot = WatchSlot::new(registration, |reg| {
                 cx.spawn(async move |this, cx| {
-                    let Some((_guard, mut rx)) = reg.watch().await else {
+                    let refresh = |this: &mut Self, cx: &mut Context<Self>| {
+                        for dir in this.git.peek.dirs() {
+                            this.refresh_peek_git(&dir, cx);
+                        }
+                    };
+                    // Landed: the peeks' badges are read again
+                    // (`watch_slot::landed`).
+                    let Some((_guard, mut rx, Ok(()))) =
+                        reg.watch(|| this.update(cx, refresh)).await
+                    else {
                         return;
                     };
                     while rx.next().await.is_some() {
                         cx.background_executor().timer(REPO_DEBOUNCE).await;
                         while rx.try_recv().is_ok() {}
-                        let alive = this.update(cx, |this, cx| {
-                            for dir in this.git.peek.dirs() {
-                                this.refresh_peek_git(&dir, cx);
-                            }
-                        });
+                        let alive = this.update(cx, refresh);
                         if alive.is_err() {
                             break;
                         }

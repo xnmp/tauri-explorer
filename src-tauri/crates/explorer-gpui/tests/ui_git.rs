@@ -1260,3 +1260,56 @@ fn a_hung_repository_watch_registration_leaves_the_window_working(cx: &mut TestA
     run(cx, &fx, CommandId::ToggleGitStatus);
     assert_eq!(fx.watcher.changed(&root), 1, "on again, it is watched");
 }
+
+/// The pane's repository watch, refused by the platform, is asked for again
+/// at the next refresh instead of leaving the badges deaf (PV-a2-W1).
+#[gpui_kit::test]
+fn a_refused_repository_watch_is_tried_again(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    let fx = open(cx, dir, root.clone(), false);
+    // The pane's own folder watch on the root, made before the refusal.
+    let folder = fx.watcher.live(&root);
+    fx.watcher.refuse(&root, true);
+    run(cx, &fx, CommandId::ToggleGitStatus);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.live(&root), folder, "refused");
+    fx.watcher.refuse(&root, false);
+    run(cx, &fx, CommandId::Refresh);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(
+        fx.watcher.live(&root),
+        folder + 1,
+        "the refresh registered it"
+    );
+}
+
+/// A peeked repository's watch, refused, is asked for again when the peek
+/// statuses next load (PV-a2-W1).
+#[gpui_kit::test]
+fn a_refused_peeked_repository_watch_is_tried_again(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let base = fs::canonicalize(dir.path()).unwrap();
+    let demo = base.join("demo");
+    fs::create_dir(&demo).unwrap();
+    git(&demo, &["init", "-q", "-b", "main"]);
+    fs::write(demo.join("tracked.txt"), "v1\n").unwrap();
+    git(&demo, &["add", "-A"]);
+    git(&demo, &["commit", "-q", "-m", "init"]);
+    let fx = open(cx, dir, base.clone(), true);
+    fx.watcher.refuse(&demo, true);
+    click(cx, &fx, format!("caret-{}", s(&demo)));
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(fx.watcher.live(&demo), 0);
+    fx.watcher.refuse(&demo, false);
+    run(cx, &fx, CommandId::Refresh);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(
+        fx.watcher.live(&demo),
+        2,
+        "the peek folder and its repository, asked for again"
+    );
+}

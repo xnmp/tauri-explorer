@@ -716,3 +716,55 @@ fn a_bin_restore_drag_springs_a_folder_open_and_restores_into_it(cx: &mut TestAp
     assert!(!notes.exists(), "restored into the peek's folder");
     assert!(!rendered(cx, &fx, &inner), "the drop closed the peek");
 }
+
+/// `miller-columns-mutations.spec` "removes a deleted sibling from its
+/// Miller source column": a column folder's context menu (`handleContextMenu`,
+/// `withExternalEntry`) deletes it to the trash after the confirmation,
+/// and it leaves its column without a watcher event.
+#[gpui_kit::test]
+fn a_miller_column_folder_is_deleted_from_its_context_menu(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let beta = fx.root.join("beta");
+    fs::create_dir(&beta).unwrap();
+    let alpha = s(&fx.root.join("alpha"));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&alpha, cx))
+    });
+    run(cx, &fx, CommandId::MillerLayers1);
+    let entry = format!("miller-entry-{}", s(&beta));
+    assert!(rendered(cx, &fx, &entry), "the column lists the sibling");
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(entry.clone(), cx))
+        .unwrap();
+    settle(cx, &fx);
+    let want = gpui_kit::ElementId::from(gpui_kit::SharedString::from("popup-menu"));
+    let row = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.path().contains(&want) && t.text() == "Delete")
+                .find_map(|t| {
+                    t.path().iter().rev().find_map(|id| match id {
+                        gpui_kit::ElementId::NamedInteger(name, ix)
+                            if name.as_ref() == "menu-row" =>
+                        {
+                            Some(*ix as usize)
+                        }
+                        _ => None,
+                    })
+                })
+                .expect("a Delete row")
+        })
+        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(row, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(has_dialog(cx, &fx), "Delete asks first by default");
+    confirm(cx, &fx);
+    let gone = beta.clone();
+    wait_for(cx, &fx, "the folder to leave its column", move |cx, fx| {
+        !gone.exists() && !rendered(cx, fx, &entry)
+    });
+    assert!(fx.root.join("alpha").is_dir(), "only the chosen folder");
+    open_bin(cx, &fx, 1);
+    assert_eq!(names_in_bin(cx, &fx), ["beta"]);
+}

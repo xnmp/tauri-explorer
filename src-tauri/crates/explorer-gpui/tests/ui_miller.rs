@@ -33,6 +33,8 @@ struct Fixture {
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
     watcher: ManualWatcher,
+    /// What the recording launcher was asked to open.
+    opened: Arc<std::sync::Mutex<Vec<PathBuf>>>,
 }
 
 fn s(p: &Path) -> String {
@@ -64,12 +66,17 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
     fs::write(root.join("top.txt"), "t").unwrap();
     let start = s(&root.join("a/b/c"));
     let watcher = ManualWatcher::default();
+    let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = opened.clone();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = s(&root);
         state.watcher = Rc::new(watcher.clone());
-        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.launcher = Arc::new(move |p: &Path, _: Option<u32>| {
+            log.lock().unwrap().push(p.to_path_buf());
+            Ok(())
+        });
         settings(&mut state.settings);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -92,6 +99,7 @@ fn fixture_with(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -
         handle,
         ws,
         watcher,
+        opened,
     };
     settle(cx, &fx);
     fx
@@ -558,4 +566,127 @@ fn a_refused_column_watch_is_tried_again(cx: &mut TestAppContext) {
     fx.watcher.refuse(&a, false);
     run(cx, &fx, CommandId::MillerLayers3);
     assert_eq!(fx.watcher.live(&a), 1, "the next update registered it");
+}
+
+/// The file menu's row `label` (`menu-row` index), clicked.
+fn menu_click(cx: &mut TestAppContext, fx: &Fixture, label: &str) {
+    use gpui_kit::test::TestWindowExt as _;
+    let want = ElementId::from(SharedString::from("popup-menu"));
+    let ix = with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want) && t.text() == label)
+            .find_map(|t| {
+                t.path().iter().rev().find_map(|id| match id {
+                    ElementId::NamedInteger(name, ix) if name.as_ref() == "menu-row" => {
+                        Some(*ix as usize)
+                    }
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| panic!("no {label:?} row"))
+    });
+    with_window(cx, fx, |w, cx| w.within("popup-menu").click(ix, cx));
+    settle(cx, fx);
+}
+
+/// `miller-columns-mutations.spec` "removes a moved sibling": a column
+/// folder's context menu cuts it, Ctrl+V moves it into the browsed folder,
+/// and it leaves its column at once (`handleContextMenu`,
+/// `withExternalEntry`).
+#[gpui_kit::test]
+fn a_column_folders_menu_cuts_it_and_paste_moves_it_out_of_its_column(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let beta = fx.root.join("a/Beta");
+    assert!(column_texts(cx, &fx, 0).contains(&"Beta".into()));
+    with_window(cx, &fx, |w, cx| w.right_click(entry_id(&beta), cx));
+    settle(cx, &fx);
+    menu_click(cx, &fx, "Cut");
+    cx.simulate_keystrokes(fx.handle, "ctrl-v");
+    settle(cx, &fx);
+    assert!(
+        fx.root.join("a/b/c/Beta").is_dir(),
+        "moved into the browsed folder"
+    );
+    assert!(!beta.exists());
+    assert!(
+        !column_texts(cx, &fx, 0).contains(&"Beta".into()),
+        "its column re-read without a watcher"
+    );
+    assert!(find(cx, &fx, list_entry_id(&fx.root.join("a/b/c/Beta"))).is_some());
+}
+
+/// RM-17 (`preview-command.spec` "Miller folder Enter/Space navigates
+/// independently of the selected file"): with a file selected in the list,
+/// Enter or Space on a focused column folder goes into that folder; it
+/// neither opens the file nor shows the preview. Shift+Tab from the list
+/// reaches the entries, which then show the focus ring.
+#[gpui_kit::test]
+fn enter_or_space_on_a_focused_column_folder_navigates_without_previewing(cx: &mut TestAppContext) {
+    for key in ["enter", "space"] {
+        let fx = fixture(cx);
+        run(cx, &fx, CommandId::MillerLayers1);
+        let leaf = fx.root.join("a/b/c/leaf.txt");
+        with_window(cx, &fx, |w, cx| w.click(list_entry_id(&leaf), cx));
+        settle(cx, &fx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        let empty = s(&fx.root.join("a/b/empty"));
+        let focused = |cx: &mut TestAppContext| {
+            let ws = fx.ws.clone();
+            let empty = empty.clone();
+            with_window(cx, &fx, move |w, cx| {
+                ws.read(cx)
+                    .active_pane()
+                    .read(cx)
+                    .miller_focus(&empty)
+                    .is_some_and(|h| h.is_focused(w))
+            })
+        };
+        let mut steps = 0;
+        while !focused(cx) {
+            steps += 1;
+            assert!(
+                steps <= 12,
+                "{key}: Shift+Tab never reached the column folder"
+            );
+            cx.simulate_keystrokes(fx.handle, "shift-tab");
+            settle(cx, &fx);
+        }
+        assert!(
+            find(cx, &fx, "miller-focus-ring").is_some(),
+            "{key}: the keyboard ring shows on it"
+        );
+        // As the platform sends it: the press, then the release (Space
+        // presses a button on its release).
+        let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                    keystroke: keystroke.clone(),
+                    is_held: false,
+                    prefer_character_input: false,
+                }),
+                cx,
+            );
+            w.dispatch_event(
+                gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke }),
+                cx,
+            );
+        });
+        settle(cx, &fx);
+        assert_eq!(
+            pane_state(cx, &fx, |st| st.path().to_string()),
+            empty,
+            "{key}"
+        );
+        assert!(
+            fx.opened.lock().unwrap().is_empty(),
+            "{key}: no file opened"
+        );
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find("preview-pane").is_none()),
+            "{key}: no preview"
+        );
+    }
 }

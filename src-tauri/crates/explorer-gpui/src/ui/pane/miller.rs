@@ -15,6 +15,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{EmptyDrag, EntryDrag, PaneEvent, PaneView};
+use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::commands::CommandId;
 use crate::domain::miller::{self, ColumnEntry, ColumnSpec};
 use crate::domain::wire::native;
@@ -40,6 +41,11 @@ pub(super) struct PaneMiller {
     changes_seen: u64,
     /// The panel width while its edge is dragged (saved on release).
     draft: Option<f32>,
+    /// Each shown entry's focus, a Tab stop as the WebView's `<button
+    /// class="col-entry">` is.
+    focus: std::cell::RefCell<HashMap<String, FocusHandle>>,
+    /// Enter and Space on a focused entry, as on a `<button>`.
+    keys: ButtonKeys<String>,
 }
 
 impl PaneMiller {
@@ -48,6 +54,20 @@ impl PaneMiller {
             changes_seen,
             ..Self::default()
         }
+    }
+
+    /// `path`'s entry focus, made on first use.
+    fn entry_focus(&self, path: &str, cx: &mut App) -> FocusHandle {
+        self.focus
+            .borrow_mut()
+            .entry(path.to_string())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// The entries' focus handles (the pane's focus regions).
+    pub(super) fn focus_handles(&self) -> Vec<FocusHandle> {
+        self.focus.borrow().values().cloned().collect()
     }
 }
 
@@ -335,6 +355,17 @@ impl PaneView {
                 Column { spec, entries }
             })
             .collect();
+        {
+            let shown: std::collections::HashSet<&str> = columns
+                .iter()
+                .flat_map(|c| c.entries.iter().flatten())
+                .map(|e| e.path.as_str())
+                .collect();
+            self.miller
+                .focus
+                .borrow_mut()
+                .retain(|p, _| shown.contains(p.as_str()));
+        }
         let count = columns.len();
         let scale = tk.scale;
         let id = self.id;
@@ -488,9 +519,25 @@ impl PaneView {
         let hover = tk.c(|t| t.hover);
         let ghost = entry.name.clone();
         let target = entry.path.clone();
+        let focus = self.miller.entry_focus(&entry.path, cx);
+        // `:focus-visible`'s 2px focus-stroke outline, 2px inset.
+        let ring = self.miller_ring.as_deref() == Some(entry.path.as_str());
         let row = div()
             .id(SharedString::from(format!("miller-entry-{}", entry.path)))
             .test_support()
+            .track_focus(&focus)
+            .key_context(crate::ui::actions::CONTROL)
+            .relative()
+            .children(ring.then(|| {
+                div()
+                    .id("miller-focus-ring")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .rounded(tk.px(8.))
+                    .border(tk.px(2.))
+                    .border_color(tk.c(|t| t.focus_stroke))
+            }))
             .flex()
             .flex_none()
             .items_center()
@@ -554,9 +601,58 @@ impl PaneView {
                         f32::from(tk.px(7.)),
                     )),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.navigate(&target, cx);
+            // GPUI also clicks a focused element on Enter or Space; those
+            // come through `ButtonKeys`, as a `<button>`'s do.
+            .on_click(cx.listener({
+                let target = target.clone();
+                move |this, e: &ClickEvent, _, cx| {
+                    if crate::ui::pointer_click(e) {
+                        this.navigate(&target, cx);
+                    }
+                }
             }))
+            .on_key_down(cx.listener({
+                let target = target.clone();
+                move |this, e: &KeyDownEvent, _, cx| {
+                    let k = &e.keystroke;
+                    let (keys, outcome) = std::mem::take(&mut this.miller.keys).key_down(
+                        target.clone(),
+                        &k.key,
+                        k.modifiers.modified(),
+                        e.is_held,
+                    );
+                    this.miller.keys = keys;
+                    this.miller_key(outcome, &target, cx);
+                }
+            }))
+            .on_key_up(cx.listener({
+                let target = target.clone();
+                move |this, e: &KeyUpEvent, _, cx| {
+                    let (keys, outcome) = std::mem::take(&mut this.miller.keys)
+                        .key_up(target.clone(), &e.keystroke.key);
+                    this.miller.keys = keys;
+                    this.miller_key(outcome, &target, cx);
+                }
+            }))
+            // A press leaves the keyboard on the list (the panel focuses
+            // it), as the entries' clicks navigate.
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+            // `handleContextMenu`: the folder alone is selected (unless it
+            // already is) and the pane's file menu opens on it.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let target = target.clone();
+                    move |this, e: &MouseDownEvent, w, cx| {
+                        cx.stop_propagation();
+                        this.focus.focus(w, cx);
+                        cx.emit(PaneEvent::Activated);
+                        this.state.select_context_folder(&target);
+                        this.open_file_menu(e.position, false, w, cx);
+                        w.prevent_default();
+                    }
+                }),
+            )
             .on_drag(
                 EntryDrag::new(
                     vec![native(&entry.path)],
@@ -599,5 +695,38 @@ impl PaneView {
 
     pub(super) fn miller_changes_seen(&self) -> u64 {
         self.miller.changes_seen
+    }
+
+    /// A key outcome on a focused entry: a press goes into its folder, as
+    /// a click does, and never reaches the pane's Enter (Open) or Space
+    /// (Preview) (`preview-command.spec` "Miller folder Enter/Space").
+    fn miller_key(&mut self, outcome: KeyOutcome, target: &str, cx: &mut Context<Self>) {
+        match outcome {
+            KeyOutcome::Press => {
+                cx.stop_propagation();
+                self.navigate(target, cx);
+            }
+            KeyOutcome::Consume => cx.stop_propagation(),
+            KeyOutcome::Pass => {}
+        }
+    }
+
+    /// Each frame: disarms a Space whose entry lost focus, and notes the
+    /// entry that shows the keyboard ring.
+    pub(super) fn miller_focus_frame(&mut self, window: &Window, cx: &App) {
+        let focus = self.miller.focus.borrow();
+        self.miller.keys =
+            crate::ui::button_focus(std::mem::take(&mut self.miller.keys), window, |p| {
+                focus.get(p).is_some_and(|h| h.is_focused(window))
+            });
+        self.miller_ring = focus
+            .iter()
+            .find(|(_, h)| super::FocusRing::focus_visible(h, window, cx))
+            .map(|(p, _)| p.clone());
+    }
+
+    /// The focused entry's folder, if an entry holds the keyboard.
+    pub fn miller_focus(&self, path: &str) -> Option<FocusHandle> {
+        self.miller.focus.borrow().get(path).cloned()
     }
 }

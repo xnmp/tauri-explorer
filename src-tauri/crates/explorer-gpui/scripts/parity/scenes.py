@@ -430,6 +430,12 @@ scene("picker-tile-size-zoomed", "Tile View: Set Size option picker at 125%",
 scene("empty-folder", "Empty folder state", path="Empty folder",
       steps=[("wait", 0.8)],
       notes="DV-P4: the 48px folder-with-dash glyph, 'This folder is empty', the Go back pill with its chevron.")
+# RM-17: Shift+Tab from the list's selected row reaches the last Miller
+# column's last folder, which shows the 2px inset focus-stroke ring.
+scene("miller-focus", "Miller column entry with keyboard focus", path="explorer-demo-repo/src",
+      settings={"millerLayers": 2, "millerLayersPreferred": 2},
+      steps=select("main") + [("key", "shift+Tab"), ("wait", 0.6)],
+      notes="RM-17: the focused .col-entry's :focus-visible outline (2px --focus-stroke-outer, -2px offset).")
 for _mode in ("details", "list"):
     for _peek in (True, False):
         _tag = "peek" if _peek else "classic"

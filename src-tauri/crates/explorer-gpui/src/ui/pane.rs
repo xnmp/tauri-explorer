@@ -386,6 +386,8 @@ pub struct PaneView {
     /// The workspace draws this pane's Miller columns in its left island
     /// (set each frame by `hoisted_miller`).
     miller_hoisted: bool,
+    /// The Miller entry showing the keyboard focus ring, this frame.
+    miller_ring: Option<String>,
     column_widths: [f32; COLUMN_COUNT],
     /// Each column separator's Tab stop (`.column-resize-handle`
     /// `tabindex=0`), where the arrows, Home and End resize it.
@@ -631,6 +633,7 @@ impl PaneView {
             gutter: Tokens::get(cx).t.scrollbar().gutter,
             layout: None,
             miller_hoisted: false,
+            miller_ring: None,
             column_widths: Column::ALL.map(Column::default_width),
             column_focus: (0..COLUMN_COUNT)
                 .map(|_| cx.focus_handle().tab_stop(true))
@@ -2088,6 +2091,7 @@ impl PaneView {
     fn focus_regions(&self, cx: &App) -> Vec<FocusHandle> {
         let mut regions = vec![self.focus.clone(), self.section_stop.clone()];
         regions.extend(self.nav_focus.iter().cloned());
+        regions.extend(self.miller.focus_handles());
         regions.extend(self.scm_panel(cx).map(|p| p.read(cx).focus_handle(cx)));
         regions.extend(self.graph().map(|g| g.read(cx).focus_handle(cx)));
         regions
@@ -4869,6 +4873,7 @@ impl Render for PaneView {
             self.state.set_manual_hidden(&hidden, show);
         }
         self.restore_graph_focus(window, cx);
+        self.miller_focus_frame(window, cx);
         self.drop_orphaned_editor(window, cx);
         self.cancel_vanished_drag(window, cx);
         let tk = Tokens::get(cx);

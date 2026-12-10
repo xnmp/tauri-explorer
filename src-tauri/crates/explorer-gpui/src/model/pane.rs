@@ -127,6 +127,10 @@ pub struct PaneState {
     ai: crate::domain::ai_filter::State,
     pub view: ViewMode,
     pub selection: Selection,
+    /// A folder the context menu was opened on from outside the listing
+    /// (a Miller column entry): while it alone is selected, file commands
+    /// act on it (`contextMenuExternalEntry`, `withExternalEntry`).
+    context_entry: Option<String>,
     pub edit: Option<InlineEdit>,
     type_ahead: String,
     type_ahead_at: Option<Instant>,
@@ -174,6 +178,7 @@ impl PaneState {
             ai: Default::default(),
             view: ViewMode::Details,
             selection: Selection::default(),
+            context_entry: None,
             edit: None,
             type_ahead: String::new(),
             type_ahead_at: None,
@@ -288,6 +293,7 @@ impl PaneState {
 
     fn leave_location(&mut self) {
         self.selection.reset();
+        self.context_entry = None;
         self.edit = None;
         self.filter.clear();
         self.filter_open = false;
@@ -1045,7 +1051,34 @@ impl PaneState {
     /// The selection reduced to operation roots: a child inside a selected
     /// folder moves with it.
     pub fn operation_roots(&self) -> Vec<String> {
-        folder_peek::operation_roots(&self.selection.ordered(&self.rows()))
+        folder_peek::operation_roots(&self.selected_paths())
+    }
+
+    /// Selects `folder`, which the context menu opens on from outside the
+    /// listing (a Miller column entry, `MillerColumns.svelte`'s
+    /// `openContextMenu(x, y, entry)`): unless it is already selected, it
+    /// alone is, and the file commands act on it while it stays so.
+    pub fn select_context_folder(&mut self, folder: &str) {
+        if !self.selection.is_selected(folder) {
+            self.selection.select_only(folder.to_string());
+        }
+        self.context_entry = (self.position_of(folder).is_none()).then(|| folder.to_string());
+    }
+
+    /// The selected paths in row order, then the context folder while it
+    /// is selected and not listed (`withExternalEntry`).
+    pub fn selected_paths(&self) -> Vec<String> {
+        let mut paths = self.selection.ordered(&self.rows());
+        paths.extend(self.context_folder());
+        paths
+    }
+
+    /// The context folder, while it is selected and not listed.
+    pub fn context_folder(&self) -> Option<String> {
+        self.context_entry
+            .as_ref()
+            .filter(|p| self.selection.is_selected(p) && self.position_of(p).is_none())
+            .cloned()
     }
 
     // ── Rows ──────────────────────────────────────────────────────────────
@@ -1149,6 +1182,7 @@ impl PaneState {
                 let is_dir = self.position_of(&p).and_then(|i| self.row(i))?.is_dir();
                 Some((p, is_dir))
             })
+            .chain(self.context_folder().map(|p| (p, true)))
             .collect()
     }
 

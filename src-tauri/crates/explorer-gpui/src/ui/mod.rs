@@ -215,8 +215,6 @@ fn watch_settings(cx: &mut App) {
 /// (`titleBarStyle: "overlay"`, `hiddenTitle`, the lights where macOS puts
 /// them, as Tauri leaves them).
 ///
-/// The window's material is fixed here, from the platform's material and
-/// the setting now (#1757): a window keeps the material it was built with.
 /// Whether a click came from the pointer (or a tap). GPUI also clicks a
 /// focused element on an Enter or Space release; a button that takes its
 /// keys through `domain::button_keys`, as a `<button>` does, ignores those,
@@ -225,6 +223,20 @@ pub fn pointer_click(e: &ClickEvent) -> bool {
     !matches!(e, ClickEvent::Keyboard(_))
 }
 
+/// Each frame's focus for a keyed button set (`ButtonKeys::focus`), called
+/// from its owner's render: an armed Space is dropped when its button lost
+/// focus or the window went inactive (the release goes elsewhere; GPUI
+/// redraws on either). `focused` says whether a button holds focus.
+pub fn button_focus<T: PartialEq>(
+    keys: crate::domain::button_keys::ButtonKeys<T>,
+    window: &Window,
+    focused: impl FnOnce(&T) -> bool,
+) -> crate::domain::button_keys::ButtonKeys<T> {
+    keys.activation(window.is_window_active()).focus(focused)
+}
+
+/// The window's material is fixed here, from the platform's material and
+/// the setting now (#1757): a window keeps the material it was built with.
 pub fn window_options(cx: &App) -> WindowOptions {
     let state = AppState::get(cx);
     let base = WindowOptions {

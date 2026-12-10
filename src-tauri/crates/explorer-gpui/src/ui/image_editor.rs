@@ -1639,7 +1639,9 @@ impl Render for ImageEditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A button that lost focus drops its armed Space.
         let keys = std::mem::take(&mut self.button_keys);
-        self.button_keys = keys.focus(|&t| self.target_focus(t, cx).is_focused(window));
+        self.button_keys = crate::ui::button_focus(keys, window, |&t| {
+            self.target_focus(t, cx).is_focused(window)
+        });
         let tk = Tokens::get(cx);
         let viewport = window.viewport_size();
         let design_w = f32::from(viewport.width) / tk.scale;

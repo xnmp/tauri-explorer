@@ -112,8 +112,10 @@ impl PreviewView {
         }
         // A bar button that lost focus drops its armed Space.
         let controls = &self.html.controls;
-        self.html.keys = std::mem::take(&mut self.html.keys)
-            .focus(|&i| controls.get(i).is_some_and(|h| h.is_focused(window)));
+        self.html.keys =
+            crate::ui::button_focus(std::mem::take(&mut self.html.keys), window, |&i| {
+                controls.get(i).is_some_and(|h| h.is_focused(window))
+            });
         let zoom = self.html.zoom;
         let pane = self.html.pane.get();
         let unit = tk.scale;

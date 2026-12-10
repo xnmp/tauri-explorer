@@ -689,6 +689,28 @@ fn a_space_armed_on_a_blurred_button_presses_nothing(cx: &mut TestAppContext) {
     key_event(cx, &fx, true, "space", false);
     key_event(cx, &fx, false, "space", false);
     assert_eq!(at(cx), s(&fx.root), "Space pressed Back");
+    // The window going inactive disarms it too (the press's release went
+    // to another window).
+    with_window(cx, &fx, |w, _| w.activate_window());
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w.is_window_active()));
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+    let back = p.read_with(cx, |p, _| p.nav_focus(0).clone());
+    with_window(cx, &fx, {
+        let back = back.clone();
+        move |w, cx| back.focus(w, cx)
+    });
+    settle(cx, &fx);
+    key_event(cx, &fx, true, "space", false);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    assert!(!with_window(cx, &fx, |w, _| w.is_window_active()));
+    with_window(cx, &fx, |w, _| w.activate_window());
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, move |w, _| back.is_focused(w)));
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), sub, "the deactivation disarmed Back");
 }
 
 /// "short scrollport keeps four reachable slots" (DV-PR1-1): a List pane

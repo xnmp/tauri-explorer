@@ -1110,8 +1110,10 @@ impl Render for PdfViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A toolbar button that lost focus drops its armed Space.
         let controls = &self.controls;
-        self.control_keys = std::mem::take(&mut self.control_keys)
-            .focus(|&i| controls.get(i).is_some_and(|h| h.is_focused(window)));
+        self.control_keys =
+            crate::ui::button_focus(std::mem::take(&mut self.control_keys), window, |&i| {
+                controls.get(i).is_some_and(|h| h.is_focused(window))
+            });
         let unit = self.unit;
         self.render_with(unit, window, cx)
     }

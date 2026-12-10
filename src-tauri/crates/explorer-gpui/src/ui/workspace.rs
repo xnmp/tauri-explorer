@@ -3279,7 +3279,9 @@ fn record_visit(path: &str, cx: &mut App) {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A navigation button that lost focus drops its armed Space.
-        self.nav_keys = std::mem::take(&mut self.nav_keys).focus(|h| h.is_focused(window));
+        self.nav_keys = crate::ui::button_focus(std::mem::take(&mut self.nav_keys), window, |h| {
+            h.is_focused(window)
+        });
         let tk = Tokens::get(cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);

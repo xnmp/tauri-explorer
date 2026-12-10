@@ -722,6 +722,24 @@ fn fullscreen_arrows_leave_a_focused_link_or_button_alone(cx: &mut TestAppContex
     assert!(!fullscreen(cx, &fx), "Escape still leaves");
 }
 
+/// Review round 5: Space armed on Next, focus away and back, then its
+/// release presses nothing (the button left `:active` on the blur;
+/// `ButtonKeys::focus`).
+#[gpui_kit::test]
+fn a_space_armed_on_a_blurred_page_button_presses_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx, LANDMARKS);
+    open(cx, &fx, 150.);
+    focus(cx, &fx, |v, w, cx| v.focus_control(Control::Next, w, cx));
+    key_event(cx, &fx, true, "space", false);
+    focus(cx, &fx, |v, w, cx| v.focus_viewport(w, cx));
+    focus(cx, &fx, |v, w, cx| v.focus_control(Control::Next, w, cx));
+    key_event(cx, &fx, false, "space", false);
+    expect_page(cx, &fx, 1, false, "the blur disarmed Next");
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    expect_page(cx, &fx, 2, false, "a fresh Space presses it");
+}
+
 fn viewer_of(fx: &Fixture, cx: &mut gpui_kit::App) -> Entity<PdfViewer> {
     fx.ws.read(cx).preview().read(cx).pdf().cloned().unwrap()
 }

@@ -585,3 +585,31 @@ fn the_zoom_bar_buttons_work_from_the_keyboard(cx: &mut TestAppContext) {
     keys(cx, &fx, "enter");
     assert_eq!(label(cx, &fx), fit, "Fit from the keyboard");
 }
+
+/// Review round 5: Space armed on Zoom In, focus away and back, then its
+/// release presses nothing (the button left `:active` on the blur;
+/// `ButtonKeys::focus`).
+#[gpui_kit::test]
+fn a_space_armed_on_a_blurred_zoom_button_presses_nothing(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::html::HtmlControl;
+    let fx = fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "wi");
+    let fit = label(cx, &fx);
+    let focus = |cx: &mut TestAppContext, control| {
+        let preview = fx.ws.read_with(cx, |ws, _| ws.preview().clone());
+        with_window(cx, &fx, |w, cx| {
+            preview.update(cx, |p, cx| p.focus_html_control(control, w, cx))
+        });
+        settle(cx, &fx);
+    };
+    focus(cx, HtmlControl::ZoomIn);
+    key_event(cx, &fx, true, "space", false);
+    focus(cx, HtmlControl::Fit);
+    focus(cx, HtmlControl::ZoomIn);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(label(cx, &fx), fit, "the blur disarmed Zoom In");
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    assert!(label(cx, &fx) > fit, "a fresh Space presses it");
+}

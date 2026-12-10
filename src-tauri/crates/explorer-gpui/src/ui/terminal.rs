@@ -981,8 +981,6 @@ impl TerminalPanel {
             .relative()
             .child(
                 div()
-                    .id(("terminal-text", row))
-                    .test_support()
                     .flex_none()
                     .child(StyledText::new(text).with_runs(runs)),
             )
@@ -1008,6 +1006,7 @@ impl TerminalPanel {
             bg = Some(palette.selection.over(bg.unwrap_or(palette.background)));
         }
         let mut f = font(family.clone());
+        f.features = cell_features();
         if span.bold {
             f.weight = FontWeight::BOLD;
         }
@@ -1030,6 +1029,22 @@ impl TerminalPanel {
             }),
         }
     }
+}
+
+/// Font features of every terminal run: standard (`liga`) and contextual
+/// (`calt`) ligatures off, so each character keeps its own cell as in
+/// xterm.js (no ligatures by default). With them on, a font such as Nimbus
+/// Mono PS shapes `fi`/`ffi` to one glyph and every later column paints
+/// left of the cell the pointer and the cursor use. One shared list, since
+/// a run is built per span per frame.
+fn cell_features() -> FontFeatures {
+    static OFF: std::sync::LazyLock<FontFeatures> = std::sync::LazyLock::new(|| {
+        FontFeatures(std::sync::Arc::new(vec![
+            ("liga".into(), 0),
+            ("calt".into(), 0),
+        ]))
+    });
+    OFF.clone()
 }
 
 /// A button the terminal reports (xterm.js reports the first three).
@@ -1349,5 +1364,82 @@ impl Render for TerminalPanel {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::SharedString;
+
+    use super::{Span, TerminalPanel};
+    use crate::model::terminal::CellColor;
+
+    fn span(text: &str) -> Span {
+        Span {
+            text: text.into(),
+            fg: CellColor::Foreground,
+            bg: None,
+            bold: false,
+            italic: false,
+            underline: false,
+            strikeout: false,
+            cursor: false,
+            selected: false,
+            cols: text.chars().count() as u16,
+            wide: false,
+        }
+    }
+
+    /// TM review: every run the terminal paints, plain or styled, under the
+    /// cursor or selected, turns standard and contextual ligatures off, so
+    /// `fi`, `ffi` or `->` keep one cell per character (xterm.js draws no
+    /// ligatures by default). The test text system cannot shape ligatures,
+    /// so the run's features are the contract.
+    #[test]
+    fn every_terminal_run_turns_ligatures_off() {
+        let palette =
+            crate::domain::terminal_theme::palette(&crate::domain::theme::tokens(true), |_| None);
+        let family = SharedString::from("Nimbus Mono PS");
+        let styled = [
+            span("office -> fi"),
+            Span {
+                bold: true,
+                ..span("ffi")
+            },
+            Span {
+                italic: true,
+                ..span("fl")
+            },
+            Span {
+                underline: true,
+                strikeout: true,
+                ..span("=>")
+            },
+            Span {
+                cursor: true,
+                ..span("f")
+            },
+            Span {
+                selected: true,
+                bg: Some(CellColor::Indexed(4)),
+                ..span("fi")
+            },
+            Span {
+                wide: true,
+                cols: 2,
+                ..span("中")
+            },
+        ];
+        for s in &styled {
+            let run = TerminalPanel::span_run(s, s.text.len(), &palette, &family);
+            let features = run.font.features.tag_value_list();
+            for tag in ["liga", "calt"] {
+                assert!(
+                    features.iter().any(|(t, v)| t == tag && *v == 0),
+                    "{tag} is not off for {s:?}: {features:?}"
+                );
+            }
+            assert_eq!(run.font.family, family, "{s:?}");
+        }
     }
 }

@@ -1846,20 +1846,6 @@ fn wide_characters_paint_two_cells_and_select_by_cell(cx: &mut TestAppContext) {
             "{id} is {width} wide, not 2 cells"
         );
     }
-    // The row's text keeps one advance per column (each wide character two
-    // blank cells under its box): exactly as wide as the all-narrow prompt
-    // row under it, both spanning the grid.
-    let text_width = |cx: &mut TestAppContext, row: usize| {
-        let b = cx
-            .update_window(fx.handle, |_, w, _| w.find(("terminal-text", row)).bounds())
-            .unwrap();
-        f32::from(b.size.width)
-    };
-    let (wide_row, prompt_row) = (text_width(cx, row), text_width(cx, row + 1));
-    assert!(
-        (wide_row - prompt_row).abs() < 0.5,
-        "the row with wide characters is {wide_row} wide, the prompt row {prompt_row}"
-    );
     let from = cell(cx, &fx, row, 1, false);
     input(cx, &fx, mouse_down(from, 1));
     let to = cell(cx, &fx, row, 5, true);

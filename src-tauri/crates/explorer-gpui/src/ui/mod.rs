@@ -16,6 +16,7 @@ pub mod dialogs;
 pub mod drives;
 pub mod field;
 pub mod file_actions;
+pub mod frac_rows;
 pub mod git_graph;
 pub mod git_network;
 pub mod git_pr;

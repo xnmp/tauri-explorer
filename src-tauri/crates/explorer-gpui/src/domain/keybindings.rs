@@ -406,6 +406,48 @@ pub fn editor_groups(overrides: &Overrides, query: &str) -> Vec<(Category, Vec<C
     groups
 }
 
+/// One line of the shortcut editor's list (`KeybindingsSettings.svelte:
+/// 278-333`): a category's title or a command's row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorLine {
+    Title(Category),
+    Row(CommandId),
+}
+
+/// A `.shortcut-row` at `zoom`, in design px: 6px padding round the Chord
+/// `.header-btn`, whose 8+8 padding holds a 12px CSS `normal` line inside
+/// 1px edges, whole device pixels each (`domain::dialog`). 45px at 100%,
+/// 61.2 device px at 140% (`PX2-N15`).
+pub fn editor_row_height(zoom: f32) -> f32 {
+    use crate::domain::dialog::{webkit_hairline, webkit_normal_line};
+    12. + 16. + webkit_normal_line(12., zoom) + 2. * webkit_hairline(zoom)
+}
+
+/// The editor's lines in order, each with its height in design px at
+/// `zoom` and the gap after it: `.keybindings-list { gap: 16px }` between
+/// groups, `.category-group { gap: 4px }` within one; a title is its 11px
+/// text on the page's 1.5 line, 4px padding and a 1px rule, then its 4px
+/// margin (`:427-445`). Rows sit at these fractional offsets, as WebKit
+/// lays them (`PX2-N15`).
+pub fn editor_lines(groups: &[(Category, Vec<CommandId>)], zoom: f32) -> Vec<(EditorLine, f32)> {
+    use crate::domain::dialog::webkit_hairline;
+    let title = 11. * 1.5 + 4. + webkit_hairline(zoom) + 4.;
+    let row = editor_row_height(zoom);
+    let mut out = Vec::new();
+    for (g, (category, ids)) in groups.iter().enumerate() {
+        let after_group = if g + 1 < groups.len() { 16. } else { 0. };
+        out.push((
+            EditorLine::Title(*category),
+            title + if ids.is_empty() { after_group } else { 4. },
+        ));
+        for (i, id) in ids.iter().enumerate() {
+            let gap = if i + 1 < ids.len() { 4. } else { after_group };
+            out.push((EditorLine::Row(*id), row + gap));
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheatGroup {
     pub label: &'static str,
@@ -651,6 +693,33 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.map(str::to_string)))
             .collect()
+    }
+
+    /// `PX2-N15`: a row is 45px at 100% and 61.2 device px at 140%, 4px
+    /// apart in a group (49 and 66.8 device px a row: the parity run's 66.7)
+    /// and 16 between groups; a title is 16.5 + 4 + a device-pixel rule +
+    /// 4 margin, 4 above its first row.
+    #[test]
+    fn editor_lines_step_webkits_pitch() {
+        let groups = [
+            (
+                Category::Navigation,
+                vec![CommandId::GoBack, CommandId::GoForward],
+            ),
+            (Category::File, vec![CommandId::NewFolder]),
+        ];
+        let at100 = editor_lines(&groups, 1.);
+        let heights: Vec<f32> = at100.iter().map(|(_, h)| *h).collect();
+        assert_eq!(heights, [29.5, 49., 61., 29.5, 45.]);
+        assert_eq!(at100[1].0, EditorLine::Row(CommandId::GoBack));
+        assert_eq!(at100[3].0, EditorLine::Title(Category::File));
+        let at140 = editor_lines(&groups, 1.4);
+        let device: Vec<f32> = at140
+            .iter()
+            .map(|(_, h)| (h * 1.4 * 10.).round() / 10.)
+            .collect();
+        assert_eq!(device, [40.9, 66.8, 83.6, 40.9, 61.2]);
+        assert!(editor_lines(&[], 1.).is_empty());
     }
 
     #[test]

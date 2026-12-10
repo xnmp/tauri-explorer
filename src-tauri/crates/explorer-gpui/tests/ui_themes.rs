@@ -752,3 +752,342 @@ fn the_theme_picker_opens_fifteen_zoomed_vh_down_with_its_emoji(cx: &mut TestApp
         }
     }
 }
+
+/// Opens the picker on `theme` (saved first) at `zoom` in a 1600x1000
+/// window, the parity run's.
+fn open_picker_on(cx: &mut TestAppContext, fx: &Fixture, theme: &str, zoom: f32) {
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| {
+            s.theme = theme.into();
+            s.zoom_level = zoom as f64;
+        })
+    });
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1600.), px(1000.)));
+    settle(cx, fx);
+    open_picker(cx, fx);
+    settle(cx, fx);
+}
+
+/// The bounds of each row the picker built, by index.
+fn picker_rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<(usize, common::layout::Rect)> {
+    let n = fx
+        .ws
+        .read_with(cx, |ws, cx| {
+            ws.theme_picker().map(|p| p.read(cx).names().len())
+        })
+        .unwrap_or(0);
+    let selected = fx.ws.read_with(cx, |ws, cx| {
+        ws.theme_picker().and_then(|p| {
+            let p = p.read(cx);
+            let id = p.selected_id()?;
+            let names = p.names();
+            let themes = AppState::get(cx).themes.clone();
+            names
+                .iter()
+                .position(|n| themes.themes().iter().any(|t| &t.name == n && t.id == id))
+        })
+    });
+    cx.update_window(fx.handle, |_, w, _| {
+        (0..n)
+            .filter_map(|i| {
+                let id = if Some(i) == selected {
+                    gpui_kit::ElementId::Name("theme-option-selected".into())
+                } else {
+                    gpui_kit::ElementId::NamedInteger("theme-option".into(), i as u64)
+                };
+                w.find_all(id)
+                    .first()
+                    .map(|b| (i, common::layout::Rect::of(b.bounds())))
+            })
+            .collect()
+    })
+    .unwrap()
+}
+
+/// `PX3-N4`: `.theme-item` is 10px + a 21px name line (14px at the page's
+/// 1.5) + 2px + an 18px description line + 10px: 61px, which WebKit steps
+/// at 85.4px at 140% (the parity run's swatch centres 85.5 apart). GPUI
+/// rounded each length and stepped 86. Opening on a theme below the fold
+/// reveals it as `scrollIntoView({ block: "nearest" })` does: its bottom
+/// on the list's bottom edge (the WebView's selected row y769-854).
+#[gpui_kit::test]
+fn theme_picker_rows_step_the_css_pitch_and_open_on_the_nearest_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for zoom in [100f32, 140.] {
+        open_picker_on(cx, &fx, "gruvbox", zoom);
+        let scale = zoom / 100.;
+        let rows = picker_rows(cx, &fx);
+        assert!(rows.len() >= 6, "{zoom}%: rows built: {rows:?}");
+        let (i0, first) = rows[0];
+        for &(i, r) in &rows[1..] {
+            let want = (i - i0) as f32 * 61. * scale;
+            assert!(
+                ((r.y0 - first.y0) - want).abs() <= 1.,
+                "{zoom}%: row {i} starts {} below row {i0}, CSS {want}",
+                r.y0 - first.y0
+            );
+        }
+        let (list, row) = cx
+            .update_window(fx.handle, |_, w, _| {
+                (
+                    common::layout::Rect::of(w.find("theme-picker-list").bounds()),
+                    common::layout::Rect::of(w.find("theme-option-selected").bounds()),
+                )
+            })
+            .unwrap();
+        assert!(
+            (row.y1 - list.y1).abs() <= 1.,
+            "{zoom}%: the selected row ends on the list's bottom: {row:?} in {list:?}"
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// `PX3-N3`: `.swatch { border: 1px solid }` in the theme's `--divider`
+/// over its accent background (`ThemePicker.svelte:212`, CSS
+/// `background-clip: border-box`): the ring is the divider token itself,
+/// translucent over the swatch's own fill (the WebView's Desert edge
+/// #80c3f3 on its #83c8f9 fill), not the divider flattened onto the
+/// window's background (GPUI's #404141).
+#[gpui_kit::test]
+fn each_swatch_ring_is_its_themes_divider_over_its_accent(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_picker_on(cx, &fx, "dark", 100.);
+    let ids: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
+        let p = ws.theme_picker().unwrap();
+        let names = p.read(cx).names();
+        let themes = AppState::get(cx).themes.clone();
+        names
+            .iter()
+            .filter_map(|n| {
+                themes
+                    .themes()
+                    .iter()
+                    .find(|t| &t.name == n)
+                    .map(|t| t.id.clone())
+            })
+            .collect()
+    });
+    let mut checked = 0;
+    for (i, id) in ids.iter().enumerate() {
+        let swatch = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.find_all(gpui_kit::ElementId::NamedInteger(
+                    "theme-swatch".into(),
+                    i as u64,
+                ))
+                .first()
+                .map(|b| b.bounds())
+            })
+            .unwrap();
+        let list = cx
+            .update_window(fx.handle, |_, w, _| w.find("theme-picker-list").bounds())
+            .unwrap();
+        // Built rows include the overscan, outside the list's clip.
+        let Some(swatch) = swatch.filter(|b| b.top() >= list.top() && b.bottom() <= list.bottom())
+        else {
+            continue;
+        };
+        let t = cx.read(|cx| {
+            let themes = AppState::get(cx).themes.clone();
+            themes.tokens(&themes.resolve(id, false).id, false)
+        });
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let centre = f32::from(swatch.center().x);
+        let ring = common::paint::top_paint(
+            &quads,
+            scale,
+            gpui_kit::point(centre, f32::from(swatch.top()) + 0.5),
+        );
+        let fill = common::paint::top_paint(
+            &quads,
+            scale,
+            gpui_kit::point(centre, f32::from(swatch.center().y)),
+        );
+        assert_eq!(
+            ring,
+            Some(common::paint::Paint::Solid(explorer_gpui::ui::theme::hsla(
+                t.divider
+            ))),
+            "{id}: the ring is the divider token"
+        );
+        assert_eq!(
+            fill,
+            Some(common::paint::Paint::Solid(explorer_gpui::ui::theme::hsla(
+                t.accent
+            ))),
+            "{id}: the fill is the accent"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 5, "swatches checked: {checked}");
+}
+
+/// `PX3-N5`: the overflowing theme list draws the theme's scrollbar thumb
+/// and reserves its 8px gutter (11px at 140%, the WebView's selected row
+/// ending x1196 where GPUI's ended x1207): rows end 8px of list padding
+/// plus the gutter short of the list's right edge.
+#[gpui_kit::test]
+fn the_theme_list_reserves_the_scrollbar_gutter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for zoom in [100f32, 140.] {
+        open_picker_on(cx, &fx, "gruvbox", zoom);
+        settle(cx, &fx);
+        let scale = zoom / 100.;
+        let (list, row, bar) = cx
+            .update_window(fx.handle, |_, w, _| {
+                (
+                    common::layout::Rect::of(w.find("theme-picker-list").bounds()),
+                    common::layout::Rect::of(w.find("theme-option-selected").bounds()),
+                    w.find_all("theme-picker-vbar").first().map(|b| b.bounds()),
+                )
+            })
+            .unwrap();
+        assert!(bar.is_some(), "{zoom}%: the list draws its scrollbar");
+        let want = (8. + 8.) * scale;
+        assert!(
+            ((list.x1 - row.x1) - want).abs() <= 1.5,
+            "{zoom}%: the row stops 8px + the 8px gutter inside: {row:?} in {list:?}"
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// `PX3-N4` windowing: a catalogue of 300 themes builds only the rows the
+/// 400px list shows and the overscan, opened at the end and scrolled by
+/// the wheel to the middle, and the rows it builds cover the view. A frame
+/// costs the view, not the catalogue.
+#[gpui_kit::test]
+fn a_long_theme_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let css: Vec<(String, String)> = (0..300)
+        .map(|i| {
+            (
+                format!("t{i:03}.css"),
+                format!(
+                    "[data-theme=\"t{i:03}\"] {{ color-scheme: dark; --theme-name: \"T {i:03}\"; --theme-description: \"Theme {i}\"; --accent: #ff8800; }}"
+                ),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = css.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let fx = fixture_with(cx, &refs);
+    for zoom in [100f32, 140.] {
+        open_picker_on(cx, &fx, "t299", zoom);
+        let n = fx.ws.read_with(cx, |ws, cx| {
+            ws.theme_picker().unwrap().read(cx).names().len()
+        });
+        assert!(n >= 300, "{zoom}%: {n} themes listed");
+        // 400px over 61px rows: at most 8 meet the view, plus 3 a side.
+        let bound = 400 / 61 + 2 + 2 * 3;
+        let check = |cx: &mut TestAppContext, what: &str| {
+            let rows = picker_rows(cx, &fx);
+            assert!(
+                rows.len() <= bound,
+                "{zoom}%, {what}: {} rows built of {n}",
+                rows.len()
+            );
+            let list = cx
+                .update_window(fx.handle, |_, w, _| {
+                    common::layout::Rect::of(w.find("theme-picker-list").bounds())
+                })
+                .unwrap();
+            for y in [list.y0 + 1., (list.y0 + list.y1) / 2., list.y1 - 1.] {
+                assert!(
+                    rows.iter().any(|(_, r)| r.y0 <= y && r.y1 > y),
+                    "{zoom}%, {what}: a row covers y{y}: {rows:?}"
+                );
+            }
+        };
+        check(cx, "opened at the end");
+        // What a frame costs here, for the report (debug build).
+        let started = std::time::Instant::now();
+        for _ in 0..10 {
+            cx.update_window(fx.handle, |_, w, _| w.refresh()).unwrap();
+            cx.run_until_parked();
+        }
+        eprintln!(
+            "{zoom}%: {n} themes, {:.2} ms a frame",
+            started.elapsed().as_secs_f64() * 100.
+        );
+        let centre = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.find("theme-picker-list").bounds().center()
+            })
+            .unwrap();
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_event(
+            gpui_kit::ScrollEvent {
+                position: centre,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(9000.))),
+                ..Default::default()
+            },
+        );
+        settle(cx, &fx);
+        check(cx, "wheeled up");
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// Batch FRAC review: a theme row is as tall as its content
+/// (`ThemePicker.svelte:285-315`): 10px padding round the 21px name, the
+/// 2px gap and the description's 18px lines. A theme without a
+/// description is 43px (the empty span takes no line); one whose
+/// description wraps grows a line, 79px for two. The fixed 61px row cut
+/// the second line off under the next row.
+#[gpui_kit::test]
+fn theme_rows_are_as_tall_as_their_description(cx: &mut TestAppContext) {
+    let css = |id: &str, name: &str, desc: Option<&str>| {
+        format!(
+            "[data-theme=\"{id}\"] {{ color-scheme: dark; --theme-name: \"{name}\";{} --accent: #ff8800; }}",
+            desc.map(|d| format!(" --theme-description: \"{d}\";")).unwrap_or_default()
+        )
+    };
+    let themes = [
+        ("zqx-a.css".to_string(), css("zqx-a", "Zqx A", None)),
+        (
+            "zqx-b.css".to_string(),
+            css("zqx-b", "Zqx B", Some("One line.")),
+        ),
+        (
+            "zqx-c.css".to_string(),
+            css(
+                "zqx-c",
+                "Zqx C",
+                Some(
+                    "A long description that wraps onto a second line in the picker, as the \
+                     WebView's theme rows grow to fit their text.",
+                ),
+            ),
+        ),
+    ];
+    let refs: Vec<(&str, &str)> = themes
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let fx = fixture_with(cx, &refs);
+    for zoom in [100f32, 140.] {
+        open_picker_on(cx, &fx, "zqx-a", zoom);
+        cx.simulate_input(fx.handle, "zqx");
+        settle(cx, &fx);
+        let names = fx
+            .ws
+            .read_with(cx, |ws, cx| ws.theme_picker().unwrap().read(cx).names());
+        assert_eq!(names, ["Zqx A", "Zqx B", "Zqx C"], "{zoom}%");
+        let rows = picker_rows(cx, &fx);
+        let z = zoom / 100.;
+        let mut top = rows[0].1.y0;
+        for (k, want) in [43f32, 61., 79.].into_iter().enumerate() {
+            let r = rows[k].1;
+            assert!(
+                (r.y1 - r.y0 - want * z).abs() <= 0.6 && (r.y0 - top).abs() <= 0.6,
+                "{zoom}%: {} spans {}..{}, CSS {top}..{}",
+                names[k],
+                r.y0,
+                r.y1,
+                top + want * z
+            );
+            top += want * z;
+        }
+        keys(cx, &fx, "escape");
+    }
+}

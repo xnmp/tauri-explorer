@@ -19,19 +19,21 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::dialog::Span;
+use crate::domain::dialog::{Span, NORMAL_LINE};
 use crate::domain::git::{
     self as git, branch_label, can_commit, commit_request, diff_follow, discard_outcome,
     discard_prompt, folder_actions, item_count, op_abort, op_label, row_actions, section_actions,
     section_paths, split_path, trash_text, DiffFollow, DiffOp, RowAction, Section,
 };
+use crate::domain::row_window::Rows;
 use crate::domain::theme::Rgba;
 use crate::domain::wire;
 use crate::model::git::{self as model, DiffTarget, ScmState};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt};
+use crate::ui::frac_rows;
 use crate::ui::pane::ToastKind;
-use crate::ui::theme::Tokens;
+use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
 /// Default panel width (`SCM_PANEL_WIDTH.default`).
@@ -46,6 +48,31 @@ const MESSAGE_TEXT: f32 = 13.0;
 /// text's centre falls where the WebView's first line centres (9 + ~8).
 const MESSAGE_PAD_X: f32 = 2.0;
 const MESSAGE_PAD_Y: f32 = 4.0;
+
+/// One line of the changed-files list: a section's header, a flat row
+/// (its section's entries and the row's index) or a tree folder or file.
+/// The list is one column of these at WebKit's fractional pitch, built
+/// only where the view meets it (`ui::frac_rows`, `PX3-N7`).
+enum ScmLine {
+    Header {
+        section: Section,
+        entries: Rc<[git::GitFileEntry]>,
+        expanded: bool,
+    },
+    Flat(Section, Rc<[git::GitFileEntry]>, usize),
+    Tree(Section, git::ScmTreeRow),
+}
+
+impl ScmLine {
+    /// Its tree depth: rows of the flat list and headers sit at 0.
+    fn depth(&self) -> usize {
+        match self {
+            ScmLine::Tree(_, git::ScmTreeRow::Folder { depth, .. })
+            | ScmLine::Tree(_, git::ScmTreeRow::File { depth, .. }) => *depth,
+            _ => 0,
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum ScmEvent {
@@ -199,6 +226,7 @@ impl ScmPanel {
             "down" | "up" => {
                 cx.stop_propagation();
                 if self.state.step_selection(tree, e.keystroke.key == "down") {
+                    self.reveal_selected(tree, cx);
                     cx.notify();
                 }
             }
@@ -925,24 +953,145 @@ impl ScmPanel {
             .into_any_element()
     }
 
-    fn render_section(
-        &self,
-        section: Section,
-        tree: bool,
-        tk: &Tokens,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    /// The selected row scrolled into view as `row.focus()` does
+    /// (`ScmSidebarView.svelte:151`): the least scroll that shows it,
+    /// in the scroller as last laid out.
+    fn reveal_selected(&self, tree: bool, cx: &App) {
+        let Some((section, path)) = self.state.selected().cloned() else {
+            return;
+        };
+        let mut lines = Vec::new();
+        for s in Section::ALL {
+            self.section_lines(s, tree, &mut lines);
+        }
+        let Some(k) = lines.iter().position(|(line, _)| match line {
+            ScmLine::Flat(s, entries, i) => *s == section && entries[*i].path == path,
+            ScmLine::Tree(s, git::ScmTreeRow::File { entry, .. }) => {
+                *s == section && entry.path == path
+            }
+            _ => false,
+        }) else {
+            return;
+        };
+        let heights: Vec<f32> = lines.iter().map(|(_, h)| *h).collect();
+        let rows = Rows::new(&heights);
+        let z = Tokens::get(cx).scale;
+        let view = f32::from(self.scroll.bounds().size.height) / z;
+        if view <= 0. {
+            return;
+        }
+        let current = frac_rows::scroll_top(&self.scroll, rows.total(), view, z);
+        // The row itself, not the list padding under it.
+        let top = rows.top(k);
+        frac_rows::reveal(&self.scroll, current, view, top, top + git::SCM_LINE, z);
+    }
+
+    /// The lines of `section` (none for an empty section that hides),
+    /// appended to `out` with their heights: its header, then, when it is
+    /// expanded, its rows (flat) or its folders and files (tree), each
+    /// with the `.row-list` padding of the lists that end under it
+    /// ([`git::scm_section_heights`], `PX3-N7`).
+    fn section_lines(&self, section: Section, tree: bool, out: &mut Vec<(ScmLine, f32)>) {
         let rows = self.state.rows(section);
         if rows.is_empty() && !section.always_shown() {
-            return None;
+            return;
         }
         let expanded = self.state.expanded(section);
+        let entries: Rc<[git::GitFileEntry]> = rows.into_iter().cloned().collect();
+        let body: Vec<ScmLine> = if !expanded {
+            Vec::new()
+        } else if tree {
+            let collapsed = self.state.collapsed_folders();
+            let filtering = git::scm_filter_active(&self.state.filter);
+            git::scm_tree_rows(&entries, &collapsed, filtering)
+                .into_iter()
+                .map(|row| ScmLine::Tree(section, row))
+                .collect()
+        } else {
+            (0..entries.len())
+                .map(|i| ScmLine::Flat(section, entries.clone(), i))
+                .collect()
+        };
+        let depths: Vec<usize> = body.iter().map(ScmLine::depth).collect();
+        let heights = git::scm_section_heights(expanded, &depths);
+        let header = ScmLine::Header {
+            section,
+            entries,
+            expanded,
+        };
+        out.extend(std::iter::once(header).chain(body).zip(heights));
+    }
+
+    /// One line in its `height` slot (a share of the list's column): the
+    /// 22px header or row at the slot's top, the slot's rest the padding
+    /// of the lists that end under it. Rows sit in `.row-list`'s 4px side
+    /// padding, tree rows another 4px in from the right per nested list.
+    fn render_line(
+        &self,
+        line: &ScmLine,
+        line_h: f32,
+        height: DefiniteLength,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let row_h = relative(git::SCM_LINE / line_h);
+        let slot = div().w_full().flex_none().h(height).flex().flex_col();
+        let slot = match line {
+            ScmLine::Header {
+                section,
+                entries,
+                expanded,
+            } => slot.child(self.render_header(*section, entries, *expanded, row_h, tk, cx)),
+            ScmLine::Flat(section, entries, i) => slot
+                .px(tk.px(git::SCM_LIST_END))
+                .child(self.render_row(*section, &entries[*i], None, row_h, tk, cx)),
+            ScmLine::Tree(section, row) => {
+                let el = match row {
+                    git::ScmTreeRow::Folder {
+                        depth,
+                        name,
+                        dir,
+                        paths,
+                        expanded,
+                    } => self.render_folder(
+                        *section,
+                        *depth,
+                        name,
+                        dir,
+                        paths.clone(),
+                        *expanded,
+                        row_h,
+                        tk,
+                        cx,
+                    ),
+                    git::ScmTreeRow::File { depth, entry } => {
+                        self.render_row(*section, entry, Some(*depth), row_h, tk, cx)
+                    }
+                };
+                slot.pl(tk.px(git::SCM_LIST_END))
+                    .pr(tk.px(git::SCM_LIST_END * (line.depth() + 1) as f32))
+                    .child(el)
+            }
+        };
+        slot.into_any_element()
+    }
+
+    /// `.section-header`: 22px, 11px bold uppercase secondary text, a 10px
+    /// tertiary chevron and the count in a pill; a click folds the section.
+    fn render_header(
+        &self,
+        section: Section,
+        owned: &[git::GitFileEntry],
+        expanded: bool,
+        height: DefiniteLength,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let key = section.key();
-        let owned: Vec<git::GitFileEntry> = rows.into_iter().cloned().collect();
         let header_actions: Vec<AnyElement> = section_actions(section)
             .iter()
             .filter_map(|action| {
-                let paths = section_paths(section, &owned, *action);
+                let paths = section_paths(section, owned, *action);
                 (!paths.is_empty()).then(|| {
                     let id = format!("scm-{}-all-{key}", action.key());
                     self.action_button(id, *action, section, paths, false, tk, cx)
@@ -950,9 +1099,7 @@ impl ScmPanel {
             })
             .collect();
         let hover = tk.c(|t| t.hover);
-        // `.section-header`: 22px, 11px bold uppercase secondary text, a
-        // 10px tertiary chevron and the count in a pill.
-        let header = div()
+        div()
             .id(SharedString::from(format!("scm-section-{key}")))
             .test_support()
             .relative()
@@ -961,7 +1108,8 @@ impl ScmPanel {
             .items_center()
             .gap(tk.px(4.))
             .px(tk.px(8.))
-            .h(tk.px(22.))
+            .flex_none()
+            .h(height)
             .text_size(tk.px(11.))
             .font_weight(FontWeight::BOLD)
             .text_color(tk.c(|t| t.text_secondary))
@@ -1000,50 +1148,8 @@ impl ScmPanel {
                     false,
                     tk,
                 ))
-            });
-        let rows_el = expanded.then(|| {
-            let lines: Vec<AnyElement> = if tree {
-                let collapsed = self.state.collapsed_folders();
-                let filtering = git::scm_filter_active(&self.state.filter);
-                git::scm_tree_rows(&owned, &collapsed, filtering)
-                    .into_iter()
-                    .map(|line| match line {
-                        git::ScmTreeRow::Folder {
-                            depth,
-                            name,
-                            dir,
-                            paths,
-                            expanded,
-                        } => {
-                            self.render_folder(section, depth, &name, &dir, paths, expanded, tk, cx)
-                        }
-                        git::ScmTreeRow::File { depth, entry } => {
-                            self.render_row(section, &entry, Some(depth), tk, cx)
-                        }
-                    })
-                    .collect()
-            } else {
-                owned
-                    .iter()
-                    .map(|row| self.render_row(section, row, None, tk, cx))
-                    .collect()
-            };
-            // `.row-list { padding: 0 4px 4px }`.
-            div()
-                .flex()
-                .flex_col()
-                .px(tk.px(4.))
-                .pb(tk.px(4.))
-                .children(lines)
-        });
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .child(header)
-                .children(rows_el)
-                .into_any_element(),
-        )
+            })
+            .into_any_element()
     }
 
     /// `.depth-guide`: a 1px divider line per level, at `i * 12 + 10`.
@@ -1074,6 +1180,7 @@ impl ScmPanel {
         dir: &str,
         paths: Vec<String>,
         expanded: bool,
+        height: DefiniteLength,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1113,7 +1220,8 @@ impl ScmPanel {
             .flex()
             .items_center()
             .gap(tk.px(4.))
-            .h(tk.px(22.))
+            .flex_none()
+            .h(height)
             .pl(tk.px(depth as f32 * 12. + 4.))
             .pr(tk.px(8.))
             .rounded(tk.px(4.))
@@ -1165,6 +1273,7 @@ impl ScmPanel {
         section: Section,
         row: &git::GitFileEntry,
         depth: Option<usize>,
+        height: DefiniteLength,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1230,7 +1339,8 @@ impl ScmPanel {
                 Some(depth) => d.pl(tk.px(depth as f32 * 12. + 4.)).pr(tk.px(8.)),
                 None => d.px(tk.px(8.)),
             })
-            .h(tk.px(22.))
+            .flex_none()
+            .h(height)
             .rounded(tk.px(4.))
             .text_size(tk.px(13.))
             .map(|d| match fill {
@@ -1792,9 +1902,11 @@ impl Render for ScmPanel {
                 &tk,
             )
         } else {
+            // `ScmPanel.svelte:58`: the panel's surface over the pane, as
+            // CSS paints it (`DLGPOS-R1`); transparent under a material.
             base.border_r_1()
                 .border_color(tk.c(|t| t.divider))
-                .bg(tk.c(|t| t.card_secondary))
+                .bg(hsla(lt.scm.fill))
         };
         // `.empty-state`: 48px 20px padding, 12px apart, a 13px semibold
         // title over a 12px tertiary hint.
@@ -1867,10 +1979,23 @@ impl Render for ScmPanel {
             );
         }
         let tree = AppState::get(cx).settings.scm_tree_view;
-        let sections: Vec<AnyElement> = Section::ALL
-            .iter()
-            .filter_map(|s| self.render_section(*s, tree, &tk, cx))
-            .collect();
+        let mut lines = Vec::new();
+        for section in Section::ALL {
+            self.section_lines(section, tree, &mut lines);
+        }
+        let heights: Vec<f32> = lines.iter().map(|(_, h)| *h).collect();
+        let rows = Rows::new(&heights);
+        // The rows the window can show: its height this frame bounds the
+        // scroller's. The scroller's own bounds are the previous layout's,
+        // so a window that just grew left the list blank below its old
+        // height until something redrew it.
+        let view = f32::from(window.viewport_size().height) / tk.scale;
+        let top = frac_rows::scroll_top(&self.scroll, rows.total(), view, tk.scale);
+        let shown = rows.window(top, view, frac_rows::OVERSCAN);
+        let this = &*self;
+        let list = frac_rows::column(&rows, shown, &tk, |k, height| {
+            this.render_line(&lines[k].0, lines[k].1, height, &tk, cx)
+        });
         let pending = self.state.pending_count();
         let visible: usize = Section::ALL.iter().map(|s| self.state.rows(*s).len()).sum();
         let empty = git::scm_empty_state(pending, visible, &self.state.filter);
@@ -1904,7 +2029,15 @@ impl Render for ScmPanel {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(Input::new(&self.filter).appearance(false).small()),
+                        // `.scm-filter-input`: 12px on a `normal` line,
+                        // the type at its exact zoomed size (`PX3-N7`).
+                        .child(
+                            Input::new(&self.filter)
+                                .appearance(false)
+                                .small()
+                                .text_size(px(12. * tk.scale))
+                                .line_height(relative(NORMAL_LINE)),
+                        ),
                 )
         });
         let no_match = (empty == git::ScmEmpty::NoMatch).then(|| {
@@ -1926,11 +2059,12 @@ impl Render for ScmPanel {
             .child(
                 div()
                     .id("scm-sections")
+                    .test_support()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(sections)
+                    .child(list)
                     .children(no_match)
                     .when(clean, |d| {
                         d.child(

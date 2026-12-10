@@ -103,8 +103,24 @@ impl ThemeList {
     }
 }
 
+/// A `.theme-item`'s height in design px (`ThemePicker.svelte:285-315`):
+/// 10px padding round the name's 21px line (14px at the page's 1.5),
+/// `.theme-info`'s 2px gap and the description's `lines` 18px lines (12px
+/// at 1.5). The description's span is there even when empty, so the gap
+/// stays: a theme without one is 43px, one line 61, two 79.
+pub fn row_height(description_lines: usize) -> f32 {
+    10. + 14. * 1.5 + 2. + 12. * 1.5 * description_lines as f32 + 10.
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_row_grows_with_its_descriptions_lines() {
+        assert_eq!(super::row_height(0), 43.);
+        assert_eq!(super::row_height(1), 61.);
+        assert_eq!(super::row_height(2), 79.);
+    }
+
     use super::*;
 
     fn list(n: usize) -> ThemeList {

@@ -88,6 +88,10 @@ fn repo() -> (TempDir, PathBuf) {
 
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let (dir, root) = repo();
+    fixture_in(cx, dir, root)
+}
+
+fn fixture_in(cx: &mut TestAppContext, dir: TempDir, root: PathBuf) -> Fixture {
     let start = s(&root);
     let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
@@ -788,4 +792,328 @@ fn the_filter_and_message_placeholders_take_their_css_colour(cx: &mut TestAppCon
         assert_eq!(filter, tertiary, "{theme}: the filter");
         assert_eq!(message, tertiary, "{theme}: the commit message");
     }
+}
+
+/// `DLGPOS-R1`: the panel's ground is `ScmPanel.svelte:58`'s `background:
+/// var(--scm-panel-surface, var(--background-card))` (the surface is unset
+/// without a window material), painted over the pane as CSS does: the
+/// pane's card, not the sidebar's `--background-card-secondary`. The
+/// parity run measured the WebView's ground #202030 against GPUI's
+/// #1d1d2c, which also put the filter and message fills off.
+#[gpui_kit::test]
+fn the_scm_panel_ground_is_the_background_card(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for theme in ["light", "dark"] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme.into()));
+        settle(cx, &fx);
+        let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+        assert_ne!(t.card, t.card_secondary, "{theme}: the two tokens differ");
+        let panel_box = bounds_of(cx, &fx, "scm-panel").expect("panel");
+        // Below the last section, clear of every row: the bare ground.
+        let at = gpui_kit::point(
+            f32::from(panel_box.left()) + 24.0,
+            f32::from(panel_box.bottom()) - 24.0,
+        );
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        assert_eq!(
+            common::paint::top_paint(&quads, scale, at),
+            Some(common::paint::Paint::Solid(explorer_gpui::ui::theme::hsla(
+                t.card
+            ))),
+            "{theme}: the panel paints --background-card"
+        );
+    }
+}
+
+// ── Row pitch (PX3-N7) ───────────────────────────────────────────────────
+
+fn rect_of(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> common::layout::Rect {
+    let id = id.to_string();
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        common::layout::Rect::of(w.find(id).bounds())
+    })
+    .unwrap()
+}
+
+/// `PX3-N7`, `ScmSection.svelte`: headers and rows are 22px, and every
+/// list that ends leaves its `.row-list` 4px under its last row (the
+/// section's own, and in the tree view each nested `.tree-list`, which
+/// also insets its rows 4px from the right). WebKit steps 30.8px at 140%
+/// where the native list rounded each row to 31 and dropped the list
+/// ends, 10px short by the 9th row. Offsets are from STAGED CHANGES' top.
+#[gpui_kit::test]
+fn the_change_list_steps_webkits_row_pitch(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let flat: &[(&str, f32, f32)] = &[
+        ("scm-section-staged", 0., 0.),
+        ("scm-row-staged-src/App.tsx", 22., 4.),
+        ("scm-section-changes", 48., 0.),
+        ("scm-row-changes-README.md", 70., 4.),
+        ("scm-row-changes-src/index.css", 92., 4.),
+        ("scm-section-untracked", 118., 0.),
+        ("scm-row-untracked-logo.svg", 140., 4.),
+        ("scm-row-untracked-notes.txt", 162., 4.),
+        ("scm-row-untracked-todo.md", 184., 4.),
+    ];
+    let tree: &[(&str, f32, f32)] = &[
+        ("scm-section-staged", 0., 0.),
+        ("scm-folder-staged-src", 22., 4.),
+        ("scm-row-staged-src/App.tsx", 44., 8.),
+        ("scm-section-changes", 74., 0.),
+        ("scm-folder-changes-src", 96., 4.),
+        ("scm-row-changes-src/index.css", 118., 8.),
+        ("scm-row-changes-README.md", 144., 4.),
+        ("scm-section-untracked", 170., 0.),
+        ("scm-row-untracked-logo.svg", 192., 4.),
+        ("scm-row-untracked-notes.txt", 214., 4.),
+        ("scm-row-untracked-todo.md", 236., 4.),
+    ];
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.;
+        for (mode, lines) in [("flat", flat), ("tree", tree)] {
+            let is_tree = mode == "tree";
+            cx.update(|cx| AppState::update_settings(cx, |s| s.scm_tree_view = is_tree));
+            settle(cx, &fx);
+            let origin = rect_of(cx, &fx, "scm-section-staged");
+            for &(id, top, right) in lines {
+                let r = rect_of(cx, &fx, id);
+                let want = origin.y0 + top * z;
+                assert!(
+                    (r.y0 - want).abs() <= 0.6,
+                    "{zoom}% {mode}: {id} starts {} below STAGED CHANGES, CSS {}",
+                    r.y0 - origin.y0,
+                    top * z
+                );
+                assert!(
+                    (r.y1 - r.y0 - 22. * z).abs() <= 0.6,
+                    "{zoom}% {mode}: {id} is {} tall, CSS {}",
+                    r.y1 - r.y0,
+                    22. * z
+                );
+                assert!(
+                    (origin.x1 - r.x1 - right * z).abs() <= 0.6,
+                    "{zoom}% {mode}: {id} stops {} inside the header's right, CSS {}",
+                    origin.x1 - r.x1,
+                    right * z
+                );
+            }
+        }
+    }
+}
+
+/// `PX3-N7`, `.scm-filter-input`: 12px type on a `normal` line, which
+/// WebKit sets in whole device pixels (15px at 100%, 20 at 140%). The
+/// native field took the kit's 14px small input (a 17px line, and a
+/// "Filter files" placeholder 88px wide where the WebView's is 77).
+#[gpui_kit::test]
+fn the_filter_field_types_12px_on_its_normal_line(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for (zoom, want) in [(100u32, 15f32), (140, 20.)] {
+        set_zoom(cx, &fx, zoom);
+        let p = panel(cx, &fx);
+        let line = p
+            .read_with(cx, |p, cx| p.filter_input().read(cx).line_height())
+            .expect("the filter is laid out");
+        assert!(
+            (f32::from(line) - want).abs() <= 0.05,
+            "{zoom}%: the filter's line is {line:?}, CSS {want}"
+        );
+    }
+}
+
+/// `PX3-N7` windowing: 2000 untracked files build only the rows the list
+/// shows and the overscan, at the top and wheeled to the middle, those
+/// rows cover the view, and they keep WebKit's pitch with no drift. A
+/// frame costs the view, not the change list.
+#[gpui_kit::test]
+fn a_long_change_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let n = 2000;
+    let fx = untracked_fixture(cx, n);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.;
+        let check = |cx: &mut TestAppContext, what: &str| {
+            let (view, built) = cx
+                .update_window(fx.handle, |_, w, cx| {
+                    w.render_frame(cx);
+                    let view = common::layout::Rect::of(w.find("scm-sections").bounds());
+                    let built: Vec<(usize, common::layout::Rect)> = (0..n)
+                        .filter_map(|i| {
+                            w.try_find(format!("scm-row-untracked-f{i:04}.txt"))
+                                .map(|e| (i, common::layout::Rect::of(e.bounds())))
+                        })
+                        .collect();
+                    (view, built)
+                })
+                .unwrap();
+            let pitch = 22. * z;
+            // The window's 900px bound the list's view (its height this
+            // frame), plus a partial row each end and the overscan.
+            let bound = (900. / pitch).ceil() as usize + 2 + 2 * 3;
+            assert!(
+                !built.is_empty() && built.len() <= bound,
+                "{zoom}%, {what}: {} rows built of {n} (bound {bound})",
+                built.len()
+            );
+            // Above the first file at the top sit the empty Staged and
+            // Changes sections and Untracked's header.
+            let from = if what == "at the top" {
+                built[0].1.y0
+            } else {
+                view.y0
+            };
+            for y in [from + 1., (view.y0 + view.y1) / 2., view.y1 - 1.] {
+                assert!(
+                    built.iter().any(|(_, r)| r.y0 <= y && r.y1 > y),
+                    "{zoom}%, {what}: a row covers y{y}: {built:?}"
+                );
+            }
+            let (first, top) = (built[0].0, built[0].1.y0);
+            for (i, r) in &built {
+                let want = top + (i - first) as f32 * pitch;
+                assert!(
+                    (r.y0 - want).abs() <= 0.6,
+                    "{zoom}%, {what}: row {i} at {}, {want} at WebKit's pitch",
+                    r.y0
+                );
+            }
+            built[0].0
+        };
+        assert_eq!(
+            check(cx, "at the top"),
+            0,
+            "{zoom}%: the list opens at its top"
+        );
+        let centre = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.find("scm-sections").bounds().center()
+            })
+            .unwrap();
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_event(
+            gpui_kit::ScrollEvent {
+                position: centre,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-20000. * z))),
+                ..Default::default()
+            },
+        );
+        settle(cx, &fx);
+        let first = check(cx, "wheeled down");
+        assert!(first > 500, "{zoom}%: the wheel moved the list ({first})");
+        // What a frame costs here, for the report (debug build).
+        let started = std::time::Instant::now();
+        for _ in 0..10 {
+            cx.update_window(fx.handle, |_, w, _| w.refresh()).unwrap();
+            cx.run_until_parked();
+        }
+        eprintln!(
+            "{zoom}%: {n} changed files, {:.2} ms a frame",
+            started.elapsed().as_secs_f64() * 100.
+        );
+        // Back to the top for the next zoom.
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_event(
+            gpui_kit::ScrollEvent {
+                position: centre,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(1e6))),
+                ..Default::default()
+            },
+        );
+        settle(cx, &fx);
+    }
+}
+
+/// A repository with `n` untracked files `f0000.txt`... at its root.
+fn untracked_fixture(cx: &mut TestAppContext, n: usize) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("README.md"), "readme\n").unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "init"]);
+    for i in 0..n {
+        fs::write(root.join(format!("f{i:04}.txt")), "u\n").unwrap();
+    }
+    fixture_in(cx, dir, root)
+}
+
+/// The untracked rows built now, with their bounds, and the list's view.
+fn built_untracked(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    n: usize,
+    draw: bool,
+) -> (common::layout::Rect, Vec<(usize, common::layout::Rect)>) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        if draw {
+            w.render_frame(cx);
+        }
+        let view = common::layout::Rect::of(w.find("scm-sections").bounds());
+        let built = (0..n)
+            .filter_map(|i| {
+                w.try_find(format!("scm-row-untracked-f{i:04}.txt"))
+                    .map(|e| (i, common::layout::Rect::of(e.bounds())))
+            })
+            .collect();
+        (view, built)
+    })
+    .unwrap()
+}
+
+/// Batch FRAC review: the frame right after the window grows builds rows
+/// to the list's new bottom. It sized the window of rows from the
+/// scroller's previous layout, so a maximise left the list blank below
+/// the old height until something else redrew.
+#[gpui_kit::test]
+fn the_first_frame_after_the_window_grows_fills_the_list(cx: &mut TestAppContext) {
+    let n = 400;
+    let fx = untracked_fixture(cx, n);
+    let vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(size(px(1400.), px(500.)));
+    settle(cx, &fx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1400.), px(1600.)));
+    // The frame the resize drew, nothing settled or redrawn.
+    let (view, built) = built_untracked(cx, &fx, n, false);
+    assert!(view.y1 > 1400., "the list grew: {view:?}");
+    let bottom = built.iter().map(|(_, r)| r.y1).fold(0., f32::max);
+    assert!(
+        bottom >= view.y1 - 1.,
+        "rows reach the list's bottom y{}: they end at y{bottom}",
+        view.y1
+    );
+}
+
+/// Batch FRAC review: Up and Down move the selection and scroll its row
+/// into view (`ScmSidebarView.svelte:151` focuses it, which scrolls the
+/// least that shows it), so a windowed row is built where it is selected.
+#[gpui_kit::test]
+fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
+    let n = 300;
+    let fx = untracked_fixture(cx, n);
+    click(cx, &fx, "scm-row-untracked-f0000.txt");
+    for _ in 0..80 {
+        cx.simulate_keystrokes(fx.handle, "down");
+    }
+    settle(cx, &fx);
+    let p = panel(cx, &fx);
+    let selected = p.read_with(cx, |p, _| {
+        p.state().selected().map(|(_, path)| path.clone())
+    });
+    assert_eq!(selected.as_deref(), Some("f0080.txt"));
+    let (view, built) = built_untracked(cx, &fx, n, true);
+    let row = built
+        .iter()
+        .find(|(i, _)| *i == 80)
+        .map(|(_, r)| *r)
+        .unwrap_or_else(|| {
+            panic!(
+                "f0080.txt is built: {:?}",
+                built.iter().map(|b| b.0).collect::<Vec<_>>()
+            )
+        });
+    assert!(
+        row.y0 >= view.y0 - 0.5 && row.y1 <= view.y1 + 0.5,
+        "the selected row {row:?} is inside the list {view:?}"
+    );
 }

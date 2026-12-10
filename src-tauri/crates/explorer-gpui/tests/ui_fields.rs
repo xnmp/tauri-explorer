@@ -67,8 +67,10 @@ fn css_height(field: Field, rows: usize) -> f32 {
         (Field::SettingsSearch, _) => 10. + normal(13.) + 2.,
         // `.search-input`: 8px 12px (`KeybindingsSettings.svelte:354`).
         (Field::KeybindingsSearch, _) => 16. + normal(13.) + 2.,
-        // `.plugins-search`: 6px 8px (`PluginsDialog.svelte:49`).
-        (Field::PluginsSearch, _) => 12. + normal(13.) + 2.,
+        // `.plugins-search`: 6px 8px and `font: inherit`, so the page's
+        // `line-height: 1.5` (`PluginsDialog.svelte:49`): 6 + 19.5 + 6 and
+        // 1px edges, 33.5px (the WebView's 46px at 140%, `PX2-N16`).
+        (Field::PluginsSearch, _) => 33.5,
     }
 }
 
@@ -469,6 +471,51 @@ fn each_fields_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
             assert!(
                 !same(got, hsla(t.text_secondary)),
                 "{name}: {field:?}: not the kit's muted colour"
+            );
+        }
+    }
+}
+
+/// The one-line fields whose height is their padding, line and edges, as
+/// (padding top + bottom, type size or `None` for the page's 13px at its
+/// 1.5 line): WebKit lays the `normal` line in whole device pixels and
+/// floors each 1px edge to the device grid (at least one pixel).
+const LINE_BOXES: &[(Field, f32, Option<f32>)] = &[
+    (Field::GraphPrompt, 12., Some(14.)),
+    (Field::PluginPrompt, 20., Some(14.)),
+    (Field::PluginSetting, 12., Some(13.)),
+    (Field::BranchFilter, 8., Some(14.)),
+    (Field::Report, 18., None),
+    (Field::TabRename, 4., Some(12.)),
+    (Field::SettingsSearch, 10., Some(13.)),
+    (Field::KeybindingsSearch, 16., Some(13.)),
+    (Field::PluginsSearch, 12., None),
+];
+
+/// Batch FRAC review: each one-line field is WebKit's height to within
+/// half a pixel at every zoom the shell offers, not only 100% and 150%.
+#[gpui_kit::test]
+fn one_line_fields_are_webkits_height_at_fractional_zooms(cx: &mut TestAppContext) {
+    let fx = open(cx);
+    set(cx, &fx, |v| v.width = 360.);
+    for zoom in [90f32, 100., 110., 125., 133., 140., 175.] {
+        use_theme(cx, &fx, LIGHT, zoom);
+        let z = zoom / 100.;
+        let edge = z.floor().max(1.);
+        for &(field, pad, normal) in LINE_BOXES {
+            let line = match normal {
+                Some(size) => (size * 1.2109375 * z).round(),
+                None => 13. * 1.5 * z,
+            };
+            let want = pad * z + line + 2. * edge;
+            let i = FIELDS
+                .iter()
+                .position(|(f, rows)| *f == field && *rows == 1)
+                .unwrap();
+            let h = Rect::of(bounds(cx, &fx, id(i))).height();
+            assert!(
+                (h - want).abs() <= 0.5,
+                "{zoom}%: {field:?} is {h} tall, WebKit {want}"
             );
         }
     }

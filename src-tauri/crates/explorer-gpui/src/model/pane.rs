@@ -108,6 +108,10 @@ pub struct PaneState {
     /// Folders sorted by Length or Date opened (`domain::meta_sort`):
     /// these win over `sort_by_dir` for their folder.
     meta_sort_by_dir: HashMap<String, (MetaField, SortDirection)>,
+    /// The sort the pane shows now, carried into a folder with no saved
+    /// sort (the WebView's one `sortBy`/`sortAscending`, which a load
+    /// overrides only from `getSortPref`; DV2-R1).
+    carried: SortPref,
     /// The listing's indices in that order, once the pane supplied the
     /// values ([`Self::set_meta_values`]); `None` shows the listing's own.
     meta_order: Option<Vec<u32>>,
@@ -168,6 +172,7 @@ impl PaneState {
             error: None,
             sort_by_dir: HashMap::new(),
             meta_sort_by_dir: HashMap::new(),
+            carried: SortPref::default(),
             meta_order: None,
             manual_hidden: Arc::default(),
             show_manually_hidden: false,
@@ -201,6 +206,7 @@ impl PaneState {
         pane.view = source.view;
         pane.sort_by_dir = source.sort_by_dir.clone();
         pane.meta_sort_by_dir = source.meta_sort_by_dir.clone();
+        pane.carried = source.carried;
         pane.miller = source.miller;
         pane.row_metrics = source.row_metrics;
         pane.tile_layout = source.tile_layout;
@@ -486,6 +492,7 @@ impl PaneState {
         self.meta_sort_by_dir.remove(&path);
         self.meta_order = None;
         self.sort_by_dir.insert(self.path().to_string(), spec);
+        self.carried = SortPref::field(spec);
         self.reproject();
         self.rebuild_positions();
         self.rebuild_tree();
@@ -503,6 +510,7 @@ impl PaneState {
     /// Adopts the folder's remembered sort (`getSortPref` as a listing
     /// lands). The listing on screen re-sorts only when it is this folder's.
     pub fn restore_sort(&mut self, pref: SortPref) {
+        self.carried = pref;
         if self.sort_pref() == pref {
             return;
         }
@@ -532,6 +540,12 @@ impl PaneState {
         }
     }
 
+    /// The sort a listing of this folder takes as it lands: its saved one,
+    /// else the pane's current sort (DV2-R1, `getSortPref` misses).
+    pub fn adopt_sort(&mut self, saved: Option<SortPref>) {
+        self.restore_sort(saved.unwrap_or(self.carried));
+    }
+
     /// [`Self::click_sort`] for Length or Date opened. The order follows
     /// once the pane supplies the values ([`Self::set_meta_values`]).
     pub fn click_meta_sort(&mut self, field: MetaField) {
@@ -541,6 +555,7 @@ impl PaneState {
         };
         self.meta_sort_by_dir
             .insert(self.path().to_string(), (field, direction));
+        self.carried = SortPref::meta(field, direction);
         self.meta_order = None;
         self.reproject();
         self.rebuild_positions();

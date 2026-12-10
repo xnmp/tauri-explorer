@@ -64,6 +64,13 @@ pub struct SortPref {
     pub direction: SortDirection,
 }
 
+/// Name ascending, a new pane's sort (`SortSpec::default`).
+impl Default for SortPref {
+    fn default() -> Self {
+        Self::field(SortSpec::default())
+    }
+}
+
 impl SortPref {
     pub fn field(spec: SortSpec) -> Self {
         Self {

@@ -335,3 +335,32 @@ fn another_panes_sort_is_adopted_on_the_next_read(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_eq!(names(cx, &fx), SIZE_ASC);
 }
+
+/// DV2-R1 (`explorer.svelte.ts` publish: `getSortPref` misses, so the
+/// pane's `sortBy` stands): a folder with no saved sort opens in the
+/// pane's current sort, here Size descending carried from Documents; one
+/// with a saved sort takes its own.
+#[gpui_kit::test]
+fn a_folder_without_a_saved_sort_keeps_the_panes_sort(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| None);
+    let project = fx.docs.join("project");
+    for (name, kb) in [("a-small.bin", 1), ("b-big.bin", 64), ("c-mid.bin", 8)] {
+        fs::write(project.join(name), vec![b'x'; kb * 1024]).unwrap();
+    }
+    click(cx, &fx, "col-Size");
+    click(cx, &fx, "col-Size");
+    assert_eq!(names(cx, &fx), SIZE_DESC);
+    navigate(cx, &fx, &project);
+    assert_eq!(
+        names(cx, &fx),
+        ["b-big.bin", "c-mid.bin", "a-small.bin"],
+        "the pane's sort carries into a folder without one"
+    );
+    // A saved sort still wins: Name ascending saved for project, then
+    // Documents (Size descending) and back.
+    click(cx, &fx, "col-Name");
+    navigate(cx, &fx, &fx.docs.clone());
+    assert_eq!(names(cx, &fx), SIZE_DESC, "Documents keeps its own");
+    navigate(cx, &fx, &project);
+    assert_eq!(names(cx, &fx), ["a-small.bin", "b-big.bin", "c-mid.bin"]);
+}

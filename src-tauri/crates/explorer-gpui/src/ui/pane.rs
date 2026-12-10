@@ -767,7 +767,9 @@ impl PaneView {
     /// `saveSortPref`: the folder's sort outlives navigation and restarts.
     fn remember_sort(&mut self, cx: &mut Context<Self>) {
         let (path, pref) = (self.state.path().to_string(), self.state.sort_pref());
-        AppState::update_store(cx, |s| s.sort_prefs.set(&path, pref));
+        // Written off the UI thread, once per effect cycle: a header click
+        // must not wait on the disk.
+        AppState::update_store_soon(cx, |s| s.sort_prefs.set(&path, pref));
     }
 
     // ── Loading & watching ─────────────────────────────────────────────────
@@ -794,14 +796,11 @@ impl PaneView {
         let LoadRequest { ticket, path } = request;
         // The folder's remembered sort orders the listing as it lands
         // (`getSortPref` on each load), so another pane's or window's
-        // choice is adopted at the next read (RM-21).
-        if let Some(pref) = AppState::get(cx)
-            .store
-            .sort_prefs
-            .get(&path)
-            .filter(|_| path == self.state.path())
-        {
-            self.state.restore_sort(pref);
+        // choice is adopted at the next read (RM-21); a folder without one
+        // keeps the pane's sort (DV2-R1).
+        if path == self.state.path() {
+            let saved = AppState::get(cx).store.sort_prefs.get(&path);
+            self.state.adopt_sort(saved);
         }
         if self.cadence.0 != path {
             self.cadence = (path.clone(), Cadence::default());
@@ -4498,7 +4497,8 @@ impl PaneView {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8L10 13" stroke="{text}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
             ),
         };
-        let hover = tk.c(|t| t.control_fill_secondary);
+        // `.go-up-button:hover`: `--subtle-fill-secondary`.
+        let hover = tk.c(|t| t.hover);
         div()
             .id("empty-state")
             .test_support()
@@ -4788,8 +4788,6 @@ fn name_rgba(
     }
 }
 
-/// The Git status chip (`GitStatusBadge.svelte`): the letter on a 14% tint
-/// of its tone, outlined for conflicts. Ignored entries have none.
 /// `.clipboard-badge`: a 16px square with 3px corners in the accent (the
 /// caution colour for a Cut), its 10px copy or cut glyph in the on-accent
 /// text colour, at the end of a Details name cell.
@@ -4827,6 +4825,8 @@ fn clipboard_badge(path: &str, cut: bool, tk: &Tokens) -> AnyElement {
         .into_any_element()
 }
 
+/// The Git status chip (`GitStatusBadge.svelte`): the letter on a 14% tint
+/// of its tone, outlined for conflicts. Ignored entries have none.
 fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
     let git = texts.git?;
     let letter = git.letter?;

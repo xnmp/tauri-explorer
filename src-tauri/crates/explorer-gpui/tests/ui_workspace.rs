@@ -4252,3 +4252,36 @@ fn an_empty_folder_shows_the_webviews_empty_state_and_go_back_returns(cx: &mut T
     settle(cx, &fx);
     assert_eq!(path(cx, &fx), s(&fx.root), "back, not up to beta");
 }
+
+/// DV-P4: `.go-up-button:hover` fills the pill with `--subtle-fill-secondary`
+/// (the theme's hover fill), not the control's own secondary fill.
+#[gpui_kit::test]
+fn the_empty_states_go_back_pill_takes_the_hover_fill(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("beta").join("void");
+    fs::create_dir(&empty).unwrap();
+    let typed = s(&empty);
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&typed, cx))
+    });
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.hover("go-back", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let button = found(cx, &fx, "go-back").expect("Go back");
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    // Inside the pill, clear of its border and its chevron.
+    let probe = gpui_kit::point(
+        f32::from(button.right()) - 4.,
+        f32::from(button.top()) + f32::from(button.size.height) / 2.,
+    );
+    let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
+    match common::paint::top_paint(&quads, scale, probe) {
+        Some(common::paint::Paint::Solid(c)) => assert!(
+            common::paint::same(c, tk.c(|t| t.hover)),
+            "{c:?} is the hover fill {:?}",
+            tk.c(|t| t.hover)
+        ),
+        other => panic!("not a solid fill: {other:?}"),
+    }
+}

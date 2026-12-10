@@ -1,0 +1,601 @@
+//! The shell's text fields, drawn from the WebView's input CSS (#2022,
+//! backlog `KIT-1`, `KIT-3`, `KIT-4`). The kit's `Input`/`Textarea` still
+//! edits the text, at `appearance(false)`; the frame around it (fill,
+//! stroke, the 2px bottom edge, hover, focus, disabled, invalid, padding,
+//! type size) is ours, one [`Field`] per WebView class, as `ui/modal.rs`
+//! is for dialog cards. The kit's own box (its fill, 8px radius, ring
+//! focus and 24/32px size ladder) appears nowhere.
+//!
+//! [`Field::chrome`] is the paint for a state, read from the theme's
+//! tokens; [`TextField`] draws it. The pane filter and the address field
+//! are a pill, not a field: [`pill`] (`KIT-2`). Measured values and their
+//! sources: `docs/gpui-polish-spec.md` § "Text fields".
+
+use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::Sizable as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::domain::theme::{Rgba, ThemeTokens};
+use crate::ui::theme::{self, hsla, Tokens};
+
+/// CSS `line-height: normal` for the UI face (Inter: ascender + descender
+/// over the em, 1.2109). A field's text line is this times its type size.
+pub const NORMAL_LINE: f32 = 1.2109375;
+
+/// One WebView text-field class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// `modal.css` `.modal-card .form-field input` (the PR dialog's Title
+    /// and Base branch).
+    Modal,
+    /// `GitGraphDialogs.svelte` `.pr-action-card textarea`: the PR
+    /// description, four rows.
+    PrDescription,
+    /// `GitGraphDialogs.svelte` `.prompt-input`: the graph's branch, tag
+    /// and rename prompts, in the mono face.
+    GraphPrompt,
+    /// `plugins/plugin-dialog.css` `.plugin-dialog .prompt-input` (Nano
+    /// Banana's prompt and output name).
+    PluginPrompt,
+    /// `settings/settings-form.css` `.settings-input` (language models).
+    Settings,
+    /// `PluginSettings.svelte` `.text-input` (plugin API keys).
+    PluginSetting,
+    /// `GitGraphBranchFilter.svelte` `.bf-search` / `.bf-path-search`.
+    BranchFilter,
+    /// `UserReportDialog.svelte` `input, textarea`.
+    Report,
+    /// `InlineNewFolder.svelte` `.new-folder-input`: shown only while
+    /// naming, so accent-edged at rest.
+    NewFolder,
+    /// `window-tab-bar.css` `.tab-rename-input`.
+    TabRename,
+}
+
+/// How a focused field shows its focus.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Focus {
+    /// `:focus { outline: none; border-color: var(--accent) }`, the bottom
+    /// edge included.
+    Border,
+    /// A 2px `--focus-stroke-outer` outline at `offset` (negative: inset).
+    /// The page's `:focus-visible` rule (`+page.svelte`, offset -2) where
+    /// the class sets none of its own.
+    Outline { offset: f32 },
+    /// `outline: none` and nothing else: the box already shows the edit.
+    None,
+}
+
+/// A field class's measured box, in design px (`docs/gpui-polish-spec.md`).
+#[derive(Debug, Clone, Copy)]
+pub struct Look {
+    /// Padding (vertical, horizontal).
+    pub pad: (f32, f32),
+    /// Type size.
+    pub text: f32,
+    /// The text line: `line-height` where the class sets one, else
+    /// [`NORMAL_LINE`] times the type size.
+    pub line: f32,
+    /// A fixed border-box height (`height:`), else padding + lines +
+    /// borders.
+    pub height: Option<f32>,
+    pub radius: f32,
+    pub fill: fn(&ThemeTokens) -> Rgba,
+    pub stroke: fn(&ThemeTokens) -> Rgba,
+    /// A 2px bottom edge in its own colour (`border-bottom-width: 2px`).
+    pub bottom: Option<fn(&ThemeTokens) -> Rgba>,
+    /// `:hover:not(:disabled)` fill.
+    pub hover: Option<fn(&ThemeTokens) -> Rgba>,
+    pub focus: Focus,
+    /// The edge of an `.error` field.
+    pub invalid: fn(&ThemeTokens) -> Rgba,
+    /// `:disabled { opacity }` (1: the class sets none).
+    pub disabled_opacity: f32,
+    /// `font-family: var(--font-mono)`.
+    pub mono: bool,
+}
+
+/// What the field is doing now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Status {
+    pub focused: bool,
+    pub hovered: bool,
+    pub disabled: bool,
+    pub invalid: bool,
+}
+
+/// The paint for one [`Status`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Chrome {
+    pub fill: Rgba,
+    /// The top, left and right edges (1px).
+    pub stroke: Rgba,
+    /// The bottom edge, `bottom_width` px.
+    pub bottom: Rgba,
+    pub bottom_width: f32,
+    /// The focus outline, if any: colour, width, offset.
+    pub ring: Option<(Rgba, f32, f32)>,
+    pub opacity: f32,
+}
+
+/// `#c42b1c`: `InlineNewFolder.svelte`'s hard-coded error edge.
+const NEW_FOLDER_ERROR: Rgba = Rgba::hex(0xc42b1c);
+
+impl Field {
+    pub fn look(self) -> Look {
+        let line = |text: f32| text * NORMAL_LINE;
+        // `--control-fill` / `--control-stroke` / `--radius-sm` (8px), the
+        // `.error` edge `--system-critical`: the family most classes share.
+        let base = Look {
+            pad: (6., 8.),
+            text: 13.,
+            line: line(13.),
+            height: None,
+            radius: 8.,
+            fill: |t| t.control_fill,
+            stroke: |t| t.control_stroke,
+            bottom: None,
+            hover: None,
+            focus: Focus::Border,
+            invalid: |t| t.critical,
+            disabled_opacity: 1.,
+            mono: false,
+        };
+        match self {
+            // `padding: 10px var(--spacing-md)`, 14px (`--font-size-body`),
+            // `border-bottom: 2px var(--control-stroke-secondary)`, hover
+            // `--control-fill-secondary`, focus accent all round, disabled .5
+            // (`modal.css:71-110`).
+            Field::Modal => Look {
+                pad: (10., 12.),
+                text: 14.,
+                line: line(14.),
+                bottom: Some(|t| t.control_stroke_secondary),
+                hover: Some(|t| t.control_fill_secondary),
+                disabled_opacity: 0.5,
+                ..base
+            },
+            // `padding: var(--spacing-sm)`, `font: inherit` (14px), 1px
+            // `--control-stroke` all round, focus `outline: 2px solid
+            // var(--focus-stroke-outer); outline-offset: 1px`
+            // (`GitGraphDialogs.svelte:319-322`).
+            Field::PrDescription => Look {
+                pad: (8., 8.),
+                text: 14.,
+                line: line(14.),
+                focus: Focus::Outline { offset: 1. },
+                ..base
+            },
+            // `padding: 6px 8px; background: var(--background-card); border:
+            // 1px solid var(--divider); border-radius: 6px`, 14px mono, focus
+            // accent (`GitGraphDialogs.svelte:319-333`).
+            Field::GraphPrompt => Look {
+                text: 14.,
+                line: line(14.),
+                radius: 6.,
+                fill: |t| t.card,
+                stroke: |t| t.divider,
+                mono: true,
+                ..base
+            },
+            // `padding: 10px 14px`, 14px, focus accent, disabled .6
+            // (`plugin-dialog.css:151-174`).
+            Field::PluginPrompt => Look {
+                pad: (10., 14.),
+                text: 14.,
+                line: line(14.),
+                disabled_opacity: 0.6,
+                ..base
+            },
+            // `height: 32px; line-height: 18px; padding: 6px 10px`, 13px,
+            // hover `--control-fill-secondary`, focus accent, disabled .5
+            // (`settings-form.css:23-54`).
+            Field::Settings => Look {
+                pad: (6., 10.),
+                line: 18.,
+                height: Some(32.),
+                hover: Some(|t| t.control_fill_secondary),
+                disabled_opacity: 0.5,
+                ..base
+            },
+            // `padding: 6px 8px`, 13px, `:focus-visible` 2px outline at 2px
+            // (`PluginSettings.svelte:94-95`).
+            Field::PluginSetting => Look {
+                focus: Focus::Outline { offset: 2. },
+                ..base
+            },
+            // `padding: 4px 8px; border: 1px solid var(--divider);
+            // background: var(--background-card)`, 14px; no focus rule of
+            // its own, so the page's inset ring (`GitGraphBranchFilter.svelte:272-280`).
+            Field::BranchFilter => Look {
+                pad: (4., 8.),
+                text: 14.,
+                line: line(14.),
+                fill: |t| t.card,
+                stroke: |t| t.divider,
+                focus: Focus::Outline { offset: -2. },
+                ..base
+            },
+            // `border: 1px solid var(--surface-stroke); padding: 9px 10px;
+            // font: inherit` (the label's 13px); no focus rule, so the
+            // page's inset ring (`UserReportDialog.svelte:541-550`).
+            Field::Report => Look {
+                pad: (9., 10.),
+                stroke: |t| t.surface_stroke,
+                focus: Focus::Outline { offset: -2. },
+                ..base
+            },
+            // `height: 24px; padding: 0 6px; border: 1px solid var(--accent);
+            // border-radius: 3px`, 13px, `outline: none`, `.error` `#c42b1c`
+            // (`InlineNewFolder.svelte:253-276`).
+            Field::NewFolder => Look {
+                pad: (0., 6.),
+                height: Some(24.),
+                radius: 3.,
+                stroke: |t| t.accent,
+                focus: Focus::None,
+                invalid: |_| NEW_FOLDER_ERROR,
+                ..base
+            },
+            // `padding: 2px 6px; border: 1px solid var(--accent);
+            // border-radius: 4px`, 12px, `outline: none`
+            // (`window-tab-bar.css:502-514`).
+            Field::TabRename => Look {
+                pad: (2., 6.),
+                text: 12.,
+                line: line(12.),
+                radius: 4.,
+                stroke: |t| t.accent,
+                focus: Focus::None,
+                ..base
+            },
+        }
+    }
+
+    /// The field's paint in `status` under theme `t`.
+    pub fn chrome(self, status: Status, t: &ThemeTokens) -> Chrome {
+        let look = self.look();
+        let hovered = status.hovered && !status.disabled;
+        let fill = match look.hover {
+            Some(hover) if hovered => hover(t),
+            _ => (look.fill)(t),
+        };
+        let stroke = (look.stroke)(t);
+        let bottom = look.bottom.map_or(stroke, |b| b(t));
+        let focused = status.focused && !status.disabled;
+        let (stroke, bottom, ring) = match look.focus {
+            Focus::Border if focused => (t.accent, t.accent, None),
+            Focus::Outline { offset } if focused => {
+                (stroke, bottom, Some((t.focus_stroke, 2., offset)))
+            }
+            _ => (stroke, bottom, None),
+        };
+        // `.error` follows `:focus` in each sheet at the same specificity.
+        let (stroke, bottom) = if status.invalid {
+            ((look.invalid)(t), (look.invalid)(t))
+        } else {
+            (stroke, bottom)
+        };
+        Chrome {
+            fill,
+            stroke,
+            bottom,
+            bottom_width: if look.bottom.is_some() { 2. } else { 1. },
+            ring,
+            opacity: if status.disabled {
+                look.disabled_opacity
+            } else {
+                1.
+            },
+        }
+    }
+
+    /// The border-box height of a one-line field, or of `rows` lines.
+    pub fn height(self, rows: usize) -> f32 {
+        let look = self.look();
+        let bottom = if look.bottom.is_some() { 2. } else { 1. };
+        look.height
+            .unwrap_or(look.pad.0 * 2. + look.line * rows.max(1) as f32 + 1. + bottom)
+    }
+}
+
+/// The kit editor a [`TextField`] frames.
+enum Editor {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>, usize),
+}
+
+/// One text field: the kit's editor inside a [`Field`]'s frame. Size it
+/// as any element (`w_full`, `flex_1`, `max_w`).
+#[derive(IntoElement)]
+pub struct TextField {
+    id: ElementId,
+    field: Field,
+    editor: Editor,
+    disabled: bool,
+    invalid: bool,
+    centred: bool,
+    style: StyleRefinement,
+}
+
+impl TextField {
+    /// A one-line field.
+    pub fn new(id: impl Into<ElementId>, field: Field, state: &Entity<InputState>) -> Self {
+        Self::with(id, field, Editor::Line(state.clone()))
+    }
+
+    /// A multi-line field `rows` lines tall (`<textarea rows>`); the text
+    /// wraps and scrolls inside it.
+    pub fn area(
+        id: impl Into<ElementId>,
+        field: Field,
+        state: &Entity<TextareaState>,
+        rows: usize,
+    ) -> Self {
+        Self::with(id, field, Editor::Area(state.clone(), rows.max(1)))
+    }
+
+    fn with(id: impl Into<ElementId>, field: Field, editor: Editor) -> Self {
+        TextField {
+            id: id.into(),
+            field,
+            editor,
+            disabled: false,
+            invalid: false,
+            centred: false,
+            style: StyleRefinement::default(),
+        }
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    /// The `.error` edge.
+    pub fn invalid(mut self, invalid: bool) -> Self {
+        self.invalid = invalid;
+        self
+    }
+
+    /// `text-align: center` (one-line fields only).
+    pub fn centred(mut self, centred: bool) -> Self {
+        self.centred = centred;
+        self
+    }
+}
+
+impl Styled for TextField {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+/// The kit's multi-line editor insets its text by its own padding at
+/// `xsmall` (`Size::XSmall.input_px()`, 0 down), so the frame pads less.
+const AREA_INSET: f32 = 4.0;
+
+impl RenderOnce for TextField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        let look = self.field.look();
+        let focused = match &self.editor {
+            Editor::Line(e) => e.read(cx).focus_handle(cx).is_focused(window),
+            Editor::Area(e, _) => e.read(cx).focus_handle(cx).is_focused(window),
+        };
+        let status = Status {
+            focused,
+            hovered: false,
+            disabled: self.disabled,
+            invalid: self.invalid,
+        };
+        let chrome = self.field.chrome(status, &tk.t);
+        let hover = self
+            .field
+            .chrome(
+                Status {
+                    hovered: true,
+                    ..status
+                },
+                &tk.t,
+            )
+            .fill;
+        let (pad_y, pad_x) = look.pad;
+        let bw = chrome.bottom_width;
+        let split_bottom = look.bottom.is_some();
+        let inset = match self.editor {
+            Editor::Line(_) => 0.,
+            Editor::Area(..) => AREA_INSET,
+        };
+        let editor = match self.editor {
+            // `Styled::h`: `Input::h` sizes only a multi-line editor.
+            Editor::Line(e) => Styled::h(
+                Input::new(&e)
+                    .appearance(false)
+                    .cleanable(false)
+                    .disabled(self.disabled)
+                    .px(px(0.))
+                    .py(px(0.))
+                    .text_size(tk.px(look.text))
+                    .when(self.centred, |i| i.text_center()),
+                tk.px(look.line),
+            )
+            .into_any_element(),
+            Editor::Area(e, rows) => Textarea::new(&e)
+                .appearance(false)
+                .disabled(self.disabled)
+                .xsmall()
+                .text_size(tk.px(look.text))
+                .line_height(tk.px(look.line))
+                .h(tk.px(look.line * rows as f32))
+                .into_any_element(),
+        };
+        let mut frame = div()
+            .id(self.id)
+            .relative()
+            .flex()
+            .items_center()
+            .min_w_0()
+            .bg(hsla(chrome.fill))
+            .rounded(tk.px(look.radius))
+            .border(tk.px(1.))
+            .border_color(hsla(chrome.stroke))
+            .text_color(tk.c(|t| t.text_primary))
+            .when(look.mono, |d| d.font_family(theme::mono_font(cx)))
+            .when_some(look.height, |d, h| d.h(tk.px(h)).flex_none())
+            .opacity(chrome.opacity)
+            .when(look.hover.is_some() && !self.disabled, |d| {
+                d.hover(move |s| s.bg(hsla(hover)))
+            });
+        frame.style().refine(&self.style);
+        frame
+            .map(|d| {
+                if split_bottom {
+                    // CSS draws the bottom edge in its own colour; a GPUI
+                    // quad has one border colour, so the frame drops its
+                    // bottom edge and a quad as wide as the box draws it,
+                    // curving up the rounded corners as the CSS edge does.
+                    d.border_b(px(0.)).pb(tk.px(pad_y + bw)).child(
+                        div()
+                            .absolute()
+                            .left(-tk.px(1.))
+                            .right(-tk.px(1.))
+                            .bottom_0()
+                            .h(tk.px(look.radius * 2.))
+                            .rounded_b(tk.px(look.radius))
+                            .border_b(tk.px(bw))
+                            .border_color(hsla(chrome.bottom)),
+                    )
+                } else {
+                    d.pb(tk.px(pad_y))
+                }
+            })
+            .pt(tk.px(pad_y))
+            .pl(tk.px(pad_x - inset))
+            .pr(tk.px(pad_x - inset))
+            .children(chrome.ring.map(|(color, width, offset)| {
+                // `outline` sits `offset` outside the border box (inside
+                // when negative), following its corners.
+                let reach = |edge: f32| -tk.px(edge + offset + width);
+                div()
+                    .absolute()
+                    .top(reach(1.))
+                    .left(reach(1.))
+                    .right(reach(1.))
+                    .bottom(reach(if split_bottom { 0. } else { bw }))
+                    .rounded(tk.px((look.radius + offset + width).max(0.)))
+                    .border(tk.px(width))
+                    .border_color(hsla(color))
+            }))
+            .child(div().flex_1().min_w_0().child(editor))
+            .test_support()
+    }
+}
+
+/// The shared chrome of the pane filter (`FilterBar.svelte` `.filter-bar`)
+/// and the address field being edited (`NavigationBar.svelte`
+/// `.breadcrumbs-container.editing`): a pill whose `:focus-within` takes an
+/// accent edge, the secondary control fill and a 2px accent glow at 15%.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PillChrome {
+    pub fill: Rgba,
+    pub stroke: Rgba,
+    /// `box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%,
+    /// transparent)` while focused.
+    pub glow: Option<Rgba>,
+}
+
+/// The pill's paint: `rest` (fill, stroke) at rest, the `:focus-within`
+/// rule (`FilterBar.svelte:148-152`, `NavigationBar.svelte:572-576`) while
+/// `focused`.
+pub fn pill_chrome(rest: (Rgba, Rgba), focused: bool, t: &ThemeTokens) -> PillChrome {
+    if focused {
+        PillChrome {
+            fill: t.control_fill_secondary,
+            stroke: t.accent,
+            glow: Some(t.accent.mix_transparent(15.0)),
+        }
+    } else {
+        PillChrome {
+            fill: rest.0,
+            stroke: rest.1,
+            glow: None,
+        }
+    }
+}
+
+/// The pill's box: height, radius (999: a full pill), horizontal padding.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PillBox {
+    pub height: f32,
+    pub radius: f32,
+    pub pad_x: f32,
+}
+
+/// `.filter-bar`: 30px, `--radius-pill`, `0 10px`, 220px wide.
+pub const FILTER_PILL: PillBox = PillBox {
+    height: 30.,
+    radius: 999.,
+    pad_x: 10.,
+};
+/// `.filter-bar { width: 220px }` (fixed, so it does not grow when the
+/// clear button appears).
+pub const FILTER_WIDTH: f32 = 220.;
+/// `.filter-bar { gap: 6px }`.
+pub const FILTER_GAP: f32 = 6.;
+/// `.filter-input` / `.path-input`: 13px, transparent, no border.
+pub const PILL_TEXT: f32 = 13.;
+
+/// A pill frame `id` in `chrome`; the caller adds its width, children,
+/// handlers and `test_support`.
+pub fn pill(
+    id: impl Into<ElementId>,
+    b: PillBox,
+    chrome: PillChrome,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .h(tk.px(b.height))
+        .px(tk.px(b.pad_x))
+        .map(|d| {
+            if b.radius >= 999. {
+                d.rounded_full()
+            } else {
+                d.rounded(tk.px(b.radius))
+            }
+        })
+        .bg(hsla(chrome.fill))
+        .border_1()
+        .border_color(hsla(chrome.stroke))
+        .when_some(chrome.glow, |d, glow| {
+            d.shadow(vec![BoxShadow {
+                color: hsla(glow),
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: tk.px(2.),
+                inset: false,
+            }])
+        })
+        .text_size(tk.px(PILL_TEXT))
+        .text_color(tk.c(|t| t.text_primary))
+}
+
+/// The transparent, borderless input inside a [`pill`] (`.filter-input`,
+/// `.path-input`): the pill's full width, 13px on a CSS `normal` line.
+pub fn pill_input(state: &Entity<InputState>, tk: &Tokens) -> Input {
+    Styled::h(
+        Input::new(state)
+            .appearance(false)
+            .cleanable(false)
+            .px(px(0.))
+            .py(px(0.))
+            .text_size(tk.px(PILL_TEXT)),
+        tk.px(PILL_TEXT * NORMAL_LINE),
+    )
+}

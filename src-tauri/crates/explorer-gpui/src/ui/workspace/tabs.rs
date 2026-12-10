@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -1442,7 +1442,14 @@ impl WorkspaceView {
                                             }
                                         },
                                     ))
-                                    .child(Input::new(&input).xsmall()),
+                                    .child(
+                                        crate::ui::field::TextField::new(
+                                            "tab-rename-field",
+                                            crate::ui::field::Field::TabRename,
+                                            &input,
+                                        )
+                                        .w_full(),
+                                    ),
                             ),
                             None => d.child(tab_title(label, i, selected, fade, tk)),
                         };

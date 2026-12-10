@@ -553,6 +553,10 @@ impl BoxLook {
 /// A draft and where the rename box first drew it.
 type FirstDrawn = (SharedString, Bounds<Pixels>);
 
+/// `.new-folder-input`'s `margin-left: -7px` in Details and List: its 1px
+/// border and 6px padding (`InlineNewFolder.svelte:269-272`).
+const NEW_FOLDER_LEAD: f32 = 7.0;
+
 /// Where the inline field is drawn ([`PaneView::editor`]).
 #[derive(Debug, Clone, Copy)]
 enum EditPlacement {
@@ -2128,7 +2132,10 @@ impl PaneView {
                 ))
                 .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
                 .on_action(|_: &crate::ui::actions::Run, _, _| {})
-                .child(div().w(px(200.)).child(field.element(FieldLook::Framed)))
+                .child(div().w(px(200.)).child(field.element(FieldLook::Framed {
+                    invalid: false,
+                    centred: false,
+                })))
                 .into_any_element(),
         )
     }
@@ -2345,6 +2352,12 @@ impl PaneView {
             ],
             asked: self.tile_reveal_asked.clone(),
         });
+        let error = self
+            .state
+            .edit
+            .as_ref()
+            .is_some_and(|e| e.error().is_some());
+        let tiles_view = self.state.view == ViewMode::Tiles;
         let field_box = div()
             .id("rename-editor")
             .test_support()
@@ -2387,7 +2400,10 @@ impl PaneView {
             // abandon the typed name in a hidden or closed tab.
             .on_action(|_: &crate::ui::actions::Run, _, _| {})
             .child(field.element(match placement {
-                EditPlacement::InFlow => FieldLook::Framed,
+                EditPlacement::InFlow => FieldLook::Framed {
+                    invalid: error,
+                    centred: tiles_view,
+                },
                 EditPlacement::Row => FieldLook::Plain {
                     line: tk.px(naming::RENAME_LINE),
                     text: tk.px(13.),
@@ -2437,11 +2453,6 @@ impl PaneView {
         });
         let tiles = matches!(placement, EditPlacement::Tile);
         let width = tk.px(naming::rename_box_width(self.edit_text_width, tiles));
-        let error = self
-            .state
-            .edit
-            .as_ref()
-            .is_some_and(|e| e.error().is_some());
         // `.rename-input`: 2px 6px inside a 1px edge, ringed again by
         // `box-shadow: 0 0 0 1px` (critical on an error), opaque, and lifted
         // by its drop shadow (larger for Tiles).
@@ -2493,7 +2504,15 @@ impl PaneView {
             shift,
         };
         match placement {
-            EditPlacement::InFlow => field_box.flex_1().children(hint).into_any_element(),
+            // `.details-inline-new-folder .new-folder-input` and the List
+            // variants: pulled left by its border and padding (7px) so the
+            // typed text starts where a row's name does; Tiles' box is the
+            // tile's width.
+            EditPlacement::InFlow => field_box
+                .flex_1()
+                .when(!tiles_view, |d| d.ml(-tk.px(NEW_FOLDER_LEAD)))
+                .children(hint)
+                .into_any_element(),
             // `.rename-row`: in the name's place, pulled left by its border
             // and padding so the text does not move, growing rightward over
             // the next columns.

@@ -6,14 +6,14 @@
 //! store and the field is cleared; nothing here keeps, logs or shows it.
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::Sizable as _;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::text_connections::{self as tc, Draft, Edit, Source, Transport};
 use crate::model::ai::{OwnerCheck, Secret, WindowOwner};
 use crate::ui::app_state::AppState;
+use crate::ui::field::{Field as FieldClass, TextField};
 use crate::ui::settings::{dropdown, text_button, toggle, Dropdown};
 use crate::ui::theme::Tokens;
 
@@ -757,11 +757,14 @@ impl Render for LanguageModelsView {
                 body.push(
                     labelled(
                         field.label(),
-                        div()
-                            .id(field.id())
-                            .test_support()
-                            .w_full()
-                            .child(Input::new(&input).small()),
+                        div().id(field.id()).test_support().w_full().child(
+                            TextField::new(
+                                SharedString::from(format!("{}-input", field.id())),
+                                FieldClass::Settings,
+                                &input,
+                            )
+                            .w_full(),
+                        ),
                         &tk,
                     )
                     .into_any_element(),
@@ -826,7 +829,10 @@ impl Render for LanguageModelsView {
                         .child(caption(&tc::credential_status(p), &tk))
                         .child(labelled(
                             "Replacement API key",
-                            div().w_full().child(Input::new(&self.key).small()),
+                            div().w_full().child(
+                                TextField::new("lm-key-input", FieldClass::Settings, &self.key)
+                                    .w_full(),
+                            ),
                             &tk,
                         ))
                         .child(

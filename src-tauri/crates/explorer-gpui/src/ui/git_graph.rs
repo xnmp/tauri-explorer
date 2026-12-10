@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::scroll::ScrollbarHandle as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -51,6 +51,7 @@ use crate::model::git_graph_ops::{self as ops, undo_description, GitUndoAction, 
 use crate::model::mutations::ClientId;
 use crate::ui::actions::GIT_GRAPH;
 use crate::ui::app_state::{AppState, BlockingPool};
+use crate::ui::field::{Field, TextField};
 use crate::ui::git_network::{self, NetJob};
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
@@ -2773,7 +2774,10 @@ impl GitGraphView {
                 (
                     title,
                     vec![
-                        Input::new(input).into_any_element(),
+                        // `.prompt-input` (`GitGraphDialogs.svelte:319-333`).
+                        TextField::new("graph-prompt-input", Field::GraphPrompt, input)
+                            .w_full()
+                            .into_any_element(),
                         self.modal_button(
                             ModalButton {
                                 id: "graph-modal-ok",

@@ -2753,13 +2753,17 @@ fn the_new_folder_row_keeps_a_real_rows_layout(cx: &mut TestAppContext) {
                 && near(icon.top() - row.top(), real_icon.top() - real_row.top()),
             "{label}: icon offset {icon:?} in {row:?} vs {real_icon:?} in {real_row:?}"
         );
-        // A real row's name starts 10px after its icon box.
+        // A real row's name starts 10px after its icon box; the typed
+        // text starts there, the box pulled left by its 1px border and
+        // 6px padding (`.new-folder-input`, `margin-left: -7px`; the
+        // spec's `inputTextLeft`).
+        let input = find(cx, &fx, "new-folder-input").expect("its input box");
         assert!(
             near(
-                editor.left() - row.left(),
+                input.left() + px(7.) - row.left(),
                 real_icon.right() + px(10.) - real_row.left()
             ),
-            "{label}: the editor {editor:?} starts where a name does"
+            "{label}: the editor's text {input:?} starts where a name does"
         );
         if view == CommandId::ViewDetails {
             let name_end = with_window(cx, &fx, |w, _| {

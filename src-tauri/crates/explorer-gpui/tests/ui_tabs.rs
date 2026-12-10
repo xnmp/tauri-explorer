@@ -1790,12 +1790,40 @@ fn the_tab_rename_input_holds_its_layout_invariants(cx: &mut TestAppContext) {
                         &["tab-rename-input"],
                         common::layout::Rect::of(tab),
                         common::layout::Axis::X,
-                        |id| (id == "tab-rename-input").then_some(common::layout::Role::Item),
+                        |id| match id {
+                            "tab-rename-input" => Some(common::layout::Role::Item),
+                            // `KIT-3`: the field's own frame inside it.
+                            "tab-rename-field" => Some(common::layout::Role::Part),
+                            _ => None,
+                        },
                     )
                 })
                 .unwrap();
-            assert_eq!(surface.nodes.len(), 1, "{context}: the rename field");
+            assert_eq!(
+                surface.nodes.len(),
+                2,
+                "{context}: the rename field and its frame"
+            );
             common::layout::assert_clean(&surface, &context);
+            // `.tab-rename-input`: 2px/6px padding round a 12px line at CSS
+            // `normal`, a 1px edge: about 20.5px, spanning its slot.
+            let (slot, frame) = cx
+                .update_window(fx.handle, |_, w, _| {
+                    (
+                        w.find("tab-rename-input").bounds(),
+                        w.find("tab-rename-field").bounds(),
+                    )
+                })
+                .unwrap();
+            let want = (4. + 12. * 1.2109375 + 2.) * zoom as f32 / 100.;
+            assert!(
+                (f32::from(frame.size.height) - want).abs() <= 2.0,
+                "{context}: {frame:?} is the CSS box ({want}px tall)"
+            );
+            assert_eq!(
+                frame.size.width, slot.size.width,
+                "{context}: spans its slot"
+            );
             keys(cx, &fx, "escape");
         }
     }

@@ -1969,6 +1969,169 @@ fn the_filter_and_address_bars_keep_delete_backspace_and_select_all(cx: &mut Tes
     }
 }
 
+/// What GPUI painted on top at `p` (window px), if a solid colour.
+fn top_colour(cx: &mut TestAppContext, fx: &Fixture, p: (f32, f32)) -> Option<gpui_kit::Hsla> {
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    match common::paint::top_paint(&quads, scale, gpui_kit::point(p.0, p.1)) {
+        Some(common::paint::Paint::Solid(c)) => Some(c),
+        _ => None,
+    }
+}
+
+/// `KIT-2`: Ctrl+F opens `FilterBar.svelte`'s pill after the address bar,
+/// which stays: 220px by 30px, its input transparent across it, the
+/// accent edge and secondary fill of `:focus-within` while typing; the
+/// bar's row holds its invariants at each width and zoom. Its clear
+/// button shows once there is text and closes the bar, as `.filter-clear`
+/// calls `close()`.
+#[gpui_kit::test]
+fn the_filter_is_a_pill_beside_the_address_bar_and_its_clear_closes_it(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-f");
+    assert!(filter_open(cx, &fx));
+    assert!(
+        !drawn(cx, &fx, "filter-clear".into()),
+        "no clear button while empty"
+    );
+    type_text(cx, &fx, "ta");
+    assert_eq!(names(cx, &fx), ["beta", "zeta.md"]);
+    for zoom in [100u32, 150] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let scale = zoom as f32 / 100.;
+        for width in [700f32, 1200.] {
+            gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+                .simulate_resize(size(px(width), px(800.)));
+            settle(cx, &fx);
+            let context = format!("{width}px at {zoom}%");
+            let pill = find_bounds(cx, &fx, "filter-bar");
+            let crumbs = find_bounds(cx, &fx, "breadcrumbs");
+            // 220px wherever the bar has room; a pane narrower than that
+            // shrinks it rather than painting past its edge.
+            if width >= 1200. {
+                assert!(
+                    near(pill.size.width, px(220. * scale), 1.),
+                    "{context}: {pill:?}"
+                );
+            } else {
+                assert!(
+                    pill.size.width <= px(220. * scale + 1.),
+                    "{context}: {pill:?}"
+                );
+            }
+            assert!(
+                near(pill.size.height, px(30. * scale), 1.),
+                "{context}: {pill:?}"
+            );
+            assert!(
+                crumbs.right() <= pill.left(),
+                "{context}: after the address bar"
+            );
+            assert!(
+                near(crumbs.center().y, pill.center().y, 1.),
+                "{context}: on the address bar's line"
+            );
+            let bar = Rect::of(find_bounds(cx, &fx, "nav-bar"));
+            let surface = with_window(cx, &fx, |w, _| {
+                layout::collect(w, "nav-bar", &["nav-bar"], bar, Axis::Y, |id| {
+                    matches!(id, "breadcrumbs" | "filter-bar" | "nav-controls")
+                        .then_some(Role::Item)
+                })
+            });
+            layout::assert_clean(&surface, &context);
+        }
+    }
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
+    settle(cx, &fx);
+    let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let pill = find_bounds(cx, &fx, "filter-bar");
+    let top = (f32::from(pill.center().x), f32::from(pill.top()) + 0.5);
+    let inside = (f32::from(pill.center().x), f32::from(pill.center().y) + 8.);
+    let is = |c: Option<gpui_kit::Hsla>, want| {
+        c.is_some_and(|c| common::paint::same(c, explorer_gpui::ui::theme::hsla(want)))
+    };
+    assert!(
+        is(top_colour(cx, &fx, top), t.accent),
+        "focused: the accent edge"
+    );
+    assert!(
+        is(top_colour(cx, &fx, inside), t.control_fill_secondary),
+        "focused: the secondary control fill"
+    );
+
+    with_window(cx, &fx, |w, cx| w.click("filter-clear", cx));
+    settle(cx, &fx);
+    assert!(!filter_open(cx, &fx), "the clear button closes the bar");
+    assert_eq!(names(cx, &fx).len(), 4, "and the listing is whole again");
+}
+
+/// `KIT-2`: the address field being edited is the address bar's own pill
+/// (`.breadcrumbs-container.editing`): the same box as the breadcrumbs it
+/// replaces, accent-edged while focused, not the kit's 24px box.
+#[gpui_kit::test]
+fn the_address_field_edits_inside_the_address_bars_pill(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let crumbs = find_bounds(cx, &fx, "breadcrumbs");
+    keys(cx, &fx, "ctrl-l");
+    let edit = find_bounds(cx, &fx, "address-bar-edit");
+    assert!(
+        near(edit.size.height, crumbs.size.height, 0.5),
+        "{edit:?} / {crumbs:?}"
+    );
+    assert!(
+        near(edit.left(), crumbs.left(), 0.5),
+        "{edit:?} / {crumbs:?}"
+    );
+    assert!(
+        near(edit.right(), crumbs.right(), 0.5),
+        "{edit:?} / {crumbs:?}"
+    );
+    let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let top = (f32::from(edit.center().x), f32::from(edit.top()) + 0.5);
+    assert!(
+        top_colour(cx, &fx, top)
+            .is_some_and(|c| common::paint::same(c, explorer_gpui::ui::theme::hsla(t.accent))),
+        "focused: the accent edge"
+    );
+}
+
+/// `KIT-3`: the new-folder box is `.new-folder-input`: accent-edged while
+/// it is shown (it only shows while naming), `--control-fill` inside, and
+/// `#c42b1c` once the name is refused (`.error`), not the kit's grey box.
+#[gpui_kit::test]
+fn the_new_folder_box_is_accent_edged_and_red_when_refused(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-n");
+    let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let hsla = explorer_gpui::ui::theme::hsla;
+    let edge = |cx: &mut TestAppContext| {
+        let b = find_bounds(cx, &fx, "new-folder-input");
+        let top = (f32::from(b.center().x), f32::from(b.top()) + 0.5);
+        top_colour(cx, &fx, top)
+    };
+    let b = find_bounds(cx, &fx, "new-folder-input");
+    assert!(near(b.size.height, px(24.), 0.5), "24px: {b:?}");
+    assert!(
+        edge(cx).is_some_and(|c| common::paint::same(c, hsla(t.accent))),
+        "the accent edge at rest"
+    );
+    type_text(cx, &fx, "a/b");
+    press(cx, &fx, "enter");
+    assert!(
+        pane(cx, &fx, |st| st
+            .edit
+            .as_ref()
+            .is_some_and(|e| e.error().is_some())),
+        "the name is refused"
+    );
+    let red = explorer_gpui::domain::theme::Rgba::hex(0xc42b1c);
+    assert!(
+        edge(cx).is_some_and(|c| common::paint::same(c, hsla(red))),
+        "the error edge"
+    );
+}
+
 #[gpui_kit::test]
 fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
     let fx = fixture(cx);

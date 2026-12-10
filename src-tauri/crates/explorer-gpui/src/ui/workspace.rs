@@ -1394,7 +1394,15 @@ impl WorkspaceView {
 
     // ── Command routing ───────────────────────────────────────────────────
 
+    /// Runs `id` if it is available now. Every way of starting a command
+    /// (its key, the palette, a menu, a terminal route, a toolbar button, a
+    /// test's `Run`) ends here or at the `Run` capture below, which refuses
+    /// the same commands before a pane can handle one: `executeCommand`
+    /// runs only a command whose `when` admits it.
     pub fn run(&mut self, id: CommandId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.admits(id, cx) {
+            return;
+        }
         use CommandId::*;
         match id {
             // Without the integrated terminal, "Open Terminal Here" opens
@@ -1404,11 +1412,7 @@ impl WorkspaceView {
                 crate::ui::file_actions::open_terminal(folder, window, cx);
             }
             OpenTerminal | ToggleTerminal => self.toggle_terminal(window, cx),
-            InsertPathsIntoTerminal => {
-                if AppState::get(cx).settings.enable_terminal {
-                    self.insert_paths_into_terminal(window, cx);
-                }
-            }
+            InsertPathsIntoTerminal => self.insert_paths_into_terminal(window, cx),
             NewTab => {
                 let path = self.active_pane().read(cx).state.path().to_string();
                 self.new_tab_at(&path, window, cx);
@@ -1618,13 +1622,9 @@ impl WorkspaceView {
             }
             ShortcutCheatsheet => self.open_overlay(OverlayKind::Cheatsheet, window, cx),
             FileRecovery => self.open_overlay(OverlayKind::Recovery, window, cx),
-            // A hidden address bar has no field to focus; an unrendered
-            // input would swallow every key (`commands::available`).
-            FocusAddressBar => {
-                if available(id, self.availability(cx)) {
-                    self.begin_address_edit(window, cx)
-                }
-            }
+            // A hidden address bar has no field to focus (`admits` refuses
+            // it): an unrendered input would swallow every key.
+            FocusAddressBar => self.begin_address_edit(window, cx),
             FilterCurrentDir => self.open_filter(window, cx),
             QuickOpen => self.open_picker(PickerKind::QuickOpen, window, cx),
             OpenContentSearch => self.open_content_search(window, cx),
@@ -1641,14 +1641,12 @@ impl WorkspaceView {
             }
             OpenRecycleBin => self.navigate_active(crate::model::trash::LOCATION, cx),
             Undo | Redo | RedoAlt => {
-                if available(id, self.availability(cx)) {
-                    let direction = if id == Undo {
-                        crate::model::mutations::Direction::Undo
-                    } else {
-                        crate::model::mutations::Direction::Redo
-                    };
-                    crate::ui::mutations::run_history(direction, window, cx);
-                }
+                let direction = if id == Undo {
+                    crate::model::mutations::Direction::Undo
+                } else {
+                    crate::model::mutations::Direction::Redo
+                };
+                crate::ui::mutations::run_history(direction, window, cx);
             }
             _ => match crate::domain::commands::setting_toggle(id) {
                 // A generated settings toggle (A:032): flip it through the
@@ -1692,6 +1690,11 @@ impl WorkspaceView {
     /// The open theme picker, if any.
     pub fn theme_picker(&self) -> Option<Entity<crate::ui::theme_picker::ThemePicker>> {
         self.theme_picker.as_ref().map(|(p, _)| p.clone())
+    }
+
+    /// Whether `id` may run now (`commands::available`).
+    fn admits(&self, id: CommandId, cx: &App) -> bool {
+        available(id, self.availability(cx))
     }
 
     fn availability(&self, cx: &App) -> Availability {
@@ -3156,16 +3159,18 @@ impl Render for WorkspaceView {
                     crate::ui::mutations::pointer_released(cx);
                 }
             })
-            // The recent-actions trail (#1688): every command run, by its
-            // WebView id only, wherever in the window it is handled; like
-            // `executeCommand`, only one whose `when` admits it.
-            // A command the rename box keeps (an exclusive field) is not
-            // run, so not recorded either.
+            // `executeCommand`: a command whose `when` is false does not
+            // run, wherever in the window it would be handled (a pane's
+            // file-list commands included) and however it was started.
+            // The recent-actions trail (#1688) records every command run,
+            // by its WebView id only. A command the rename box keeps (an
+            // exclusive field) is not run, so not recorded either.
             .capture_action(cx.listener(|this, a: &Run, window, cx| {
-                if !this.modal_open()
-                    && !this.active_pane().read(cx).edit_focused(window, cx)
-                    && available(a.0, this.availability(cx))
-                {
+                if !this.admits(a.0, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+                if !this.modal_open() && !this.active_pane().read(cx).edit_focused(window, cx) {
                     explorer_platform::recent_actions::record(
                         crate::domain::commands::spec(a.0).key,
                     )

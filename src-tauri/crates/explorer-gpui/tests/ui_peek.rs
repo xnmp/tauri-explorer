@@ -1841,6 +1841,45 @@ fn list_columns_are_offered_only_while_folder_peek_is_off(cx: &mut TestAppContex
     );
 }
 
+/// `executeCommand` refuses a command whose `when` is false, however it is
+/// started: with Folder Peek on, List has no column count to set, so Set
+/// List View Column Count does nothing from its key or a programmatic run.
+#[gpui_kit::test]
+fn an_unavailable_command_does_nothing_from_its_key_or_a_run(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let key = explorer_gpui::domain::commands::spec(CommandId::SetListViewColumns).key;
+    cx.update(|cx| {
+        AppState::set_keybindings(
+            cx,
+            [(key.to_string(), Some("Ctrl+Alt+K".to_string()))]
+                .into_iter()
+                .collect(),
+        )
+    });
+    settle(cx, &fx);
+    let picker_open =
+        |cx: &mut TestAppContext| cx.read(|cx| fx.ws.read(cx).theme_picker().is_some());
+    keys(cx, &fx, "ctrl-alt-k");
+    assert!(
+        !picker_open(cx),
+        "the key is refused while Folder Peek is on"
+    );
+    run(cx, &fx, CommandId::SetListViewColumns);
+    assert!(!picker_open(cx), "a run is refused while Folder Peek is on");
+
+    settings(cx, &fx, |s| s.folder_peek = false);
+    keys(cx, &fx, "ctrl-alt-k");
+    assert!(
+        picker_open(cx),
+        "the key opens the picker with Folder Peek off"
+    );
+    keys(cx, &fx, "escape");
+    assert!(!picker_open(cx));
+    run(cx, &fx, CommandId::SetListViewColumns);
+    assert!(picker_open(cx), "a run opens it with Folder Peek off");
+}
+
 // ── Spring-loaded peeks (#1242) ─────────────────────────────────────────────
 
 fn centre(cx: &mut TestAppContext, fx: &Fixture, el: SharedString) -> Point<Pixels> {

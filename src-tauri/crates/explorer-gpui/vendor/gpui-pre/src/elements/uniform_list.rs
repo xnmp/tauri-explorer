@@ -51,6 +51,7 @@ where
         scroll_handle: None,
         sizing_behavior: ListSizingBehavior::default(),
         horizontal_sizing_behavior: ListHorizontalSizingBehavior::default(),
+        item_pitch: None,
     }
 }
 
@@ -66,6 +67,17 @@ pub struct UniformList {
     scroll_handle: Option<UniformListScrollHandle>,
     sizing_behavior: ListSizingBehavior,
     horizontal_sizing_behavior: ListHorizontalSizingBehavior,
+    /// explorer-gpui patch: `(lead, pitch)`, see [`UniformList::item_pitch`].
+    item_pitch: Option<(Pixels, Pixels)>,
+}
+
+/// explorer-gpui patch: where a pitched list puts item `ix` and how tall it
+/// is, in the list's content (`lead + ix * pitch`, each edge rounded to a
+/// whole pixel, as WebKit snaps an absolutely placed row): rows close, and
+/// a row's top never drifts from that rule.
+pub fn pitched_item_edges(lead: Pixels, pitch: Pixels, ix: usize) -> (Pixels, Pixels) {
+    let edge = |i: usize| Pixels((lead.to_f64() + pitch.to_f64() * i as f64).round() as f32);
+    (edge(ix), edge(ix + 1) - edge(ix))
 }
 
 /// Frame state used by the [UniformList].
@@ -281,6 +293,7 @@ impl Element for UniformList {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let max_items = self.item_count;
         let item_size = self.measure_item(None, window, cx);
+        let desired_height = self.content_height(item_size.height);
         let layout_id = self.interactivity.request_layout(
             global_id,
             inspector_id,
@@ -293,7 +306,6 @@ impl Element for UniformList {
                             style,
                             (item_size, max_items),
                             move |known_dimensions, available_space, _window, _cx| {
-                                let desired_height = item_size.height * max_items;
                                 let width = known_dimensions.width.unwrap_or(match available_space
                                     .width
                                 {
@@ -365,11 +377,14 @@ impl Element for UniformList {
         };
         let content_size = Size {
             width: content_width,
-            height: longest_item_size.height * self.item_count,
+            height: self.content_height(longest_item_size.height),
         };
 
         let shared_scroll_offset = self.interactivity.scroll_offset.clone().unwrap();
         let item_height = longest_item_size.height;
+        // explorer-gpui patch: read before the closure borrows `self`.
+        let item_pitch = self.item_pitch;
+        let pitched_content_height = self.content_height(item_height);
         let shared_scroll_to_item = self.scroll_handle.as_mut().and_then(|handle| {
             let mut handle = handle.0.borrow_mut();
             handle.last_item_size = Some(ItemSize {
@@ -395,7 +410,7 @@ impl Element for UniformList {
                 };
 
                 if self.item_count > 0 {
-                    let content_height = item_height * self.item_count;
+                    let content_height = pitched_content_height;
 
                     let is_scrolled_vertically = !scroll_offset.y.is_zero();
                     let max_scroll_offset = padded_bounds.size.height - content_height;
@@ -425,8 +440,17 @@ impl Element for UniformList {
                         }
                         let list_height = padded_bounds.size.height;
                         let mut updated_scroll_offset = shared_scroll_offset.borrow_mut();
-                        let item_top = item_height * item_index;
-                        let item_bottom = item_top + item_height;
+                        let (item_top, item_bottom) = match item_pitch {
+                            // explorer-gpui patch: a pitched item's own edges.
+                            Some((lead, pitch)) => {
+                                let (top, height) = pitched_item_edges(lead, pitch, item_index);
+                                (top, top + height)
+                            }
+                            None => {
+                                let top = item_height * item_index;
+                                (top, top + item_height)
+                            }
+                        };
                         let scroll_top = -updated_scroll_offset.y;
                         let offset_pixels = item_height * offset;
 
@@ -473,12 +497,17 @@ impl Element for UniformList {
 
                     let scroll_top = -scroll_offset.y.to_f64();
                     let item_height_f64 = item_height.to_f64();
-                    let first_visible_element_ix =
-                        ((scroll_top - padding.top.to_f64()) / item_height_f64).floor() as usize;
-                    let last_visible_element_ix = ((scroll_top
-                        + padded_bounds.size.height.to_f64())
+                    let lead = item_pitch.map_or(0.0, |(lead, _)| lead.to_f64());
+                    let first_visible_element_ix = ((scroll_top - padding.top.to_f64() - lead)
                         / item_height_f64)
-                        .ceil() as usize;
+                        .floor()
+                        .max(0.0) as usize;
+                    let last_visible_element_ix = ((scroll_top
+                        + padded_bounds.size.height.to_f64()
+                        - lead)
+                        / item_height_f64)
+                        .ceil()
+                        .max(0.0) as usize;
 
                     let visible_range = first_visible_element_ix
                         ..cmp::min(last_visible_element_ix, self.item_count);
@@ -496,7 +525,15 @@ impl Element for UniformList {
                     let content_mask = ContentMask { bounds };
                     window.with_content_mask(Some(content_mask), |window| {
                         for (mut item, ix) in items.into_iter().zip(visible_range.clone()) {
-                            let item_top = item_height_f64 * ix as f64 - scroll_top;
+                            // explorer-gpui patch: a pitched item sits on its
+                            // rounded edges, and is as tall as they are apart.
+                            let (item_top, item_height) = match item_pitch {
+                                Some((lead, pitch)) => {
+                                    let (top, height) = pitched_item_edges(lead, pitch, ix);
+                                    (top.to_f64() - scroll_top, height)
+                                }
+                                None => (item_height_f64 * ix as f64 - scroll_top, item_height),
+                            };
                             let item_origin = padded_bounds.origin
                                 + point(scroll_offset.x, Pixels::from(item_top));
 
@@ -614,6 +651,24 @@ impl<T: UniformListDecoration + 'static> UniformListDecoration for Entity<T> {
 }
 
 impl UniformList {
+    /// explorer-gpui patch: items `pitch` apart (fractional), the first
+    /// `lead` into the content and as much again after the last, each placed
+    /// on its rounded edges (`pitched_item_edges`) and laid out at the height
+    /// between them, instead of the measured item's height repeated. Items
+    /// should fill the height they are given (`h_full`).
+    pub fn item_pitch(mut self, lead: Pixels, pitch: Pixels) -> Self {
+        self.item_pitch = (pitch > Pixels::ZERO).then_some((lead.max(Pixels::ZERO), pitch));
+        self
+    }
+
+    /// explorer-gpui patch: the content's height, its leads included.
+    fn content_height(&self, item_height: Pixels) -> Pixels {
+        match self.item_pitch {
+            Some((lead, pitch)) => lead * 2.0 + pitch * self.item_count as f32,
+            None => item_height * self.item_count,
+        }
+    }
+
     /// Selects a specific list item for measurement.
     pub fn with_width_from_item(mut self, item_index: Option<usize>) -> Self {
         self.item_to_measure_index = item_index.unwrap_or(0);
@@ -672,7 +727,15 @@ impl UniformList {
             }),
             AvailableSpace::MinContent,
         );
-        item_to_measure.layout_as_root(available_space, window, cx)
+        let size = item_to_measure.layout_as_root(available_space, window, cx);
+        // explorer-gpui patch: a pitched list's items are `pitch` tall.
+        match self.item_pitch {
+            Some((_, pitch)) => Size {
+                height: pitch,
+                ..size
+            },
+            None => size,
+        }
     }
 
     /// Track and render scroll state of this list with reference to the given scroll handle.

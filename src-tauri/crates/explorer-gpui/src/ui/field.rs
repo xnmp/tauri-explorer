@@ -222,6 +222,10 @@ impl Field {
             // page's inset ring (`UserReportDialog.svelte:541-550`).
             Field::Report => Look {
                 pad: (9., 10.),
+                // `font: inherit` takes the label's 13px at the page's
+                // `line-height: 1.5`: 19.5px lines (a 39.5px input, and
+                // 176px for the 8-row textarea).
+                line: 13. * 1.5,
                 stroke: |t| t.surface_stroke,
                 focus: Focus::Outline { offset: -2. },
                 ..base

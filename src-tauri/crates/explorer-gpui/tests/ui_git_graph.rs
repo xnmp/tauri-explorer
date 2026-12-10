@@ -3876,3 +3876,24 @@ fn a_refused_graph_lease_is_tried_again(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert!(listening(cx), "the next update leased it");
 }
+
+/// `zoom-positioning.spec.ts` "git graph commit menu opens at the cursor
+/// while zoomed (#221)", with the 100% control: the commit menu's corner is
+/// the pointer.
+#[gpui_kit::test]
+fn the_commit_menu_opens_at_the_pointer_while_zoomed(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    for zoom in [150, 100] {
+        set_zoom(cx, &fx, zoom);
+        let id = row(&o.second);
+        let at = bounds_of(cx, &fx, &id).center();
+        right_click(cx, &fx, &id);
+        let menu = bounds_of(cx, &fx, "popup-menu");
+        assert!(
+            (f32::from(menu.left() - at.x)).abs() <= 2.
+                && (f32::from(menu.top() - at.y)).abs() <= 2.,
+            "{zoom}%: {menu:?} at {at:?}"
+        );
+        press(cx, &fx, "escape");
+    }
+}

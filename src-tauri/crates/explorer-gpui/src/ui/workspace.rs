@@ -39,7 +39,7 @@ use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::field;
 use crate::ui::keybindings::KeybindingsView;
 use crate::ui::layout;
-use crate::ui::pane::{PaneEvent, PaneView};
+use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::settings::{DialogEvent, SettingsView};
@@ -1019,6 +1019,12 @@ impl WorkspaceView {
         });
     }
 
+    /// A pane switch from the keyboard leaves no row focused, so no ring
+    /// (PS-47, `RowFocusRing::pane_switched`).
+    fn keyboard_pane_switched(&self, cx: &mut Context<Self>) {
+        crate::ui::pane::FocusRing::apply(self.ai.client, RowFocusRing::pane_switched, cx);
+    }
+
     fn focus_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.focus_active_as(FocusReturn::Ordinary, window, cx);
     }
@@ -1450,12 +1456,17 @@ impl WorkspaceView {
         self.end_address_edit(window, cx);
         // A new tab takes the Miller choice of the pane it opened from; a
         // pane following Settings passes that on by having none (#1964).
-        let miller = self
-            .panes
-            .get(&self.model.active_pane())
-            .and_then(|p| p.read(cx).state.miller);
+        let source = self.panes.get(&self.model.active_pane()).cloned();
+        let miller = source.as_ref().and_then(|p| p.read(cx).state.miller);
         let id = self.alloc_pane();
-        let mut state = self.initial_pane_state(path, cx);
+        // A new tab on the source pane's own folder is seeded with its rows,
+        // view and sort, and selects the row its listing will pick, so it
+        // draws no empty or unselected frame while that listing runs
+        // (`createAndRegisterExplorer`'s seed, A:077, #1729).
+        let mut state = match source.map(|p| p.read(cx).state.clone_seed(path)) {
+            Some(Some(seeded)) => seeded,
+            _ => self.initial_pane_state(path, cx),
+        };
         state.miller = miller;
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
@@ -1547,6 +1558,7 @@ impl WorkspaceView {
                 };
                 if self.model.focus_direction(side) {
                     self.focus_active(window, cx);
+                    self.keyboard_pane_switched(cx);
                     self.persist_session(cx);
                 }
             }
@@ -1563,6 +1575,7 @@ impl WorkspaceView {
             FocusNextPane => {
                 if self.model.focus_next_pane() {
                     self.focus_active(window, cx);
+                    self.keyboard_pane_switched(cx);
                     self.persist_session(cx);
                 }
             }
@@ -3221,6 +3234,27 @@ impl WorkspaceView {
                                 .font_weight(FontWeight::MEDIUM)
                         }
                     })
+                    // `.crumb.drop-target`: `rgba(0, 120, 212, 0.2)` inside a
+                    // 1px accent edge while an entry drag is over it.
+                    .drag_over::<EntryDrag>(|s, _, _, cx| {
+                        let tk = Tokens::get(cx);
+                        s.bg(rgba(0x0078d433)).shadow(vec![BoxShadow {
+                            color: tk.c(|t| t.accent),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(1.),
+                            inset: true,
+                        }])
+                    })
+                    .on_drop(cx.listener({
+                        let dest = target.clone();
+                        move |this, drag: &EntryDrag, w, cx| {
+                            cx.stop_propagation();
+                            if let Some(pane) = this.panes.get(&pane_id).cloned() {
+                                pane.update(cx, |p, cx| p.drop_on_breadcrumb(drag, &dest, w, cx));
+                            }
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
                         this.activate_pane(pane_id, w, cx);

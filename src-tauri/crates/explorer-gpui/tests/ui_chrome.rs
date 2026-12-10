@@ -1210,3 +1210,123 @@ fn classic_list_columns_follow_the_webview_at_the_users_zoom(cx: &mut TestAppCon
     }
     assert_eq!(in_row, 3, "three columns");
 }
+
+/// PS-47, pixel run `2026-12-10-235159` (`focus-ring-tab-in`) and
+/// `e2e/file-list-backward-focus.spec.ts:100-114`: after a click, WebKit
+/// starts sequential navigation from the clicked node, so Shift+Tab then Tab
+/// goes on past the list and no row draws the ring (the WebView showed
+/// notes.md selected, unringed). The keyboard moving the cursor lights it.
+#[gpui_kit::test]
+fn shift_tab_then_tab_after_a_click_draws_no_ring_on_the_cursor_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |s| {
+        s.view_mode = "details".into();
+        s.folder_peek = false;
+    });
+    // Focus events reach an active window only, as a user's keys do.
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let id = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "focus-ring").is_none(), "a click: no ring");
+    cx.update_window(fx.handle, |_, w, cx| w.press("shift-tab", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "focus-ring").is_none(), "out of the list");
+    cx.update_window(fx.handle, |_, w, cx| w.press("tab", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "focus-ring").is_none(),
+        "Tab after a click's Shift+Tab: no ring on any row"
+    );
+    assert_eq!(selected(cx, &fx), ["notes.md"], "Tab selects nothing new");
+    cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "focus-ring").is_some(),
+        "the keyboard moving the cursor brings the ring"
+    );
+}
+
+/// PS-47, `e2e/file-list-backward-focus.spec.ts:117-135` (`tabIntoFileList`:
+/// Tab in "gives the cursor row `:focus-visible`"): with a keyboard start,
+/// Shift+Tab out and Tab back in rings the same cursor row.
+#[gpui_kit::test]
+fn tab_into_the_list_from_the_keyboard_draws_the_ring_on_the_cursor_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |s| {
+        s.view_mode = "details".into();
+        s.folder_peek = false;
+    });
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let id = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let cursor = selected(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.press("shift-tab", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "focus-ring").is_none(), "out of the list");
+    cx.update_window(fx.handle, |_, w, cx| w.press("tab", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let ring = find(cx, &fx, "focus-ring").expect("Tab into the list draws the ring");
+    assert_eq!(ring, row_of(cx, &fx, &cursor[0]), "on the cursor row");
+    assert_eq!(selected(cx, &fx), cursor, "Tab selects nothing new");
+}
+
+/// PS-47, from the WebView's source: a keyboard pane switch (Alt+' / Alt+L,
+/// Focus Next Pane) changes the active pane as state only; the row that had
+/// focus in the pane left is blurred (`PaneContainer.svelte`, #1703) and no
+/// row of the new pane is focused, so neither pane draws the ring until the
+/// keyboard moves the new pane's cursor.
+#[gpui_kit::test]
+fn a_keyboard_pane_switch_leaves_no_ring_until_the_cursor_moves(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |s| {
+        s.view_mode = "details".into();
+        s.folder_peek = false;
+    });
+    run(cx, &fx, CommandId::SplitRight);
+    cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "focus-ring").is_some(),
+        "the keys lit the new pane's row"
+    );
+    let before = fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane());
+    for (switch, label) in [
+        (CommandId::FocusPaneLeft, "focus left"),
+        (CommandId::FocusNextPane, "focus next"),
+    ] {
+        run(cx, &fx, switch);
+        assert_ne!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().active_pane()),
+            before,
+            "{label}: switched"
+        );
+        assert!(
+            find(cx, &fx, "focus-ring").is_none(),
+            "{label}: no row of either pane draws the ring"
+        );
+        cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+            .unwrap();
+        settle(cx, &fx);
+        assert!(
+            find(cx, &fx, "focus-ring").is_some(),
+            "{label}: the keyboard moving the cursor brings it back"
+        );
+        if label == "focus left" {
+            run(cx, &fx, CommandId::FocusPaneRight);
+            cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+                .unwrap();
+            settle(cx, &fx);
+        }
+    }
+}

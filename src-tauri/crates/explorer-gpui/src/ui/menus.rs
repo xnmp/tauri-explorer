@@ -551,6 +551,8 @@ pub struct FileMenu {
     submenu_anchors: Rc<std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>>>,
     /// Where the open submenu was drawn.
     submenu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// Where the menu itself was drawn: its submenus' flip reads it.
+    menu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl EventEmitter<DismissEvent> for FileMenu {}
@@ -610,6 +612,7 @@ impl FileMenu {
             sub_selected: None,
             submenu_anchors: Default::default(),
             submenu_bounds: Default::default(),
+            menu_bounds: Default::default(),
         }
     }
 
@@ -698,9 +701,40 @@ impl FileMenu {
     }
 
     /// The open submenu, beside its row.
-    fn submenu_element(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn submenu_element(
+        &self,
+        window: Size<Pixels>,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let row = self.sub_row?;
         let anchor = self.submenu_anchors.borrow().get(&row).copied()?;
+        // `submenuFlip`: one decision for the menu from its box, the window
+        // and the zoom's CSS allowances, not from the submenu's own size.
+        let flip = self
+            .menu_bounds
+            .get()
+            .map(|b| {
+                menu::submenu_flip(
+                    (
+                        f32::from(b.left()),
+                        f32::from(b.top()),
+                        f32::from(b.size.width),
+                        f32::from(b.size.height),
+                    ),
+                    (f32::from(window.width), f32::from(window.height)),
+                    tk.scale,
+                )
+            })
+            .unwrap_or_default();
+        // `.submenu` sits `top: -6px` beside its row; `.flip-left` puts it
+        // `right: 100%`, `.flip-up` `bottom: -6px`.
+        let (corner, own, dy) = match (flip.left, flip.up) {
+            (false, false) => (Anchor::TopRight, Anchor::TopLeft, -1.),
+            (true, false) => (Anchor::TopLeft, Anchor::TopRight, -1.),
+            (false, true) => (Anchor::BottomRight, Anchor::BottomLeft, 1.),
+            (true, true) => (Anchor::BottomLeft, Anchor::BottomRight, 1.),
+        };
         // `ai-submenu`, `list-submenu`, `tiles-submenu`.
         let id = match self.entries.get(row) {
             Some(MenuEntry::Item(item)) => format!("{}-submenu", item.label.to_lowercase()),
@@ -726,8 +760,9 @@ impl FileMenu {
                 // right has no room, then kept inside the window
                 // (`671c1abdc`: menus and submenus always fit the window).
                 anchored()
-                    .attach(anchor, Anchor::TopRight)
-                    .offset(point(px(0.), -tk.px(m.padding)))
+                    .attach(anchor, corner)
+                    .anchor(own)
+                    .offset(point(px(0.), tk.px(m.padding) * dy))
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         div()
@@ -938,7 +973,7 @@ impl MenuStyle {
 }
 
 impl Render for FileMenu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let m = self.style.metrics();
         let columns = self.style == MenuStyle::Columns;
@@ -946,6 +981,10 @@ impl Render for FileMenu {
         div()
             .id(if columns { "column-menu" } else { "popup-menu" })
             .test_support()
+            .on_prepaint({
+                let bounds = self.menu_bounds.clone();
+                move |b, _, _| bounds.set(Some(b))
+            })
             .key_context(MENU_CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.step(-1, cx)))
@@ -1009,7 +1048,10 @@ impl Render for FileMenu {
                     .enumerate()
                     .map(|(ix, entry)| self.entry_element(Which::Main, ix, entry, &tk, cx)),
             )
-            .when_some(self.submenu_element(&tk, cx), |d, sub| d.child(sub))
+            .when_some(
+                self.submenu_element(window.viewport_size(), &tk, cx),
+                |d, sub| d.child(sub),
+            )
     }
 }
 

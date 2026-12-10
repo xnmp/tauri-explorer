@@ -38,7 +38,7 @@ L:1169-marquee-settled-preview	lesson	#1169: Marquee drags stalled when the band
 L:1170-report-relay-video-deployment	lesson	Video reports and relay deployment (#1170)	Relay deployment lagged app; error message dropped	report,video,relay,invalid	N/A-INFRA	-	-	reports-diagnostics
 L:1171-linux-video-silent-audio	lesson	#1171 — Linux videos play without sound	Missing GStreamer audio decoder leaves audio unlinked	video,no sound,Linux,gstreamer	N/A-WEBVIEW	-	-	preview
 L:1172-process-custody-inference	lesson	Process custody must be explicit, never inferred from unreleased admissions	Plugin process admission ledger ambiguous ownership	plugin,process,custody,codex	RULE	FEATURE-NOT-PORTED	-	plugins
-L:1173-tab-switch-remount	lesson	Tab switches rebuilt the whole pane tree (#1173)	Active-tab-only rendering destroys scroll and rows	tab switch,slow,scroll lost,5000 entries	RULE	UNCLEAR	-	tabs-panes
+L:1173-tab-switch-remount	lesson	Tab switches rebuilt the whole pane tree (#1173)	Active-tab-only rendering destroys scroll and rows	tab switch,slow,scroll lost,5000 entries	RULE	HONOURED-TESTED	-	tabs-panes
 L:1174-keydown-availability-cost	lesson	Keydown routing must match keys before evaluating availability (#1174)	Chord prefix check evaluated expensive availability first	keydown,slow,arrow,chord	RULE	HONOURED-UNTESTED	-	keybindings
 L:1176-test-cache-trust-and-expiration	lesson	Test-result cache trust and expiration	CI test-result cache provenance	CI,cache,artifact,expiry	N/A-INFRA	-	-	other
 L:1179-windows-child-env-test-import	lesson	1179: Windows smoke failed on a Unix-only test module import	cfg(unix) test module unused import under clippy	windows,clippy,unused import,CI	N/A-INFRA	-	-	other
@@ -170,7 +170,7 @@ L:1666-ubuntu-2604-runner-image	lesson	Ubuntu 26.04 runner image: renamed WebKit
 L:1682-release-backtrace-symbols	lesson	Release panic backtraces need the symbol table (#1682)	strip=symbols removed names from backtraces	unknown frames,backtrace,strip,release	N/A-INFRA	-	-	other
 L:1691-appimage-launch-cwd	lesson	#1691 — AppImage launches opened their own mount	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	HONOURED-TESTED	-	startup-session
 L:1699-miller-islands-split-panes	lesson	#1699 — Miller columns jumped between pane and left island in split panes	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
-L:1703-pane-continuity	lesson	1703: pane continuity requires stable DOM ancestry	remount reset scroll; stale focus reactivated old pane after palette	split,scroll reset,palette wrong pane	RULE	UNCLEAR	-	tabs-panes
+L:1703-pane-continuity	lesson	1703: pane continuity requires stable DOM ancestry	remount reset scroll; stale focus reactivated old pane after palette	split,scroll reset,palette wrong pane	RULE	HONOURED-TESTED	-	tabs-panes
 L:1704-native-drop-position-scale	lesson	#1704: native drag targets resolved at cursor ÷ scale on HiDPI displays	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
 L:1705-tab-overflow	lesson	#1705 — Crowded window tabs need bounded targets and persistent controls	tab strip hid New tab when crowded	many tabs,new tab hidden,close glyph	RULE	HONOURED-TESTED	-	tabs-panes
 L:1709-pane-motion-perf	lesson	1709: animate the visible region, not the file-grid dimensions	CSS clip animation avoided ResizeObserver relayout	split animation,jank,relayout	N/A-WEBVIEW	-	-	tabs-panes
@@ -179,7 +179,7 @@ L:1718-split-reflow-glide	lesson	1718: reflow a split source on the first frame,
 L:1725-resize-observer-crash-notice	lesson	ResizeObserver loop notices are not crashes (#1725)	benign browser error recorded as crash	false crash notice,resizeobserver	N/A-WEBVIEW	-	-	reports-diagnostics
 L:1728-user-theme-light-dark	lesson	User themes keep light-dark() in release builds (#1728)	Lightning CSS minifier polyfilled light-dark()	user theme blank,release build,css	N/A-WEBVIEW	-	-	themes-zoom
 L:1729-new-tab-focus-ring	lesson	#1729 — Ctrl+T flashed the keyboard focus ring (WKWebView)	WebKit focus-visible heuristic after key press	focus ring,new tab,wkwebview	RULE	HONOURED-TESTED	-	keyboard-focus
-L:1729-new-tab-selection-flash	lesson	#1729 — Ctrl+T dropped the selection highlight and preview for a frame	seeded new pane had no selection until listing settled	new tab,no highlight,preview flash	RULE	HONOURED-UNTESTED	-	tabs-panes
+L:1729-new-tab-selection-flash	lesson	#1729 — Ctrl+T dropped the selection highlight and preview for a frame	seeded new pane had no selection until listing settled	new tab,no highlight,preview flash	RULE	HONOURED-TESTED	-	tabs-panes
 L:1730-field-shortcuts	lesson	#1730 — Window shortcuts from text fields; Option+punctuation on macOS	field swallowed Ctrl+T; Option replaces punctuation in key	ctrl+t in address bar,macos option,shortcut ignored	RULE	HONOURED-UNTESTED	-	keyboard-focus
 L:1731-macos-wallpaper-all-spaces	lesson	#1731 — Set as Wallpaper on macOS 26 (Tahoe) displays and Spaces	JXA/plist wallpaper rewrite across displays and Spaces	wallpaper,macos,spaces,monitor	RULE	FEATURE-NOT-PORTED	-	macos
 L:1732-macos-squircle-icon	lesson	#1732 — macOS 26 put the standalone folder icon on a grey tile	ICNS art wrapped in system tile	dock icon,grey tile,macos 26	N/A-INFRA	-	-	macos
@@ -490,7 +490,7 @@ A:073	archive	chore/drop-macos-intel-build: Dropped macos-13 Release Matrix Cell
 A:074	archive	fix/ci-rollup-optional-deps: CI Rollup Optional Deps Fail on Non-Linux Runners	lockfile platform optional deps	ci,rollup,lockfile	N/A-INFRA	-	-	other
 A:075	archive	fix/test-setup-stub-node25: Node 25 Native localStorage Breaks Test Stub	vitest setup stub	vitest,localStorage,node 25	N/A-INFRA	-	-	other
 A:076	archive	fix/arrow-select-first-v2: Arrow Select First (v2)	no selection: arrow selects first before directory nav	arrow,no selection,first item,goUp	RULE	HONOURED-TESTED	-	keyboard-focus
-A:077	archive	fix/tab-flash-content: Tab Content Flash on New Tab	seed new tab with source entries	new tab,flash,empty	RULE	UNCLEAR	-	tabs-panes
+A:077	archive	fix/tab-flash-content: Tab Content Flash on New Tab	seed new tab with source entries	new tab,flash,empty	RULE	HONOURED-TESTED	-	tabs-panes
 A:078	archive	fix/preview-hidden-reactive: Folder Preview Hidden Files Reactivity	preview children filtered at render by showHidden	preview,hidden files,toggle	RULE	HONOURED-TESTED	-	preview
 A:079	archive	fix/disable-slow-click-rename: Remove Slow-Click-to-Rename	rename only via F2/context menu	slow click,rename,accidental	RULE	HONOURED-UNTESTED	-	file-ops
 A:080	archive	fix/breadcrumb-caret-spacing: Tighter Breadcrumb Carets	CSS padding	breadcrumb,spacing	N/A-WEBVIEW	-	-	breadcrumbs-address
@@ -528,7 +528,7 @@ A:111	archive	fix/quickopen-debug-settings: QuickOpen Score Breakdown	debug scor
 A:112	archive	feat/miller-view: Miller Columns	optional panel alongside view modes, dirs only	miller,columns,view	RULE	HONOURED-TESTED	-	miller-columns
 A:113	archive	fix/undo-paste + fix/undo-multi-drag: Paste Undo and Batch Undo	copy undo type; batch wrapper for multi-file ops	undo,paste,ctrl+z,multi-file	RULE	HONOURED-TESTED	-	undo-redo
 A:114	archive	feat/git-indicator-polish: Polished Git Indicators	VS Code style letter-only badges	git badge,style,letter,color	N/A-WEBVIEW	-	-	git-status
-A:115	archive	fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves	hardcode move on breadcrumb drop target	breadcrumb,drop,copy,ctrl	RULE	FEATURE-NOT-PORTED	-	dnd
+A:115	archive	fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves	hardcode move on breadcrumb drop target	breadcrumb,drop,copy,ctrl	RULE	HONOURED-TESTED	-	dnd
 A:116	archive	fix/remove-sidebar-buttons: Sidebar Cleanup	dead state/CSS removal, label rename	sidebar,dead code,label	N/A-WEBVIEW	-	-	sidebar-bookmarks
 A:117	archive	fix/mock-paste-ops: Mock Paste Operations	mock handler missing for new command	mock,paste,headless,estimate_size	N/A-WEBVIEW	-	-	other
 A:118	archive	fix/conflict-dialog-display: Conflict Dialog Details Missing	extend PasteSource to carry metadata; guard dir size	conflict dialog,size,modified,details	RULE	HONOURED-TESTED	-	file-ops
@@ -1333,8 +1333,8 @@ C:7d1d8a288	commit	fix: miller columns show only directories (#feat/miller-view)
 C:3e9b587f8	commit	fix: show only directories in miller columns, not files	duplicate of 7d1d8a288	miller,directories	DUP	-	-	miller-columns
 C:a16e8b127	commit	fix: Ctrl+Z works for pastes and multi-file drag (#fix/undo-paste, #fix/undo-multi-drag)	undo of copy/paste and batch ops	undo,paste,multi-file,drag	RULE	HONOURED-TESTED	-	undo-redo
 C:b84b78d62	commit	fix: add undo for copy-paste and batch undo for multi-file ops	duplicate of a16e8b127	undo,paste,batch	DUP	-	-	undo-redo
-C:33343e527	commit	fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move)	drop on breadcrumb uses move	breadcrumb,drop,move,copy	RULE	FEATURE-NOT-PORTED	-	dnd
-C:4ae846196	commit	fix: breadcrumb drop always moves, never copies	drop handler on crumb forced move	breadcrumb,drop,copy,move	RULE	FEATURE-NOT-PORTED	-	breadcrumbs-address
+C:33343e527	commit	fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move)	drop on breadcrumb uses move	breadcrumb,drop,move,copy	RULE	HONOURED-TESTED	-	dnd
+C:4ae846196	commit	fix: breadcrumb drop always moves, never copies	drop handler on crumb forced move	breadcrumb,drop,copy,move	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:1ac6b0172	commit	fix: change Ctrl+M chords back to Alt+M (#fix/revert-chord-prefix)	chord prefix Ctrl+M collides with Enter/CR	chord,Ctrl+M,Alt+M,terminal	RULE	HONOURED-UNTESTED	-	keybindings
 C:cd92e3582	commit	fix: revert chord shortcuts from Ctrl+M back to Alt+M	same as 1ac6b0172	chord,Ctrl+M,Alt+M	DUP	-	-	keybindings
 C:cab1c8ae9	commit	fix: sidebar cleanup — remove buttons, rename, fix icons (#fix/remove-sidebar-buttons)	sidebar visual cleanup	sidebar,buttons,icons	N/A-WEBVIEW	-	-	sidebar-bookmarks

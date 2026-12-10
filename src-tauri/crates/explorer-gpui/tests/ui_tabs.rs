@@ -746,6 +746,103 @@ fn an_overflowing_strip_reveals_the_active_tab_through_every_change(cx: &mut Tes
     assert!(reachable(cx, &fx, "new-tab"));
 }
 
+/// One frame on the fake clock: advance it, run what woke, and draw.
+fn frame(cx: &mut TestAppContext, fx: &Fixture, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+}
+
+/// `tab-overflow.spec.ts` "a new tab opens from a small seed to its full
+/// width with no jump" and "the new-tab button rides behind a tab sliding
+/// in": the new active tab draws from its 34px seed on the first frame,
+/// grows every frame without a jump, and New tab keeps its gap to it.
+#[gpui_kit::test]
+fn a_new_tab_grows_from_its_seed_with_the_new_tab_button_behind_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 2);
+    let gap = |cx: &mut TestAppContext, last: usize| {
+        f32::from(find(cx, &fx, "new-tab").expect("new tab").left() - tab(cx, &fx, last).right())
+    };
+    let settled = gap(cx, 1);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    run(cx, &fx, CommandId::NewTab);
+    assert_eq!(active_index(cx, &fx), 2);
+    let mut widths = vec![f32::from(tab(cx, &fx, 2).size.width)];
+    assert!(
+        (widths[0] - 34.).abs() < 0.5,
+        "the first frame shows the seed: {widths:?}"
+    );
+    for _ in 0..14 {
+        let g = gap(cx, 2);
+        assert!(
+            (g - settled).abs() < 0.5,
+            "New tab rides behind: {g} vs {settled}"
+        );
+        frame(cx, &fx, 16);
+        widths.push(f32::from(tab(cx, &fx, 2).size.width));
+    }
+    frame(cx, &fx, 200);
+    let full = f32::from(tab(cx, &fx, 2).size.width);
+    widths.push(full);
+    assert!(full > 100., "grown to a full tab: {widths:?}");
+    assert!(
+        widths.windows(2).all(|w| w[1] >= w[0] - 0.01),
+        "never shrinks: {widths:?}"
+    );
+    let biggest = widths.windows(2).map(|w| w[1] - w[0]).fold(0., f32::max);
+    assert!(biggest < (full - 34.) * 0.5, "no jump: {widths:?}");
+    assert!(
+        widths
+            .iter()
+            .filter(|w| **w > 34.5 && **w < full - 0.5)
+            .count()
+            >= 3
+    );
+    assert!((gap(cx, 2) - settled).abs() < 0.5);
+    // Reduced motion opens the next tab at its full width.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    run(cx, &fx, CommandId::NewTab);
+    assert!(f32::from(tab(cx, &fx, 3).size.width) > 100.);
+}
+
+/// `window-tab-bar.css` `.fade-start`/`.fade-end`: an overflowing strip
+/// fades its tabs out under each end with more tabs past it, and a strip
+/// that fits fades nothing.
+#[gpui_kit::test]
+fn an_overflowing_strip_fades_only_the_ends_with_more_tabs(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 3);
+    let fades = |cx: &mut TestAppContext| {
+        (
+            find(cx, &fx, "tab-fade-start").is_some(),
+            find(cx, &fx, "tab-fade-end").is_some(),
+        )
+    };
+    assert_eq!(fades(cx), (false, false), "a strip that fits");
+    for _ in 3..30 {
+        run(cx, &fx, CommandId::NewTab);
+    }
+    assert_eq!(fades(cx), (true, false), "scrolled to the newest tab");
+    let fade = find(cx, &fx, "tab-fade-start").unwrap();
+    let v = viewport(cx, &fx);
+    assert!((fade.left() - v.left()).abs() < px(1.), "{fade:?} {v:?}");
+    assert!(
+        (f32::from(fade.size.width) - 48.).abs() < 0.5,
+        "under the arrow and 24px on"
+    );
+    keys(cx, &fx, "ctrl-tab");
+    assert_eq!(active_index(cx, &fx), 0);
+    assert_eq!(fades(cx), (false, true), "at the first tab");
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-scroll-right", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(fades(cx), (true, true), "between the ends");
+    let end = find(cx, &fx, "tab-fade-end").unwrap();
+    assert!((end.right() - viewport(cx, &fx).right()).abs() < px(1.));
+}
+
 /// `tab-overflow.spec.ts` "scroll arrows and wheel browse tabs without
 /// changing selection".
 #[gpui_kit::test]
@@ -1613,6 +1710,58 @@ fn the_tab_menu_holds_its_layout_invariants(cx: &mut TestAppContext) {
                 "{context}: {menu:?} inside {window:?}"
             );
             keys(cx, &fx, "escape");
+        }
+    }
+}
+
+/// Layout invariants for the edge fades: inside the tab viewport, apart,
+/// at every width and zoom, scrolled to either end and between them.
+#[gpui_kit::test]
+fn the_edge_fades_hold_their_layout_invariants(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    for _ in 3..60 {
+        run(cx, &fx, CommandId::NewTab);
+    }
+    for zoom in [100., 150., 50.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        for width in [480., 680., 900., 1280.] {
+            cx.simulate_window_resize(fx.handle, size(px(width), px(720.)));
+            settle(cx, &fx);
+            for step in ["end", "first", "between"] {
+                match step {
+                    "first" => keys(cx, &fx, "ctrl-tab"),
+                    "between" if find(cx, &fx, "tab-scroll-right").is_some() => {
+                        cx.update_window(fx.handle, |_, w, cx| w.click("tab-scroll-right", cx))
+                            .unwrap();
+                        settle(cx, &fx);
+                    }
+                    _ => {}
+                }
+                let context = format!("edge fades {step}, zoom {zoom}%, window {width}px");
+                let surface = cx
+                    .update_window(fx.handle, |_, w, _| {
+                        let view = w.find("tab-viewport").bounds();
+                        common::layout::collect(
+                            w,
+                            "edge fades",
+                            &["tab-fade-start", "tab-fade-end"],
+                            common::layout::Rect::of(view),
+                            common::layout::Axis::X,
+                            |id| {
+                                id.starts_with("tab-fade-")
+                                    .then_some(common::layout::Role::Item)
+                            },
+                        )
+                    })
+                    .unwrap();
+                // 60 tabs overflow any strip under 1800 design px.
+                if f64::from(width) * 100. / zoom <= 1800. {
+                    assert!(!surface.nodes.is_empty(), "{context}: the strip fades");
+                }
+                common::layout::assert_clean(&surface, &context);
+            }
+            keys(cx, &fx, "ctrl-shift-tab");
         }
     }
 }

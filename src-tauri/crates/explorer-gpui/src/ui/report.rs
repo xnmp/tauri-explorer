@@ -24,7 +24,8 @@ use crate::domain::user_report::{self as rules, DiagnosticKind, Kind};
 use crate::model::user_report::{Attachment, Submission};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field as FieldClass, TextField};
-use crate::ui::settings::{backdrop, text_button, DialogEvent};
+use crate::ui::modal::{dialog_button, ButtonSize, Kind as ModalKind};
+use crate::ui::settings::{backdrop, DialogEvent};
 use crate::ui::theme::Tokens;
 
 use explorer_platform::user_report::{
@@ -159,8 +160,16 @@ pub struct AttachedCrash {
     pub unclean: bool,
 }
 
-/// `.user-report-dialog { width: min(560px, 100vw - 32px) }`.
-const WIDTH: f32 = 560.;
+/// `.user-report-dialog { width: min(560px, 100vw/zoom - 32px) }`, which the
+/// shared `.modal-card { max-width: 480px }` (`modal.css:21`) caps: 480px is
+/// the card the WebView draws (parity run `2026-12-10-234414`: 672px at 140%).
+const WIDTH: f32 = 480.;
+/// `.modal-card { padding: var(--spacing-xl) }` and the dialog's `gap`.
+const PAD: f32 = 24.;
+const GAP: f32 = 16.;
+/// `label { font-size: 13px }` at the page's `line-height: 1.5`.
+const LABEL: f32 = 13.;
+const LINE: f32 = 1.5;
 
 pub struct ReportView {
     focus: FocusHandle,
@@ -736,19 +745,23 @@ fn dismiss(client: u64, id: Option<u64>, cx: &mut App) {
     ws.update(cx, |ws, cx| ws.dismiss_toast(id, cx)).ok();
 }
 
+/// `label { font-size: 13px }`: primary text on the page's 1.5 line.
 fn label(text: impl Into<SharedString>, tk: &Tokens) -> Div {
     let text: SharedString = text.into();
     div()
-        .text_size(tk.px(12.))
-        .text_color(tk.c(|t| t.text_secondary))
+        .text_size(tk.px(LABEL))
+        .line_height(tk.px(LABEL * LINE))
+        .text_color(tk.c(|t| t.text_primary))
         .child(text.clone().test_text(text))
 }
 
+/// `.attachment-hint` / `.hint`: 12px secondary on the 1.5 line.
 fn hint(text: impl Into<SharedString>, tk: &Tokens) -> Div {
     let text: SharedString = text.into();
     div()
-        .text_size(tk.px(11.))
-        .text_color(tk.c(|t| t.text_tertiary))
+        .text_size(tk.px(12.))
+        .line_height(tk.px(12. * LINE))
+        .text_color(tk.c(|t| t.text_secondary))
         .child(text.clone().test_text(text))
 }
 
@@ -842,6 +855,7 @@ impl Render for ReportView {
         let submitting = state.report.submitting();
         let reading = state.report.reading();
         let reading_clipboard = state.report.reading_clipboard();
+        let scrolls = crate::ui::scrollbar::shows(&self.scroll, true);
         let clipboard_attached = state.report.clipboard_attached();
         let crash = state.attached_crash.clone();
         let can_submit = self.can_submit(cx);
@@ -849,24 +863,29 @@ impl Render for ReportView {
         let viewport = window.viewport_size();
         // The card fits small and zoomed windows: 16px margins, and only
         // the body scrolls, so the header and actions stay in view (#1892).
-        let width = (f32::from(viewport.width) - 32.).min(f32::from(tk.px(WIDTH)));
-        let max_h = f32::from(viewport.height) - 32.;
+        // `100vw / --app-zoom - 32px` is `100vw - 32px * zoom` in window px.
+        let margin = f32::from(tk.px(32.));
+        let width = (f32::from(viewport.width) - margin).min(f32::from(tk.px(WIDTH)));
+        let max_h = f32::from(viewport.height) - margin;
 
         let kind_button = |kind: Kind, text: &'static str, cx: &mut Context<Self>| {
             let on = draft.kind == kind;
+            // `.kind-toggle button`: `padding: 6px 16px`, the button's own
+            // 13.33px type, `calc(var(--radius-md) - 2px)`.
             div()
                 .id(SharedString::from(format!("report-kind-{}", kind.as_str())))
                 .test_support()
-                .px(tk.px(12.))
-                .py(tk.px(4.))
-                .rounded(tk.px(6.))
+                .px(tk.px(16.))
+                .py(tk.px(6.))
+                .rounded(tk.px(10.))
                 .cursor_pointer()
-                .text_size(tk.px(13.))
+                .text_size(tk.px(13.333))
+                .line_height(tk.px(13.333 * 1.21))
+                .text_color(tk.c(|t| t.text_primary))
                 .when(on, |d| {
                     d.bg(tk.c(|t| t.accent))
                         .text_color(tk.c(|t| t.text_on_accent))
                 })
-                .when(!on, |d| d.bg(tk.c(|t| t.control_fill.over(t.background))))
                 .child(text.test_text(if on {
                     format!("{text} (selected)")
                 } else {
@@ -884,12 +903,18 @@ impl Render for ReportView {
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
-            .gap(tk.px(16.))
-            .px(tk.px(24.))
+            .gap(tk.px(GAP))
+            // The scrollbar's gutter, while the body overflows.
+            .when(scrolls, |d| d.pr(tk.px(tk.t.scrollbar().gutter)))
             .child(
+                // `.kind-toggle`: `--background-card-secondary`, `--radius-md`,
+                // 2px padding, no gap.
                 div()
                     .flex()
-                    .gap(tk.px(4.))
+                    .self_start()
+                    .p(tk.px(2.))
+                    .rounded(tk.px(12.))
+                    .bg(tk.c(|t| t.card_secondary.over(t.background)))
                     .child(kind_button(Kind::Bug, "Bug", cx))
                     .child(kind_button(Kind::Feature, "Feature", cx)),
             )
@@ -897,7 +922,7 @@ impl Render for ReportView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(tk.px(4.))
+                    .gap(tk.px(6.))
                     .child(label("Title", &tk))
                     .child(
                         TextField::new("report-title", FieldClass::Report, &self.title).w_full(),
@@ -907,9 +932,9 @@ impl Render for ReportView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(tk.px(4.))
+                    .gap(tk.px(6.))
                     .child(label("Description (optional)", &tk))
-                    // `<textarea rows="8">`, at least 130px.
+                    // `<textarea rows="8">`, at least 130px: 8 lines of the 1.5 line.
                     .child(
                         TextField::area("report-description", FieldClass::Report, &self.body, 8)
                             .w_full(),
@@ -919,7 +944,7 @@ impl Render for ReportView {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(tk.px(4.))
+                    .gap(tk.px(6.))
                     .child(label(
                         "How can we reach you? (GitHub handle, email \u{2014} optional)",
                         &tk,
@@ -942,10 +967,17 @@ impl Render for ReportView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(label("Images and videos (optional)", &tk))
+                    // Its label gives way to the actions (`flex-shrink`) and
+                    // wraps: about 155px of the 430px card.
+                    .child(label("Images and videos (optional)", &tk).w(relative(0.36)))
                     .child(
+                        // `.attachment-actions { flex-wrap: wrap;
+                        // justify-content: flex-end }`: too narrow for both
+                        // buttons side by side, so they stack at the right.
                         div()
                             .flex()
+                            .flex_col()
+                            .items_end()
                             .gap(tk.px(8.))
                             .when(!clipboard_attached, |d| {
                                 let enabled =
@@ -956,32 +988,42 @@ impl Render for ReportView {
                                     "Attach from clipboard"
                                 };
                                 d.child(
-                                    text_button("report-attach-clipboard", text, &tk)
-                                        .test_support()
-                                        .when(!enabled, |b| b.opacity(0.5))
-                                        .when(!self.clipboard_available, |b| {
-                                            b.tooltip(|w, cx| {
-                                                crate::ui::tooltip::Tooltip::new(
-                                                    "No image or copied file in clipboard",
-                                                )
-                                                .build(w, cx)
-                                            })
+                                    dialog_button(
+                                        "report-attach-clipboard",
+                                        ModalKind::Secondary,
+                                        ButtonSize::Compact,
+                                        &tk,
+                                    )
+                                    .test_support()
+                                    .child(text.test_text(text))
+                                    .when(!enabled, |b| b.opacity(0.5))
+                                    .when(!self.clipboard_available, |b| {
+                                        b.tooltip(|w, cx| {
+                                            crate::ui::tooltip::Tooltip::new(
+                                                "No image or copied file in clipboard",
+                                            )
+                                            .build(w, cx)
                                         })
-                                        .when(enabled, |b| {
-                                            b.on_click(cx.listener(|this, _, _, cx| {
-                                                this.attach_clipboard(cx)
-                                            }))
-                                        }),
+                                    })
+                                    .when(enabled, |b| {
+                                        b.on_click(
+                                            cx.listener(|this, _, _, cx| this.attach_clipboard(cx)),
+                                        )
+                                    }),
                                 )
                             })
                             .child(
-                                text_button("report-add-files", "Add images and videos", &tk)
-                                    .test_support()
-                                    .when(!submitting, |b| {
-                                        b.on_click(
-                                            cx.listener(|this, _, _, cx| this.pick_files(cx)),
-                                        )
-                                    }),
+                                dialog_button(
+                                    "report-add-files",
+                                    ModalKind::Secondary,
+                                    ButtonSize::Compact,
+                                    &tk,
+                                )
+                                .test_support()
+                                .child("Add images and videos".test_text("Add images and videos"))
+                                .when(!submitting, |b| {
+                                    b.on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
+                                }),
                             ),
                     ),
             )
@@ -1135,32 +1177,33 @@ impl Render for ReportView {
             .flex()
             .items_center()
             .gap(tk.px(8.))
-            .px(tk.px(24.))
-            .pb(tk.px(20.))
             .child(div().flex_1().child(hint("Ctrl+Enter to submit", &tk)))
             .child(
-                text_button("report-cancel", cancel_label, &tk)
-                    .test_support()
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
+                dialog_button(
+                    "report-cancel",
+                    ModalKind::Secondary,
+                    ButtonSize::Regular,
+                    &tk,
+                )
+                .test_support()
+                .child(cancel_label.test_text(cancel_label))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
             )
             .child(
-                div()
-                    .id("report-submit")
-                    .test_support()
-                    .px(tk.px(16.))
-                    .py(tk.px(6.))
-                    .rounded(tk.px(8.))
-                    .text_size(tk.px(13.))
-                    .bg(tk.c(|t| t.accent))
-                    .text_color(tk.c(|t| t.text_on_accent))
-                    .when(!can_submit, |d| d.opacity(0.5))
-                    .when(can_submit, |d| d.cursor_pointer())
-                    .child(submit_label.test_text(if can_submit {
-                        submit_label.to_string()
-                    } else {
-                        format!("{submit_label} (disabled)")
-                    }))
-                    .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
+                dialog_button(
+                    "report-submit",
+                    ModalKind::Primary,
+                    ButtonSize::Regular,
+                    &tk,
+                )
+                .test_support()
+                .when(!can_submit, |d| d.opacity(0.5))
+                .child(submit_label.test_text(if can_submit {
+                    submit_label.to_string()
+                } else {
+                    format!("{submit_label} (disabled)")
+                }))
+                .on_click(cx.listener(|this, _, w, cx| this.submit(w, cx))),
             );
 
         backdrop("report-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
@@ -1174,7 +1217,8 @@ impl Render for ReportView {
                 .max_h(px(max_h))
                 .flex()
                 .flex_col()
-                .gap(tk.px(16.))
+                .gap(tk.px(GAP))
+                .p(tk.px(PAD))
                 .overflow_hidden()
                 // `.modal-card.user-report-dialog`.
                 .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Modal, &tk))
@@ -1189,11 +1233,10 @@ impl Render for ReportView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .px(tk.px(24.))
-                        .pt(tk.px(20.))
                         .child(
                             div()
                                 .text_size(tk.px(18.))
+                                .line_height(tk.px(18. * LINE))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("Report Issue".test_text("Report Issue")),
                         )
@@ -1202,11 +1245,35 @@ impl Render for ReportView {
                                 .id("report-close")
                                 .test_support()
                                 .cursor_pointer()
+                                // `.close`: 22px type in a button's 1px 6px.
+                                .px(tk.px(6.))
+                                .py(tk.px(1.))
+                                .text_size(tk.px(22.))
+                                .line_height(tk.px(22. * 1.21))
+                                .text_color(tk.c(|t| t.text_primary))
                                 .child("\u{00D7}")
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
                         ),
                 )
-                .child(body)
+                .child(
+                    // Only the body scrolls, under its own scrollbar.
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .child(body)
+                        .child(crate::ui::scrollbar::vertical(
+                            "report-vbar",
+                            &self.scroll,
+                            &tk,
+                        ))
+                        .child(crate::ui::scrollbar::gutter_watch(scrolls, {
+                            let scroll = self.scroll.clone();
+                            move || crate::ui::scrollbar::shows(&scroll, true)
+                        })),
+                )
                 .child(footer),
         )
     }

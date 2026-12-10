@@ -228,8 +228,34 @@ pub fn frame(
     base: Rgba,
     tk: &Tokens,
 ) -> Stateful<Div> {
+    sized_frame(id, family, kind, Size::Regular, base, tk)
+}
+
+/// Which box a button takes: its family's, or `UserReportDialog.svelte`'s
+/// own `.compact` (`padding: 6px 10px; font-size: 12px`, which wins over
+/// `.btn`'s on the dialog's attachment buttons).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    Regular,
+    Compact,
+}
+
+/// `frame` in `size`.
+pub fn sized_frame(
+    id: impl Into<ElementId>,
+    family: Family,
+    kind: Kind,
+    size: Size,
+    base: Rgba,
+    tk: &Tokens,
+) -> Stateful<Div> {
     let p = paint(family, kind, base, &tk.t);
-    let m = metrics(family);
+    let mut m = metrics(family);
+    if size == Size::Compact {
+        m.py = 6.;
+        m.px = 10.;
+        m.size = 12.;
+    }
     div()
         .id(id)
         .relative()

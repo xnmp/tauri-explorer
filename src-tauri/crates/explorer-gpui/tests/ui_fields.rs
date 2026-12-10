@@ -56,7 +56,8 @@ fn css_height(field: Field, rows: usize) -> f32 {
         (Field::Settings, _) => 32.,
         (Field::PluginSetting, _) => 12. + normal(13.) + 2.,
         (Field::BranchFilter, _) => 8. + normal(14.) + 2.,
-        (Field::Report, n) => 18. + normal(13.) * n as f32 + 2.,
+        // Inherits the page's `line-height: 1.5` (`font: inherit`).
+        (Field::Report, n) => 18. + 13. * 1.5 * n as f32 + 2.,
         (Field::NewFolder, _) => 24.,
         (Field::TabRename, _) => 4. + normal(12.) + 2.,
     }

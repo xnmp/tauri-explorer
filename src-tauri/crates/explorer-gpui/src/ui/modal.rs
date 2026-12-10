@@ -991,6 +991,26 @@ impl ModalView {
     }
 }
 
+pub(crate) use crate::ui::button::Size as ButtonSize;
+
+/// A `modal.css` `.btn` in a `Card::Modal` dialog (Report Issue): `kind`
+/// is `.secondary` or `.primary`. The caller adds the label and handlers.
+pub(crate) fn dialog_button(
+    id: impl Into<ElementId>,
+    kind: Kind,
+    size: ButtonSize,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    crate::ui::button::sized_frame(
+        id,
+        Buttons::Modal,
+        kind,
+        size,
+        Card::Modal.fill_rgba(&tk.t),
+        tk,
+    )
+}
+
 impl Render for ModalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);

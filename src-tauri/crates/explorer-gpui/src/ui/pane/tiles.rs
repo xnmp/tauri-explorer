@@ -394,6 +394,10 @@ impl PaneView {
                 .border_l(px(0.))
                 .rounded(tk.px(tile_radius))
                 .when(selected && draw_bar, |d| d.rounded_b(tk.px(2.)))
+                // `TileSurface.svelte`: `.tile-item.selected:has(.tile-rename)`
+                // sets `border-bottom-color: transparent`, so no stray accent
+                // line shows beneath the floating rename box (RN-R2).
+                .when(selected && editing, |d| d.border_color(transparent_black()))
                 .map(|d| match tab {
                     Some(BandSide::Above) => d.rounded_t(px(0.)),
                     Some(_) => d.rounded_b(px(0.)).border_color(transparent_black()),

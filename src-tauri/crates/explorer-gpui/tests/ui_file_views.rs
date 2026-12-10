@@ -870,6 +870,35 @@ fn a_tiles_rename_moves_no_tile_and_stays_inside_the_pane(cx: &mut TestAppContex
     );
 }
 
+/// RN-R2 (`TileSurface.svelte`, "While renaming, hide the selection accent
+/// underline"): `.tile-item.selected:has(.tile-rename)` sets
+/// `border-bottom-color: transparent`, so no accent bar is drawn under the
+/// renaming tile's box. Escape brings it back.
+#[gpui_kit::test]
+fn a_tiles_rename_hides_the_selected_tiles_bottom_bar(cx: &mut TestAppContext) {
+    use common::paint::{same, top_paint, Paint};
+    let fx = fixture(cx, 12, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewTiles);
+    select_name(cx, &fx, &name(1));
+    let accent = cx.read(|cx| {
+        explorer_gpui::ui::theme::hsla(explorer_gpui::ui::theme::Tokens::get(cx).t.accent)
+    });
+    let bar_is_accent = |cx: &mut TestAppContext| -> bool {
+        let tile = entry(cx, &fx, &name(1)).expect("the tile");
+        // Mid-bar: the 3px underline is the tile's bottom edge.
+        let p = point(f32::from(tile.center().x), f32::from(tile.bottom()) - 1.5);
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        matches!(top_paint(&quads, scale, p), Some(Paint::Solid(c)) if same(c, accent))
+    };
+    assert!(bar_is_accent(cx), "selected: the accent bar shows");
+    keys(cx, &fx, "f2");
+    assert!(find(cx, &fx, "rename-editor").is_some(), "the box shows");
+    assert!(!bar_is_accent(cx), "renaming: no bar under the box");
+    keys(cx, &fx, "escape");
+    assert!(find(cx, &fx, "rename-editor").is_none(), "the box is gone");
+    assert!(bar_is_accent(cx), "after Escape the bar is back");
+}
+
 /// The pane's layout invariants hold with the rename box open over it.
 fn clean_while_renaming(cx: &mut TestAppContext, fx: &Fixture, tag: &str) {
     let p = pane(cx, fx);
@@ -3797,4 +3826,229 @@ fn html_aliases_share_the_web_document_icon_in_every_view(cx: &mut TestAppContex
             assert!(icons_in(cx, name).is_empty(), "{view:?} {name}");
         }
     }
+}
+
+// ── Menu placement under zoom (LB:context-menu-zoom-placement) ────────────
+
+fn tiles_at(cx: &mut TestAppContext, zoom: f64, (w, h): (f32, f32)) -> Fixture {
+    fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join(name(0)), "x").unwrap();
+        },
+        (w, h),
+        move |s| {
+            s.view_mode = "tiles".into();
+            s.thumbnail_size = "medium".into();
+            s.zoom_level = zoom;
+            s.folder_peek = false;
+        },
+    )
+}
+
+fn menu_box(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    find(cx, fx, "popup-menu").expect("the menu is open")
+}
+
+fn near_px(a: Pixels, b: f32, tolerance: f32) -> bool {
+    (f32::from(a) - b).abs() <= tolerance
+}
+
+/// `context-menu-zoom-placement.spec.ts` (and `zoom-positioning.spec.ts`'s
+/// file-menu cases): in Tiles at Medium, at 120% and 80% zoom and the 100%
+/// control, the menu's corner is the pointer; near the bottom-right corner
+/// at 120% it is kept exactly 12px inside both edges.
+#[gpui_kit::test]
+fn the_menu_opens_at_the_pointer_and_keeps_12px_from_the_edges_at_zoom(cx: &mut TestAppContext) {
+    for zoom in [120., 80., 100.] {
+        let fx = tiles_at(cx, zoom, (1280., 720.));
+        let list = list_box(cx, &fx);
+        let at = point(px(640.), list.top() + px(60.));
+        right_click_at(cx, &fx, at);
+        let menu = menu_box(cx, &fx);
+        assert!(
+            near_px(menu.left(), 640., 2.) && near_px(menu.top(), f32::from(at.y), 2.),
+            "{zoom}%: {menu:?} at {at:?}"
+        );
+        keys(cx, &fx, "escape");
+        assert!(find(cx, &fx, "popup-menu").is_none(), "{zoom}%: closed");
+        if zoom == 120. {
+            let window = with_window(cx, &fx, |w, _| w.viewport_size());
+            let at = point(list.right() - px(4.), list.bottom() - px(4.));
+            right_click_at(cx, &fx, at);
+            let menu = menu_box(cx, &fx);
+            assert!(
+                near_px(window.width - menu.right(), 12., 2.)
+                    && near_px(window.height - menu.bottom(), 12., 2.),
+                "clamped 12px inside {window:?}: {menu:?}"
+            );
+            keys(cx, &fx, "escape");
+        }
+    }
+}
+
+/// `context-menu-zoom-placement.spec.ts` "submenus flip left exactly when
+/// they would overflow": at 120% the edge is `width - 8*zoom - menuWidth -
+/// 200*zoom`; 60px left of it the View submenus open right of their row,
+/// 60px right of it they open on its left. Upward (`flip-up`) is the same
+/// rule with a 280px allowance: the List submenu opens upward from a menu
+/// whose bottom plus 280*zoom passes the window, even where it would fit
+/// below.
+#[gpui_kit::test]
+fn submenus_flip_on_the_webviews_allowance_at_zoom(cx: &mut TestAppContext) {
+    let zoom = 1.2f32;
+    let fx = tiles_at(cx, 120., (1400., 1100.));
+    let window = with_window(cx, &fx, |w, _| w.viewport_size());
+    let list = list_box(cx, &fx);
+    let y = list.top() + px(30.);
+    // The background of the Tiles grid: right of and below its two tiles.
+    let probe = point(list.left() + px(400.), list.bottom() - px(560.));
+    right_click_at(cx, &fx, probe);
+    let width = f32::from(menu_box(cx, &fx).size.width);
+    keys(cx, &fx, "escape");
+    let edge = f32::from(window.width) - 8. * zoom - width - 200. * zoom;
+    let list_row = |cx: &mut TestAppContext| {
+        let ix = row_of(cx, &fx, "popup-menu", "List");
+        with_window(cx, &fx, |w, _| w.within("popup-menu").find(ix).bounds())
+    };
+    for (offset, flips) in [(-60., false), (60., true)] {
+        let at = point(px((edge + offset).round()), list.bottom() - px(560.));
+        right_click_at(cx, &fx, at);
+        let menu = menu_box(cx, &fx);
+        assert!(
+            near_px(menu.left(), f32::from(at.x), 2.),
+            "{menu:?} at {at:?}"
+        );
+        hover_row(cx, &fx, "List");
+        let row = list_row(cx);
+        let sub = find(cx, &fx, "list-submenu").expect("the List submenu");
+        if flips {
+            assert!(
+                near_px(sub.right(), f32::from(row.left()), 1.),
+                "+60: flipped left of its row: {sub:?} row {row:?}"
+            );
+        } else {
+            assert!(
+                near_px(sub.left(), f32::from(row.right()), 1.),
+                "-60: right of its row: {sub:?} row {row:?}"
+            );
+        }
+        assert!(sub.top() < row.top(), "opens downward from its row");
+        keys(cx, &fx, "escape");
+        keys(cx, &fx, "escape");
+        assert!(find(cx, &fx, "popup-menu").is_none());
+    }
+    // Low enough that menu bottom + 280*zoom passes the window, high
+    // enough that the submenu would still fit below its row.
+    let at = point(list.left() + px(400.), y + px(260.));
+    right_click_at(cx, &fx, at);
+    let menu = menu_box(cx, &fx);
+    assert!(
+        f32::from(menu.bottom()) + 280. * zoom > f32::from(window.height) - 8. * zoom,
+        "the case is a flip-up: {menu:?} in {window:?}"
+    );
+    hover_row(cx, &fx, "List");
+    let row = list_row(cx);
+    let sub = find(cx, &fx, "list-submenu").expect("the List submenu");
+    assert!(
+        row.top() + sub.size.height < window.height,
+        "it would fit below: {sub:?}"
+    );
+    assert!(
+        near_px(sub.bottom(), f32::from(row.bottom()) + 6. * zoom, 1.5),
+        "flip-up: its bottom 6px below its row's: {sub:?} row {row:?}"
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+    // High up, it opens downward as before.
+    right_click_at(cx, &fx, point(list.left() + px(400.), y));
+    hover_row(cx, &fx, "List");
+    let row = list_row(cx);
+    let sub = find(cx, &fx, "list-submenu").expect("the List submenu");
+    assert!(
+        near_px(sub.top(), f32::from(row.top()) - 6. * zoom, 1.5),
+        "downward: its top 6px above its row's: {sub:?} row {row:?}"
+    );
+}
+
+/// `tab-switch-retained.spec.ts` (#1173, L:1173): switching away from a
+/// tab scrolled deep into a large Details listing and back, three times,
+/// keeps its pane (the same view, not rebuilt), its scroll offset (the same
+/// rows drawn where they were) and its listing (no scan asked for again).
+/// The hidden tab keeps no keyboard: after Ctrl+Tab, type-ahead selects in
+/// the shown tab.
+#[gpui_kit::test]
+fn switching_tabs_keeps_the_rows_scroll_and_listing_of_a_tab(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("zz-other")).unwrap();
+            fs::write(root.join("zz-other/alpha.txt"), "x").unwrap();
+            fs::write(root.join("zz-other/only.txt"), "x").unwrap();
+            for i in 0..2000 {
+                fs::write(root.join(name(i)), "x").unwrap();
+            }
+        },
+        (1100., 700.),
+        |_| {},
+    );
+    wheel_px(cx, &fx, 0., 12_000.);
+    let first_tab = pane(cx, &fx);
+    let drawn = |cx: &mut TestAppContext| -> Vec<(usize, Bounds<Pixels>)> {
+        (0..2000)
+            .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| (i, b)))
+            .collect()
+    };
+    let before = drawn(cx);
+    assert!(
+        before.first().is_some_and(|(i, _)| *i > 100),
+        "scrolled deep: {:?}",
+        before.first()
+    );
+    let loads = first_tab.read_with(cx, |p, _| p.state.loads_requested());
+    keys(cx, &fx, "ctrl-t");
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::workspace::NavigateTo(s(&fx.root.join("zz-other"))),
+    );
+    settle(cx, &fx);
+    for round in 0..3 {
+        keys(cx, &fx, "ctrl-shift-tab");
+        assert_eq!(
+            pane(cx, &fx).entity_id(),
+            first_tab.entity_id(),
+            "round {round}: the same pane"
+        );
+        assert_eq!(
+            drawn(cx),
+            before,
+            "round {round}: the same rows, where they were"
+        );
+        keys(cx, &fx, "ctrl-tab");
+    }
+    assert_eq!(
+        first_tab.read_with(cx, |p, _| p.state.loads_requested()),
+        loads,
+        "no scan asked for again"
+    );
+    // The keyboard follows the shown tab, not the hidden one.
+    let other = pane(cx, &fx);
+    assert_ne!(other.entity_id(), first_tab.entity_id());
+    keys(cx, &fx, "ctrl-shift-tab");
+    let target = before[3].0;
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&fx, &name(target)), cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-tab");
+    keys(cx, &fx, "o");
+    let shown = other.read_with(cx, |p, _| {
+        p.state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(shown, [s(&fx.root.join("zz-other/only.txt"))]);
+    let hidden = first_tab.read_with(cx, |p, _| p.state.cursor());
+    assert_eq!(hidden, Some(target + 1), "the hidden tab kept its row");
 }

@@ -467,20 +467,33 @@ fn the_toggle_theme_command_and_ctrl_zero_go_through_the_same_settings(cx: &mut 
     assert_eq!(settings_file(&fx)["theme"], Value::from("light"));
 }
 
+/// The default view seeds a pane that opens without a source
+/// (`explorer.svelte.ts`: `seed?.viewMode ?? settingsStore.viewMode`), so
+/// it is saved and the next launch opens in it; a tab opened on the source
+/// pane's own folder is seeded with that pane's view instead
+/// (`createAndRegisterExplorer`, `window-tabs.svelte.ts`).
 #[gpui_kit::test]
-fn default_view_applies_to_new_tabs(cx: &mut TestAppContext) {
+fn default_view_seeds_unsourced_panes_and_a_same_folder_tab_keeps_its_source_view(
+    cx: &mut TestAppContext,
+) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
     type_text(cx, &fx, "default view");
     choose(cx, &fx, "default-view", "tiles");
     keys(cx, &fx, "escape");
     keys(cx, &fx, "escape");
+    assert_eq!(settings_file(&fx)["viewMode"], Value::from("tiles"));
     run(cx, &fx, CommandId::NewTab);
     let view = fx
         .ws
         .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.view);
-    assert_eq!(view, ViewMode::Tiles);
-    assert_eq!(settings_file(&fx)["viewMode"], Value::from("tiles"));
+    assert_eq!(view, ViewMode::Details, "seeded from the Details source");
+
+    let relaunched = fixture_with(cx, Some(r#"{"viewMode":"tiles"}"#));
+    let view = relaunched
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.view);
+    assert_eq!(view, ViewMode::Tiles, "an unsourced pane takes the default");
 }
 
 #[gpui_kit::test]

@@ -1254,6 +1254,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `lib.rs` — crate entry: `pub mod` for every moved service (`error`, `wire_path`, `process_ext`, `service_state`, `durable_dir`, `git_index_lock`, `search_cache`, ...).
 
 - `error.rs` — unified command error type.
+- `test_sandbox.rs` — Linux unit-test-only: a `ctor` before `main` points the XDG data/config/cache/state homes at a per-process dir in the temp dir (same filesystem as `tempfile` fixtures); `assert_trashed_privately` guards that a trashed fixture lands in that private home trash (#2114).
 - `search_cache.rs` — bounded five-second cache of completed recursive Quick Open listings for watched roots; per-root invalidation revisions prevent an in-flight cold walk from republishing stale entries without discarding unrelated roots, and incomplete/cancelled walks are never published (#651).
 - `wsl.rs` — WSL UNC path parsing (`\\wsl.localhost\<distro>\…` → distro + Linux path), shared by terminal/search/git delegation.
 - `platform.rs` — host capabilities that shape recorded history: `TRASH_RESTORE_SUPPORTED` and the `TrashRestore` value passed to history admission (macOS has no trash restore).

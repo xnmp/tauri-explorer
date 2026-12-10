@@ -1620,6 +1620,10 @@ mod tests {
 
         assert!(!dir.path().join("scratch.txt").exists());
         assert!(sync_status(dir.path()).untracked.is_empty());
+        // The fixture must reach the private home trash, never the user's
+        // (#2114).
+        #[cfg(target_os = "linux")]
+        crate::test_sandbox::assert_trashed_privately(dir.path());
     }
 
     #[test]

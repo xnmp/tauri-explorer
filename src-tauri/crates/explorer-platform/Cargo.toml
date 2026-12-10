@@ -129,6 +129,11 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # tests through `test-support` (clipboard/linux/test_compositor.rs).
 wayland-server = { version = "0.31", optional = true }
 
+# Private XDG homes before main for the unit-test process (test_sandbox.rs,
+# #2114); only Linux trashes through those variables.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ctor = "1"
+
 # An in-process test compositor for that owner (this crate's own tests).
 [target.'cfg(all(not(windows), not(target_os = "macos")))'.dev-dependencies]
 wayland-server = "0.31"

@@ -1018,14 +1018,17 @@ const COMPONENT: &[Component] = &[
         "font-size",
         "13px",
     ),
-    // ScmSidebarView.svelte
+    // ScmPanel.svelte (`.scm-panel`, `data-region="scm"`): `background:
+    // var(--scm-panel-surface, var(--background-card))` (`:58`), the
+    // surface transparent under a window material (`window-surfaces.css:90`,
+    // `DLGPOS-R1`).
     c("[data-region=\"scm\"]", "margin", "0"),
     c("[data-region=\"scm\"]", "border", "none"),
     c("[data-region=\"scm\"]", "border-radius", "0"),
     c(
         "[data-region=\"scm\"]",
         "background",
-        "var(--background-card-secondary)",
+        "var(--scm-panel-surface, var(--background-card))",
     ),
     c("[data-region=\"scm\"]", "box-shadow", "none"),
     // TitleBar.svelte: .titlebar, .tab; tab seam marks (no layout: no seam)
@@ -2520,6 +2523,14 @@ mod tests {
         assert!(tokens("hairline-ledger", "dark", vib).app.color.3 > 0);
         // `window-surfaces.css`: under a material the column header is the
         // pane's surface (`--column-header-surface: transparent`).
+        // `ScmPanel.svelte:58`: `background: var(--scm-panel-surface,
+        // var(--background-card))`, and `window-surfaces.css:90` makes the
+        // surface transparent under a material (`DLGPOS-R1`): the panel is
+        // the pane's card, not the sidebar's card-secondary.
+        let themes = ThemeCatalog::default();
+        let card = themes.tokens(&themes.resolve("dark", false).id, false).card;
+        assert_eq!(tokens(DEFAULT_ID, "dark", CTX).scm.fill, card);
+        assert_eq!(tokens(DEFAULT_ID, "dark", vib).scm.fill.3, 0);
         for id in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
             let fill = tokens(id, "dark", vib).column_header.fill;
             assert_eq!(fill.map(|c| c.3), Some(0), "{id} under vibrancy");

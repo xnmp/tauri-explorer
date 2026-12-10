@@ -7,6 +7,8 @@
 //! click outside the recording row or leaving the window cancels. Changes
 //! persist and rebind keys at once. Rules are `domain/keybindings.rs`.
 
+use std::collections::HashSet;
+
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -15,10 +17,12 @@ use gpui_kit::*;
 use crate::domain::commands::{display_shortcut, shortcut_label, spec, CommandId};
 use crate::domain::keybindings::{
     self, assign, conflicted, conflicts, editor_groups, is_custom, reset, stroke_string, Captured,
-    Conflict, Overrides, RecordMode, Recording,
+    Conflict, EditorLine, Overrides, RecordMode, Recording,
 };
+use crate::domain::row_window::Rows;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField, NORMAL_LINE};
+use crate::ui::frac_rows;
 use crate::ui::settings::{backdrop, close_button, dialog_title, DialogEvent, RADIUS_SM};
 use crate::ui::theme::Tokens;
 
@@ -368,10 +372,69 @@ impl KeybindingsView {
         }
     }
 
+    /// Whether `id`'s row records a chord or shows its conflict (its
+    /// height then follows its wrapped content).
+    fn is_active(&self, id: CommandId) -> bool {
+        self.recording.as_ref().is_some_and(|r| r.target == id)
+            || self.pending.as_ref().is_some_and(|p| p.target == id)
+    }
+
+    /// One line of the list in its `height` (a share of its column,
+    /// `ui::frac_rows`): a category's title, or a row whose own box is
+    /// `row_h` of the line's `line_h` (the rest is the gap after it).
+    #[allow(clippy::too_many_arguments)]
+    fn render_line(
+        &self,
+        line: EditorLine,
+        line_h: f32,
+        row_h: f32,
+        height: DefiniteLength,
+        flagged: &HashSet<CommandId>,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let slot = div().w_full().flex_none().h(height).flex().flex_col();
+        match line {
+            EditorLine::Title(category) => {
+                let title = category.label();
+                let upper = title.to_uppercase();
+                // `.category-title`: 11px semibold tertiary on the page's
+                // 1.5 line, 4px under it to its rule; its 4px margin and
+                // the group's 4px gap are the line's (`editor_lines`).
+                slot.id(SharedString::from(format!("kb-group-{title}")))
+                    .test_support()
+                    .child(
+                        div()
+                            .pb(tk.px(4.))
+                            .border_b_1()
+                            .border_color(tk.c(|t| t.divider.over(t.background)))
+                            .text_size(tk.px(11.))
+                            .line_height(relative(1.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .child(upper.test_text(title)),
+                    )
+                    .into_any_element()
+            }
+            EditorLine::Row(id) => {
+                let share = if line_h > 0. { row_h / line_h } else { 1. };
+                slot.child(self.render_row(
+                    id,
+                    flagged.contains(&id),
+                    Some(relative(share)),
+                    tk,
+                    cx,
+                ))
+                .into_any_element()
+            }
+        }
+    }
+
     fn render_row(
         &self,
         id: CommandId,
         flagged: bool,
+        height: Option<DefiniteLength>,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -503,6 +566,7 @@ impl KeybindingsView {
             .justify_between()
             .px(tk.px(8.))
             .py(tk.px(6.))
+            .when_some(height, |d, h| d.flex_none().h(h))
             .rounded(tk.px(RADIUS_SM))
             .when(active, |d| {
                 // `handleOutsideRecordingRow`: a press anywhere else ends it.
@@ -705,37 +769,62 @@ impl Render for KeybindingsView {
         let flagged = conflicted(&ov);
         let groups = editor_groups(&ov, &self.query);
         let empty = groups.is_empty();
-        let body: Vec<AnyElement> = groups
-            .into_iter()
-            .map(|(category, ids)| {
-                let title = category.label();
-                let upper = title.to_uppercase();
-                // `.category-group` / `.category-title`
-                div()
-                    .id(SharedString::from(format!("kb-group-{title}")))
-                    .test_support()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(4.))
-                    .child(
+        // `.keybindings-list`: the lines at WebKit's fractional pitch, each
+        // a share of its column (`PX2-N15`, `ui::frac_rows`). A recording
+        // row wraps to its content, so it splits the list: the lines
+        // before it, the row, and the lines after it.
+        let lines = keybindings::editor_lines(&groups, tk.scale);
+        let row_h = keybindings::editor_row_height(tk.scale);
+        let active = lines
+            .iter()
+            .position(|(line, _)| matches!(line, EditorLine::Row(id) if self.is_active(*id)));
+        // Without a recording row the list is one column, built only where
+        // the 400px view meets it; while one records (a moment, at a row
+        // the user can see) every line is built.
+        // The list's view is at most 400px and never taller than the
+        // window, both known this frame (its own bounds are the previous
+        // layout's: a window that just grew left the list blank below).
+        let view = LIST_MAX.min(f32::from(window.viewport_size().height) / tk.scale);
+        let mut body: Vec<AnyElement> = Vec::new();
+        let segment =
+            |range: std::ops::Range<usize>, body: &mut Vec<AnyElement>, cx: &mut Context<Self>| {
+                if range.is_empty() {
+                    return;
+                }
+                let heights: Vec<f32> = lines[range.clone()].iter().map(|(_, h)| *h).collect();
+                let rows = Rows::new(&heights);
+                let shown = if active.is_none() {
+                    let top = frac_rows::scroll_top(&self.scroll, rows.total(), view, tk.scale);
+                    rows.window(top, view, frac_rows::OVERSCAN)
+                } else {
+                    0..rows.len()
+                };
+                let at = range.start;
+                body.push(
+                    frac_rows::column(&rows, shown, &tk, |k, height| {
+                        let (line, line_h) = lines[at + k];
+                        self.render_line(line, line_h, row_h, height, &flagged, &tk, cx)
+                    })
+                    .into_any_element(),
+                );
+            };
+        match active {
+            Some(a) => {
+                segment(0..a, &mut body, cx);
+                if let (EditorLine::Row(id), line_h) = lines[a] {
+                    body.push(
                         div()
-                            .mb(tk.px(4.))
-                            .pb(tk.px(4.))
-                            .border_b_1()
-                            .border_color(tk.c(|t| t.divider.over(t.background)))
-                            .text_size(tk.px(11.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .child(upper.test_text(title)),
-                    )
-                    .children(
-                        ids.into_iter()
-                            .map(|id| self.render_row(id, flagged.contains(&id), &tk, cx)),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+                            .w_full()
+                            .flex_none()
+                            .pb(tk.px((line_h - row_h).max(0.)))
+                            .child(self.render_row(id, flagged.contains(&id), None, &tk, cx))
+                            .into_any_element(),
+                    );
+                }
+                segment(a + 1..lines.len(), &mut body, cx);
+            }
+            None => segment(0..lines.len(), &mut body, cx),
+        }
         backdrop("keybindings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
             crate::ui::modal::inset_card("keybindings", 680., crate::ui::modal::Card::Panel, &tk, window)
                 .test_support()
@@ -862,7 +951,6 @@ impl Render for KeybindingsView {
                                 .track_scroll(&self.scroll)
                                 .flex()
                                 .flex_col()
-                                .gap(tk.px(16.))
                                 .children(body)
                                 .when(empty, |d| {
                                     d.child(

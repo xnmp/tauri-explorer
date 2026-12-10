@@ -51,19 +51,24 @@ fn dialog(cx: &mut TestAppContext, fx: &Fixture) -> Option<Entity<PluginsView>> 
 
 fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementId>) {
     let id = id.into();
-    // The built-ins come first; scroll a package row's control into view.
+    // Scroll the control into view: a package row or a plugin section's
+    // row below the fold, or a built-in above it.
     let past = fx.with_window(cx, |w, _| {
         let body = w.find_all("plugins-body").first().map(|b| b.bounds())?;
-        Some(w.find(id.clone()).bounds().bottom() - body.bottom())
+        let b = w.find(id.clone()).bounds();
+        if b.bottom() > body.bottom() {
+            Some(-(b.bottom() - body.bottom() + gpui_kit::px(16.)))
+        } else if b.top() < body.top() {
+            Some(body.top() - b.top() + gpui_kit::px(16.))
+        } else {
+            None
+        }
     });
-    if let Some(past) = past.filter(|p| *p > gpui_kit::px(0.)) {
+    if let Some(by) = past {
         fx.with_window(cx, |w, cx| {
             w.scroll(
                 "plugins-body",
-                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
-                    gpui_kit::px(0.),
-                    -(past + gpui_kit::px(16.)),
-                )),
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), by)),
                 cx,
             )
         });
@@ -432,6 +437,15 @@ fn the_plugins_dialog_lists_packages_first_under_one_plugins_section(cx: &mut Te
                 search.width() <= 220. * scale + 1.,
                 "{context}: the filter stops at 220px: {search:?}"
             );
+            // `.plugins-search { padding: 6px 8px; font: inherit }`: the
+            // page's 1.5 line under 13px, 6 + 19.5 + 6 and 1px edges, a
+            // 33.5px box (46px in the WebView at 140%, `PX2-N16`). Each
+            // padding and the line round to the device grid on their own.
+            let slack = if zoom == 100. { 1. } else { 1.5 };
+            assert!(
+                (search.height() - 33.5 * scale).abs() <= slack,
+                "{context}: the filter is 33.5px tall: {search:?}"
+            );
             assert!(
                 card.height() <= h - 32. + 1. && card.y0 >= 16. - 1.,
                 "{context}: the card stays 16px inside the window: {card:?}"
@@ -473,4 +487,185 @@ fn the_plugins_dialog_lists_packages_first_under_one_plugins_section(cx: &mut Te
         "packages before built-ins: {texts:?}"
     );
     assert!(!texts.contains(&"Built-in plugins".to_string()));
+}
+
+/// `PX3-N1`: each built-in's line is its own manifest's `description`
+/// (`PluginSettings.svelte:20` renders `plugin.description`), word for
+/// word, not a paraphrase (`demo/index.ts:57`, `ai-rename/index.ts:107-108`,
+/// `ai-organize/index.ts:116-117`).
+#[gpui_kit::test]
+fn each_plugin_row_shows_its_manifest_description(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, Memory::default());
+    open(cx, &fx);
+    for (row, want) in [
+        (
+            "plugin-row-demo",
+            "Reference plugin exercising commands, context menu, settings, and a demo:// virtual folder.",
+        ),
+        (
+            "plugin-row-ai-rename",
+            "AI-suggested filenames \u{2014} right-click a file and pick a better name, or press Tab in the rename box to accept the inline suggestion. Sends the filename (and, for text files, a short content preview) to Gemini only when you invoke the action.",
+        ),
+        (
+            "plugin-row-ai-organize",
+            "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to Gemini only when you invoke the action.",
+        ),
+        (
+            "plugin-row-nano-banana",
+            "AI image editing with Gemini \u{2014} right-click an image to edit it with a text prompt.",
+        ),
+        (
+            "plugin-row-theme-from-image",
+            "Generate an app theme from any image's dominant colors",
+        ),
+        (
+            "plugin-row-upscale",
+            "AI image upscaling with SeedVR2 on fal.ai \u{2014} right-click an image to increase its resolution.",
+        ),
+    ] {
+        let texts = fx.texts_in(cx, row);
+        assert!(
+            texts.iter().any(|t| t == want),
+            "{row}: {want:?} in {texts:?}"
+        );
+    }
+}
+
+/// `PX3-N2`: the Plugins section lists only the plugins and their
+/// switches (`PluginSettings.svelte:13-28`); AI Rename's "Number of
+/// suggestions" and "Inline rename autocomplete" are rows of its own
+/// registered section, "AI / Rename Suggestions", under its API key
+/// (`ai-rename/index.ts:147-171`, sections after the Plugins section,
+/// `PluginSettings.svelte:31-32`), with that section's help text.
+#[gpui_kit::test]
+fn ai_renames_settings_rows_sit_in_its_own_section(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, Memory::default());
+    open(cx, &fx);
+    let texts = fx.texts_in(cx, "plugins-body");
+    let at = |want: &str| {
+        texts
+            .iter()
+            .position(|t| t == want)
+            .unwrap_or_else(|| panic!("{want} in {texts:?}"))
+    };
+    let last_builtin = explorer_gpui::ui::plugins::built_ins().last().unwrap().name;
+    let section = at("AI / Rename Suggestions");
+    assert!(
+        at(last_builtin) < section,
+        "the plugin sections follow the Plugins section: {texts:?}"
+    );
+    assert!(section < at("Number of suggestions"), "{texts:?}");
+    assert!(at("Number of suggestions") < at("Inline rename autocomplete"));
+    assert!(at("Inline rename autocomplete") < at("AI / Destination Suggestions"));
+    assert!(texts.iter().any(|t| t == "How many names to propose."));
+    assert!(texts.iter().any(|t| t
+        == "Suggest a name in the rename box (press Tab to accept). Queries the model each time a rename starts."));
+    // The Plugins section holds no settings rows.
+    let plugin_rows = fx.texts_in(cx, "plugin-row-ai-rename");
+    assert!(!plugin_rows.iter().any(|t| t == "Number of suggestions"));
+}
+
+/// `PX3-N5`: the plugin list overflows its card, so WebKitGTK reserves its
+/// 8px scrollbar gutter (11px at 140%) inside the body's 20px padding and
+/// draws the theme's thumb in it (the WebView's x1268-1270 at 140%): the
+/// rows end 20px + the gutter short of the body's right edge, not 20px.
+#[gpui_kit::test]
+fn the_plugin_list_scrolls_with_the_themed_thumb_in_its_gutter(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, Memory::default());
+    open(cx, &fx);
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(1000.)));
+    for zoom in [100f32, 140.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        fx.settle(cx);
+        fx.settle(cx);
+        let scale = zoom / 100.;
+        let (body, row, bar) = fx.with_window(cx, |w, _| {
+            (
+                layout::Rect::of(w.find("plugins-body").bounds()),
+                layout::Rect::of(w.find("plugin-toggle-demo").bounds()),
+                w.find_all("plugins-vbar").first().map(|b| b.bounds()),
+            )
+        });
+        assert!(bar.is_some(), "{zoom}%: the list draws its scrollbar");
+        let want = (20. + 8.) * scale;
+        assert!(
+            ((body.x1 - row.x1) - want).abs() <= 1.5,
+            "{zoom}%: the rows stop 20px + the 8px gutter inside: {row:?} in {body:?}"
+        );
+    }
+}
+
+/// Batch FRAC review: the dialog's filter narrows the plugins' own
+/// sections as the WebView's does (`PluginSettings.svelte:32-35`): a row
+/// shows when the query matches its section title, label and help
+/// (`matchesSettingsQuery`), a section when any row does; and a disabled
+/// plugin's section is gone (sections are its contributions, disposed when
+/// it deactivates: `plugins/api.ts:9-11`, `:542-545`).
+#[gpui_kit::test]
+fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, Memory::default());
+    open(cx, &fx);
+    let shown = |cx: &mut TestAppContext, id: &str| {
+        let id = id.to_string();
+        fx.with_window(cx, |w, cx| {
+            w.render_frame(cx);
+            w.try_find(id).is_some()
+        })
+    };
+    let rename = [
+        "plugin-key-ai-rename",
+        "ai-rename-count-value",
+        "ai-rename-inline-toggle",
+    ];
+    for id in rename {
+        assert!(shown(cx, id), "{id} shows with no query");
+    }
+    // The demo plugin's "virtual folder" matches no plugin section's row
+    // (the match is fuzzy: "demo" alone is a subsequence of AI Rename's
+    // key help, so the WebView keeps that row for it).
+    cx.simulate_input(fx.handle, "virtual folder");
+    fx.settle(cx);
+    assert!(fx
+        .texts_in(cx, "plugins-body")
+        .contains(&"Demo Plugin".to_string()));
+    for id in rename
+        .iter()
+        .chain(&["plugin-key-nano-banana", "plugin-key-upscale"])
+    {
+        assert!(!shown(cx, id), "{id} hides for \"virtual folder\"");
+    }
+    assert!(
+        !fx.texts_in(cx, "plugins-body")
+            .contains(&"AI / Rename Suggestions".to_string()),
+        "a section with no matching row hides its title"
+    );
+    // A row's own label matches; its section shows with only that row.
+    fx.keys(cx, "ctrl-a backspace");
+    cx.simulate_input(fx.handle, "how many names");
+    fx.settle(cx);
+    assert!(shown(cx, "ai-rename-count-value"));
+    assert!(!shown(cx, "ai-rename-inline-toggle"));
+    assert!(!shown(cx, "plugin-key-ai-rename"));
+    assert!(fx
+        .texts_in(cx, "plugins-body")
+        .contains(&"AI / Rename Suggestions".to_string()));
+    // The section title matches every row in it.
+    fx.keys(cx, "ctrl-a backspace");
+    cx.simulate_input(fx.handle, "rename suggestions");
+    fx.settle(cx);
+    for id in rename {
+        assert!(shown(cx, id), "{id} shows for its section's title");
+    }
+    assert!(!shown(cx, "plugin-key-upscale"));
+    // Off: its section goes.
+    fx.keys(cx, "ctrl-a backspace");
+    fx.settle(cx);
+    assert!(shown(cx, "plugin-key-ai-organize"));
+    click(cx, &fx, "plugin-toggle-ai-organize");
+    assert!(
+        !shown(cx, "plugin-key-ai-organize"),
+        "a disabled plugin has no section"
+    );
+    assert!(shown(cx, "plugin-key-ai-rename"));
 }

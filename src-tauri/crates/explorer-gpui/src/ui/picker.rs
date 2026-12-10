@@ -16,11 +16,11 @@ use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
 use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEntry};
 use crate::domain::row_window::Rows;
-use crate::domain::tile_motion::reveal_target;
 use crate::domain::{paths, wire};
 use crate::model::quick_open;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
+use crate::ui::frac_rows;
 use crate::ui::icons;
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
@@ -617,8 +617,7 @@ impl Picker {
     /// beyond the content until the next layout).
     fn scroll_top(&self, rows: &Rows, z: f32) -> f32 {
         let content = rows.total() + 2.0 * LIST_PADDING;
-        let max = (content - content.min(LIST_MAX)).max(0.0);
-        (-f32::from(self.scroll.offset().y) / z).clamp(0.0, max)
+        frac_rows::scroll_top(&self.scroll, content, content.min(LIST_MAX), z)
     }
 
     /// `element.scrollIntoView({ block: "nearest" })` on the highlighted
@@ -630,17 +629,14 @@ impl Picker {
         let current = self.scroll_top(&rows, z);
         let top = LIST_PADDING + rows.top(self.selected);
         let bottom = LIST_PADDING + rows.bottom(self.selected);
-        if let Some(to) = reveal_target(current, view, top, bottom) {
-            let x = self.scroll.offset().x;
-            self.scroll.set_offset(point(x, px(-to * z)));
-        }
+        frac_rows::reveal(&self.scroll, current, view, top, bottom, z);
     }
 
     /// Row `ix`, `share` of the rows' column tall.
     fn render_item(
         &self,
         ix: usize,
-        share: f32,
+        height: DefiniteLength,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -656,7 +652,7 @@ impl Picker {
             .w_full()
             // A share of the column's one authored height (`PX2-N4`).
             .flex_none()
-            .h(relative(share))
+            .h(height)
             .flex()
             .items_center()
             .gap(tk.px(12.))
@@ -909,8 +905,6 @@ pub fn quick_open_row(lines: Option<usize>) -> f32 {
     let block = lines.map_or(0.0, |n| 13.2 + n.saturating_sub(1) as f32 * (10.8 + 1.0));
     QUICK_OPEN_ROW.max(block + 20.0)
 }
-/// Rows built past each edge of the view.
-const OVERSCAN: usize = 3;
 /// `.search-container { padding: 16px }`.
 const HEADER_PADDING: f32 = 16.0;
 
@@ -1091,18 +1085,9 @@ impl Render for Picker {
         let shown = rows.window(
             self.scroll_top(&rows, tk.scale) - LIST_PADDING,
             list_h,
-            OVERSCAN,
+            frac_rows::OVERSCAN,
         );
-        let share = |h: f32| relative(if rows_h > 0.0 { h / rows_h } else { 0.0 });
-        let above = div().flex_none().h(share(rows.top(shown.start)));
-        let below = div().flex_none().h(share(rows_h - rows.top(shown.end)));
-        let built: Vec<AnyElement> = shown
-            .clone()
-            .map(|ix| {
-                let h = rows.bottom(ix) - rows.top(ix);
-                self.render_item(ix, h / rows_h, &tk, cx)
-            })
-            .collect();
+        let column = frac_rows::column(&rows, shown, &tk, |ix, h| self.render_item(ix, h, &tk, cx));
         let shadow = BoxShadow {
             color: black().opacity(0.25),
             offset: point(px(0.), tk.px(25.)),
@@ -1272,14 +1257,7 @@ impl Render for Picker {
                                                     // height, so each edge lands
                                                     // where WebKit's fractional
                                                     // layout puts it (`PX2-N4`).
-                                                    div()
-                                                        .w_full()
-                                                        .h(tk.px(rows_h))
-                                                        .flex()
-                                                        .flex_col()
-                                                        .child(above)
-                                                        .children(built)
-                                                        .child(below),
+                                                    column,
                                                 ),
                                         ),
                                 )

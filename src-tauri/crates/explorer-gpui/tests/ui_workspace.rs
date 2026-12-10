@@ -6148,3 +6148,65 @@ fn the_focused_filters_glow_rings_it_outside_and_never_tints_it(cx: &mut TestApp
         }
     }
 }
+
+/// Batch FRAC review: at zooms where 13px's `normal` line is fractional
+/// the address text line and its box are the same whole device pixels
+/// WebKit snaps the line to (17px at 110%, 22 at 140%, 31 at 200%); the
+/// unrounded line (17.32 at 110%) stood taller than its 17px box.
+#[gpui_kit::test]
+fn the_address_line_and_its_box_snap_to_one_whole_pixel_height(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for (zoom, want) in [(110f32, 17f32), (140., 22.), (200., 31.)] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        keys(cx, &fx, "ctrl-l");
+        let (line, frame) = fx.ws.read_with(cx, |ws, cx| {
+            (ws.address_line_height(cx), ws.address_box_height(cx))
+        });
+        let (line, frame) = (
+            f32::from(line.expect("laid out")),
+            f32::from(frame.expect("laid out")),
+        );
+        assert!(
+            (line - want).abs() <= 0.01 && (frame - want).abs() <= 0.01,
+            "{zoom}%: the line is {line}px in a {frame}px box, WebKit {want}"
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// `PX3-N6`: the address field is `.path-input`, 13px on an input's CSS
+/// `normal` line (`BreadcrumbAutocomplete.svelte:179-190`): the selected
+/// path's highlight is that line, 15.7px, 22px at 140% (the WebView's
+/// y18-39), where GPUI's took the page's 1.5 line (28px, y14-41). The type
+/// is 13px zoomed, 18.2px at 140%, not rounded to 18 (GPUI's path ran 4px
+/// short of the WebView's, 369 vs 373px): the line is 1.2109 of it.
+#[gpui_kit::test]
+fn the_address_fields_selection_is_its_13px_normal_line(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let mut advance = Vec::new();
+    // The `normal` line in whole device pixels: 16px at 100%, 22 at 140%.
+    for (zoom, want) in [(100f32, 16f32), (140., 22.)] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        keys(cx, &fx, "ctrl-l");
+        keys(cx, &fx, "end");
+        let (line, caret) = fx.ws.read_with(cx, |ws, cx| {
+            (ws.address_line_height(cx), ws.address_caret_x(cx))
+        });
+        let line = line.expect("the address field is laid out");
+        assert!(
+            (f32::from(line) - want).abs() <= 0.05,
+            "{zoom}%: the selection is {line:?} tall, CSS {want}"
+        );
+        advance.push(f32::from(caret.expect("the caret")));
+        keys(cx, &fx, "escape");
+    }
+    // The same path at 18.2px is 1.4 times its 13px advance (18px type
+    // would make it 1.385).
+    let ratio = advance[1] / advance[0];
+    assert!(
+        (ratio - 1.4).abs() <= 0.004,
+        "the path's advance grows {ratio} from 100% to 140%: {advance:?}"
+    );
+}

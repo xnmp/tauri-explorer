@@ -9,9 +9,11 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::theme_picker::{Choice, ThemeList};
+use crate::domain::row_window::Rows;
+use crate::domain::theme_picker::{row_height, Choice, ThemeList};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
+use crate::ui::frac_rows;
 use crate::ui::theme::{self, hsla, Tokens};
 
 pub enum ThemePickerEvent {
@@ -21,6 +23,11 @@ pub enum ThemePickerEvent {
 /// `.search-prefix`: the palette emoji before the query (the layout picker
 /// shares the component, so it shows it too).
 pub const PREFIX: &str = "\u{1f3a8}";
+
+/// `.themes-list { padding: 8px }`.
+const LIST_PADDING: f32 = 8.;
+/// `.themes-container { max-height: 400px }`.
+const LIST_MAX: f32 = 400.;
 
 /// What the picker chooses (`ThemePicker.svelte`'s `kind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,8 +42,15 @@ pub struct ThemePicker {
     pub input: Entity<InputState>,
     kind: Kind,
     list: ThemeList,
+    /// The list's scroller. Rows sit at WebKit's fractional pitch
+    /// (`ui::frac_rows`, `PX3-N4`), so it scrolls a plain column.
     scroll: ScrollHandle,
+    /// Reveal the selection at the next frame (opening, a filter).
     scroll_pending: bool,
+    /// How many lines each description wraps to, at `wrap_at` (its text
+    /// width and type size in window px; a change clears it).
+    wraps: std::collections::HashMap<String, usize>,
+    wrap_at: (Pixels, Pixels),
     closed: bool,
     _sub: Subscription,
 }
@@ -110,15 +124,14 @@ impl ThemePicker {
         );
         let list = ThemeList::new(choices, &saved);
         let scroll = ScrollHandle::new();
-        if let Some(i) = list.selected_index() {
-            scroll.scroll_to_item(i);
-        }
         Self {
             input,
             kind,
             list,
             scroll,
             scroll_pending: true,
+            wraps: Default::default(),
+            wrap_at: Default::default(),
             closed: false,
             _sub: sub,
         }
@@ -141,10 +154,110 @@ impl ThemePicker {
             }
             window.refresh();
         }
-        if let Some(i) = self.list.selected_index() {
-            self.scroll.scroll_to_item(i);
-        }
+        self.reveal_selected(window, cx);
         cx.notify();
+    }
+
+    /// The card's width: 600px, at most `90vw` as WebKit zooms viewport
+    /// units (`domain::dialog::webkit_vh`, `PX2-N17`).
+    fn card_width(window: &Window, tk: &Tokens) -> Pixels {
+        let vw = crate::domain::dialog::webkit_vh(
+            f32::from(window.viewport_size().width),
+            90.,
+            0.,
+            tk.scale,
+            false,
+        );
+        tk.px(600.).min(px(vw))
+    }
+
+    /// The lines `text` wraps to at `width` in 12px type (`.theme-description`),
+    /// as the row draws it.
+    fn wrapped_lines(text: &str, width: Pixels, size: Pixels, window: &Window) -> usize {
+        let run = TextRun {
+            len: text.len(),
+            font: font(theme::UI_FONT),
+            color: black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_text(
+                SharedString::from(text.to_string()),
+                size,
+                &[run],
+                Some(width),
+                None,
+            )
+            .map_or(1, |lines| {
+                lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum()
+            })
+    }
+
+    /// The rows in design px: each `.theme-item` as tall as its content
+    /// (`domain::theme_picker::row_height`), its description wrapped at
+    /// the width the row gives it (the card less the list's padding, the
+    /// scrollbar's gutter when the rows overflow, the row's padding and
+    /// the swatch).
+    fn rows(&mut self, window: &Window, cx: &App) -> Rows {
+        let tk = Tokens::get(cx);
+        let size = tk.px(12.);
+        let swatch = match self.kind {
+            Kind::Color => tk.px(20.) + tk.px(12.),
+            Kind::Layout => px(0.),
+        };
+        // The card's 1px border each side, as `theme-picker` draws it.
+        let inner = Self::card_width(window, &tk) - px(2.);
+        let mut measure = |gutter: f32| -> Vec<f32> {
+            let width = inner
+                - tk.px(LIST_PADDING)
+                - tk.px(LIST_PADDING + gutter)
+                - tk.px(12.) * 2.
+                - swatch;
+            if self.wrap_at != (width, size) {
+                self.wrap_at = (width, size);
+                self.wraps.clear();
+            }
+            let wraps = &mut self.wraps;
+            self.list
+                .visible()
+                .iter()
+                .map(|c| {
+                    let lines = if c.description.trim().is_empty() {
+                        0
+                    } else {
+                        *wraps.entry(c.description.clone()).or_insert_with(|| {
+                            Self::wrapped_lines(&c.description, width, size, window)
+                        })
+                    };
+                    row_height(lines)
+                })
+                .collect()
+        };
+        let mut heights = measure(0.);
+        if heights.iter().sum::<f32>() + 2. * LIST_PADDING > LIST_MAX {
+            heights = measure(tk.t.scrollbar().gutter);
+        }
+        Rows::new(&heights)
+    }
+
+    /// `selected?.scrollIntoView({ block: "nearest" })`
+    /// (`ThemePicker.svelte:113-117`): the least scroll that shows the
+    /// highlighted row, measured from the list's padding box.
+    fn reveal_selected(&mut self, window: &Window, cx: &App) {
+        let Some(i) = self.list.selected_index() else {
+            return;
+        };
+        let z = Tokens::get(cx).scale;
+        let rows = self.rows(window, cx);
+        let content = rows.total() + 2. * LIST_PADDING;
+        let view = content.min(LIST_MAX);
+        let current = frac_rows::scroll_top(&self.scroll, content, view, z);
+        let top = LIST_PADDING + rows.top(i);
+        let bottom = LIST_PADDING + rows.bottom(i);
+        frac_rows::reveal(&self.scroll, current, view, top, bottom, z);
     }
 
     /// Enter or a click: saves the highlighted theme.
@@ -201,9 +314,7 @@ impl Render for ThemePicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.scroll_pending {
             self.scroll_pending = false;
-            if let Some(i) = self.list.selected_index() {
-                self.scroll.scroll_to_item(i);
-            }
+            self.reveal_selected(window, cx);
         }
         let tk = Tokens::get(cx);
         prompt_placeholder(&self.input, Prompt::ThemePicker, &tk, cx);
@@ -222,113 +333,141 @@ impl Render for ThemePicker {
             ))
         };
         let top = webkit(viewport.height, 15.);
-        let max_w = webkit(viewport.width, 90.);
+        let card_w = Self::card_width(window, &tk);
         let original = self.list.original().to_string();
         let selected = self.list.selected_index();
-        let rows: Vec<AnyElement> = self
-            .list
-            .visible()
-            .iter()
-            .enumerate()
-            .map(|(i, choice)| {
-                let is_selected = Some(i) == selected;
-                let swatch = (self.kind == Kind::Color).then(|| {
-                    let def = catalog.resolve(&choice.id, false);
-                    catalog.tokens(&def.id, false)
-                });
-                let id = choice.id.clone();
-                let name = choice.name.clone();
-                let row_id = if is_selected {
-                    ElementId::Name("theme-option-selected".into())
-                } else {
-                    ElementId::NamedInteger("theme-option".into(), i as u64)
-                };
-                let on_accent = tk.c(|t| t.text_on_accent);
-                let desc_color = if is_selected {
-                    on_accent.opacity(0.8)
-                } else {
-                    tk.c(|t| t.text_tertiary)
-                };
-                div()
-                    .id(row_id)
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(12.))
-                    .px(tk.px(12.))
-                    .py(tk.px(10.))
-                    .rounded(tk.px(8.))
-                    .cursor_pointer()
-                    .when(is_selected, |d| {
-                        d.bg(tk.c(|t| t.accent)).text_color(on_accent)
-                    })
-                    .when(!is_selected, |d| {
-                        d.text_color(tk.c(|t| t.text_primary))
-                            .hover(|s| s.bg(tk.c(|t| t.hover)))
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some(i) = this.list.visible().iter().position(|c| c.id == id) {
-                            this.list.hover(i);
-                        }
-                        this.commit(window, cx);
-                    }))
-                    // The swatch: the theme's accent ringed by its divider
-                    // (layouts have none).
-                    .children(swatch.map(|t| {
-                        div()
-                            .flex_none()
-                            .size(tk.px(20.))
-                            .rounded_full()
-                            .bg(hsla(t.accent))
-                            .border_1()
-                            .border_color(hsla(t.divider.over(t.background)))
-                    }))
-                    // `.theme-info { gap: 2px }`.
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(tk.px(2.))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(tk.px(6.))
-                                    .text_size(tk.px(14.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(name.clone().test_text(name))
-                                    .when(choice.id == original, |d| {
-                                        d.child(
-                                            div()
-                                                .px(tk.px(6.))
-                                                .py(tk.px(2.))
-                                                .rounded(tk.px(4.))
-                                                .text_size(tk.px(10.))
-                                                .bg(if is_selected {
-                                                    white().opacity(0.2)
-                                                } else {
-                                                    tk.c(|t| t.hover)
-                                                })
-                                                .text_color(if is_selected {
-                                                    on_accent
-                                                } else {
-                                                    tk.c(|t| t.text_tertiary)
-                                                })
-                                                .child("CURRENT".test_text("current")),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(tk.px(12.))
-                                    .text_color(desc_color)
-                                    .child(choice.description.clone()),
-                            ),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+        // `.themes-container { max-height: 400px; overflow-y: auto }` over
+        // `.themes-list { padding: 8px }`: rows as tall as their content
+        // at WebKit's fractional pitch, only those in view (and the
+        // overscan) built (`PX3-N4`). An overflowing list reserves the
+        // scrollbar's gutter (`PX3-N5`).
+        let rows = self.rows(window, cx);
+        let content = rows.total() + 2. * LIST_PADDING;
+        let list_h = content.min(LIST_MAX);
+        let gutter = if content > LIST_MAX {
+            tk.t.scrollbar().gutter
+        } else {
+            0.
+        };
+        let shown = rows.window(
+            frac_rows::scroll_top(&self.scroll, content, list_h, tk.scale) - LIST_PADDING,
+            list_h,
+            frac_rows::OVERSCAN,
+        );
+        let visible = self.list.visible();
+        let column = frac_rows::column(&rows, shown, &tk, |i, height| {
+            let choice = &visible[i];
+            let is_selected = Some(i) == selected;
+            let swatch = (self.kind == Kind::Color).then(|| {
+                let def = catalog.resolve(&choice.id, false);
+                catalog.tokens(&def.id, false)
+            });
+            let id = choice.id.clone();
+            let name = choice.name.clone();
+            let row_id = if is_selected {
+                ElementId::Name("theme-option-selected".into())
+            } else {
+                ElementId::NamedInteger("theme-option".into(), i as u64)
+            };
+            let on_accent = tk.c(|t| t.text_on_accent);
+            let desc_color = if is_selected {
+                on_accent.opacity(0.8)
+            } else {
+                tk.c(|t| t.text_tertiary)
+            };
+            div()
+                .id(row_id)
+                .test_support()
+                .w_full()
+                .flex_none()
+                .h(height)
+                .flex()
+                .items_center()
+                .gap(tk.px(12.))
+                .px(tk.px(12.))
+                .py(tk.px(10.))
+                .rounded(tk.px(8.))
+                .cursor_pointer()
+                .when(is_selected, |d| {
+                    d.bg(tk.c(|t| t.accent)).text_color(on_accent)
+                })
+                .when(!is_selected, |d| {
+                    d.text_color(tk.c(|t| t.text_primary))
+                        .hover(|s| s.bg(tk.c(|t| t.hover)))
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(i) = this.list.visible().iter().position(|c| c.id == id) {
+                        this.list.hover(i);
+                    }
+                    this.commit(window, cx);
+                }))
+                // `.swatch` (`ThemePicker.svelte:212`, `:302-308`): the
+                // theme's accent ringed 1px in its divider, the border
+                // laid over the swatch's own fill as CSS
+                // `background-clip: border-box` does, which a GPUI quad
+                // does too (`PX3-N3`). Layouts have none.
+                .children(swatch.map(|t| {
+                    div()
+                        .id(("theme-swatch", i))
+                        .test_support()
+                        .flex_none()
+                        .size(tk.px(20.))
+                        .rounded_full()
+                        .bg(hsla(t.accent))
+                        .border_1()
+                        .border_color(hsla(t.divider))
+                }))
+                // `.theme-info { gap: 2px }`.
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(tk.px(2.))
+                        .min_w_0()
+                        .child(
+                            // `.theme-name`: 14px on the page's 1.5
+                            // line, 21px.
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(tk.px(6.))
+                                .text_size(tk.px(14.))
+                                .line_height(relative(1.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(name.clone().test_text(name))
+                                .when(choice.id == original, |d| {
+                                    d.child(
+                                        div()
+                                            .px(tk.px(6.))
+                                            .py(tk.px(2.))
+                                            .rounded(tk.px(4.))
+                                            .text_size(tk.px(10.))
+                                            .bg(if is_selected {
+                                                white().opacity(0.2)
+                                            } else {
+                                                tk.c(|t| t.hover)
+                                            })
+                                            .text_color(if is_selected {
+                                                on_accent
+                                            } else {
+                                                tk.c(|t| t.text_tertiary)
+                                            })
+                                            .child("CURRENT".test_text("current")),
+                                    )
+                                }),
+                        )
+                        .child(
+                            // `.theme-description`: 12px, an 18px line.
+                            div()
+                                .text_size(tk.px(12.))
+                                .line_height(relative(1.5))
+                                .text_color(desc_color)
+                                .child(choice.description.clone()),
+                        ),
+                )
+                .into_any_element()
+        });
         let empty = rows.is_empty();
         div()
             .id("theme-picker-backdrop")
@@ -348,8 +487,7 @@ impl Render for ThemePicker {
                 div()
                     .id("theme-picker")
                     .test_support()
-                    .w(tk.px(600.))
-                    .max_w(max_w)
+                    .w(card_w)
                     .flex()
                     .flex_col()
                     .rounded(tk.px(16.))
@@ -397,29 +535,47 @@ impl Render for ThemePicker {
                                     )),
                             ),
                     )
-                    .child(
-                        div()
-                            .id("theme-picker-list")
-                            .test_support()
-                            .max_h(tk.px(400.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.scroll)
-                            .p(tk.px(8.))
-                            .children(rows)
-                            .when(empty, |d| {
-                                d.child(
+                    .when(!empty, |d| {
+                        d.child(
+                            div()
+                                .relative()
+                                .w_full()
+                                .h(tk.px(list_h))
+                                .child(
                                     div()
-                                        .id("theme-picker-empty")
+                                        .id("theme-picker-list")
                                         .test_support()
-                                        .p(tk.px(16.))
-                                        .text_color(tk.c(|t| t.text_tertiary))
+                                        .size_full()
+                                        .overflow_y_scroll()
+                                        .track_scroll(&self.scroll)
                                         .child(
-                                            "No themes match your filter"
-                                                .test_text("No themes match your filter"),
+                                            div()
+                                                .w_full()
+                                                .p(tk.px(LIST_PADDING))
+                                                .pr(tk.px(LIST_PADDING + gutter))
+                                                .child(column),
                                         ),
                                 )
-                            }),
-                    ),
+                                .child(crate::ui::scrollbar::vertical(
+                                    "theme-picker-vbar",
+                                    &self.scroll,
+                                    &tk,
+                                )),
+                        )
+                    })
+                    .child(div().when(empty, |d| {
+                        d.p(tk.px(LIST_PADDING)).child(
+                            div()
+                                .id("theme-picker-empty")
+                                .test_support()
+                                .p(tk.px(16.))
+                                .text_color(tk.c(|t| t.text_tertiary))
+                                .child(
+                                    "No themes match your filter"
+                                        .test_text("No themes match your filter"),
+                                ),
+                        )
+                    })),
             )
     }
 }

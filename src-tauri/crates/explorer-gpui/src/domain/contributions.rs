@@ -312,8 +312,76 @@ pub fn failure_message(plugin_name: &str, error: &str) -> String {
     }
 }
 
+/// A plugin manifest's string field, read from its TypeScript source
+/// (`src/lib/plugins/<id>/index.ts`) so the shell shows the plugin's own
+/// words (`PX3-N1`): the first `key:` at or after the first `anchor` (the
+/// whole source when `anchor` is empty), whose value is one double-quoted
+/// literal, on the same line or the next. `None` when there is no such
+/// field, the value is not a plain literal (a template, a concatenation,
+/// an escape), or the literal is unterminated.
+pub fn manifest_field<'a>(source: &'a str, anchor: &str, key: &str) -> Option<&'a str> {
+    let from = if anchor.is_empty() {
+        0
+    } else {
+        source.find(anchor)?
+    };
+    let rest = &source[from..];
+    let needle = format!("{key}:");
+    let mut search = 0;
+    let start = loop {
+        let at = search + rest[search..].find(&needle)?;
+        // A field name, not the tail of a longer one (`subdescription:`).
+        let whole = rest[..at]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        if whole {
+            break at + needle.len();
+        }
+        search = at + needle.len();
+    };
+    let value = rest[start..].trim_start();
+    let body = value.strip_prefix('"')?;
+    let end = body.find(['"', '\\', '\n'])?;
+    if body.as_bytes()[end] != b'"' {
+        return None;
+    }
+    // The literal is the whole value: a `+` after it would add more text.
+    let after = body[end + 1..].trim_start_matches([' ', '\t']);
+    (after.is_empty() || after.starts_with([',', '\n', '\r', '}', ';'])).then(|| &body[..end])
+}
+
 #[cfg(test)]
 mod tests {
+    /// `PX3-N1`: the field's own literal, on its line or the next; the
+    /// anchor picks a later field of the same name; anything that is not
+    /// one plain literal is refused rather than shown half-read.
+    #[test]
+    fn a_manifest_field_is_its_literal_or_nothing() {
+        let src = "export default definePlugin({\n  id: \"demo\",\n  name: \"Demo\",\n  description: \"Shows \u{2014} a demo:// folder.\",\n  settings: [{\n    label: \"Count\",\n    description:\n      \"How many.\",\n  }],\n});\n";
+        assert_eq!(
+            manifest_field(src, "", "description"),
+            Some("Shows \u{2014} a demo:// folder.")
+        );
+        assert_eq!(manifest_field(src, "", "name"), Some("Demo"));
+        assert_eq!(
+            manifest_field(src, "label: \"Count\"", "description"),
+            Some("How many.")
+        );
+        assert_eq!(manifest_field(src, "", "missing"), None);
+        assert_eq!(manifest_field(src, "no such anchor", "name"), None);
+        assert_eq!(manifest_field("", "", "name"), None);
+        assert_eq!(
+            manifest_field("subname: \"x\"\nname: \"y\"", "", "name"),
+            Some("y")
+        );
+        assert_eq!(manifest_field("name: `tpl`", "", "name"), None);
+        assert_eq!(manifest_field("name: \"a\\\"b\"", "", "name"), None);
+        assert_eq!(manifest_field("name: \"open", "", "name"), None);
+        assert_eq!(manifest_field("name: \"two\nlines\"", "", "name"), None);
+        assert_eq!(manifest_field("name: \"a\" + \"b\"", "", "name"), None);
+    }
+
     use super::*;
 
     fn owner(id: &str, position: u32) -> Owner {

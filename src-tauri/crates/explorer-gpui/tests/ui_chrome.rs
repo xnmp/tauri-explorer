@@ -1850,3 +1850,97 @@ fn a_keyboard_pane_switch_leaves_no_ring_until_the_cursor_moves(cx: &mut TestApp
         }
     }
 }
+
+/// A bare `ui::frac_rows` column of mixed heights, every row built.
+struct FracColumn {
+    tk: Tokens,
+    rows: explorer_gpui::domain::row_window::Rows,
+}
+
+impl gpui_kit::Render for FracColumn {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{
+            InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _,
+            TestSupportExt as _,
+        };
+        gpui_kit::div().size_full().child(ui::frac_rows::column(
+            &self.rows,
+            0..self.rows.len(),
+            &self.tk,
+            |k, height| {
+                gpui_kit::div()
+                    .id(("frac-row", k))
+                    .test_support()
+                    .w_full()
+                    .flex_none()
+                    .h(height)
+                    .into_any_element()
+            },
+        ))
+    }
+}
+
+/// `frac_rows` (batch FRAC review): every row edge sits within half a
+/// device pixel of WebKit's fractional position, to the end of a long
+/// column, at zooms whose column total is not a whole pixel. The column's
+/// height rounds to the device grid; its rows must not scale with it.
+#[gpui_kit::test]
+fn fractional_rows_hold_their_css_edges_to_the_end_of_a_long_column(cx: &mut TestAppContext) {
+    let heights: Vec<f32> = (0..400)
+        .map(|i| [22., 26., 29.5, 45., 61.][i % 5])
+        .collect();
+    // Plain divs with their own tokens: no app state (and no platform
+    // threads) needed.
+    for zoom in [110f32, 133., 175.] {
+        let scale = zoom / 100.;
+        let rows = explorer_gpui::domain::row_window::Rows::new(&heights);
+        let total = rows.total();
+        let handle = cx.update(|cx| {
+            let tk = Tokens {
+                t: explorer_gpui::domain::theme::DARK,
+                scale,
+            };
+            let opts = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds {
+                    origin: Default::default(),
+                    size: size(px(600.), px(total * scale + 100.)),
+                })),
+                ..Default::default()
+            };
+            gpui_kit::open_window(opts, cx, |_, cx| {
+                cx.new(|_| FracColumn {
+                    tk,
+                    rows: explorer_gpui::domain::row_window::Rows::new(&heights),
+                })
+            })
+            .expect("window")
+            .0
+        });
+        let edges: Vec<(f32, f32)> = cx
+            .update_window(handle, |_, w, cx| {
+                w.render_frame(cx);
+                (0..heights.len())
+                    .map(|k| {
+                        let b = w
+                            .find(ElementId::NamedInteger("frac-row".into(), k as u64))
+                            .bounds();
+                        (f32::from(b.top()), f32::from(b.bottom()))
+                    })
+                    .collect()
+            })
+            .unwrap();
+        for (k, (top, bottom)) in edges.iter().enumerate() {
+            let (want_top, want_bottom) = (rows.top(k) * scale, rows.bottom(k) * scale);
+            assert!(
+                (top - want_top).abs() < 0.5 && (bottom - want_bottom).abs() < 0.5,
+                "{zoom}%: row {k} spans {top}..{bottom}, CSS {want_top}..{want_bottom} \
+                 (column {} px)",
+                total * scale
+            );
+        }
+    }
+}

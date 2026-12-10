@@ -26,16 +26,6 @@ const SEARCH_MAX: f32 = 220.;
 pub const WEB_ONLY: &str = "Its interface runs in the WebView app; its services and jobs run here.";
 pub const EMPTY: &str = "No plugin packages installed.";
 
-/// AI Rename's settings rows: label and help.
-pub const RENAME_COUNT: (&str, &str) = (
-    "Number of suggestions",
-    "How many names Suggest rename… offers.",
-);
-pub const RENAME_INLINE: (&str, &str) = (
-    "Inline rename autocomplete",
-    "Suggest a name under the rename box; Tab takes it.",
-);
-
 pub struct PluginsView {
     focus: FocusHandle,
     search: Entity<InputState>,
@@ -57,6 +47,8 @@ pub struct PluginsView {
     /// Upscale": their API keys), after the plugin list as in
     /// `PluginSettings.svelte`.
     keys: Entity<crate::ui::plugin_keys::PluginKeysView>,
+    /// The body's scroller: its thumb and gutter (`PX3-N5`).
+    scroll: ScrollHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -80,6 +72,8 @@ impl PluginsView {
         let typed = cx.subscribe_in(&search, window, |this, input, ev: &InputEvent, _, cx| {
             if let InputEvent::Change = ev {
                 this.query = input.read(cx).value().to_string();
+                let query = this.query.clone();
+                this.keys.update(cx, |keys, cx| keys.set_query(query, cx));
                 cx.notify();
             }
         });
@@ -101,6 +95,7 @@ impl PluginsView {
             pending_failure: None,
             listing: 0,
             keys,
+            scroll: ScrollHandle::new(),
             _subs: vec![typed, changed],
         };
         view.refresh(cx);
@@ -243,14 +238,10 @@ impl PluginsView {
         cx.emit(DialogEvent::Close);
     }
 
+    /// `PluginSettings.svelte:15-28`: each plugin's name, description and
+    /// switch, nothing else; its settings rows are its own section's
+    /// (`ui::plugin_keys`, `PX3-N2`).
     fn render_builtins(&self, tk: &Tokens, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let state = AppState::get(cx);
-        let count = state
-            .store
-            .ai_rename_count
-            .unwrap_or(crate::domain::ai_suggest::DEFAULT_RENAME_COUNT)
-            .clamp(1, 5);
-        let inline = state.store.ai_rename_inline != Some(false);
         let mut out = Vec::new();
         for plugin in built_ins() {
             if !(self.query.is_empty()
@@ -279,68 +270,6 @@ impl PluginsView {
                 )
                 .into_any_element(),
             );
-            if id == "ai-rename" && on {
-                out.push(
-                    row(
-                        "ai-rename-count".into(),
-                        RENAME_COUNT.0.into(),
-                        RENAME_COUNT.1.into(),
-                        tk,
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(tk.px(6.))
-                            .child(
-                                text_button("ai-rename-count-less", "\u{2212}", tk)
-                                    .test_support()
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        AppState::update_store(cx, |s| {
-                                            s.ai_rename_count = Some(count.saturating_sub(1).max(1))
-                                        });
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("ai-rename-count-value")
-                                    .test_support()
-                                    .w(tk.px(20.))
-                                    .flex()
-                                    .justify_center()
-                                    .child(count.to_string().test_text(count.to_string())),
-                            )
-                            .child(
-                                text_button("ai-rename-count-more", "+", tk)
-                                    .test_support()
-                                    .on_click(cx.listener(move |_, _, _, cx| {
-                                        AppState::update_store(cx, |s| {
-                                            s.ai_rename_count = Some((count + 1).min(5))
-                                        });
-                                    })),
-                            ),
-                    )
-                    .into_any_element(),
-                );
-                out.push(
-                    row(
-                        "ai-rename-inline".into(),
-                        RENAME_INLINE.0.into(),
-                        RENAME_INLINE.1.into(),
-                        tk,
-                    )
-                    .child(
-                        toggle("ai-rename-inline-toggle".into(), inline, tk)
-                            .test_support()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                AppState::update_store(cx, |s| {
-                                    s.ai_rename_inline = (inline).then_some(false)
-                                });
-                            })),
-                    )
-                    .into_any_element(),
-                );
-            }
         }
         out
     }
@@ -480,9 +409,14 @@ fn small_text(text: &str, tk: &Tokens) -> Div {
         .child(text.to_string().test_text(text.to_string()))
 }
 
-/// A setting row with a dynamic label: label and description on the left,
-/// the caller's control on the right.
-fn row(id: SharedString, label: String, description: String, tk: &Tokens) -> Stateful<Div> {
+/// A setting row with a dynamic label (`.setting-row`): label and
+/// description on the left, the caller's control on the right.
+pub(crate) fn row(
+    id: SharedString,
+    label: String,
+    description: String,
+    tk: &Tokens,
+) -> Stateful<Div> {
     div()
         .id(id)
         .w_full()
@@ -508,8 +442,8 @@ fn row(id: SharedString, label: String, description: String, tk: &Tokens) -> Sta
 impl Render for PluginsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let builtins = self.render_builtins(&tk, cx);
-        let packages = self.render_packages(&tk, cx);
+        let scrolls = crate::ui::scrollbar::shows(&self.scroll, true);
+        let body = self.render_body(scrolls, &tk, cx);
         let divider = tk.c(|t| t.divider.over(t.background));
         backdrop("plugins-backdrop", cx, |this: &mut Self, cx| this.close(cx)).child(
             crate::ui::modal::inset_card(
@@ -566,33 +500,62 @@ impl Render for PluginsView {
             // titled "Plugins", the installed packages first
             // (`InstalledPluginSettings.svelte`: `.packages`, 8px under it
             // and a divider), then each built-in; the plugins' own
-            // sections after it, 24px apart.
+            // sections after it, 24px apart. While it overflows, WebKitGTK
+            // reserves the scrollbar's gutter inside the padding box and
+            // draws the theme's thumb in it (`PX3-N5`).
             .child(
                 div()
-                    .id("plugins-body")
-                    .test_support()
+                    .relative()
                     .flex_initial()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p(tk.px(20.))
                     .flex()
                     .flex_col()
-                    .child(section_title("Plugins", &tk))
-                    .child(
-                        div()
-                            .id("plugins-packages")
-                            .test_support()
-                            .flex()
-                            .flex_col()
-                            .mb(tk.px(8.))
-                            .border_b_1()
-                            .border_color(divider)
-                            .children(packages),
-                    )
-                    .children(builtins)
-                    .child(div().flex_none().h(tk.px(24.)))
-                    .child(self.keys.clone()),
+                    .child(body)
+                    .child(crate::ui::scrollbar::vertical(
+                        "plugins-vbar",
+                        &self.scroll,
+                        &tk,
+                    ))
+                    .child(crate::ui::scrollbar::gutter_watch(scrolls, {
+                        let scroll = self.scroll.clone();
+                        move || crate::ui::scrollbar::shows(&scroll, true)
+                    })),
             ),
         )
+    }
+}
+
+impl PluginsView {
+    fn render_body(&self, scrolls: bool, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        let builtins = self.render_builtins(tk, cx);
+        let packages = self.render_packages(tk, cx);
+        let divider = tk.c(|t| t.divider.over(t.background));
+        let gutter = if scrolls { tk.t.scrollbar().gutter } else { 0. };
+        div()
+            .id("plugins-body")
+            .test_support()
+            .flex_initial()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .p(tk.px(20.))
+            .pr(tk.px(20. + gutter))
+            .flex()
+            .flex_col()
+            .child(section_title("Plugins", tk))
+            .child(
+                div()
+                    .id("plugins-packages")
+                    .test_support()
+                    .flex()
+                    .flex_col()
+                    .mb(tk.px(8.))
+                    .border_b_1()
+                    .border_color(divider)
+                    .children(packages),
+            )
+            .children(builtins)
+            .child(div().flex_none().h(tk.px(24.)))
+            .child(self.keys.clone())
     }
 }

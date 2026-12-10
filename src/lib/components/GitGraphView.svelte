@@ -34,6 +34,7 @@
   } from "$lib/domain/git-graph";
   import {
     formatGraphDate,
+    graphDateColumn,
     withUncommittedRow,
     GRAPH_LANE_WIDTH as LANE_WIDTH,
     GRAPH_OVERSCAN as OVERSCAN,
@@ -226,7 +227,7 @@
   const headerScrollers = () => [scrollerEl];
   const authorCol = usePersistedPanelWidth("git-graph-col-author", { min: 60, max: 320, default: 120, invert: true },
     { scrollers: headerScrollers });
-  const dateCol = usePersistedPanelWidth("git-graph-col-date", { min: 56, max: 220, default: 84, invert: true },
+  const dateCol = usePersistedPanelWidth("git-graph-col-date", graphDateColumn(),
     { scrollers: headerScrollers });
   let graphClip = $state<HTMLElement>();
   const graphCol = usePersistedPanelWidth("git-graph-col-graph", { min: 28, max: 800, default: 56 }, {

@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::video_player::{Probe, VideoStream};
+use explorer_gpui::model::save_dialog::{PortalAnswer, SaveDialog, SavePortal, SaveRequest};
 use explorer_gpui::model::video::testing::{FakeDecoder, FakeMedia, FakeSink, ManualClock};
 use explorer_gpui::model::video::ProbeError;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -137,8 +138,17 @@ fn fixture_with(
         clock,
         launched,
     };
-    settle(cx, &fx);
-    fx
+    // The start folder listed and watched: on the platform's blocking
+    // threads, its listing (and so its watch) lands in real time, and a
+    // change announced before it would go unheard.
+    for _ in 0..500 {
+        settle(cx, &fx);
+        if fx.watcher.live(&fx.root) > 0 {
+            return fx;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the start folder was never watched");
 }
 
 /// Runs the scheduler and draws until the preview and its player are idle
@@ -787,8 +797,35 @@ fn leaving_a_video_stops_its_probe(cx: &mut TestAppContext) {
         "slow.webm",
         FakeMedia::colors(probe(320, 180, false)).slow_probe(),
     );
-    fx.watcher.changed(&fx.root);
+    assert_eq!(
+        fx.watcher.changed(&fx.root),
+        1,
+        "the folder's watch hears it"
+    );
+    // Its refresh runs on the platform's blocking threads too: typing
+    // before it lists the file would select another.
+    let row = format!(
+        "entry-{}",
+        explorer_gpui::domain::wire::to_wire(&fx.root.join("slow.webm"))
+    );
+    for _ in 0..500 {
+        settle(cx, &fx);
+        if exists(cx, &fx, row.clone()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     select(cx, &fx, "sl");
+    let selected: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
+            .collect()
+    });
+    assert_eq!(selected, ["slow.webm"]);
     // Shown, without waiting for the probe.
     cx.simulate_keystrokes(fx.handle, "space");
     cx.run_until_parked();
@@ -1068,6 +1105,95 @@ fn unplayable_videos_explain_and_offer_download_and_open(cx: &mut TestAppContext
     );
     assert!(!exists(cx, &fx, "video-download"), "nothing to download");
     assert!(exists(cx, &fx, "video-open"));
+}
+
+/// A titled save dialog that answers from a queue, recording what it was
+/// asked.
+#[derive(Default)]
+struct FakePortal {
+    answers: Mutex<std::collections::VecDeque<anyhow::Result<PortalAnswer>>>,
+    asked: Mutex<Vec<SaveRequest>>,
+}
+
+impl SavePortal for FakePortal {
+    fn ask(
+        &self,
+        request: &SaveRequest,
+        _: &gpui_kit::Window,
+    ) -> futures::future::LocalBoxFuture<'static, anyhow::Result<PortalAnswer>> {
+        self.asked.lock().unwrap().push(request.clone());
+        let answer = self.answers.lock().unwrap().pop_front().expect("an answer");
+        Box::pin(async move { answer })
+    }
+}
+
+/// PV-b-R3: the titled dialog asks "Save a copy of video"; dismissing it
+/// cancels, a failure of the dialog itself (the portal's "other"
+/// response, no portal) falls back to GPUI's prompt, and a chosen
+/// `file://` location is saved to.
+#[gpui_kit::test]
+fn the_titled_save_dialog_cancels_falls_back_and_saves(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "br");
+    let portal = Arc::new(FakePortal::default());
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().save_dialog = SaveDialog::Titled(portal.clone());
+    });
+    let answer = |a: anyhow::Result<PortalAnswer>| portal.answers.lock().unwrap().push_back(a);
+    let saved = |cx: &mut TestAppContext, target: &Path| {
+        for _ in 0..200 {
+            settle(cx, &fx);
+            if target.exists() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+
+    answer(Ok(PortalAnswer::Cancelled));
+    click(cx, &fx, "video-download");
+    settle(cx, &fx);
+    assert!(
+        !cx.did_prompt_for_new_path(),
+        "dismissed: nothing else asks"
+    );
+    assert_eq!(video(cx, &fx, |v| v.save_error().map(String::from)), None);
+    {
+        let asked = portal.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].title, "Save a copy of video");
+        assert_eq!(asked[0].name, "broken.webm");
+        assert_eq!(asked[0].directory, fx.root);
+    }
+
+    answer(Err(anyhow::anyhow!("the portal answered: other")));
+    click(cx, &fx, "video-download");
+    settle(cx, &fx);
+    assert!(cx.did_prompt_for_new_path(), "a failed dialog falls back");
+    let fallback = fx.root.join("fallback-copy.webm");
+    let chosen = fallback.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    assert!(saved(cx, &fallback), "saved where GPUI's prompt chose");
+    assert_eq!(fs::read(&fallback).unwrap(), CLIP);
+
+    let target = fx.root.join("titled copy.webm");
+    answer(Ok(PortalAnswer::Chosen(
+        url::Url::from_file_path(&target).unwrap().to_string(),
+    )));
+    click(cx, &fx, "video-download");
+    assert!(saved(cx, &target), "saved where the portal chose");
+    assert_eq!(fs::read(&target).unwrap(), CLIP);
+    assert!(!cx.did_prompt_for_new_path());
+
+    answer(Ok(PortalAnswer::Chosen(
+        "https://example.invalid/x.webm".into(),
+    )));
+    click(cx, &fx, "video-download");
+    settle(cx, &fx);
+    let error = video(cx, &fx, |v| v.save_error().map(String::from)).unwrap();
+    assert!(error.contains("not a local file"), "{error}");
+    assert_eq!(portal.asked.lock().unwrap().len(), 4);
 }
 
 /// PV-b-P1: an unsupported video keeps the stage's full height above the

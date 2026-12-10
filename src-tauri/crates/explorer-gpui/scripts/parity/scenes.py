@@ -452,6 +452,23 @@ scene("new-folder-tiles", "Inline new folder, Tiles view",
             "block less the 24px editor) and ends 13px under the editor; the next tiles keep the row pitch.")
 
 
+# Batch NV: a split tab (each pane named in the tab, the focused one full
+# strength), the inactive pane under the pointer, and the tab's own menu.
+SPLIT = palette("Split Pane Right") + [("wait", 1.0)]
+scene("split-panes", "Split panes: per-pane bars, split tab title, active pane",
+      steps=SPLIT,
+      notes="LB:split-tab-title, PS-35a/b: the tab reads both folders (the inactive one at 50%) with "
+            "the split glyph; each pane its own navigation bar; the active pane's accent edge and "
+            "glow, the other at 0.7 opacity with a divider edge.")
+scene("split-pane-hover", "Split panes: the pointer over the inactive pane",
+      steps=SPLIT + [("pointer", "move", "520", "600"), ("wait", 0.6)],
+      notes="PS-35b: .explorer-pane.inactive:hover lifts the left pane to 0.9 with a text-tertiary edge.")
+scene("tab-menu", "Tab context menu",
+      steps=[("key", "ctrl+t"), ("wait", 1.0), ("pointer", "move", "150", "19", "click", "right"),
+             ("wait", 0.8)],
+      notes="LB:pane-tabs: right-click on the first tab: Close Tab, Close Other Tabs, Close Tabs to "
+            "the Right, Duplicate Tab, Reopen Closed Tab (WindowTabMenu.svelte), at the pointer.")
+
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")
     out = []

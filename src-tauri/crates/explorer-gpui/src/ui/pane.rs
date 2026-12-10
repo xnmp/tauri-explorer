@@ -18,6 +18,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::auto_enter;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
 use crate::domain::details_columns::{width_from_key, OptionalColumn, COLUMN_MAX_WIDTH};
@@ -34,7 +35,9 @@ use crate::domain::selection::ClickModifiers;
 use crate::domain::wire::{self, native};
 use crate::domain::{file_types, paths};
 use crate::model::mutations::{self, TransferOutcome};
-use crate::model::pane::{vanished_fallback, InlineEdit, LoadError, LoadRequest, PaneState};
+use crate::model::pane::{
+    vanished_fallback, EntryVisibility, InlineEdit, LoadError, LoadRequest, PaneState,
+};
 use crate::model::trash::{self, RecycleBin};
 use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
@@ -445,6 +448,12 @@ pub struct PaneView {
     /// while this pane has focus and the ring shows ([`FocusRing`]).
     ring_row: Option<String>,
     load_task: Option<Task<()>>,
+    /// An auto-enter descent being read before its navigation commits
+    /// (`domain::auto_enter`); any later move replaces or drops it.
+    descent: Option<Task<()>>,
+    /// The toast a landed descent shows once its folder's listing lands,
+    /// by that load's ticket.
+    entered_toast: Option<(u64, String)>,
     /// Watcher refresh cadence for the folder it names.
     cadence: (String, Cadence),
     /// The scheduled watcher rescan.
@@ -593,6 +602,21 @@ fn record_actioned(selected: &[String], cx: &mut App) {
     }
 }
 
+/// `dir`'s one subfolder when it is the only entry the pane would show
+/// there (`resolveAutoEnterTarget` reads each level with `fetchDirectory`);
+/// a folder that cannot be read ends the descent. Blocking.
+fn lone_subfolder(dir: &str, visibility: &EntryVisibility) -> Option<String> {
+    let (arena, _) = OsVfs.scan_dir(dir, &ScanOptions::default()).ok()?;
+    auto_enter::only_subfolder(
+        arena
+            .filter_indices(visibility.show_hidden, "")
+            .into_iter()
+            .map(|i| arena.row_unchecked(i))
+            .filter(|row| visibility.shows_name(dir, &wire::display(&row.name_wire())))
+            .map(|row| (row.path_wire(), row.is_dir())),
+    )
+}
+
 fn load_error(e: CoreError) -> LoadError {
     match e {
         CoreError::NotFound(_) => LoadError::NotFound,
@@ -653,6 +677,8 @@ impl PaneView {
             editor_bounds: Default::default(),
             editor_drawn: Default::default(),
             pending_select: Vec::new(),
+            descent: None,
+            entered_toast: None,
             ring_row: None,
             load_task: None,
             cadence: (String::new(), Cadence::default()),
@@ -846,6 +872,9 @@ impl PaneView {
                 let entered =
                     this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if this.state.apply_load(ticket, result) {
+                    if let Some((_, text)) = this.entered_toast.take_if(|(t, _)| *t == ticket) {
+                        cx.emit(PaneEvent::Toast(ToastKind::Info, text));
+                    }
                     if origin == LoadOrigin::Watcher {
                         this.state.refresh_unwatched_peeks();
                     }
@@ -974,17 +1003,54 @@ impl PaneView {
         self.load(request, LoadOrigin::Reload, cx);
     }
 
+    /// Goes to `path`, or, with Auto-Enter Single Subfolder on, past the
+    /// chain of lone subfolders under it (`navigateTo`): the descent is read
+    /// first, so the view moves once and Back undoes the whole jump.
     pub fn navigate(&mut self, path: &str, cx: &mut Context<Self>) {
+        let wanted =
+            AppState::get(cx).settings.auto_enter_single_subdir && !trash::is_location(path);
+        if !wanted {
+            self.navigate_exact(path, cx);
+            return;
+        }
+        let visibility = self.state.entry_visibility();
+        let start = path.to_string();
+        let read = AppState::spawn_blocking(cx, move || {
+            auto_enter::descend(&start, |dir| lone_subfolder(dir, &visibility))
+        });
+        // A later navigation replaces this task, dropping the descent.
+        self.descent = Some(cx.spawn(async move |this, cx| {
+            let descent = read.await;
+            this.update(cx, |this, cx| {
+                let ticket = this.commit_navigation(&descent.path, cx);
+                this.entered_toast = auto_enter::entered_toast(&descent).map(|text| (ticket, text));
+            })
+            .ok();
+        }));
+    }
+
+    /// Goes to exactly `path`: breadcrumbs and the anchor, which jump to an
+    /// ancestor only to look at it (`autoEnterSingleSubdir: false`).
+    pub fn navigate_exact(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.commit_navigation(path, cx);
+    }
+
+    fn commit_navigation(&mut self, path: &str, cx: &mut Context<Self>) -> u64 {
+        self.descent = None;
+        self.entered_toast = None;
         // The kind of navigation, never its path (#1688).
         explorer_platform::recent_actions::record("nav:navigate");
         FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
         self.cancel_edit();
         let request = self.state.navigate(path);
+        let ticket = request.ticket;
         cx.emit(PaneEvent::Navigated(path.to_string()));
         self.start_load(request, cx);
+        ticket
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
+        self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.back() {
             explorer_platform::recent_actions::record("nav:history");
@@ -995,6 +1061,7 @@ impl PaneView {
     }
 
     pub fn forward(&mut self, cx: &mut Context<Self>) {
+        self.descent = None;
         self.cancel_edit();
         if let Some(r) = self.state.forward() {
             explorer_platform::recent_actions::record("nav:history");
@@ -1004,7 +1071,21 @@ impl PaneView {
         }
     }
 
+    /// A history popup row: straight to that slot, as Back or Forward
+    /// would (no auto-enter; a vanished folder falls back to its parent).
+    pub fn go_to_history(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.descent = None;
+        self.cancel_edit();
+        if let Some(r) = self.state.go_to_history(index) {
+            explorer_platform::recent_actions::record("nav:history");
+            FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
+            cx.emit(PaneEvent::Navigated(r.path.clone()));
+            self.load(r, LoadOrigin::History, cx);
+        }
+    }
+
     pub fn up(&mut self, cx: &mut Context<Self>) {
+        self.descent = None;
         let from = self.state.path().to_string();
         self.cancel_edit();
         if let Some(r) = self.state.up() {
@@ -1142,7 +1223,7 @@ impl PaneView {
             self.resize_origin = None;
             self.column_widths = Column::ALL.map(Column::default_width);
         }
-        self.state.view = view;
+        self.state.set_view(view);
         AppState::update_settings(cx, |s| s.set_view_mode(view));
         self.sync_peek(cx);
         self.reveal_cursor();
@@ -4403,8 +4484,16 @@ impl PaneView {
                         .with_size(tk.px(48.))
                         .text_color(tk.c(|t| t.text_tertiary)),
                 )
-                .child(div().text_size(tk.px(14.)).child(title.to_string()))
-                .children(body.map(|b| div().text_size(tk.px(12.)).child(b)))
+                .child(
+                    div()
+                        .text_size(tk.px(14.))
+                        .child(SharedString::from(title.to_string()).test_text(title.to_string())),
+                )
+                .children(body.map(|b| {
+                    div()
+                        .text_size(tk.px(12.))
+                        .child(SharedString::from(b.clone()).test_text(b))
+                }))
                 .when(back, |d| {
                     d.child(
                         gpui_kit::component::button::Button::new("go-back")
@@ -4423,7 +4512,10 @@ impl PaneView {
         };
         if let Some(err) = self.state.error() {
             let body = match err {
-                LoadError::NotFound => "The folder does not exist.".to_string(),
+                // The listing's own error names the path (`Path not
+                // found: …`, explorer-core's `CoreError::NotFound`), as the
+                // WebView's `.error-message` shows it.
+                LoadError::NotFound => format!("Path not found: {}", self.state.path()),
                 LoadError::Other(m) => m.clone(),
             };
             return Some(msg(err.title(), Some(body), true, cx));

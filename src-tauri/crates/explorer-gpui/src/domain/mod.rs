@@ -3,6 +3,7 @@
 
 pub mod ai_filter;
 pub mod ai_suggest;
+pub mod auto_enter;
 pub mod backdrop;
 pub mod button_keys;
 pub mod clipboard;

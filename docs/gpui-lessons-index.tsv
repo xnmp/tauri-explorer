@@ -920,7 +920,7 @@ C:0feffaecc	commit	fix: Details view scroll jank — flex min-height:auto defeat
 C:079371db6	commit	fix: Details view virtualization defeated by missing flex min-height:0 (#469)	all rows rendered	virtualization,details,scroll	DUP	-	-	file-list-views
 C:97e3383cc	commit	fix(git-graph): un-defeatable in-flight commit guard + stale count on partial stage (#466)	single in-flight commit per pane	commit,double,escape,reopen,count	RULE	HONOURED-UNTESTED	-	scm
 C:ead24ecba	commit	fix(git): reject a nothing-staged commit instead of creating an empty one (#466)	guard empty commit	commit,empty,nothing staged	SHARED-BACKEND	SHARED	-	scm
-C:c2802e606	commit	fix: enable git-root tab decoration by default — git icon on repo tabs (#471)	default flip	tab,git icon,default	RULE	FEATURE-NOT-PORTED	-	tabs-panes
+C:c2802e606	commit	fix: enable git-root tab decoration by default — git icon on repo tabs (#471)	default flip	tab,git icon,default	RULE	HONOURED-TESTED	-	tabs-panes
 C:a9327bef4	commit	fix: default the git-repo tab-title decoration on (#471)	default flip	tab,git icon,default	DUP	-	-	tabs-panes
 C:3f6b61ed4	commit	fix: PR details dropdown shows body + comments; Open-on-GitHub beside title; branch row removed (#468)	GitHub PR details UI	PR,details,comments	RULE	HONOURED-TESTED	-	git-graph
 C:ad131aeb7	commit	fix: trim leading blank line from git graph commit messages (#464)	trim_start on summary	commit message,blank line,graph	SHARED-BACKEND	SHARED	-	git-graph
@@ -1074,10 +1074,10 @@ C:2d2927f08	commit	fix(rename): cap list/details box width; add no-shift + click
 C:b38cd2e3e	commit	fix(rename): content-sized rename boxes; wide tiles box without the stray accent line	CSS sizing of rename boxes	rename box, tiles, accent line	N/A-WEBVIEW	-	-	file-list-views
 C:a64a65e19	commit	fix(linux): drop Windows backslash asset-scope globs that crash the Linux build	platform tauri.linux.conf.json override	asset scope, glob, linux build crash	N/A-INFRA	-	-	other
 C:4bf441b63	commit	fix(ui): rename box, auto-enter flash, svg preview, frecency, zoomed history menu	record frecency only on file actions not navigation	frecency, recent locations, navigation, ranking	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-C:ecf6c33c2	commit	fix(explorer): up-one-level shouldn't auto-enter single subfolder	goUp passes autoEnterSingleSubdir false	up, auto-enter, single subfolder, loop	RULE	FEATURE-NOT-PORTED	-	navigation-history
+C:ecf6c33c2	commit	fix(explorer): up-one-level shouldn't auto-enter single subfolder	goUp passes autoEnterSingleSubdir false	up, auto-enter, single subfolder, loop	RULE	HONOURED-TESTED	-	navigation-history
 C:052f796ce	commit	fix(icons): move WSL Tux to the address-bar anchor, not the file list	icon placement in Svelte components	WSL icon, address bar, tux	N/A-WEBVIEW	-	-	wsl-windows-paths
 C:6d8ead01f	commit	fix(windows): allow deleting files on WSL/UNC paths	path classification accepts UNC/WSL for delete	delete, UNC, WSL, windows path	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
-C:3527762c7	commit	fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs	breadcrumb nav bypasses auto-enter option	breadcrumb, auto-enter, ancestor, drive removed	RULE	FEATURE-NOT-PORTED	-	navigation-history
+C:3527762c7	commit	fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs	breadcrumb nav bypasses auto-enter option	breadcrumb, auto-enter, ancestor, drive removed	RULE	HONOURED-TESTED	-	navigation-history
 C:aebf309f7	commit	fix(windows): standardize path separators to fix Ctrl+P duplicates	normalize separators before keying paths	duplicate, separators, backslash, Ctrl+P	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:c7af136e4	commit	fix(windows): gate context-menu zoom fix to the Chromium engine	engine-specific zoom coordinate math	context menu, zoom, WebView2, offset	N/A-WEBVIEW	-	-	themes-zoom
 C:ed335689d	commit	fix(windows): batch of explorer UX fixes	batch of Windows UX fixes (drive eject, sort, tux)	windows, drive removed, sort, history popup	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
@@ -1355,7 +1355,7 @@ C:0746810fc	commit	fix: fix ctrl+shift+t for undoing window closes (#fix/undo-wi
 C:af04fc117	commit	fix: refresh closedTabStack from localStorage before restore	stack not reloaded before restore	reopen tab,stack	DUP	-	-	tabs-panes
 C:a2d7f5d3a	commit	fix: fix multi-file drag and drop (#fix/multi-file-drag-drop)	drag moved only the dragged row	multi-select,drag,drop,move	RULE	HONOURED-UNTESTED	-	dnd
 C:d68859846	commit	fix: support multi-file drag and drop	same as a2d7f5d3a	multi-select,drag,drop	DUP	-	-	dnd
-C:698b1f82b	commit	fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons)	nav buttons crowd the address bar	narrow window,nav icons,overflow	RULE	UNCLEAR	-	breadcrumbs-address
+C:698b1f82b	commit	fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons)	nav buttons crowd the address bar	narrow window,nav icons,overflow	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:ac3f5effd	commit	fix: hide nav icons when address bar space is limited	same as 698b1f82b	narrow window,nav icons	DUP	-	-	breadcrumbs-address
 C:175b99bcb	commit	fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage)	chord keys leaked into terminal pty	terminal,chord,garbage	RULE	HONOURED-TESTED	-	terminal
 C:d9d58112f	commit	fix: change chord shortcuts from Alt+M to Ctrl+M prefix	superseded chord prefix change	chord,Ctrl+M	DUP	-	-	keybindings

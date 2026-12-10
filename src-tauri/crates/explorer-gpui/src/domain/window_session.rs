@@ -186,6 +186,9 @@ pub struct SavedTab {
     pub layout: SavedNode,
     #[serde(default)]
     pub active_leaf: usize,
+    /// A split tab's custom name (`renameTab`, #228).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl SavedTab {
@@ -197,6 +200,7 @@ impl SavedTab {
                 git_graph: None,
             },
             active_leaf: 0,
+            name: None,
         }
     }
 
@@ -233,9 +237,13 @@ impl SavedTab {
         } else {
             0
         };
+        let name = self
+            .name
+            .and_then(|n| crate::domain::titlebar::tab_name(&n));
         Some(Self {
             layout,
             active_leaf,
+            name,
         })
     }
 }
@@ -300,6 +308,73 @@ impl SavedWindow {
         };
         Some(Self { tabs, active_tab })
     }
+}
+
+/// The most saved workspaces kept (`MAX_WORKSPACES`).
+pub const MAX_WORKSPACES: usize = 20;
+
+/// A named snapshot of a tab layout (`workspaces.svelte.ts`, #228/#229):
+/// renaming a split tab saves it, and "Workspaces: Open..." restores it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedWorkspace {
+    pub id: String,
+    pub name: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub state: SavedWindow,
+}
+
+/// `normalizeWorkspaces`: the first `MAX_WORKSPACES` well-formed entries
+/// with unique ids and non-empty names, whose layouts share one node
+/// budget; an entry whose layout normalizes to nothing is dropped.
+pub fn normalize_workspaces(list: Vec<SavedWorkspace>) -> Vec<SavedWorkspace> {
+    let mut budget = MAX_TOTAL_LAYOUT_NODES;
+    let mut ids = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for w in list.into_iter().take(MAX_WORKSPACES) {
+        if w.id.is_empty() || w.name.is_empty() || ids.contains(&w.id) {
+            continue;
+        }
+        let Some(state) = w.state.normalize(&mut budget) else {
+            continue;
+        };
+        ids.insert(w.id.clone());
+        out.push(SavedWorkspace { state, ..w });
+    }
+    out
+}
+
+/// `workspacesStore.save`: a workspace of that name takes the new layout;
+/// otherwise a new one goes first and the list keeps its newest
+/// `MAX_WORKSPACES`. Returns the saved workspace's id.
+pub fn save_workspace(
+    list: &mut Vec<SavedWorkspace>,
+    name: &str,
+    state: SavedWindow,
+    now: i64,
+) -> String {
+    if let Some(existing) = list.iter_mut().find(|w| w.name == name) {
+        existing.updated_at = now;
+        existing.state = state;
+        return existing.id.clone();
+    }
+    let id = (0u64..)
+        .map(|n| format!("ws-{now}-{n}"))
+        .find(|id| list.iter().all(|w| &w.id != id))
+        .expect("an unused id");
+    list.insert(
+        0,
+        SavedWorkspace {
+            id: id.clone(),
+            name: name.to_string(),
+            created_at: now,
+            updated_at: now,
+            state,
+        },
+    );
+    list.truncate(MAX_WORKSPACES);
+    id
 }
 
 /// Validates and bounds a persisted multi-window session.
@@ -480,6 +555,60 @@ impl ClosedTabStack {
 
 #[cfg(test)]
 mod tests {
+    fn workspace_state(path: &str) -> SavedWindow {
+        SavedWindow::single(SavedTab::single(path, None))
+    }
+
+    #[test]
+    fn saving_a_workspace_updates_by_name_and_keeps_the_newest_twenty() {
+        let mut list = Vec::new();
+        let first = save_workspace(&mut list, "A", workspace_state("/a"), 1);
+        let again = save_workspace(&mut list, "A", workspace_state("/b"), 2);
+        assert_eq!(first, again, "the same name updates in place");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].state.active_path(), "/b");
+        assert_eq!((list[0].created_at, list[0].updated_at), (1, 2));
+        for i in 0..30 {
+            save_workspace(&mut list, &format!("W{i}"), workspace_state("/w"), 3);
+        }
+        assert_eq!(list.len(), MAX_WORKSPACES);
+        assert_eq!(list[0].name, "W29", "newest first");
+        let ids: std::collections::HashSet<_> = list.iter().map(|w| &w.id).collect();
+        assert_eq!(
+            ids.len(),
+            list.len(),
+            "ids stay unique within one millisecond"
+        );
+    }
+
+    #[test]
+    fn malformed_workspaces_are_dropped_on_load() {
+        let good = |id: &str, name: &str| SavedWorkspace {
+            id: id.into(),
+            name: name.into(),
+            created_at: 0,
+            updated_at: 0,
+            state: workspace_state("/ok"),
+        };
+        let mut bad_layout = good("b", "Bad");
+        bad_layout.state = workspace_state("");
+        let list = vec![
+            good("a", "One"),
+            good("a", "Duplicate id"),
+            good("", "No id"),
+            good("c", ""),
+            bad_layout,
+            good("d", "Two"),
+        ];
+        let names: Vec<_> = normalize_workspaces(list)
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
+        assert_eq!(names, ["One", "Two"]);
+        let many: Vec<_> = (0..100).map(|i| good(&i.to_string(), "x")).collect();
+        assert_eq!(normalize_workspaces(many).len(), MAX_WORKSPACES);
+    }
+
     use super::*;
 
     #[test]
@@ -536,6 +665,7 @@ mod tests {
                         second: Box::new(SavedNode::leaf("/downloads")),
                     },
                     active_leaf: 99,
+                    name: None,
                 },
             ],
             active_tab: 50,

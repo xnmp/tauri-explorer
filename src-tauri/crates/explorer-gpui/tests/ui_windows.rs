@@ -955,6 +955,7 @@ fn restored_split_tab_loads_both_panes_and_survives_tab_switch(cx: &mut TestAppC
                             }),
                         },
                         active_leaf: 1,
+                        name: None,
                     },
                 ],
                 active_tab: 0,

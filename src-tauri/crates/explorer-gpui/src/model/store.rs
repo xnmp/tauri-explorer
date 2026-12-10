@@ -87,6 +87,10 @@ pub struct Store {
     /// restarts (`closed-tabs.ts`, A:122, `d9c8e661a`).
     #[serde(default, deserialize_with = "lenient_closed_tabs")]
     pub closed_tabs: Vec<crate::domain::window_session::ClosedTabRecord>,
+    /// Saved named workspaces (`explorer-workspaces`, #228): renaming a
+    /// split tab saves one; "Workspaces: Open..." restores it.
+    #[serde(default, deserialize_with = "lenient_workspaces")]
+    pub workspaces: Vec<crate::domain::window_session::SavedWorkspace>,
 }
 
 /// Persisted git-graph layout preferences and column widths.
@@ -188,6 +192,23 @@ fn lenient_overrides<'de, D: Deserializer<'de>>(d: D) -> Result<Overrides, D::Er
             _ => None,
         })
         .collect())
+}
+
+fn lenient_workspaces<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::domain::window_session::SavedWorkspace>, D::Error> {
+    let value = serde_json::Value::deserialize(d)?;
+    // Each entry on its own, so one malformed workspace drops alone.
+    let raw: Vec<crate::domain::window_session::SavedWorkspace> = value
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(crate::domain::window_session::normalize_workspaces(raw))
 }
 
 fn lenient_session<'de, D: Deserializer<'de>>(

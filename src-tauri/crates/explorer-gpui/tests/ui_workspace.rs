@@ -1975,6 +1975,52 @@ fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
     assert_eq!(path(cx, &fx), s(&fx.root.join("beta")));
 }
 
+/// `address-bar.spec.ts`: a typed path that does not exist shows the
+/// "Unable to access folder" state naming it, and no rows.
+#[gpui_kit::test]
+fn a_typed_path_that_does_not_exist_shows_the_error_state(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&fx.root.join("does-not-exist-xyz")));
+    press(cx, &fx, "enter");
+    let shown: Vec<String> = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    });
+    assert!(
+        shown.iter().any(|t| t == "Unable to access folder"),
+        "{shown:?}"
+    );
+    // The whole path: the crumb shows only its name, the status bar its
+    // path without the leading separator.
+    let missing = s(&fx.root.join("does-not-exist-xyz"));
+    assert!(
+        shown.iter().any(|t| t.contains(&missing)),
+        "the message names the path: {shown:?}"
+    );
+    assert_eq!(names(cx, &fx), Vec::<String>::new(), "no listing");
+}
+
+/// `address-bar-shortcuts.spec.ts`: Ctrl+T while the address field has
+/// the keyboard opens a new tab, which becomes the active one.
+#[gpui_kit::test]
+fn ctrl_t_from_the_address_field_opens_a_new_tab(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-l");
+    let ws = fx.ws.clone();
+    assert!(
+        with_window(cx, &fx, |w, cx| ws.read(cx).address_focused(w, cx)),
+        "the field has the keyboard"
+    );
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), 2);
+    let active = fx.ws.read_with(cx, |ws, _| ws.workspace().active_index());
+    assert_eq!(active, 1, "the new tab is active");
+    assert_eq!(names(cx, &fx), ["alpha", "beta", "notes.txt", "zeta.md"]);
+}
+
 /// Address-bar suggestions list folders off the UI thread after a 150 ms
 /// trailing debounce (A:161), so typing never waits on `read_dir`, and a
 /// symlinked folder counts as a folder (A:127).
@@ -4198,4 +4244,263 @@ fn a_command_kept_by_the_rename_box_is_not_recorded(cx: &mut TestAppContext) {
     cx.dispatch_action(fx.handle, Run(CommandId::ToggleStatusBar));
     settle(cx, &fx);
     assert!(explorer_platform::recent_actions::render().contains(key));
+}
+
+// ── Auto-enter single subfolder ────────────────────────────────────────────
+
+/// root/chain/{a/, .dot}, chain/a/{b/, ghost.txt (manually hidden)},
+/// chain/a/b/{x.txt, y.txt}: with Auto-Enter Single Subfolder on.
+fn auto_enter_fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |state| {
+        let root = std::path::PathBuf::from(&state.home);
+        let b = root.join("chain/a/b");
+        fs::create_dir_all(&b).unwrap();
+        fs::write(root.join("chain/.dot"), "").unwrap();
+        fs::write(root.join("chain/a/ghost.txt"), "").unwrap();
+        fs::write(b.join("x.txt"), "").unwrap();
+        fs::write(b.join("y.txt"), "").unwrap();
+        let mut hidden = explorer_gpui::domain::manual_hidden::ManualHidden::default();
+        hidden.hide(&s(&root.join("chain/a")), ["ghost.txt"]);
+        state.manual_hidden = Arc::new(hidden);
+        state.settings.auto_enter_single_subdir = true;
+    })
+}
+
+/// Opening a folder whose only visible entry is a folder lands at the end
+/// of that chain in one step, with an info toast; a dot-file or a manually
+/// hidden name does not count (`visibleEntriesFor`). Back undoes the whole
+/// jump, and Up does not descend straight back (C:ecf6c33c2).
+#[gpui_kit::test]
+fn opening_a_lone_subfolder_chain_lands_at_its_end(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let toasts = record_toasts(cx, &fx);
+    select(cx, &fx, "c");
+    keys(cx, &fx, "enter");
+    let b = fx.root.join("chain/a/b");
+    assert_eq!(path(cx, &fx), s(&b), "the view jumps past chain and a");
+    assert_eq!(names(cx, &fx), ["x.txt", "y.txt"]);
+    assert_eq!(
+        toasts.borrow().as_slice(),
+        [(
+            ToastKind::Info,
+            "Entered b (skipped 2 subfolders)".to_string()
+        )]
+    );
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(path(cx, &fx), s(&fx.root), "one Back undoes the jump");
+    keys(cx, &fx, "ctrl-alt-right");
+    assert_eq!(path(cx, &fx), s(&b), "Forward does not descend again");
+    keys(cx, &fx, "ctrl-alt-up");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("chain/a")),
+        "Up shows the parent, not its lone child again"
+    );
+    assert_eq!(toasts.borrow().len(), 1, "only the descent toasted");
+}
+
+/// A breadcrumb jumps to exactly the folder it names (C:3527762c7).
+#[gpui_kit::test]
+fn a_breadcrumb_shows_its_folder_without_descending(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    select(cx, &fx, "c");
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("chain/a/b")));
+    // The crumbs after the home anchor: chain, a, b.
+    cx.update_window(fx.handle, |_, w, cx| w.click("crumb-0", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root.join("chain")));
+    assert_eq!(names(cx, &fx), ["a"]);
+}
+
+/// With the setting off (the default) a lone subfolder is just shown.
+#[gpui_kit::test]
+fn auto_enter_is_off_by_default(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir_all(fx.root.join("solo/inner")).unwrap();
+    let solo = s(&fx.root.join("solo"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&solo, cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), solo);
+}
+
+/// A move made while a descent is still being read wins: the descent is
+/// dropped, never landing after it (`trace !== activeLoad`).
+#[gpui_kit::test]
+fn a_move_during_a_descent_supersedes_it(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let chain = s(&fx.root.join("chain"));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| {
+        p.navigate(&chain, cx);
+        p.up(cx);
+    });
+    settle(cx, &fx);
+    let parent = explorer_gpui::domain::paths::parent(&s(&fx.root)).unwrap();
+    assert_eq!(path(cx, &fx), parent);
+}
+
+/// Back during a descent wins: the descent is dropped, never landing after
+/// the move (`trace !== activeLoad`).
+#[gpui_kit::test]
+fn back_during_a_descent_supersedes_it(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let chain = s(&fx.root.join("chain"));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.navigate_exact(&chain, cx));
+    settle(cx, &fx);
+    pane.update(cx, |p, cx| {
+        p.navigate(&s(&fx.root.join("chain/a")), cx);
+        p.back(cx);
+    });
+    settle(cx, &fx);
+    // The descent is dropped, so Back leaves `chain` for the entry before it.
+    assert_eq!(path(cx, &fx), s(&fx.root));
+}
+
+/// Jumping to a history entry during a descent wins the same way.
+#[gpui_kit::test]
+fn a_history_jump_during_a_descent_supersedes_it(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let chain = s(&fx.root.join("chain"));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.navigate_exact(&chain, cx));
+    settle(cx, &fx);
+    pane.update(cx, |p, cx| {
+        p.navigate(&s(&fx.root.join("chain/a")), cx);
+        p.go_to_history(0, cx);
+    });
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+}
+
+/// Going to the folder already shown (the address bar, a bookmark) selects
+/// its first entry again, as a fresh listing does; a selection made while
+/// that listing loads is kept (`navigateInternal`'s `isSeeded`; polish #32).
+#[gpui_kit::test]
+fn going_to_the_folder_shown_selects_its_first_entry_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    let root = s(&fx.root);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&root, cx));
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    assert!(!pane(cx, &fx, |st| st.can_go_back()), "no history entry");
+
+    let zeta = s(&fx.root.join("zeta.md"));
+    let pane_view = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane_view.update(cx, |p, cx| {
+        p.navigate(&root, cx);
+        p.state.selection.select_only(zeta.clone());
+    });
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["zeta.md"], "a newer choice wins");
+}
+
+/// `windows-fixes.spec.ts`: List and Tiles have no sort headers, so they
+/// list by name, ascending, whatever the folder's Details sort; Details
+/// keeps its own.
+#[gpui_kit::test]
+fn list_and_tiles_always_sort_by_name(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    run(cx, &fx, CommandId::SortByName);
+    assert_eq!(names(cx, &fx), ["beta", "alpha", "zeta.md", "notes.txt"]);
+    for view in [CommandId::ViewList, CommandId::ViewTiles] {
+        run(cx, &fx, view);
+        assert_eq!(
+            names(cx, &fx),
+            ["alpha", "beta", "notes.txt", "zeta.md"],
+            "{view:?}"
+        );
+    }
+    run(cx, &fx, CommandId::ViewDetails);
+    assert_eq!(names(cx, &fx), ["beta", "alpha", "zeta.md", "notes.txt"]);
+}
+
+/// `windows-fixes.spec.ts`: right-clicking Back lists the pane's whole
+/// history newest first with the current slot checked; a row jumps there
+/// and the history keeps its slots (`NavigationHistoryMenu.svelte`).
+#[gpui_kit::test]
+fn right_clicking_back_lists_the_history_and_a_row_jumps(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (alpha, inner) = (fx.root.join("alpha"), fx.root.join("alpha/inner"));
+    fs::create_dir(&inner).unwrap();
+    for p in [&alpha, &inner] {
+        let p = s(p);
+        fx.ws.update(cx, |ws, cx| ws.navigate_active(&p, cx));
+        settle(cx, &fx);
+    }
+    with_window(cx, &fx, |w, cx| w.right_click("back", cx));
+    settle(cx, &fx);
+    assert!(fx.ws.read_with(cx, |ws, _| ws.history_menu_open()));
+    let rows = texts_in(cx, &fx, "history-menu");
+    let root_name = explorer_gpui::domain::paths::basename(&s(&fx.root)).to_string();
+    let named: Vec<&String> = rows
+        .iter()
+        .filter(|t| ["inner", "alpha", root_name.as_str()].contains(&t.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        ["inner", "alpha", &root_name],
+        "newest first: {rows:?}"
+    );
+    let checked = with_window(cx, &fx, |w, _| {
+        w.within(ElementId::from(("history-item", 2usize)))
+            .try_find("history-check")
+            .is_some()
+    });
+    assert!(checked, "the current slot is checked");
+    // Each row spans the menu; the menu stays inside the window.
+    let surface = with_window(cx, &fx, |w, _| {
+        let menu = common::layout::Rect::of(w.find("history-menu").bounds());
+        common::layout::collect(
+            w,
+            "history menu",
+            &["history-menu"],
+            menu,
+            common::layout::Axis::Y,
+            |id| {
+                if id.starts_with("history-item") {
+                    Some(common::layout::Role::Item)
+                } else if id == "history-check" {
+                    Some(common::layout::Role::Part)
+                } else {
+                    None
+                }
+            },
+        )
+    });
+    assert_eq!(
+        surface
+            .nodes
+            .iter()
+            .filter(|n| n.role == common::layout::Role::Item)
+            .count(),
+        3
+    );
+    common::layout::assert_clean(&surface, "history menu");
+    let (menu, window) = with_window(cx, &fx, |w, _| {
+        (w.find("history-menu").bounds(), w.viewport_size())
+    });
+    for i in 0..3usize {
+        let row = with_window(cx, &fx, |w, _| {
+            w.find(ElementId::from(("history-item", i))).bounds()
+        });
+        assert!(
+            near(row.size.width, menu.size.width - px(10.), 1.0),
+            "row {i} spans the menu: {row:?} in {menu:?}"
+        );
+    }
+    assert!(menu.right() <= window.width && menu.left() >= px(0.));
+    with_window(cx, &fx, |w, cx| {
+        w.click(ElementId::from(("history-item", 0usize)), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root), "jumped to the oldest slot");
+    assert!(!fx.ws.read_with(cx, |ws, _| ws.history_menu_open()));
+    keys(cx, &fx, "ctrl-alt-right");
+    assert_eq!(path(cx, &fx), s(&alpha), "the later slots remain");
 }

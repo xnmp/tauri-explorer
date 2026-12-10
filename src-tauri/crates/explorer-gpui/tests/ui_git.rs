@@ -1233,3 +1233,88 @@ fn the_scm_fields_keep_delete_backspace_and_select_all(cx: &mut TestAppContext) 
         assert!(!dialog, "{field}: no delete prompt");
     }
 }
+
+/// [`open_with`] over a `settings.json` holding `blob`, read as the app
+/// reads it at launch (its migrations included). Returns the config dir.
+fn open_with_settings_file(
+    cx: &mut TestAppContext,
+    dir: TempDir,
+    root: PathBuf,
+    blob: serde_json::Value,
+) -> (Fixture, TempDir) {
+    let config = tempfile::tempdir().unwrap();
+    fs::write(config.path().join("settings.json"), blob.to_string()).unwrap();
+    let store = config.path().join("gpui-state.json");
+    let start = s(&root.join("sub"));
+    let watcher = ManualWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(Some(store));
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = s(&root);
+        state.watcher = Rc::new(watcher.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1400.), px(900.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+        watcher,
+    };
+    settle(cx, &fx);
+    (fx, config)
+}
+
+/// `tab-title-git-root-legacy-settings.spec.ts` (#506, scar C:c2802e606):
+/// a `settings.json` from before #471 still pins `tabTitleGitRoot: false`
+/// with no version stamp; it reads as the new default, so the tab shows the
+/// branch icon and repo › folder, and the blob's other settings survive.
+/// A stamped `false` is the user's own choice and is honoured.
+#[gpui_kit::test]
+fn a_legacy_settings_file_still_shows_the_git_tab_icon(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return; // a lone tab is in the native title bar there
+    }
+    let (dir, root) = repo();
+    let repo_name = explorer_gpui::domain::paths::basename(&s(&root)).to_string();
+    let legacy = serde_json::json!({
+        "showWindowControls": true,
+        "tabTitleGitRoot": false,
+        "previewFontSize": 20,
+        "autoEnterSingleSubdir": true,
+    });
+    let (fx, _config) = open_with_settings_file(cx, dir, root, legacy);
+    assert!(exists(cx, &fx, "tab-icon-git"), "the git icon");
+    assert_eq!(
+        texts_in(cx, &fx, "tab-strip"),
+        [repo_name, "sub".to_string()]
+    );
+    let kept = cx.read(|cx| {
+        let s = &AppState::get(cx).settings;
+        (s.preview_font_size, s.auto_enter_single_subdir)
+    });
+    assert_eq!(kept, (20., true), "the blob's other settings survive");
+
+    let (dir, root) = repo();
+    let stamped = serde_json::json!({
+        "showWindowControls": true,
+        "tabTitleGitRoot": false,
+        "settingsVersion": 1,
+    });
+    let (fx, _config) = open_with_settings_file(cx, dir, root, stamped);
+    assert!(!exists(cx, &fx, "tab-icon-git"), "the user's own opt-out");
+    assert_eq!(texts_in(cx, &fx, "tab-strip"), ["sub"]);
+}

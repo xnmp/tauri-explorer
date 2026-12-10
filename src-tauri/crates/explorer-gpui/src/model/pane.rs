@@ -94,6 +94,24 @@ impl InlineEdit {
     }
 }
 
+/// What a folder's listing shows of its entries: dot-files when hidden
+/// files are shown, and manually hidden names unless those are shown too
+/// (`visibleEntriesFor`). Cheap to clone onto the blocking pool.
+#[derive(Clone)]
+pub struct EntryVisibility {
+    pub show_hidden: bool,
+    manual: Option<Arc<ManualHidden>>,
+}
+
+impl EntryVisibility {
+    /// Whether `name` in `folder` survives the manual hide.
+    pub fn shows_name(&self, folder: &str, name: &str) -> bool {
+        self.manual
+            .as_ref()
+            .is_none_or(|m| !m.is_hidden(folder, name))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PaneState {
     history: NavHistory,
@@ -101,6 +119,11 @@ pub struct PaneState {
     /// Visible position by entry name for the current projection.
     positions: HashMap<String, u32>,
     pending: Option<LoadRequest>,
+    /// A navigation to the folder already shown: its load's ticket and the
+    /// selection it started with. The listing it lands selects the first
+    /// entry again, unless the selection changed meanwhile (`isSeeded` in
+    /// `navigateInternal`).
+    reselect: Option<(u64, Selection)>,
     next_ticket: u64,
     error: Option<LoadError>,
     sort_by_dir: HashMap<String, SortSpec>,
@@ -159,6 +182,7 @@ impl PaneState {
             listing: None,
             positions: HashMap::new(),
             pending: None,
+            reselect: None,
             next_ticket: 1,
             error: None,
             sort_by_dir: HashMap::new(),
@@ -264,8 +288,13 @@ impl PaneState {
         if path != self.path() {
             self.history.push(path);
             self.leave_location();
+            return self.reload();
         }
-        self.reload()
+        // The folder already shown: a fresh look at it, unfiltered.
+        self.close_filter();
+        let request = self.reload();
+        self.reselect = Some((request.ticket, self.selection.clone()));
+        request
     }
 
     pub fn back(&mut self) -> Option<LoadRequest> {
@@ -276,6 +305,19 @@ impl PaneState {
 
     pub fn forward(&mut self) -> Option<LoadRequest> {
         self.history.forward()?;
+        self.leave_location();
+        Some(self.reload())
+    }
+
+    /// The history popup's rows, newest first.
+    pub fn history_menu(&self) -> Vec<crate::domain::history::HistoryItem> {
+        self.history.menu()
+    }
+
+    /// Jumps to history slot `index` (`goToHistoryIndex`); `None` for the
+    /// current slot or one that no longer exists.
+    pub fn go_to_history(&mut self, index: usize) -> Option<LoadRequest> {
+        self.history.go_to(index)?;
         self.leave_location();
         Some(self.reload())
     }
@@ -332,6 +374,10 @@ impl PaneState {
                     self.pending = Some(request);
                     return false;
                 }
+                let reselect = self
+                    .reselect
+                    .take()
+                    .is_some_and(|(t, before)| t == request.ticket && before == self.selection);
                 self.error = None;
                 let arena = Arc::new(arena);
                 let same_dir = self
@@ -356,7 +402,10 @@ impl PaneState {
                     self.peek.prune_root(&request.path, &arena);
                 }
                 self.rebuild_tree();
-                if !same_dir {
+                if reselect {
+                    self.selection.reset();
+                }
+                if !same_dir || reselect {
                     self.select_first_unless_chosen();
                 }
             }
@@ -443,27 +492,51 @@ impl PaneState {
     // ── View options ──────────────────────────────────────────────────────
 
     /// The listing's sort: by name while a metadata sort orders the folder
-    /// (its ties go by name, and peeked folders list by name).
+    /// (its ties go by name, and peeked folders list by name). Only Details
+    /// has sort headers, so List and Tiles always list by name, ascending,
+    /// whatever the folder's saved sort (`peekSort`).
     pub fn sort(&self) -> SortSpec {
-        if self.meta_sort().is_some() {
+        if self.view != ViewMode::Details || self.meta_sort().is_some() {
             return SortSpec::default();
         }
+        self.saved_sort()
+    }
+
+    /// The folder's saved sort, which Details shows.
+    fn saved_sort(&self) -> SortSpec {
         self.sort_by_dir
             .get(self.path())
             .copied()
             .unwrap_or_default()
     }
 
-    /// The folder's Length or Date opened sort, if it has one.
+    /// The folder's Length or Date opened sort, if it has one and the view
+    /// sorts (Details).
     pub fn meta_sort(&self) -> Option<(MetaField, SortDirection)> {
+        (self.view == ViewMode::Details)
+            .then(|| self.saved_meta_sort())
+            .flatten()
+    }
+
+    fn saved_meta_sort(&self) -> Option<(MetaField, SortDirection)> {
         self.meta_sort_by_dir.get(self.path()).copied()
+    }
+
+    /// Switches the view; leaving or entering Details reorders the listing
+    /// by the sort the new view uses.
+    pub fn set_view(&mut self, view: ViewMode) {
+        let before = (self.sort(), self.meta_sort());
+        self.view = view;
+        if (self.sort(), self.meta_sort()) != before {
+            self.reproject_all();
+        }
     }
 
     /// Header click: same column toggles direction, another column sorts
     /// ascending. Persisted per directory.
     pub fn click_sort(&mut self, field: SortField) {
-        let current = self.sort();
-        let direction = if self.meta_sort().is_none()
+        let current = self.saved_sort();
+        let direction = if self.saved_meta_sort().is_none()
             && current.field == field
             && current.direction == SortDirection::Asc
         {
@@ -487,7 +560,7 @@ impl PaneState {
     /// [`Self::click_sort`] for Length or Date opened. The order follows
     /// once the pane supplies the values ([`Self::set_meta_values`]).
     pub fn click_meta_sort(&mut self, field: MetaField) {
-        let direction = match self.meta_sort() {
+        let direction = match self.saved_meta_sort() {
             Some((current, SortDirection::Asc)) if current == field => SortDirection::Desc,
             _ => SortDirection::Asc,
         };
@@ -570,6 +643,13 @@ impl PaneState {
 
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
+    }
+
+    pub fn entry_visibility(&self) -> EntryVisibility {
+        EntryVisibility {
+            show_hidden: self.show_hidden,
+            manual: (!self.show_manually_hidden).then(|| Arc::clone(&self.manual_hidden)),
+        }
     }
 
     pub fn set_show_hidden(&mut self, show: bool) {

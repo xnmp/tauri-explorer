@@ -29,7 +29,7 @@ const PEEK_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis
 
 #[derive(Default)]
 pub(super) struct PanePeek {
-    watches: HashMap<String, (crate::model::watch::WatchGuard, Task<()>)>,
+    watches: HashMap<String, crate::ui::watch_slot::WatchSlot>,
     refreshes: HashMap<String, Task<()>>,
     /// The pending "Loading…" wake-up and when it is due.
     tick: Option<(std::time::Instant, Task<()>)>,
@@ -249,29 +249,42 @@ impl PaneView {
 
     fn update_peek_watches(&mut self, cx: &mut Context<Self>) {
         let wanted = self.state.peek_watch_targets();
-        self.peek.watches.retain(|p, _| wanted.contains(p));
+        // Registered off the UI thread; a closed folder's watch, or its
+        // registration still running, is dropped, and a refused one asked
+        // for again (PV-a2-W1).
+        self.peek
+            .watches
+            .retain(|p, slot| wanted.contains(p) && !slot.refused());
         self.peek.refreshes.retain(|p, _| wanted.contains(p));
         let watcher = AppState::get(cx).watcher.clone();
         for path in wanted {
             if self.peek.watches.contains_key(&path) {
                 continue;
             }
-            let Some((guard, mut rx)) = watcher.watch(&native(&path)) else {
-                continue;
-            };
             let watched = path.clone();
-            let task = cx.spawn(async move |this, cx| {
-                while rx.next().await.is_some() {
-                    while rx.try_recv().is_ok() {}
-                    if this
-                        .update(cx, |this, cx| this.peek_changed(&watched, cx))
-                        .is_err()
-                    {
-                        break;
+            let registration =
+                AppState::spawn_registration(cx, watcher.registration(&native(&path)));
+            let slot = crate::ui::watch_slot::WatchSlot::new(registration, |reg| {
+                cx.spawn(async move |this, cx| {
+                    // Landed: the folder is scanned again (`watch_slot::landed`).
+                    let Some((_guard, mut rx, Ok(()))) = reg
+                        .watch(|| this.update(cx, |this, cx| this.peek_changed(&watched, cx)))
+                        .await
+                    else {
+                        return;
+                    };
+                    while rx.next().await.is_some() {
+                        while rx.try_recv().is_ok() {}
+                        if this
+                            .update(cx, |this, cx| this.peek_changed(&watched, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
                     }
-                }
+                })
             });
-            self.peek.watches.insert(path, (guard, task));
+            self.peek.watches.insert(path, slot);
         }
     }
 

@@ -87,6 +87,10 @@ pub struct Store {
     /// restarts (`closed-tabs.ts`, A:122, `d9c8e661a`).
     #[serde(default, deserialize_with = "lenient_closed_tabs")]
     pub closed_tabs: Vec<crate::domain::window_session::ClosedTabRecord>,
+    /// Per-folder sorts (`explorer-sort-prefs`, RM-21), in the WebView's
+    /// shape (`domain::sort_prefs`).
+    #[serde(default, deserialize_with = "lenient_sort_prefs")]
+    pub sort_prefs: crate::domain::sort_prefs::SortPrefs,
     /// Saved named workspaces (`explorer-workspaces`, #228): renaming a
     /// split tab saves one; "Workspaces: Open..." restores it.
     #[serde(default, deserialize_with = "lenient_workspaces")]
@@ -192,6 +196,24 @@ fn lenient_overrides<'de, D: Deserializer<'de>>(d: D) -> Result<Overrides, D::Er
             _ => None,
         })
         .collect())
+}
+
+/// A `sortPrefs` that is not an object reads as none remembered.
+fn lenient_sort_prefs<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<crate::domain::sort_prefs::SortPrefs, D::Error> {
+    // Untagged buffering keeps the map's order (a `serde_json::Value`
+    // object would sort it) and swallows any other value.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Prefs(crate::domain::sort_prefs::SortPrefs),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Either::deserialize(d)? {
+        Either::Prefs(prefs) => prefs,
+        Either::Other(_) => Default::default(),
+    })
 }
 
 fn lenient_workspaces<'de, D: Deserializer<'de>>(
@@ -575,6 +597,27 @@ mod tests {
     use super::*;
 
     const HOUR: i64 = 3_600_000;
+
+    /// RM-21: folder sorts persist in document order, and a `sortPrefs`
+    /// of the wrong type is dropped alone (bookmarks survive it).
+    #[test]
+    fn sort_prefs_round_trip_in_order_and_a_bad_value_is_dropped_alone() {
+        let json = r#"{"bookmarks":["/x"],"sortPrefs":{"/z":{"sortBy":"size","sortAscending":false},"/a":{"sortBy":"name","sortAscending":true}}}"#;
+        let store: Store = serde_json::from_str(json).unwrap();
+        assert_eq!(store.sort_prefs.len(), 2);
+        let out = String::from_utf8(store.to_bytes().unwrap()).unwrap();
+        assert!(
+            out.find("\"/z\"").unwrap() < out.find("\"/a\"").unwrap(),
+            "insertion order kept: {out}"
+        );
+        for bad in [r#""size""#, "[1]", "null", "7"] {
+            let store: Store =
+                serde_json::from_str(&format!(r#"{{"bookmarks":["/x"],"sortPrefs":{bad}}}"#))
+                    .unwrap();
+            assert_eq!(store.bookmarks, vec!["/x".to_string()], "{bad}");
+            assert!(store.sort_prefs.is_empty(), "{bad}");
+        }
+    }
 
     #[test]
     fn frecency_weights_recent_accesses() {

@@ -473,7 +473,19 @@ pub fn entry_icon(
             ..
         }
     );
+    // `.icon-html` (#821): html, htm and their upper-case spellings share
+    // the web-document glyph; tests find it in every view.
+    let html = !is_dir && file_icons::file_identity(name) == "html";
     let image = artwork_image(art, logical);
+    if html {
+        return div()
+            .id("icon-html")
+            .test_support()
+            .flex_none()
+            .size(px(logical))
+            .child(image)
+            .into_any_element();
+    }
     if repository {
         // `.git-repo-folder`: a repository's folder, findable by tests in
         // every view the way the WebView specs find it.

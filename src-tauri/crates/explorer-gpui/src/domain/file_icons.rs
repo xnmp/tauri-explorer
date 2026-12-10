@@ -442,6 +442,20 @@ mod label_tests {
 
 #[cfg(test)]
 mod tests {
+
+    /// #821 (`html-document-icons.spec`): html, htm and their upper-case
+    /// spellings share the web-document artwork; neighbours do not.
+    #[test]
+    fn html_aliases_share_the_web_document_glyph() {
+        for name in ["index.html", "about.htm", "UPPER.HTML", "Mixed.Htm"] {
+            assert_eq!(file_identity(name), "html", "{name}");
+        }
+        for name in ["script.js", "scene.svg", "notes.txt", "page.xhtml"] {
+            assert_ne!(file_identity(name), "html", "{name}");
+        }
+        assert!(material_svg("html").is_some());
+    }
+
     use super::*;
 
     #[test]

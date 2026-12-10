@@ -190,16 +190,21 @@ pub fn known_empty(key: &EmptyKey, cx: &App) -> Option<bool> {
         .and_then(|l| l.0.peek(key))
 }
 
+/// A folder's preview images.
+pub type Preview = std::sync::Arc<Vec<crate::domain::folder_preview::PreviewImage>>;
+
 /// The images a folder's tile previews (`get_folder_preview`), per folder
 /// version and contents epoch (an [`EmptyKey`]: the folder's listed modified
 /// time, and this app's own changes inside it). Empty when it has none or
 /// cannot be read: the tile keeps its plain folder icon.
-pub fn folder_preview(
-    key: &EmptyKey,
-    viewer: EntityId,
-    cx: &mut App,
-) -> Lookup<std::sync::Arc<Vec<crate::domain::folder_preview::PreviewImage>>> {
+pub fn folder_preview(key: &EmptyKey, viewer: EntityId, cx: &mut App) -> Lookup<Preview> {
     request(key, viewer, cx, |key| {
         crate::model::thumbnails::folder_preview(key.path)
     })
+}
+
+/// The preview cached under `key`, without asking.
+pub fn known_folder_preview(key: &EmptyKey, cx: &App) -> Option<Preview> {
+    cx.try_global::<Lazy<EmptyKey, Preview>>()
+        .and_then(|l| l.0.peek(key))
 }

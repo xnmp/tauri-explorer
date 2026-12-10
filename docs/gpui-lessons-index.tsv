@@ -361,7 +361,7 @@ L:807-macos-search-cache-retention-flake	lesson	807 — Isolate exact cache-reus
 L:809-windows-bounded-soak	lesson	809 — Keep bounded Windows soak evidence separate from long retention	Soak runner CI evidence	soak, Windows, qualification	N/A-INFRA	-	-	other
 L:817-linux-webkit-ipc-retention	lesson	#817: Linux child-window churn retained WebKit views	Wry GTK IPC strong capture leaks WebView	WebKit, leak, child window, descriptors	N/A-WEBVIEW	-	-	multi-window
 L:819-release-lockfile-version-drift	lesson	#819 — Release builds must keep the cross-platform Bun lockfile	Release workflow deleted bun.lock	lockfile, release, tauri version mismatch	N/A-INFRA	-	-	other
-L:821-html-web-document-icon	lesson	HTML web-document icons	html/htm/uppercase share one glyph	html, icon, uppercase, alias	RULE	HONOURED-UNTESTED	-	file-list-views
+L:821-html-web-document-icon	lesson	HTML web-document icons	html/htm/uppercase share one glyph	html, icon, uppercase, alias	RULE	HONOURED-TESTED	-	file-list-views
 L:822-installed-application-chooser	lesson	#822: installed application choice	GIO app chooser, stale-result guard, modal ownership	open with, GIO, desktop entry, chooser	RULE	HONOURED-TESTED	-	open-with
 L:823-video-frame-indicator	lesson	#823: video frames need an explicit type indicator	Play badge over video thumbnail frames	video, thumbnail, badge, tiles	RULE	HONOURED-TESTED	-	thumbnails
 L:828-config-watch-handover-test-race	lesson	#828: Observe the replacement source before judging watcher handover	Test waited on silence instead of source event	config watch, symlink, flaky test	N/A-INFRA	-	-	watcher-refresh
@@ -463,7 +463,7 @@ A:046	archive	fix/cut-indicator-persists-after-cross-tab-paste: Refresh broadcas
 A:047	archive	investigate/preview-renders-faster-than-thumbnails (issue #69): Different pipelines, not a bug	Preview vs thumbnail pipelines differ	preview,thumbnail,asset protocol,latency	N/A-WEBVIEW	-	-	preview
 A:048	archive	fix/cached-previews-update-when-file-changes: Bust mtime through both layers	Preview cache key includes mtime/size	preview,stale,edited externally,cache	RULE	HONOURED-UNTESTED	-	preview
 A:049	archive	feat/manual-hide-via-right-click-context-menu: Per-folder hide list piggybacks the dotfile dim	Per-folder manual hide list, all three views	hide,context menu,manually hidden,views	RULE	HONOURED-TESTED	-	file-list-views
-A:050	archive	feat/command-palette-sort-modifiers: piggyback existing toggle semantics	Sort commands reuse toggle-direction semantics	sort,palette,type,direction	RULE	HONOURED-UNTESTED	-	palette-commands
+A:050	archive	feat/command-palette-sort-modifiers: piggyback existing toggle semantics	Sort commands reuse toggle-direction semantics	sort,palette,type,direction	RULE	HONOURED-TESTED	-	palette-commands
 A:051	archive	fix/recent-folders-list-shows-non-existent-paths: Lazy prune in the consumer	Prune recents in consumer on mount/visibility	recent,nonexistent,sidebar,prune	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:052	archive	fix/sidebar-removable-drives-update-on-eject: Watch the mount-base, not just poll	Drives list watches mount base, not only poll	eject,usb,drives,sidebar,latency	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 A:053	archive	feat/hide-empty-folders-in-miller-view: emptiness probe must respect the visibility rule	Empty-folder probe respects hidden visibility rule	miller,empty folders,hidden,dotfiles	RULE	HONOURED-TESTED	-	miller-columns
@@ -1132,7 +1132,7 @@ C:b397f3d8a	commit	fix: SCM panel shows nothing in repo subfolders due to traili
 C:4a05e6f95	commit	fix(e2e): target non-empty directory in keyboard and performance tests	e2e fixture choice	e2e, keyboard, performance	N/A-INFRA	-	-	other
 C:88ad663e6	commit	fix(e2e): update SCM diff view and miller column tests for current behavior	spec updates for behaviour change	e2e, scm diff, miller	N/A-INFRA	-	-	other
 C:ae908d7a1	commit	fix(e2e): update thumbnail size and palette icon tests for xlarge option	spec updates	e2e, thumbnail size, palette	N/A-INFRA	-	-	other
-C:f08a28e79	commit	fix: change empty folder button from "Go up" to "Go back"	empty-state button goes back not up	empty folder, go up, go back, button	RULE	HONOURED-UNTESTED	-	navigation-history
+C:f08a28e79	commit	fix: change empty folder button from "Go up" to "Go back"	empty-state button goes back not up	empty folder, go up, go back, button	RULE	HONOURED-TESTED	-	navigation-history
 C:eaf29e6e1	commit	fix: show error toast on failed undo and fix paste-overwrite duplicate key crash	undo failure surfaces toast	undo failed, toast, silent, duplicate key	RULE	HONOURED-TESTED	-	undo-redo
 C:b14e80525	commit	fix: Enter opens selected file in content search when results exist	Enter activates result	content search, enter, open result	RULE	HONOURED-TESTED	-	content-search
 C:75a4b74d7	commit	fix: suppress autocomplete pill on content search inputs	disable path autocomplete on search inputs	content search, autocomplete pill	RULE	HONOURED-UNTESTED	-	content-search
@@ -1704,3 +1704,4 @@ R:docs-06	rule	Architecture passes (`architecture-pressure.md`): - Audit feature
 R:docs-07	rule	Architecture passes (`architecture-pressure.md`): - Recheck closed follow-ups for explicit residuals: #1269 cl	recheck closed follow-ups residuals	test harness,ci,docs	N/A-INFRA	-	-	dnd
 R:docs-08	rule	Architecture passes (`architecture-pressure.md`): - A closed destination follow-up can remove its old revision	closed follow-up removes revision policy	test harness,ci,docs	N/A-INFRA	-	-	dnd
 R:docs-09	rule	Architecture passes (`architecture-pressure.md`): - Closed-tab peek restoration keeps only bounded membership 	closed-tab peek restoration bounded	test harness,ci,docs	N/A-INFRA	-	-	folder-peek
+L:2022-gpui-preview-watch-thrash	lesson	GPUI folder previews: a bounded watch set must not evict what is on screen (#2022)	per-draw LRU of 12 preview-folder watches evicted on-screen folders; each landing bumped the preview epoch and repainted, so the window never idled	folder preview,watch,LRU,evict,thrash,repaint loop,refresh_windows,landing,re-read,Large tiles	RULE	HONOURED-TESTED	-	thumbnails

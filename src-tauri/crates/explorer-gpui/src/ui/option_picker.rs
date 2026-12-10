@@ -126,7 +126,9 @@ impl OptionPicker {
 impl Render for OptionPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let top = window.viewport_size().height * 0.15;
+        // `padding-top: 15vh` under the WebView's CSS zoom, which scales
+        // viewport units too: the palette's offset (DV-P1).
+        let top = window.viewport_size().height * crate::ui::picker::top_offset(tk.scale);
         let selected = self.list.selected_index();
         let on_accent = tk.c(|t| t.text_on_accent);
         let rows: Vec<AnyElement> = self
@@ -169,14 +171,26 @@ impl Render for OptionPicker {
                             .child(label.clone().test_text(label)),
                     )
                     .when(option.current, |d| {
+                        // `.current-tag`: a 4px-round pill in the subtle
+                        // fill and tertiary text; on the highlighted row
+                        // white at 20% under the on-accent text.
+                        let (fill, ink) = if is_selected {
+                            (white().opacity(0.2), on_accent)
+                        } else {
+                            (tk.c(|t| t.hover), tk.c(|t| t.text_tertiary))
+                        };
                         d.child(
                             div()
+                                .id(("option-picker-current", i))
+                                .test_support()
+                                .flex_none()
                                 .px(tk.px(6.))
                                 .py(tk.px(2.))
                                 .rounded(tk.px(4.))
                                 .text_size(tk.px(10.))
-                                .bg(tk.c(|t| t.hover))
-                                .text_color(tk.c(|t| t.text_tertiary))
+                                .line_height(tk.px(12.))
+                                .bg(fill)
+                                .text_color(ink)
                                 .child("CURRENT".test_text("current")),
                         )
                     })

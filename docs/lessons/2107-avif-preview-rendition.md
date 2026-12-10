@@ -32,5 +32,8 @@ without that codec. A fallback whose output is a lossless re-encode is bounded
 by decoded size, not file size: check its cap against realistic photo sizes.
 
 **Testing note:** Vitest's dependency optimizer fails ("Could not resolve
-'node:module' … Tsconfig not found") when the checkout path has a dot-directory
-component such as `.claude/worktrees/…`; run the suite from a copy elsewhere.
+'node:module' … Tsconfig not found") in an agent worktree nested under the
+main checkout (`.claude/worktrees/…`): Rolldown walks up to the parent
+checkout's `tsconfig.json`, which extends a `.svelte-kit/tsconfig.json` that
+only exists after `svelte-kit sync` there. Run `bunx svelte-kit sync` in the
+parent checkout, or run the suite from a copy elsewhere.

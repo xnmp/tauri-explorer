@@ -471,7 +471,7 @@ impl Render for SuggestView {
             this.close(cx)
         })
         .child(
-            card("ai-suggest", WIDTH, &tk)
+            card("ai-suggest", WIDTH, crate::ui::modal::Card::Panel, &tk)
                 .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))

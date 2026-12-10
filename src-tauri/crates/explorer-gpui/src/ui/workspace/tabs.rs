@@ -909,9 +909,9 @@ impl WorkspaceView {
                             .test_support()
                             .track_focus(&menu.focus)
                             .on_key_down(cx.listener(Self::tab_menu_key))
-                            .on_mouse_down_out(
+                            .on_mouse_down_out(crate::ui::modal::outside_press(
                                 cx.listener(|this, _, w, cx| this.close_tab_menu(w, cx)),
-                            )
+                            ))
                             .occlude()
                             .flex()
                             .flex_col()
@@ -1599,14 +1599,14 @@ impl WorkspaceView {
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         div()
-                            .on_mouse_down_out(cx.listener(
+                            .on_mouse_down_out(crate::ui::modal::outside_press(cx.listener(
                                 move |this, e: &MouseDownEvent, w, cx| {
                                     // The button toggles it itself.
                                     if !button.contains(&e.position) {
                                         this.close_tab_search(w, cx);
                                     }
                                 },
-                            ))
+                            )))
                             .child(search.clone()),
                     ),
             )

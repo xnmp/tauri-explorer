@@ -152,7 +152,7 @@ impl Render for CheatsheetView {
             cx.emit(DialogEvent::Close)
         })
         .child(
-            card("cheatsheet", width, &tk)
+            card("cheatsheet", width, crate::ui::modal::Card::Panel, &tk)
                 // `max-height: 80vh`, and the app zoom scales viewport
                 // units too, so the WebView's card is 80% of the window
                 // times the zoom. At 140% it is taller than the window:

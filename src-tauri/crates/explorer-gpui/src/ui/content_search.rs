@@ -613,13 +613,6 @@ impl Render for ContentSearchView {
         let has_query = !self.query(cx).trim().is_empty();
         let file_count = self.results.files.len();
         let top = window.viewport_size().height * 0.10;
-        let shadow = BoxShadow {
-            color: black().opacity(0.25),
-            offset: point(px(0.), tk.px(25.)),
-            blur_radius: tk.px(50.),
-            spread_radius: -tk.px(12.),
-            inset: false,
-        };
         let divider = tk.c(|t| t.divider.over(t.background));
         let card2 = tk.c(|t| t.card_secondary.over(t.background));
         let empty_text = if !self.rows.is_empty() || self.loading {
@@ -660,7 +653,7 @@ impl Render for ContentSearchView {
             )
             .child(
                 // `.content-search-dialog`: 700px, the solid background, a
-                // surface stroke, the large radius.
+                // surface stroke, the large radius, `0 25px 50px -12px`.
                 div()
                     .id("content-search")
                     .test_support()
@@ -669,11 +662,7 @@ impl Render for ContentSearchView {
                     .max_h(window.viewport_size().height * 0.8)
                     .flex()
                     .flex_col()
-                    .rounded(tk.px(8.))
-                    .bg(tk.c(|t| t.background))
-                    .border_1()
-                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                    .shadow(vec![shadow])
+                    .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Settings, &tk))
                     .overflow_hidden()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .capture_key_down(cx.listener(Self::key))

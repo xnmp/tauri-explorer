@@ -27,7 +27,6 @@ use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::{AppState, BlockingPool};
 use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
 use explorer_gpui::ui::workspace::WorkspaceView;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
@@ -183,8 +182,10 @@ fn confirm(cx: &mut TestAppContext, fx: &Fixture) {
 }
 
 fn has_dialog(cx: &mut TestAppContext, fx: &Fixture) -> bool {
-    cx.update_window(fx.handle, |_, w, cx| w.has_active_dialog(cx))
-        .unwrap()
+    cx.update_window(fx.handle, |_, w, cx| {
+        explorer_gpui::ui::modal::is_open(w, cx)
+    })
+    .unwrap()
 }
 
 fn rendered(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> bool {

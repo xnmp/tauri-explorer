@@ -161,9 +161,9 @@ impl WorkspaceView {
                                 cx.stop_propagation();
                             }
                         }))
-                        .on_mouse_down_out(
+                        .on_mouse_down_out(crate::ui::modal::outside_press(
                             cx.listener(|this, _, w, cx| this.close_history_menu(w, cx)),
-                        )
+                        ))
                         .occlude()
                         .flex()
                         .flex_col()

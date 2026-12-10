@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::base::TestTextExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::model::jobs::{JobKind, JobStatus};
@@ -220,11 +221,7 @@ pub fn render(
             .flex()
             .flex_col()
             .gap(tk.px(10.))
-            .rounded(tk.px(8.))
-            .border_1()
-            .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-            .bg(tk.c(|t| t.background))
-            .shadow_lg()
+            .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
             .text_size(tk.px(12.))
             .occlude()
             .child(

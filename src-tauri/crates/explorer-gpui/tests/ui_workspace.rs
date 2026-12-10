@@ -20,7 +20,6 @@ use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
 use explorer_gpui::ui::workspace::WorkspaceView;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
@@ -693,7 +692,7 @@ fn permanent_delete_asks_first_and_escape_cancels(cx: &mut TestAppContext) {
     select(cx, &fx, "z");
     keys(cx, &fx, "shift-delete");
     assert!(
-        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        with_window(cx, &fx, |w, cx| explorer_gpui::ui::modal::is_open(w, cx)),
         "confirmation dialog shown"
     );
     press(cx, &fx, "escape");
@@ -789,7 +788,7 @@ fn cut_paste_moves_and_conflicts_prompt(cx: &mut TestAppContext) {
     keys(cx, &fx, "enter");
     keys(cx, &fx, "ctrl-v");
     assert!(
-        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        with_window(cx, &fx, |w, cx| explorer_gpui::ui::modal::is_open(w, cx)),
         "conflict dialog shown"
     );
     // Both sides are described, so Replace is not a blind choice (A:118).
@@ -846,10 +845,14 @@ fn a_partial_cut_paste_returns_the_cut_and_dismissing_the_prompt_cancels(cx: &mu
     // Paste again: the prompt returns for the remaining item, and Esc
     // cancels it without touching either file or the clipboard.
     keys(cx, &fx, "ctrl-v");
-    assert!(with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)));
+    assert!(with_window(cx, &fx, |w, cx| {
+        explorer_gpui::ui::modal::is_open(w, cx)
+    }));
     keys(cx, &fx, "escape");
     settle(cx, &fx);
-    assert!(!with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)));
+    assert!(!with_window(cx, &fx, |w, cx| {
+        explorer_gpui::ui::modal::is_open(w, cx)
+    }));
     assert_eq!(
         fs::read_to_string(fx.root.join("notes.txt")).unwrap(),
         "notes"
@@ -909,7 +912,7 @@ fn overlapping_transfers_run_one_at_a_time(cx: &mut TestAppContext) {
         "the first paste replaced the old file"
     );
     assert!(
-        with_window(cx, &fx, |w, cx| w.has_active_dialog(cx)),
+        with_window(cx, &fx, |w, cx| explorer_gpui::ui::modal::is_open(w, cx)),
         "the second paste now asks about the first one's result"
     );
     with_window(cx, &fx, |w, cx| w.click("conflict-skip", cx));
@@ -1477,7 +1480,7 @@ fn function_keys_do_not_act_on_files_while_typing_in_the_address_bar(cx: &mut Te
         fx.root.join("notes.txt").exists(),
         "list commands stay with the list"
     );
-    let dialog = with_window(cx, &fx, |w, cx| w.has_active_dialog(cx));
+    let dialog = with_window(cx, &fx, |w, cx| explorer_gpui::ui::modal::is_open(w, cx));
     assert!(!dialog);
 }
 
@@ -1959,7 +1962,7 @@ fn the_filter_and_address_bars_keep_delete_backspace_and_select_all(cx: &mut Tes
         );
         assert!(
             !with_window(cx, &fx, |w, cx| {
-                gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+                explorer_gpui::ui::modal::is_open(w, cx)
             }),
             "{field}: no delete prompt"
         );

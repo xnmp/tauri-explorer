@@ -1,0 +1,323 @@
+//! What the confirmation dialogs say, as data (`DeleteDialog.svelte`,
+//! `ConflictDialog.svelte`): pure, so the wording and the choices are
+//! tested without a window. `ui::modal` draws it.
+
+use crate::domain::paths;
+
+/// A run of text; `strong` is the WebView's `<strong>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: String,
+    pub strong: bool,
+}
+
+impl Span {
+    pub fn plain(text: impl Into<String>) -> Span {
+        Span {
+            text: text.into(),
+            strong: false,
+        }
+    }
+
+    pub fn strong(text: impl Into<String>) -> Span {
+        Span {
+            text: text.into(),
+            strong: true,
+        }
+    }
+}
+
+/// The spans' text run together.
+pub fn plain(spans: &[Span]) -> String {
+    spans.iter().map(|s| s.text.as_str()).collect()
+}
+
+/// The delete confirmation's content (`DeleteDialog.svelte`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteDialog {
+    pub title: String,
+    /// `.message`: the names and "permanently deleted" are strong.
+    pub message: Vec<Span>,
+    /// `.info` notes under the message.
+    pub notes: Vec<String>,
+    /// `.entry-list`: the first five names of a multiple delete.
+    pub entries: Vec<String>,
+    /// "and N more..." under the list.
+    pub more: usize,
+    /// The danger button: "Delete", or "Delete (N)" for several.
+    pub confirm: String,
+}
+
+/// How many names the entry list shows before "and N more...".
+pub const LISTED: usize = 5;
+
+/// What the delete dialog says for `entries` (wire path or name, is a
+/// folder). `windows`: the platform is Windows, where WSL and network
+/// (UNC) items cannot go to the Recycle Bin and are deleted permanently
+/// (`isWindows && isUncPath`), which the dialog says.
+pub fn delete_dialog(entries: &[(String, bool)], permanent: bool, windows: bool) -> DeleteDialog {
+    let n = entries.len();
+    let name = |path: &str| crate::domain::wire::display(paths::basename(path));
+    let forced = windows && !permanent && entries.iter().any(|(p, _)| is_unc(p));
+    let mixed = forced && entries.iter().any(|(p, _)| !is_unc(p));
+    let permanent = permanent || (forced && !mixed);
+    let location_note = (forced && !mixed)
+        .then(|| "Items on WSL or network locations can't be sent to the Recycle Bin.".to_string());
+    let kind = if permanent {
+        "Permanently delete"
+    } else {
+        "Delete"
+    };
+    let gone = || {
+        vec![
+            Span::strong("permanently deleted"),
+            Span::plain(". This cannot be undone."),
+        ]
+    };
+    if n == 1 {
+        let (path, is_dir) = &entries[0];
+        let what = if *is_dir { "folder" } else { "file" };
+        let mut message = vec![Span::strong(name(path))];
+        if permanent {
+            message.push(Span::plain(" will be "));
+            message.extend(gone());
+        } else {
+            message.push(Span::plain(" will be moved to the Recycle Bin."));
+        }
+        let notes = is_dir
+            .then(|| {
+                format!(
+                    "All files and folders inside will also be {}.",
+                    if permanent { "deleted" } else { "moved" }
+                )
+            })
+            .into_iter()
+            .chain(location_note)
+            .collect();
+        return DeleteDialog {
+            title: format!("{kind} {what}?"),
+            message,
+            notes,
+            entries: Vec::new(),
+            more: 0,
+            confirm: "Delete".into(),
+        };
+    }
+    let message = if mixed {
+        vec![
+            Span::plain(
+                "Local items will be moved to the Recycle Bin. Items on WSL or network locations will be ",
+            ),
+            Span::strong("permanently deleted"),
+            Span::plain(" and cannot be restored."),
+        ]
+    } else if permanent {
+        let mut m = vec![Span::plain(format!("These {n} items will be "))];
+        m.extend(gone());
+        m
+    } else {
+        vec![Span::plain(format!(
+            "These {n} items will be moved to the Recycle Bin."
+        ))]
+    };
+    let notes = entries
+        .iter()
+        .any(|(_, d)| *d)
+        .then(|| "Folders and all their contents are included.".to_string())
+        .into_iter()
+        .chain(location_note)
+        .collect();
+    DeleteDialog {
+        title: format!("{kind} {n} items?"),
+        message,
+        notes,
+        entries: entries.iter().take(LISTED).map(|(p, _)| name(p)).collect(),
+        more: n.saturating_sub(LISTED),
+        confirm: format!("Delete ({n})"),
+    }
+}
+
+/// `isUncPath` (`domain/path.ts`): `\\server\share…` or
+/// `\\?\UNC\server\share…`, with either slash; `\\.\` device paths are not.
+pub fn is_unc(path: &str) -> bool {
+    let n = path.replace('\\', "/");
+    let server_share = |rest: &str| {
+        let mut parts = rest.splitn(3, '/');
+        matches!(
+            (parts.next(), parts.next()),
+            (Some(server), Some(share)) if !server.is_empty() && !share.is_empty()
+        )
+    };
+    if let Some(rest) = n.strip_prefix("//?/") {
+        return rest.strip_prefix("UNC/").is_some_and(server_share);
+    }
+    if n.starts_with("//./") {
+        return false;
+    }
+    n.strip_prefix("//").is_some_and(server_share)
+}
+
+/// A paste-conflict choice (`ConflictDialog.svelte`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictButton {
+    Replace,
+    Skip,
+    /// For every item left, this one included.
+    ReplaceAll(usize),
+    SkipAll(usize),
+    Cancel,
+}
+
+impl ConflictButton {
+    pub fn label(self) -> String {
+        match self {
+            ConflictButton::Replace => "Replace".into(),
+            ConflictButton::Skip => "Skip".into(),
+            ConflictButton::ReplaceAll(n) => format!("Replace All ({n})"),
+            ConflictButton::SkipAll(n) => format!("Skip All ({n})"),
+            ConflictButton::Cancel => "Cancel".into(),
+        }
+    }
+}
+
+/// The conflict prompt's button rows, in the WebView's order: Replace and
+/// Skip; Replace All and Skip All when another item follows this one
+/// (`remaining > 0`; the count includes this item); Cancel on its own row.
+/// `remaining` counts the items after this one (`copy_session`).
+pub fn conflict_buttons(remaining: usize) -> Vec<Vec<ConflictButton>> {
+    use ConflictButton::*;
+    let mut rows = vec![vec![Replace, Skip]];
+    if remaining > 0 {
+        let all = remaining.saturating_add(1);
+        rows.push(vec![ReplaceAll(all), SkipAll(all)]);
+    }
+    rows.push(vec![Cancel]);
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(path: &str, dir: bool) -> Vec<(String, bool)> {
+        vec![(path.to_string(), dir)]
+    }
+
+    #[test]
+    fn a_single_delete_names_the_entry_in_strong_text() {
+        let d = delete_dialog(&one("/a/x.txt", false), false, false);
+        assert_eq!(d.title, "Delete file?");
+        assert_eq!(
+            d.message,
+            [
+                Span::strong("x.txt"),
+                Span::plain(" will be moved to the Recycle Bin.")
+            ]
+        );
+        assert!(d.notes.is_empty() && d.entries.is_empty());
+        assert_eq!(d.confirm, "Delete");
+
+        let d = delete_dialog(&one("/a/d", true), true, false);
+        assert_eq!(d.title, "Permanently delete folder?");
+        assert_eq!(
+            plain(&d.message),
+            "d will be permanently deleted. This cannot be undone."
+        );
+        let strong: Vec<_> = d
+            .message
+            .iter()
+            .filter(|s| s.strong)
+            .map(|s| &s.text)
+            .collect();
+        assert_eq!(strong, ["d", "permanently deleted"]);
+        assert_eq!(
+            d.notes,
+            ["All files and folders inside will also be deleted."]
+        );
+        let d = delete_dialog(&one("/a/d", true), false, false);
+        assert_eq!(
+            d.notes,
+            ["All files and folders inside will also be moved."]
+        );
+    }
+
+    #[test]
+    fn a_multiple_delete_lists_five_names_and_counts_the_rest() {
+        let many: Vec<(String, bool)> = (0..7).map(|i| (format!("/a/f{i}"), i == 0)).collect();
+        let d = delete_dialog(&many, false, false);
+        assert_eq!(d.title, "Delete 7 items?");
+        assert_eq!(
+            plain(&d.message),
+            "These 7 items will be moved to the Recycle Bin."
+        );
+        assert_eq!(d.notes, ["Folders and all their contents are included."]);
+        assert_eq!(d.entries, ["f0", "f1", "f2", "f3", "f4"]);
+        assert_eq!(d.more, 2);
+        assert_eq!(d.confirm, "Delete (7)");
+
+        let d = delete_dialog(&many[1..6], true, false);
+        assert_eq!(d.title, "Permanently delete 5 items?");
+        assert_eq!(
+            plain(&d.message),
+            "These 5 items will be permanently deleted. This cannot be undone."
+        );
+        assert!(d.notes.is_empty(), "no folders");
+        assert_eq!((d.entries.len(), d.more), (5, 0), "exactly five: no 'more'");
+    }
+
+    /// `DeleteDialog.svelte`'s location wording: on Windows a UNC item
+    /// cannot go to the Recycle Bin. All UNC: the dialog says it deletes
+    /// permanently; mixed: it says which go where. Elsewhere, or for an
+    /// explicit permanent delete, the paths do not matter.
+    #[test]
+    fn network_items_on_windows_say_they_are_deleted_permanently() {
+        let unc = one(r"\\server\share\a.txt", false);
+        let d = delete_dialog(&unc, false, true);
+        assert_eq!(d.title, "Permanently delete file?");
+        assert_eq!(
+            d.notes,
+            ["Items on WSL or network locations can't be sent to the Recycle Bin."]
+        );
+        assert_eq!(delete_dialog(&unc, false, false).title, "Delete file?");
+
+        let mixed = vec![
+            (r"\\wsl$\Ubuntu\x".to_string(), false),
+            (r"C:\x".to_string(), false),
+        ];
+        let d = delete_dialog(&mixed, false, true);
+        assert_eq!(d.title, "Delete 2 items?");
+        assert!(plain(&d.message).starts_with("Local items will be moved to the Recycle Bin."));
+        assert!(d.notes.is_empty());
+    }
+
+    #[test]
+    fn unc_paths_are_told_from_device_and_local_paths() {
+        assert!(is_unc(r"\\server\share"));
+        assert!(is_unc("//server/share/dir"));
+        assert!(is_unc(r"\\?\UNC\server\share\x"));
+        assert!(!is_unc(r"\\?\C:\x"));
+        assert!(!is_unc(r"\\.\pipe\x"));
+        assert!(!is_unc(r"\\server"));
+        assert!(!is_unc(r"\\\share"));
+        assert!(!is_unc("/home/me"));
+        assert!(!is_unc(""));
+    }
+
+    /// `ConflictDialog.svelte`: the "All" pair shows when any item follows
+    /// this one, and counts this one too (`remaining + 1`).
+    #[test]
+    fn conflict_offers_all_choices_when_another_item_follows() {
+        use ConflictButton::*;
+        assert_eq!(conflict_buttons(0), [vec![Replace, Skip], vec![Cancel]]);
+        assert_eq!(
+            conflict_buttons(1),
+            [
+                vec![Replace, Skip],
+                vec![ReplaceAll(2), SkipAll(2)],
+                vec![Cancel]
+            ]
+        );
+        assert_eq!(ReplaceAll(2).label(), "Replace All (2)");
+        assert_eq!(conflict_buttons(usize::MAX)[1][0], ReplaceAll(usize::MAX));
+    }
+}

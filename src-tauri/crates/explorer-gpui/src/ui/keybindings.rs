@@ -500,7 +500,9 @@ impl KeybindingsView {
             .when(active, |d| {
                 // `handleOutsideRecordingRow`: a press anywhere else ends it.
                 d.bg(tk.c(|t| t.pressed.over(t.background)))
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.cancel(cx)))
+                    .on_mouse_down_out(crate::ui::modal::outside_press(
+                        cx.listener(|this, _, _, cx| this.cancel(cx)),
+                    ))
             })
             .when(!active, |d| d.hover(move |s| s.bg(hover)))
             .child(
@@ -717,7 +719,7 @@ impl Render for KeybindingsView {
             })
             .collect();
         backdrop("keybindings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("keybindings", 680., &tk)
+            card("keybindings", 680., crate::ui::modal::Card::Panel, &tk)
             .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))

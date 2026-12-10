@@ -11,7 +11,6 @@ use std::sync::Arc;
 use explorer_platform::lifetime::Owner;
 use futures::channel::{mpsc, oneshot};
 use futures::StreamExt as _;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::{App, Task, WeakEntity, Window};
 
 use crate::domain::wire;
@@ -51,6 +50,7 @@ pub fn retire(client: ClientId, cx: &mut App) {
     if !cx.has_global::<AppState>() {
         return;
     }
+    crate::ui::modal::retire(client, cx);
     let state = cx.global_mut::<AppState>();
     state.workspaces.remove(&client);
     if let Some(owner) = state.sessions.remove(&client) {
@@ -320,7 +320,7 @@ pub fn run_transfer(
             tx.unbounded_send(event).is_ok()
         });
         // Conflicts arrive while the session runs; it waits for the answer.
-        let prompt_open = Rc::new(Cell::new(false));
+        let prompt_open: Rc<Cell<Option<crate::ui::modal::ModalId>>> = Rc::new(Cell::new(None));
         let handler = {
             let owner = session.owner.clone();
             let prompt_open = prompt_open.clone();
@@ -359,10 +359,10 @@ pub fn run_transfer(
                     let opened = cx.update(|window, cx| {
                         crate::ui::dialogs::ask_conflict(&conflict, answer_tx, window, cx)
                     });
-                    let answer = if opened.is_ok() {
-                        prompt_open.set(true);
+                    let answer = if let Ok(id) = opened {
+                        prompt_open.set(Some(id));
                         let answer = answer_rx.await.unwrap_or(Answer::Cancel);
-                        prompt_open.set(false);
+                        prompt_open.set(None);
                         answer
                     } else {
                         Answer::Cancel
@@ -376,9 +376,10 @@ pub fn run_transfer(
         // The session dropped its emitter: the handler ends once it has
         // seen every event. A prompt still open belongs to a session that
         // no longer waits (cancelled from elsewhere): close it.
-        if prompt_open.get() {
+        if let Some(id) = prompt_open.get() {
             drop(handler);
-            cx.update(|window, cx| window.close_dialog(cx)).ok();
+            cx.update(|window, cx| crate::ui::modal::close(id, window, cx))
+                .ok();
         } else {
             handler.await;
         }

@@ -26,6 +26,7 @@ pub mod keybindings;
 pub mod layout;
 pub mod markdown;
 pub mod menus;
+pub mod modal;
 pub mod mutations;
 pub mod open_with;
 pub mod opened;

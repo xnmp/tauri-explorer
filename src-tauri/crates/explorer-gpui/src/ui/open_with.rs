@@ -198,7 +198,7 @@ impl Render for OpenWithView {
             this.close(cx)
         })
         .child(
-            card("open-with", WIDTH, &tk)
+            card("open-with", WIDTH, crate::ui::modal::Card::ModalSolid, &tk)
                 .test_support()
                 .track_focus(&self.focus)
                 // Capture: before the window's bindings (Tab focus moves,

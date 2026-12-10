@@ -84,6 +84,46 @@ impl Rgba {
     }
 }
 
+/// One layer of a CSS `box-shadow`, in whole CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShadowLayer {
+    pub x: i32,
+    pub y: i32,
+    pub blur: i32,
+    pub spread: i32,
+    pub color: Rgba,
+    pub inset: bool,
+}
+
+impl ShadowLayer {
+    /// `0 <y>px <blur>px <color>`.
+    pub const fn drop(y: i32, blur: i32, color: Rgba) -> ShadowLayer {
+        ShadowLayer {
+            x: 0,
+            y,
+            blur,
+            spread: 0,
+            color,
+            inset: false,
+        }
+    }
+}
+
+/// A `box-shadow` of up to two layers (every bundled theme's
+/// `--shadow-dialog` has one or two); `none` has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Shadows(pub [Option<ShadowLayer>; 2]);
+
+impl Shadows {
+    pub const fn pair(a: ShadowLayer, b: ShadowLayer) -> Shadows {
+        Shadows([Some(a), Some(b)])
+    }
+
+    pub fn layers(&self) -> impl Iterator<Item = &ShadowLayer> {
+        self.0.iter().flatten()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThemeTokens {
     pub dark: bool,
@@ -111,6 +151,15 @@ pub struct ThemeTokens {
     pub control_fill_secondary: Rgba,
     /// `--surface-stroke`: the outline of dialogs and cards.
     pub surface_stroke: Rgba,
+    /// `--surface-stroke-flyout`: the outline of a `.modal-card` dialog
+    /// (`modal.css`) and of menus.
+    pub surface_stroke_flyout: Rgba,
+    /// `--control-fill-tertiary`: a secondary dialog button pressed.
+    pub control_fill_tertiary: Rgba,
+    /// `--accent-dark`: a primary dialog button hovered.
+    pub accent_dark: Rgba,
+    /// `--shadow-dialog`: a dialog card's shadow.
+    pub shadow_dialog: Shadows,
     pub critical: Rgba,
     pub success: Rgba,
     pub caution: Rgba,
@@ -267,6 +316,13 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
     control_fill: Rgba::with_alpha(0xffffff, 0.7),
     control_fill_secondary: Rgba::with_alpha(0xf9f9f9, 0.5),
     surface_stroke: Rgba::with_alpha(0x000000, 0.05),
+    surface_stroke_flyout: Rgba::with_alpha(0x000000, 0.03),
+    control_fill_tertiary: Rgba::with_alpha(0xf9f9f9, 0.3),
+    accent_dark: Rgba::hex(0x004a94),
+    shadow_dialog: Shadows::pair(
+        ShadowLayer::drop(32, 64, Rgba::with_alpha(0x000000, 0.18)),
+        ShadowLayer::drop(4, 24, Rgba::with_alpha(0x000000, 0.1)),
+    ),
     critical: Rgba::hex(0xc42b1c),
     success: Rgba::hex(0x0f7b0f),
     caution: Rgba::hex(0x9d5d00),
@@ -314,6 +370,13 @@ pub const DARK: ThemeTokens = ThemeTokens {
     control_fill: Rgba::with_alpha(0xffffff, 0.07),
     control_fill_secondary: Rgba::with_alpha(0xffffff, 0.09),
     surface_stroke: Rgba::with_alpha(0xffffff, 0.08),
+    surface_stroke_flyout: Rgba::with_alpha(0xffffff, 0.1),
+    control_fill_tertiary: Rgba::with_alpha(0xffffff, 0.04),
+    accent_dark: Rgba::hex(0x0078d4),
+    shadow_dialog: Shadows::pair(
+        ShadowLayer::drop(32, 64, Rgba::with_alpha(0x000000, 0.6)),
+        ShadowLayer::drop(4, 24, Rgba::with_alpha(0x000000, 0.35)),
+    ),
     critical: Rgba::hex(0xff6b6b),
     success: Rgba::hex(0x69db7c),
     caution: Rgba::hex(0xffd43b),
@@ -529,6 +592,12 @@ impl ThemeTokens {
             control_fill: c("control-fill", base.control_fill),
             control_fill_secondary: c("control-fill-secondary", base.control_fill_secondary),
             surface_stroke: c("surface-stroke", base.surface_stroke),
+            surface_stroke_flyout: c("surface-stroke-flyout", base.surface_stroke_flyout),
+            control_fill_tertiary: c("control-fill-tertiary", base.control_fill_tertiary),
+            accent_dark: c("accent-dark", base.accent_dark),
+            shadow_dialog: lookup("shadow-dialog")
+                .and_then(|raw| theme_css::shadows(&raw, &lookup, def.dark))
+                .unwrap_or(base.shadow_dialog),
             critical,
             success,
             caution,

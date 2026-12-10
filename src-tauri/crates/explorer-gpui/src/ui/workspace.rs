@@ -300,6 +300,20 @@ impl WorkspaceView {
         // This window's file history and session lifetime end with it.
         let client = crate::ui::mutations::session(window, cx).client;
         let me = cx.entity().downgrade();
+        // A dialog whose opener is gone gives focus back to the active pane.
+        crate::ui::modal::set_default_focus(
+            window,
+            std::rc::Rc::new({
+                let me = me.clone();
+                move |window, cx| {
+                    me.update(cx, |ws, cx| {
+                        ws.focus_active_as(FocusReturn::Restore, window, cx)
+                    })
+                    .ok();
+                }
+            }),
+            cx,
+        );
         cx.global_mut::<AppState>().workspaces.insert(client, me);
         AppState::register_window(client, window.window_handle(), cx);
         // Whichever comes first: the window closing, or the view's release
@@ -768,10 +782,11 @@ impl WorkspaceView {
     }
 
     /// Whether a modal surface is open (`dialogStore.hasModalOpen` over
-    /// `OVERLAY_IDS`): a dialog, Quick Open, the command palette or the
-    /// theme picker. Fullscreen preview is not one.
-    pub fn modal_open(&self) -> bool {
-        self.overlay.is_some()
+    /// `OVERLAY_IDS`): a confirmation, a dialog, Quick Open, the command
+    /// palette or the theme picker. Fullscreen preview is not one.
+    pub fn modal_open(&self, cx: &App) -> bool {
+        crate::ui::modal::is_open_in(self.client, cx)
+            || self.overlay.is_some()
             || self.picker.is_some()
             || self.theme_picker.is_some()
             || self.option_picker.is_some()
@@ -1025,7 +1040,7 @@ impl WorkspaceView {
         let pane = self.active_pane();
         // An open dialog or palette keeps the keyboard: the list behind it
         // must not take keys (it gets focus back when the dialog closes).
-        if !self.modal_open() {
+        if !self.modal_open(cx) {
             let from_outside = !self
                 .panes
                 .values()
@@ -1967,7 +1982,7 @@ impl WorkspaceView {
         let scope = KeyScope {
             input: within("Input"),
             terminal: within("Terminal"),
-            modal: self.modal_open(),
+            modal: self.modal_open(cx),
             chord_pending: window.has_pending_keystrokes(),
             filter_open: self.filter.is_some(),
         };
@@ -3658,6 +3673,7 @@ impl Render for WorkspaceView {
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
         let option_picker = self.option_picker.as_ref().map(|(p, _)| p.clone());
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
+        let confirm = crate::ui::modal::top(self.client, cx);
         let notice = self.render_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, window, cx);
         let history_menu = self.render_history_menu(&tk, window, cx);
@@ -3771,7 +3787,7 @@ impl Render for WorkspaceView {
                     cx.stop_propagation();
                     return;
                 }
-                if !this.modal_open() && !this.active_pane().read(cx).edit_focused(window, cx) {
+                if !this.modal_open(cx) && !this.active_pane().read(cx).edit_focused(window, cx) {
                     explorer_platform::recent_actions::record(
                         crate::domain::commands::spec(a.0).key,
                     )
@@ -3783,7 +3799,7 @@ impl Render for WorkspaceView {
             // until it closes. A dialog's own use of a command (Settings'
             // Filter key) is handled before it bubbles here.
             .on_action(cx.listener(|this, a: &Run, w, cx| {
-                if !this.modal_open() {
+                if !this.modal_open(cx) {
                     this.run(a.0, w, cx)
                 }
             }))
@@ -3863,6 +3879,9 @@ impl Render for WorkspaceView {
                     .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
             )
             .children(overlay.map(|o| modal_layer("overlay", o, 2)))
+            // A confirmation (`ui::modal`) sits over any dialog, under the
+            // progress panel and toasts (`--z-modal` < `--z-progress`).
+            .children(confirm.map(|m| modal_layer("confirm", m, 3)))
             .children(notice.map(|n| deferred(n).with_priority(3)))
             .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))

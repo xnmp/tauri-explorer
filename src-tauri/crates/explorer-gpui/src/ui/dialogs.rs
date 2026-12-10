@@ -1,71 +1,46 @@
-//! Modal dialogs: delete confirmation (`DeleteDialog.svelte`) and the paste
-//! conflict prompt (`ConflictDialog.svelte`).
+//! The confirmations: delete (`DeleteDialog.svelte`), the paste conflict
+//! prompt (`ConflictDialog.svelte`) and the Cancel-first confirmations
+//! (`ScmSidebarView.svelte`'s Discard / Remove). Each is a
+//! [`modal::Dialog`]: the shared modal draws them all.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use futures::channel::oneshot;
-use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
-use gpui_kit::component::dialog::{DialogButtonProps, DialogFooter};
-use gpui_kit::component::WindowExt as _;
-use gpui_kit::{div, App, ParentElement as _, Styled as _, WeakEntity, Window};
+use gpui_kit::{App, WeakEntity, Window};
 
+use crate::domain::dialog::{self, conflict_buttons, ConflictButton, DeleteDialog, Span};
 use crate::domain::format::{compact_relative_time, format_size};
-use crate::domain::paths;
 use crate::model::mutations::{self, Answer, Conflict, EntryFacts};
+use crate::ui::modal::{self, Action, Block, Callback, Card, Icon, Kind, ModalId};
 use crate::ui::pane::PaneView;
 
-/// Title, body lines and confirm label for the delete dialog.
-pub fn delete_texts(entries: &[(String, bool)], permanent: bool) -> (String, Vec<String>, String) {
-    let n = entries.len();
-    let any_dir = entries.iter().any(|(_, d)| *d);
-    if n == 1 {
-        let (path, is_dir) = &entries[0];
-        let kind = if *is_dir { "folder" } else { "file" };
-        let name = crate::domain::wire::display(paths::basename(path));
-        let title = if permanent {
-            format!("Permanently delete {kind}?")
-        } else {
-            format!("Delete {kind}?")
-        };
-        let mut body = vec![if permanent {
-            format!("{name} will be permanently deleted. This cannot be undone.")
-        } else {
-            format!("{name} will be moved to the Recycle Bin.")
-        }];
-        if *is_dir {
-            body.push(if permanent {
-                "All files and folders inside will also be deleted.".into()
-            } else {
-                "All files and folders inside will also be moved.".into()
-            });
-        }
-        (title, body, "Delete".into())
-    } else {
-        let title = if permanent {
-            format!("Permanently delete {n} items?")
-        } else {
-            format!("Delete {n} items?")
-        };
-        let mut body = vec![if permanent {
-            format!("These {n} items will be permanently deleted. This cannot be undone.")
-        } else {
-            format!("These {n} items will be moved to the Recycle Bin.")
-        }];
-        if any_dir {
-            body.push("Folders and all their contents are included.".into());
-        }
-        for (path, _) in entries.iter().take(5) {
-            body.push(format!(
-                "\u{2022} {}",
-                crate::domain::wire::display(paths::basename(path))
-            ));
-        }
-        if n > 5 {
-            body.push(format!("and {} more...", n - 5));
-        }
-        (title, body, format!("Delete ({n})"))
+/// The delete dialog for `content`; `confirm` runs on Delete or Enter.
+pub fn delete_dialog(content: DeleteDialog, confirm: Callback) -> modal::Dialog {
+    let mut body = vec![Block::Message(content.message)];
+    body.extend(content.notes.into_iter().map(Block::Note));
+    if !content.entries.is_empty() {
+        body.push(Block::Entries {
+            names: content.entries,
+            more: content.more,
+        });
+    }
+    modal::Dialog {
+        id: "delete-dialog",
+        card: Card::Delete,
+        icon: Icon::Critical,
+        title: content.title,
+        body,
+        rows: vec![vec![
+            Action::new("confirm-cancel", "Cancel", Kind::Secondary, None),
+            Action::new("confirm-ok", content.confirm, Kind::Danger, Some(confirm)),
+        ]],
+        // The dialog itself has focus, so Enter confirms; Tab reaches the
+        // buttons, and a focused one takes Enter instead.
+        initial: None,
+        enter: Some(1),
+        backdrop_closes: true,
+        on_dismiss: None,
     }
 }
 
@@ -76,14 +51,16 @@ pub fn confirm_delete(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (title, body, ok) = delete_texts(&entries, permanent);
-    confirm_danger(title, body, ok, window, cx, move |window, cx| {
+    let content = dialog::delete_dialog(&entries, permanent, cfg!(windows));
+    let confirm: Callback = Rc::new(move |window, cx| {
         pane.update(cx, |p, cx| p.delete(entries.clone(), permanent, window, cx))
             .ok();
     });
+    modal::open(delete_dialog(content, confirm), window, cx);
 }
 
-/// Asks before permanently deleting Recycle Bin items.
+/// Asks before permanently deleting Recycle Bin items (the WebView's
+/// `DeleteDialog` for entries in the trash location).
 pub fn confirm_purge(
     pane: WeakEntity<PaneView>,
     entries: Vec<crate::model::trash::TrashEntry>,
@@ -94,187 +71,142 @@ pub fn confirm_purge(
         .iter()
         .map(|e| (e.name.clone(), e.kind == "directory"))
         .collect();
-    let (title, body, ok) = delete_texts(&named, true);
+    let content = dialog::delete_dialog(&named, true, false);
     let client = crate::ui::mutations::session(window, cx).client;
-    confirm_danger(title, body, ok, window, cx, move |_, cx| {
+    let confirm: Callback = Rc::new(move |_, cx| {
         pane.update(cx, |p, cx| p.purge(entries.clone(), client, cx))
             .ok();
     });
+    modal::open(delete_dialog(content, confirm), window, cx);
 }
 
-/// A destructive confirmation (`DeleteDialog.svelte`): Cancel and a danger
-/// button, Enter confirms and Escape cancels. The buttons are not tab stops,
-/// so the dialog keeps focus and Enter confirms, as in the WebView.
-fn confirm_danger(
-    title: String,
-    body: Vec<String>,
-    ok: String,
-    window: &mut Window,
-    cx: &mut App,
-    confirm: impl Fn(&mut Window, &mut App) + 'static,
-) {
-    open_danger(title, body, ok, true, window, cx, confirm)
-}
-
-/// A destructive confirmation whose default is Cancel (the Source Control
-/// panel's Discard / Remove, `ScmSidebarView.svelte`, focuses Cancel): only
-/// the danger button confirms; Enter and Escape both cancel.
+/// A destructive confirmation whose default is Cancel
+/// (`ScmSidebarView.svelte` focuses Cancel): Enter presses the focused
+/// button, so Enter and Escape both cancel until the user moves to the
+/// danger button. `card` is the stylesheet it follows.
+#[allow(clippy::too_many_arguments)]
 pub fn confirm_cancel_first(
+    card: Card,
     title: String,
-    body: Vec<String>,
+    body: Vec<Span>,
     ok: String,
     window: &mut Window,
     cx: &mut App,
     confirm: impl Fn(&mut Window, &mut App) + 'static,
 ) {
-    open_danger(title, body, ok, false, window, cx, confirm)
+    modal::open(
+        modal::Dialog {
+            id: "confirm-dialog",
+            card,
+            icon: Icon::None,
+            title,
+            body: vec![Block::Message(body)],
+            rows: vec![vec![
+                Action::new("confirm-cancel", "Cancel", Kind::Secondary, None),
+                Action::new("confirm-ok", ok, Kind::Danger, Some(Rc::new(confirm))),
+            ]],
+            initial: Some(0),
+            enter: None,
+            backdrop_closes: true,
+            on_dismiss: None,
+        },
+        window,
+        cx,
+    );
 }
 
-fn open_danger(
-    title: String,
-    body: Vec<String>,
-    ok: String,
-    enter_confirms: bool,
-    window: &mut Window,
-    cx: &mut App,
-    confirm: impl Fn(&mut Window, &mut App) + 'static,
-) {
-    let confirm = Rc::new(confirm);
-    window.open_dialog(cx, move |dialog, _, _| {
-        let on_ok = confirm.clone();
-        let on_click = confirm.clone();
-        dialog
-            .title(title.clone())
-            .w(gpui_kit::px(420.))
-            .child(
-                div().flex().flex_col().gap_1().children(
-                    body.iter()
-                        .cloned()
-                        .map(|l| div().child(l.clone().test_text(l))),
-                ),
-            )
-            .button_props(
-                DialogButtonProps::default()
-                    .ok_text(ok.clone())
-                    .ok_variant(ButtonVariant::Danger)
-                    .cancel_text("Cancel")
-                    .show_cancel(true),
-            )
-            .on_ok(move |_, window, cx| {
-                if enter_confirms {
-                    on_ok(window, cx);
-                }
-                true
-            })
-            .footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("confirm-cancel")
-                            .label("Cancel")
-                            .tab_stop(false)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("confirm-ok")
-                            .label(ok.clone())
-                            .danger()
-                            .tab_stop(false)
-                            .on_click(move |_, window, cx| {
-                                on_click(window, cx);
-                                window.close_dialog(cx);
-                            }),
-                    ),
-            )
-    });
+/// The conflict prompt for `conflict`; `answer` receives the choice.
+pub fn conflict_dialog(
+    conflict: &Conflict,
+    now_ms: i64,
+    answer: Rc<dyn Fn(Answer)>,
+) -> modal::Dialog {
+    let (source, existing) = mutations::conflict_facts(conflict);
+    let details = conflict_details(source, existing, now_ms);
+    let mut body = vec![Block::Message(vec![
+        Span::strong(conflict.file_name.clone()),
+        Span::plain(" already exists in this folder."),
+    ])];
+    if !details.is_empty() {
+        body.push(Block::Facts(
+            details
+                .into_iter()
+                .map(|(label, facts)| (label.to_string(), facts))
+                .collect(),
+        ));
+    }
+    let rows: Vec<Vec<Action>> = conflict_buttons(conflict.remaining)
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|b| {
+                    let (id, kind, choice) = match b {
+                        ConflictButton::Replace => (
+                            "conflict-replace",
+                            Kind::Primary,
+                            Answer::Replace { all: false },
+                        ),
+                        ConflictButton::Skip => (
+                            "conflict-skip",
+                            Kind::Secondary,
+                            Answer::Skip { all: false },
+                        ),
+                        ConflictButton::ReplaceAll(_) => (
+                            "conflict-replace-all",
+                            Kind::Primary,
+                            Answer::Replace { all: true },
+                        ),
+                        ConflictButton::SkipAll(_) => (
+                            "conflict-skip-all",
+                            Kind::Secondary,
+                            Answer::Skip { all: true },
+                        ),
+                        ConflictButton::Cancel => ("conflict-cancel", Kind::Quiet, Answer::Cancel),
+                    };
+                    let answer = answer.clone();
+                    let run: Callback = Rc::new(move |_, _| answer(choice));
+                    Action::new(id, b.label(), kind, Some(run))
+                })
+                .collect()
+        })
+        .collect();
+    let cancel = rows.iter().map(Vec::len).sum::<usize>() - 1;
+    let dismiss = answer.clone();
+    modal::Dialog {
+        id: "conflict-dialog",
+        card: Card::Conflict,
+        icon: Icon::Caution,
+        title: "File already exists".into(),
+        body,
+        rows,
+        // The safe default: Cancel has focus, so Enter cancels.
+        initial: Some(cancel),
+        enter: None,
+        backdrop_closes: false,
+        on_dismiss: Some(Rc::new(move |_, _| dismiss(Answer::Cancel))),
+    }
 }
 
-/// Opens the conflict prompt; the chosen answer is sent once on `tx`. Every
-/// way of dismissing the dialog without a button answers `Cancel`.
+/// Opens the conflict prompt, after any already open have been answered
+/// (first in, first out); the chosen answer is sent once on `tx`. Every
+/// way of dismissing the dialog without a button answers `Cancel` (so does
+/// closing it with [`modal::close`]: the channel drops).
 pub fn ask_conflict(
     conflict: &Conflict,
     tx: oneshot::Sender<Answer>,
     window: &mut Window,
     cx: &mut App,
-) {
-    let name = conflict.file_name.clone();
-    let (source, existing) = mutations::conflict_facts(conflict);
-    let remaining = conflict.remaining;
+) -> ModalId {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64);
-    let tx = Rc::new(RefCell::new(Some(tx)));
-    let send = {
-        let tx = tx.clone();
-        move |answer: Answer| {
-            if let Some(tx) = tx.borrow_mut().take() {
-                let _ = tx.send(answer);
-            }
+    let tx = RefCell::new(Some(tx));
+    let answer: Rc<dyn Fn(Answer)> = Rc::new(move |answer| {
+        if let Some(tx) = tx.borrow_mut().take() {
+            let _ = tx.send(answer);
         }
-    };
-    window.open_dialog(cx, move |dialog, _, _| {
-        let button = |answer: Answer| {
-            let send = send.clone();
-            move |_: &gpui_kit::ClickEvent, window: &mut Window, cx: &mut App| {
-                send(answer);
-                window.close_dialog(cx);
-            }
-        };
-        let more = remaining > 1;
-        let dismiss = send.clone();
-        dialog
-            .title("File already exists")
-            .w(gpui_kit::px(440.))
-            .child(div().child(format!("{name} already exists in this folder.")))
-            .children(conflict_details(source, existing, now_ms).into_iter().map(
-                |(label, meta)| {
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(
-                            div()
-                                .w(gpui_kit::px(64.))
-                                .child(label.to_string().test_text(label)),
-                        )
-                        .children(
-                            meta.into_iter()
-                                .map(|m| div().child(m.clone().test_text(m))),
-                        )
-                },
-            ))
-            .on_cancel(move |_, _, _| {
-                dismiss(Answer::Cancel);
-                true
-            })
-            .footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("conflict-replace")
-                            .label("Replace")
-                            .on_click(button(Answer::Replace { all: false })),
-                    )
-                    .child(
-                        Button::new("conflict-skip")
-                            .label("Skip")
-                            .on_click(button(Answer::Skip { all: false })),
-                    )
-                    .children(more.then(|| {
-                        Button::new("conflict-replace-all")
-                            .label(format!("Replace All ({remaining})"))
-                            .on_click(button(Answer::Replace { all: true }))
-                    }))
-                    .children(more.then(|| {
-                        Button::new("conflict-skip-all")
-                            .label(format!("Skip All ({remaining})"))
-                            .on_click(button(Answer::Skip { all: true }))
-                    }))
-                    .child(
-                        Button::new("conflict-cancel")
-                            .label("Cancel")
-                            .primary()
-                            .on_click(button(Answer::Cancel)),
-                    ),
-            )
     });
+    modal::open_queued(conflict_dialog(conflict, now_ms, answer), window, cx)
 }
 
 /// The conflict prompt's comparison lines, as `ConflictDialog.svelte`
@@ -307,7 +239,7 @@ pub fn conflict_details(
 
 #[cfg(test)]
 mod tests {
-    use super::{conflict_details, delete_texts, EntryFacts};
+    use super::{conflict_details, EntryFacts};
 
     #[test]
     fn conflict_details_compare_size_and_age_of_both_sides() {
@@ -341,22 +273,5 @@ mod tests {
             conflict_details(folder, empty, now),
             [("Source", vec!["now".to_string()])]
         );
-    }
-
-    #[test]
-    fn delete_dialog_texts_match_the_webview_shell() {
-        let (t, b, ok) = delete_texts(&[("/a/x.txt".into(), false)], false);
-        assert_eq!(t, "Delete file?");
-        assert_eq!(b, ["x.txt will be moved to the Recycle Bin."]);
-        assert_eq!(ok, "Delete");
-        let (t, b, _) = delete_texts(&[("/a/d".into(), true)], true);
-        assert_eq!(t, "Permanently delete folder?");
-        assert_eq!(b[1], "All files and folders inside will also be deleted.");
-        let many: Vec<(String, bool)> = (0..7).map(|i| (format!("/a/{i}"), i == 0)).collect();
-        let (t, b, ok) = delete_texts(&many, false);
-        assert_eq!(t, "Delete 7 items?");
-        assert_eq!(ok, "Delete (7)");
-        assert_eq!(b[1], "Folders and all their contents are included.");
-        assert_eq!(b.last().unwrap(), "and 2 more...");
     }
 }

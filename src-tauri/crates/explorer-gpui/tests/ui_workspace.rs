@@ -4774,3 +4774,78 @@ fn the_home_anchor_goes_to_the_home_folder(cx: &mut TestAppContext) {
     keys(cx, &fx, "ctrl-alt-left");
     assert_eq!(path(cx, &fx), s(&inner), "one history entry, Back returns");
 }
+
+/// Ctrl+T without letting the new tab's listing run, then one frame drawn.
+fn new_tab_unsettled(cx: &mut TestAppContext, fx: &Fixture) {
+    let key = gpui_kit::Keystroke::parse("ctrl-t").unwrap();
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_keystroke(key, cx);
+    });
+    with_window(cx, fx, |w, cx| w.render_frame(cx));
+}
+
+/// `new-tab-selection.spec.ts` / `new-tab-preview.spec.ts` (#1729, A:077):
+/// Ctrl+T on a folder seeds the new tab with the source's rows, so from its
+/// first frame, before its own listing has landed, it draws the rows with
+/// exactly the row the listing will pick selected and the preview on that
+/// row, in every view; the landed listing changes neither.
+#[gpui_kit::test]
+fn ctrl_t_draws_the_rows_selection_and_preview_from_its_first_frame(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |s| s.settings.show_preview_pane = true);
+    let first = fx.root.join("alpha");
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        let before = tab_count(cx, &fx);
+        assert_eq!(selected(cx, &fx), ["alpha"], "{view:?}: the listing's pick");
+        new_tab_unsettled(cx, &fx);
+        assert_eq!(tab_count(cx, &fx), before + 1, "{view:?}: the tab opened");
+        let frame = |cx: &mut TestAppContext, when: &str| {
+            assert_eq!(
+                selected(cx, &fx),
+                ["alpha"],
+                "{view:?} {when}: one row selected"
+            );
+            assert!(
+                with_window(cx, &fx, |w, _| w.try_find(entry_id(&first)).is_some()),
+                "{view:?} {when}: the rows are drawn"
+            );
+            let shown = fx.ws.read_with(cx, |ws, cx| {
+                ws.preview().read(cx).subject().map(|s| s.path.clone())
+            });
+            assert_eq!(
+                shown,
+                Some(s(&first)),
+                "{view:?} {when}: the preview stays on the row"
+            );
+            assert!(
+                with_window(cx, &fx, |w, _| w.try_find("preview-filename").is_some()),
+                "{view:?} {when}: its header is drawn"
+            );
+        };
+        frame(cx, "first frame");
+        settle(cx, &fx);
+        frame(cx, "settled");
+    }
+}
+
+/// `new-tab-selection.spec.ts` "a click before the new tab's listing
+/// settles keeps the clicked row".
+#[gpui_kit::test]
+fn a_click_before_the_new_tabs_listing_lands_keeps_its_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    new_tab_unsettled(cx, &fx);
+    let notes = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.click(notes.clone(), cx));
+    with_window(cx, &fx, |w, cx| w.render_frame(cx));
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    settle(cx, &fx);
+    assert_eq!(
+        selected(cx, &fx),
+        ["notes.txt"],
+        "the landed listing keeps it"
+    );
+}

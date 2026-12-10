@@ -1449,12 +1449,17 @@ impl WorkspaceView {
         self.end_address_edit(window, cx);
         // A new tab takes the Miller choice of the pane it opened from; a
         // pane following Settings passes that on by having none (#1964).
-        let miller = self
-            .panes
-            .get(&self.model.active_pane())
-            .and_then(|p| p.read(cx).state.miller);
+        let source = self.panes.get(&self.model.active_pane()).cloned();
+        let miller = source.as_ref().and_then(|p| p.read(cx).state.miller);
         let id = self.alloc_pane();
-        let mut state = self.initial_pane_state(path, cx);
+        // A new tab on the source pane's own folder is seeded with its rows,
+        // view and sort, and selects the row its listing will pick, so it
+        // draws no empty or unselected frame while that listing runs
+        // (`createAndRegisterExplorer`'s seed, A:077, #1729).
+        let mut state = match source.map(|p| p.read(cx).state.clone_seed(path)) {
+            Some(Some(seeded)) => seeded,
+            _ => self.initial_pane_state(path, cx),
+        };
         state.miller = miller;
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);

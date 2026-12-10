@@ -179,7 +179,7 @@ L:1718-split-reflow-glide	lesson	1718: reflow a split source on the first frame,
 L:1725-resize-observer-crash-notice	lesson	ResizeObserver loop notices are not crashes (#1725)	benign browser error recorded as crash	false crash notice,resizeobserver	N/A-WEBVIEW	-	-	reports-diagnostics
 L:1728-user-theme-light-dark	lesson	User themes keep light-dark() in release builds (#1728)	Lightning CSS minifier polyfilled light-dark()	user theme blank,release build,css	N/A-WEBVIEW	-	-	themes-zoom
 L:1729-new-tab-focus-ring	lesson	#1729 — Ctrl+T flashed the keyboard focus ring (WKWebView)	WebKit focus-visible heuristic after key press	focus ring,new tab,wkwebview	RULE	HONOURED-TESTED	-	keyboard-focus
-L:1729-new-tab-selection-flash	lesson	#1729 — Ctrl+T dropped the selection highlight and preview for a frame	seeded new pane had no selection until listing settled	new tab,no highlight,preview flash	RULE	HONOURED-UNTESTED	-	tabs-panes
+L:1729-new-tab-selection-flash	lesson	#1729 — Ctrl+T dropped the selection highlight and preview for a frame	seeded new pane had no selection until listing settled	new tab,no highlight,preview flash	RULE	HONOURED-TESTED	-	tabs-panes
 L:1730-field-shortcuts	lesson	#1730 — Window shortcuts from text fields; Option+punctuation on macOS	field swallowed Ctrl+T; Option replaces punctuation in key	ctrl+t in address bar,macos option,shortcut ignored	RULE	HONOURED-UNTESTED	-	keyboard-focus
 L:1731-macos-wallpaper-all-spaces	lesson	#1731 — Set as Wallpaper on macOS 26 (Tahoe) displays and Spaces	JXA/plist wallpaper rewrite across displays and Spaces	wallpaper,macos,spaces,monitor	RULE	FEATURE-NOT-PORTED	-	macos
 L:1732-macos-squircle-icon	lesson	#1732 — macOS 26 put the standalone folder icon on a grey tile	ICNS art wrapped in system tile	dock icon,grey tile,macos 26	N/A-INFRA	-	-	macos
@@ -490,7 +490,7 @@ A:073	archive	chore/drop-macos-intel-build: Dropped macos-13 Release Matrix Cell
 A:074	archive	fix/ci-rollup-optional-deps: CI Rollup Optional Deps Fail on Non-Linux Runners	lockfile platform optional deps	ci,rollup,lockfile	N/A-INFRA	-	-	other
 A:075	archive	fix/test-setup-stub-node25: Node 25 Native localStorage Breaks Test Stub	vitest setup stub	vitest,localStorage,node 25	N/A-INFRA	-	-	other
 A:076	archive	fix/arrow-select-first-v2: Arrow Select First (v2)	no selection: arrow selects first before directory nav	arrow,no selection,first item,goUp	RULE	HONOURED-TESTED	-	keyboard-focus
-A:077	archive	fix/tab-flash-content: Tab Content Flash on New Tab	seed new tab with source entries	new tab,flash,empty	RULE	UNCLEAR	-	tabs-panes
+A:077	archive	fix/tab-flash-content: Tab Content Flash on New Tab	seed new tab with source entries	new tab,flash,empty	RULE	HONOURED-TESTED	-	tabs-panes
 A:078	archive	fix/preview-hidden-reactive: Folder Preview Hidden Files Reactivity	preview children filtered at render by showHidden	preview,hidden files,toggle	RULE	HONOURED-TESTED	-	preview
 A:079	archive	fix/disable-slow-click-rename: Remove Slow-Click-to-Rename	rename only via F2/context menu	slow click,rename,accidental	RULE	HONOURED-UNTESTED	-	file-ops
 A:080	archive	fix/breadcrumb-caret-spacing: Tighter Breadcrumb Carets	CSS padding	breadcrumb,spacing	N/A-WEBVIEW	-	-	breadcrumbs-address

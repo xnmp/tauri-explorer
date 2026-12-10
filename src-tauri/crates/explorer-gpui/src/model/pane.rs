@@ -246,6 +246,17 @@ impl PaneState {
         pane
     }
 
+    /// A new tab's state seeded from this pane (`createAndRegisterExplorer`'s
+    /// `canSeed`): only when it opens on this pane's own folder (compared as
+    /// directory keys) and this pane has its listing. The seeded pane keeps
+    /// no selection of the source's: it selects the row its listing will
+    /// pick, the first displayed.
+    pub fn clone_seed(&self, path: &str) -> Option<Self> {
+        use crate::domain::paths::directory_key;
+        (self.listing.is_some() && directory_key(self.path()) == directory_key(path))
+            .then(|| Self::split_from(self))
+    }
+
     /// A folder just listed selects its first displayed entry, cursor and
     /// anchor on it, unless the user already chose something while it
     /// loaded (`explorer.svelte.ts`: "ordinary navigation still selects the

@@ -13,7 +13,8 @@
 //! planned, `image_budget::svg_plan`, or a refusal). Every other kind of
 //! untrusted document goes through the same child under its own request
 //! tag: a PDF's page sizes and pages (`model::pdf_raster`), a Markdown
-//! file's math (`model::math_raster`); the child reads the tag first and
+//! file's math (`model::math_raster`), an HTML file's page
+//! (`model::html_raster`); the child reads the tag first and
 //! answers in that kind's protocol ([`child`]). The parent accepts no
 //! frame past the decode budget, whatever the child says. The child
 //! inherits no environment but what its loader and fonts need, reads no
@@ -26,7 +27,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use crate::domain::image_budget::{SVG_MAX_SIDE, SVG_MAX_SOURCE_BYTES};
-use crate::model::{math_raster, pdf_raster, picture};
+use crate::model::{html_raster, math_raster, pdf_raster, picture};
 
 /// The argument that starts this binary as the rasteriser.
 pub const MARKER: &str = "--te-svg-raster-v2";
@@ -432,6 +433,14 @@ fn child() -> i32 {
             fault(request.faults().as_bytes());
             math_raster::write_response(&mut out, &math_raster::render(&request))
         }
+        Ok(tag) if &tag == html_raster::REQUEST => {
+            let Ok(request) = html_raster::read_request(&mut input) else {
+                return 65;
+            };
+            #[cfg(debug_assertions)]
+            fault(request.faults());
+            html_raster::write_response(&mut out, &html_raster::render_on_own_stack(request))
+        }
         _ => return 65,
     };
     match answered {
@@ -471,6 +480,11 @@ fn fault(source: &[u8]) {
             .append(true)
             .open(log)
             .and_then(|mut f| f.write_all(b"."));
+    }
+    if let Some(rest) = after("slow:") {
+        // Takes `<ms>` longer, then goes on.
+        let ms = name_at(rest).parse().unwrap_or(0);
+        std::thread::sleep(std::time::Duration::from_millis(ms));
     }
     let mut out = io::stdout().lock();
     if let Some(rest) = after("hang-once:") {

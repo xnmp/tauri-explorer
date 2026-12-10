@@ -3990,7 +3990,7 @@ fn html_pictures_are_data_urls_decoded_within_one_document_budget(cx: &mut TestA
     let bomb = url(&gif_bytes(1024, 1024, 100), "image/gif");
     fs::write(
         fx.root.join("page.html"),
-        format!(r#"<p>Pictures</p><img src="{bomb}"><img src="pic1.png"><img src="https://example.com/a.png">"#),
+        format!(r#"<p>Pictures</p><img src="{bomb}"><img src="pic1.png"><img src="https://example.com/a.png">{READER}"#),
     )
     .unwrap();
     // Five of 64 MiB each: four fit the document's 256 MiB.
@@ -3998,7 +3998,11 @@ fn html_pictures_are_data_urls_decoded_within_one_document_budget(cx: &mut TestA
     let quarters: String = (0..5)
         .map(|i| format!(r#"<img alt="{i}" src="{quarter}#{i}">"#))
         .collect();
-    fs::write(fx.root.join("quarters.html"), format!("<p>Q</p>{quarters}")).unwrap();
+    fs::write(
+        fx.root.join("quarters.html"),
+        format!("<p>Q</p>{quarters}{READER}"),
+    )
+    .unwrap();
     refresh(cx, &fx);
     show_preview(cx, &fx);
 
@@ -4021,6 +4025,10 @@ fn html_pictures_are_data_urls_decoded_within_one_document_budget(cx: &mut TestA
         let d = decoded(cx, &fx);
         !d.is_empty() && d.iter().all(Option::is_some)
     });
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_page()).engine,
+        explorer_gpui::ui::preview::html::HtmlEngine::Reader
+    );
     let pictures = decoded(cx, &fx);
     assert_eq!(pictures.len(), 1, "only the data: image is drawn");
     assert_eq!(
@@ -4045,6 +4053,11 @@ fn html_pictures_are_data_urls_decoded_within_one_document_budget(cx: &mut TestA
     let drawn = pictures.iter().filter(|p| matches!(p, Some(Ok(_)))).count();
     assert_eq!(drawn, 4, "the fifth is past the document's budget");
 }
+
+/// Fails the helper's page of an HTML document, so the reader shows it as
+/// it does whenever Blitz cannot (LB:html-preview-r1): the reader's
+/// pictures are what these tests bound.
+const READER: &str = "<!--te-fault:panic-->";
 
 /// SVG roots a scan once read small while usvg draws them at their real
 /// size (#208): a size inside another attribute's value, a `>` inside a
@@ -4075,7 +4088,11 @@ fn html_pictures_are_counted_as_drawn_not_as_their_roots_claim(cx: &mut TestAppC
             format!(r#"<img alt="{i}" src="data:image/svg+xml;base64,{data}">"#)
         })
         .collect();
-    fs::write(fx.root.join("spoofs.html"), format!("<p>S</p>{images}")).unwrap();
+    fs::write(
+        fx.root.join("spoofs.html"),
+        format!("<p>S</p>{images}{READER}"),
+    )
+    .unwrap();
     refresh(cx, &fx);
     show_preview(cx, &fx);
     select(cx, &fx, "spo");

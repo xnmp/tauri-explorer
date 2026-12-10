@@ -75,6 +75,7 @@ struct Fixture {
     root: PathBuf,
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
 }
 
 fn s(p: &Path) -> String {
@@ -97,11 +98,12 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     // The platform's trash work wakes GPUI's scheduler from its own threads.
     cx.executor().allow_parking();
     let start = s(&root);
+    let watcher = ManualWatcher::default();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
         state.blocking = BlockingPool::Executor;
         state.home = start.clone();
-        state.watcher = Rc::new(ManualWatcher::default());
+        state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -123,6 +125,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         root,
         handle,
         ws,
+        watcher,
     };
     settle(cx, &fx);
     fx
@@ -271,6 +274,21 @@ fn open_bin(cx: &mut TestAppContext, fx: &Fixture, expect: usize) {
 
 fn bin_row(entry: &TrashEntry) -> String {
     format!("bin-row-{}", entry.id)
+}
+
+/// The Recycle Bin has no watcher (R:state-09): opening it lets go of the
+/// folder the pane was watching, and leaving it watches the folder again
+/// (PV-a2 review round 3).
+#[gpui_kit::test]
+fn the_bin_lets_go_of_the_folders_watch(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert_eq!(fx.watcher.live(&fx.root), 1, "the folder is watched");
+    run(cx, &fx, CommandId::OpenRecycleBin);
+    assert_eq!(fx.watcher.live(&fx.root), 0, "the bin holds no watch");
+    run(cx, &fx, CommandId::GoBack);
+    wait_for(cx, &fx, "the folder to be watched again", |_, fx| {
+        fx.watcher.live(&fx.root) == 1
+    });
 }
 
 /// Delete moves the item into the XDG trash (not `remove`), with a

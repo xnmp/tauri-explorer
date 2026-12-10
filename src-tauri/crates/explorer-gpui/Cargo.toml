@@ -91,9 +91,37 @@ markdown = "1"
 # so building needs its headers (`alsa-lib`; `libasound2-dev` on Debian and
 # Ubuntu).
 cpal = "=0.18.2"
+# HTML previews, only in the helper (`model::html_raster`): Blitz lays the
+# document out (stylo for CSS, taffy for block, flex and grid, parley for
+# text) and vello's CPU renderer draws it; no script engine, no network
+# code (the child answers `data:` pictures and fonts only). MIT OR
+# Apache-2.0, except stylo (the `style*`/`selectors` crates, Servo's CSS
+# engine), which is MPL-2.0: file-level copyleft, its source unmodified on
+# crates.io. Default features off: no accessibility tree, forms or widgets.
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["svg", "woff", "system-fonts"] }
+blitz-html = { version = "=0.3.0-beta.7", default-features = false }
+# Blitz's own parsers, driven through a budgeted sink (`model::html_parse`).
+html5ever = "=0.40.1"
+xml5ever = "=0.40.0"
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.7"
+anyrender = "=0.16.0"
+anyrender_vello_cpu = { version = "=0.20.0", default-features = false }
+kurbo = "0.13.1"
+
+# The video copy's save dialog reads the portal's `file://` answer
+# (`model::save_dialog`); already in GPUI's graph.
+url = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# The titled save dialog (`model::save_dialog`): the FileChooser portal,
+# parented to the window through its raw handle. Both are already in
+# GPUI's graph (it asks the same portal, untitled).
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "file_chooser", "raw_handle", "wayland"] }
+raw-window-handle = "0.6"
 
 # The SVG rasteriser's Job object (`model::svg_raster`): a memory and CPU
 # limit, and death with the shell. Already in the graph (0.61).

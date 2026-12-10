@@ -28,6 +28,7 @@ pub mod git_graph;
 pub mod git_network;
 pub mod git_pr;
 pub mod history;
+pub mod html_tiles;
 pub mod html_zoom;
 pub mod image_budget;
 pub mod image_crop;

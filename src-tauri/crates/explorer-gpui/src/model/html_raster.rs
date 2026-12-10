@@ -1,0 +1,718 @@
+//! HTML previews out of process (LB:html-preview-r1; the WebView shows a
+//! file's HTML in a sandboxed `srcdoc` frame, `HtmlPreview.svelte`). A
+//! file's markup and CSS are untrusted input, so the helper child
+//! (`model::svg_raster`, under its hard limits) lays the document out with
+//! Blitz (stylo for CSS, taffy for block, flex and grid layout, parley for
+//! text) and draws the tiles a preview asks for (`domain::html_tiles`) with
+//! vello's CPU renderer; the shell only places the pictures.
+//!
+//! As the WebView's frame (`sandbox=""` and its CSP: `default-src 'none';
+//! style-src 'unsafe-inline'; img-src data:; font-src data:`): no script
+//! runs (Blitz has no script engine), nothing is fetched (the child's net
+//! provider, [`DataOnly`], answers `data:` pictures and fonts only and
+//! refuses every stylesheet, frame document and other URL at once), and the
+//! document sees the system's fonts.
+
+use std::io::{self, Read, Write};
+use std::sync::Arc;
+
+use crate::domain::html_tiles::{self, Paint, Tile, TILE};
+use crate::domain::image_budget::RGBA;
+use crate::model::html_parse;
+use crate::model::svg_raster::{wire, Malformed};
+use crate::model::svg_worker::{Exchange, Lane};
+use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
+
+pub const REQUEST: &[u8; 8] = b"TEHTML1\0";
+const RESPONSE: &[u8; 8] = b"TEHTMLR1";
+
+/// The most HTML one request carries: the preview's read limit
+/// (`model::preview::read_text`).
+pub const MAX_SOURCE_BYTES: u64 = 512 * 1024;
+/// The deepest element nesting laid out: style and layout recurse down
+/// the tree, so a deeper document (60,000 nested `<div>`s fit the read
+/// limit) would hold the shared Document lane to its deadline. The parse
+/// stops at it ([`html_parse`]), and the built tree is checked again.
+pub use crate::model::html_parse::MAX_DEPTH;
+/// Why a document whose built tree is too deep is refused.
+const TREE_TOO_DEEP: &str = "nested too deeply to lay out";
+/// The longest error message kept.
+const MAX_MESSAGE: usize = 256;
+
+/// A request: the document, how it is laid out and drawn, and the tiles
+/// wanted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub source: Arc<str>,
+    pub paint: Paint,
+    pub tiles: Vec<Tile>,
+}
+
+impl Request {
+    /// What the debug build's test faults read (`svg_raster::fault`).
+    pub fn faults(&self) -> &[u8] {
+        self.source.as_bytes()
+    }
+}
+
+/// The answer: the document's height (CSS pixels) and the tiles drawn, in
+/// BGRA.
+#[derive(Clone)]
+pub struct Page {
+    pub height: f32,
+    pub tiles: Vec<(Tile, image::Frame)>,
+}
+
+impl std::fmt::Debug for Page {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Page")
+            .field("height", &self.height)
+            .field(
+                "tiles",
+                &self
+                    .tiles
+                    .iter()
+                    .map(|(t, f)| (*t, f.buffer().dimensions()))
+                    .collect::<Vec<_>>(),
+            )
+            .finish()
+    }
+}
+
+// ── The parent's side ─────────────────────────────────────────────────────
+
+/// Lays a document out and draws its tiles in the helper.
+pub struct HtmlJob(pub Arc<Request>);
+
+impl Exchange for HtmlJob {
+    type Answer = Result<Page, String>;
+
+    fn lane(&self) -> Lane {
+        Lane::Document
+    }
+
+    fn sides(&self) -> &[u32] {
+        &[TILE]
+    }
+
+    fn write(&self, out: &mut dyn Write, _: u32) -> io::Result<()> {
+        let mut out = out;
+        write_request(&mut out, &self.0)
+    }
+
+    fn read(&self, input: &mut dyn Read, _: u32) -> Result<Option<Self::Answer>, Malformed> {
+        let mut input = input;
+        read_response(&mut input, &self.0).map(Some)
+    }
+}
+
+// ── The protocol ──────────────────────────────────────────────────────────
+
+pub fn write_request(out: &mut impl Write, request: &Request) -> io::Result<()> {
+    out.write_all(REQUEST)?;
+    out.write_all(&request.paint.width.to_le_bytes())?;
+    out.write_all(&request.paint.height.to_le_bytes())?;
+    out.write_all(&request.paint.scale.to_bits().to_le_bytes())?;
+    let tiles = &request.tiles[..request.tiles.len().min(html_tiles::MAX_TILES_PER_REQUEST)];
+    out.write_all(&(tiles.len() as u32).to_le_bytes())?;
+    for tile in tiles {
+        out.write_all(&tile.row.to_le_bytes())?;
+        out.write_all(&tile.col.to_le_bytes())?;
+    }
+    wire::put_text(out, &request.source, MAX_SOURCE_BYTES as usize)?;
+    out.flush()
+}
+
+/// A request after its tag: refused past the layout, scale, width and tile
+/// bounds the shell sends within (`domain::html_tiles`).
+pub fn read_request(input: &mut impl Read) -> Result<Request, Malformed> {
+    let width = wire::u32(input)?;
+    let height = wire::u32(input)?;
+    let scale = wire::f32(input)?;
+    let layout = 1..=html_tiles::MAX_LAYOUT;
+    if !layout.contains(&width)
+        || !layout.contains(&height)
+        || !(html_tiles::MIN_SCALE..=html_tiles::MAX_SCALE).contains(&scale)
+        || width as f32 * scale > html_tiles::MAX_DEVICE_WIDTH as f32 + 1.0
+    {
+        return Err(Malformed);
+    }
+    let count = wire::u32(input)? as usize;
+    if count > html_tiles::MAX_TILES_PER_REQUEST {
+        return Err(Malformed);
+    }
+    let tiles = (0..count)
+        .map(|_| {
+            Ok(Tile {
+                row: wire::u32(input)?,
+                col: wire::u32(input)?,
+            })
+        })
+        .collect::<Result<_, Malformed>>()?;
+    let source = wire::text(input, MAX_SOURCE_BYTES)?;
+    Ok(Request {
+        source: source.into(),
+        paint: Paint {
+            width,
+            height,
+            scale,
+        },
+        tiles,
+    })
+}
+
+pub fn write_response(out: &mut impl Write, page: &Result<Page, String>) -> io::Result<()> {
+    out.write_all(RESPONSE)?;
+    match page {
+        Ok(page) => {
+            out.write_all(&[0])?;
+            out.write_all(&page.height.to_bits().to_le_bytes())?;
+            out.write_all(&(page.tiles.len() as u32).to_le_bytes())?;
+            for (tile, frame) in &page.tiles {
+                out.write_all(&tile.row.to_le_bytes())?;
+                out.write_all(&tile.col.to_le_bytes())?;
+                wire::put_frame(out, frame)?;
+            }
+        }
+        Err(message) => {
+            out.write_all(&[1])?;
+            wire::put_text(out, message, MAX_MESSAGE)?;
+        }
+    }
+    out.flush()
+}
+
+/// The answer to `request`: only tiles it asked for, each its size on the
+/// page (`Paint::tile_size`), all within the decode budget together, and
+/// nothing after them.
+pub fn read_response(
+    input: &mut impl Read,
+    request: &Request,
+) -> Result<Result<Page, String>, Malformed> {
+    if &wire::tag(input)? != RESPONSE {
+        return Err(Malformed);
+    }
+    let page = match wire::u8(input)? {
+        0 => {
+            let height = wire::f32(input)?;
+            if !(0.0..=html_tiles::MAX_DOCUMENT_HEIGHT).contains(&height) {
+                return Err(Malformed);
+            }
+            let count = wire::u32(input)? as usize;
+            if count > request.tiles.len() {
+                return Err(Malformed);
+            }
+            let mut budget = MAX_IMAGE_ALLOC_BYTES;
+            let mut tiles: Vec<(Tile, image::Frame)> = Vec::with_capacity(count);
+            for _ in 0..count {
+                let tile = Tile {
+                    row: wire::u32(input)?,
+                    col: wire::u32(input)?,
+                };
+                if !request.tiles.contains(&tile) || tiles.iter().any(|(t, _)| *t == tile) {
+                    return Err(Malformed);
+                }
+                let frame = wire::frame(input, TILE)?;
+                let size = frame.buffer().dimensions();
+                if Some(size) != request.paint.tile_size(height, tile) {
+                    return Err(Malformed);
+                }
+                budget = budget
+                    .checked_sub(size.0 as u64 * size.1 as u64 * RGBA)
+                    .ok_or(Malformed)?;
+                tiles.push((tile, frame));
+            }
+            Ok(Page { height, tiles })
+        }
+        1 => Err(wire::text(input, MAX_MESSAGE as u64)?),
+        _ => return Err(Malformed),
+    };
+    wire::end(input)?;
+    Ok(page)
+}
+
+// ── The child's side ──────────────────────────────────────────────────────
+
+/// The sandbox's fetches: `data:` pictures and fonts are answered from
+/// their URL, everything else (any other scheme, a stylesheet, a frame's
+/// document) is refused at once, so nothing waits and nothing leaves the
+/// process.
+struct DataOnly;
+
+impl blitz_traits::net::NetProvider for DataOnly {
+    fn fetch(
+        &self,
+        _: usize,
+        request: blitz_traits::net::Request,
+        handler: Box<dyn blitz_traits::net::NetHandler>,
+    ) {
+        let url = request.url.as_str().to_string();
+        let stylesheet = request
+            .headers
+            .get("accept")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.contains("text/css"));
+        match data_url(&url).filter(|(mime, _)| !stylesheet && allowed(mime)) {
+            Some((_, bytes)) => handler.bytes(url, bytes.into()),
+            None => handler.error(url, "blocked by the preview's sandbox".into()),
+        }
+    }
+}
+
+/// Whether a `data:` resource of `mime` may load: pictures and fonts, as
+/// the frame's `img-src data:; font-src data:` (no stylesheet, document or
+/// script).
+fn allowed(mime: &str) -> bool {
+    let mime = mime.trim().to_ascii_lowercase();
+    !matches!(
+        mime.as_str(),
+        "text/css" | "text/html" | "application/xhtml+xml" | "image/svg+xml+html"
+    ) && !mime.contains("javascript")
+        && !mime.starts_with("text/")
+}
+
+/// A `data:` URL's media type and bytes (`data:[<mime>][;base64],<data>`);
+/// `None` for anything else or a malformed one.
+pub fn data_url(url: &str) -> Option<(String, Vec<u8>)> {
+    let rest = url
+        .get(..5)
+        .filter(|s| s.eq_ignore_ascii_case("data:"))
+        .map(|_| &url[5..])?;
+    let (meta, data) = rest.split_once(',')?;
+    let mut parts = meta.split(';');
+    let mime = parts.next().unwrap_or_default().to_string();
+    let base64 = parts.any(|p| p.trim().eq_ignore_ascii_case("base64"));
+    let decoded = percent_decode(data)?;
+    let bytes = if base64 {
+        use base64::Engine as _;
+        let clean: Vec<u8> = decoded
+            .into_iter()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+        base64::engine::general_purpose::STANDARD
+            .decode(&clean)
+            .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(&clean))
+            .ok()?
+    } else {
+        decoded
+    };
+    Some((mime, bytes))
+}
+
+fn percent_decode(s: &str) -> Option<Vec<u8>> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| bytes.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(b) => {
+                out.push(b);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Whether the tree under `root` nests more than `max` deep (the root at
+/// depth 0), walked without recursion and stopping at the first node past
+/// it.
+fn deeper_than<'a, Id: Copy + 'a>(root: Id, children: impl Fn(Id) -> &'a [Id], max: usize) -> bool {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((id, depth)) = stack.pop() {
+        if depth > max {
+            return true;
+        }
+        stack.extend(children(id).iter().map(|&child| (child, depth + 1)));
+    }
+    false
+}
+
+/// The stack [`render_on_own_stack`] gives a layout: style and layout
+/// recurse down the tree, and a main thread's stack is 1 MiB on Windows.
+/// A document [`MAX_DEPTH`] deep needs a few MiB in a debug build.
+pub const STACK: usize = 64 << 20;
+
+/// [`render`] on a thread of its own with a [`STACK`]-sized stack (child
+/// only); a panic there goes on as the child's.
+pub fn render_on_own_stack(request: Request) -> Result<Page, String> {
+    std::thread::Builder::new()
+        .name("html-layout".into())
+        .stack_size(STACK)
+        .spawn(move || render(&request))
+        .map_err(|e| format!("no layout thread: {e}"))?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// The document laid out and its tiles drawn (child only).
+pub fn render(request: &Request) -> Result<Page, String> {
+    use anyrender::ImageRenderer as _;
+    use blitz_traits::shell::{ColorScheme, Viewport};
+
+    let paint = request.paint;
+    // The layout viewport in device pixels at the paint's scale: Blitz
+    // lays out in CSS pixels (device / scale).
+    let viewport = Viewport::new(
+        (paint.width as f32 * paint.scale).round().max(1.0) as u32,
+        (paint.height as f32 * paint.scale).round().max(1.0) as u32,
+        paint.scale,
+        ColorScheme::Light,
+    );
+    // Parsing a deep document is itself slow (the tree builder's scope
+    // checks walk the open elements), so the parse stops at the budget.
+    let mut document = html_parse::document(
+        &request.source,
+        blitz_dom::DocumentConfig {
+            viewport: Some(viewport),
+            net_provider: Some(Arc::new(DataOnly)),
+            ..Default::default()
+        },
+    )
+    .map_err(|refused| refused.to_string())?;
+    let doc = &mut document;
+    if deeper_than(
+        doc.root_node().id,
+        |id| doc.get_node(id).map_or(&[][..], |n| &n.children[..]),
+        MAX_DEPTH,
+    ) {
+        return Err(TREE_TOO_DEEP.into());
+    }
+    // The sandbox answers every fetch as it is asked (a stylesheet's, a
+    // picture's, a font face's, a CSS background's during layout), and
+    // `resolve` takes in what arrived before it lays out.
+    doc.resolve_at_time_origin();
+    let height = doc
+        .try_root_element()
+        .map(|root| root.scroll_height())
+        .unwrap_or(0.0);
+    // At least the viewport: the page's background fills the frame.
+    let height = if height.is_finite() { height } else { 0.0 }.clamp(
+        paint.height as f32,
+        html_tiles::MAX_DOCUMENT_HEIGHT.max(paint.height as f32),
+    );
+    let (w, h) = paint.device_size(height);
+    // Painted once over the whole page (Blitz culls by the size it is
+    // given), then replayed into each tile moved to its place.
+    let mut scene = anyrender::Scene::new();
+    blitz_paint::paint_scene(&mut scene, doc, f64::from(paint.scale), w, h, 0, 0);
+    let mut budget = MAX_IMAGE_ALLOC_BYTES;
+    let mut tiles = Vec::new();
+    for tile in request.tiles.iter().take(html_tiles::MAX_TILES_PER_REQUEST) {
+        let Some((tw, th)) = paint.tile_size(height, *tile) else {
+            continue;
+        };
+        if tiles.iter().any(|(t, _)| t == tile) {
+            continue;
+        }
+        budget = budget
+            .checked_sub(tw as u64 * th as u64 * RGBA)
+            .ok_or("past the page's budget")?;
+        let mut renderer = anyrender_vello_cpu::VelloCpuImageRenderer::new(tw, th);
+        let mut pixels = Vec::new();
+        let at =
+            kurbo::Affine::translate((-f64::from(tile.col * TILE), -f64::from(tile.row * TILE)));
+        renderer.render_to_vec(|painter| scene.replay(painter, at), &mut pixels);
+        straight_bgra(&mut pixels);
+        let buffer = image::RgbaImage::from_raw(tw, th, pixels).ok_or("tile could not be drawn")?;
+        tiles.push((*tile, image::Frame::new(buffer)));
+    }
+    Ok(Page { height, tiles })
+}
+
+/// Premultiplied RGBA to straight BGRA, as GPUI draws.
+fn straight_bgra(data: &mut [u8]) {
+    for px in data.as_chunks_mut::<4>().0 {
+        if px[3] > 0 && px[3] < 255 {
+            let a = px[3] as f32 / 255.0;
+            for c in &mut px[..3] {
+                *c = (*c as f32 / a).round().min(255.0) as u8;
+            }
+        }
+        px.swap(0, 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    fn request(source: &str, width: u32, height: u32, scale: f32, tiles: &[Tile]) -> Request {
+        Request {
+            source: source.into(),
+            paint: Paint {
+                width,
+                height,
+                scale,
+            },
+            tiles: tiles.to_vec(),
+        }
+    }
+
+    const ORIGIN: Tile = Tile { row: 0, col: 0 };
+
+    /// The BGRA pixel at `(x, y)` of `frame` as RGB.
+    fn rgb(frame: &image::Frame, x: u32, y: u32) -> [u8; 3] {
+        let p = frame.buffer().get_pixel(x, y).0;
+        [p[2], p[1], p[0]]
+    }
+
+    #[test]
+    fn data_urls_decode_and_everything_else_is_refused() {
+        assert_eq!(
+            data_url("data:image/png;base64,AAEC").unwrap(),
+            ("image/png".into(), vec![0, 1, 2])
+        );
+        assert_eq!(
+            data_url("DATA:text/plain,a%20b").unwrap(),
+            ("text/plain".into(), b"a b".to_vec())
+        );
+        assert!(data_url("https://example.invalid/x.png").is_none());
+        assert!(data_url("data:image/png;base64").is_none(), "no comma");
+        assert!(data_url("data:image/png;base64,***").is_none());
+        assert_eq!(data_url("data:,%").unwrap().1, b"%");
+        assert!(allowed("image/png") && allowed("font/woff2") && allowed(""));
+        for refused in [
+            "text/css",
+            "TEXT/HTML",
+            "application/xhtml+xml",
+            "text/javascript",
+        ] {
+            assert!(!allowed(refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn requests_and_answers_round_trip_within_their_bounds() {
+        let r = request(
+            "<p>x</p>",
+            1280,
+            800,
+            1.5,
+            &[ORIGIN, Tile { row: 1, col: 0 }],
+        );
+        let mut out = Vec::new();
+        write_request(&mut out, &r).unwrap();
+        assert_eq!(read_request(&mut Cursor::new(&out[8..])).unwrap(), r);
+        let page = render(&r);
+        let mut out = Vec::new();
+        write_response(&mut out, &page).unwrap();
+        let read = read_response(&mut Cursor::new(&out), &r).unwrap().unwrap();
+        assert_eq!(read.tiles.len(), 2);
+        // An answer with a tile not asked for, or trailing bytes, is refused.
+        let other = request("<p>x</p>", 1280, 800, 1.5, &[ORIGIN]);
+        assert!(read_response(&mut Cursor::new(&out), &other).is_err());
+        let mut long = out.clone();
+        long.push(0);
+        assert!(read_response(&mut Cursor::new(&long), &r).is_err());
+        // A paint past the device width or the scale bounds is refused.
+        for (w, s) in [(16_384, 2.0), (0, 1.0), (100, 0.0), (100, 9.0)] {
+            let mut out = Vec::new();
+            write_request(&mut out, &request("x", w, 800, s, &[])).unwrap();
+            assert!(
+                read_request(&mut Cursor::new(&out[8..])).is_err(),
+                "{w} {s}"
+            );
+        }
+    }
+
+    /// The spec's document (`e2e/html-preview.spec.ts`): its stylesheet
+    /// applies (the `h1`'s `#156e63`, the body's `#f1f5f9`, the white card),
+    /// its script does not run, its remote image is not fetched, and the
+    /// page fills the viewport.
+    #[test]
+    fn the_spec_document_is_laid_out_with_its_stylesheet() {
+        let source = "<!doctype html><html><head><style>body { margin: 24px; background: #f1f5f9; color: #16324f; font: 16px sans-serif; } h1 { color: #156e63; } .card { background: white; border-radius: 12px; padding: 20px; }</style></head><body><div class=\"card\"><h1>Project overview</h1><p>A rendered HTML document.</p></div><script>while(true){}</script><img src=\"https://example.invalid/preview-tracker\"></body></html>";
+        let page = render(&request(source, 1280, 800, 1.0, &[ORIGIN])).unwrap();
+        assert_eq!(page.height, 800.0, "a short page fills the viewport");
+        let frame = &page.tiles[0].1;
+        assert_eq!(frame.buffer().dimensions(), (1024, 800));
+        assert_eq!(
+            rgb(frame, 4, 4),
+            [0xf1, 0xf5, 0xf9],
+            "the body's background"
+        );
+        assert_eq!(rgb(frame, 600, 40), [255, 255, 255], "the card");
+        let heading = (40..90)
+            .flat_map(|y| (44..300).map(move |x| (x, y)))
+            .filter(|&(x, y)| rgb(frame, x, y) == [0x15, 0x6e, 0x63])
+            .count();
+        assert!(heading > 50, "the h1 in rgb(21, 110, 99): {heading} pixels");
+    }
+
+    /// #1361's responsive grid: three cards a row at the 1280px layout, and
+    /// the `.wide-only` breakpoint (1500px) applies only past it.
+    #[test]
+    fn grid_and_media_queries_follow_the_layout_width() {
+        let cards: String = (1..=6)
+            .map(|n| {
+                format!("<section style=\"height:200px;background:#e8eefc\">Card {n}</section>")
+            })
+            .collect();
+        let source = format!("<!doctype html><html><body style=\"margin:0;font:16px sans-serif\"><style>.wide-only{{display:none}}@media (min-width:1500px){{.wide-only{{display:block;height:100px;background:#ff0000}}}}</style><main style=\"max-width:1100px;margin:0 auto;padding:24px\"><div class=\"wide-only\"></div><div style=\"display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px\">{cards}</div></main></body></html>");
+        let row = |width: u32| {
+            let r = request(&source, width, 800, 0.5, &[ORIGIN]);
+            let page = render(&r).unwrap();
+            page.tiles[0].1.clone()
+        };
+        let runs = |frame: &image::Frame, y: u32| {
+            let mut runs = 0;
+            let mut inside = false;
+            for x in 0..frame.buffer().width() {
+                let card = rgb(frame, x, y) == [0xe8, 0xee, 0xfc];
+                if card && !inside {
+                    runs += 1;
+                }
+                inside = card;
+            }
+            runs
+        };
+        let red = |frame: &image::Frame| {
+            (0..frame.buffer().height())
+                .any(|y| (0..frame.buffer().width()).any(|x| rgb(frame, x, y) == [255, 0, 0]))
+        };
+        let desktop = row(1280);
+        // 24px padding, then the 200px cards: y 60 (CSS 120) is inside row one.
+        assert_eq!(runs(&desktop, 60), 3, "three cards a row");
+        assert!(!red(&desktop), "no wide layout at 1280px");
+        assert!(red(&row(1600)), "the 1500px breakpoint applies at 1600px");
+    }
+
+    /// Tiles are the page's pixels where they sit: a tile drawn alone
+    /// matches the same place drawn with the rest.
+    #[test]
+    fn a_tile_is_the_page_where_it_sits() {
+        let source = "<!doctype html><body style=\"margin:0\"><div style=\"height:3000px;background:linear-gradient(#000,#fff)\"></div>";
+        let below = Tile { row: 1, col: 0 };
+        let both = render(&request(source, 600, 800, 1.0, &[ORIGIN, below])).unwrap();
+        let alone = render(&request(source, 600, 800, 1.0, &[below])).unwrap();
+        assert_eq!(both.height, 3000.0);
+        assert_eq!(alone.tiles.len(), 1);
+        assert_eq!(alone.tiles[0].1.buffer(), both.tiles[1].1.buffer());
+        assert_ne!(rgb(&both.tiles[0].1, 10, 10), rgb(&both.tiles[1].1, 10, 10));
+        // A tile past the page is not drawn.
+        let past = render(&request(source, 600, 800, 1.0, &[Tile { row: 9, col: 0 }]));
+        assert!(past.unwrap().tiles.is_empty());
+    }
+
+    /// `data:` pictures load (`img-src data:`); remote ones, linked and
+    /// `data:` stylesheets do not (`style-src 'unsafe-inline'` only).
+    #[test]
+    fn only_data_pictures_and_inline_styles_load() {
+        // A 1x1 red PNG.
+        let red = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+        let source = format!("<!doctype html><html><head><link rel=stylesheet href=\"data:text/css,body{{background:%23ff0000}}\"><link rel=stylesheet href=\"data:,body{{background:%23ff0000}}\"><style>@import url(\"data:text/css,body{{background:%23ff0000}}\");</style></head><body style=\"margin:0\"><img src=\"data:image/png;base64,{red}\" width=40 height=40><img src=\"https://example.invalid/x.png\" width=40 height=40><div style=\"width:40px;height:40px;background-image:url(data:image/png;base64,{red});background-size:cover\"></div><iframe style=\"display:block;border:0;width:200px;height:100px\" src=\"data:text/html,<body style='background:%23ff0000'>\"></iframe></body></html>");
+        let page = render(&request(&source, 400, 300, 1.0, &[ORIGIN])).unwrap();
+        let frame = &page.tiles[0].1;
+        assert_eq!(rgb(frame, 20, 20), [255, 0, 0], "the data: picture drew");
+        // A page without a background is transparent (drawn on the
+        // viewport's white); a loaded data: stylesheet would paint it red.
+        assert_ne!(
+            rgb(frame, 300, 200),
+            [255, 0, 0],
+            "no data: stylesheet applied"
+        );
+        assert_eq!(frame.buffer().get_pixel(300, 200).0[3], 0);
+        // A CSS background picture (asked for during layout) drew too.
+        assert_eq!(rgb(frame, 20, 60), [255, 0, 0], "the data: background drew");
+        // Nor a frame's document (`default-src 'none'`): the frame sits
+        // below, CSS y 85 to 185.
+        assert_ne!(rgb(frame, 100, 140), [255, 0, 0], "no data: frame document");
+    }
+
+    /// R:comp-32 / #1332: the sandbox's only fetcher answers `data:`
+    /// pictures and fonts from their URL and refuses everything else at
+    /// once, without a request leaving the process (there is no network
+    /// code in the child).
+    #[test]
+    fn the_sandbox_answers_only_data_pictures_and_fonts() {
+        use blitz_traits::net::{NetHandler, NetProvider, Request as Fetch};
+        use std::sync::Mutex;
+
+        #[derive(Clone, Default)]
+        struct Seen(Arc<Mutex<Vec<(bool, String)>>>);
+        impl NetHandler for Seen {
+            fn bytes(self: Box<Self>, url: String, _: blitz_traits::net::Bytes) {
+                self.0.lock().unwrap().push((true, url));
+            }
+            fn error(self: Box<Self>, url: String, _: String) {
+                self.0.lock().unwrap().push((false, url));
+            }
+        }
+        let fetch = |url: &str, css: bool| {
+            let seen = Seen::default();
+            let mut request = Fetch::get(url.parse().unwrap());
+            if css {
+                request
+                    .headers
+                    .insert("accept", "text/css,*/*;q=0.1".parse().unwrap());
+            }
+            DataOnly.fetch(0, request, Box::new(seen.clone()));
+            let seen = seen.0.lock().unwrap().clone();
+            assert_eq!(seen.len(), 1, "{url}: answered at once");
+            seen[0].0
+        };
+        assert!(fetch("data:image/png;base64,AAAA", false));
+        assert!(fetch("data:font/woff2;base64,AAAA", false));
+        for refused in [
+            "https://example.invalid/preview-tracker",
+            "http://127.0.0.1:1/x.png",
+            "file:///etc/passwd",
+            "data:text/html,<p>x</p>",
+            "data:text/css,p{}",
+        ] {
+            assert!(!fetch(refused, false), "{refused}");
+        }
+        assert!(
+            !fetch("data:,body{}", true),
+            "a stylesheet, whatever its type"
+        );
+    }
+
+    #[test]
+    fn a_document_nested_past_the_budget_is_refused_before_layout() {
+        let nested = |n: usize| format!("{}x{}", "<div>".repeat(n), "</div>".repeat(n));
+        // html, body and the divs: within the budget, laid out on the
+        // child's layout stack.
+        let page = render_on_own_stack(request(&nested(MAX_DEPTH - 8), 600, 800, 1.0, &[ORIGIN]));
+        assert!(page.is_ok(), "{page:?}");
+        // 60,000 deep fits the read limit: refused while it is parsed
+        // (parsing it whole takes seconds).
+        let started = std::time::Instant::now();
+        let deep = render(&request(&nested(60_000), 600, 800, 1.0, &[ORIGIN]));
+        assert_eq!(deep.unwrap_err(), html_parse::Refused::TooDeep.to_string());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[test]
+    fn depth_counts_the_deepest_branch_only() {
+        // 0 → 1 → 2 → 3, and 0 → 4: three deep.
+        let tree: [&[usize]; 5] = [&[1, 4], &[2], &[3], &[], &[]];
+        assert!(!deeper_than(0, |id| tree[id], 3));
+        assert!(deeper_than(0, |id| tree[id], 2));
+        assert!(!deeper_than(4, |id| tree[id], 0));
+    }
+
+    #[test]
+    fn malformed_markup_never_panics() {
+        for source in [
+            "",
+            "<",
+            "<html><body><div><div><table><td>",
+            "\u{0}\u{feff}<p>",
+        ] {
+            let page = render(&request(source, 100, 100, 1.0, &[ORIGIN])).unwrap();
+            assert_eq!(page.tiles.len(), 1, "{source:?}");
+        }
+    }
+}

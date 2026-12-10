@@ -240,6 +240,7 @@ impl PaneView {
                     .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
                         this.flow_wheel(e, short, cx)
                     }))
+                    .child(self.scroller_probe())
                     .children(children),
             );
         if !short {
@@ -479,6 +480,10 @@ impl PaneView {
                     .aria_row_count(row_count)
                     .aria_column_count(columns)
                     .size_full()
+                    .relative()
+                    // The rows' viewport (the list clips its rows there too).
+                    .overflow_hidden()
+                    .child(self.scroller_probe())
                     .child(list)
                     .child(watch),
             ),

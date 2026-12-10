@@ -149,17 +149,18 @@ impl SavePortal for FileChooser {
     }
 }
 
-/// The portal's response as an answer: only `Cancelled` is the user
-/// dismissing it; `Other` (the dialog failed, not the user) is an error,
+/// The portal's response as an answer: only `Cancelled` (and a success
+/// naming no file) is the user dismissing it; `Other` (the dialog failed, not the user) is an error,
 /// which falls back to GPUI's prompt.
 #[cfg(target_os = "linux")]
 fn portal_answer(response: Result<Vec<String>, ashpd::Error>) -> anyhow::Result<PortalAnswer> {
     match response {
-        Ok(uris) => uris
+        // The spec's success carries the chosen file's URI; one naming
+        // none chose nothing, which is the user ending the dialog.
+        Ok(uris) => Ok(uris
             .into_iter()
             .next()
-            .map(PortalAnswer::Chosen)
-            .ok_or_else(|| anyhow::anyhow!("the portal chose nothing")),
+            .map_or(PortalAnswer::Cancelled, PortalAnswer::Chosen)),
         Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => {
             Ok(PortalAnswer::Cancelled)
         }
@@ -195,7 +196,8 @@ mod tests {
             PortalAnswer::Cancelled
         );
         assert!(portal_answer(Err(ashpd::Error::Response(ResponseError::Other))).is_err());
-        assert!(portal_answer(Ok(vec![])).is_err());
+        // A success naming no file chose nothing: not a second dialog.
+        assert_eq!(portal_answer(Ok(vec![])).unwrap(), PortalAnswer::Cancelled);
     }
 
     #[cfg(unix)]

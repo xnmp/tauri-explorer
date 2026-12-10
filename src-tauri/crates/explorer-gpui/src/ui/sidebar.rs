@@ -192,7 +192,15 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
         SidebarAction::RemoveBookmark(p) => AppState::update_store(cx, |s| {
             s.remove_bookmark(p);
         }),
-        SidebarAction::DismissRecent(p) => AppState::update_store(cx, |s| s.dismiss_recent(p)),
+        SidebarAction::DismissRecent(p) => {
+            AppState::update_history(
+                cx,
+                [crate::model::history::Op::Downvote {
+                    path: p.clone(),
+                    dismiss: true,
+                }],
+            );
+        }
         SidebarAction::HideSystemFolder(label) => {
             AppState::update_store(cx, |s| s.hide_system_folder(label))
         }

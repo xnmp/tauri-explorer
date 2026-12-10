@@ -638,8 +638,12 @@ fn drop_mode(window: &Window) -> mutations::TransferMode {
 /// marks its folder as worked in, for the Recent ranking.
 fn record_actioned(selected: &[String], cx: &mut App) {
     if let Some(first) = selected.first() {
-        let now = AppState::now_ms();
-        AppState::update_store(cx, |s| s.record_file_action(first, now));
+        AppState::update_history(
+            cx,
+            [crate::model::history::Op::FileAction {
+                file: first.clone(),
+            }],
+        );
     }
 }
 
@@ -1188,11 +1192,16 @@ impl PaneView {
     }
 
     pub fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
-        let now = AppState::now_ms();
-        AppState::update_store(cx, |s| {
-            s.record_file_action(&path, now);
-            s.add_recent(&path, false);
-        });
+        AppState::update_history(
+            cx,
+            [
+                crate::model::history::Op::FileAction { file: path.clone() },
+                crate::model::history::Op::Visit {
+                    path: path.clone(),
+                    is_dir: false,
+                },
+            ],
+        );
         let launch = AppState::get(cx).launcher.clone();
         let task = AppState::spawn_blocking(cx, {
             let path = path.clone();

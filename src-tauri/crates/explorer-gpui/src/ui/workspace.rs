@@ -1800,7 +1800,9 @@ impl WorkspaceView {
             // `recent.openRecent` opens Quick Open, whose empty query lists
             // the recent files (`general-commands.ts`).
             QuickOpen | OpenRecent => self.open_picker(PickerKind::QuickOpen, window, cx),
-            ClearRecentFiles => AppState::update_store(cx, |s| s.clear_recent()),
+            ClearRecentFiles => {
+                AppState::update_history(cx, [crate::model::history::Op::ClearRecent]);
+            }
             OpenContentSearch => self.open_content_search(window, cx),
             CommandPalette => self.open_picker(PickerKind::Commands, window, cx),
             BookmarkCurrent | RemoveCurrentBookmark => {
@@ -3773,7 +3775,13 @@ impl Focusable for WorkspaceView {
 /// Bin is not a folder to revisit (L:1893).
 fn record_visit(path: &str, cx: &mut App) {
     if !crate::model::trash::is_location(path) {
-        AppState::update_store(cx, |s| s.add_recent(path, true));
+        AppState::update_history(
+            cx,
+            [crate::model::history::Op::Visit {
+                path: path.to_string(),
+                is_dir: true,
+            }],
+        );
     }
 }
 

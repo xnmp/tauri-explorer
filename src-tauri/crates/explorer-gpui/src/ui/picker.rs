@@ -613,10 +613,18 @@ impl Picker {
             return;
         };
         let key = ranking::downvote_key(&hit);
-        AppState::update_store(cx, |s| {
-            s.downvote(&key, false);
-            s.remove_recent(&hit.path);
-        });
+        AppState::update_history(
+            cx,
+            [
+                crate::model::history::Op::Downvote {
+                    path: key,
+                    dismiss: false,
+                },
+                crate::model::history::Op::RemoveRecent {
+                    path: hit.path.clone(),
+                },
+            ],
+        );
         let query = self.input.read(cx).value().to_string();
         if query.trim().is_empty() {
             // The Recent list: it leaves at once.

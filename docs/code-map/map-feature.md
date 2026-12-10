@@ -297,7 +297,7 @@ backend for E2E/browser).
 ## Rename flows
 
 - `composables/use-inline-rename.svelte.ts` — inline edit field lifecycle
-- `components/EntryName.svelte` — name label + inline rename input; the label itself is `components/EntryNameLabel.svelte`
+- `components/EntryName.svelte` — name label + inline rename input; the label itself is `components/EntryNameLabel.svelte` (GPUI shell: `src-tauri/crates/explorer-gpui/src/ui/pane/edit_field.rs`, `PaneView::editor`'s floating box, `domain::naming::rename_box_width`, A:181)
 - `components/InlineNewFolder.svelte` — inline new-entry create (folder or file, per `explorer.newEntryKind`; #436); its Details/List editor reuses the real row's box, `RowIcon`, Folder Peek caret gutter and name x (#2054)
 - `state/rename-suggestion.svelte.ts`, `domain/ai-rename.ts`, `api/ai-rename.ts` — AI rename suggestions
 - `api/files.ts` (renameEntry, createDirectory, createEmptyFile), `api/file-mutations.ts`, `src-tauri/src/file_mutation.rs` — native forward admission and settled history receipts; reusable filesystem primitives remain in `files/file_ops.rs`.

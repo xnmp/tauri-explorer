@@ -405,6 +405,20 @@ for _mode in ("details", "list"):
               steps=view(_mode) + [("key", "ctrl+shift+n"), ("wait", 0.8)],
               notes="LB:inline-new-folder-row-layout: the editor row has a real row's height, 48px icon "
                     "box and name start; the typed text starts where a row's name does.")
+# A:181 (batch PV-a2): the rename box in every view, as F2 opens it on a
+# short name, then with a long draft typed over the selected stem.
+for _mode in ("details", "list", "tiles"):
+    scene(f"rename-{_mode}", f"Inline rename, {_mode.title()} view",
+          steps=view(_mode) + select("notes") + [("key", "F2"), ("wait", 0.8)],
+          notes="A:181: Details/List an opaque box hugging the name (32-340px), its text where the "
+                "name's was; Tiles a box centred 2px above the name, 64-200px.")
+    scene(f"rename-long-{_mode}", f"Inline rename with a long draft, {_mode.title()} view",
+          steps=view(_mode) + select("notes") + [("key", "F2"), ("wait", 0.6),
+                 ("type", "a renamed draft long enough to run past the name column and wrap"),
+                 ("wait", 0.8)],
+          notes="A:181: Details/List the box capped at 340px over the next columns, rows unmoved; "
+                "Tiles 200px wide, wrapped and grown in height over the tiles below, which keep "
+                "their places.")
 scene("new-folder-tiles", "Inline new folder, Tiles view",
       steps=view("tiles") + [("key", "ctrl+shift+n"), ("wait", 0.8)],
       notes="DV-TC-1: the create tile in the first cell, untinted (the tile surface's .tile-item "

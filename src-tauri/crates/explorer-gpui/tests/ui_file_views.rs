@@ -870,6 +870,183 @@ fn a_tiles_rename_moves_no_tile_and_stays_inside_the_pane(cx: &mut TestAppContex
     );
 }
 
+/// The pane's layout invariants hold with the rename box open over it.
+fn clean_while_renaming(cx: &mut TestAppContext, fx: &Fixture, tag: &str) {
+    let p = pane(cx, fx);
+    let surface = cx
+        .update_window(fx.handle, |_, w, cx| {
+            common::layout::pane_surface(w, p.read(cx), cx)
+        })
+        .unwrap();
+    common::layout::assert_clean(&surface, tag);
+}
+
+/// A:181 (`EntryName.svelte` `autoSizeRename`): a Details or List rename
+/// box hugs the name, its text where the name's was (pulled left by its
+/// 7px of border and padding), centred on the row, and grows rightward to
+/// 340px over the neighbouring columns without moving a row.
+#[gpui_kit::test]
+fn a_rename_box_hugs_the_name_and_grows_over_the_next_columns(cx: &mut TestAppContext) {
+    for view in [CommandId::ViewDetails, CommandId::ViewList] {
+        let fx = fixture(cx, 3, (1100., 700.), |s| s.zoom_level = 125.);
+        let z = 1.25;
+        run(cx, &fx, view);
+        let below = entry(cx, &fx, &name(1)).unwrap();
+        select_name(cx, &fx, &name(0));
+        keys(cx, &fx, "f2");
+        let row = entry(cx, &fx, &name(0)).unwrap();
+        let anchor = find(cx, &fx, "rename-anchor").expect("the name's place");
+        let short = find(cx, &fx, "rename-editor").expect("the box");
+        let tag = format!("{view:?}");
+        assert!(
+            near(short.left(), anchor.left() - px(7. * z), 1.0),
+            "{tag}: the text stays put: {short:?} from {anchor:?}"
+        );
+        assert!(
+            near(short.center().y, row.center().y, 1.0),
+            "{tag}: centred on {row:?}: {short:?}"
+        );
+        assert!(
+            short.size.width >= px(32. * z) && short.size.width < px(160. * z),
+            "{tag}: hugs file-0000.md: {short:?}"
+        );
+        type_text(
+            cx,
+            &fx,
+            "a-name-long-enough-to-run-well-past-the-name-column-and-the-box-cap",
+        );
+        let long = find(cx, &fx, "rename-editor").unwrap();
+        assert!(
+            near(long.size.width, px(340. * z), 1.0),
+            "{tag}: capped at 340px: {long:?}"
+        );
+        assert!(
+            near(long.left(), short.left(), 0.5),
+            "{tag}: grows rightward"
+        );
+        if view == CommandId::ViewDetails {
+            let column = find(cx, &fx, "col-cell-0").unwrap();
+            assert!(
+                long.right() > column.right(),
+                "{tag}: over the next columns: {long:?} past {column:?}"
+            );
+        }
+        assert_eq!(entry(cx, &fx, &name(1)), Some(below), "{tag}: no row moved");
+        clean_while_renaming(cx, &fx, &tag);
+        keys(cx, &fx, "enter");
+        assert!(
+            fx.root
+                .join("a-name-long-enough-to-run-well-past-the-name-column-and-the-box-cap.md")
+                .exists(),
+            "{tag}: Enter commits"
+        );
+    }
+}
+
+/// A:181: a Tiles rename box is centred 2px above the name, 64 to 200px
+/// wide, then wraps and grows in height (the tile keeps its own); an edge
+/// tile's box stays 8px inside the pane; a line break typed or pasted
+/// joins the name (one line), and Enter commits.
+#[gpui_kit::test]
+fn a_tiles_rename_box_is_centred_and_wraps_past_200px(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 30, (720., 640.), |s| s.zoom_level = 100.);
+    run(cx, &fx, CommandId::ViewTiles);
+    let list = list_box(cx, &fx);
+    let lefts: Vec<Pixels> = (0..30)
+        .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| b.left()))
+        .collect();
+    let middle = (0..30)
+        .find(|&i| lefts[i] > lefts[0] + px(5.) && lefts.get(i + 1).is_some_and(|&l| l > lefts[i]))
+        .expect("a tile between others");
+    select_name(cx, &fx, &name(middle));
+    keys(cx, &fx, "f2");
+    let anchor = find(cx, &fx, "rename-anchor").expect("the name's place");
+    let short = find(cx, &fx, "rename-editor").expect("the box");
+    assert!(
+        near(short.center().x, anchor.center().x, 1.0),
+        "centred: {short:?} on {anchor:?}"
+    );
+    assert!(
+        near(short.top(), anchor.top() - px(2.), 1.0),
+        "2px up: {short:?}"
+    );
+    assert!(
+        short.size.width >= px(64.) && short.size.width < px(200.),
+        "{short:?}"
+    );
+    type_text(cx, &fx, "a long tile name that has to wrap onto more lines");
+    let long = find(cx, &fx, "rename-editor").unwrap();
+    assert!(near(long.size.width, px(200.), 1.0), "capped: {long:?}");
+    assert!(
+        long.size.height > short.size.height + px(10.),
+        "it wraps and grows: {short:?} then {long:?}"
+    );
+    clean_while_renaming(cx, &fx, "tiles, a wrapped box");
+    // A pasted break joins the name (one line).
+    let p = pane(cx, &fx);
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("-x\ny".into()));
+    keys(cx, &fx, "ctrl-v");
+    let typed = draft(cx, &p).unwrap();
+    assert!(!typed.contains('\n'), "one line: {typed:?}");
+    assert!(typed.contains("lines-xy"), "{typed:?}");
+    // Enter commits, with Shift too (the WebView's Enter, any modifier).
+    keys(cx, &fx, "shift-enter");
+    assert!(
+        fx.root
+            .join("a long tile name that has to wrap onto more lines-xy.md")
+            .exists(),
+        "committed: {:?}",
+        draft(cx, &p)
+    );
+    // The first tile's box keeps 8px inside the pane.
+    select_name(cx, &fx, &name(0));
+    keys(cx, &fx, "f2");
+    type_text(
+        cx,
+        &fx,
+        "another name long enough to be wider than its tile",
+    );
+    let edge = find(cx, &fx, "rename-editor").unwrap();
+    assert!(
+        edge.left() >= list.left() + px(7.),
+        "{edge:?} inside {list:?}"
+    );
+    keys(cx, &fx, "escape");
+}
+
+/// A:181: a rename kept across a switch into Tiles changes to the wrapping
+/// box with its draft and the keyboard, and back again.
+#[gpui_kit::test]
+fn a_rename_switching_into_tiles_keeps_its_draft(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    select_name(cx, &fx, &name(1));
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "kept-draft");
+    let p = pane(cx, &fx);
+    // The box keeps every window command for itself (#1960): the view
+    // changes under it from elsewhere (the View menu's mouse path).
+    let view = |cx: &mut TestAppContext, id| {
+        let p = p.clone();
+        cx.update_window(fx.handle, |_, w, cx| p.update(cx, |p, cx| p.run(id, w, cx)))
+            .unwrap();
+        settle(cx, &fx);
+    };
+    view(cx, CommandId::ViewTiles);
+    assert_eq!(draft(cx, &p).as_deref(), Some("kept-draft.md"));
+    assert!(editor_focused(cx, &fx, &p), "the keyboard stays");
+    let anchor = find(cx, &fx, "rename-anchor").unwrap();
+    let editor = find(cx, &fx, "rename-editor").unwrap();
+    assert!(
+        near(editor.center().x, anchor.center().x, 1.0),
+        "the Tiles box: {editor:?} {anchor:?}"
+    );
+    view(cx, CommandId::ViewDetails);
+    assert_eq!(draft(cx, &p).as_deref(), Some("kept-draft.md"));
+    assert!(editor_focused(cx, &fx, &p));
+    keys(cx, &fx, "enter");
+    assert!(fx.root.join("kept-draft.md").exists());
+}
+
 /// `name`'s entry inside pane `pane` (several panes may list it).
 fn scoped_entry(
     cx: &mut TestAppContext,

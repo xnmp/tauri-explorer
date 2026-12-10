@@ -106,6 +106,55 @@ pub fn available_output_name(
         .unwrap_or_else(|| format!("{base}{suffix}_{now_ms}{ext}"))
 }
 
+/// The rename box's chrome across: `padding: 2px 6px` and a 1px border
+/// each side (`EntryName.svelte` `.rename-input`).
+pub const RENAME_BOX_CHROME: f32 = 14.0;
+/// How far the Details/List box sits left of the name, so its text starts
+/// where the name's did (`margin-left: -7px`: border and padding).
+pub const RENAME_BOX_LEAD: f32 = 7.0;
+
+/// The rename box's width in design px for a draft `text_width` wide
+/// (`autoSizeRename`): Details and List hug the text (+1px for the caret),
+/// 32 to 340px, overflowing the neighbouring columns; Tiles grow to 200px
+/// with 8px to spare, at least 64px, then wrap. A broken measure gives the
+/// least.
+pub fn rename_box_width(text_width: f32, tiles: bool) -> f32 {
+    let text = if text_width.is_finite() {
+        text_width.max(0.0)
+    } else {
+        0.0
+    };
+    if tiles {
+        (text + RENAME_BOX_CHROME + 8.0).ceil().clamp(64.0, 200.0)
+    } else {
+        (text.ceil() + RENAME_BOX_CHROME + 1.0).clamp(32.0, 340.0)
+    }
+}
+
+/// Where a Tiles box `box_width` wide starts within its tile label
+/// `label` (left, right, window px): centred on the label, then moved
+/// inside `area` less an 8px margin, its left edge first when it is wider
+/// than the room (`autoSizeRename`'s nudge). Returned relative to the
+/// label's left.
+pub fn tile_rename_left(label: (f32, f32), box_width: f32, area: (f32, f32)) -> f32 {
+    const PAD: f32 = 8.0;
+    let centred = (label.1 - label.0 - box_width) / 2.0;
+    let left = label.0 + centred;
+    let nudge = if left < area.0 + PAD {
+        area.0 + PAD - left
+    } else if left + box_width > area.1 - PAD {
+        area.1 - PAD - (left + box_width)
+    } else {
+        0.0
+    };
+    let out = centred + nudge;
+    if out.is_finite() {
+        out
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +221,40 @@ mod tests {
             available_output_name("a.b.jpg", "_x", |_| true, 7),
             "a.b_x_7.jpg"
         );
+    }
+
+    #[test]
+    fn the_rename_box_hugs_the_name_within_its_bounds() {
+        // Details/List: text + 14px chrome + 1px caret room, 32..340.
+        assert_eq!(rename_box_width(0.0, false), 32.0);
+        assert_eq!(rename_box_width(100.2, false), 116.0);
+        assert_eq!(rename_box_width(5000.0, false), 340.0);
+        // Tiles: text + 14 + 8, 64..200 (wider names wrap).
+        assert_eq!(rename_box_width(10.0, true), 64.0);
+        assert_eq!(rename_box_width(100.0, true), 122.0);
+        assert_eq!(rename_box_width(900.0, true), 200.0);
+        for broken in [f32::NAN, f32::INFINITY, -50.0] {
+            assert_eq!(rename_box_width(broken, false), 32.0);
+            assert_eq!(rename_box_width(broken, true), 64.0);
+        }
+    }
+
+    #[test]
+    fn a_tiles_rename_box_is_centred_then_kept_inside_the_pane() {
+        // Centred on a 100px label at 300..400 in a 0..1000 pane.
+        assert_eq!(
+            tile_rename_left((300.0, 400.0), 160.0, (0.0, 1000.0)),
+            -30.0
+        );
+        // An edge tile: moved right to 8px inside the pane's left.
+        assert_eq!(tile_rename_left((0.0, 100.0), 160.0, (0.0, 1000.0)), 8.0);
+        // And left at the right edge.
+        assert_eq!(
+            tile_rename_left((900.0, 1000.0), 160.0, (0.0, 1000.0)),
+            -68.0
+        );
+        // A pane narrower than the box: its left edge wins.
+        assert_eq!(tile_rename_left((0.0, 100.0), 200.0, (0.0, 150.0)), 8.0);
+        assert_eq!(tile_rename_left((f32::NAN, 1.0), 10.0, (0.0, 1.0)), 0.0);
     }
 }

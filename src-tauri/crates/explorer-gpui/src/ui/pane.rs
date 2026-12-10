@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use edit_field::EditField;
 use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _};
@@ -48,6 +49,7 @@ use gpui_kit::base::TestTextExt as _;
 
 mod bin;
 mod columns;
+mod edit_field;
 mod git;
 mod list;
 mod marquee;
@@ -396,7 +398,13 @@ pub struct PaneView {
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
     resize_origin: Option<(usize, f32, f32)>,
-    edit_input: Option<(Entity<InputState>, Subscription)>,
+    edit_input: Option<(EditField, Subscription)>,
+    /// The open draft's width at the box's 13px, in design px
+    /// (`autoSizeRename`'s measure).
+    edit_text_width: f32,
+    /// Tiles: where the rename box starts within its label (logical px),
+    /// kept inside the pane from the label's last drawn place.
+    tile_edit_left: Rc<Cell<f32>>,
     /// AI Rename's suggestion for the open rename editor (#215): the
     /// editor it belongs to and the name. Tab or a click takes it.
     rename_hint: Option<(EntityId, String)>,
@@ -455,6 +463,44 @@ impl Focusable for PaneView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
     }
+}
+
+/// The rename box's look (`.rename-input`), for whichever element draws it.
+struct BoxLook {
+    width: Pixels,
+    pad: (Pixels, Pixels),
+    edge_width: Pixels,
+    edge: Hsla,
+    radius: Pixels,
+    fill: Hsla,
+    shadows: Vec<BoxShadow>,
+    text: (Pixels, Hsla),
+}
+
+impl BoxLook {
+    fn apply<E: Styled>(self, d: E) -> E {
+        d.w(self.width)
+            .px(self.pad.0)
+            .py(self.pad.1)
+            .border(self.edge_width)
+            .border_color(self.edge)
+            .rounded(self.radius)
+            .bg(self.fill)
+            .shadow(self.shadows)
+            .text_size(self.text.0)
+            .text_color(self.text.1)
+    }
+}
+
+/// Where the inline field is drawn ([`PaneView::editor`]).
+#[derive(Debug, Clone, Copy)]
+enum EditPlacement {
+    /// In its row: the create row's input.
+    InFlow,
+    /// A Details or List rename: floating from the name's place.
+    Row,
+    /// A Tiles rename: centred over a label `label_width` logical px wide.
+    Tile { label_width: f32 },
 }
 
 /// A validated inline-edit commit, run by the platform
@@ -565,6 +611,8 @@ impl PaneView {
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
             edit_input: None,
+            edit_text_width: 0.0,
+            tile_edit_left: Rc::new(Cell::new(f32::NAN)),
             rename_hint: None,
             editor_bounds: Default::default(),
             editor_drawn: Default::default(),
@@ -1633,11 +1681,9 @@ impl PaneView {
         let Some(name) = self.rename_hint(cx) else {
             return false;
         };
-        if let Some((input, _)) = &self.edit_input {
-            input.update(cx, |st, cx| {
-                st.set_value(name.clone(), window, cx);
-                st.focus(window, cx);
-            });
+        if let Some((field, _)) = &self.edit_input {
+            field.set_value(name.clone().into(), window, cx);
+            field.focus(window, cx);
         }
         cx.notify();
         true
@@ -1684,34 +1730,92 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
-        input.update(cx, |st, cx| {
-            if focus {
-                st.focus(window, cx);
-            }
-            st.set_selected_range(select, cx);
-        });
-        let sub = cx.subscribe_in(
-            &input,
-            window,
-            |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => this.commit_edit(window, cx),
-                // Blur commits a changed, non-empty draft; otherwise cancels.
-                // Switching to another app also blurs (Wayland) — the edit
-                // stays open for when the user comes back.
-                // A row scrolled out of the drawn window leaves its box
-                // unpainted for a frame, which GPUI reports as a blur
-                // though the box keeps the focus: not the user's blur.
-                InputEvent::Blur
-                    if window.is_window_active() && !this.editor_keeps_focus(window, cx) =>
-                {
-                    this.commit_edit_on_blur(window, cx)
+        // Tiles renames in a box that wraps (`textarea`); every other edit
+        // is one line.
+        let wrap = self.state.view == ViewMode::Tiles
+            && matches!(self.state.edit, Some(InlineEdit::Rename { .. }));
+        let field = EditField::new(wrap, value.into(), select, window, cx);
+        if focus {
+            field.focus(window, cx);
+        }
+        let sub = field.subscribe(window, cx, |this, ev: &InputEvent, window, cx| match ev {
+            InputEvent::PressEnter { .. } => this.commit_edit(window, cx),
+            // A name is one line: Shift+Enter or a pasted break in the
+            // wrapping box joins it (the WebView's Enter, any modifier,
+            // commits).
+            InputEvent::Change => {
+                if let Some((field, _)) = &this.edit_input {
+                    let value = field.value(cx);
+                    if value.contains(['\n', '\r']) {
+                        let joined: String = value
+                            .chars()
+                            .filter(|c| !matches!(c, '\n' | '\r'))
+                            .collect();
+                        field.set_value(joined.into(), window, cx);
+                    }
                 }
-                _ => {}
-            },
-        );
-        self.edit_input = Some((input, sub));
+                this.measure_draft(window, cx);
+            }
+            // Blur commits a changed, non-empty draft; otherwise cancels.
+            // Switching to another app also blurs (Wayland) — the edit
+            // stays open for when the user comes back.
+            // A row scrolled out of the drawn window leaves its box
+            // unpainted for a frame, which GPUI reports as a blur
+            // though the box keeps the focus: not the user's blur.
+            InputEvent::Blur
+                if window.is_window_active() && !this.editor_keeps_focus(window, cx) =>
+            {
+                this.commit_edit_on_blur(window, cx)
+            }
+            _ => {}
+        });
+        self.edit_input = Some((field, sub));
+        self.tile_edit_left.set(f32::NAN);
+        self.measure_draft(window, cx);
         cx.notify();
+    }
+
+    /// Measures the draft at the box's 13px in the UI font, in
+    /// design px (`autoSizeRename`'s `measureText`).
+    fn measure_draft(&mut self, window: &mut Window, cx: &App) {
+        // A name may hold a line break (Linux allows one); the shaper takes
+        // one line.
+        let draft = self.draft(cx).replace(['\n', '\r'], " ");
+        let text: SharedString = if draft.is_empty() {
+            " ".into()
+        } else {
+            draft.into()
+        };
+        // The box's text is the app's UI font (the root's, which a
+        // subscription's window text style does not carry).
+        let run = TextRun {
+            len: text.len(),
+            font: font(crate::ui::theme::UI_FONT),
+            color: black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().shape_line(text, px(13.), &[run], None);
+        self.edit_text_width = f32::from(line.width);
+    }
+
+    /// A rename kept across a switch to or from Tiles changes its field
+    /// (a wrapping box there, one line elsewhere), keeping the draft, the
+    /// selection and the keyboard.
+    fn sync_edit_field(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let wrap = self.state.view == ViewMode::Tiles
+            && matches!(self.state.edit, Some(InlineEdit::Rename { .. }));
+        let Some((field, _)) = &self.edit_input else {
+            return;
+        };
+        if field.wraps() == wrap {
+            return;
+        }
+        let (value, select) = (field.value(cx), field.selected_range(cx));
+        let focused = field.focus_handle(cx).is_focused(window);
+        self.edit_input = None;
+        self.open_editor(value.to_string(), select, focused, window, cx);
     }
 
     fn cancel_edit(&mut self) {
@@ -1725,7 +1829,7 @@ impl PaneView {
     pub fn edit_focused(&self, window: &Window, cx: &App) -> bool {
         self.edit_input
             .as_ref()
-            .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+            .is_some_and(|(field, _)| field.focus_handle(cx).is_focused(window))
     }
 
     /// Whether the window's focus is still the editor's (it went unpainted,
@@ -1733,7 +1837,7 @@ impl PaneView {
     fn editor_keeps_focus(&self, window: &Window, cx: &App) -> bool {
         self.edit_input
             .as_ref()
-            .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+            .is_some_and(|(field, _)| field.focus_handle(cx).is_focused(window))
     }
 
     /// The open editor drawn off-screen while its row is outside the drawn
@@ -1747,7 +1851,7 @@ impl PaneView {
         if row {
             return None;
         }
-        let (input, _) = self.edit_input.as_ref()?;
+        let (field, _) = self.edit_input.as_ref()?;
         let drawn = self.editor_drawn.clone();
         Some(
             div()
@@ -1766,11 +1870,7 @@ impl PaneView {
                 ))
                 .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
                 .on_action(|_: &crate::ui::actions::Run, _, _| {})
-                .child(
-                    div()
-                        .w(px(200.))
-                        .child(Input::new(input).small().cleanable(false)),
-                )
+                .child(div().w(px(200.)).child(field.element(true)))
                 .into_any_element(),
         )
     }
@@ -1778,7 +1878,7 @@ impl PaneView {
     /// Identifies the open editor: a commit result applies only to the
     /// editor that started it, never to one opened since.
     fn editor_id(&self) -> Option<EntityId> {
-        self.edit_input.as_ref().map(|(input, _)| input.entity_id())
+        self.edit_input.as_ref().map(|(field, _)| field.entity_id())
     }
 
     /// The model can end an edit on its own (a vanished folder moves the
@@ -1789,10 +1889,10 @@ impl PaneView {
         if self.state.edit.is_some() {
             return;
         }
-        let Some((input, _)) = self.edit_input.take() else {
+        let Some((field, _)) = self.edit_input.take() else {
             return;
         };
-        if input.read(cx).focus_handle(cx).contains_focused(window, cx) {
+        if field.focus_handle(cx).contains_focused(window, cx) {
             self.focus(window, cx);
         }
     }
@@ -1899,13 +1999,13 @@ impl PaneView {
     pub fn edit_draft(&self, cx: &App) -> Option<String> {
         self.edit_input
             .as_ref()
-            .map(|(i, _)| i.read(cx).value().to_string())
+            .map(|(field, _)| field.value(cx).to_string())
     }
 
     fn draft(&self, cx: &App) -> String {
         self.edit_input
             .as_ref()
-            .map(|(i, _)| i.read(cx).value().to_string())
+            .map(|(field, _)| field.value(cx).to_string())
             .unwrap_or_default()
     }
 
@@ -1914,15 +2014,25 @@ impl PaneView {
     /// stop here so the list's OpenSelected / ClearSelection bindings never
     /// see them (bindings dispatch before key listeners). Enter commits via
     /// the input's PressEnter event.
-    fn editor(&self, input: &Entity<InputState>, cx: &mut Context<Self>) -> AnyElement {
+    ///
+    /// A create row's field sits in its row (`InFlow`). A rename floats
+    /// (A:181, `EntryName.svelte`): an opaque box as wide as the draft,
+    /// drawn over the window so neither its cell nor the neighbouring
+    /// columns clip it, the row keeping its own layout.
+    fn editor(
+        &self,
+        field: &EditField,
+        placement: EditPlacement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let hint = self.rename_hint(cx);
         let tk = Tokens::get(cx);
         let bounds = self.editor_bounds.clone();
         let drawn = self.editor_drawn.clone();
-        div()
+        let floating = !matches!(placement, EditPlacement::InFlow);
+        let field_box = div()
             .id("rename-editor")
             .test_support()
-            .flex_1()
             .on_prepaint(move |b, _, _| {
                 bounds.set(Some(b));
                 drawn.set((true, drawn.get().1));
@@ -1953,51 +2063,158 @@ impl PaneView {
             // shortcut is the field's, so Ctrl+T / Ctrl+W / Ctrl+Tab never
             // abandon the typed name in a hidden or closed tab.
             .on_action(|_: &crate::ui::actions::Run, _, _| {})
-            .child(Input::new(input).small().cleanable(false))
-            .when_some(hint.zip(self.editor_bounds.get()), |d, (name, at)| {
-                let label = format!("\u{2726} {name}");
-                d.child(
+            .child(field.element(!floating));
+        let hint = hint.zip(self.editor_bounds.get()).map(|(name, at)| {
+            let label = format!("\u{2726} {name}");
+            deferred(
+                anchored()
+                    .position(point(at.left(), at.bottom() + px(2.)))
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        div()
+                            .id("rename-suggestion")
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(8.))
+                            .px(tk.px(8.))
+                            .py(tk.px(3.))
+                            .rounded(tk.px(6.))
+                            .bg(tk.c(|t| t.acrylic.over(t.background)))
+                            .border_1()
+                            .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                            .text_size(tk.px(12.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .cursor_pointer()
+                            .tooltip(|w, cx| Tooltip::new("Press Tab to accept").build(w, cx))
+                            // A press must not blur (and so commit) the
+                            // field first.
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.prevent_default()
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.accept_rename_hint(window, cx);
+                            }))
+                            .child(label.clone().test_text(label))
+                            .child(div().text_color(tk.c(|t| t.text_tertiary)).child("Tab")),
+                    ),
+            )
+            .with_priority(2)
+        });
+        let tiles = matches!(placement, EditPlacement::Tile { .. });
+        let width = tk.px(naming::rename_box_width(self.edit_text_width, tiles));
+        let error = self
+            .state
+            .edit
+            .as_ref()
+            .is_some_and(|e| e.error().is_some());
+        // `.rename-input`: 2px 6px inside a 1px edge, ringed again by
+        // `box-shadow: 0 0 0 1px` (critical on an error), opaque, and lifted
+        // by its drop shadow (larger for Tiles).
+        let edge = if error {
+            tk.c(|t| t.critical)
+        } else {
+            tk.c(|t| t.accent)
+        };
+        let (alpha, y, blur) = if tiles {
+            (0.25, 8., 24.)
+        } else {
+            (0.18, 4., 12.)
+        };
+        let look = BoxLook {
+            width,
+            pad: (tk.px(6.), tk.px(2.)),
+            edge_width: tk.px(1.),
+            edge,
+            radius: tk.px(4.),
+            fill: tk.c(|t| {
+                let crate::domain::theme::Rgba(r, g, b, _) = t.background;
+                crate::domain::theme::Rgba(r, g, b, 255)
+            }),
+            shadows: vec![
+                BoxShadow {
+                    color: edge,
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: tk.px(1.),
+                    inset: false,
+                },
+                BoxShadow {
+                    color: gpui_kit::hsla(0., 0., 0., alpha),
+                    offset: point(px(0.), tk.px(y)),
+                    blur_radius: tk.px(blur),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+            ],
+            text: (tk.px(13.), tk.c(|t| t.text_primary)),
+        };
+        let styled = move |d| look.apply(d);
+        match placement {
+            EditPlacement::InFlow => field_box.flex_1().children(hint).into_any_element(),
+            // `.rename-row`: in the name's place, pulled left by its border
+            // and padding so the text does not move, growing rightward over
+            // the next columns.
+            EditPlacement::Row => div()
+                .id("rename-anchor")
+                .test_support()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .child(
                     deferred(
-                        anchored()
-                            .position(point(at.left(), at.bottom() + px(2.)))
-                            .snap_to_window_with_margin(px(8.))
-                            .child(
-                                div()
-                                    .id("rename-suggestion")
-                                    .test_support()
-                                    .flex()
-                                    .items_center()
-                                    .gap(tk.px(8.))
-                                    .px(tk.px(8.))
-                                    .py(tk.px(3.))
-                                    .rounded(tk.px(6.))
-                                    .bg(tk.c(|t| t.acrylic.over(t.background)))
-                                    .border_1()
-                                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                                    .text_size(tk.px(12.))
-                                    .text_color(tk.c(|t| t.text_secondary))
-                                    .cursor_pointer()
-                                    .tooltip(|w, cx| {
-                                        Tooltip::new("Press Tab to accept").build(w, cx)
-                                    })
-                                    // A press must not blur (and so
-                                    // commit) the field first.
-                                    .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                        window.prevent_default()
-                                    })
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.accept_rename_hint(window, cx);
-                                    }))
-                                    .child(label.clone().test_text(label))
-                                    .child(
-                                        div().text_color(tk.c(|t| t.text_tertiary)).child("Tab"),
-                                    ),
-                            ),
+                        styled(field_box)
+                            .flex_none()
+                            .ml(-tk.px(naming::RENAME_BOX_LEAD)),
                     )
                     .with_priority(1),
                 )
-            })
-            .into_any_element()
+                .children(hint)
+                .into_any_element(),
+            // `.tile-rename`: centred over the name, which keeps its place
+            // (the tile keeps its height), 2px up, nudged inside the pane;
+            // it wraps and grows in height past 200px.
+            EditPlacement::Tile { label_width } => {
+                let box_width = f32::from(width);
+                let at = self.tile_edit_left.clone();
+                let list = self.list_bounds.clone();
+                let left = match at.get() {
+                    v if v.is_finite() => v,
+                    _ => (label_width - box_width) / 2.0,
+                };
+                div()
+                    .id("rename-anchor")
+                    .test_support()
+                    .relative()
+                    .w_full()
+                    .h(tk.px(crate::domain::thumbnails::TILE_NAME_BLOCK))
+                    .on_prepaint(move |b, window, _| {
+                        let list = list.get();
+                        let wanted = naming::tile_rename_left(
+                            (f32::from(b.left()), f32::from(b.right())),
+                            box_width,
+                            (f32::from(list.left()), f32::from(list.right())),
+                        );
+                        if (wanted - left).abs() > 0.5 {
+                            at.set(wanted);
+                            window.refresh();
+                        }
+                    })
+                    .child(
+                        deferred(
+                            styled(field_box)
+                                .absolute()
+                                .top(-tk.px(2.))
+                                .left(px(left))
+                                .line_height(relative(1.4)),
+                        )
+                        .with_priority(1),
+                    )
+                    .children(hint)
+                    .into_any_element()
+            }
+        }
     }
 
     fn commit_edit_on_blur(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2204,8 +2421,8 @@ impl PaneView {
         if let Some(edit) = &mut self.state.edit {
             edit.set_error(Some(message));
         }
-        if let Some((input, _)) = &self.edit_input {
-            input.update(cx, |st, cx| st.focus(window, cx));
+        if let Some((field, _)) = &self.edit_input {
+            field.focus(window, cx);
         }
         cx.notify();
     }
@@ -2910,7 +3127,7 @@ impl PaneView {
                 .child(picture),
             );
         if editing {
-            if let Some((input, _)) = &self.edit_input {
+            if let Some((field, _)) = &self.edit_input {
                 let error = self
                     .state
                     .edit
@@ -2923,7 +3140,7 @@ impl PaneView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(self.editor(input, cx))
+                        .child(self.editor(field, EditPlacement::Row, cx))
                         .children(error.map(|e| {
                             div()
                                 .text_size(tk.px(11.))
@@ -3551,7 +3768,7 @@ impl PaneView {
         let editor = self
             .edit_input
             .as_ref()
-            .map(|(input, _)| self.editor(input, cx));
+            .map(|(field, _)| self.editor(field, EditPlacement::InFlow, cx));
         let error = error.map(|e| Self::create_error(e, tk));
         let (inline, below) = if error_below {
             (None, error)
@@ -4335,6 +4552,7 @@ fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
 impl Render for PaneView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_meta_order(cx);
+        self.sync_edit_field(window, cx);
         {
             let state = AppState::get(cx);
             let (hidden, show) = (

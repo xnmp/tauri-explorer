@@ -52,7 +52,12 @@ for (const locale of ["en-GB", "en-US"]) {
               const lineHeight = parseFloat(getComputedStyle(cell).lineHeight) || parseFloat(getComputedStyle(cell).fontSize) * 1.5;
               const oneLine = cell.scrollHeight <= Math.ceil(lineHeight) + 1;
               const inside = box.top >= row.top - 0.5 && box.bottom <= row.bottom + 0.5;
-              const fits = cell.scrollWidth <= cell.clientWidth;
+              // Sub-pixel text width against the cell's box, both in the same
+              // (zoomed) coordinates: WebKit's integer scrollWidth/clientWidth
+              // disagree by a pixel under CSS zoom even for "now".
+              const text = document.createRange();
+              text.selectNodeContents(cell);
+              const fits = text.getBoundingClientRect().width <= box.width + 0.5;
               return oneLine && inside && fits ? [] : [`${cell.textContent} oneLine=${oneLine} inside=${inside} fits=${fits}`];
             }),
           };

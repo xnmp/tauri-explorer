@@ -10,7 +10,7 @@ Statuses: **Ported** (behaviour exists; GPUI headless test named where one cover
 
 | Suite | Total | Ported | Partial | Gap | N/A (WebView) |
 |---|---|---|---|---|---|
-| Browser (`e2e/`) | 321 | 144 | 120 | 20 | 37 |
+| Browser (`e2e/`) | 322 | 144 | 121 | 20 | 37 |
 | Native (`e2e-tauri/specs/`) | 65 | 23 | 32 | 2 | 8 |
 
 ## Verified outside the spec triage
@@ -113,7 +113,7 @@ all: plugin file views in the View section and lineage options (ADR 0033,
 | `details-resolution-ring.spec.ts` | Ported | focusing_a_wide_grid_keeps_the_name_and_ring_in_view (focus ring and name inside the pane after a sideways scroll) |
 | `details-resolution-scroll.spec.ts` | Ported (`the_scrolled_resolution_column_stays_in_view_through_keyboard_jumps`, `keyboard_moves_keep_the_grid_scrolled_sideways`) | Click and arrow keep the sideways offset with the Resolution text in view |
 | `details-resolution-virtual-scroll.spec.ts` | Ported (`the_scrolled_resolution_column_stays_in_view_through_keyboard_jumps`) | Ctrl+End/Ctrl+Home across the virtual list keep the offset and the endpoint rows' Resolution text in view |
-| `details-sort-by-length.spec.ts` | Deferred (persistence: RM-21) | Header click and reverse, palette "Sort by Length", sort with the column hidden (ui_details_metadata::clicking_length_orders_rows_by_duration_and_again_reverses, sort_by_length_works_with_the_column_hidden); the per-folder sort does not persist across reloads (no sort does); the plugin case is N/A |
+| `details-sort-by-length.spec.ts` | Partial (blocked on `RM-21`: per-folder sort persistence, batch DV2) | Header click and reverse, palette "Sort by Length", sort with the column hidden (ui_details_metadata::clicking_length_orders_rows_by_duration_and_again_reverses, sort_by_length_works_with_the_column_hidden); the per-folder sort does not persist across reloads (no sort does); the plugin case is N/A |
 | `details-virtualization.spec.ts` | N/A (WebView) | DOM row windowing contract |
 | `directory-snapshot-navigation.spec.ts` | Ported | lists_folders_first_and_hides_dotfiles; navigation tests |
 | `dual-pane.spec.ts` | Ported | dual_pane_split_focus_and_transfer; Ctrl+Shift+D, F6 move, Ctrl+Shift+F5 copy |

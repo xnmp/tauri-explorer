@@ -1800,6 +1800,7 @@ impl WorkspaceView {
             // `recent.openRecent` opens Quick Open, whose empty query lists
             // the recent files (`general-commands.ts`).
             QuickOpen | OpenRecent => self.open_picker(PickerKind::QuickOpen, window, cx),
+            ClearRecentFiles => AppState::update_store(cx, |s| s.clear_recent()),
             OpenContentSearch => self.open_content_search(window, cx),
             CommandPalette => self.open_picker(PickerKind::Commands, window, cx),
             BookmarkCurrent | RemoveCurrentBookmark => {
@@ -2111,6 +2112,7 @@ impl WorkspaceView {
             folder_peek: AppState::get(cx).settings.folder_peek,
             bookmarked: AppState::get(cx).store.is_bookmarked(pane.state.path()),
             has_workspaces: !AppState::get(cx).store.workspaces.is_empty(),
+            has_recent: !AppState::get(cx).store.recent.is_empty(),
         }
     }
 
@@ -2644,11 +2646,15 @@ impl WorkspaceView {
                         FocusReturn::Ordinary
                     };
                     this.focus_active_as(how, window, cx);
-                    window.dispatch_action(Box::new(Run(*id)), cx);
+                    window.dispatch_action(Box::new(Run::palette(*id)), cx);
                 }
                 PickerEvent::RunPlugin(key) => {
                     this.focus_active(window, cx);
                     this.run_plugin(key, window, cx);
+                    // A plugin command is a registry command in the WebView,
+                    // so the palette's `executeCommand` records its use too
+                    // (PQO-R1).
+                    crate::ui::actions::record_use(key, cx);
                 }
                 PickerEvent::RunGitTarget(action) => {
                     this.focus_active(window, cx);
@@ -4008,7 +4014,9 @@ impl Render for WorkspaceView {
             // file-list commands included) and however it was started.
             // The recent-actions trail (#1688) records every command run,
             // by its WebView id only. A command the rename box keeps (an
-            // exclusive field) is not run, so not recorded either.
+            // exclusive field) is not run, so not recorded either. The
+            // palette's command history records where a command runs
+            // ([`Run::taken`]), for the origins that count.
             .capture_action(cx.listener(|this, a: &Run, window, cx| {
                 if !this.admits(a.0, cx) {
                     cx.stop_propagation();
@@ -4027,7 +4035,8 @@ impl Render for WorkspaceView {
             // Filter key) is handled before it bubbles here.
             .on_action(cx.listener(|this, a: &Run, w, cx| {
                 if !this.modal_open(cx) {
-                    this.run(a.0, w, cx)
+                    a.taken(cx);
+                    this.run(a.0, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))

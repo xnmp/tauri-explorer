@@ -1264,11 +1264,11 @@ fn the_palette_toggles_the_scm_tree_view(cx: &mut TestAppContext) {
         Some("view.toggleScmTreeView"),
         "the palette finds it by its label"
     );
-    cx.dispatch_action(fx.handle, Run(CommandId::ToggleScmTreeView));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ToggleScmTreeView));
     settle(cx, &fx);
     assert!(exists(cx, &fx, "scm-folder-staged-src"), "tree view");
     assert_eq!(texts_in(cx, &fx, "scm-view-toggle"), ["Tree"]);
-    cx.dispatch_action(fx.handle, Run(CommandId::ToggleScmTreeView));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ToggleScmTreeView));
     settle(cx, &fx);
     assert!(!exists(cx, &fx, "scm-folder-staged-src"), "list view");
 }

@@ -140,7 +140,7 @@ fn with_window<R>(
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
-    cx.dispatch_action(fx.handle, Run(id));
+    cx.dispatch_action(fx.handle, Run::keys(id));
     settle(cx, fx);
 }
 
@@ -4457,7 +4457,7 @@ fn a_command_kept_by_the_rename_box_is_not_recorded(cx: &mut TestAppContext) {
     select(cx, &fx, "n");
     keys(cx, &fx, "f2");
     let shown = cx.read(|cx| AppState::get(cx).settings.show_status_bar);
-    cx.dispatch_action(fx.handle, Run(CommandId::ToggleStatusBar));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ToggleStatusBar));
     settle(cx, &fx);
     assert_eq!(
         cx.read(|cx| AppState::get(cx).settings.show_status_bar),
@@ -4469,7 +4469,7 @@ fn a_command_kept_by_the_rename_box_is_not_recorded(cx: &mut TestAppContext) {
         "not run, so not in the trail"
     );
     press(cx, &fx, "escape");
-    cx.dispatch_action(fx.handle, Run(CommandId::ToggleStatusBar));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ToggleStatusBar));
     settle(cx, &fx);
     assert!(explorer_platform::recent_actions::render().contains(key));
 }

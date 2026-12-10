@@ -167,7 +167,7 @@ fn settle(cx: &mut TestAppContext, fx: &Fixture) {
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
-    cx.dispatch_action(fx.handle, Run(id));
+    cx.dispatch_action(fx.handle, Run::keys(id));
     settle(cx, fx);
 }
 
@@ -557,7 +557,7 @@ fn showing_the_graph_finds_its_repository_off_the_ui_thread(cx: &mut TestAppCont
     let (fx, _) = fixture(cx);
     // Dispatch, let its effects flush, then paint without running tasks.
     cx.update_window(fx.handle, |_, w, cx| {
-        w.dispatch_action(Box::new(Run(CommandId::GitShowGraph)), cx)
+        w.dispatch_action(Box::new(Run::keys(CommandId::GitShowGraph)), cx)
     })
     .unwrap();
     let shown_at_once = cx
@@ -581,7 +581,7 @@ fn toggling_twice_while_the_repository_lookup_runs_leaves_the_list(cx: &mut Test
     let (fx, _) = fixture(cx);
     for _ in 0..2 {
         cx.update_window(fx.handle, |_, w, cx| {
-            w.dispatch_action(Box::new(Run(CommandId::GitShowGraph)), cx)
+            w.dispatch_action(Box::new(Run::keys(CommandId::GitShowGraph)), cx)
         })
         .unwrap();
     }

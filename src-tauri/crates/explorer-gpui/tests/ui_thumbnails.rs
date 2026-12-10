@@ -93,7 +93,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         watcher,
     };
     settle(cx, &fx);
-    cx.dispatch_action(fx.handle, Run(CommandId::ViewTiles));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ViewTiles));
     settle(cx, &fx);
     fx
 }
@@ -400,7 +400,7 @@ fn a_video_tile_shows_a_frame_and_the_video_badge(cx: &mut TestAppContext) {
     );
     // Details rows with row thumbnails show the frame as well.
     cx.update(|cx| AppState::update_settings(cx, |s| s.row_thumbnails = true));
-    cx.dispatch_action(fx.handle, Run(CommandId::ViewDetails));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ViewDetails));
     wait_for(cx, &fx, "the row frame", |cx| {
         bounds(cx, &fx, ("row-thumb", 0usize)).is_some()
     });
@@ -430,7 +430,7 @@ fn an_audio_file_previews_its_cover_art(cx: &mut TestAppContext) {
     assert!(near(centre_rgb(&thumbs(cx, &song)[0]), [255, 0, 0]));
     let badge = SharedString::from(format!("video-thumbnail-marker-{song}"));
     assert!(bounds(cx, &fx, badge).is_none(), "audio has no video badge");
-    cx.dispatch_action(fx.handle, Run(CommandId::TogglePreviewPane));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::TogglePreviewPane));
     settle(cx, &fx);
     // Type-ahead selects it once the last keystroke's window has passed.
     cx.executor().advance_clock(Duration::from_secs(1));

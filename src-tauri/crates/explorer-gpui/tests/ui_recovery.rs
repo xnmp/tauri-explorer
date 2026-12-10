@@ -166,7 +166,7 @@ fn an_interrupted_replacement_is_listed_inspected_and_restored(cx: &mut TestAppC
 #[gpui_kit::test]
 fn the_palette_command_opens_file_recovery(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    cx.dispatch_action(fx.handle, Run(CommandId::FileRecovery));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::FileRecovery));
     settle(cx, &fx);
     assert!(shown(cx, &fx, "file-recovery"));
     cx.simulate_keystrokes(fx.handle, "escape");

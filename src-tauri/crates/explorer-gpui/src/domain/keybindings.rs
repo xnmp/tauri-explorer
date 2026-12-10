@@ -716,6 +716,17 @@ mod tests {
             .map(|(id, _)| id)
             .collect();
         assert_eq!(on_chord, [OpenTerminal]);
+        // A hand-edited profile holding both: GPUI's keymap lets the later
+        // binding win, and Open Terminal registers after the Files Sidebar
+        // (the WebView's registry order), so the chord stays the terminal's.
+        let mut both = pinned.clone();
+        both.insert("view.focusFilesSidebar".into(), Some("Alt+M T".into()));
+        let last = bindings(&both)
+            .into_iter()
+            .filter(|(_, k)| k == "alt-m t")
+            .map(|(id, _)| id)
+            .last();
+        assert_eq!(last, Some(OpenTerminal));
     }
 
     /// `PX2-N15`: a row is 45px at 100% and 61.2 device px at 140%, 4px

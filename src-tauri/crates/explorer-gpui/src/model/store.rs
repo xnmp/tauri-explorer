@@ -355,8 +355,10 @@ impl Store {
     /// entry, whatever its value, marks an existing profile, as the WebView
     /// counts any value under its own keybinding keys and nothing else
     /// (`keybindings.svelte.ts:60-74`: harnesses seed other state on fresh
-    /// installs, PX6-N2). Every build since the keybinding editor writes
-    /// the entry. A file that cannot be read or parsed counts too, as does
+    /// installs, PX6-N2). Every build since the keybinding editor
+    /// (e9c38028a) writes the entry; a profile last written by an earlier
+    /// build (a day of unreleased branch builds) reads as fresh and takes
+    /// the new defaults. A file that cannot be read or parsed counts too, as does
     /// a copy set aside as corrupt, which covers another process's
     /// set-aside in flight (macOS and Windows run no single instance). The stamp is the higher of the
     /// stamp file ([`KEYBINDINGS_VERSION_FILE`]) and a `keybindingsVersion`

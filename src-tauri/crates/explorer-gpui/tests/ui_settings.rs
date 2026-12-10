@@ -1809,7 +1809,14 @@ fn a_pre_2105_profile_keeps_its_chords_until_reset(cx: &mut TestAppContext) {
         "recent.openRecent": null,
     });
     assert_eq!(state_file(&fx)["keybindings"], pinned);
-    assert_eq!(state_file(&fx)["keybindingsVersion"], Value::from(1));
+    let stamp: Value = serde_json::from_slice(
+        &fs::read(explorer_gpui::model::store::keybindings_version_path(
+            &store_path(&fx.config),
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(stamp, Value::from(1));
 
     keys(cx, &fx, "ctrl-b");
     assert!(sidebar_shown(cx), "Ctrl+B is not bound here");

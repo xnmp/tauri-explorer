@@ -1997,21 +1997,44 @@ impl WorkspaceView {
     /// it there, since the menu's binding is the deeper one.
     pub(crate) fn surface_key(
         &mut self,
-        key: &str,
+        keystroke: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        use crate::domain::window_keys::{surface_key, KeyScope, SurfaceKey};
+        use crate::domain::window_keys::{
+            surface_key, swallows_unmatched_suffix, KeyScope, SurfaceKey,
+        };
         let stack = window.context_stack();
         let within = |name: &str| stack.iter().any(|c| c.contains(name));
         let scope = KeyScope {
             input: within("Input"),
+            exclusive_field: within(crate::ui::actions::RENAME_FIELD),
             terminal: within("Terminal"),
             modal: self.modal_open(cx),
             chord_pending: window.has_pending_keystrokes(),
             filter_open: self.filter.is_some(),
         };
-        match surface_key(key, scope) {
+        // A chord's prefix, then a key that continues none of its bindings:
+        // the key is swallowed and the chord ends, instead of GPUI
+        // replaying the prefix and typing the key.
+        if scope.chord_pending {
+            let continues = window.pending_input_keystrokes().is_some_and(|pending| {
+                window
+                    .possible_bindings_for_input(pending)
+                    .iter()
+                    .any(|binding| {
+                        binding
+                            .keystrokes()
+                            .get(pending.len())
+                            .is_some_and(|next| keystroke.should_match(next))
+                    })
+            });
+            if swallows_unmatched_suffix(scope, continues, keystroke.is_modifier_key()) {
+                end_pending_chord(window, cx);
+                return true;
+            }
+        }
+        match surface_key(&keystroke.key, scope) {
             // `explorer.closeFilter()`: the bar closes and the full listing
             // returns; the keyboard stays where it was.
             Some(SurfaceKey::CloseFilter) => {

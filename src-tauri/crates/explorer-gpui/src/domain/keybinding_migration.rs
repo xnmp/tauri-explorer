@@ -5,8 +5,9 @@
 //! follows the registry default. Changing a default in code would rebind
 //! that command on every existing profile at its next launch, so each
 //! changed default is recorded here with its PREVIOUS value. The store
-//! keeps a version stamp beside the overrides (`keybindingsVersion` in
-//! `gpui-state.json`, the WebView's `explorer-keybindings-version`). The
+//! keeps a version stamp beside the overrides (its own file,
+//! `gpui-keybindings-version.json`, the WebView's
+//! `explorer-keybindings-version`). The
 //! first load that finds a stamp below an entry's version pins that
 //! previous default as an override on an existing profile (unless it
 //! already overrides the command); a fresh profile pins nothing and keeps

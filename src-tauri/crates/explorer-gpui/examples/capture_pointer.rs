@@ -14,6 +14,11 @@
 //! screenshot shows the gesture in flight.
 //!
 //! `cargo run --release --example capture_pointer -- [FOLDER]`
+//!
+//! It runs beside the real app without its single-instance claim, so it
+//! never opens the user's `gpui-state.json`: opening migrates and saves
+//! the store (the keybinding ledger, a corrupt file set aside). It works on
+//! a private copy of the profile's state files in a temp folder instead.
 
 use std::time::Duration;
 
@@ -70,13 +75,43 @@ fn parse(script: &str) -> Vec<Step> {
         .collect()
 }
 
+/// The profile files `AppState::new` reads beside the store; their copies
+/// are the only ones this session may migrate or save.
+const PROFILE_FILES: [&str; 3] = [
+    "gpui-state.json",
+    explorer_gpui::model::store::KEYBINDINGS_VERSION_FILE,
+    explorer_gpui::model::settings_file::FILE_NAME,
+];
+
+/// Copies the profile's state files into `dir` and returns the copy's
+/// store path. A file that is missing or cannot be read is left out.
+fn private_store(dir: &std::path::Path) -> std::path::PathBuf {
+    let real = explorer_gpui::model::store::Store::default_path();
+    for name in PROFILE_FILES {
+        if let Some(bytes) = real
+            .as_deref()
+            .and_then(|p| std::fs::read(p.with_file_name(name)).ok())
+        {
+            if let Err(e) = std::fs::write(dir.join(name), bytes) {
+                eprintln!("capture_pointer: cannot copy {name}: {e}");
+            }
+        }
+    }
+    dir.join(PROFILE_FILES[0])
+}
+
 fn main() {
     let start = explorer_gpui::model::launch::start_path(std::env::args().skip(1));
+    let profile = tempfile::Builder::new()
+        .prefix("capture-pointer-")
+        .tempdir()
+        .expect("private profile folder");
+    let store_path = private_store(profile.path());
     let steps = parse(&std::env::var("CAPTURE_POINTER").unwrap_or_default());
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
-            let state = AppState::new(explorer_gpui::model::store::Store::default_path());
+            let state = AppState::new(Some(store_path.clone()));
             let start = start.unwrap_or_else(|| state.home.clone());
             explorer_gpui::model::platform::install();
             ui::init(state, cx);

@@ -2455,7 +2455,14 @@ impl PaneView {
             .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
             // Tab (not Shift+Tab) takes AI Rename's suggestion; otherwise it
             // is the window's Tab (`tab_keys::FIELD`).
-            .key_context(crate::ui::tab_keys::FIELD)
+            .key_context(
+                format!(
+                    "{} {}",
+                    crate::ui::tab_keys::FIELD,
+                    crate::ui::actions::RENAME_FIELD
+                )
+                .as_str(),
+            )
             .on_action(
                 cx.listener(|this, a: &crate::ui::tab_keys::FieldTab, window, cx| {
                     if a.back || !this.accept_rename_hint(window, cx) {

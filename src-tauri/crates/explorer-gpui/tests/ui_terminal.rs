@@ -235,8 +235,8 @@ fn focus_files(cx: &mut TestAppContext, fx: &Fixture) {
 /// toggles it closed", "Ctrl+` toggles the terminal while it is focused
 /// (#608)"): on a fresh profile Ctrl+` opens a live shell, hides it from
 /// the focused shell and shows the same shell again; the backquote never
-/// reaches the shell, and the Ctrl+K chords, not terminal keys, are the
-/// shell's.
+/// reaches the shell. (That the Ctrl+K chords are the shell's is
+/// `vscode_default_shortcuts_typed_in_a_focused_terminal_reach_the_shell`.)
 #[gpui_kit::test]
 fn ctrl_backquote_opens_a_live_shell_and_toggles_it_from_the_focused_shell(
     cx: &mut TestAppContext,
@@ -251,19 +251,6 @@ fn ctrl_backquote_opens_a_live_shell_and_toggles_it_from_the_focused_shell(
     keys(cx, &fx, "ctrl-`");
     assert!(visible(cx, &fx));
     assert_eq!(panel.read_with(cx, |p, _| p.terminal_id()), id);
-    // Ctrl+K Ctrl+T is not a terminal key: both presses are the shell's
-    // (Ctrl+S would be the PTY's XOFF, so the check uses Ctrl+T), and
-    // Ctrl+C then discards the line they left.
-    keys(cx, &fx, "ctrl-k ctrl-t");
-    assert!(
-        fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_none()),
-        "Ctrl+K Ctrl+T went to the shell"
-    );
-    let before = prompts(cx, &fx);
-    keys(cx, &fx, "ctrl-c");
-    wait_until(cx, &fx, "the discarded line", |cx| {
-        prompts(cx, &fx) > before
-    });
     run_command(cx, &fx, "echo still-alive");
     assert!(
         painted(cx, &fx)
@@ -272,6 +259,66 @@ fn ctrl_backquote_opens_a_live_shell_and_toggles_it_from_the_focused_shell(
         "{:?}",
         painted(cx, &fx)
     );
+}
+
+/// Runs `od` on the shell's raw input, presses `keystrokes` and returns
+/// the hex of the `count` bytes the shell read (`"02 12"`). Raw mode
+/// keeps the line discipline from acting on control bytes (Ctrl+R is
+/// reprint, Ctrl+S XOFF), so `od` sees exactly what the panel sent.
+fn shell_reads(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str, count: usize) -> String {
+    type_keys(
+        cx,
+        fx,
+        &format!("stty raw -echo; echo armed; od -An -tx1 -N{count}; stty sane; echo read-done"),
+    );
+    keys(cx, fx, "enter");
+    wait_until(cx, fx, "raw input", |cx| {
+        painted(cx, fx).iter().any(|l| l.trim() == "armed")
+    });
+    keys(cx, fx, keystrokes);
+    wait_until(cx, fx, "od's output", |cx| {
+        painted(cx, fx).iter().any(|l| l.trim() == "read-done")
+    });
+    let lines = painted(cx, fx);
+    let armed = lines.iter().rposition(|l| l.trim() == "armed").unwrap();
+    let done = lines.iter().rposition(|l| l.trim() == "read-done").unwrap();
+    lines[armed + 1..done]
+        .iter()
+        .flat_map(|l| l.split_whitespace())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// DEVSYNC-1 on a fresh profile (`domain/terminal-keys.ts`): a focused
+/// terminal owns every key but Quick Open, the palette, the tab keys and
+/// the toggle. The new VSCode defaults Ctrl+B, Ctrl+R, Ctrl+Shift+G and
+/// Ctrl+K Ctrl+T are explorer shortcuts, so their bytes reach the shell
+/// and the explorer does nothing.
+#[gpui_kit::test]
+fn vscode_default_shortcuts_typed_in_a_focused_terminal_reach_the_shell(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    let sidebar = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |_, cx| AppState::get(cx).settings.show_sidebar)
+    };
+    let shown = sidebar(cx);
+    let read = shell_reads(cx, &fx, "ctrl-b ctrl-r ctrl-shift-g ctrl-k ctrl-t", 5);
+    assert_eq!(read, "02 12 07 0b 14", "the shell read every press");
+    assert_eq!(sidebar(cx), shown, "Ctrl+B did not toggle the sidebar");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),
+        "Ctrl+R did not open Open Recent"
+    );
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_none()),
+        "Ctrl+K Ctrl+T did not open the theme picker"
+    );
+    let scm = cx
+        .update_window(fx.handle, |_, w, _| w.try_find("scm-panel").is_some())
+        .unwrap();
+    assert!(!scm, "Ctrl+Shift+G did not open Source Control");
+    assert!(terminal_focused(cx, &fx));
 }
 
 #[gpui_kit::test]

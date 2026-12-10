@@ -74,6 +74,7 @@ pub mod spring_load;
 pub mod status;
 pub mod syntax;
 pub mod tab_reorder;
+pub mod tab_slide;
 pub mod tab_strip;
 pub mod tab_transfer;
 pub mod terminal_keys;

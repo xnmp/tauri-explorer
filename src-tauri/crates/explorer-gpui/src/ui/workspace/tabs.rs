@@ -22,6 +22,7 @@ use gpui_kit::*;
 use super::{TabAction, WorkspaceView};
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::tab_reorder::{self, Moved, Released, TabDrag};
+use crate::domain::tab_slide;
 use crate::domain::tab_strip::{self, SearchableTab, StripLayout, TAB_ACTIVE_MIN_WIDTH, TAB_BLEED};
 use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions;
@@ -41,7 +42,7 @@ const DRAG_RESERVE: f32 = 16.;
 const SCROLL_BUTTON_WIDTH: f32 = 24.;
 /// Room an overflowing strip keeps beside a revealed tab for the arrow and
 /// the edge fade.
-const EDGE_FADE: f32 = 24.;
+const EDGE_FADE: f32 = crate::domain::tab_slide::EDGE_FADE;
 /// Narrowest icon-only tab that keeps the usual padding before its icon.
 const ICON_ONLY_PADDED: f32 = 40.;
 /// `.tab-title`: its widest, and its fade at rest and under the close button.
@@ -76,6 +77,14 @@ pub(super) struct TabStrip {
     rename: Option<TabRename>,
     /// A tab's open context menu (`WindowTabMenu.svelte`).
     menu: Option<TabMenu>,
+    /// Tabs sliding in (`domain::tab_slide`), by id, from when they
+    /// appeared; a tab leaves when its slide ends or it closes.
+    slides: Vec<(u64, std::time::Instant)>,
+    /// The tab ids the strip last drew; `None` before its first frame, so
+    /// the tabs a window opens with do not slide in.
+    drawn: Option<Vec<u64>>,
+    /// Redraws every frame while a tab slides.
+    slide_ticker: Option<Task<()>>,
 }
 
 /// An open tab menu: its tab (by id), where the pointer was (window
@@ -244,6 +253,56 @@ impl WorkspaceView {
                 edge: t.edge,
             })
         })
+    }
+
+    /// Each tab's eased slide-in progress this frame (1 when settled):
+    /// tabs that appeared since the last frame start sliding, unless the
+    /// user reduces motion, and a ticker redraws until every slide ends.
+    fn step_slides(&mut self, cx: &mut Context<Self>) -> Vec<f32> {
+        let now = cx.background_executor().now();
+        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
+        let animate = !cx.reduce_motion();
+        let strip = &mut self.tabs;
+        if let Some(drawn) = strip.drawn.as_ref().filter(|_| animate) {
+            let new = ids.iter().filter(|id| !drawn.contains(id));
+            strip.slides.extend(new.map(|id| (*id, now)));
+        }
+        strip.drawn = Some(ids.clone());
+        let running = |at: &std::time::Instant| {
+            animate && now.saturating_duration_since(*at) < tab_slide::SLIDE_IN
+        };
+        strip
+            .slides
+            .retain(|(id, at)| ids.contains(id) && running(at));
+        if strip.slides.is_empty() {
+            strip.slide_ticker = None;
+        } else if strip.slide_ticker.is_none() {
+            strip.slide_ticker = Some(cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(EDGE_FRAME).await;
+                let more = this
+                    .update(cx, |this, cx| {
+                        cx.notify();
+                        let now = cx.background_executor().now();
+                        this.tabs
+                            .slides
+                            .iter()
+                            .any(|(_, at)| now.saturating_duration_since(*at) < tab_slide::SLIDE_IN)
+                    })
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+            }));
+        }
+        let slides = &self.tabs.slides;
+        ids.iter()
+            .map(|id| match slides.iter().find(|(s, _)| s == id) {
+                Some((_, at)) => {
+                    tab_slide::cubic_out(tab_slide::progress(now.saturating_duration_since(*at)))
+                }
+                None => 1.0,
+            })
+            .collect()
     }
 
     fn strip_geometry(&self, scale: f32) -> Geometry {
@@ -1057,8 +1116,12 @@ impl WorkspaceView {
         if !titlebar::show_tab_strip(count, renameable, held_open) {
             self.tabs.drag = None;
             self.tabs.search = None;
+            // A strip that appears again mounts with its tabs in place.
+            self.tabs.drawn = None;
+            self.tabs.slides.clear();
             return None;
         }
+        let slides = self.step_slides(cx);
         // Tabs opened or closed mid-gesture invalidate its slots.
         if self.tabs.drag.as_ref().is_some_and(|s| s.count != count) {
             self.tabs.drag = None;
@@ -1143,6 +1206,14 @@ impl WorkspaceView {
         let divider = tk.c(|t| t.divider.over(t.tab_strip_shade()));
         let primary = tk.c(|t| t.text_primary);
         let mut ghost = None;
+        // How much narrower the sliding tabs draw than the layout: the
+        // controls after the strip ride behind them (`tab-overflow.spec.ts`).
+        let deficit: f32 = (0..count)
+            .map(|i| {
+                let full = g.layout.width_of(i, active);
+                full - tab_slide::grown_width(full, i == active, slides[i])
+            })
+            .sum();
         let tabs: Vec<AnyElement> = labels
             .into_iter()
             .enumerate()
@@ -1150,7 +1221,8 @@ impl WorkspaceView {
                 let selected = i == active;
                 let icon_only = !selected && g.layout.icon_only;
                 let is_dragged = dragged == Some(i);
-                let width = g.layout.width_of(i, active);
+                let slide = slides[i];
+                let width = tab_slide::grown_width(g.layout.width_of(i, active), selected, slide);
                 // A separator sits on a tab's right edge, hidden beside the
                 // active tab and while tabs move (`default.css`).
                 let separator = show_separator
@@ -1330,6 +1402,11 @@ impl WorkspaceView {
                                     .invisible()
                                     .group_hover("tab", |s| s.visible())
                             })
+                            // A seeded tab's button fades in over the last
+                            // third of its slide (`.tab.active .tab-close`).
+                            .when(selected && slide < 1.0, |d| {
+                                d.opacity(tab_slide::close_alpha(slide))
+                            })
                             .hover(move |s| s.bg(pill).text_color(primary))
                             .tooltip(|w, cx| Tooltip::new("Close").build(w, cx))
                             .on_mouse_down(MouseButton::Left, |_, window, cx| {
@@ -1461,6 +1538,44 @@ impl WorkspaceView {
                 }))
                 .child(glyph)
         };
+        // `.fade-start`/`.fade-end`: an overflowing strip fades its tabs out
+        // under each end that has more to scroll to, solid under the arrow
+        // and ramping over the next 24px (`--tab-edge-fade`). A mask in the
+        // WebView; here the strip's own colour drawn over the tabs.
+        let (fade_start, fade_end) =
+            tab_slide::edge_fade(g.layout.overflowing, scroll, g.max_scroll());
+        let solid = if g.arrows { SCROLL_BUTTON_WIDTH } else { 0. };
+        let edge_fade = |id: &'static str, start: bool| {
+            let clear = strip.opacity(0.);
+            let (from, to) = if start {
+                (strip, clear)
+            } else {
+                (clear, strip)
+            };
+            div()
+                .id(id)
+                .test_support()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(tk.px(solid + EDGE_FADE))
+                .when(start, |d| d.left_0())
+                .when(!start, |d| d.right_0())
+                .flex()
+                .when(!start, |d| d.flex_row_reverse())
+                .child(div().flex_none().w(tk.px(solid)).h_full().bg(strip))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(tk.px(EDGE_FADE))
+                        .h_full()
+                        .bg(linear_gradient(
+                            90.,
+                            linear_color_stop(from, 0.),
+                            linear_color_stop(to, 1.),
+                        )),
+                )
+        };
         let view_cell = self.tabs.view_bounds.clone();
         let viewport = div()
             .relative()
@@ -1474,7 +1589,7 @@ impl WorkspaceView {
                         .size_full(),
                 )
             })
-            .w(tk.px(g.view + g.overhang()))
+            .w(tk.px(g.view.min(g.content() - deficit) + g.overhang()))
             .mr(-tk.px(g.overhang()))
             .h_full()
             .child(
@@ -1494,6 +1609,8 @@ impl WorkspaceView {
                     .gap(px(1.))
                     .children(tabs),
             )
+            .when(fade_start, |d| d.child(edge_fade("tab-fade-start", true)))
+            .when(fade_end, |d| d.child(edge_fade("tab-fade-end", false)))
             .when(g.arrows && scroll >= 1., |d| {
                 d.child(arrow("tab-scroll-left", "\u{2039}", -1.))
             })

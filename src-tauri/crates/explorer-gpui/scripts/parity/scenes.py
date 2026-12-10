@@ -133,6 +133,17 @@ scene("tabs-3", "Tab strip with three tabs", steps=[("key", "ctrl+t"), ("wait", 
 scene("tabs-crowded", "Tab strip crowded in a narrow window", size=NARROW,
       steps=[("key", "ctrl+t"), ("wait", 0.6)] * 9 + [("wait", 0.6)],
       notes="Ten tabs at 900px: the first tab's start (12px once crowded) and the strip shade.")
+# Batch NV2 (LB:tab-overflow): an overflowing strip fades its tabs out under
+# each end with more tabs past it (`.fade-start`/`.fade-end`).
+OVERFLOW = [("key", "ctrl+t"), ("wait", 0.4)] * 39 + [("wait", 0.8)]
+scene("tabs-overflow-fade-start", "Overflowing tab strip scrolled to its newest tab", size=NARROW,
+      steps=OVERFLOW,
+      notes="Forty tabs at 900px, the last active: the start fades under the left arrow and the "
+            "24px after it; the end does not fade.")
+scene("tabs-overflow-fade-end", "Overflowing tab strip back at its first tab", size=NARROW,
+      steps=OVERFLOW + [("key", "ctrl+Tab"), ("wait", 0.8)],
+      notes="Ctrl+Tab wraps to the first tab: the end fades under the right arrow; the start "
+            "does not.")
 
 PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right"}
 scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select("landscape"), final_wait=2.0,

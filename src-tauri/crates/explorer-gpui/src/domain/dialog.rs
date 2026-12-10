@@ -195,9 +195,51 @@ pub fn conflict_buttons(remaining: usize) -> Vec<Vec<ConflictButton>> {
     rows
 }
 
+/// A dialog length written `calc(<vh>vh + <plus>px)` in the WebView, in
+/// window px for a window `window` px tall at `zoom` (1.4 at 140%).
+///
+/// WebKitGTK resolves a viewport unit under the root's CSS `zoom` from the
+/// window's own size, then zooms it like any other length: `10vh` in a
+/// 1000px window at 140% sits 140px down, not 100 (the WebView's Search in
+/// Files card measured y140, its theme picker's `15vh` y210). Sheets that
+/// mean the window's share divide by the zoom (`calc(85vh /
+/// var(--settings-zoom))`): pass `divide` for those. `plus` is in CSS px.
+/// A broken input (NaN, infinite, zoom <= 0) gives the window's height.
+pub fn webkit_vh(window: f32, vh: f32, plus: f32, zoom: f32, divide: bool) -> f32 {
+    let zoom = if zoom.is_finite() && zoom > 0. {
+        zoom
+    } else {
+        1.
+    };
+    let css = window * vh / 100. + plus;
+    let out = if divide { css } else { css * zoom };
+    if out.is_finite() {
+        out.max(0.)
+    } else {
+        window.max(0.)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Measured in run `2026-12-11-013409` (1000px window, 140%): Search in
+    /// Files' `10vh` offset at y140, the theme picker's `15vh` at y210, the
+    /// Plugins card's `calc((100vh - 32px) / zoom)` cap 968px tall
+    /// (y16-984), Settings' `calc(85vh / zoom)` 850px.
+    #[test]
+    fn viewport_units_zoom_with_the_page() {
+        assert_eq!(webkit_vh(1000., 10., 0., 1.4, false), 140.);
+        assert_eq!(webkit_vh(1000., 15., 0., 1.4, false), 210.);
+        assert_eq!(webkit_vh(1000., 100., -32., 1.4, true), 968.);
+        assert_eq!(webkit_vh(1000., 85., 0., 1.4, true), 850.);
+        assert_eq!(webkit_vh(1000., 10., 0., 1., false), 100.);
+        assert_eq!(webkit_vh(1000., 10., 0., f32::NAN, false), 100.);
+        assert_eq!(webkit_vh(1000., 10., 0., 0., false), 100.);
+        assert_eq!(webkit_vh(10., 100., -32., 1., true), 0.);
+        assert_eq!(webkit_vh(1000., f32::INFINITY, 0., 1., false), 1000.);
+    }
 
     fn one(path: &str, dir: bool) -> Vec<(String, bool)> {
         vec![(path.to_string(), dir)]

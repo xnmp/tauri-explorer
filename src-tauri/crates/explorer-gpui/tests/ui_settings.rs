@@ -1858,7 +1858,11 @@ fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut Tes
     assert_eq!(file, serde_json::json!({"navigation.goUp": "Ctrl+Shift+Y"}));
 
     click(cx, &fx, "kb-reset-navigation.goUp");
-    assert_eq!(shown_shortcut(cx, &fx, "navigation.goUp"), ["Ctrl+Alt+Up"]);
+    // As the WebView shows it (`formatShortcut`: arrows as glyphs).
+    assert_eq!(
+        shown_shortcut(cx, &fx, "navigation.goUp"),
+        ["Ctrl+Alt+\u{2191}"]
+    );
     let import = |cx: &mut TestAppContext, path: PathBuf| {
         click(cx, &fx, "kb-import");
         assert!(cx.did_prompt_for_paths(), "the picker opened");
@@ -2623,4 +2627,197 @@ fn reset_all_settings_scrolls_with_the_rows_and_no_footer_is_pinned(cx: &mut Tes
         !exists(cx, &fx, "settings-reset-all"),
         "a filtered list shows only what matches"
     );
+}
+
+// ── Dialog chrome (batch DLGPOS) ──────────────────────────────────────────
+
+/// The painted text `text` inside the element `scope`.
+fn text_bounds(cx: &mut TestAppContext, fx: &Fixture, scope: &str, text: &str) -> Bounds<Pixels> {
+    let want = ElementId::from(SharedString::from(scope.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.path().contains(&want) && t.text() == text)
+            .map(|t| t.bounds())
+    })
+    .unwrap()
+    .unwrap_or_else(|| panic!("{text:?} painted in {scope}"))
+}
+
+fn resize(cx: &mut TestAppContext, fx: &Fixture, w: f32, h: f32) {
+    VisualTestContext::from_window(fx.handle, cx).simulate_resize(size(px(w), px(h)));
+    settle(cx, fx);
+}
+
+fn zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: f32) {
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+    settle(cx, fx);
+}
+
+/// The top paint at `p` (window px), as a solid colour.
+fn top_colour(cx: &mut TestAppContext, fx: &Fixture, p: (f32, f32)) -> Option<gpui_kit::Hsla> {
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    match common::paint::top_paint(&quads, scale, gpui_kit::point(p.0, p.1)) {
+        Some(common::paint::Paint::Solid(c)) => Some(c),
+        _ => None,
+    }
+}
+
+/// `PX2-N9` + `PX2-N18`: Settings' `.dialog-header` is `justify-content:
+/// space-between` over the title, the filter (`flex: 1; max-width: 200px;
+/// margin: 0 12px`) and the close button, so the filter sits halfway
+/// between the two (the WebView's x686-966 in a 1600px window at 140%),
+/// not against the close button (the shell's x850-1130). Its fill is
+/// `--control-fill` painted over the solid card, not over an acrylic
+/// ground of its own (the shell's #292a3a vs the WebView's #262636).
+#[gpui_kit::test]
+fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    for z in [100f32, 140.] {
+        zoom(cx, &fx, z);
+        let scale = z / 100.;
+        for (w, h) in [(1600f32, 1000f32), (1000., 800.)] {
+            resize(cx, &fx, w, h);
+            let context = format!("{w}x{h} at {z}%");
+            let filter = Rect::of(bounds(cx, &fx, "settings-filter").unwrap());
+            let close = Rect::of(bounds(cx, &fx, "settings-close").unwrap());
+            let title = Rect::of(text_bounds(cx, &fx, "settings-header", "Settings"));
+            assert!(
+                (filter.width() - 200. * scale).abs() <= 1.,
+                "{context}: the filter is 200px: {filter:?}"
+            );
+            let before = filter.x0 - 12. * scale - title.x1;
+            let after = close.x0 - (filter.x1 + 12. * scale);
+            assert!(
+                before > 1. && (before - after).abs() <= 1.5,
+                "{context}: the free space splits evenly: {before} | {after}"
+            );
+            let header = Rect::of(bounds(cx, &fx, "settings-header").unwrap());
+            let surface = cx
+                .update_window(fx.handle, |_, win, _| {
+                    layout::collect(
+                        win,
+                        "settings header",
+                        &["settings-header"],
+                        header,
+                        Axis::Y,
+                        |id| {
+                            matches!(id, "settings-filter" | "settings-close").then_some(Role::Item)
+                        },
+                    )
+                })
+                .unwrap();
+            layout::assert_clean(&surface, &context);
+        }
+    }
+    let t = cx.read(|cx| Tokens::get(cx).t);
+    let filter = Rect::of(bounds(cx, &fx, "settings-filter").unwrap());
+    let header = Rect::of(bounds(cx, &fx, "settings-header").unwrap());
+    let same = |c: Option<gpui_kit::Hsla>, want| {
+        c.is_some_and(|c| common::paint::same(c, explorer_gpui::ui::theme::hsla(want)))
+    };
+    assert!(
+        same(
+            top_colour(cx, &fx, (filter.x1 - 4., (filter.y0 + filter.y1) / 2.)),
+            t.control_fill
+        ),
+        "the filter paints --control-fill itself, over the card"
+    );
+    assert!(
+        same(
+            top_colour(cx, &fx, (header.x0 + 4., (header.y0 + header.y1) / 2.)),
+            t.background
+        ),
+        "the card it sits on is --background-solid"
+    );
+}
+
+/// `PX2-N15`: the Keyboard Shortcuts dialog lists the commands that have
+/// a default chord (`getAllCommands().filter(cmd => cmd.shortcut)`), keys
+/// as the WebView shows them ("←", not "Left"); its search field is 8px
+/// 12px padding round a 13px `normal` line (33.7px, the shell's was
+/// 27.7); each row is 6px padding round the Chord `.header-btn` (8+8
+/// padding, a 12px `normal` line: 32.5px), 4px apart (48.5px pitch, the
+/// WebView's ~67px at 140%); the list stops at 400px and the card is as
+/// tall as its content (the WebView's y95-904 at 140%), capped 16px inside
+/// the window (`calc((100vh - 32px) / zoom)`), never 85%.
+#[gpui_kit::test]
+fn the_shortcut_editor_sizes_to_its_400px_list_with_webview_rows(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    assert!(!exists(cx, &fx, "kb-row-navigation.openRecycleBin"));
+    assert!(!exists(cx, &fx, "kb-row-navigation.goHome"));
+    type_text(cx, &fx, "go back");
+    assert_eq!(
+        shown_shortcut(cx, &fx, "navigation.goBack"),
+        ["Ctrl+Alt+\u{2190}"]
+    );
+    keys(cx, &fx, "escape");
+    for z in [100f32, 140.] {
+        zoom(cx, &fx, z);
+        let scale = z / 100.;
+        for (w, h) in [(1600f32, 1000f32), (1600., 900.), (1000., 560.)] {
+            resize(cx, &fx, w, h);
+            let context = format!("{w}x{h} at {z}%");
+            let card = Rect::of(bounds(cx, &fx, "keybindings").unwrap());
+            let search = Rect::of(bounds(cx, &fx, "kb-search").unwrap());
+            let list = Rect::of(bounds(cx, &fx, "kb-list").unwrap());
+            let line = |size: f32| size * 1.2109375;
+            assert!(
+                (search.height() - (18. + line(13.)) * scale).abs() <= 2.,
+                "{context}: the search field is {} tall",
+                search.height()
+            );
+            assert!(
+                list.height() <= 400. * scale + 1.,
+                "{context}: the list stops at 400px: {list:?}"
+            );
+            assert!(
+                card.height() <= h - 32. + 1. && card.y0 >= 16. - 1.,
+                "{context}: the card stays 16px inside the window: {card:?}"
+            );
+            if h >= 900. {
+                // Room for all of it (a 900px window at 140% holds the
+                // content, 85% of it would not): the whole 400px list, and
+                // the card ends 20px under it.
+                assert!(
+                    (list.height() - 400. * scale).abs() <= 1.,
+                    "{context}: the list shows its full 400px: {list:?}"
+                );
+                assert!(
+                    (card.y1 - (list.y1 + 20. * scale)).abs() <= 2.,
+                    "{context}: the card is as tall as its content: {card:?} {list:?}"
+                );
+            }
+            let rows = ["file.newFolder", "file.newFile"];
+            let a = Rect::of(bounds(cx, &fx, &format!("kb-row-{}", rows[0])).unwrap());
+            let b = Rect::of(bounds(cx, &fx, &format!("kb-row-{}", rows[1])).unwrap());
+            let row = (12. + 16. + 2. + line(12.)) * scale;
+            // Each padding, line and edge rounds to whole pixels
+            // (`Tokens::px`; GPUI's 1px border does not zoom).
+            let slack = if z == 100. { 1.5 } else { 3. };
+            assert!(
+                (a.height() - row).abs() <= slack,
+                "{context}: a row is {} tall, CSS {row}",
+                a.height()
+            );
+            let pitch = b.y0 - a.y0;
+            assert!(
+                (pitch - (row + 4. * scale)).abs() <= slack,
+                "{context}: the row pitch is {pitch}, CSS {}",
+                row + 4. * scale
+            );
+            let surface = cx
+                .update_window(fx.handle, |_, win, _| {
+                    layout::collect(win, "shortcut list", &["kb-list"], list, Axis::Y, |id| {
+                        id.starts_with("kb-row-").then_some(Role::Item)
+                    })
+                })
+                .unwrap();
+            layout::assert_clean(&surface, &context);
+        }
+    }
 }

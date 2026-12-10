@@ -6110,3 +6110,39 @@ fn each_bare_inputs_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
         assert_eq!(seen.len(), 9, "{theme}: {seen:?}");
     }
 }
+
+/// `KIT-A-R5`: the focused filter pill's glow (`FilterBar.svelte:206-210`
+/// `:focus-within`: `box-shadow: 0 0 0 2px <accent 15%>`) is a 2px ring
+/// outside its border box, as CSS paints an outer shadow, and never under
+/// the pill, whose `--control-fill-secondary` is translucent: GPUI drew
+/// the shadow under the whole box, which tinted the focused pill a light
+/// accent grey where the WebView's stays dark. Every quad painted inside
+/// the pill is its own fill or edge, never the glow.
+#[gpui_kit::test]
+fn the_focused_filters_glow_rings_it_outside_and_never_tints_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-f");
+    assert!(filter_open(cx, &fx));
+    let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let glow = explorer_gpui::ui::theme::hsla(t.accent.mix_transparent(15.0));
+    let pill = find_bounds(cx, &fx, "filter-bar");
+    let mid = f32::from(pill.center().y);
+    let outside = (f32::from(pill.left()) - 1., mid);
+    assert!(
+        top_colour(cx, &fx, outside).is_some_and(|c| common::paint::same(c, glow)),
+        "the glow rings the pill 2px out: {:?}",
+        top_colour(cx, &fx, outside)
+    );
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    for x in [0.25f32, 0.5, 0.75] {
+        let p = gpui_kit::point(f32::from(pill.left()) + f32::from(pill.size.width) * x, mid);
+        for q in &quads {
+            if let Some(common::paint::Paint::Solid(c)) = common::paint::paint_at(q, scale, p) {
+                assert!(
+                    !common::paint::same(c, glow),
+                    "no glow under the pill at {p:?}"
+                );
+            }
+        }
+    }
+}

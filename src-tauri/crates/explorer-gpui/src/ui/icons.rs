@@ -250,6 +250,12 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "chevron" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 3L7 6L4 9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
+        // `FilterBar.svelte`'s `.filter-clear` cross (12-unit box, 1.5
+        // stroke; the kit's X is a 24-unit Lucide glyph whose 2px stroke
+        // drew 1px at 12px, dimmer than the WebView's, KIT-A-R5).
+        "filter-clear" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#
+        }
         // A textarea's vertical resizer (the SCM message box's grip).
         "resize-grip" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M9 3L3 9M9 6.5L6.5 9" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#

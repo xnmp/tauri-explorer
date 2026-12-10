@@ -3052,7 +3052,6 @@ impl WorkspaceView {
         let address = self.address.as_ref().filter(|_| active);
         // `FilterBar.svelte`: a 220px pill after the address bar, which
         // stays (`NavigationBar.svelte` renders both).
-        let primary = tk.c(|t| t.text_primary);
         let filter_pill: Option<AnyElement> = filter.map(|(input, _)| {
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
             let has_text = !input.read(cx).value().is_empty();
@@ -3107,16 +3106,38 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .relative()
+                            .group("filter-clear")
                             .rounded(tk.px(8.))
-                            .text_color(tk.c(|t| t.text_tertiary))
                             .cursor_pointer()
-                            .hover(move |s| s.bg(hover).text_color(primary))
+                            .hover(move |s| s.bg(hover))
                             .on_click(cx.listener(|this, _, w, cx| {
                                 cx.stop_propagation();
                                 this.close_filter(cx);
                                 this.focus_active(w, cx);
                             }))
-                            .child(Icon::new(IconName::Close).with_size(tk.px(12.))),
+                            // The WebView's own 12px cross in
+                            // `--text-tertiary`, `--text-primary` hovered.
+                            .child(div().group_hover("filter-clear", |s| s.invisible()).child(
+                                crate::ui::icons::artwork_image(
+                                    crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
+                                    f32::from(tk.px(12.)),
+                                ),
+                            ))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .invisible()
+                                    .group_hover("filter-clear", |s| s.visible())
+                                    .child(crate::ui::icons::artwork_image(
+                                        crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
+                                        f32::from(tk.px(12.)),
+                                    )),
+                            ),
                     )
                 })
                 .test_support()

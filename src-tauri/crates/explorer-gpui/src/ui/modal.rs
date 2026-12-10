@@ -220,6 +220,33 @@ pub(crate) fn card(id: &'static str, width: f32, look: Card, tk: &Tokens) -> Sta
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
+/// A card capped 16px inside the window instead of at 90% x 85%:
+/// `KeybindingsDialog.svelte` / `PluginsDialog.svelte`'s `max-width:
+/// calc((100vw - 32px) / var(--settings-zoom))` and the same `max-height`
+/// with `100vh` (`domain::dialog::webkit_vh`: 968px in a 1000px window at
+/// any zoom, `PX2-N15`, `PX2-N16`).
+pub(crate) fn inset_card(
+    id: &'static str,
+    width: f32,
+    look: Card,
+    tk: &Tokens,
+    window: &Window,
+) -> Stateful<Div> {
+    let viewport = window.viewport_size();
+    let cap = |len: Pixels| {
+        px(crate::domain::dialog::webkit_vh(
+            f32::from(len),
+            100.,
+            -32.,
+            tk.scale,
+            true,
+        ))
+    };
+    card(id, width, look, tk)
+        .max_w(cap(viewport.width))
+        .max_h(cap(viewport.height))
+}
+
 /// Wraps an `on_mouse_down_out` listener of a surface that a confirmation
 /// can cover (a menu, a dropdown): `Modal.svelte`'s overlay covers the
 /// window, so a press on it is not a press outside the menu under it.

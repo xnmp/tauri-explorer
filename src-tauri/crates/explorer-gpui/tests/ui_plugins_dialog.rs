@@ -92,12 +92,7 @@ fn settings_opens_plugins_and_escape_closes_it(cx: &mut TestAppContext) {
     click(cx, &fx, "settings-open-plugins");
     assert!(dialog(cx, &fx).is_some());
     let texts = fx.texts_in(cx, "plugins-dialog");
-    for want in [
-        "Plugins",
-        "Built-in plugins",
-        "Installed packages",
-        "Install plugin\u{2026}",
-    ] {
+    for want in ["Plugins", "Installed packages", "Install plugin\u{2026}"] {
         assert!(texts.contains(&want.to_string()), "{want} in {texts:?}");
     }
     fx.keys(cx, "escape");
@@ -403,4 +398,79 @@ fn ai_organize_takes_ai_renames_key_when_it_activates(cx: &mut TestAppContext) {
         stored(KeyedPlugin::AiOrganize).as_deref(),
         Some("rename-placeholder")
     );
+}
+
+/// `PX2-N16`: the Plugins dialog is `PluginsDialog.svelte`'s: a header
+/// with the title, a filter at most 220px wide (`.plugins-search { flex:
+/// 1; max-width: 220px }`) and the close button; then one section titled
+/// "Plugins" whose first block is the installed packages ("Installed
+/// packages", "Install plugin…", "No plugin packages installed.",
+/// `InstalledPluginSettings.svelte:40-45`), the built-ins under it. The
+/// card is capped 16px inside the window (`calc((100vh - 32px) / zoom)`:
+/// the WebView's y16-984 at 140%), not at 85% (the shell's y75-924).
+#[gpui_kit::test]
+fn the_plugins_dialog_lists_packages_first_under_one_plugins_section(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, Memory::default());
+    open(cx, &fx);
+    for zoom in [100f32, 140.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        fx.settle(cx);
+        let scale = zoom / 100.;
+        for (w, h) in [(1600f32, 1000f32), (1000., 600.)] {
+            let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+            vcx.simulate_resize(gpui_kit::size(gpui_kit::px(w), gpui_kit::px(h)));
+            fx.settle(cx);
+            let context = format!("{w}x{h} at {zoom}%");
+            let (card, search, header) = fx.with_window(cx, |win, _| {
+                (
+                    layout::Rect::of(win.find("plugins-dialog").bounds()),
+                    layout::Rect::of(win.find("plugins-search").bounds()),
+                    layout::Rect::of(win.find("plugins-header").bounds()),
+                )
+            });
+            assert!(
+                search.width() <= 220. * scale + 1.,
+                "{context}: the filter stops at 220px: {search:?}"
+            );
+            assert!(
+                card.height() <= h - 32. + 1. && card.y0 >= 16. - 1.,
+                "{context}: the card stays 16px inside the window: {card:?}"
+            );
+            // Its content outgrows a 600px window at 140%: the card stops
+            // at the window less 32px, past the 85% it stopped at before.
+            if zoom == 140. && h == 600. {
+                assert!(
+                    (card.height() - (h - 32.)).abs() <= 2.,
+                    "{context}: a tall card reaches the cap: {card:?}"
+                );
+            }
+            let surface = fx.with_window(cx, |win, _| {
+                layout::collect(
+                    win,
+                    "plugins header",
+                    &["plugins-header"],
+                    header,
+                    Axis::Y,
+                    |id| matches!(id, "plugins-search" | "plugins-close").then_some(Role::Item),
+                )
+            });
+            layout::assert_clean(&surface, &context);
+        }
+    }
+    let texts = fx.texts_in(cx, "plugins-body");
+    let at = |want: &str| {
+        texts
+            .iter()
+            .position(|t| t == want)
+            .unwrap_or_else(|| panic!("{want} in {texts:?}"))
+    };
+    let first_builtin = explorer_gpui::ui::plugins::built_ins()[0].name;
+    assert_eq!(at("Plugins"), 0, "the section title comes first: {texts:?}");
+    assert!(at("Installed packages") < at("Install plugin\u{2026}"));
+    assert!(at("Install plugin\u{2026}") < at(EMPTY));
+    assert!(
+        at(EMPTY) < at(first_builtin),
+        "packages before built-ins: {texts:?}"
+    );
+    assert!(!texts.contains(&"Built-in plugins".to_string()));
 }

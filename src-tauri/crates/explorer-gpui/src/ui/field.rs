@@ -51,6 +51,12 @@ pub enum Field {
     NewFolder,
     /// `window-tab-bar.css` `.tab-rename-input`.
     TabRename,
+    /// `SettingsDialog.svelte` `.settings-search` (the Settings filter).
+    SettingsSearch,
+    /// `KeybindingsSettings.svelte` `.search-input` (the shortcut search).
+    KeybindingsSearch,
+    /// `PluginsDialog.svelte` `.plugins-search` (the plugin filter).
+    PluginsSearch,
 }
 
 /// How a focused field shows its focus.
@@ -268,6 +274,30 @@ impl Field {
                 focus: Focus::None,
                 ..base
             },
+            // `padding: 5px 10px`, 13px, `--control-fill` inside
+            // `--control-stroke`, radius `--radius-sm`, focus accent,
+            // `::placeholder` `--text-tertiary` (`SettingsDialog.svelte:608-628`).
+            // The fill is the translucent token over the card it sits on,
+            // never composed over a ground of its own (`PX2-N18`).
+            Field::SettingsSearch => Look {
+                placeholder: Some(|t| t.text_tertiary),
+                pad: (5., 10.),
+                ..base
+            },
+            // `padding: 8px 12px`, 13px, focus accent, `::placeholder`
+            // `--text-tertiary` (`KeybindingsSettings.svelte:357-377`).
+            Field::KeybindingsSearch => Look {
+                placeholder: Some(|t| t.text_tertiary),
+                pad: (8., 12.),
+                ..base
+            },
+            // `padding: 6px 8px; font: inherit; font-size: 13px`, no
+            // `::placeholder` rule, `:focus-visible` a 2px outline 2px out
+            // (`PluginsDialog.svelte:49-50`).
+            Field::PluginsSearch => Look {
+                focus: Focus::Outline { offset: 2. },
+                ..base
+            },
         }
     }
 
@@ -324,7 +354,8 @@ impl Field {
 }
 
 /// The inputs drawn bare, without a [`TextField`] frame (the kit's editor
-/// at `appearance(false)` inside each surface's own chrome), by the
+/// at `appearance(false)` inside each surface's own chrome; the dialogs'
+/// framed filters are [`Field`]s), by the
 /// WebView class whose `::placeholder` colour each takes (`TXT-R3`). The
 /// tab search's (`WindowTabPicker.svelte:104`, `--text-secondary`) is the
 /// kit's muted colour already.
@@ -336,10 +367,6 @@ pub enum Prompt {
     Palette,
     /// `.search-input` (`OptionPicker.svelte:180-182`).
     OptionPicker,
-    /// `.settings-search` (`SettingsDialog.svelte:626-628`).
-    SettingsSearch,
-    /// `.search-input` (`KeybindingsSettings.svelte:375-377`).
-    KeybindingsSearch,
     /// Search in Files' query, `.search-input` (`ContentSearchDialog.svelte:440-442`).
     ContentSearch,
     /// Search in Files' result filter, `.filter-input`
@@ -349,8 +376,6 @@ pub enum Prompt {
     ScmFilter,
     /// `.commit-message` (`scm/ScmCommitPanel.svelte:172-174`).
     CommitMessage,
-    /// `.plugins-search` (`PluginsDialog.svelte:49-50`): no rule of its own.
-    PluginsSearch,
     /// The theme and layout pickers' `.search-input`
     /// (`ThemePicker.svelte:264-272`): no rule of its own.
     ThemePicker,
@@ -360,17 +385,14 @@ pub enum Prompt {
 }
 
 impl Prompt {
-    pub const ALL: [Prompt; 12] = [
+    pub const ALL: [Prompt; 9] = [
         Prompt::QuickOpen,
         Prompt::Palette,
         Prompt::OptionPicker,
-        Prompt::SettingsSearch,
-        Prompt::KeybindingsSearch,
         Prompt::ContentSearch,
         Prompt::ContentFilter,
         Prompt::ScmFilter,
         Prompt::CommitMessage,
-        Prompt::PluginsSearch,
         Prompt::ThemePicker,
         Prompt::Pill,
     ];
@@ -379,7 +401,7 @@ impl Prompt {
     /// `::placeholder` rule, else the engine's default ([`UA_PLACEHOLDER`]).
     pub fn placeholder(self, t: &ThemeTokens) -> Rgba {
         match self {
-            Prompt::PluginsSearch | Prompt::ThemePicker => UA_PLACEHOLDER,
+            Prompt::ThemePicker => UA_PLACEHOLDER,
             _ => t.text_tertiary,
         }
     }
@@ -807,16 +829,34 @@ pub fn pill(
         .border_1()
         .border_color(hsla(chrome.stroke))
         .when_some(chrome.glow, |d, glow| {
-            d.shadow(vec![BoxShadow {
-                color: hsla(glow),
-                offset: point(px(0.), px(0.)),
-                blur_radius: px(0.),
-                spread_radius: tk.px(2.),
-                inset: false,
-            }])
+            d.child(glow_ring(glow, b.radius, tk))
         })
         .text_size(tk.px(PILL_TEXT))
         .text_color(tk.c(|t| t.text_primary))
+}
+
+/// `box-shadow: 0 0 0 2px <glow>` round a pill with a 1px border whose
+/// corners are `radius` (KIT-A-R5). CSS paints an outer shadow only
+/// outside the border box; GPUI paints its shadows under the whole box,
+/// where the pill's translucent `:focus-within` fill let the accent
+/// through and tinted it. So the glow is a 2px ring just outside the
+/// border box, following its corners.
+fn glow_ring(glow: Rgba, radius: f32, tk: &Tokens) -> Div {
+    // Insets are from the padding box: past the 1px border, then 2px.
+    let reach = -tk.px(3.);
+    let ring = div()
+        .absolute()
+        .top(reach)
+        .left(reach)
+        .right(reach)
+        .bottom(reach)
+        .border(tk.px(2.))
+        .border_color(hsla(glow));
+    if radius >= 999. {
+        ring.rounded_full()
+    } else {
+        ring.rounded(tk.px(radius + 2.))
+    }
 }
 
 /// The address pill's inset top highlight (`.breadcrumbs-container`'s

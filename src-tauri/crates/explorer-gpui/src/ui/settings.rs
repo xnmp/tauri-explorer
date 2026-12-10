@@ -18,7 +18,7 @@ use crate::domain::settings::{
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
-use crate::ui::field::{prompt_placeholder, Prompt};
+use crate::ui::field::{Field, TextField};
 use crate::ui::slider::{Range, SliderEvent, SliderState};
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
@@ -100,47 +100,6 @@ pub(crate) fn dialog_title(title: &'static str, tk: &Tokens) -> Div {
         .text_color(tk.c(|t| t.text_primary))
         .child(title.test_text(title))
 }
-
-/// A filter field in the WebView's control chrome (`.settings-search`):
-/// 5px/10px padding, a 1px `--control-stroke` border that turns accent on
-/// focus, the `--control-fill` ground, 13px text and no focus ring
-/// (`outline: none`). The input draws nothing of its own; its placeholder
-/// is `prompt`'s colour.
-pub(crate) fn search_field(
-    input: &Entity<InputState>,
-    prompt: Prompt,
-    width: Option<f32>,
-    tk: &Tokens,
-    window: &Window,
-    cx: &mut App,
-) -> Div {
-    prompt_placeholder(input, prompt, tk, cx);
-    let focused = input.read(cx).focus_handle(cx).is_focused(window);
-    div()
-        .when_some(width, |d, w| d.w(tk.px(w)))
-        .when(width.is_none(), |d| d.flex_1().min_w(tk.px(120.)))
-        .px(tk.px(10.))
-        .py(tk.px(5.))
-        .rounded(tk.px(8.))
-        .border_1()
-        .border_color(if focused {
-            tk.c(|t| t.accent)
-        } else {
-            tk.c(|t| t.control_stroke.over(t.acrylic.over(t.background)))
-        })
-        .bg(tk.c(|t| t.control_fill.over(t.acrylic.over(t.background))))
-        .child(Styled::h(
-            Input::new(input)
-                .appearance(false)
-                .px(px(0.))
-                .py(px(0.))
-                .text_size(tk.px(13.)),
-            tk.px(SEARCH_LINE),
-        ))
-}
-
-/// A 13px input's `line-height: normal` in Inter (about 1.21).
-const SEARCH_LINE: f32 = 15.75;
 
 pub struct SettingsView {
     focus: FocusHandle,
@@ -480,7 +439,7 @@ impl SettingsView {
                     .px(px(0.))
                     .py(px(0.))
                     .text_size(tk.px(if wallpaper { 12. } else { 13. })),
-                tk.px(SEARCH_LINE),
+                tk.px(13. * crate::ui::field::NORMAL_LINE),
             ));
         // `.clear-btn`: clears the wallpaper and its blur.
         let clear = (wallpaper && !current.is_empty()).then(|| {
@@ -1401,9 +1360,15 @@ impl Render for SettingsView {
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))
                 .on_action(cx.listener(Self::on_run))
-                // `.dialog-header`
+                // `.dialog-header` (`SettingsDialog.svelte:593-628`): the
+                // title, the filter (`flex: 1; max-width: 200px; margin: 0
+                // 12px`) and the close button, the space left over split
+                // between them (`justify-content: space-between`), so the
+                // filter sits between the two, not against the button.
                 .child(
                     div()
+                        .id("settings-header")
+                        .test_support()
                         .flex()
                         .flex_none()
                         .items_center()
@@ -1414,19 +1379,10 @@ impl Render for SettingsView {
                         .border_color(tk.c(|t| t.divider.over(t.background)))
                         .child(dialog_title("Settings", &tk))
                         .child(
-                            div().flex_1().flex().justify_end().mx(tk.px(12.)).child(
-                                div()
-                                    .id("settings-filter")
-                                    .test_support()
-                                    .child(search_field(
-                                        &self.search,
-                                        Prompt::SettingsSearch,
-                                        Some(200.),
-                                        &tk,
-                                        window,
-                                        cx,
-                                    )),
-                            ),
+                            TextField::new("settings-filter", Field::SettingsSearch, &self.search)
+                                .flex_1()
+                                .max_w(tk.px(200.))
+                                .mx(tk.px(12.)),
                         )
                         .child(
                             close_button(

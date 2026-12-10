@@ -141,6 +141,9 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Securit
 explorer-platform = { path = "../explorer-platform", features = ["test-support", "e2e-renderer-recovery", "e2e-hooks"] }
 gpui-kit = { version = "=0.12.0", features = ["test-support"] }
 tempfile = "3"
+# `tests/common/sandbox.rs` points the XDG homes at private directories
+# before `main`, while the test binary has one thread.
+ctor = "1"
 # Parses fixtures into the mdast gpui-component's TextView hands the
 # Markdown preview's block hooks (ui::markdown tests).
 markdown = "1"

@@ -1,10 +1,16 @@
 //! Helpers shared by the headless UI suites.
+//!
+//! Including this module runs [`sandbox`]'s constructor before `main`: the
+//! binary gets private XDG homes in the temp directory, on its fixtures'
+//! filesystem, so nothing a test trashes can reach the user's trash. Any
+//! suite that can trash, delete or write user data must `mod common;`.
 
 pub mod ai;
 pub mod github;
 pub mod graph;
 pub mod layout;
 pub mod paint;
+pub mod sandbox;
 
 use std::time::Duration;
 

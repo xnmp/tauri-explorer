@@ -16,7 +16,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
@@ -34,40 +34,7 @@ use gpui_kit::{
 };
 use tempfile::TempDir;
 
-/// The private data home every test in this binary shares, under Cargo's
-/// per-target scratch directory (one per test process). It is set once,
-/// before any test touches the platform, so no test can reach the user's
-/// own trash. Integration tests run in their own process, so this binary's
-/// environment is its own.
-fn data_home() -> &'static Path {
-    static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-trash");
-        // Earlier runs' homes, unless their process is still running.
-        for stale in fs::read_dir(&base).into_iter().flatten().flatten() {
-            let pid = stale.file_name();
-            if !Path::new("/proc").join(&pid).exists() {
-                let _ = fs::remove_dir_all(stale.path());
-            }
-        }
-        let dir = base.join(std::process::id().to_string());
-        let _ = fs::remove_dir_all(&dir);
-        for (var, sub) in [
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_CACHE_HOME", "cache"),
-        ] {
-            let path = dir.join(sub);
-            fs::create_dir_all(&path).unwrap();
-            std::env::set_var(var, &path);
-        }
-        fs::canonicalize(dir.join("data")).unwrap()
-    })
-}
-
-fn home_trash() -> PathBuf {
-    data_home().join("Trash")
-}
+use common::sandbox::home_trash;
 
 struct Fixture {
     _dir: TempDir,
@@ -96,15 +63,12 @@ fn s(p: &Path) -> String {
     explorer_gpui::domain::wire::to_wire(p)
 }
 
-/// root/{alpha/, notes.txt, zeta.md}, in the same filesystem as the data
-/// home, so its trash is the home trash.
+/// root/{alpha/, notes.txt, zeta.md}, made like any suite's fixture: the
+/// shared sandbox (`tests/common/sandbox.rs`) keeps it on the private data
+/// home's filesystem, so its trash is the private home trash.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
-    let home = data_home();
     let serial = take_the_trash();
-    let dir = tempfile::Builder::new()
-        .prefix("files")
-        .tempdir_in(home.parent().unwrap())
-        .unwrap();
+    let dir = tempfile::Builder::new().prefix("files").tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
     fs::write(root.join("alpha/inner.txt"), "inner").unwrap();
@@ -307,6 +271,18 @@ fn the_bin_lets_go_of_the_folders_watch(cx: &mut TestAppContext) {
     wait_for(cx, &fx, "the folder to be watched again", |_, fx| {
         fx.watcher.live(&fx.root) == 1
     });
+}
+
+/// The guard for `docs/lessons/2022-gpui-tests-trash-topdir.md`: a
+/// fixture made like every suite's (plain `tempfile`) and trashed through
+/// the shell lands in the sandbox's private home trash, and no trash outside
+/// the sandbox (the user's own, the topdir trash of the fixture's volume or
+/// of `/tmp`'s) names it.
+#[gpui_kit::test]
+fn a_trashed_fixture_lands_in_the_private_home_trash_only(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("zeta.md"));
+    common::sandbox::assert_trashed_privately(&fx.root);
 }
 
 /// Delete moves the item into the XDG trash (not `remove`), with a

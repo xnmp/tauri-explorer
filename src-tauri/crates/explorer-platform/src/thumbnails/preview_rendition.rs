@@ -19,11 +19,12 @@
 //! `$HOME/**/*` does not match `~/.cache/...`.
 
 use super::{
-    check_image_file_size, decode_avif_frame, decode_image_ungated, decode_limits, diag,
+    check_image_file_size, decode_avif_bytes, decode_image_ungated, decode_limits, diag,
     generate_namespaced_cache_key, get_cache_dir, maybe_prune_with_budget, with_decode_gate,
     with_inflight_lock, write_file_atomic, PruneBudget,
 };
 use crate::error::AppError;
+use crate::image_crop::{avif_cicp_is_srgb, encode_avif_png, AvifPng};
 use image::codecs::jpeg::JpegDecoder;
 use image::codecs::png::{CompressionType, FilterType as PngFilter, PngDecoder, PngEncoder};
 use image::codecs::webp::WebPDecoder;
@@ -261,6 +262,27 @@ fn unpremultiply(image: &mut RgbaImage) {
     }
 }
 
+fn premultiply16(image: &mut image::ImageBuffer<image::Rgba<u16>, Vec<u16>>) {
+    for pixel in image.pixels_mut() {
+        let alpha = u64::from(pixel.0[3]);
+        for channel in &mut pixel.0[..3] {
+            *channel = ((u64::from(*channel) * alpha + 32_767) / 65_535) as u16;
+        }
+    }
+}
+
+fn unpremultiply16(image: &mut image::ImageBuffer<image::Rgba<u16>, Vec<u16>>) {
+    for pixel in image.pixels_mut() {
+        let alpha = u64::from(pixel.0[3]);
+        for channel in &mut pixel.0[..3] {
+            *channel = match alpha {
+                0 => 0,
+                _ => ((u64::from(*channel) * 65_535 + alpha / 2) / alpha).min(65_535) as u16,
+            };
+        }
+    }
+}
+
 /// The encoded rendition: JPEG for opaque images, PNG when any pixel is
 /// translucent so transparent images stay transparent.
 struct Encoded {
@@ -360,7 +382,9 @@ fn generate(
     if let (ImageFormat::Jpeg, Some(orientation)) = (header.format, header.orientation) {
         image.apply_orientation(orientation);
     }
-    store(image, header.icc_profile.as_deref(), cache_dir, cache_key)
+    let encoded = encode(&image, header.icc_profile.as_deref())?;
+    drop(image);
+    store(encoded, cache_dir, cache_key)
 }
 
 fn is_avif(path: &Path) -> bool {
@@ -375,7 +399,8 @@ fn is_avif(path: &Path) -> bool {
 /// a lossless PNG that photo-sized AVIFs push past its 32 MB cap. The bundled
 /// decoder the thumbnails use (first frame, orientation and aperture applied)
 /// renders it the same way in every webview. An animated sequence (None) stays
-/// the original so a webview that can play it still does.
+/// the original so a webview that can play it still does; the container is
+/// parsed first so such a sequence is never decoded here.
 fn generate_avif(
     source: &Path,
     max_edge: u32,
@@ -383,24 +408,92 @@ fn generate_avif(
     cache_key: &str,
 ) -> Result<Option<PathBuf>, AppError> {
     check_image_file_size(source)?;
-    let frame = decode_avif_frame(source)?;
-    if frame.frame_count > 1 {
+    let bytes = fs::read(source)?;
+    let metadata =
+        explorer_avif::probe(&bytes).map_err(|e| image_error("Failed to read AVIF header", e))?;
+    if metadata.frame_count > 1 {
         return Ok(None);
     }
-    let image = downscale(frame.image, max_edge);
-    let icc_profile = (!frame.icc_profile.is_empty()).then_some(frame.icc_profile.as_slice());
-    store(image, icc_profile, cache_dir, cache_key).map(Some)
+    let frame = decode_avif_bytes(&bytes)?;
+    drop(bytes);
+    let encoded = if frame.icc_profile.is_empty() && !avif_cicp_is_srgb(&metadata) {
+        encode_cicp_png(frame.image, &metadata, max_edge)?
+    } else {
+        let icc_profile = (!frame.icc_profile.is_empty()).then_some(frame.icc_profile.as_slice());
+        let image = downscale(frame.image, max_edge);
+        encode(&image, icc_profile)?
+    };
+    store(encoded, cache_dir, cache_key).map(Some)
 }
 
-/// Encodes `image` and writes it to the rendition cache atomically.
-fn store(
+/// An AVIF whose colour is signalled only by non-sRGB CICP (Display P3,
+/// BT.2020, PQ/HLG): an untagged JPEG would show it as sRGB, so the rendition
+/// is a PNG carrying the same cICP chunk the crop preview writes, keeping 16
+/// bits for a 10/12-bit source so HDR transfer curves do not band. Opaque
+/// sources are averaged straight (their alpha is constant) and drop the alpha
+/// channel only after the reduction, so no full-size copy is made.
+fn encode_cicp_png(
     image: DynamicImage,
-    icc_profile: Option<&[u8]>,
-    cache_dir: &Path,
-    cache_key: &str,
-) -> Result<PathBuf, AppError> {
-    let encoded = encode(&image, icc_profile)?;
-    drop(image);
+    metadata: &explorer_avif::Metadata,
+    max_edge: u32,
+) -> Result<Encoded, AppError> {
+    let (width, height) = fitted_size(image.width(), image.height(), max_edge);
+    let image = match image {
+        image if metadata.alpha_present == 0 => match image.thumbnail_exact(width, height) {
+            reduced @ DynamicImage::ImageRgba16(_) => {
+                DynamicImage::ImageRgb16(reduced.into_rgb16())
+            }
+            reduced => DynamicImage::ImageRgb8(reduced.into_rgb8()),
+        },
+        DynamicImage::ImageRgba16(mut rgba) => {
+            premultiply16(&mut rgba);
+            let mut reduced = image::imageops::thumbnail(&rgba, width, height);
+            drop(rgba);
+            unpremultiply16(&mut reduced);
+            DynamicImage::ImageRgba16(reduced)
+        }
+        image => downscale(image, max_edge),
+    };
+    let (color_type, bit_depth) = match &image {
+        DynamicImage::ImageRgb8(_) => (png::ColorType::Rgb, png::BitDepth::Eight),
+        DynamicImage::ImageRgba8(_) => (png::ColorType::Rgba, png::BitDepth::Eight),
+        DynamicImage::ImageRgb16(_) => (png::ColorType::Rgb, png::BitDepth::Sixteen),
+        DynamicImage::ImageRgba16(_) => (png::ColorType::Rgba, png::BitDepth::Sixteen),
+        _ => return Err(AppError::Other("Unexpected AVIF rendition layout".into())),
+    };
+    let format = AvifPng {
+        width: image.width(),
+        height: image.height(),
+        color_type,
+        bit_depth,
+        compression: Some(png::Compression::Fast),
+    };
+    let bytes = encode_avif_png(&format, metadata, &[], |stream| {
+        if bit_depth == png::BitDepth::Eight {
+            stream.write_all(image.as_bytes())?;
+            return Ok(());
+        }
+        // PNG samples are big-endian; convert one row at a time.
+        let row_bytes = image.width() as usize * usize::from(image.color().bytes_per_pixel());
+        for row in image.as_bytes().chunks(row_bytes) {
+            let be: Vec<u8> = row
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|sample| u16::from_ne_bytes(*sample).to_be_bytes())
+                .collect();
+            stream.write_all(&be)?;
+        }
+        Ok(())
+    })?;
+    Ok(Encoded {
+        bytes,
+        extension: "png",
+    })
+}
+
+/// Writes an encoded rendition to the cache atomically.
+fn store(encoded: Encoded, cache_dir: &Path, cache_key: &str) -> Result<PathBuf, AppError> {
     fs::create_dir_all(cache_dir)?;
     let path = cache_dir.join(format!("{cache_key}.preview.{}", encoded.extension));
     write_file_atomic(&path, &encoded.bytes)

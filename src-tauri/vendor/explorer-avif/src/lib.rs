@@ -91,6 +91,7 @@ extern "C" {
         crop: *const CropRect,
         output: *mut RawOutput,
     ) -> i32;
+    fn explorer_avif_probe(bytes: *const u8, size: usize, output: *mut RawOutput) -> i32;
     fn explorer_avif_decode_frame(
         bytes: *const u8,
         size: usize,
@@ -172,6 +173,23 @@ pub fn crop(bytes: &[u8], rect: CropRect) -> Result<Vec<u8>, String> {
 /// Recognizes both still AVIF and animated AVIS compatible file types.
 pub fn is_avif(bytes: &[u8]) -> bool {
     unsafe { explorer_avif_is_avif(bytes.as_ptr(), bytes.len()) != 0 }
+}
+
+/// Parses the container without decoding a frame. `width`/`height` are the
+/// presented size `decode_frame` would return (clean aperture applied, swapped
+/// by a 90/270 degree rotation), `depth` the coded depth; `frame_count`, CICP,
+/// alpha and sequence fields are filled as `decode_frame` fills them.
+pub fn probe(bytes: &[u8]) -> Result<Metadata, String> {
+    let mut output = Output(RawOutput::default());
+    // The input slice outlives the synchronous call; the bridge allocates
+    // nothing into the output on this path, and its free accepts that.
+    let success = unsafe { explorer_avif_probe(bytes.as_ptr(), bytes.len(), &mut output.0) };
+    if success == 0 {
+        return Err(unsafe { CStr::from_ptr(output.0.error.as_ptr()) }
+            .to_string_lossy()
+            .into_owned());
+    }
+    Ok(output.0.metadata)
 }
 
 /// RGBA samples retain the source depth. Depths above8 use native-endian u16

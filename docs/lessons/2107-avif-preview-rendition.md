@@ -26,6 +26,17 @@ one. Animated AVIF stays the original (a capable webview still plays it; the
 first-frame PNG fallback covers the rest). Fullscreen still upgrades to the
 original and keeps the rendition if that fails (`state/preview-resolution.ts`).
 
+**Review follow-ups:** a rendition must keep what the webview honoured on the
+original. Colour: an AVIF tagged by CICP alone (Display P3, BT.2020, PQ/HLG)
+would become an untagged, sRGB-looking JPEG, so unless its CICP is
+sRGB/unspecified it is cached as a PNG carrying the same cICP chunk
+(`image_crop::encode_avif_png`, shared with the crop preview; 16-bit for
+10/12-bit opaque sources). Metadata: the pane's resolution label reads
+`get_image_resolution`, which knew no AVIF, so it now parses the container
+(`explorer_avif::probe`, no frame decode) for the displayed size after clean
+aperture and rotation. The same probe lets `generate_avif` skip decoding an
+animated sequence it will not use.
+
 **Lesson:** when a format "works" on one surface through a backend decoder,
 a surface that hands the same file to the webview is untested on webviews
 without that codec. A fallback whose output is a lossless re-encode is bounded

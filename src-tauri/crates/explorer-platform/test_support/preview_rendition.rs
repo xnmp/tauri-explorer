@@ -663,3 +663,105 @@ fn a_corrupt_avif_is_an_error_not_a_rendition() {
     assert!(resolve_preview_image(&fx.path("broken.avif"), 1024, fx.cache.path()).is_err());
     assert!(fx.cache_entries().is_empty());
 }
+
+/// The cICP chunk of a PNG rendition, and its bit depth.
+fn png_cicp(path: &Path) -> (Option<png::CodingIndependentCodePoints>, png::BitDepth) {
+    let reader = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let info = reader.info();
+    (info.coding_independent_code_points, info.bit_depth)
+}
+
+/// #2107 review: an AVIF that signals BT.2020/PQ by CICP alone must not become
+/// an untagged JPEG (shown as sRGB). The rendition is a 16-bit PNG carrying the
+/// same cICP the webview would have honoured on the original.
+#[test]
+fn a_cicp_only_hdr_avif_keeps_its_colour_signalling() {
+    let fx = Fixture::new();
+    fs::copy(avif_fixture("image-crop-hdr.avif"), fx.path("hdr.avif")).unwrap();
+    let metadata = explorer_avif::probe(&fs::read(fx.path("hdr.avif")).unwrap()).unwrap();
+    assert_eq!(
+        (metadata.color_primaries, metadata.transfer_function),
+        (9, 16),
+        "fixture is BT.2020/PQ"
+    );
+
+    let path = rendition_path(&fx.resolve("hdr.avif", 1024).0);
+    assert_eq!(path.extension().unwrap(), "png", "{path:?}");
+    let (cicp, depth) = png_cicp(&path);
+    let cicp = cicp.expect("cICP chunk");
+    assert_eq!(
+        (
+            cicp.color_primaries,
+            cicp.transfer_function,
+            cicp.matrix_coefficients,
+            cicp.is_video_full_range_image
+        ),
+        (9, 16, 0, true)
+    );
+    assert_eq!(
+        depth,
+        png::BitDepth::Sixteen,
+        "12-bit PQ is not banded to 8"
+    );
+    let decoded = image::open(&path).unwrap();
+    assert_eq!(
+        (decoded.width(), decoded.height()),
+        (metadata.width, metadata.height)
+    );
+}
+
+/// The same signalling survives the downscale of a CICP-only AVIF.
+#[test]
+fn a_cicp_only_avif_rendition_is_fitted_and_tagged() {
+    let fx = Fixture::new();
+    fs::copy(
+        avif_fixture("image-crop-sixteen-bit.avif"),
+        fx.path("deep.avif"),
+    )
+    .unwrap();
+    let path = rendition_path(&fx.resolve("deep.avif", 256).0);
+    let (cicp, _) = png_cicp(&path);
+    let cicp = cicp.expect("cICP chunk");
+    assert_eq!((cicp.color_primaries, cicp.transfer_function), (9, 16));
+    let decoded = image::open(&path).unwrap();
+    assert!(decoded.width().max(decoded.height()) <= 256);
+}
+
+/// An AVIF with an ICC profile keeps it, alone: CICP is then not
+/// authoritative, and PNG 3 would let a cICP chunk override the profile.
+#[test]
+fn an_icc_tagged_avif_rendition_keeps_only_its_profile() {
+    let fx = Fixture::new();
+    fs::copy(avif_fixture("image-crop-static.avif"), fx.path("icc.avif")).unwrap();
+    let path = rendition_path(&fx.resolve("icc.avif", 1024).0);
+    // The fixture is translucent, so the rendition is a PNG.
+    let reader = png::Decoder::new(std::io::BufReader::new(fs::File::open(&path).unwrap()))
+        .read_info()
+        .unwrap();
+    assert!(reader.info().icc_profile.is_some(), "ICC kept");
+    assert!(reader.info().coding_independent_code_points.is_none());
+}
+
+#[test]
+fn only_srgb_or_unspecified_cicp_counts_as_srgb() {
+    let cicp = |color_primaries, transfer_function| explorer_avif::Metadata {
+        color_primaries,
+        transfer_function,
+        ..Default::default()
+    };
+    for (primaries, transfer) in [(1, 13), (2, 2), (1, 2), (2, 13), (0, 0)] {
+        assert!(
+            avif_cicp_is_srgb(&cicp(primaries, transfer)),
+            "{primaries}/{transfer}"
+        );
+    }
+    // Display P3, BT.2020 PQ/HLG, BT.709 transfer.
+    for (primaries, transfer) in [(12, 13), (9, 16), (9, 18), (1, 1)] {
+        assert!(
+            !avif_cicp_is_srgb(&cicp(primaries, transfer)),
+            "{primaries}/{transfer}"
+        );
+    }
+}

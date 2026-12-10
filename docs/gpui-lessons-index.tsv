@@ -361,7 +361,7 @@ L:807-macos-search-cache-retention-flake	lesson	807 — Isolate exact cache-reus
 L:809-windows-bounded-soak	lesson	809 — Keep bounded Windows soak evidence separate from long retention	Soak runner CI evidence	soak, Windows, qualification	N/A-INFRA	-	-	other
 L:817-linux-webkit-ipc-retention	lesson	#817: Linux child-window churn retained WebKit views	Wry GTK IPC strong capture leaks WebView	WebKit, leak, child window, descriptors	N/A-WEBVIEW	-	-	multi-window
 L:819-release-lockfile-version-drift	lesson	#819 — Release builds must keep the cross-platform Bun lockfile	Release workflow deleted bun.lock	lockfile, release, tauri version mismatch	N/A-INFRA	-	-	other
-L:821-html-web-document-icon	lesson	HTML web-document icons	html/htm/uppercase share one glyph	html, icon, uppercase, alias	RULE	HONOURED-UNTESTED	-	file-list-views
+L:821-html-web-document-icon	lesson	HTML web-document icons	html/htm/uppercase share one glyph	html, icon, uppercase, alias	RULE	HONOURED-TESTED	-	file-list-views
 L:822-installed-application-chooser	lesson	#822: installed application choice	GIO app chooser, stale-result guard, modal ownership	open with, GIO, desktop entry, chooser	RULE	HONOURED-TESTED	-	open-with
 L:823-video-frame-indicator	lesson	#823: video frames need an explicit type indicator	Play badge over video thumbnail frames	video, thumbnail, badge, tiles	RULE	HONOURED-TESTED	-	thumbnails
 L:828-config-watch-handover-test-race	lesson	#828: Observe the replacement source before judging watcher handover	Test waited on silence instead of source event	config watch, symlink, flaky test	N/A-INFRA	-	-	watcher-refresh

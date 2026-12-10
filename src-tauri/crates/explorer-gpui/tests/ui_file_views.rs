@@ -3473,3 +3473,74 @@ fn details_badges_a_copied_or_cut_entry_and_list_and_tiles_do_not(cx: &mut TestA
         "a cut entry keeps the badge"
     );
 }
+
+/// L:821 (`html-document-icons.spec`, Material): index.html, about.htm (a
+/// link) and UPPER.HTML draw the one web-document glyph in Details, List
+/// and Tiles, at least 16px and inside their row; script.js, scene.svg,
+/// notes.txt and a folder do not.
+#[gpui_kit::test]
+fn html_aliases_share_the_web_document_icon_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            for name in [
+                "index.html",
+                "UPPER.HTML",
+                "script.js",
+                "scene.svg",
+                "notes.txt",
+            ] {
+                fs::write(root.join(name), "x").unwrap();
+            }
+            fs::create_dir(root.join("Folder")).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(root.join("index.html"), root.join("about.htm")).unwrap();
+            #[cfg(not(unix))]
+            fs::write(root.join("about.htm"), "x").unwrap();
+        },
+        (1400., 800.),
+        |_| {},
+    );
+    let icons_in = |cx: &mut TestAppContext, name: &str| -> Vec<(Bounds<Pixels>, Bounds<Pixels>)> {
+        let row = SharedString::from(format!("entry-{}", s(&fx.root.join(name))));
+        let row_id = gpui_kit::ElementId::from(row);
+        let icon_id = gpui_kit::ElementId::from(SharedString::from("icon-html"));
+        with_window(cx, &fx, move |w, _| {
+            let snaps = gpui_kit::base::test_support::snapshots(w);
+            let row_bounds = snaps
+                .iter()
+                .find(|e| e.path().last() == Some(&row_id))
+                .map(|e| e.bounds());
+            snaps
+                .iter()
+                .filter(|e| {
+                    e.visible() && e.path().contains(&row_id) && e.path().last() == Some(&icon_id)
+                })
+                .filter_map(|e| Some((e.bounds(), row_bounds?)))
+                .collect()
+        })
+    };
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        for name in ["index.html", "about.htm", "UPPER.HTML"] {
+            let found = icons_in(cx, name);
+            assert_eq!(found.len(), 1, "{view:?} {name}");
+            let (icon, row) = found[0];
+            assert!(icon.size.width >= px(16.), "{view:?} {name}: {icon:?}");
+            assert!(
+                icon.left() >= row.left() - px(0.5)
+                    && icon.top() >= row.top() - px(0.5)
+                    && icon.right() <= row.right() + px(1.)
+                    && icon.bottom() <= row.bottom() + px(1.),
+                "{view:?} {name}: {icon:?} inside {row:?}"
+            );
+        }
+        for name in ["script.js", "scene.svg", "notes.txt", "Folder"] {
+            assert!(icons_in(cx, name).is_empty(), "{view:?} {name}");
+        }
+    }
+}

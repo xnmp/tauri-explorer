@@ -1952,11 +1952,63 @@ mod tests {
             frecency: 30,
         };
         assert_eq!(both.debug_lines(), ["130", "fuzzy:100", "frec:30"]);
-        // Ranking is unchanged: the hits are `search_all`'s, in order.
+    }
+
+    /// Orderings and totals worked out by hand from the WebView's
+    /// `scoreCommand` (`domain/command-score.ts`, frecency 0, no shortcuts):
+    /// label substring +100 and prefix +50, category +30, keyword +25, then
+    /// per token 5 per character of a label subsequence, else 10 for a
+    /// category or 8 for a keyword hit; ties keep registry order
+    /// (`CommandPalette.svelte:66-85`).
+    #[test]
+    fn palette_scores_and_order_follow_the_webviews_score_command() {
+        use CommandId::*;
+        let none = |_| None;
+        let ranked = |q: &str| -> Vec<(CommandId, u32)> {
+            search_scored(q, |_| true, none, &[])
+                .into_iter()
+                .map(|(hit, s)| match hit {
+                    Hit::Command(id) => (id, s.total),
+                    Hit::Extra(i) => panic!("extra {i}"),
+                })
+                .collect()
+        };
+        // "rename": 100 + 50 + 6 x 5.
+        assert_eq!(ranked("rename"), [(Rename, 180)]);
+        // "zoom": Zoom In/Out start with it (100 + 50 + 20); "Reset Zoom"
+        // only contains it (100 + 20). In and Out tie: registry order.
         assert_eq!(
-            hits.iter().map(|(h, _)| *h).collect::<Vec<_>>(),
-            search_all("rename", |_| true, none, &[])
+            ranked("zoom"),
+            [(ZoomIn, 170), (ZoomOut, 170), (ZoomReset, 120)]
         );
+        // "hidden": a substring of both labels, prefix of neither.
+        assert_eq!(
+            ranked("hidden"),
+            [(ToggleHidden, 130), (ToggleManuallyHidden, 130)]
+        );
+        // "new f": two tokens; "Focus Pane Down" holds both as label
+        // subsequences (n-e in "pane", w in "down"; f) but not the whole
+        // query: 15 + 5.
+        assert_eq!(
+            ranked("new f"),
+            [(NewFolder, 170), (NewFile, 170), (FocusPaneDown, 20)]
+        );
+        // "tab": "New Tab" contains it (100 + 15) and so does its keyword
+        // "open tab" (+25); the other tab labels only contain it (115);
+        // the rest hold t-a-b as a subsequence (15).
+        let tab = ranked("tab");
+        assert_eq!(
+            tab[..6],
+            [
+                (NewTab, 140),
+                (ToggleTabTitleGitRoot, 115),
+                (CloseTab, 115),
+                (RestoreClosedTab, 115),
+                (NextTab, 115),
+                (PrevTab, 115),
+            ]
+        );
+        assert!(tab[6..].iter().all(|(_, s)| *s == 15), "{tab:?}");
     }
 
     #[test]

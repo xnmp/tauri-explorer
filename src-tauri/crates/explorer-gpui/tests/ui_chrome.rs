@@ -1315,18 +1315,25 @@ fn quick_open_rows_box_and_debug_block_follow_the_webview(cx: &mut TestAppContex
             divider - top,
             header * z
         );
-        // A row is 61px unless its debug block is taller than the name
-        // and path: then 10px padding round the block.
+        // Row heights in window px, worked out from the CSS: a row is 61px
+        // (10 + 21 + 2 + 18 + 10), or with a four-line debug block 68.6px
+        // (10 + 13.2 + 3 x (1 + 10.8) + 10); 85.4 and 96.04 at 140%.
+        let (base, tall) = match zoom {
+            100 => (61.0, 68.6),
+            _ => (85.4, 96.04),
+        };
         let heights: Vec<f32> = (0..n)
-            .map(|k| {
-                let parts = debug_lines(cx, &fx, format!("quick-open-debug-{k}")).len();
-                assert!(parts >= 2, "{zoom}%: row {k}'s debug block");
-                61f32.max(20.0 + 13.2 + (parts - 1) as f32 * 11.8)
-            })
+            .map(
+                |k| match debug_lines(cx, &fx, format!("quick-open-debug-{k}")).len() {
+                    3 => base,
+                    4 => tall,
+                    parts => panic!("{zoom}%: row {k} has {parts} debug lines"),
+                },
+            )
             .collect();
         assert!(
-            heights.contains(&61.0) && heights.iter().any(|h| *h > 61.0),
-            "{zoom}%: the fixture has a three-line block and a taller one: {heights:?}"
+            heights.contains(&base) && heights.contains(&tall),
+            "{zoom}%: the fixture has a three-line block and a four-line one: {heights:?}"
         );
         let mut want = f32::from(b.rows[0].top());
         for (k, row) in b.rows.iter().enumerate() {
@@ -1335,11 +1342,11 @@ fn quick_open_rows_box_and_debug_block_follow_the_webview(cx: &mut TestAppContex
                 "{zoom}%: row {k} at {:?}, want {want} ({heights:?})",
                 row.top()
             );
-            want += heights[k] * z;
+            want += heights[k];
         }
         let rows: f32 = heights.iter().sum();
         assert!(
-            close(b.list.size.height, (16.0 + rows) * z, 0.75),
+            close(b.list.size.height, 16.0 * z + rows, 0.75),
             "{zoom}%: list {:?} for rows {heights:?}",
             b.list
         );
@@ -1372,6 +1379,163 @@ fn quick_open_rows_box_and_debug_block_follow_the_webview(cx: &mut TestAppContex
         cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
             .unwrap();
         settle(cx, &fx);
+    }
+}
+
+/// Opens the palette and gives it `n` Git targets, as a graph pane does
+/// (four rows per commit up to 50 commits, two per local branch and per
+/// stash, `Picker::set_git_targets`). Returns the picker and its row count.
+fn long_palette(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    n: usize,
+) -> (Entity<explorer_gpui::ui::picker::Picker>, usize) {
+    use explorer_gpui::domain::git_graph::{PaletteAction, PaletteTarget};
+    run(cx, fx, CommandId::CommandPalette);
+    let picker = cx.read_entity(&fx.ws, |ws, _| ws.picker().expect("open"));
+    let targets: Vec<PaletteTarget> = (0..n)
+        .map(|i| PaletteTarget {
+            id: format!("git.palette.jump.c{i:04}"),
+            label: format!("Git: Jump to Commit c{i:04}"),
+            action: PaletteAction::JumpToCommit(format!("c{i:04}")),
+        })
+        .collect();
+    picker.update(cx, |p, cx| {
+        p.set_git_targets(
+            explorer_gpui::domain::commands::Availability::default(),
+            targets,
+            cx,
+        )
+    });
+    settle(cx, fx);
+    let total = picker_labels(cx, fx).len();
+    (picker, total)
+}
+
+/// The picker rows drawn in the last frame, by index.
+fn built_rows(cx: &mut TestAppContext, fx: &Fixture, total: usize) -> Vec<(usize, Bounds<Pixels>)> {
+    cx.update_window(fx.handle, |_, w, _| {
+        (0..total)
+            .filter_map(|i| w.try_find(("picker-item", i)).map(|e| (i, e.bounds())))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// A palette over a graph pane can list thousands of rows; every frame
+/// (the caret's blink, a hover, a wheel step, the spinner) rebuilt all of
+/// them once the list stopped using `uniform_list` (batch PQO review). Only
+/// the rows in view and a few either side are built, and the rows in view
+/// stay right through the wheel, the scrollbar's thumb, the keyboard and a
+/// click.
+#[gpui_kit::test]
+fn a_long_palette_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.0;
+        let (picker, total) = long_palette(cx, &fx, 2000);
+        assert!(total > 2000, "{zoom}%: {total} rows");
+        let list = get(cx, &fx, "picker-list");
+        // 400px of 41px rows: ten in view and part of an eleventh, so twice
+        // that bounds the view and its overscan.
+        let bound = 22;
+        let covers = |built: &[(usize, Bounds<Pixels>)], y: Pixels| {
+            built.iter().any(|(_, b)| b.top() <= y && b.bottom() > y)
+        };
+        let check = |cx: &mut TestAppContext, what: &str| {
+            let built = built_rows(cx, &fx, total);
+            assert!(
+                built.len() <= bound,
+                "{zoom}%, {what}: {} rows built of {total}",
+                built.len()
+            );
+            for y in [list.top() + px(9. * z), list.bottom() - px(9. * z)] {
+                assert!(
+                    covers(&built, y),
+                    "{zoom}%, {what}: no row at y {y:?}: {:?}",
+                    built.iter().map(|(i, _)| *i).collect::<Vec<_>>()
+                );
+            }
+            built
+        };
+        let built = check(cx, "opened");
+        assert_eq!(built[0].0, 0, "{zoom}%: the first row");
+
+        // The keyboard: Up from the first row wraps to the last.
+        cx.update_window(fx.handle, |_, w, cx| w.press("up", cx))
+            .unwrap();
+        settle(cx, &fx);
+        let built = check(cx, "Up to the last row");
+        let last = built
+            .iter()
+            .find(|(i, _)| *i == total - 1)
+            .expect("last built");
+        assert!(
+            last.1.bottom() <= list.bottom() + px(0.5),
+            "{zoom}%: {last:?}"
+        );
+
+        // The scrollbar: drag the thumb from the bottom to the top.
+        let x = list.right() - px(4. * z);
+        common::drag(
+            cx,
+            fx.handle,
+            point(x, list.bottom() - px(12. * z)),
+            point(x, list.top() - px(200.)),
+        );
+        settle(cx, &fx);
+        let built = check(cx, "thumb dragged to the top");
+        assert_eq!(built[0].0, 0, "{zoom}%: back at the first row");
+
+        // The wheel: half way down.
+        let by = 1000.0 * 41.0 * z;
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.scroll(
+                "picker-scroll",
+                gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-by))),
+                cx,
+            )
+        })
+        .unwrap();
+        settle(cx, &fx);
+        let built = check(cx, "wheel");
+        let (mid, _) = built
+            .iter()
+            .copied()
+            .find(|(_, b)| b.top() > list.top() + px(41. * z))
+            .expect("a row in view");
+        assert!((990..1010).contains(&mid), "{zoom}%: row {mid} at the top");
+
+        // A click on a row built after the scroll runs that row.
+        let ran = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let rec = ran.clone();
+        cx.update(|cx| {
+            cx.subscribe(
+                &picker,
+                move |_, e: &explorer_gpui::ui::picker::PickerEvent, _| {
+                    rec.borrow_mut().push(e.clone())
+                },
+            )
+            .detach()
+        });
+        let label = picker_labels(cx, &fx)[mid].clone();
+        cx.update_window(fx.handle, |_, w, cx| w.click(("picker-item", mid), cx))
+            .unwrap();
+        settle(cx, &fx);
+        let commit = label.rsplit(' ').next().unwrap().to_string();
+        assert_eq!(
+            ran.borrow().as_slice(),
+            [explorer_gpui::ui::picker::PickerEvent::RunGitTarget(
+                explorer_gpui::domain::git_graph::PaletteAction::JumpToCommit(commit)
+            )],
+            "{zoom}%: clicked {label}"
+        );
+        if cx.read_entity(&fx.ws, |ws, _| ws.picker().is_some()) {
+            cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+                .unwrap();
+            settle(cx, &fx);
+        }
     }
 }
 

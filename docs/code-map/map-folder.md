@@ -1591,6 +1591,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src/domain/refresh.rs` — `Cadence`: WHEN a watcher rescan of a pane's folder runs (port of `state/refresh-manager.ts`: 150 ms debounce fixed by the first event, 2 s minimum interval, one in flight + one pending, slow-listing backoff to 8 s).
 - `src/domain/removable_drive.rs` — the pane's remembered removable drive (`domain/drives.ts` `nextRemovableRoot`, `ExplorerPane.svelte`): `drive_state` folds the listed path over the platform drives and reports the drive-gone state ("Removable drive removed", `windows-fixes.spec.ts`).
 - `src/domain/row_thumbnails.rs` — row thumbnails in Details and List (#1465, `domain/row-thumbnails.ts`): `RowMetrics` (32→58px Details rows, 30→62px List slots with 58px entries, 48px icon box) and `wants_thumbnail` (image files only).
+- `src/domain/row_window.rs` — rows of mixed fractional heights (`Rows`): tops, the rows a scrolled viewport meets plus overscan (`window`); the palette and Quick Open build only those (batch PQO).
 - `src/domain/selection.rs` — click/modifier selection model keyed by wire path.
 - `src/domain/settings.rs` — `Settings` (WebView `settings.json` keys, sanitize) and the Settings dialog rows: `SettingKey`, controls, sections, WebView labels, pure `with`/`get`, search matching.
 - `src/domain/special_folders.rs` — special-folder kinds ported from `special-folders.ts` (names, hues, GVfs Drive roots, Drive palette), bundled `icons/folder-glyphs/*.svg`, bottom-left badge boxes and the badge SVG fragment.

@@ -15,6 +15,7 @@ use crate::domain::commands::{self, spec, Availability, CommandId, Hit};
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
 use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEntry};
+use crate::domain::row_window::Rows;
 use crate::domain::tile_motion::reveal_target;
 use crate::domain::{paths, wire};
 use crate::model::quick_open;
@@ -594,31 +595,41 @@ impl Picker {
         cx.stop_propagation();
     }
 
-    /// Each row's height in design px: palette rows are one line (10px +
-    /// 21px + 10px); Quick Open rows stack the name over its path, and
-    /// grow with a debug block taller than that ([`quick_open_row`]).
-    fn row_heights(&self, cx: &App) -> Vec<f32> {
+    /// The rows in design px: palette rows are one line (10px + 21px +
+    /// 10px); Quick Open rows stack the name over its path, and grow with
+    /// a debug block taller than that ([`quick_open_row`]).
+    fn rows(&self, cx: &App) -> Rows {
         let debug = AppState::get(cx).settings.quick_open_debug;
-        self.items
+        let heights: Vec<f32> = self
+            .items
             .iter()
             .map(|item| match item {
                 Item::Path(hit) if debug => quick_open_row(Some(ranking::debug_lines(hit).len())),
                 Item::Path(_) => quick_open_row(None),
                 _ => PALETTE_ROW,
             })
-            .collect()
+            .collect();
+        Rows::new(&heights)
+    }
+
+    /// The list's scroll top in design px, clamped as layout clamps it (a
+    /// wheel step past the end, or rows that went away, leave the offset
+    /// beyond the content until the next layout).
+    fn scroll_top(&self, rows: &Rows, z: f32) -> f32 {
+        let content = rows.total() + 2.0 * LIST_PADDING;
+        let max = (content - content.min(LIST_MAX)).max(0.0);
+        (-f32::from(self.scroll.offset().y) / z).clamp(0.0, max)
     }
 
     /// `element.scrollIntoView({ block: "nearest" })` on the highlighted
     /// row: the least scroll that shows it, in design px at the zoom.
     fn reveal_selected(&mut self, cx: &App) {
         let z = Tokens::get(cx).scale;
-        let heights = self.row_heights(cx);
-        let rows: f32 = heights.iter().sum();
-        let view = (rows + 2.0 * LIST_PADDING).min(LIST_MAX);
-        let current = -f32::from(self.scroll.offset().y) / z;
-        let top = LIST_PADDING + heights[..self.selected].iter().sum::<f32>();
-        let bottom = top + heights.get(self.selected).copied().unwrap_or_default();
+        let rows = self.rows(cx);
+        let view = (rows.total() + 2.0 * LIST_PADDING).min(LIST_MAX);
+        let current = self.scroll_top(&rows, z);
+        let top = LIST_PADDING + rows.top(self.selected);
+        let bottom = LIST_PADDING + rows.bottom(self.selected);
         if let Some(to) = reveal_target(current, view, top, bottom) {
             let x = self.scroll.offset().x;
             self.scroll.set_offset(point(x, px(-to * z)));
@@ -644,6 +655,7 @@ impl Picker {
             .group("picker-row")
             .w_full()
             // A share of the column's one authored height (`PX2-N4`).
+            .flex_none()
             .h(relative(share))
             .flex()
             .items_center()
@@ -897,6 +909,8 @@ pub fn quick_open_row(lines: Option<usize>) -> f32 {
     let block = lines.map_or(0.0, |n| 13.2 + n.saturating_sub(1) as f32 * (10.8 + 1.0));
     QUICK_OPEN_ROW.max(block + 20.0)
 }
+/// Rows built past each edge of the view.
+const OVERSCAN: usize = 3;
 /// `.search-container { padding: 16px }`.
 const HEADER_PADDING: f32 = 16.0;
 
@@ -1051,8 +1065,8 @@ impl Render for Picker {
         // holds the list and its 8px padding, which scroll together. An
         // overflowing list reserves the 8px scrollbar gutter (WebKitGTK's
         // scrollbars are not overlays, `PX2-N6`).
-        let heights = self.row_heights(cx);
-        let rows_h: f32 = heights.iter().sum();
+        let rows = self.rows(cx);
+        let rows_h = rows.total();
         let content_h = rows_h + 2.0 * LIST_PADDING;
         let list_h = content_h.min(LIST_MAX);
         let gutter = if content_h > LIST_MAX {
@@ -1069,10 +1083,25 @@ impl Render for Picker {
         // CSS zoom scales viewport units too, so at 140% the box sits 21%
         // of the window down (#2022: the capture measured ~210px of 1000).
         let top = window.viewport_size().height * top_offset(tk.scale);
-        let rows: Vec<AnyElement> = heights
-            .iter()
-            .enumerate()
-            .map(|(ix, h)| self.render_item(ix, h / rows_h, &tk, cx))
+        // Only the rows in view and `OVERSCAN` either side are built; the
+        // rest are two spacers. Every box is a share of the column's one
+        // authored height, so the edges stay where WebKit puts them
+        // (`PX2-N4`) and a frame costs the view, not the list (batch PQO
+        // review: 2,000 rows cost ~85ms a frame in a debug build).
+        let shown = rows.window(
+            self.scroll_top(&rows, tk.scale) - LIST_PADDING,
+            list_h,
+            OVERSCAN,
+        );
+        let share = |h: f32| relative(if rows_h > 0.0 { h / rows_h } else { 0.0 });
+        let above = div().flex_none().h(share(rows.top(shown.start)));
+        let below = div().flex_none().h(share(rows_h - rows.top(shown.end)));
+        let built: Vec<AnyElement> = shown
+            .clone()
+            .map(|ix| {
+                let h = rows.bottom(ix) - rows.top(ix);
+                self.render_item(ix, h / rows_h, &tk, cx)
+            })
             .collect();
         let shadow = BoxShadow {
             color: black().opacity(0.25),
@@ -1229,6 +1258,7 @@ impl Render for Picker {
                                 .child(
                                     div()
                                         .id("picker-scroll")
+                                        .test_support()
                                         .size_full()
                                         .overflow_y_scroll()
                                         .track_scroll(&self.scroll)
@@ -1247,7 +1277,9 @@ impl Render for Picker {
                                                         .h(tk.px(rows_h))
                                                         .flex()
                                                         .flex_col()
-                                                        .children(rows),
+                                                        .child(above)
+                                                        .children(built)
+                                                        .child(below),
                                                 ),
                                         ),
                                 )

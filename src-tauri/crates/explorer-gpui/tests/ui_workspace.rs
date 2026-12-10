@@ -294,6 +294,61 @@ fn a_busy_folder_is_rescanned_at_most_every_two_seconds(cx: &mut TestAppContext)
 /// A change during a rescan that is still listing is not lost: it leaves
 /// one pending rescan, which runs after the first lands and the minimum
 /// interval passes (`7abe389c5`; listings here take 1 s of fake time).
+/// A folder is watched before it is read, as the WebView's
+/// `resolve_observed_directory_for_pane` (`dir_listing.rs`; `pane-watch.ts`
+/// holds what arrives meanwhile): a file made after the read but before
+/// the listing lands is announced, and a rescan after it lists it (PV-a2
+/// review round 2).
+#[gpui_kit::test]
+fn a_change_while_a_folder_is_first_read_is_picked_up(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_millis(1000));
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    // alpha has been read and its listing is on its way.
+    fs::write(alpha.join("late.log"), "x").unwrap();
+    assert_eq!(
+        fx.watcher.changed(&alpha),
+        1,
+        "alpha is watched while it is read"
+    );
+    // The debounce lapses while the first read is still landing: it waits.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(800));
+    settle(cx, &fx);
+    let first = names(cx, &fx);
+    assert!(
+        first.is_empty(),
+        "the first read landed with what it read: {first:?}"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    assert_eq!(names(cx, &fx), vec!["late.log".to_string()]);
+}
+
+/// A folder that stays quiet while it is first read is read once
+/// (`directory-listing-handoff.spec.ts`, "uses one foreground scan").
+#[gpui_kit::test]
+fn a_quiet_folder_is_read_once(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_millis(1000));
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert!(pane(cx, &fx, |st| st.is_loading()), "alpha is being read");
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    for _ in 0..3 {
+        assert!(
+            !pane(cx, &fx, |st| st.is_loading()),
+            "no second read follows"
+        );
+        cx.executor().advance_clock(Duration::from_millis(500));
+        settle(cx, &fx);
+    }
+}
+
 #[gpui_kit::test]
 fn a_change_during_a_slow_rescan_is_picked_up_after_it(cx: &mut TestAppContext) {
     let fx = fixture(cx);

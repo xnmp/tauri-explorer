@@ -450,7 +450,9 @@ pub struct PaneView {
     /// The editor whose rename or create is running off the UI thread
     /// (each editor is its own `InputState` entity).
     committing: Option<EntityId>,
-    _watch: Option<(crate::model::watch::WatchGuard, Task<()>)>,
+    /// The folder watched, its watch and the task hearing it: registered
+    /// before the folder is read (`Self::watch`).
+    _watch: Option<(String, crate::model::watch::WatchGuard, Task<()>)>,
     /// Badges, the repository watch and the SCM panel.
     git: git::PaneGit,
     /// A row, status row, card or panel took the current press, so the
@@ -771,6 +773,11 @@ impl PaneView {
             self.cadence.1.covered();
             self.refresh_timer = None;
         }
+        // Watched before it is read, as the WebView observes a folder before
+        // scanning it (`resolve_observed_directory_for_pane`): a change
+        // between the read and the listing landing is heard, held while
+        // the load runs and rescanned after it (`serve_held_changes`).
+        self.watch(&path, cx);
         let fall_back = origin != LoadOrigin::Navigate;
         let scan_path = path.clone();
         let latency = AppState::get(cx).listing_latency;
@@ -833,9 +840,9 @@ impl PaneView {
                     this.repo_root = root.map(|r| (path.clone(), r));
                     this.sync_peek(cx);
                     this.resolve_pending_select();
+                    this.serve_held_changes(cx);
                     if entered {
                         this.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
-                        this.watch(&path, cx);
                         if let Some(listed) =
                             this.state.listing().map(|l| l.path_wire().to_string())
                         {
@@ -850,7 +857,15 @@ impl PaneView {
         cx.notify();
     }
 
+    /// Watches `path` unless it is watched already.
     fn watch(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self
+            ._watch
+            .as_ref()
+            .is_some_and(|(watched, ..)| watched == path)
+        {
+            return;
+        }
         self._watch = None;
         let watcher = AppState::get(cx).watcher.clone();
         let Some((guard, mut rx)) = watcher.watch(&native(path)) else {
@@ -868,7 +883,20 @@ impl PaneView {
                 }
             }
         });
-        self._watch = Some((guard, task));
+        self._watch = Some((path.to_string(), guard, task));
+    }
+
+    /// Changes heard while a load ran wait for it (`schedule_refresh`), so a
+    /// rescan never supersedes the read in flight; once it lands they are
+    /// rescanned.
+    fn serve_held_changes(&mut self, cx: &mut Context<Self>) {
+        if self.refresh_timer.is_some() || !self.cadence.1.ready() {
+            return;
+        }
+        let now = cx.background_executor().now();
+        if let Some(delay) = self.cadence.1.request(now) {
+            self.schedule_refresh(delay, cx);
+        }
     }
 
     /// A change in `dir`, as the watcher saw it. The cadence decides when the
@@ -890,7 +918,7 @@ impl PaneView {
             timer.await;
             this.update(cx, |this, cx| {
                 this.refresh_timer = None;
-                if this.cadence.1.ready() {
+                if this.cadence.1.ready() && !this.state.is_loading() {
                     let request = this.state.reload();
                     let now = cx.background_executor().now();
                     this.cadence.1.start(request.ticket, now);

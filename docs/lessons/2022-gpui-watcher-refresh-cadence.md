@@ -58,3 +58,18 @@ Review follow-up (2026-12-06):
 Process note: revert checks must restore from a backup copy, never with
 `git checkout -- <file>`. Checkout throws away the uncommitted fix along
 with the temporary revert.
+
+## Watch before the first read (PV-a2 review round 2)
+
+The pane used to read a folder and register its watch only once the
+listing had landed. A file made between the read and the registration was
+in neither, and nothing ever listed it. The WebView observes first and
+scans second (`resolve_observed_directory_for_pane` in `dir_listing.rs`;
+`pane-watch.ts` holds changes that arrive meanwhile). The pane now does
+the same: `load` registers the watch (a no-op when that folder is already
+watched) before it spawns the scan. A change heard while any load runs
+waits for it, because a scheduled rescan does not start while the pane is
+loading. Once the listing lands, `serve_held_changes` rescans. A quiet
+folder is read once. The tests are in `tests/ui_workspace.rs`:
+`a_change_while_a_folder_is_first_read_is_picked_up` and
+`a_quiet_folder_is_read_once`.

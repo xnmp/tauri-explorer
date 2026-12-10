@@ -403,7 +403,7 @@ all: plugin file views in the View section and lineage options (ADR 0033,
 | `cross-device-move-history.spec.ts` | Partial | ui_history::a_move_across_filesystems_is_undone (a file to /dev/shm and back); the folder case is untested |
 | `directory-identity.spec.ts` | Partial | Wire-path identity covered; shared pane identity/watch registration not |
 | `directory-listing-errors.spec.ts` | Partial | "Unable to access folder" state with Go back; untested in GPUI suite |
-| `directory-listing-handoff.spec.ts` | Partial | watched_folder_refreshes_after_a_debounced_change; first-scan handoff not covered |
+| `directory-listing-handoff.spec.ts` | Ported | watched_folder_refreshes_after_a_debounced_change, a_change_while_a_folder_is_first_read_is_picked_up, a_quiet_folder_is_read_once (PV-a2 review round 2: watched before it is read) |
 | `directory-watch-lifetime.spec.ts` | Partial | Directory watcher exists; lease reclamation across windows not applicable |
 | `directory-watch-recovery.spec.ts` | Partial | Watcher refresh exists; recreated-directory reattach unverified |
 | `empty-folder-move.spec.ts` | Ported (`ui_file_views::a_move_clears_the_destination_cue_and_marks_the_emptied_source`, `ui_workspace::a_folder_stops_looking_empty_once_the_app_copies_into_it`) | The app's transfers invalidate the lazy empty probe of the folders they touch (epochs in `resolutions::contents_changed`) |

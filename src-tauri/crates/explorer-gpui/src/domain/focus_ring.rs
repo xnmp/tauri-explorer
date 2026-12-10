@@ -59,6 +59,14 @@ impl RowFocusRing {
         self.visible && self.row_focused
     }
 
+    /// The browser's `:focus-visible` modality on its own: a key press sets
+    /// it and only a pointer press clears it (a pointer move does not).
+    /// Buttons and separators the keyboard focused draw their ring while it
+    /// holds.
+    pub fn keyboard_modality(self) -> bool {
+        self.keyboard
+    }
+
     /// Any key press, wherever focus is: the modality only. Keys typed into
     /// the palette do not light a row until focus comes back to it.
     pub fn key_press(self) -> Self {

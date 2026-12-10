@@ -83,7 +83,8 @@ pub enum CommandId {
     ToggleTheme,
     SwitchTheme,
     SwitchLayout,
-    SetListViewColumns,
+    SetListColumns,
+    SetTileSize,
     ToggleFloatingIslands,
     ToggleCompact,
     ToggleIntegratedTitleBar,
@@ -707,9 +708,17 @@ pub const COMMANDS: &[CommandSpec] = &[
     // Classic List only: Folder Peek's column flow sizes itself from the
     // pane height (`view-commands.ts`, `when: !settingsStore.folderPeek`).
     cmd!(
-        SetListViewColumns,
+        SetListColumns,
         "view.setListColumns",
         "Set List View Column Count",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SetTileSize,
+        "view.setTileSize",
+        "Tile View: Set Size",
         View,
         None,
         []
@@ -1247,9 +1256,6 @@ pub struct Availability {
     pub address_bar_hidden: bool,
     /// The active pane can peek (Folder Peek on, a plain folder).
     pub peek_enabled: bool,
-    /// The `folderPeek` setting: on, List is the column flow and has no
-    /// column count to set.
-    pub folder_peek_on: bool,
     /// The active pane's cursor has a folder to peek or a peek to close.
     pub peek_target: bool,
     /// Escape would close a peek: the cursor sits inside one
@@ -1277,6 +1283,9 @@ pub struct Availability {
     pub crop_target: bool,
     /// Native window translucency is offered on this platform (macOS/Windows 11).
     pub translucency_available: bool,
+    /// The `folderPeek` setting: its column flow sizes itself, so the
+    /// classic List's column count is not offered.
+    pub folder_peek: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -1295,6 +1304,9 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.git_graph_enabled
     } else if id == CommandId::ToggleTranslucency {
         ctx.translucency_available
+    } else if id == CommandId::SetListColumns {
+        // `when: !settingsStore.folderPeek`.
+        !ctx.folder_peek
     } else if matches!(
         id,
         CommandId::ToggleTerminal | CommandId::InsertPathsIntoTerminal
@@ -1345,8 +1357,6 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.peek_enabled
     } else if id == CommandId::CropImage {
         ctx.crop_target
-    } else if id == CommandId::SetListViewColumns {
-        !ctx.folder_peek_on
     } else {
         true
     }
@@ -1769,6 +1779,21 @@ mod tests {
             ..fresh
         };
         assert!(!available(CommandId::ClearSelection, peekable));
+    }
+
+    /// `view.setListColumns` `when: !settingsStore.folderPeek`; the tile
+    /// size picker is always offered.
+    #[test]
+    fn the_list_column_count_is_offered_only_without_folder_peek() {
+        let classic = Availability::default();
+        let peek = Availability {
+            folder_peek: true,
+            ..classic
+        };
+        assert!(available(CommandId::SetListColumns, classic));
+        assert!(!available(CommandId::SetListColumns, peek));
+        assert!(available(CommandId::SetTileSize, peek));
+        assert!(available(CommandId::SetTileSize, classic));
     }
 
     #[test]

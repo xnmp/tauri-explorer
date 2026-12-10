@@ -120,6 +120,25 @@ fn with_window<R>(
     cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
 }
 
+/// One raw key press (`down`, `held` for an auto-repeat) or release, as
+/// the platform sends them; `keys` only presses.
+fn key_event(cx: &mut TestAppContext, fx: &Fixture, down: bool, key: &'static str, held: bool) {
+    let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+    with_window(cx, fx, move |w, cx| {
+        let event = if down {
+            gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            })
+        } else {
+            gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke })
+        };
+        w.dispatch_event(event, cx);
+    });
+    settle(cx, fx);
+}
+
 fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
     cx.simulate_keystrokes(fx.handle, keystrokes);
     settle(cx, fx);
@@ -547,8 +566,17 @@ fn the_zoom_bar_buttons_work_from_the_keyboard(cx: &mut TestAppContext) {
     keys(cx, &fx, "enter");
     let once = label(cx, &fx);
     assert!(once > fit, "Enter pressed it: {fit}% to {once}%");
-    keys(cx, &fx, "space");
-    assert!(label(cx, &fx) > once, "and Space");
+    key_event(cx, &fx, false, "enter", false);
+    assert_eq!(label(cx, &fx), once, "Enter's release presses nothing");
+    // Space presses once, on its release, however long it is held.
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, true, "space", true);
+    assert_eq!(label(cx, &fx), once, "Space's press only arms it");
+    key_event(cx, &fx, false, "space", false);
+    let twice = label(cx, &fx);
+    assert!(twice > once, "and Space's release");
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(label(cx, &fx), twice, "once");
     assert!(
         shown(cx, &fx, "preview-pane"),
         "Space did not close the preview"
@@ -556,4 +584,32 @@ fn the_zoom_bar_buttons_work_from_the_keyboard(cx: &mut TestAppContext) {
     focus(cx, HtmlControl::Fit);
     keys(cx, &fx, "enter");
     assert_eq!(label(cx, &fx), fit, "Fit from the keyboard");
+}
+
+/// Review round 5: Space armed on Zoom In, focus away and back, then its
+/// release presses nothing (the button left `:active` on the blur;
+/// `ButtonKeys::focus`).
+#[gpui_kit::test]
+fn a_space_armed_on_a_blurred_zoom_button_presses_nothing(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::html::HtmlControl;
+    let fx = fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "wi");
+    let fit = label(cx, &fx);
+    let focus = |cx: &mut TestAppContext, control| {
+        let preview = fx.ws.read_with(cx, |ws, _| ws.preview().clone());
+        with_window(cx, &fx, |w, cx| {
+            preview.update(cx, |p, cx| p.focus_html_control(control, w, cx))
+        });
+        settle(cx, &fx);
+    };
+    focus(cx, HtmlControl::ZoomIn);
+    key_event(cx, &fx, true, "space", false);
+    focus(cx, HtmlControl::Fit);
+    focus(cx, HtmlControl::ZoomIn);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(label(cx, &fx), fit, "the blur disarmed Zoom In");
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    assert!(label(cx, &fx) > fit, "a fresh Space presses it");
 }

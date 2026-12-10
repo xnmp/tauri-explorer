@@ -1434,3 +1434,91 @@ fn the_hover_pill_follows_the_layout(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Review round 4: the section stop's ring is `:focus-visible`'s inset
+/// outline on the pane's box (`outline-offset: -2px`), so it follows the
+/// box's corners: a split pane's own radius (`--layout-radius`: 14px in
+/// Floating Islands, 8px in Soft Cards, none in Default), and a lone
+/// pane's square corners as the pane container's rounded clip cuts them
+/// (its radius less its 1px border). The ring covers the box to its outer
+/// edge, border included.
+#[gpui_kit::test]
+fn the_section_ring_follows_the_pane_boxs_corners(cx: &mut TestAppContext) {
+    for (layout, lone, split) in [
+        (DEFAULT_ID, 0.0, 0.0),
+        (FLOATING_ISLANDS_ID, 13.0, 14.0),
+        ("soft-cards", 7.0, 8.0),
+    ] {
+        for is_split in [false, true] {
+            let tag = format!("{layout}, split {is_split}");
+            let fx = fixture(cx, 1200., layout);
+            // The keyboard starts on a list (a split's new pane holds it).
+            if is_split {
+                run(cx, &fx, CommandId::SplitRight);
+            } else {
+                click(cx, &fx, entry(&fx, "notes.md"));
+            }
+            for _ in 0..8 {
+                if find(cx, &fx, "pane-section-ring").is_some() {
+                    break;
+                }
+                cx.simulate_keystrokes(fx.handle, "tab");
+                settle(cx, &fx);
+            }
+            let ring = find(cx, &fx, "pane-section-ring")
+                .unwrap_or_else(|| panic!("{tag}: Tab reaches the section stop"));
+            let pane_box = if is_split {
+                ["pane-frame-1", "pane-frame-2"]
+                    .into_iter()
+                    .filter_map(|id| find(cx, &fx, id))
+                    .find(|b| b.contains(&ring.center()))
+                    .unwrap_or_else(|| panic!("{tag}: the ring is in a pane"))
+            } else {
+                get(cx, &fx, "explorer-pane")
+            };
+            assert!(
+                near(ring.left(), f32::from(pane_box.left()))
+                    && near(ring.top(), f32::from(pane_box.top()))
+                    && near(ring.right(), f32::from(pane_box.right()))
+                    && near(ring.bottom(), f32::from(pane_box.bottom())),
+                "{tag}: the ring covers the pane box: {ring:?} vs {pane_box:?}"
+            );
+            let (painted, scale) = quads(cx, &fx);
+            let device = |v: Pixels| (f32::from(v) * scale).round();
+            let focus = cx.read(|cx| ui::theme::hsla(ui::theme::Tokens::get(cx).t.focus_stroke));
+            // GPUI paints a border-only box as masked pieces of one quad.
+            let quad = painted
+                .iter()
+                .rev()
+                .find(|q| {
+                    let colour = if q.border_widths.top.0 > 0.0 {
+                        q.border_color
+                    } else {
+                        q.background.as_solid().unwrap_or_default()
+                    };
+                    common::paint::same(colour, focus)
+                        && q.bounds.origin.x.0.round() == device(ring.origin.x)
+                        && q.bounds.origin.y.0.round() == device(ring.origin.y)
+                        && q.bounds.size.width.0.round() == device(ring.size.width)
+                })
+                .unwrap_or_else(|| panic!("{tag}: the ring is painted at {ring:?}"));
+            // An outline paints over the box's content (the bar, the rows).
+            for y in [ring.top() + px(40.), ring.center().y] {
+                let at = Point::new(f32::from(ring.left()) + 1.0, f32::from(y));
+                assert!(
+                    matches!(
+                        common::paint::top_paint(&painted, scale, at),
+                        Some(common::paint::Paint::Solid(c)) if common::paint::same(c, focus)
+                    ),
+                    "{tag}: the ring is on top at {at:?}"
+                );
+            }
+            let want = if is_split { split } else { lone };
+            let r = quad.corner_radii.top_left.0 / scale;
+            assert!(
+                (r - want).abs() < 0.01,
+                "{tag}: the ring's corners {r}px, the box's {want}px"
+            );
+        }
+    }
+}

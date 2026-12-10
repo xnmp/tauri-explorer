@@ -1708,6 +1708,56 @@ fn filter_bar_narrows_and_escape_restores(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx).len(), 4);
 }
 
+/// Review round 5: the filter bar and the address bar sit inside the
+/// pane's key context and keep their editing keys, as `window-keys.ts`
+/// passes them to an `<input>`: Delete and Backspace edit (the pane's
+/// commands bind with `!Input` for keys a field types) and Ctrl+A selects
+/// the text (the field's own, deeper binding wins); the folder, the
+/// list's selection and the rename state stay as they were.
+#[gpui_kit::test]
+fn the_filter_and_address_bars_keep_delete_backspace_and_select_all(cx: &mut TestAppContext) {
+    for (field, open) in [("filter", "ctrl-f"), ("address", "ctrl-l")] {
+        let fx = fixture(cx);
+        select(cx, &fx, "notes");
+        assert_eq!(selected(cx, &fx), ["notes.txt"]);
+        keys(cx, &fx, open);
+        let value = |cx: &mut TestAppContext| {
+            fx.ws.read_with(cx, |ws, cx| {
+                if field == "filter" {
+                    ws.filter_field(cx)
+                } else {
+                    ws.address_field(cx).map(|(text, _)| text)
+                }
+                .unwrap_or_else(|| panic!("{field}: the field is open"))
+            })
+        };
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "notesq");
+        keys(cx, &fx, "backspace");
+        assert_eq!(value(cx), "notes", "{field}: Backspace edits");
+        keys(cx, &fx, "left delete");
+        assert_eq!(value(cx), "note", "{field}: Delete edits");
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "notes");
+        assert_eq!(value(cx), "notes", "{field}: Ctrl+A selected the text");
+        // Keys a field does not bind fall to nothing, not to the pane's
+        // Rename and Delete Permanently.
+        keys(cx, &fx, "f2 shift-delete");
+        assert_eq!(selected(cx, &fx), ["notes.txt"], "{field}: the selection");
+        assert!(pane(cx, &fx, |st| st.edit.is_none()), "{field}: no rename");
+        assert!(
+            fx.root.join("notes.txt").exists(),
+            "{field}: nothing deleted"
+        );
+        assert!(
+            !with_window(cx, &fx, |w, cx| {
+                gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+            }),
+            "{field}: no delete prompt"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -1745,6 +1795,179 @@ fn address_suggestions_are_debounced_and_include_symlinked_folders(cx: &mut Test
         [s(&fx.root.join("alias")), s(&fx.root.join("alpha"))],
         "folders and folder links, never files or file links"
     );
+}
+
+/// `BreadcrumbAutocomplete.svelte`: with suggestions open, the arrows move
+/// the highlight and Tab applies it (the folder and a slash) and keeps the
+/// keyboard in the field; with none, Tab leaves the field as usual.
+#[gpui_kit::test]
+fn address_tab_applies_a_suggestion_and_keeps_the_field(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir(fx.root.join("alps")).unwrap();
+    let value = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, cx| ws.address_field(cx).map(|(v, _)| v))
+    };
+    let focused = |cx: &mut TestAppContext| {
+        let ws = fx.ws.clone();
+        with_window(cx, &fx, move |w, cx| ws.read(cx).address_focused(w, cx))
+    };
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &format!("{}/al", s(&fx.root)));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    let listed = fx
+        .ws
+        .read_with(cx, |ws, _| ws.address_suggestions().to_vec());
+    assert_eq!(
+        listed,
+        [s(&fx.root.join("alpha")), s(&fx.root.join("alps"))]
+    );
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "tab");
+    assert!(focused(cx), "Tab kept the keyboard in the field");
+    assert_eq!(
+        value(cx),
+        Some(format!("{}/", s(&fx.root.join("alps")))),
+        "Tab applied the highlighted suggestion"
+    );
+    // Nothing listed (an empty folder): Tab leaves the field.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(fx
+        .ws
+        .read_with(cx, |ws, _| ws.address_suggestions().is_empty()));
+    keys(cx, &fx, "tab");
+    assert!(!focused(cx), "with nothing to apply, Tab moves on");
+}
+
+fn modal_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, _| {
+        ws.picker().is_some()
+            || ws.theme_picker().is_some()
+            || ws.option_picker().is_some()
+            || ws.overlay().is_some()
+    })
+}
+
+/// `Modal.svelte`'s `trapTab`: Tab and Shift+Tab inside a modal cycle among
+/// its own controls and never leave it, so typing still reaches a picker's
+/// field and Escape still closes the modal. Every `Modal`: Quick Open, the
+/// palette and the dialogs (the theme and option pickers are none: see
+/// `tab_leaves_the_theme_and_option_pickers`).
+#[gpui_kit::test]
+fn tab_stays_inside_every_modal(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let p = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let pane_or_bar_focused = |cx: &mut TestAppContext| {
+        let (p, ws) = (p.clone(), fx.ws.clone());
+        with_window(cx, &fx, move |w, cx| {
+            p.read(cx).holds_focus(w, cx) || ws.read(cx).sidebar_handle().is_focused(w)
+        })
+    };
+    // (modal, how it opens, a query typed after the walk and a row it lists)
+    type Modal<'a> = (
+        &'a str,
+        &'a dyn Fn(&mut TestAppContext),
+        Option<(&'a str, &'a str)>,
+    );
+    let modals: [Modal; 7] = [
+        (
+            "quick open",
+            &|cx| keys(cx, &fx, "ctrl-p"),
+            Some(("zeta", "zeta.md")),
+        ),
+        (
+            "palette",
+            &|cx| keys(cx, &fx, "ctrl-shift-p"),
+            Some(("about", "About")),
+        ),
+        (
+            "settings",
+            &|cx| run(cx, &fx, CommandId::OpenSettings),
+            None,
+        ),
+        (
+            "keybindings",
+            &|cx| run(cx, &fx, CommandId::OpenKeybindings),
+            None,
+        ),
+        (
+            "cheatsheet",
+            &|cx| run(cx, &fx, CommandId::ShortcutCheatsheet),
+            None,
+        ),
+        ("about", &|cx| run(cx, &fx, CommandId::About), None),
+        ("plugins", &|cx| run(cx, &fx, CommandId::OpenPlugins), None),
+    ];
+    for (name, open, query) in modals {
+        for key in ["tab", "shift-tab"] {
+            open(cx);
+            assert!(modal_open(cx, &fx), "{name} opened");
+            for step in 0..8 {
+                keys(cx, &fx, key);
+                assert!(modal_open(cx, &fx), "{name} {key} {step}: still open");
+                assert!(
+                    !pane_or_bar_focused(cx),
+                    "{name} {key} {step}: the keyboard left the modal"
+                );
+            }
+            if let Some((typed, row)) = query {
+                // Back on the field: the trap cycles through it.
+                let mut found = false;
+                for _ in 0..8 {
+                    type_text(cx, &fx, typed);
+                    cx.executor().advance_clock(Duration::from_millis(300));
+                    settle(cx, &fx);
+                    if quick_open_labels(cx, &fx).iter().any(|l| l.contains(row)) {
+                        found = true;
+                        break;
+                    }
+                    keys(cx, &fx, key);
+                }
+                assert!(found, "{name}: typing reached the field");
+            }
+            keys(cx, &fx, "escape");
+            assert!(!modal_open(cx, &fx), "{name} {key}: Escape closed it");
+        }
+    }
+}
+
+/// Review round 5: `ThemePicker.svelte` and `OptionPicker.svelte` are no
+/// `Modal`: no trap holds Tab, so it moves the keyboard on out of the
+/// picker in the window's order, and the picker stays open (it closes on
+/// Escape, Enter or a click outside, not on blur).
+#[gpui_kit::test]
+fn tab_leaves_the_theme_and_option_pickers(cx: &mut TestAppContext) {
+    for (name, cmd) in [
+        ("theme picker", CommandId::SwitchTheme),
+        ("option picker", CommandId::SetTileSize),
+    ] {
+        for key in ["tab", "shift-tab"] {
+            let fx = fixture(cx);
+            run(cx, &fx, cmd);
+            assert!(modal_open(cx, &fx), "{name} opened");
+            let picker_focus = with_window(cx, &fx, |w, cx| w.focused(cx));
+            let mut left = false;
+            for _ in 0..4 {
+                keys(cx, &fx, key);
+                let now = with_window(cx, &fx, |w, cx| w.focused(cx));
+                let p = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+                let ws = fx.ws.clone();
+                if now != picker_focus
+                    && with_window(cx, &fx, move |w, cx| {
+                        p.read(cx).holds_focus(w, cx) || ws.read(cx).sidebar_handle().is_focused(w)
+                    })
+                {
+                    left = true;
+                    break;
+                }
+            }
+            assert!(left, "{name} {key}: the keyboard left the picker");
+            assert!(modal_open(cx, &fx), "{name} {key}: the picker stays open");
+        }
+    }
 }
 
 #[gpui_kit::test]
@@ -2453,9 +2676,10 @@ fn address_enter_opens_what_was_typed_and_escape_keeps_suggestions_closed(cx: &m
     );
 }
 
-/// Quick Open keeps the highlight on the entry the user moved to: the
-/// history prune that runs on open does not reset it, and neither does the
-/// debounced walk landing with more results.
+/// Quick Open keeps the highlighted row index the user moved to: the history
+/// prune that runs on open does not reset it, and neither does the debounced
+/// walk landing with more results (`clampSelection`; the row under it may
+/// change, as in the WebView).
 #[gpui_kit::test]
 fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -2468,29 +2692,22 @@ fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
         keys(cx, &fx, "enter");
         run(cx, &fx, CommandId::GoUp);
     }
-    let highlighted = |cx: &mut TestAppContext| {
-        fx.ws.read_with(cx, |ws, cx| {
-            ws.picker().and_then(|p| p.read(cx).selected_label())
-        })
-    };
     // two.txt vanished: the prune on open drops it from above the
-    // highlighted entry.
+    // highlighted row.
     fs::remove_file(fx.root.join("beta/two.txt")).unwrap();
     for key in ["ctrl-p", "down", "down"] {
         unsettled(cx, &fx, |w, cx| w.press(key, cx));
     }
-    let picked = highlighted(cx);
     let labels = quick_open_labels(cx, &fx);
     let gone = labels.iter().position(|l| l == "two.txt");
-    let kept = labels.iter().position(|l| Some(l) == picked.as_ref());
     assert!(
-        gone < kept,
-        "two.txt is listed above the pick: {labels:?} {picked:?}"
+        gone.is_some_and(|g| g < 2) && labels.len() > 3,
+        "two.txt is listed above the pick: {labels:?}"
     );
-    assert!(picked.is_some());
+    assert_eq!(picker_selected(cx, &fx), 2);
     settle(cx, &fx);
     assert!(!quick_open_labels(cx, &fx).contains(&"two.txt".to_string()));
-    assert_eq!(highlighted(cx), picked, "the prune on open kept it");
+    assert_eq!(picker_selected(cx, &fx), 2, "the prune on open kept it");
     press(cx, &fx, "escape");
 
     cx.executor().allow_parking();
@@ -2498,12 +2715,12 @@ fn quick_open_keeps_the_highlight_when_results_land(cx: &mut TestAppContext) {
     type_text(cx, &fx, "t");
     keys(cx, &fx, "down");
     let before = quick_open_labels(cx, &fx);
-    let picked = highlighted(cx);
+    assert_eq!(picker_selected(cx, &fx), 1);
     cx.executor().advance_clock(Duration::from_millis(200));
     wait_for(cx, &fx, "the walk", |cx, fx| {
         quick_open_labels(cx, fx) != before
     });
-    assert_eq!(highlighted(cx), picked, "the walk landing kept it");
+    assert_eq!(picker_selected(cx, &fx), 1, "the walk landing kept it");
 }
 
 /// A drop from another application copies: the platform does not report
@@ -3280,6 +3497,8 @@ fn quick_open_in_a_huge_folder_is_bounded_and_pages_by_ten(cx: &mut TestAppConte
         started.elapsed()
     );
     assert!(quick_open_labels(cx, &fx)[0].contains("file"));
+    // Later snapshots may re-rank the rows while paging: the highlight keeps
+    // its index, so the paging below holds mid-walk too.
     assert_eq!(picker_selected(cx, &fx), 0);
     press(cx, &fx, "pagedown");
     assert_eq!(picker_selected(cx, &fx), 10);
@@ -3292,6 +3511,87 @@ fn quick_open_in_a_huge_folder_is_bounded_and_pages_by_ten(cx: &mut TestAppConte
     press(cx, &fx, "pageup");
     press(cx, &fx, "pageup");
     assert_eq!(picker_selected(cx, &fx), 0);
+}
+
+fn requery_picker(cx: &mut TestAppContext, fx: &Fixture) {
+    let picker = fx
+        .ws
+        .read_with(cx, |ws, _| ws.picker())
+        .expect("the picker");
+    picker.update(cx, |p, cx| p.requery(cx));
+    settle(cx, fx);
+}
+
+/// Quick Open keeps the highlighted row index across a re-rank, clamped to
+/// the rows (`quick-open-session.svelte.ts` `clampSelection` in
+/// `publishBackend` and `rerank`): a paged highlight never jumps back to the
+/// top, and it does not chase its old path either.
+#[gpui_kit::test]
+fn quick_open_keeps_the_highlighted_index_across_a_rerank(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    let dir = fx.root.join("many");
+    fs::create_dir(&dir).unwrap();
+    for i in 0..30 {
+        fs::write(dir.join(format!("item-{i:02}.txt")), "").unwrap();
+    }
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&dir));
+    press(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "item");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        fx.ws
+            .read_with(cx, |ws, cx| ws.picker().map(|p| !p.read(cx).searching))
+            .unwrap_or(false)
+    });
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), 10);
+    let before = quick_open_labels(cx, &fx);
+    // A row below the highlight gains frecency and re-ranks above it.
+    let climber = s(&dir.join(&before[15]));
+    let now = AppState::now_ms();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for t in 0..5 {
+                st.record_access(&climber, now - t * 1000);
+            }
+        })
+    });
+    requery_picker(cx, &fx);
+    let after = quick_open_labels(cx, &fx);
+    assert_ne!(after, before, "the rows re-ranked");
+    assert_eq!(picker_selected(cx, &fx), 10, "{after:?}");
+
+    // The Recent list shrinks under a highlight past its end: it clamps.
+    press(cx, &fx, "escape");
+    // The Recent list shows ten rows, as the WebView's `slice(0, 10)`.
+    let recents: Vec<String> = (0..10)
+        .map(|i| s(&dir.join(format!("item-{i:02}.txt"))))
+        .collect();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for r in &recents {
+                st.add_recent(r, false);
+            }
+        })
+    });
+    keys(cx, &fx, "ctrl-p");
+    assert_eq!(quick_open_labels(cx, &fx).len(), 10);
+    press(cx, &fx, "pagedown");
+    assert_eq!(picker_selected(cx, &fx), 9);
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for r in &recents[..6] {
+                st.remove_recent(r);
+            }
+        })
+    });
+    requery_picker(cx, &fx);
+    let left = quick_open_labels(cx, &fx).len();
+    assert!(left < 9, "the list shrank past the highlight: {left}");
+    assert_eq!(picker_selected(cx, &fx), left - 1);
 }
 
 fn nav_tip(cx: &mut TestAppContext, id: CommandId) -> String {
@@ -3595,6 +3895,49 @@ fn window_shortcuts_in_the_rename_box_stay_with_it(cx: &mut TestAppContext) {
         tabs + 1,
         "the list's Ctrl+T still works"
     );
+}
+
+/// "a rename with no focused editor blocks nothing" (`rename-per-pane.spec`,
+/// DV-RPP-1): a hidden tab opens a rename that no focused box shows (the
+/// spec's `startRename` on that tab's store); Ctrl+T and the palette still
+/// work in the shown tab.
+#[gpui_kit::test]
+fn a_rename_with_no_focused_editor_blocks_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let first = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let tabs = tab_count(cx, &fx);
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), tabs + 1);
+    let path = first.read_with(cx, |p, _| p.state.path_at(0));
+    with_window(cx, &fx, |w, cx| {
+        first.update(cx, |p, cx| p.start_unfocused_rename(&path, w, cx))
+    });
+    settle(cx, &fx);
+    assert!(
+        first.read_with(cx, |p, _| p.state.edit.is_some()),
+        "the hidden tab's rename is open"
+    );
+
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), tabs + 2, "Ctrl+T opens a tab");
+    keys(cx, &fx, "ctrl-shift-p");
+    assert!(
+        with_window(cx, &fx, |w, _| w.try_find("picker").is_some()),
+        "the palette opens"
+    );
+    keys(cx, &fx, "escape");
+
+    // The shown tab's own unfocused rename blocks nothing either: only a
+    // focused box keeps the window's keys (#1960).
+    let shown = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let path = shown.read_with(cx, |p, _| p.state.path_at(0));
+    with_window(cx, &fx, |w, cx| {
+        shown.update(cx, |p, cx| p.start_unfocused_rename(&path, w, cx))
+    });
+    settle(cx, &fx);
+    assert!(shown.read_with(cx, |p, _| p.state.edit.is_some()));
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), tabs + 3, "Ctrl+T opens a tab");
 }
 
 /// Review C: a command the rename box keeps for itself is not run, so it is

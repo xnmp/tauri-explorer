@@ -597,7 +597,13 @@ impl Settings {
 
     /// The Tiles geometry these settings lay out with.
     pub fn tile_layout(&self) -> TileLayout {
-        crate::domain::thumbnails::tile_layout_with_density(self.thumbnail_size(), self.compact)
+        self.tile_layout_at(self.thumbnail_size())
+    }
+
+    /// The Tiles geometry at `size` (a folder's own Icon Size), with these
+    /// settings' density.
+    pub fn tile_layout_at(&self, size: ThumbnailSize) -> TileLayout {
+        crate::domain::thumbnails::tile_layout_with_density(size, self.compact)
     }
 
     /// The Details and List row geometry these settings lay out with.

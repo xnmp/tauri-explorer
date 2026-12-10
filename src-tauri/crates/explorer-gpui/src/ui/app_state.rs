@@ -212,6 +212,10 @@ pub struct AppState {
     pub manual_hidden: Arc<crate::domain::manual_hidden::ManualHidden>,
     /// `manual-hidden.json`, the WebView's file; `None` keeps it in memory.
     pub manual_hidden_file: Option<PathBuf>,
+    /// Per-folder view overrides (`folder-views.json` beside
+    /// `settings.json`, the WebView's file): each folder's Tiles icon size.
+    /// Replaced whole on each change.
+    pub folder_views: Arc<crate::domain::folder_views::FolderViews>,
     /// Sets the desktop wallpaper (the platform's backends in the app; a
     /// recording double in tests, never the real desktop).
     pub wallpaper: crate::ui::file_actions::WallpaperSetter,
@@ -462,6 +466,12 @@ impl AppState {
         let themes_dir = settings_file
             .as_ref()
             .and_then(|f: &SharedSettingsFile| f.path().parent().map(|d| d.join("themes")));
+        let folder_views = Arc::new(read_folder_views(
+            settings_file
+                .as_ref()
+                .and_then(|f| f.path().parent().map(|d| d.join(FOLDER_VIEWS_FILE)))
+                .as_deref(),
+        ));
         let layouts_dir = themes_dir
             .as_ref()
             .and_then(|d| d.parent())
@@ -557,6 +567,7 @@ impl AppState {
             jobs: Default::default(),
             manual_hidden: Default::default(),
             manual_hidden_file: None,
+            folder_views,
             wallpaper: crate::ui::file_actions::refusing_wallpaper(),
             terminal: crate::ui::file_actions::refusing_terminal(),
             job_controls: Default::default(),
@@ -775,6 +786,48 @@ impl AppState {
             }
         }
         cx.refresh_windows();
+    }
+
+    /// `folder-views.json`, beside `settings.json`; `None` keeps the
+    /// overrides in memory.
+    pub fn folder_views_path(&self) -> Option<PathBuf> {
+        self.settings_dir().map(|d| d.join(FOLDER_VIEWS_FILE))
+    }
+
+    /// Sets `folder`'s Tiles icon size and saves `folder-views.json`
+    /// (`folderViewsStore.set`).
+    pub fn set_folder_tile_size(
+        cx: &mut App,
+        folder: &str,
+        size: crate::domain::thumbnails::ThumbnailSize,
+    ) {
+        let path = AppState::get(cx).folder_views_path();
+        let state = cx.global_mut::<AppState>();
+        // The WebView writes the same file: start from what is on disk, so
+        // a folder it set since this shell read the file is kept.
+        let mut next = match path.as_deref() {
+            Some(p) if p.exists() => read_folder_views(Some(p)),
+            _ => (*state.folder_views).clone(),
+        };
+        next.set_tile_size(folder, size);
+        if let Some(path) = &path {
+            if let Err(e) = crate::model::user_report::write(path, &next.to_json()) {
+                log::warn!("folder-views.json not saved: {e}");
+            }
+        }
+        state.folder_views = Arc::new(next);
+        cx.refresh_windows();
+    }
+
+    /// Adopts an external edit of `folder-views.json` (the WebView's
+    /// `folderViewsStore.reloadFromDisk`).
+    pub fn reload_folder_views(cx: &mut App) {
+        let next = read_folder_views(AppState::get(cx).folder_views_path().as_deref());
+        let state = cx.global_mut::<AppState>();
+        if *state.folder_views != next {
+            state.folder_views = Arc::new(next);
+            cx.refresh_windows();
+        }
     }
 
     /// Mutates and persists the store.
@@ -1377,4 +1430,15 @@ fn read_user_themes(dir: &Path) -> Vec<(String, String)> {
         eprintln!("explorer-gpui: user themes not read: {e}");
         Vec::new()
     })
+}
+
+/// The per-folder overrides file (`folder-views.svelte.ts`).
+pub const FOLDER_VIEWS_FILE: &str = "folder-views.json";
+
+/// `folder-views.json` as this shell reads it: a missing or malformed file
+/// is no overrides.
+fn read_folder_views(path: Option<&Path>) -> crate::domain::folder_views::FolderViews {
+    path.and_then(|p| std::fs::read_to_string(p).ok())
+        .map(|json| crate::domain::folder_views::FolderViews::parse(&json))
+        .unwrap_or_default()
 }

@@ -164,8 +164,10 @@ pub struct Surface {
     /// The scroller's box, its scrollbar strip included.
     pub content: Rect,
     pub scroll: Axis,
-    /// Items may run past the content sideways (a horizontal scroller on
-    /// a vertically scrolling surface: Details wider than its pane).
+    /// Items may run past the content across the scroll axis: sideways on
+    /// a vertically scrolling surface (Details wider than its pane), or
+    /// downward on a sideways one (a List flow shorter than its 4-row
+    /// floor, which scrolls down too).
     pub sideways: bool,
     /// The strips of the scrollbars that show.
     pub bars: Vec<Rect>,
@@ -295,7 +297,7 @@ pub fn check(s: &Surface) -> Vec<Violation> {
             None => {
                 let ok = match s.scroll {
                     Axis::Y => s.sideways || n.rect.within_x(&s.content),
-                    Axis::X => n.rect.within_y(&s.content),
+                    Axis::X => s.sideways || n.rect.within_y(&s.content),
                 };
                 if !ok {
                     push(
@@ -423,7 +425,9 @@ pub fn check(s: &Surface) -> Vec<Violation> {
         }
     }
 
-    // 5. Text.
+    // 5. Text. A label whose nearest node is a scroll port (a `Clip`: the
+    // List flow, the Details port) is cut by that port's edge as it
+    // scrolls, which paints nothing past it; it has no cell of its own.
     for t in &s.texts {
         let Some(o) = t.owner else { continue };
         if visible[o].is_none() {
@@ -739,12 +743,16 @@ pub fn pane_role(id: &str) -> Option<Role> {
         "git-",
         "peek-open-",
         "miller-chevron-",
+        // "+N more" / "Less": a control, in the flow or on a card's edge;
+        // its label is held to its box.
+        "list-more-",
+        "list-less-",
     ];
     if id.starts_with("thumb-img") {
         Some(Role::Image)
     } else if id == "create-row" || ITEMS.iter().any(|p| id.starts_with(p)) {
         Some(Role::Item)
-    } else if id == "details-scroll" || id == "details-rows-port" {
+    } else if id == "details-scroll" || id == "details-rows-port" || id == "list-flow" {
         Some(Role::Clip)
     } else if (id.starts_with("tile-panel-")
         && !id.starts_with("tile-panel-close-")
@@ -791,6 +799,9 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
         scroll,
         pane_role,
     );
+    // A List flow shorter than its 4-row floor scrolls down too
+    // (DV-PR1-1): its rows may run past the content's bottom.
+    s.sideways = flow && find(window, &scope, "list-vbar").is_some();
     // Miller columns sit beside the list: their own surface.
     if let Some(m) = find(window, &miller, &miller) {
         let columns = collect(window, "miller", &[&miller], m, Axis::Y, pane_role);
@@ -810,7 +821,8 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
     }
     let top_level: Vec<usize> = (0..s.nodes.len())
         .filter(|&i| {
-            s.nodes[i].id.starts_with("entry-")
+            // The create row takes the first slot as an entry does.
+            (s.nodes[i].id.starts_with("entry-") || s.nodes[i].id == "create-row")
                 && s.container(i).is_none()
                 && s.nodes[i].rect.x0 >= list.x0 - TOLERANCE
         })

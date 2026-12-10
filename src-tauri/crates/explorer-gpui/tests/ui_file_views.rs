@@ -1,0 +1,2966 @@
+//! Headless UI tests for the Details, List and Tiles residuals (backlog
+//! batch DV): List's column flow (`list-column-flow.spec`: windowing, the
+//! wheel, keys, a short pane), layout stability under long names and
+//! rename (`list-layout-stable`, `tiles-rename-no-shift`), rename ownership
+//! and lifetime (`rename-per-pane`, `inline-mutation-lifetime`), and the
+//! empty-folder cue after a move (`empty-folder-move`, #678).
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::model::config_watch::ManualConfigWatcher;
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::pane::PaneView;
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Modifiers,
+    Pixels, Point, ScrollDelta, SharedString, TestAppContext, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    _config_dir: TempDir,
+    root: PathBuf,
+    /// The private config folder (`settings.json`, `folder-views.json`).
+    config: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
+    config_watch: ManualConfigWatcher,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// `count` files `file-0000.md`.. in a fresh folder, in a `w`×`h` window.
+fn fixture(
+    cx: &mut TestAppContext,
+    count: usize,
+    (w, h): (f32, f32),
+    settings: impl FnOnce(&mut Settings),
+) -> Fixture {
+    fixture_with(
+        cx,
+        |root| {
+            for i in 0..count {
+                fs::write(root.join(format!("file-{i:04}.md")), "x").unwrap();
+            }
+        },
+        (w, h),
+        settings,
+    )
+}
+
+fn fixture_with(
+    cx: &mut TestAppContext,
+    files: impl FnOnce(&Path),
+    (w, h): (f32, f32),
+    settings: impl FnOnce(&mut Settings),
+) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    files(&root);
+    let start = s(&root);
+    let watcher = ManualWatcher::default();
+    let config_dir = tempfile::tempdir().unwrap();
+    let config = fs::canonicalize(config_dir.path()).unwrap();
+    let config_watch = ManualConfigWatcher::default();
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(Some(config.join("gpui-state.json")));
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(watcher.clone());
+        state.config_watcher = Rc::new(config_watch.clone());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        settings(&mut state.settings);
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let bounds = Bounds {
+            origin: Point::default(),
+            size: size(px(w), px(h)),
+        };
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    // The window has the user's focus: a press elsewhere blurs (and so
+    // commits) an open rename box only in an active window.
+    cx.update_window(handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let fx = Fixture {
+        _dir: dir,
+        _config_dir: config_dir,
+        root,
+        config,
+        handle,
+        ws,
+        watcher,
+        config_watch,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+/// One raw key press (`down`, `held` for an auto-repeat) or release, as
+/// the platform sends them; `keys` only presses.
+fn key_event(cx: &mut TestAppContext, fx: &Fixture, down: bool, key: &'static str, held: bool) {
+    let keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+    with_window(cx, fx, move |w, cx| {
+        let event = if down {
+            gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                keystroke,
+                is_held: held,
+                prefer_character_input: false,
+            })
+        } else {
+            gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke })
+        };
+        w.dispatch_event(event, cx);
+    });
+    settle(cx, fx);
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
+    with_window(cx, fx, |w, cx| w.input(text, cx));
+    settle(cx, fx);
+}
+
+fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
+    cx.dispatch_action(fx.handle, Run(id));
+    settle(cx, fx);
+}
+
+fn find(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: impl Into<SharedString>,
+) -> Option<Bounds<Pixels>> {
+    let id = id.into();
+    with_window(cx, fx, move |w, _| w.try_find(id).map(|e| e.bounds()))
+}
+
+fn entry_id(fx: &Fixture, name: &str) -> SharedString {
+    SharedString::from(format!("entry-{}", s(&fx.root.join(name))))
+}
+
+fn entry(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Option<Bounds<Pixels>> {
+    let id = entry_id(fx, name);
+    find(cx, fx, id)
+}
+
+fn pane(cx: &mut TestAppContext, fx: &Fixture) -> Entity<PaneView> {
+    fx.ws.read_with(cx, |ws, _| ws.active_pane())
+}
+
+fn name(i: usize) -> String {
+    format!("file-{i:04}.md")
+}
+
+/// The cursor's position in the listing.
+fn cursor(cx: &mut TestAppContext, fx: &Fixture) -> Option<usize> {
+    let p = pane(cx, fx);
+    p.read_with(cx, |p, _| p.state.cursor())
+}
+
+fn selected_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    let p = pane(cx, fx);
+    p.read_with(cx, |p, _| p.state.selected_entries().len())
+}
+
+fn list_box(cx: &mut TestAppContext, fx: &Fixture) -> Bounds<Pixels> {
+    let id = pane(cx, fx).read_with(cx, |p, _| p.id);
+    find(cx, fx, format!("pane-{id}")).expect("the list")
+}
+
+/// How far the column flow is scrolled sideways, in window pixels.
+fn flow_offset(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    let flow = find(cx, fx, "list-flow").expect("the flow");
+    let canvas = find(cx, fx, "list-canvas").expect("its canvas");
+    f32::from(flow.left() - canvas.left())
+}
+
+fn wheel(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    at: Point<Pixels>,
+    delta: ScrollDelta,
+    modifiers: Modifiers,
+) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(
+            gpui_kit::ScrollEvent {
+                position: at,
+                delta,
+                modifiers,
+                touch_phase: gpui_kit::TouchPhase::Moved,
+                source: Default::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, fx);
+}
+
+/// A DOM-style wheel (positive down/right) in pixels.
+fn wheel_px(cx: &mut TestAppContext, fx: &Fixture, dx: f32, dy: f32) {
+    let at = list_box(cx, fx).center();
+    wheel(
+        cx,
+        fx,
+        at,
+        ScrollDelta::Pixels(point(px(-dx), px(-dy))),
+        Modifiers::default(),
+    );
+}
+
+/// Rows per List column, from where entry 1 sits against entry 0.
+fn flow_rows(cx: &mut TestAppContext, fx: &Fixture) -> usize {
+    let first = entry(cx, fx, &name(0)).unwrap();
+    (1..200)
+        .find(|&i| entry(cx, fx, &name(i)).is_some_and(|b| b.left() > first.left() + px(5.)))
+        .expect("a second column")
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, fx);
+}
+
+// ── List's column flow (`list-column-flow.spec`) ───────────────────────────
+
+/// Entries flow column-major (entry i at column i / R, row i % R, 276px
+/// columns of 30px slots), and only the columns in view (plus a margin)
+/// are drawn, at the start, the middle and the end of a 2,000-entry folder.
+#[gpui_kit::test]
+fn the_flow_places_entries_column_major_and_draws_only_a_window(cx: &mut TestAppContext) {
+    let count = 2000;
+    let fx = fixture(cx, count, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    let r = flow_rows(cx, &fx);
+    assert!(r > 4, "the pane holds more than the floor: {r}");
+    let origin = entry(cx, &fx, &name(0)).unwrap();
+    for i in [1, r - 1, r, 2 * r + 3] {
+        let b = entry(cx, &fx, &name(i)).unwrap_or_else(|| panic!("{i} drawn"));
+        let (col, row) = ((i / r) as f32, (i % r) as f32);
+        assert!(
+            (f32::from(b.left() - origin.left()) - col * 276.).abs() < 0.5
+                && (f32::from(b.top() - origin.top()) - row * 30.).abs() < 0.5,
+            "{i}: {b:?} from {origin:?}"
+        );
+    }
+    let width = f32::from(list_box(cx, &fx).size.width);
+    let bound = ((width / 276.).ceil() as usize + 5) * r;
+    let drawn = |cx: &mut TestAppContext| {
+        let ids: Vec<SharedString> = (0..count).map(|i| entry_id(&fx, &name(i))).collect();
+        with_window(cx, &fx, move |w, _| {
+            ids.into_iter()
+                .enumerate()
+                .filter(|(_, id)| w.try_find(id.clone()).is_some())
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>()
+        })
+    };
+    let at_start = drawn(cx);
+    assert!(at_start.len() <= bound, "{} drawn", at_start.len());
+    assert_eq!(at_start.first(), Some(&0));
+    // To the middle: the wheel scrolls sideways.
+    let target = (count / 2 / r) as f32 * 276.;
+    wheel_px(cx, &fx, 0., target);
+    assert_eq!(flow_offset(cx, &fx), target);
+    let middle = drawn(cx);
+    assert!(middle.len() <= bound, "{} drawn", middle.len());
+    assert!(
+        middle[0] > 0 && middle.contains(&(count / 2)),
+        "the window follows the offset: {}..{}",
+        middle[0],
+        middle[middle.len() - 1]
+    );
+    // And the end.
+    wheel_px(cx, &fx, 0., 1_000_000.);
+    let end = drawn(cx);
+    assert!(end.len() <= bound);
+    assert_eq!(end.last(), Some(&(count - 1)));
+    let last = entry(cx, &fx, &name(count - 1)).unwrap();
+    assert!(
+        last.right() <= list_box(cx, &fx).right(),
+        "the last column in view"
+    );
+}
+
+/// `listWheelStep`: a vertical wheel scrolls the flow sideways once (not
+/// twice: the flow's own scroller would add it again), a line is a 30px
+/// slot, a horizontal-dominant gesture scrolls natively by its own
+/// horizontal delta, Ctrl-wheel leaves the flow alone, and no wheel
+/// scrolls it vertically.
+#[gpui_kit::test]
+fn the_wheel_scrolls_the_flow_sideways_once(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 2000, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    let top = entry(cx, &fx, &name(0)).unwrap().top();
+    let at = list_box(cx, &fx).center();
+    let step = |cx: &mut TestAppContext, delta: ScrollDelta, mods: Modifiers| {
+        let before = flow_offset(cx, &fx);
+        wheel(cx, &fx, at, delta, mods);
+        flow_offset(cx, &fx) - before
+    };
+    let none = Modifiers::default();
+    let pixels = |dx: f32, dy: f32| ScrollDelta::Pixels(point(px(-dx), px(-dy)));
+    assert_eq!(step(cx, pixels(0., 1000.), none), 1000.);
+    assert_eq!(step(cx, pixels(0., 100.), none), 100.);
+    assert_eq!(step(cx, pixels(0., -90.), none), -90.);
+    assert_eq!(step(cx, pixels(10., -90.), none), -90., "vertical-dominant");
+    assert_eq!(step(cx, pixels(80., 20.), none), 80., "native sideways");
+    assert_eq!(
+        step(cx, ScrollDelta::Lines(point(0., -2.)), none),
+        60.,
+        "a line is one slot"
+    );
+    let ctrl = Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    assert_eq!(step(cx, pixels(0., 100.), ctrl), 0., "Ctrl-wheel is zoom's");
+    // Rows never moved vertically.
+    wheel_px(cx, &fx, 0., -1_000_000.);
+    assert_eq!(flow_offset(cx, &fx), 0.);
+    assert_eq!(entry(cx, &fx, &name(0)).unwrap().top(), top);
+}
+
+/// Arrows, column boundaries, pages, Home/End and modifiers move the cursor
+/// through the flow and reveal it ("arrows, boundaries, pages, Home/End and
+/// modifiers reveal and focus actual entries").
+#[gpui_kit::test]
+fn keys_walk_the_flow_and_reveal_the_cursor(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 100, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    let r = flow_rows(cx, &fx);
+    let first = entry(cx, &fx, &name(0)).unwrap();
+    click(cx, &fx, first.center());
+    assert_eq!(cursor(cx, &fx), Some(0));
+    for (key, want) in [
+        ("up", 0),
+        ("down", 1),
+        ("right", r + 1),
+        ("left", 1),
+        ("end", 99),
+        ("right", 99),
+        ("down", 99),
+        ("home", 0),
+    ] {
+        keys(cx, &fx, key);
+        assert_eq!(cursor(cx, &fx), Some(want), "{key}");
+    }
+    keys(cx, &fx, "shift-down");
+    keys(cx, &fx, "shift-down");
+    assert_eq!(selected_count(cx, &fx), 3);
+    keys(cx, &fx, "ctrl-down");
+    assert_eq!(cursor(cx, &fx), Some(3));
+    assert_eq!(selected_count(cx, &fx), 3, "Ctrl moves the cursor only");
+    let width = f32::from(list_box(cx, &fx).size.width) - 16.;
+    let page = (((width + 16.) / 276.).floor() as usize).max(1);
+    keys(cx, &fx, "pagedown");
+    assert_eq!(cursor(cx, &fx), Some(page * r + 3));
+    keys(cx, &fx, "pageup");
+    assert_eq!(cursor(cx, &fx), Some(3));
+    keys(cx, &fx, "ctrl-end");
+    assert_eq!(cursor(cx, &fx), Some(99));
+    assert!(flow_offset(cx, &fx) > 0.);
+    let last = entry(cx, &fx, &name(99)).expect("revealed");
+    assert!(last.right() <= list_box(cx, &fx).right());
+    keys(cx, &fx, "ctrl-home");
+    assert_eq!(cursor(cx, &fx), Some(0));
+    assert_eq!(flow_offset(cx, &fx), 0.);
+}
+
+/// "typeahead and Tab reentry reveal a distant unmounted entry" (DV-LCF-1):
+/// with the cursor wheeled far out of view and the keyboard elsewhere, Tab
+/// back into the list reveals the cursor (`FileList.svelte`'s
+/// `handleFocusIn` on the viewport: `scrollToSelected`), while a pointer
+/// press that brings the keyboard back leaves the scroll where it was.
+#[gpui_kit::test]
+fn tab_into_the_list_reveals_the_cursor_and_a_press_does_not(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 400, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    let r = flow_rows(cx, &fx);
+    let focused = |cx: &mut TestAppContext| {
+        let p = pane(cx, &fx);
+        with_window(cx, &fx, |w, cx| p.read(cx).focus_handle_ref().is_focused(w))
+    };
+    let away = |cx: &mut TestAppContext, leave: &str| {
+        keys(cx, &fx, "ctrl-end");
+        assert_eq!(cursor(cx, &fx), Some(399));
+        if leave == "shift-tab" {
+            // Back to the navigation bar's last button.
+            keys(cx, &fx, "shift-tab");
+        }
+        wheel_px(cx, &fx, 0., -1_000_000.);
+        assert_eq!(flow_offset(cx, &fx), 0.);
+        assert!(entry(cx, &fx, &name(399)).is_none(), "scrolled out of view");
+        if leave == "blur" {
+            with_window(cx, &fx, |w, cx| w.blur(cx));
+            settle(cx, &fx);
+        }
+        assert!(!focused(cx), "the keyboard is elsewhere");
+    };
+
+    away(cx, "shift-tab");
+    keys(cx, &fx, "tab");
+    assert!(focused(cx), "Tab reaches the list");
+    let last = entry(cx, &fx, &name(399)).expect("Tab reveals the cursor");
+    assert!(last.right() <= list_box(cx, &fx).right() + px(1.));
+    assert!(flow_offset(cx, &fx) > 0.);
+
+    away(cx, "blur");
+    let gap = {
+        let a = entry(cx, &fx, &name(r)).expect("the second column");
+        point(a.left() - px(6.), a.top() + px(4.))
+    };
+    let button = gpui_kit::MouseButton::Left;
+    mouse(
+        cx,
+        &fx,
+        gpui_kit::MouseDownEvent {
+            button,
+            position: gap,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    assert!(focused(cx), "the press brings the keyboard back");
+    assert_eq!(flow_offset(cx, &fx), 0., "a press does not reveal");
+    mouse(
+        cx,
+        &fx,
+        gpui_kit::MouseUpEvent {
+            button,
+            position: gap,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    assert_eq!(flow_offset(cx, &fx), 0.);
+}
+
+/// Tab leaves the list for the next stop in the window's order (the
+/// navigation bar's buttons, `NavigationBar.svelte`), in List and Tiles
+/// too, and leaving does not scroll it. Without the bar, Tab still leaves
+/// for the pane's own stop and the sidebar's handle, and coming back does
+/// not snap the scroll to the cursor either.
+#[gpui_kit::test]
+fn tab_leaves_the_list_without_snapping_its_scroll(cx: &mut TestAppContext) {
+    for (view, address_bar) in [
+        (CommandId::ViewList, true),
+        (CommandId::ViewTiles, true),
+        (CommandId::ViewList, false),
+        (CommandId::ViewTiles, false),
+    ] {
+        let fx = fixture(cx, 400, (1100., 700.), |s| s.show_address_bar = address_bar);
+        run(cx, &fx, view);
+        let first = entry(cx, &fx, &name(0)).expect("drawn");
+        click(cx, &fx, first.center());
+        assert_eq!(cursor(cx, &fx), Some(0));
+        wheel_px(cx, &fx, 0., 6000.);
+        assert!(
+            entry(cx, &fx, &name(0)).is_none(),
+            "{view:?}: wheeled away from the cursor"
+        );
+        let p = pane(cx, &fx);
+        let on_list = |cx: &mut TestAppContext| {
+            let p = p.clone();
+            with_window(cx, &fx, move |w, cx| {
+                p.read(cx).focus_handle_ref().is_focused(w)
+            })
+        };
+        for key in ["tab", "shift-tab"] {
+            keys(cx, &fx, key);
+            assert!(
+                !on_list(cx),
+                "{view:?} {key} (bar {address_bar}): the keyboard left the list"
+            );
+            assert!(
+                entry(cx, &fx, &name(0)).is_none(),
+                "{view:?} {key}: the scroll stayed"
+            );
+            // Back onto the list for the next key.
+            let other = if key == "tab" { "shift-tab" } else { "tab" };
+            keys(cx, &fx, other);
+            assert!(on_list(cx), "{view:?}: {other} comes back to the list");
+            wheel_px(cx, &fx, 0., 6000.);
+        }
+    }
+}
+
+/// The navigation bar's buttons are `<button>`s (`NavigationBar.svelte`):
+/// Tab reaches them, they draw the `:focus-visible` ring, and Enter and
+/// Space press them; a pointer press leaves the keyboard on the list.
+/// Enter presses on each press and auto-repeat, Space once on its release
+/// (`HTMLButtonElement`), so a held Space never repeats.
+#[gpui_kit::test]
+fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir_all(root.join("sub/deeper/deepest")).unwrap();
+            fs::write(root.join("sub/in.txt"), "x").unwrap();
+        },
+        (1100., 700.),
+        |_| {},
+    );
+    let p = pane(cx, &fx);
+    let at = |cx: &mut TestAppContext| p.read_with(cx, |p, _| p.state.path().to_string());
+    let root = s(&fx.root);
+    let sub = s(&fx.root.join("sub"));
+    let deeper = s(&fx.root.join("sub/deeper"));
+    let deepest = s(&fx.root.join("sub/deeper/deepest"));
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+    assert_eq!(at(cx), sub);
+    let on = |cx: &mut TestAppContext, i: usize| {
+        let p = p.clone();
+        with_window(cx, &fx, move |w, cx| p.read(cx).nav_focus(i).is_focused(w))
+    };
+    let on_list = |cx: &mut TestAppContext| {
+        let p = p.clone();
+        with_window(cx, &fx, move |w, cx| {
+            p.read(cx).focus_handle_ref().is_focused(w)
+        })
+    };
+
+    // Tab from the list wraps round to the sidebar's handle and the pane's
+    // own stop, then Back.
+    for _ in 0..3 {
+        keys(cx, &fx, "tab");
+    }
+    assert!(on(cx, 0), "Tab from the list wraps to Back");
+    assert!(
+        find(cx, &fx, "nav-focus-ring").is_some(),
+        "the keyboard ring"
+    );
+    // `:focus-visible` holds until a pointer press, not a pointer move.
+    with_window(cx, &fx, |w, cx| w.hover("up", cx));
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "nav-focus-ring").is_some(),
+        "a pointer move keeps the ring"
+    );
+    keys(cx, &fx, "enter");
+    assert_eq!(at(cx), root, "Enter pressed Back");
+    assert!(on(cx, 0), "the button keeps the keyboard");
+    keys(cx, &fx, "tab");
+    assert!(on(cx, 1));
+    key_event(cx, &fx, true, "space", false);
+    assert_eq!(at(cx), root, "Space's press only arms Forward");
+    key_event(cx, &fx, true, "space", true);
+    key_event(cx, &fx, true, "space", true);
+    assert_eq!(at(cx), root, "a held Space does not repeat");
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), sub, "Space's release pressed Forward");
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), sub, "a release with no press does nothing");
+
+    // A held Enter presses again with each repeat, and its release presses
+    // nothing: Back twice, not three times.
+    for dir in [&deeper, &deepest] {
+        p.update(cx, |p, cx| p.navigate(dir, cx));
+        settle(cx, &fx);
+    }
+    keys(cx, &fx, "shift-tab");
+    assert!(on(cx, 0));
+    key_event(cx, &fx, true, "enter", false);
+    assert_eq!(at(cx), deeper);
+    key_event(cx, &fx, true, "enter", true);
+    assert_eq!(at(cx), sub, "Enter's repeat pressed Back again");
+    key_event(cx, &fx, false, "enter", false);
+    assert_eq!(at(cx), sub, "Enter's release pressed nothing");
+    // Space presses once: Forward one step, not two.
+    keys(cx, &fx, "tab");
+    assert!(on(cx, 1));
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), deeper, "Space pressed Forward once");
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+
+    // A press runs the button and leaves the keyboard on the list.
+    for _ in 0..4 {
+        keys(cx, &fx, "shift-tab");
+    }
+    assert!(on_list(cx), "Shift+Tab wraps back to the list");
+    let up = find(cx, &fx, "up").expect("the Up button");
+    click(cx, &fx, up.center());
+    assert_eq!(at(cx), root, "the press went up");
+    assert!(on_list(cx), "the list kept the keyboard");
+    assert!(find(cx, &fx, "nav-focus-ring").is_none());
+}
+
+/// Review round 4: Space armed on a button that then loses focus presses
+/// nothing on its release, even with focus back by then (the button left
+/// `:active` on the blur; `ButtonKeys::focus`).
+#[gpui_kit::test]
+fn a_space_armed_on_a_blurred_button_presses_nothing(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| fs::create_dir_all(root.join("sub")).unwrap(),
+        (1100., 700.),
+        |_| {},
+    );
+    let p = pane(cx, &fx);
+    let at = |cx: &mut TestAppContext| p.read_with(cx, |p, _| p.state.path().to_string());
+    let sub = s(&fx.root.join("sub"));
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+    for _ in 0..3 {
+        keys(cx, &fx, "tab");
+    }
+    let back = p.read_with(cx, |p, _| p.nav_focus(0).clone());
+    assert!(with_window(cx, &fx, {
+        let back = back.clone();
+        move |w, _| back.is_focused(w)
+    }));
+    key_event(cx, &fx, true, "space", false);
+    let list = p.read_with(cx, |p, _| p.focus_handle_ref().clone());
+    with_window(cx, &fx, move |w, cx| list.focus(w, cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, move |w, cx| back.focus(w, cx));
+    settle(cx, &fx);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), sub, "the blur disarmed Back");
+    // A fresh press and release still presses.
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), s(&fx.root), "Space pressed Back");
+    // The window going inactive disarms it too (the press's release went
+    // to another window).
+    with_window(cx, &fx, |w, _| w.activate_window());
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w.is_window_active()));
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+    let back = p.read_with(cx, |p, _| p.nav_focus(0).clone());
+    with_window(cx, &fx, {
+        let back = back.clone();
+        move |w, cx| back.focus(w, cx)
+    });
+    settle(cx, &fx);
+    key_event(cx, &fx, true, "space", false);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    assert!(!with_window(cx, &fx, |w, _| w.is_window_active()));
+    with_window(cx, &fx, |w, _| w.activate_window());
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, move |w, _| back.is_focused(w)));
+    key_event(cx, &fx, false, "space", false);
+    assert_eq!(at(cx), sub, "the deactivation disarmed Back");
+}
+
+/// "short scrollport keeps four reachable slots" (DV-PR1-1): a List pane
+/// under four slots tall keeps its 4-row columns and scrolls down to them:
+/// the arrows reveal the fourth row inside the pane, a vertical wheel
+/// scrolls the rows down (not the columns sideways), and a taller window
+/// flows at the new height with no vertical offset.
+#[gpui_kit::test]
+fn a_short_list_pane_scrolls_down_to_its_fourth_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 100, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    // Shrink the window until the list is under four slots (plus padding).
+    let mut height = 400.;
+    loop {
+        cx.simulate_window_resize(fx.handle, size(px(1100.), px(height)));
+        settle(cx, &fx);
+        if f32::from(list_box(cx, &fx).size.height) < 4. * 30. + 12. - 20. {
+            break;
+        }
+        height -= 20.;
+        assert!(height > 100., "the list never got short");
+    }
+    let list = list_box(cx, &fx);
+    assert_eq!(flow_rows(cx, &fx), 4, "the 4-row floor");
+    let bar = find(cx, &fx, "list-vbar").expect("a vertical scroller");
+    assert!(bar.size.height > px(0.));
+    let at = entry(cx, &fx, &name(0)).unwrap().center();
+    click(cx, &fx, at);
+    for want in 1..=3 {
+        keys(cx, &fx, "down");
+        assert_eq!(cursor(cx, &fx), Some(want));
+        let b = entry(cx, &fx, &name(want)).unwrap();
+        assert!(
+            b.top() >= list.top() - px(0.5) && b.bottom() <= list.bottom() + px(0.5),
+            "row {want} revealed inside the pane: {b:?} in {list:?}"
+        );
+    }
+    // Back to the top, then a vertical wheel scrolls the rows down.
+    keys(cx, &fx, "home");
+    let top = entry(cx, &fx, &name(0)).unwrap().top();
+    let sideways = flow_offset(cx, &fx);
+    wheel_px(cx, &fx, 0., 60.);
+    assert!(
+        entry(cx, &fx, &name(0)).unwrap().top() < top,
+        "rows moved up"
+    );
+    assert_eq!(flow_offset(cx, &fx), sideways, "columns stayed");
+    // Tall again: no vertical scroller and no vertical offset.
+    cx.simulate_window_resize(fx.handle, size(px(1100.), px(700.)));
+    settle(cx, &fx);
+    assert!(flow_rows(cx, &fx) > 4);
+    assert!(find(cx, &fx, "list-vbar").is_none());
+    let list = list_box(cx, &fx);
+    assert!(entry(cx, &fx, &name(0)).unwrap().top() >= list.top());
+}
+
+// ── Rename layout and ownership ────────────────────────────────────────────
+
+fn draft(cx: &mut TestAppContext, p: &Entity<PaneView>) -> Option<String> {
+    p.read_with(cx, |p, cx| p.edit_draft(cx))
+}
+
+fn editor_focused(cx: &mut TestAppContext, fx: &Fixture, p: &Entity<PaneView>) -> bool {
+    let p = p.clone();
+    with_window(cx, fx, move |w, cx| p.read(cx).edit_focused(w, cx))
+}
+
+fn select_name(cx: &mut TestAppContext, fx: &Fixture, name: &str) {
+    let at = entry(cx, fx, name)
+        .unwrap_or_else(|| panic!("{name} drawn"))
+        .center();
+    click(cx, fx, at);
+}
+
+const LONG_NAME: &str = "4F7F6867D2195D2B19EEB0C460017958AB54092BD604447A41A6C98250AB9034.jpeg";
+
+/// `list-layout-stable.spec`, column flow and classic List: every entry of
+/// a column has the column's width whatever its name's length, and an open
+/// rename box holding a long name moves no entry in the next column.
+#[gpui_kit::test]
+fn a_long_name_or_an_open_rename_box_moves_no_list_column(cx: &mut TestAppContext) {
+    for peek in [true, false] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::write(root.join(format!("a-{LONG_NAME}")), "x").unwrap();
+                for i in 0..60 {
+                    fs::write(root.join(name(i)), "x").unwrap();
+                }
+            },
+            (1100., 600.),
+            |s| s.folder_peek = peek,
+        );
+        run(cx, &fx, CommandId::ViewList);
+        let case = if peek { "column flow" } else { "classic" };
+        let long = entry(cx, &fx, &format!("a-{LONG_NAME}")).unwrap();
+        let short = entry(cx, &fx, &name(0)).unwrap();
+        // Equal tracks (a flex split may round half a pixel apart).
+        assert!(
+            (long.size.width - short.size.width).abs() <= px(1.),
+            "{case}: equal slots: {long:?} / {short:?}"
+        );
+        let lefts = |cx: &mut TestAppContext| -> Vec<Pixels> {
+            (0..60)
+                .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| b.left()))
+                .collect()
+        };
+        let before = lefts(cx);
+        assert!(
+            before.iter().any(|&l| l > long.left() + px(5.)),
+            "{case}: two columns of entries"
+        );
+        select_name(cx, &fx, &format!("a-{LONG_NAME}"));
+        keys(cx, &fx, "f2");
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, &format!("{LONG_NAME}-{LONG_NAME}"));
+        let p = pane(cx, &fx);
+        assert!(draft(cx, &p).is_some(), "{case}: the box is open");
+        assert_eq!(lefts(cx), before, "{case}: nothing moved");
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// `tiles-rename-no-shift.spec`: starting a rename in Tiles moves no other
+/// tile, and the box of a tile at the pane's left edge is not cropped by
+/// it, even holding a long name.
+#[gpui_kit::test]
+fn a_tiles_rename_moves_no_tile_and_stays_inside_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 30, (720., 640.), |_| {});
+    run(cx, &fx, CommandId::ViewTiles);
+    let tops = |cx: &mut TestAppContext| -> Vec<(Pixels, Pixels)> {
+        (0..30)
+            .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| (b.left(), b.top())))
+            .collect()
+    };
+    let before = tops(cx);
+    let first_top = before[0].1;
+    assert!(
+        before.iter().any(|&(_, t)| t > first_top + px(5.)),
+        "two rows of tiles"
+    );
+    select_name(cx, &fx, &name(0));
+    keys(cx, &fx, "f2");
+    assert!(find(cx, &fx, "rename-editor").is_some(), "the box shows");
+    assert_eq!(tops(cx), before, "no tile moved");
+    type_text(
+        cx,
+        &fx,
+        "luca-micheli-r9RW20TrQ0Y-unsplash-a-long-enough-name",
+    );
+    assert_eq!(tops(cx), before, "a long name moves none either");
+    let editor = find(cx, &fx, "rename-editor").unwrap();
+    let list = list_box(cx, &fx);
+    assert!(
+        editor.left() >= list.left() - px(1.) && editor.right() <= list.right() + px(1.),
+        "{editor:?} inside {list:?}"
+    );
+}
+
+/// `name`'s entry inside pane `pane` (several panes may list it).
+fn scoped_entry(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    pane: impl std::fmt::Display,
+    name: &str,
+) -> Option<Bounds<Pixels>> {
+    let scope = SharedString::from(format!("pane-{pane}"));
+    let id = entry_id(fx, name);
+    with_window(cx, fx, move |w, _| {
+        w.within(scope).try_find(id).map(|e| e.bounds())
+    })
+}
+
+/// Every pane of the active tab, in layout order.
+fn panes(cx: &mut TestAppContext, fx: &Fixture) -> Vec<Entity<PaneView>> {
+    fx.ws.read_with(cx, |ws, _| {
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .into_iter()
+            .filter_map(|id| ws.pane(id).cloned())
+            .collect()
+    })
+}
+
+/// Tab across split panes makes the pane it reaches the active one
+/// (`ExplorerPane.svelte`'s `onfocusincapture` → `setActivePane`), so the
+/// arrows, F2 and New Folder all act on the pane the keyboard is in.
+#[gpui_kit::test]
+fn tab_into_the_other_split_pane_makes_it_the_active_one(cx: &mut TestAppContext) {
+    use explorer_gpui::model::pane::InlineEdit;
+    // With the address bar, Tab reaches the other pane's bar first;
+    // without it, its separators or its list.
+    for (view, address_bar) in [
+        (CommandId::ViewDetails, true),
+        (CommandId::ViewList, true),
+        (CommandId::ViewTiles, true),
+        (CommandId::ViewDetails, false),
+        (CommandId::ViewList, false),
+        (CommandId::ViewTiles, false),
+    ] {
+        let fx = fixture(cx, 5, (1300., 700.), |s| s.show_address_bar = address_bar);
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-shift-d");
+        let both = panes(cx, &fx);
+        assert_eq!(both.len(), 2, "{view:?}: split");
+        let root = s(&fx.root);
+        for p in &both {
+            p.update(cx, |p, cx| p.navigate(&root, cx));
+        }
+        settle(cx, &fx);
+        let (left, right) = (both[0].clone(), both[1].clone());
+        let right_id = right.read_with(cx, |p, _| p.id);
+        let at = scoped_entry(cx, &fx, right_id, &name(0))
+            .expect("in the right pane")
+            .center();
+        click(cx, &fx, at);
+        keys(cx, &fx, "end");
+        let right_cursor = right.read_with(cx, |p, _| p.state.cursor());
+        let active = |cx: &mut TestAppContext| {
+            fx.ws
+                .read_with(cx, |ws, _| ws.active_pane())
+                .read_with(cx, |p, _| p.id)
+        };
+        assert_eq!(active(cx), right_id);
+        let in_pane = |cx: &mut TestAppContext, p: &Entity<PaneView>| {
+            let p = p.clone();
+            with_window(cx, &fx, move |w, cx| p.read(cx).holds_focus(w, cx))
+        };
+        let on_list = |cx: &mut TestAppContext, p: &Entity<PaneView>| {
+            let p = p.clone();
+            with_window(cx, &fx, move |w, cx| {
+                p.read(cx).focus_handle_ref().is_focused(w)
+            })
+        };
+        let mut reached = false;
+        for step in 0..24 {
+            keys(cx, &fx, "tab");
+            for p in [&left, &right] {
+                if in_pane(cx, p) {
+                    let id = p.read_with(cx, |p, _| p.id);
+                    assert_eq!(
+                        active(cx),
+                        id,
+                        "{view:?}, Tab {step}: the pane the keyboard is in is active"
+                    );
+                }
+            }
+            if on_list(cx, &left) {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "{view:?}: Tab reaches the left list");
+
+        keys(cx, &fx, "down");
+        assert!(
+            left.read_with(cx, |p, _| p.state.cursor()).is_some(),
+            "{view:?}: the arrows move the left cursor"
+        );
+        assert_eq!(right.read_with(cx, |p, _| p.state.cursor()), right_cursor);
+        keys(cx, &fx, "ctrl-shift-n");
+        assert!(
+            matches!(
+                left.read_with(cx, |p, _| p.state.edit.clone()),
+                Some(InlineEdit::Create { .. })
+            ),
+            "{view:?}: New Folder names in the left pane"
+        );
+        assert!(right.read_with(cx, |p, _| p.state.edit.is_none()));
+        keys(cx, &fx, "escape");
+        keys(cx, &fx, "f2");
+        assert!(draft(cx, &left).is_some(), "{view:?}: F2 renames there");
+        assert!(draft(cx, &right).is_none());
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// `rename-per-pane.spec` (#1960): both split panes on one folder; F2
+/// opens the editor only in the pane that asked, and the typed name
+/// commits there.
+#[gpui_kit::test]
+fn f2_renames_in_the_split_pane_that_asked(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture(cx, 5, (1300., 700.), |_| {});
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-shift-d");
+        let both = panes(cx, &fx);
+        assert_eq!(both.len(), 2, "{view:?}: split");
+        let root = s(&fx.root);
+        for p in &both {
+            p.update(cx, |p, cx| p.navigate(&root, cx));
+        }
+        settle(cx, &fx);
+        // The left pane takes the press and F2.
+        let left = both[0].read_with(cx, |p, _| p.id);
+        let center = scoped_entry(cx, &fx, left, &name(2))
+            .expect("in the left pane")
+            .center();
+        click(cx, &fx, center);
+        keys(cx, &fx, "f2");
+        assert!(
+            draft(cx, &both[0]).is_some(),
+            "{view:?}: the left pane edits"
+        );
+        assert!(
+            draft(cx, &both[1]).is_none(),
+            "{view:?}: only the left pane"
+        );
+        assert!(editor_focused(cx, &fx, &both[0]));
+        type_text(cx, &fx, "meeting-notes");
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("meeting-notes.md").exists(), "{view:?}");
+        assert!(!fx.root.join(name(2)).exists());
+        assert!(draft(cx, &both[0]).is_none() && draft(cx, &both[1]).is_none());
+    }
+}
+
+/// Opens `name`'s rename and types `draft-name` over its stem.
+fn start_draft(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Entity<PaneView> {
+    select_name(cx, fx, name);
+    keys(cx, fx, "f2");
+    type_text(cx, fx, "draft-name");
+    let p = pane(cx, fx);
+    assert_eq!(draft(cx, &p).as_deref(), Some("draft-name.md"));
+    assert!(editor_focused(cx, fx, &p));
+    p
+}
+
+/// "scrolling the renaming row far away and back keeps the edit", for
+/// Details, the List flow, classic List, Tiles with Folder Peek and classic
+/// Tiles: the box keeps its draft and the keyboard while its row is out of
+/// the drawn window, and nothing commits or cancels behind the user's back.
+#[gpui_kit::test]
+fn scrolling_the_renaming_row_away_and_back_keeps_the_edit(cx: &mut TestAppContext) {
+    for (label, view, peek) in [
+        ("details", CommandId::ViewDetails, true),
+        ("list", CommandId::ViewList, true),
+        ("list-classic", CommandId::ViewList, false),
+        ("tiles", CommandId::ViewTiles, true),
+        ("tiles-classic", CommandId::ViewTiles, false),
+    ] {
+        let fx = fixture(cx, 800, (1100., 700.), |s| s.folder_peek = peek);
+        run(cx, &fx, view);
+        let p = start_draft(cx, &fx, &name(0));
+        // Far away: the end of the folder shows, not its start.
+        for _ in 0..60 {
+            if entry(cx, &fx, &name(799)).is_some() {
+                break;
+            }
+            wheel_px(cx, &fx, 0., 3000.);
+        }
+        assert!(entry(cx, &fx, &name(799)).is_some(), "{label}: at the end");
+        assert!(
+            entry(cx, &fx, &name(50)).is_none(),
+            "{label}: the start is not drawn"
+        );
+        assert!(editor_focused(cx, &fx, &p), "{label}: still editing");
+        type_text(cx, &fx, "-x");
+        for _ in 0..60 {
+            if entry(cx, &fx, &name(1)).is_some() {
+                break;
+            }
+            wheel_px(cx, &fx, 0., -3000.);
+        }
+        assert!(
+            entry(cx, &fx, &name(1)).is_some(),
+            "{label}: back at the start"
+        );
+        assert_eq!(draft(cx, &p).as_deref(), Some("draft-name-x.md"), "{label}");
+        assert!(editor_focused(cx, &fx, &p), "{label}");
+        assert!(fx.root.join(name(0)).exists(), "{label}: nothing committed");
+        assert!(!fx.root.join("draft-name-x.md").exists(), "{label}");
+    }
+}
+
+/// "switching view mode mid-rename resumes the same edit": the draft and
+/// the keyboard carry into List; Escape then cancels.
+#[gpui_kit::test]
+fn switching_the_view_mid_rename_resumes_the_edit(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    let p = start_draft(cx, &fx, &name(1));
+    cx.update_window(fx.handle, |_, w, cx| {
+        p.update(cx, |p, cx| p.run(CommandId::ViewList, w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "list-flow").is_some(), "List shows");
+    assert_eq!(draft(cx, &p).as_deref(), Some("draft-name.md"));
+    assert!(editor_focused(cx, &fx, &p));
+    assert!(find(cx, &fx, "rename-editor").is_some(), "the box is drawn");
+    keys(cx, &fx, "escape");
+    assert!(draft(cx, &p).is_none());
+    assert!(fx.root.join(name(1)).exists());
+}
+
+/// "a retained tab on the same folder never cancels the visible rename":
+/// another tab on the folder, a press inside the box, and Enter commits.
+#[gpui_kit::test]
+fn another_tab_on_the_folder_never_cancels_the_rename(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    keys(cx, &fx, "ctrl-t");
+    let root = s(&fx.root);
+    let p = pane(cx, &fx);
+    p.update(cx, |p, cx| p.navigate(&root, cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-shift-tab");
+    let p = start_draft(cx, &fx, &name(1));
+    let editor = find(cx, &fx, "rename-editor").unwrap();
+    click(cx, &fx, editor.center());
+    assert_eq!(draft(cx, &p).as_deref(), Some("draft-name.md"));
+    keys(cx, &fx, "enter");
+    assert!(fx.root.join("draft-name.md").exists());
+}
+
+// ── Inline mutation lifetime (`inline-mutation-lifetime.spec`) ─────────────
+
+/// A rename that fails on disk (the name is taken) keeps the editor open,
+/// focused and marked, and a retry is typed straight into it; Escape
+/// closes it. In every view.
+#[gpui_kit::test]
+fn a_failed_rename_keeps_the_editor_usable(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture(cx, 5, (1100., 700.), |_| {});
+        fs::create_dir(fx.root.join("taken.md")).unwrap();
+        keys(cx, &fx, "f5");
+        run(cx, &fx, view);
+        select_name(cx, &fx, &name(1));
+        keys(cx, &fx, "f2");
+        type_text(cx, &fx, "taken");
+        keys(cx, &fx, "enter");
+        let p = pane(cx, &fx);
+        let error = p.read_with(cx, |p, _| {
+            p.state
+                .edit
+                .as_ref()
+                .and_then(|e| e.error().map(str::to_string))
+        });
+        assert!(error.is_some(), "{view:?}: the failure shows on the box");
+        assert!(editor_focused(cx, &fx, &p), "{view:?}: still focused");
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "retry.md");
+        assert_eq!(draft(cx, &p).as_deref(), Some("retry.md"), "{view:?}");
+        keys(cx, &fx, "enter");
+        assert!(
+            fx.root.join("retry.md").exists(),
+            "{view:?}: the retry commits"
+        );
+        assert!(draft(cx, &p).is_none());
+    }
+}
+
+/// "an old failure cannot disable or overwrite a reopened editor": the
+/// first editor's rename fails after it was closed and the same row's
+/// rename reopened; the new editor keeps its text, focus and no error.
+#[gpui_kit::test]
+fn an_old_failure_never_reaches_a_reopened_editor(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    fs::create_dir(fx.root.join("taken.md")).unwrap();
+    keys(cx, &fx, "f5");
+    select_name(cx, &fx, &name(1));
+    keys(cx, &fx, "f2");
+    type_text(cx, &fx, "taken");
+    // Enter, Escape and F2 again in one burst: the failure lands after.
+    cx.simulate_keystrokes(fx.handle, "enter escape f2");
+    let p = pane(cx, &fx);
+    type_text(cx, &fx, "new-session");
+    settle(cx, &fx);
+    assert_eq!(draft(cx, &p).as_deref(), Some("new-session.md"));
+    let error = p.read_with(cx, |p, _| {
+        p.state
+            .edit
+            .as_ref()
+            .and_then(|e| e.error().map(str::to_string))
+    });
+    assert_eq!(error, None, "the old failure is not this editor's");
+    assert!(editor_focused(cx, &fx, &p));
+    keys(cx, &fx, "escape");
+    assert!(draft(cx, &p).is_none());
+    assert!(fx.root.join(name(1)).exists());
+}
+
+/// "successful rename teardown stays single-owned": Enter commits and
+/// closes the box; a second rename committed by a press on another row
+/// commits it and selects the pressed row's pane state cleanly.
+#[gpui_kit::test]
+fn a_rename_commits_on_enter_and_on_a_press_elsewhere(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture(cx, 5, (1100., 700.), |_| {});
+        run(cx, &fx, view);
+        let p = start_draft(cx, &fx, &name(1));
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("draft-name.md").exists(), "{view:?}");
+        assert!(draft(cx, &p).is_none(), "{view:?}: closed");
+        select_name(cx, &fx, "draft-name.md");
+        keys(cx, &fx, "f2");
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "click-away.md");
+        select_name(cx, &fx, &name(3));
+        assert!(
+            fx.root.join("click-away.md").exists(),
+            "{view:?}: committed"
+        );
+        assert!(!fx.root.join("draft-name.md").exists());
+        assert!(draft(cx, &p).is_none(), "{view:?}: no editor left");
+    }
+}
+
+// ── Empty-folder cues after a move (#678) ──────────────────────────────────
+
+fn drawn(cx: &mut TestAppContext, fx: &Fixture, id: String) -> bool {
+    find(cx, fx, id).is_some()
+}
+
+/// Whether `dir`'s icon draws faded (the empty-folder cue) or plain.
+fn cue(cx: &mut TestAppContext, fx: &Fixture, dir: &str) -> Option<bool> {
+    let p = s(&fx.root.join(dir));
+    if drawn(cx, fx, format!("ghost-{p}")) {
+        Some(true)
+    } else if drawn(cx, fx, format!("icon-{p}")) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// `empty-folder-move.spec` and the native `empty-folder-move.spec`: a move
+/// the app makes (here a partial one: one source is missing) lands the file
+/// in the empty Archive, whose cue clears, while its source folder, now
+/// empty, gains one; an untouched empty folder and a hidden-only folder
+/// keep theirs; and showing hidden files clears the hidden-only folder's.
+/// In Details, List and Tiles, with the listing showing the folders
+/// unchanged (no watcher event: the app's own move invalidates the probe).
+#[gpui_kit::test]
+fn a_move_clears_the_destination_cue_and_marks_the_emptied_source(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                for d in ["Source", "Archive", "Hidden-only", "Untouched-empty"] {
+                    fs::create_dir(root.join(d)).unwrap();
+                }
+                fs::write(root.join("Source/proof.txt"), "native move proof\n").unwrap();
+                fs::write(root.join("Hidden-only/.secret"), "hidden").unwrap();
+            },
+            (1100., 700.),
+            |s| s.show_hidden = false,
+        );
+        run(cx, &fx, view);
+        assert_eq!(
+            cue(cx, &fx, "Archive"),
+            Some(true),
+            "{view:?}: Archive empty"
+        );
+        assert_eq!(cue(cx, &fx, "Source"), Some(false), "{view:?}");
+        assert_eq!(cue(cx, &fx, "Untouched-empty"), Some(true), "{view:?}");
+        assert_eq!(cue(cx, &fx, "Hidden-only"), Some(true), "{view:?}");
+        let p = pane(cx, &fx);
+        let sources = vec![
+            fx.root.join("Source/proof.txt"),
+            fx.root.join("Source/missing.txt"),
+        ];
+        let dest = fx.root.join("Archive");
+        cx.update_window(fx.handle, |_, w, cx| {
+            p.update(cx, |p, cx| {
+                p.transfer(
+                    sources,
+                    dest,
+                    explorer_gpui::model::mutations::TransferMode::Move,
+                    w,
+                    cx,
+                )
+            })
+        })
+        .unwrap();
+        settle(cx, &fx);
+        assert_eq!(
+            fs::read_to_string(fx.root.join("Archive/proof.txt")).unwrap(),
+            "native move proof\n"
+        );
+        assert!(!fx.root.join("Source/proof.txt").exists());
+        assert_eq!(
+            cue(cx, &fx, "Archive"),
+            Some(false),
+            "{view:?}: Archive filled"
+        );
+        assert_eq!(
+            cue(cx, &fx, "Source"),
+            Some(true),
+            "{view:?}: Source emptied"
+        );
+        assert_eq!(cue(cx, &fx, "Untouched-empty"), Some(true), "{view:?}");
+        assert_eq!(cue(cx, &fx, "Hidden-only"), Some(true), "{view:?}");
+        run(cx, &fx, CommandId::ToggleHidden);
+        assert_eq!(cue(cx, &fx, "Hidden-only"), Some(false), "{view:?}: shown");
+        run(cx, &fx, CommandId::ToggleHidden);
+        assert_eq!(cue(cx, &fx, "Hidden-only"), Some(true), "{view:?}");
+        // The other views agree at once.
+        for other in [
+            CommandId::ViewDetails,
+            CommandId::ViewList,
+            CommandId::ViewTiles,
+        ] {
+            run(cx, &fx, other);
+            assert_eq!(
+                cue(cx, &fx, "Archive"),
+                Some(false),
+                "{other:?} after {view:?}"
+            );
+            assert_eq!(
+                cue(cx, &fx, "Source"),
+                Some(true),
+                "{other:?} after {view:?}"
+            );
+        }
+    }
+}
+
+// ── View section, tile sizes and the option picker (RM-34, RM-16) ──────────
+
+/// The labelled rows under `scope` (`popup-menu` or a submenu), with the
+/// row index each label sits in.
+fn menu_rows(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<(usize, String)> {
+    let want = gpui_kit::ElementId::from(SharedString::from(scope.to_string()));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .filter_map(|t| {
+                let ix = t.path().iter().rev().find_map(|id| match id {
+                    gpui_kit::ElementId::NamedInteger(name, ix)
+                        if name.as_ref() == "menu-row" || name.as_ref() == "submenu-row" =>
+                    {
+                        Some(*ix as usize)
+                    }
+                    _ => None,
+                })?;
+                Some((ix, t.text().to_string()))
+            })
+            .collect()
+    })
+}
+
+/// The rows' labels under `scope`, without hints or the submenu arrow.
+fn menu_labels(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    menu_rows(cx, fx, scope)
+        .into_iter()
+        .filter(|(ix, _)| seen.insert(*ix))
+        .map(|(_, l)| l)
+        .collect()
+}
+
+/// Every text drawn under `scope` (section labels included).
+fn scope_texts(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
+    let want = gpui_kit::ElementId::from(SharedString::from(scope.to_string()));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+fn row_of(cx: &mut TestAppContext, fx: &Fixture, scope: &str, label: &str) -> usize {
+    menu_rows(cx, fx, scope)
+        .into_iter()
+        .find(|(_, l)| l == label)
+        .unwrap_or_else(|| panic!("{label} in {scope}"))
+        .0
+}
+
+/// The labels of `scope`'s rows that draw the check mark.
+fn checked(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<_> = menu_rows(cx, fx, scope)
+        .into_iter()
+        .filter(|(ix, _)| seen.insert(*ix))
+        .collect();
+    rows.into_iter()
+        .filter(|(ix, _)| {
+            let id = gpui_kit::ElementId::NamedInteger("menu-check".into(), *ix as u64);
+            let scope = SharedString::from(scope.to_string());
+            with_window(cx, fx, |w, _| w.within(scope).try_find(id).is_some())
+        })
+        .map(|(_, l)| l)
+        .collect()
+}
+
+fn background_menu(cx: &mut TestAppContext, fx: &Fixture) {
+    let at = list_box(cx, fx);
+    // Right of the few rows, so the background; high enough that the menu
+    // opens below the pointer, not shifted up under it.
+    let at = point(at.right() - px(30.), at.top() + px(150.));
+    right_click_at(cx, fx, at);
+    assert!(
+        menu_labels(cx, fx, "popup-menu").contains(&"New folder".to_string()),
+        "the background menu opened"
+    );
+}
+
+fn right_click_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Right,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, fx);
+}
+
+fn hover_row(cx: &mut TestAppContext, fx: &Fixture, label: &str) {
+    let ix = row_of(cx, fx, "popup-menu", label);
+    with_window(cx, fx, |w, cx| w.within("popup-menu").hover(ix, cx));
+    settle(cx, fx);
+}
+
+fn click_row(cx: &mut TestAppContext, fx: &Fixture, scope: &str, label: &str) {
+    let ix = row_of(cx, fx, scope, label);
+    let id: gpui_kit::ElementId = if scope == "popup-menu" {
+        ix.into()
+    } else {
+        ("submenu-item", ix).into()
+    };
+    let scope = SharedString::from(scope.to_string());
+    with_window(cx, fx, |w, cx| w.within(scope).click(id, cx));
+    settle(cx, fx);
+}
+
+fn view(cx: &mut TestAppContext, fx: &Fixture) -> explorer_gpui::domain::navigation::ViewMode {
+    pane(cx, fx).read_with(cx, |p, _| p.state.view)
+}
+
+fn folder_tile_size(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> explorer_gpui::domain::thumbnails::ThumbnailSize {
+    pane(cx, fx).read_with(cx, |p, cx| p.wanted_tile_size(cx))
+}
+
+/// The tile width the pane lays out with (`TileLayout`).
+fn tile_layout(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> explorer_gpui::domain::thumbnails::TileLayout {
+    pane(cx, fx).read_with(cx, |p, _| p.state.tile_layout)
+}
+
+fn layout_at(
+    cx: &mut TestAppContext,
+    size: explorer_gpui::domain::thumbnails::ThumbnailSize,
+) -> explorer_gpui::domain::thumbnails::TileLayout {
+    cx.read(|cx| AppState::get(cx).settings.tile_layout_at(size))
+}
+
+fn folder_views_file(fx: &Fixture) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(fx.config.join("folder-views.json")).unwrap()).unwrap()
+}
+
+/// `ContextMenu.svelte`'s View section with Folder Peek off: List opens a
+/// Columns submenu (Auto, 1, 2, 3) and Tiles an Icon Size submenu; hovering
+/// one row opens its submenu and closes the other's. Choosing a count sets
+/// `listViewColumns`; choosing a size sizes this folder's tiles only
+/// (`folder-views.json`) without switching view; choosing the row itself
+/// switches view.
+#[gpui_kit::test]
+fn the_view_section_offers_list_columns_and_this_folders_icon_size(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::navigation::ViewMode;
+    use explorer_gpui::domain::thumbnails::ThumbnailSize::*;
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join("a.txt"), "x").unwrap();
+        },
+        (1100., 700.),
+        |s| s.folder_peek = false,
+    );
+    background_menu(cx, &fx);
+    let texts = scope_texts(cx, &fx, "popup-menu");
+    let at = texts
+        .iter()
+        .position(|l| l == "VIEW")
+        .expect("the View label");
+    let rows = menu_labels(cx, &fx, "popup-menu");
+    let details = rows.iter().position(|l| l == "Details").unwrap();
+    assert_eq!(
+        rows[details..details + 3],
+        ["Details", "List", "Tiles"].map(String::from),
+        "{rows:?}"
+    );
+    assert!(texts[at..].starts_with(&["VIEW".to_string()]));
+    hover_row(cx, &fx, "List");
+    assert_eq!(
+        menu_labels(cx, &fx, "list-submenu"),
+        ["COLUMNS", "Auto", "1", "2", "3"]
+    );
+    assert_eq!(checked(cx, &fx, "list-submenu"), ["Auto"]);
+    hover_row(cx, &fx, "Tiles");
+    assert!(
+        menu_labels(cx, &fx, "list-submenu").is_empty(),
+        "one submenu at a time"
+    );
+    assert_eq!(
+        menu_labels(cx, &fx, "tiles-submenu"),
+        ["ICON SIZE", "Small", "Medium", "Large", "Extra Large"]
+    );
+    assert_eq!(checked(cx, &fx, "tiles-submenu"), ["Small"]);
+    hover_row(cx, &fx, "Show hidden files");
+    assert!(
+        menu_labels(cx, &fx, "tiles-submenu").is_empty(),
+        "leaving the row closes its submenu"
+    );
+    hover_row(cx, &fx, "List");
+    click_row(cx, &fx, "list-submenu", "2");
+    assert!(
+        menu_labels(cx, &fx, "popup-menu").is_empty(),
+        "a choice closes the menu"
+    );
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.list_view_columns),
+        2
+    );
+    assert_eq!(view(cx, &fx), ViewMode::Details, "a count leaves the view");
+
+    background_menu(cx, &fx);
+    hover_row(cx, &fx, "List");
+    assert_eq!(checked(cx, &fx, "list-submenu"), ["2"]);
+    hover_row(cx, &fx, "Tiles");
+    click_row(cx, &fx, "tiles-submenu", "Large");
+    assert_eq!(view(cx, &fx), ViewMode::Details, "a size leaves the view");
+    assert_eq!(folder_tile_size(cx, &fx), Large);
+    assert_eq!(
+        folder_views_file(&fx),
+        serde_json::json!({ s(&fx.root): { "thumbnailSize": "large" } }),
+        "the WebView's file and format"
+    );
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.thumbnail_size()),
+        Small,
+        "the global size stays"
+    );
+
+    // Choosing the row itself switches view, at the folder's size.
+    background_menu(cx, &fx);
+    click_row(cx, &fx, "popup-menu", "Tiles");
+    assert_eq!(view(cx, &fx), ViewMode::Tiles);
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Large));
+    background_menu(cx, &fx);
+    // (Before a submenu opens: its rows' check ids share the menu's scope.)
+    assert_eq!(checked(cx, &fx, "popup-menu"), ["Tiles"]);
+    hover_row(cx, &fx, "Tiles");
+    assert_eq!(checked(cx, &fx, "tiles-submenu"), ["Large"]);
+    keys(cx, &fx, "escape");
+
+    // Another folder keeps the global size; coming back restores Large.
+    run(cx, &fx, CommandId::SelectAll);
+    let sub = entry(cx, &fx, "sub").expect("sub drawn");
+    click(cx, &fx, sub.center());
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        pane(cx, &fx).read_with(cx, |p, _| p.state.path().to_string()),
+        s(&fx.root.join("sub"))
+    );
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Small));
+    run(cx, &fx, CommandId::GoBack);
+    assert_eq!(
+        pane(cx, &fx).read_with(cx, |p, _| p.state.path().to_string()),
+        s(&fx.root)
+    );
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Large));
+
+    // Folder Peek on: List is a plain choice, with no Columns submenu.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.folder_peek = true));
+    settle(cx, &fx);
+    background_menu(cx, &fx);
+    hover_row(cx, &fx, "List");
+    assert!(menu_labels(cx, &fx, "list-submenu").is_empty());
+    click_row(cx, &fx, "popup-menu", "List");
+    assert_eq!(view(cx, &fx), ViewMode::List);
+}
+
+/// `.submenu-wrapper`'s `mouseleave` (`ContextMenu.svelte`): the wrapper
+/// holds the row and its submenu, so the pointer can cross from one to
+/// the other and the submenu stays; leaving both, whether from the row or
+/// from the submenu, closes it.
+#[gpui_kit::test]
+fn a_submenu_closes_when_the_pointer_leaves_it_and_its_row(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| fs::write(root.join("a.txt"), "x").unwrap(),
+        (1100., 700.),
+        |s| s.folder_peek = false,
+    );
+    let move_to = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        mouse(
+            cx,
+            &fx,
+            gpui_kit::MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        );
+    };
+    let open = |cx: &mut TestAppContext| !menu_labels(cx, &fx, "list-submenu").is_empty();
+    for from_submenu in [false, true] {
+        background_menu(cx, &fx);
+        hover_row(cx, &fx, "List");
+        assert!(open(cx), "hovering the row opens its submenu");
+        let menu = find(cx, &fx, "popup-menu").unwrap();
+        let sub = find(cx, &fx, "list-submenu").unwrap();
+        // Across the seam into the submenu: still open.
+        move_to(cx, sub.center());
+        assert!(open(cx), "the pointer crossed into the submenu");
+        if !from_submenu {
+            hover_row(cx, &fx, "List");
+            assert!(open(cx), "and back onto its row");
+        }
+        let outside = point(menu.left().min(sub.left()) - px(40.), menu.top() + px(10.));
+        move_to(cx, outside);
+        assert!(
+            !open(cx),
+            "leaving the {} for outside the menu closes the submenu",
+            if from_submenu { "submenu" } else { "row" }
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// `view.setTileSize` (`palette-icon-view.spec`): "Tile View: Set Size"
+/// opens the option picker on the folder's size; a choice sizes the folder
+/// and switches to Tiles. The picker filters by label, Escape and a press
+/// outside close it unchanged.
+#[gpui_kit::test]
+fn tile_view_set_size_picks_a_size_and_switches_to_tiles(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::navigation::ViewMode;
+    use explorer_gpui::domain::thumbnails::ThumbnailSize::*;
+    let fx = fixture(cx, 3, (1100., 700.), |s| s.thumbnail_size = "large".into());
+    let picker = |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, _| ws.option_picker());
+    run(cx, &fx, CommandId::SetTileSize);
+    let p = picker(cx).expect("the option picker opened");
+    assert_eq!(
+        p.read_with(cx, |p, _| p.labels()),
+        ["Small", "Medium", "Large", "Extra Large"]
+    );
+    assert_eq!(
+        p.read_with(cx, |p, _| p.selected_id()),
+        Some("large".into())
+    );
+    let tags: Vec<String> = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.text() == "current")
+            .map(|t| t.text().to_string())
+            .collect()
+    });
+    assert_eq!(tags.len(), 1, "one option is tagged current");
+    type_text(cx, &fx, "med");
+    assert_eq!(p.read_with(cx, |p, _| p.labels()), ["Medium"]);
+    keys(cx, &fx, "enter");
+    assert!(picker(cx).is_none(), "a choice closes it");
+    assert_eq!(view(cx, &fx), ViewMode::Tiles);
+    assert_eq!(folder_tile_size(cx, &fx), Medium);
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Medium));
+
+    run(cx, &fx, CommandId::ViewDetails);
+    run(cx, &fx, CommandId::SetTileSize);
+    let p = picker(cx).unwrap();
+    assert_eq!(
+        p.read_with(cx, |p, _| p.selected_id()),
+        Some("medium".into())
+    );
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "escape");
+    assert!(picker(cx).is_none());
+    assert_eq!(view(cx, &fx), ViewMode::Details, "Escape changes nothing");
+    assert_eq!(folder_tile_size(cx, &fx), Medium);
+
+    run(cx, &fx, CommandId::SetTileSize);
+    let backdrop = find(cx, &fx, "option-picker-backdrop").unwrap();
+    click(
+        cx,
+        &fx,
+        point(backdrop.left() + px(5.), backdrop.bottom() - px(5.)),
+    );
+    assert!(picker(cx).is_none(), "a press outside closes it");
+    assert_eq!(folder_tile_size(cx, &fx), Medium);
+}
+
+/// `view.setListColumns`: offered only with Folder Peek off; Up and Down
+/// wrap, and Enter sets `listViewColumns`.
+#[gpui_kit::test]
+fn set_list_view_column_count_picks_from_auto_to_four(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 3, (1100., 700.), |s| {
+        s.folder_peek = false;
+        s.list_view_columns = 1;
+    });
+    run(cx, &fx, CommandId::SetListColumns);
+    let p = fx
+        .ws
+        .read_with(cx, |ws, _| ws.option_picker())
+        .expect("opened");
+    assert_eq!(
+        p.read_with(cx, |p, _| p.labels()),
+        ["Auto", "1 Column", "2 Columns", "3 Columns", "4 Columns"]
+    );
+    assert_eq!(p.read_with(cx, |p, _| p.selected_id()), Some("1".into()));
+    keys(cx, &fx, "up");
+    keys(cx, &fx, "up");
+    assert_eq!(
+        p.read_with(cx, |p, _| p.selected_id()),
+        Some("4".into()),
+        "wraps"
+    );
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.list_view_columns),
+        4
+    );
+}
+
+/// `folderViewsStore.reloadFromDisk`: the WebView (or a hand edit) changing
+/// `folder-views.json` applies live.
+#[gpui_kit::test]
+fn an_external_folder_views_edit_applies_live(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::thumbnails::ThumbnailSize::*;
+    let fx = fixture(cx, 3, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewTiles);
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, Small));
+    fs::write(
+        fx.config.join("folder-views.json"),
+        serde_json::json!({ s(&fx.root): { "thumbnailSize": "xlarge" } }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(fx.config_watch.changed("folder-views.json"), 1);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(folder_tile_size(cx, &fx), XLarge);
+    assert_eq!(tile_layout(cx, &fx), layout_at(cx, XLarge));
+}
+
+// ── Listing revisions (`listing-revisions.spec`) ───────────────────────────
+
+fn status_texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let want = gpui_kit::ElementId::from(SharedString::from("status-bar"));
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+/// The listing as drawn: every row's path, in display order.
+fn rows(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    pane(cx, fx).read_with(cx, |p, _| {
+        (0..p.state.len()).map(|i| p.state.path_at(i)).collect()
+    })
+}
+
+fn selected_paths(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    pane(cx, fx).read_with(cx, |p, _| {
+        p.state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect()
+    })
+}
+
+fn watcher_refresh(cx: &mut TestAppContext, fx: &Fixture) {
+    assert_eq!(fx.watcher.changed(&fx.root), 1, "the folder is watched");
+    // Past the debounce and the busy-folder cadence (one rescan per 2 s).
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(2500));
+    settle(cx, fx);
+}
+
+/// `listing-revisions.spec`, in Details, List and Tiles. The WebView checks
+/// that an unchanged refresh keeps its listing object; here the listing
+/// reconciles in explorer-core (`reconcile_arena`), and what the user sees
+/// is checked: a refresh that finds the folder unchanged keeps the rows,
+/// their order and the selection; a change adds the new row, which draws,
+/// counts in the status bar and selects on a click.
+#[gpui_kit::test]
+fn an_unchanged_refresh_keeps_the_listing_and_a_change_updates_it(cx: &mut TestAppContext) {
+    for (view, tag) in [
+        (CommandId::ViewDetails, "details"),
+        (CommandId::ViewList, "list"),
+        (CommandId::ViewTiles, "tiles"),
+    ] {
+        let fx = fixture(cx, 3, (1100., 700.), |_| {});
+        run(cx, &fx, view);
+        let first = entry(cx, &fx, &name(1)).expect("drawn");
+        click(cx, &fx, first.center());
+        let before = rows(cx, &fx);
+        watcher_refresh(cx, &fx);
+        assert_eq!(
+            rows(cx, &fx),
+            before,
+            "{tag}: an unchanged folder keeps its rows"
+        );
+        assert_eq!(
+            selected_paths(cx, &fx),
+            [s(&fx.root.join(name(1)))],
+            "{tag}"
+        );
+        let new = format!("revision-{tag}.txt");
+        fs::write(fx.root.join(&new), "").unwrap();
+        watcher_refresh(cx, &fx);
+        assert_eq!(rows(cx, &fx).len(), 4, "{tag}: the new file is listed");
+        assert_eq!(
+            selected_paths(cx, &fx),
+            [s(&fx.root.join(name(1)))],
+            "{tag}: the selection survives the change"
+        );
+        let row = entry(cx, &fx, &new).unwrap_or_else(|| panic!("{tag}: the new row draws"));
+        assert!(
+            status_texts(cx, &fx).iter().any(|t| t.contains("4 items")),
+            "{tag}: {:?}",
+            status_texts(cx, &fx)
+        );
+        click(cx, &fx, row.center());
+        assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(&new))], "{tag}");
+        assert!(
+            status_texts(cx, &fx)
+                .iter()
+                .any(|t| t.contains("1 selected")),
+            "{tag}: {:?}",
+            status_texts(cx, &fx)
+        );
+    }
+}
+
+// ── More of `list-column-flow.spec` ────────────────────────────────────────
+
+/// "retained List tabs preserve horizontal offset", "context targets
+/// entries ... after sideways scrolling" and "typeahead ... reveal a
+/// distant unmounted entry": a flow scrolled sideways keeps its offset
+/// across a tab switch; a right-click lands on the entry drawn under the
+/// pointer; type-ahead reveals an entry far past the drawn window.
+#[gpui_kit::test]
+fn a_sideways_flow_keeps_its_offset_and_targets_what_is_under_the_pointer(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 400, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    wheel_px(cx, &fx, 0., 900.);
+    let offset = flow_offset(cx, &fx);
+    assert!(offset > 0., "the wheel scrolled the flow sideways");
+    keys(cx, &fx, "ctrl-t");
+    keys(cx, &fx, "ctrl-shift-tab");
+    assert_eq!(
+        flow_offset(cx, &fx),
+        offset,
+        "the retained tab kept its offset"
+    );
+
+    let list = list_box(cx, &fx);
+    let mid = list.center().x;
+    let target = (0..400)
+        .find(|&i| {
+            entry(cx, &fx, &name(i))
+                .is_some_and(|b| b.center().x > mid && list.contains(&b.center()))
+        })
+        .expect("an entry drawn right of centre");
+    assert!(target > 0, "scrolled past the first column");
+    let at = entry(cx, &fx, &name(target)).unwrap().center();
+    right_click_at(cx, &fx, at);
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(name(target)))]);
+    assert!(
+        menu_labels(cx, &fx, "popup-menu").contains(&"Rename".to_string()),
+        "the file menu opened for it"
+    );
+    keys(cx, &fx, "escape");
+
+    type_text(cx, &fx, "file-0399");
+    assert_eq!(cursor(cx, &fx), Some(399));
+    let last = entry(cx, &fx, &name(399)).expect("type-ahead drew the distant entry");
+    assert!(list.contains(&last.center()), "{last:?} inside {list:?}");
+
+    // "creation reveals slot zero": a new folder's row is the flow's first
+    // slot, scrolled back into view with its editor.
+    assert!(flow_offset(cx, &fx) > 0.);
+    keys(cx, &fx, "ctrl-shift-n");
+    assert_eq!(flow_offset(cx, &fx), 0., "slot zero revealed");
+    let editor = find(cx, &fx, "rename-editor").expect("the create row's editor draws");
+    assert!(
+        list.contains(&editor.center()),
+        "{editor:?} inside {list:?}"
+    );
+    keys(cx, &fx, "escape");
+}
+
+/// "creation reveals slot zero" / `NEW_FOLDER_SENTINEL`: in every view the
+/// new folder's editor is the first slot, ahead of the folder's first
+/// entry and inside the list, and Enter creates the typed name. Covers the
+/// List flow plain and with a card open, classic List, and Tiles plain,
+/// with a panel open and classic.
+#[gpui_kit::test]
+fn a_new_folder_is_named_in_the_first_slot_of_every_view(cx: &mut TestAppContext) {
+    for (label, view, peek, open) in [
+        ("details", CommandId::ViewDetails, true, false),
+        ("list", CommandId::ViewList, true, false),
+        ("list-card", CommandId::ViewList, true, true),
+        ("list-classic", CommandId::ViewList, false, false),
+        ("tiles", CommandId::ViewTiles, true, false),
+        ("tiles-panel", CommandId::ViewTiles, true, true),
+        ("tiles-classic", CommandId::ViewTiles, false, false),
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("a-folder")).unwrap();
+                fs::write(root.join("a-folder").join("inside.md"), "x").unwrap();
+                for i in 0..6 {
+                    fs::write(root.join(name(i)), "x").unwrap();
+                }
+            },
+            (1100., 700.),
+            |s| s.folder_peek = peek,
+        );
+        run(cx, &fx, view);
+        if open {
+            let folder = s(&fx.root.join("a-folder"));
+            pane(cx, &fx).update(cx, |p, cx| p.toggle_peek(&folder, cx));
+            settle(cx, &fx);
+            assert!(
+                entry(cx, &fx, "a-folder/inside.md").is_some(),
+                "{label}: the peek is open"
+            );
+        }
+        let first = entry(cx, &fx, "a-folder").expect("first entry");
+        let list = list_box(cx, &fx);
+        keys(cx, &fx, "ctrl-shift-n");
+        let row = find(cx, &fx, "create-row").unwrap_or_else(|| panic!("{label}: create row"));
+        let editor = find(cx, &fx, "rename-editor").unwrap_or_else(|| panic!("{label}: editor"));
+        assert!(
+            list.contains(&editor.center()),
+            "{label}: {editor:?} in {list:?}"
+        );
+        assert!(
+            row.contains(&editor.center()),
+            "{label}: the editor is in its row"
+        );
+        assert!(
+            (row.origin.x - first.origin.x).abs() < px(30.)
+                && (row.origin.y - first.origin.y).abs() < px(30.),
+            "{label}: the create row {row:?} takes the first slot {first:?}"
+        );
+        let shifted = entry(cx, &fx, "a-folder").expect("the folder still draws");
+        assert!(
+            !row.intersects(&shifted),
+            "{label}: the first entry moved aside: {shifted:?} vs {row:?}"
+        );
+        type_text(cx, &fx, "Fresh");
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("Fresh").is_dir(), "{label}: Enter created it");
+        assert!(
+            find(cx, &fx, "create-row").is_none(),
+            "{label}: the row left"
+        );
+    }
+}
+
+/// `inline-new-folder-row-layout.spec` (#2054): with row thumbnails on,
+/// the create row is a real row's twin in Details and List, Folder Peek on
+/// and off: the same height, the same 48px icon box at the same offset,
+/// the editor where the name starts, and in Details the editor inside the
+/// Name column.
+#[gpui_kit::test]
+fn the_new_folder_row_keeps_a_real_rows_layout(cx: &mut TestAppContext) {
+    for (label, view, peek) in [
+        ("details", CommandId::ViewDetails, true),
+        ("details-classic", CommandId::ViewDetails, false),
+        ("list", CommandId::ViewList, true),
+        ("list-classic", CommandId::ViewList, false),
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("vacation")).unwrap();
+                fs::write(root.join("vacation").join("a.md"), "x").unwrap();
+                fs::write(root.join(name(0)), "x").unwrap();
+            },
+            (1100., 700.),
+            |s| {
+                s.folder_peek = peek;
+                s.row_thumbnails = true;
+            },
+        );
+        run(cx, &fx, view);
+        let real_row = entry(cx, &fx, "vacation").expect("the folder's row");
+        let real_icon = find(cx, &fx, format!("icon-{}", s(&fx.root.join("vacation"))))
+            .expect("the folder's icon box");
+        let zoom = real_icon.size.width / px(48.);
+        assert!(
+            (zoom - 1.0).abs() < 0.01,
+            "{label}: a 48px icon box: {real_icon:?}"
+        );
+        keys(cx, &fx, "ctrl-shift-n");
+        let row = find(cx, &fx, "create-row").unwrap_or_else(|| panic!("{label}: create row"));
+        let icon = find(cx, &fx, "create-icon").expect("its icon box");
+        let editor = find(cx, &fx, "rename-editor").expect("its editor");
+        let near = |a: Pixels, b: Pixels| (a - b).abs() <= px(1.);
+        assert!(
+            near(row.size.height, real_row.size.height),
+            "{label}: height {row:?} vs {real_row:?}"
+        );
+        assert!(
+            near(icon.size.width, real_icon.size.width)
+                && near(icon.size.height, real_icon.size.height),
+            "{label}: icon box {icon:?} vs {real_icon:?}"
+        );
+        assert!(
+            near(icon.left() - row.left(), real_icon.left() - real_row.left())
+                && near(icon.top() - row.top(), real_icon.top() - real_row.top()),
+            "{label}: icon offset {icon:?} in {row:?} vs {real_icon:?} in {real_row:?}"
+        );
+        // A real row's name starts 10px after its icon box.
+        assert!(
+            near(
+                editor.left() - row.left(),
+                real_icon.right() + px(10.) - real_row.left()
+            ),
+            "{label}: the editor {editor:?} starts where a name does"
+        );
+        if view == CommandId::ViewDetails {
+            let name_end = with_window(cx, &fx, |w, _| {
+                w.try_find(("col-sep", 0usize)).map(|e| e.bounds())
+            })
+            .expect("the Name column's edge");
+            assert!(
+                editor.right() <= name_end.left() + px(4.),
+                "{label}: the editor {editor:?} stays in the Name column ({name_end:?})"
+            );
+        }
+        keys(cx, &fx, "escape");
+        assert!(
+            find(cx, &fx, "create-row").is_none(),
+            "{label}: Escape cancels"
+        );
+    }
+}
+
+/// "handles empty folders": New Folder in an empty folder names it in the
+/// first slot of the List flow too, and Enter creates it.
+#[gpui_kit::test]
+fn a_new_folder_in_an_empty_folder_is_named_in_place(cx: &mut TestAppContext) {
+    for (label, view) in [
+        ("details", CommandId::ViewDetails),
+        ("list", CommandId::ViewList),
+        ("tiles", CommandId::ViewTiles),
+    ] {
+        let fx = fixture(cx, 0, (1100., 700.), |_| {});
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-shift-n");
+        let list = list_box(cx, &fx);
+        let editor = find(cx, &fx, "rename-editor").unwrap_or_else(|| panic!("{label}: editor"));
+        assert!(
+            list.contains(&editor.center()),
+            "{label}: {editor:?} in {list:?}"
+        );
+        type_text(cx, &fx, "First");
+        keys(cx, &fx, "enter");
+        assert!(fx.root.join("First").is_dir(), "{label}: created");
+        assert!(entry(cx, &fx, "First").is_some(), "{label}: listed");
+    }
+}
+
+fn mouse(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(event, cx);
+    });
+    settle(cx, fx);
+}
+
+/// A left-button band from `from` to `to`, moved in steps as a hand does.
+fn band(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    let at = |position, pressed_button| {
+        gpui_kit::MouseMoveEvent {
+            position,
+            pressed_button,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    mouse(cx, fx, at(from, None));
+    mouse(
+        cx,
+        fx,
+        gpui_kit::MouseDownEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=4 {
+        let f = step as f32 / 4.0;
+        let p = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        mouse(cx, fx, at(p, Some(gpui_kit::MouseButton::Left)));
+    }
+    mouse(
+        cx,
+        fx,
+        gpui_kit::MouseUpEvent {
+            button: gpui_kit::MouseButton::Left,
+            position: to,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+/// The entries drawn inside the list, by index.
+fn drawn_entries(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    count: usize,
+) -> Vec<(usize, Bounds<Pixels>)> {
+    let list = list_box(cx, fx);
+    (0..count)
+        .filter_map(|i| entry(cx, fx, &name(i)).map(|b| (i, b)))
+        .filter(|(_, b)| list.contains(&b.center()))
+        .collect()
+}
+
+/// "sideways marquee uses global indices": scrolled sideways, a band from
+/// the gap beside a column across into the next selects exactly the
+/// entries it overlaps, by their real paths; "context targets ... gaps":
+/// a right press in that gap opens the folder's menu and selects nothing.
+#[gpui_kit::test]
+fn a_sideways_band_and_gap_press_target_what_is_under_the_pointer(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 400, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    wheel_px(cx, &fx, 0., 1500.);
+    assert!(flow_offset(cx, &fx) > 0.);
+    let list = list_box(cx, &fx);
+    let shown = drawn_entries(cx, &fx, 400);
+    let (i0, a) = *shown
+        .iter()
+        .find(|(_, b)| b.left() > list.left() + px(40.))
+        .expect("a column right of the pane's edge");
+    assert!(i0 > 20, "scrolled past the first columns: {i0}");
+    let from = point(a.left() - px(6.), a.top() + px(4.));
+    let to = point(a.right() + px(120.), a.top() + px(100.));
+    let rect = Bounds::from_corners(from, to);
+    let mut want: Vec<String> = shown
+        .iter()
+        .filter(|(_, b)| b.intersects(&rect))
+        .map(|(i, _)| s(&fx.root.join(name(*i))))
+        .collect();
+    want.sort();
+    assert!(want.len() >= 6, "the band spans two columns: {want:?}");
+    band(cx, &fx, from, to);
+    let mut got = selected_paths(cx, &fx);
+    got.sort();
+    assert_eq!(got, want);
+
+    keys(cx, &fx, "escape");
+    right_click_at(cx, &fx, from);
+    assert!(
+        selected_paths(cx, &fx).is_empty(),
+        "a gap press selects nothing"
+    );
+    let labels = menu_labels(cx, &fx, "popup-menu");
+    assert!(
+        labels.contains(&"New folder".to_string()) && !labels.contains(&"Rename".to_string()),
+        "the folder's own menu: {labels:?}"
+    );
+    keys(cx, &fx, "escape");
+}
+
+/// "fractional wheel deltas scroll symmetrically in both directions".
+#[gpui_kit::test]
+fn fractional_wheel_steps_scroll_the_flow_back_to_where_they_began(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 400, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    wheel_px(cx, &fx, 0., 300.);
+    let start = flow_offset(cx, &fx);
+    for _ in 0..7 {
+        wheel_px(cx, &fx, 0., 10.5);
+    }
+    let there = flow_offset(cx, &fx);
+    // The fractions carry from step to step: 7 x 10.5 moves 73px, not the
+    // 70 that dropping each half pixel would.
+    assert!(
+        (there - start - 73.0).abs() < 0.6,
+        "moved {} from {start}",
+        there - start
+    );
+    for _ in 0..7 {
+        wheel_px(cx, &fx, 0., -10.5);
+    }
+    assert!(
+        (flow_offset(cx, &fx) - start).abs() <= 1.0,
+        "back to {start}, at {}",
+        flow_offset(cx, &fx)
+    );
+}
+
+/// "endpoint keys select, recompute ranges and re-reveal an unchanged
+/// cursor": End on the last entry after the flow was wheeled away brings
+/// it back; Shift+Home then selects everything from it to the first.
+#[gpui_kit::test]
+fn an_endpoint_key_re_reveals_an_unchanged_cursor(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 300, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    let first = entry(cx, &fx, &name(0)).unwrap();
+    click(cx, &fx, first.center());
+    keys(cx, &fx, "end");
+    assert_eq!(cursor(cx, &fx), Some(299));
+    let offset = flow_offset(cx, &fx);
+    wheel_px(cx, &fx, 0., -100_000.);
+    assert_eq!(flow_offset(cx, &fx), 0.);
+    assert!(entry(cx, &fx, &name(299)).is_none(), "wheeled away");
+    keys(cx, &fx, "end");
+    assert_eq!(cursor(cx, &fx), Some(299));
+    assert_eq!(flow_offset(cx, &fx), offset, "re-revealed");
+    let list = list_box(cx, &fx);
+    let last = entry(cx, &fx, &name(299)).expect("drawn again");
+    assert!(list.contains(&last.center()));
+    keys(cx, &fx, "shift-home");
+    assert_eq!(cursor(cx, &fx), Some(0));
+    assert_eq!(
+        selected_count(cx, &fx),
+        300,
+        "the range from the end to the start"
+    );
+    assert_eq!(flow_offset(cx, &fx), 0.);
+}
+
+/// "narrow columns retain leading-edge alignment through repeated
+/// reveals": in a pane narrower than a column, Down down the first column
+/// never scrolls it sideways to show the column's trailing edge.
+#[gpui_kit::test]
+fn a_narrow_pane_keeps_the_columns_leading_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 120, (240., 600.), |s| s.show_sidebar = false);
+    run(cx, &fx, CommandId::ViewList);
+    let list = list_box(cx, &fx);
+    assert!(
+        list.size.width < px(260.),
+        "narrower than a column: {list:?}"
+    );
+    let first = entry(cx, &fx, &name(0)).unwrap();
+    click(cx, &fx, first.center());
+    for i in 1..=3 {
+        keys(cx, &fx, "down");
+        assert_eq!(cursor(cx, &fx), Some(i));
+        assert_eq!(flow_offset(cx, &fx), 0., "step {i}");
+    }
+}
+
+/// "same-count rename reorders a mounted List without a stale navigation
+/// snapshot": renaming the first entry to sort last keeps the count, and
+/// the keys then walk the new order.
+#[gpui_kit::test]
+fn a_rename_that_reorders_the_list_moves_the_keys_with_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 30, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    select_name(cx, &fx, &name(0));
+    keys(cx, &fx, "f2");
+    keys(cx, &fx, "ctrl-a");
+    type_text(cx, &fx, "zzz.md");
+    keys(cx, &fx, "enter");
+    assert!(fx.root.join("zzz.md").exists());
+    let order = rows(cx, &fx);
+    assert_eq!(order.len(), 30);
+    assert_eq!(order.last(), Some(&s(&fx.root.join("zzz.md"))));
+    keys(cx, &fx, "home");
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(name(1)))]);
+    keys(cx, &fx, "end");
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join("zzz.md"))]);
+    keys(cx, &fx, "up");
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(name(29)))]);
+    let shown = entry(cx, &fx, "zzz.md").expect("drawn at its new place");
+    let prev = entry(cx, &fx, &name(29)).unwrap();
+    assert!(
+        shown.top() > prev.top() || shown.left() > prev.left(),
+        "after file-0029"
+    );
+}
+
+/// "... a drop reaches the visible folder": scrolled sideways to the end of
+/// the flow, a file dragged onto a folder drawn there moves into that
+/// folder, not into whatever sat at that point before the scroll.
+#[gpui_kit::test]
+fn a_drop_after_a_sideways_scroll_reaches_the_folder_under_it(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            for i in 0..300 {
+                fs::create_dir(root.join(format!("folder-{i:04}"))).unwrap();
+            }
+            for i in 0..5 {
+                fs::write(root.join(name(i)), "x").unwrap();
+            }
+        },
+        (1100., 700.),
+        |_| {},
+    );
+    run(cx, &fx, CommandId::ViewList);
+    let first = entry(cx, &fx, "folder-0000").unwrap();
+    click(cx, &fx, first.center());
+    keys(cx, &fx, "end");
+    assert!(flow_offset(cx, &fx) > 0., "scrolled to the end");
+    let list = list_box(cx, &fx);
+    let target = (0..300)
+        .rev()
+        .map(|i| format!("folder-{i:04}"))
+        .find(|f| entry(cx, &fx, f).is_some_and(|b| list.contains(&b.center())))
+        .expect("a folder drawn at the end");
+    let (from, to) = (entry_id(&fx, &name(4)), entry_id(&fx, &target));
+    with_window(cx, &fx, |w, cx| {
+        let (a, b) = (w.find(from).bounds(), w.find(to).bounds());
+        w.drag(a.center(), b.center(), cx);
+    });
+    settle(cx, &fx);
+    assert!(
+        fx.root.join(&target).join(name(4)).exists(),
+        "moved into {target}"
+    );
+    assert!(!fx.root.join(name(4)).exists());
+}
+
+/// `filelist.spec` "copy (.in-clipboard) styling persists across a view
+/// switch", and "selection persists when switching view via the command
+/// palette": a copied entry keeps its mark and its selection in Details,
+/// List and Tiles; a Cut replaces the mark with the dimmed cut look.
+#[gpui_kit::test]
+fn a_copied_entry_keeps_its_mark_and_selection_across_views(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 5, (1100., 700.), |_| {});
+    let copied = s(&fx.root.join(name(1)));
+    select_name(cx, &fx, &name(1));
+    keys(cx, &fx, "ctrl-c");
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+        CommandId::ViewDetails,
+    ] {
+        run(cx, &fx, view);
+        assert!(
+            drawn(cx, &fx, format!("copied-{copied}")),
+            "{view:?}: marked"
+        );
+        assert!(
+            !drawn(cx, &fx, format!("copied-{}", s(&fx.root.join(name(2))))),
+            "{view:?}: only the copied entry"
+        );
+        assert_eq!(
+            selected_paths(cx, &fx),
+            std::slice::from_ref(&copied),
+            "{view:?}"
+        );
+    }
+    keys(cx, &fx, "ctrl-x");
+    assert!(
+        !drawn(cx, &fx, format!("copied-{copied}")),
+        "a cut is not marked copied"
+    );
+    assert!(
+        drawn(cx, &fx, format!("ghost-{copied}")),
+        "it is dimmed instead"
+    );
+}
+
+/// `linked-folder-tile-size.spec` (#1044): a symlinked folder's tile icon
+/// is a real folder's size at every tile size (48, 64, 96, 128px).
+#[gpui_kit::test]
+fn a_linked_folders_tile_icon_matches_a_real_folders_at_every_size(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::thumbnails::ThumbnailSize;
+    for (size, want) in [
+        (ThumbnailSize::Small, 48.),
+        (ThumbnailSize::Medium, 64.),
+        (ThumbnailSize::Large, 96.),
+        (ThumbnailSize::XLarge, 128.),
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("Real")).unwrap();
+                fs::write(root.join("Real").join("a.md"), "x").unwrap();
+                std::os::unix::fs::symlink(root.join("Real"), root.join("Linked")).unwrap();
+            },
+            (1100., 700.),
+            |s| s.thumbnail_size = size.as_str().into(),
+        );
+        run(cx, &fx, CommandId::ViewTiles);
+        let icon = |cx: &mut TestAppContext, n: &str| {
+            find(cx, &fx, format!("icon-{}", s(&fx.root.join(n))))
+                .unwrap_or_else(|| panic!("{size:?}: {n}'s icon"))
+        };
+        let (real, linked) = (icon(cx, "Real"), icon(cx, "Linked"));
+        assert_eq!(linked.size, real.size, "{size:?}");
+        assert!(
+            (f32::from(real.size.width) - want).abs() < 1.0,
+            "{size:?}: {real:?} is {want}px"
+        );
+    }
+}
+
+/// `L:trace-virtual-viewport`: a cursor revealed by a keyboard jump stays
+/// in view when the list shrinks under it (a preview dock opening below),
+/// in Details, List and Tiles.
+#[gpui_kit::test]
+fn a_revealed_cursor_stays_in_view_when_the_list_shrinks(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture(cx, 300, (1100., 800.), |s| {
+            s.preview_pane_position = "bottom".into();
+            s.preview_pane_height = 380.;
+        });
+        run(cx, &fx, view);
+        let first = entry(cx, &fx, &name(0)).unwrap();
+        click(cx, &fx, first.center());
+        keys(cx, &fx, "ctrl-end");
+        assert_eq!(cursor(cx, &fx), Some(299));
+        let before = list_box(cx, &fx);
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        settle(cx, &fx);
+        let list = list_box(cx, &fx);
+        assert!(
+            list.size.height < before.size.height - px(100.),
+            "{view:?}: the dock shrank the list: {before:?} -> {list:?}"
+        );
+        let last = entry(cx, &fx, &name(299))
+            .unwrap_or_else(|| panic!("{view:?}: the cursor row is drawn"));
+        assert!(
+            last.top() >= list.top() - px(1.) && last.bottom() <= list.bottom() + px(1.),
+            "{view:?}: {last:?} inside {list:?}"
+        );
+        // A deliberate wheel takes the scroll over: the next resize keeps
+        // where the user scrolled to.
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        wheel_px(cx, &fx, 0., -100_000.);
+        assert!(
+            entry(cx, &fx, &name(0)).is_some(),
+            "{view:?}: wheeled to the start"
+        );
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        assert!(
+            entry(cx, &fx, &name(0)).is_some(),
+            "{view:?}: the resize kept the manual scroll"
+        );
+        if view == CommandId::ViewDetails {
+            // So does a pointer: a press on the scrollbar's track.
+            run(cx, &fx, CommandId::TogglePreviewPane);
+            keys(cx, &fx, "ctrl-end");
+            assert!(entry(cx, &fx, &name(0)).is_none());
+            let strip = with_window(cx, &fx, |w, _| {
+                w.within("details-vbar")
+                    .try_find("scrollbar-strip")
+                    .map(|e| e.bounds())
+            })
+            .expect("the rows' scrollbar");
+            click(cx, &fx, point(strip.center().x, strip.top() + px(3.)));
+            assert!(
+                entry(cx, &fx, &name(0)).is_some(),
+                "the track press scrolled up"
+            );
+            run(cx, &fx, CommandId::TogglePreviewPane);
+            assert!(
+                entry(cx, &fx, &name(0)).is_some(),
+                "the resize kept the pointer's scroll"
+            );
+        }
+    }
+}
+
+/// Rows per column from the drawn entries, wherever the flow is scrolled.
+fn drawn_rows(cx: &mut TestAppContext, fx: &Fixture, count: usize) -> usize {
+    let shown = drawn_entries(cx, fx, count);
+    let left = shown
+        .iter()
+        .map(|(_, b)| b.left())
+        .fold(px(f32::MAX), |a, b| a.min(b));
+    shown
+        .iter()
+        .filter(|(_, b)| (b.left() - left).abs() < px(2.))
+        .count()
+}
+
+/// "every painted resize frame follows actual scrollport height" and
+/// "hidden-tab resize uses live rows on activation and preserves manual
+/// scroll intent": a bottom dock shrinks the List flow to fewer rows per
+/// column at once; a tab hidden while it opened shows the new rows on
+/// return and keeps its sideways scroll.
+#[gpui_kit::test]
+fn the_flow_follows_the_lists_height_in_shown_and_hidden_tabs(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 600, (1100., 800.), |s| {
+        s.preview_pane_position = "bottom".into();
+        s.preview_pane_height = 300.;
+    });
+    run(cx, &fx, CommandId::ViewList);
+    let tall = drawn_rows(cx, &fx, 600);
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    let short = drawn_rows(cx, &fx, 600);
+    assert!(short < tall, "fewer rows under the dock: {tall} -> {short}");
+    let list = list_box(cx, &fx);
+    for (_, b) in drawn_entries(cx, &fx, 600) {
+        assert!(
+            b.bottom() <= list.bottom() + px(1.),
+            "{b:?} inside {list:?}"
+        );
+    }
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    assert_eq!(drawn_rows(cx, &fx, 600), tall);
+
+    wheel_px(cx, &fx, 0., 4000.);
+    let offset = flow_offset(cx, &fx);
+    assert!(offset > 2000., "scrolled far sideways: {offset}");
+    keys(cx, &fx, "ctrl-t");
+    run(cx, &fx, CommandId::TogglePreviewPane);
+    keys(cx, &fx, "ctrl-shift-tab");
+    assert_eq!(drawn_rows(cx, &fx, 600), short, "the live rows on return");
+    assert!(flow_offset(cx, &fx) > 2000., "the manual scroll kept");
+    assert!(entry(cx, &fx, &name(0)).is_none(), "still scrolled away");
+}
+
+/// The seven view variants New Folder meets: Details, the List flow
+/// (plain and with a card open), classic List, and Tiles (plain, with a
+/// panel open, classic).
+const VARIANTS: [(&str, CommandId, bool, bool); 7] = [
+    ("details", CommandId::ViewDetails, true, false),
+    ("list", CommandId::ViewList, true, false),
+    ("list-card", CommandId::ViewList, true, true),
+    ("list-classic", CommandId::ViewList, false, false),
+    ("tiles", CommandId::ViewTiles, true, false),
+    ("tiles-panel", CommandId::ViewTiles, true, true),
+    ("tiles-classic", CommandId::ViewTiles, false, false),
+];
+
+/// `count` files and `a-folder/` (40 files), in `view`, with the folder's
+/// peek open when `open`.
+fn variant_fixture(
+    cx: &mut TestAppContext,
+    count: usize,
+    (w, h): (f32, f32),
+    (view, peek, open): (CommandId, bool, bool),
+) -> Fixture {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("a-folder")).unwrap();
+            for i in 0..40 {
+                fs::write(root.join("a-folder").join(format!("in-{i:02}.md")), "x").unwrap();
+            }
+            for i in 0..count {
+                fs::write(root.join(name(i)), "x").unwrap();
+            }
+        },
+        (w, h),
+        |s| s.folder_peek = peek,
+    );
+    run(cx, &fx, view);
+    if open {
+        let folder = s(&fx.root.join("a-folder"));
+        pane(cx, &fx).update(cx, |p, cx| p.toggle_peek(&folder, cx));
+        settle(cx, &fx);
+    }
+    fx
+}
+
+/// Batch DV review: a keyboard reveal still owning the scroll when New
+/// Folder starts must not drag the view back to the old cursor on a
+/// resize; the create row stays in view with its editor, in every variant.
+#[gpui_kit::test]
+fn a_resize_while_naming_a_new_folder_keeps_its_editor_in_view(cx: &mut TestAppContext) {
+    for (label, view, peek, open) in VARIANTS {
+        let fx = variant_fixture(cx, 300, (1100., 800.), (view, peek, open));
+        let first = entry(cx, &fx, &name(0)).unwrap_or_else(|| panic!("{label}: first file"));
+        click(cx, &fx, first.center());
+        keys(cx, &fx, "ctrl-end");
+        keys(cx, &fx, "ctrl-shift-n");
+        assert!(find(cx, &fx, "rename-editor").is_some(), "{label}: editing");
+        cx.simulate_window_resize(fx.handle, size(px(1100.), px(560.)));
+        settle(cx, &fx);
+        let list = list_box(cx, &fx);
+        let editor = find(cx, &fx, "rename-editor")
+            .unwrap_or_else(|| panic!("{label}: the editor is drawn after the resize"));
+        assert!(
+            list.contains(&editor.center()),
+            "{label}: {editor:?} in {list:?}"
+        );
+        type_text(cx, &fx, "Kept");
+        keys(cx, &fx, "enter");
+        assert!(
+            fx.root.join("Kept").is_dir(),
+            "{label}: typed into the visible row"
+        );
+    }
+}
+
+fn near(a: Pixels, b: Pixels, tolerance: f32) -> bool {
+    (f32::from(a) - f32::from(b)).abs() <= tolerance
+}
+
+/// Batch DV review: the create tile is `height: fit-content`
+/// (`.tile-inline-new-folder`): its box ends under the editor, shorter than
+/// a tile, while its grid cell keeps a tile's height, so in a one-column
+/// Tiles pane the rows keep one pitch and no tile overlaps another, at
+/// every zoom, Folder Peek on and off.
+#[gpui_kit::test]
+fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut TestAppContext) {
+    for zoom in [100., 125., 150., 200.] {
+        for width in [330., 380.] {
+            for peek in [true, false] {
+                let tag = format!("{zoom}%, {width}px, peek {peek}");
+                // The same design width at every zoom: a one-column pane.
+                let fx = fixture(cx, 12, (width * zoom as f32 / 100., 700.), |s| {
+                    s.folder_peek = peek;
+                    s.zoom_level = zoom;
+                });
+                run(cx, &fx, CommandId::ViewTiles);
+                keys(cx, &fx, "ctrl-shift-n");
+                let create = find(cx, &fx, "create-row").expect("the create tile");
+                let (a, b) = (
+                    entry(cx, &fx, &name(0)).expect("row 1"),
+                    entry(cx, &fx, &name(1)).expect("row 2"),
+                );
+                assert!(near(a.left(), b.left(), 0.5), "{tag}: one column");
+                let editor = find(cx, &fx, "rename-editor").expect("the editor");
+                let z = zoom as f32 / 100.;
+                let below = create.bottom() - editor.bottom();
+                let pad = pane(cx, &fx).read_with(cx, |p, _| p.state.tile_layout.pad_bottom);
+                assert!(
+                    near(below, px((pad + 3.) * z), 1.0),
+                    "{tag}: the box ends under the editor (fit-content): {below:?}"
+                );
+                assert!(
+                    create.size.height < a.size.height - px(8. * z),
+                    "{tag}: the create tile is {:?} tall, a tile {:?}",
+                    create.size.height,
+                    a.size.height
+                );
+                assert!(
+                    near(a.top() - create.top(), b.top() - a.top(), 0.5),
+                    "{tag}: one pitch: {create:?} {a:?} {b:?}"
+                );
+                let p = pane(cx, &fx);
+                let surface = cx
+                    .update_window(fx.handle, |_, w, cx| {
+                        common::layout::pane_surface(w, p.read(cx), cx)
+                    })
+                    .unwrap();
+                common::layout::assert_clean(&surface, &format!("{tag}, creating"));
+                keys(cx, &fx, "escape");
+            }
+        }
+    }
+}
+
+/// Review round 5: Space on the pane's section stop runs the window's
+/// Toggle Preview (`<section tabindex="0">` is no native button, so
+/// `isNativeControlActivation` leaves it to the command), while on a
+/// navigation button Space stays the button's press and on the list the
+/// list's own key.
+#[gpui_kit::test]
+fn space_on_the_section_stop_toggles_the_preview_and_a_button_keeps_it(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir_all(root.join("sub")).unwrap();
+            fs::write(root.join("sub/a.txt"), "x").unwrap();
+        },
+        (1100., 700.),
+        |s| s.show_preview_pane = false,
+    );
+    let shown =
+        |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_preview_pane);
+    let p = pane(cx, &fx);
+    let at = |cx: &mut TestAppContext| p.read_with(cx, |p, _| p.state.path().to_string());
+    let sub = s(&fx.root.join("sub"));
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+    let first = entry(cx, &fx, "sub/a.txt").expect("drawn");
+    click(cx, &fx, first.center());
+    // The list: Space toggles the preview.
+    keys(cx, &fx, "space");
+    assert!(shown(cx), "from the list");
+    keys(cx, &fx, "space");
+    assert!(!shown(cx));
+    // The section stop (Tab: the sidebar's handle, then the section).
+    keys(cx, &fx, "tab tab");
+    assert!(with_window(cx, &fx, {
+        let p = p.clone();
+        move |w, cx| p.read(cx).section_stop().is_focused(w)
+    }));
+    keys(cx, &fx, "space");
+    assert!(shown(cx), "Space on the section stop toggled the preview");
+    keys(cx, &fx, "space");
+    assert!(!shown(cx), "and back");
+    assert!(
+        with_window(cx, &fx, {
+            let p = p.clone();
+            move |w, cx| p.read(cx).section_stop().is_focused(w)
+        }),
+        "the section keeps the keyboard"
+    );
+    // Back: Space is the button's press, not the command.
+    keys(cx, &fx, "tab");
+    assert!(with_window(cx, &fx, {
+        let p = p.clone();
+        move |w, cx| p.read(cx).nav_focus(0).is_focused(w)
+    }));
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    assert!(!shown(cx), "the button kept Space");
+    assert_eq!(at(cx), s(&fx.root), "Space pressed Back");
+}
+
+/// Review round 4: the create tile is a `.tile-item` inside the tile
+/// surface, so `.tile-surface :global(.tile-item)` (0,3,0) beats
+/// `.tile-inline-new-folder` (0,2,0) wherever they conflict: no accent
+/// tint (`background: transparent`), a 1px transparent border with a 3px
+/// bottom (`--selection-indicator-width`, which no layout changes; Soft
+/// Cards' row rules match `[data-region="row"]`, which it is not), and the
+/// surface's hover fill (`--subtle-fill-secondary`).
+#[gpui_kit::test]
+fn the_create_tile_takes_the_tile_surfaces_box_and_no_tint(cx: &mut TestAppContext) {
+    use common::paint::{same, top_paint, Paint};
+    for layout in [explorer_gpui::domain::layout::DEFAULT_ID, "soft-cards"] {
+        for zoom in [100., 150.] {
+            let tag = format!("{layout}, {zoom}%");
+            let fx = fixture(cx, 12, (1100. * zoom as f32 / 100., 700.), move |s| {
+                s.layout_theme = layout.into();
+                s.zoom_level = zoom;
+            });
+            run(cx, &fx, CommandId::ViewTiles);
+            keys(cx, &fx, "ctrl-shift-n");
+            let create = find(cx, &fx, "create-row").expect("the create tile");
+            let editor = find(cx, &fx, "rename-editor").expect("the editor");
+            let z = zoom as f32 / 100.;
+            let l = pane(cx, &fx).read_with(cx, |p, _| p.state.tile_layout);
+            assert!(
+                near(
+                    editor.top() - create.top(),
+                    px((1. + l.pad_top + l.icon() + 4.) * z),
+                    0.5
+                ),
+                "{tag}: a 1px top border over the padding and icon: {create:?} {editor:?}"
+            );
+            assert!(
+                near(
+                    create.bottom() - editor.bottom(),
+                    px((l.pad_bottom + 3.) * z),
+                    0.5
+                ),
+                "{tag}: the padding and a 3px bottom border under the editor"
+            );
+            // In the top padding, over the icon: what a plain (unselected,
+            // unhovered) tile there shows.
+            let plain = name(3);
+            let path = s(&fx.root.join(&plain));
+            assert!(
+                !pane(cx, &fx).read_with(cx, |p, _| p.state.selection.is_selected(&path)),
+                "{tag}: {plain} is not selected"
+            );
+            let first = entry(cx, &fx, &plain).expect("a tile");
+            let pad = |b: Bounds<Pixels>| {
+                point(
+                    f32::from(b.center().x),
+                    f32::from(b.top()) + (1. + l.pad_top / 2.) * z,
+                )
+            };
+            let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+            assert_eq!(
+                top_paint(&quads, scale, pad(create)),
+                top_paint(&quads, scale, pad(first)),
+                "{tag}: no tint"
+            );
+            mouse(
+                cx,
+                &fx,
+                gpui_kit::MouseMoveEvent {
+                    position: point(px(pad(create).x), px(pad(create).y)),
+                    pressed_button: None,
+                    modifiers: Modifiers::default(),
+                }
+                .to_platform_input(),
+            );
+            let hover = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t.hover);
+            let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+            assert!(
+                matches!(
+                    top_paint(&quads, scale, pad(create)),
+                    Some(Paint::Solid(c)) if same(c, explorer_gpui::ui::theme::hsla(hover))
+                ),
+                "{tag}: the surface's hover fill"
+            );
+        }
+    }
+}
+
+/// Batch DV review: a wheel inside an open Tiles panel or a List card
+/// takes the scroll over from a keyboard reveal too (both handlers stop
+/// the event before the pane sees it): a resize afterwards leaves the
+/// panel or card where the wheel put it.
+#[gpui_kit::test]
+fn a_wheel_inside_a_panel_or_card_releases_the_keyboard_reveal(cx: &mut TestAppContext) {
+    for (label, view) in [
+        ("tiles", CommandId::ViewTiles),
+        ("list", CommandId::ViewList),
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("a-folder")).unwrap();
+                for i in 0..60 {
+                    fs::write(root.join("a-folder").join(format!("in-{i:02}.md")), "x").unwrap();
+                }
+            },
+            (1100., 800.),
+            |s| {
+                s.preview_pane_position = "bottom".into();
+                s.preview_pane_height = 300.;
+            },
+        );
+        run(cx, &fx, view);
+        let folder = s(&fx.root.join("a-folder"));
+        pane(cx, &fx).update(cx, |p, cx| p.toggle_peek(&folder, cx));
+        settle(cx, &fx);
+        let inside = |i: usize| format!("a-folder/in-{i:02}.md");
+        let first = entry(cx, &fx, &inside(0)).unwrap_or_else(|| panic!("{label}: open"));
+        click(cx, &fx, first.center());
+        // The cursor deep inside the panel or card: its content scrolls.
+        for _ in 0..59 {
+            keys(
+                cx,
+                &fx,
+                if view == CommandId::ViewList {
+                    "down"
+                } else {
+                    "right"
+                },
+            );
+        }
+        assert!(
+            entry(cx, &fx, &inside(0)).is_none(),
+            "{label}: scrolled inside"
+        );
+        // One wheel inside it, back to its top: the panel or card takes it whole and stops it there.
+        let at = entry(cx, &fx, &inside(59))
+            .expect("the cursor is drawn")
+            .center();
+        wheel(
+            cx,
+            &fx,
+            at,
+            ScrollDelta::Pixels(point(px(0.), px(100_000.))),
+            Modifiers::default(),
+        );
+        assert!(
+            entry(cx, &fx, &inside(0)).is_some(),
+            "{label}: wheeled to its top"
+        );
+        run(cx, &fx, CommandId::TogglePreviewPane);
+        assert!(
+            entry(cx, &fx, &inside(0)).is_some(),
+            "{label}: the resize kept where the wheel put it"
+        );
+    }
+}
+
+/// `scope: "pane"` commands are the window's, acting on the active pane
+/// (`file-commands.ts`): Ctrl+A, F2 and Delete work with the keyboard on
+/// the pane's own stop or on a navigation button, not only on the list.
+#[gpui_kit::test]
+fn pane_commands_work_from_the_section_stop_and_a_nav_button(cx: &mut TestAppContext) {
+    // Tabs from the list: the sidebar's handle, the section, then Back.
+    for (place, tabs) in [("the section stop", 2), ("Back", 3)] {
+        for command in ["ctrl-a", "f2", "delete"] {
+            let fx = fixture(cx, 5, (1100., 700.), |s| s.confirm_delete = true);
+            let first = entry(cx, &fx, &name(0)).expect("drawn");
+            click(cx, &fx, first.center());
+            for _ in 0..tabs {
+                keys(cx, &fx, "tab");
+            }
+            let p = pane(cx, &fx);
+            let off_list = {
+                let p = p.clone();
+                with_window(cx, &fx, move |w, cx| {
+                    let p = p.read(cx);
+                    !p.focus_handle_ref().is_focused(w)
+                        && (p.section_stop().is_focused(w) || p.nav_focus(0).is_focused(w))
+                })
+            };
+            assert!(off_list, "{place}: the keyboard is there");
+            keys(cx, &fx, command);
+            match command {
+                "ctrl-a" => assert_eq!(
+                    p.read_with(cx, |p, _| p.state.selected_entries().len()),
+                    5,
+                    "{place}: Ctrl+A selected every entry"
+                ),
+                "f2" => assert!(
+                    p.read_with(cx, |p, _| p.state.edit.is_some()),
+                    "{place}: F2 opened the rename"
+                ),
+                _ => assert!(
+                    with_window(cx, &fx, |w, cx| {
+                        gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+                    }),
+                    "{place}: Delete asked to delete"
+                ),
+            }
+        }
+    }
+}

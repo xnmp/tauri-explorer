@@ -17,6 +17,7 @@ use crate::domain::manual_hidden::HideChoice;
 use crate::domain::menu::{self, MenuEntry, MenuItem};
 use crate::domain::navigation::ViewMode;
 use crate::domain::theme::{Rgba, ThemeTokens};
+use crate::domain::thumbnails::ThumbnailSize;
 use crate::ui::actions::{self, Run};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
@@ -29,6 +30,17 @@ use std::rc::Rc;
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
 pub struct CopyPath;
+
+/// Sets the classic List's column count, for every pane
+/// (`settingsStore.setListViewColumns`; 0 is Auto).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct SetListColumns(pub usize);
+
+/// Sets the pane's folder's Tiles icon size (`folderViewsStore.set`).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct SetFolderTileSize(pub ThumbnailSize);
 
 /// Adds or removes a folder bookmark.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
@@ -75,11 +87,6 @@ pub struct SetWallpaper(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct HideSelection(pub bool);
 
-/// Sets the classic List's column count (0 = Auto).
-#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
-#[action(namespace = explorer, no_json)]
-pub struct SetListColumns(pub usize);
-
 /// What a file-menu item runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuCommand {
@@ -102,12 +109,11 @@ pub enum MenuCommand {
     /// Opens a submenu of these entries beside the row (the `AI ›`
     /// submenu, R:comp-18).
     Submenu(Vec<MenuEntry<MenuCommand>>),
-    /// Runs a command when chosen and opens these entries beside the row
-    /// on hover or Right (`ContextMenu.svelte`'s List row with its Columns
-    /// submenu while Folder Peek is off).
+    /// Runs the command when chosen and opens these entries beside the
+    /// row on hover or Right (the View section's List and Tiles rows).
     RunWithSubmenu(CommandId, Vec<MenuEntry<MenuCommand>>),
-    /// The classic List's column count.
     SetListColumns(usize),
+    SetTileSize(ThumbnailSize),
 }
 
 /// Runs a plugin's file-menu action on the list's selection.
@@ -149,6 +155,7 @@ impl MenuCommand {
             MenuCommand::Submenu(_) => Box::new(NoAction),
             MenuCommand::RunWithSubmenu(id, _) => Box::new(Run(*id)),
             MenuCommand::SetListColumns(n) => Box::new(SetListColumns(*n)),
+            MenuCommand::SetTileSize(size) => Box::new(SetFolderTileSize(*size)),
         }
     }
 }
@@ -167,10 +174,11 @@ pub struct MenuModel {
     /// submenu's and the ungrouped ones after it.
     pub ai_actions: Vec<(String, String)>,
     pub plugin_actions: Vec<(String, String)>,
-    /// The `folderPeek` setting: off, List offers its Columns submenu.
-    pub folder_peek: bool,
-    /// The classic List's column count (0 = Auto).
-    pub list_columns: usize,
+    /// The classic List's column count; `None` with Folder Peek on, whose
+    /// column flow sizes itself (no Columns submenu).
+    pub list_columns: Option<usize>,
+    /// The size this folder's tiles show at (`folderTileSize`).
+    pub tile_size: ThumbnailSize,
 }
 
 impl MenuModel {
@@ -217,24 +225,10 @@ impl MenuModel {
             hide,
             ai_actions,
             plugin_actions,
-            folder_peek: state.settings.folder_peek,
-            list_columns: state.settings.list_view_columns,
+            list_columns: (!state.settings.folder_peek).then_some(state.settings.list_view_columns),
+            tile_size: pane.wanted_tile_size(cx),
         }
     }
-}
-
-/// `ContextMenu.svelte`'s List Columns submenu: Auto, 1, 2, 3.
-fn list_columns_submenu(current: usize) -> Vec<MenuEntry<MenuCommand>> {
-    let mut out = vec![MenuEntry::Label("Columns".into())];
-    out.extend((0..=3).map(|n| {
-        let label = if n == 0 {
-            "Auto".to_string()
-        } else {
-            n.to_string()
-        };
-        MenuEntry::Item(MenuItem::new(label, MenuCommand::SetListColumns(n)).checked(current == n))
-    }));
-    out
 }
 
 /// `ARCHIVE_EXTENSIONS` (`ContextMenu.svelte`): files offered Extract.
@@ -247,6 +241,64 @@ fn is_archive(path: &str) -> bool {
 
 fn is_image(path: &str) -> bool {
     crate::domain::file_types::is_image_name(crate::domain::paths::basename(path))
+}
+
+/// The submenu arrow a row that opens one shows (`.submenu-arrow`).
+const SUBMENU_ARROW: &str = "\u{203a}";
+
+/// The View section's List row: with Folder Peek off, choosing it still
+/// switches to List and hovering it opens the Columns submenu (Auto, 1, 2,
+/// 3); with it on, a plain choice.
+fn list_row(
+    model: &MenuModel,
+    cmd: &impl Fn(&str, CommandId, &'static str) -> MenuItem<MenuCommand>,
+) -> MenuItem<MenuCommand> {
+    let checked = model.view == ViewMode::List;
+    let Some(current) = model.list_columns else {
+        return cmd("List", CommandId::ViewList, "menu-list").checked(checked);
+    };
+    let columns = std::iter::once(MenuEntry::Label("Columns".into()))
+        .chain((0..=3).map(|n| {
+            let label = if n == 0 {
+                "Auto".to_string()
+            } else {
+                n.to_string()
+            };
+            MenuEntry::Item(
+                MenuItem::new(label, MenuCommand::SetListColumns(n)).checked(current == n),
+            )
+        }))
+        .collect();
+    MenuItem::new(
+        "List",
+        MenuCommand::RunWithSubmenu(CommandId::ViewList, columns),
+    )
+    .icon("menu-list")
+    .checked(checked)
+    .hint(Some(SUBMENU_ARROW.into()))
+}
+
+/// The View section's Tiles row: choosing it switches to Tiles; hovering
+/// it opens the Icon Size submenu, which sizes this folder's tiles.
+fn tiles_row(model: &MenuModel) -> MenuItem<MenuCommand> {
+    let sizes = std::iter::once(MenuEntry::Label("Icon Size".into()))
+        .chain(ThumbnailSize::ALL.into_iter().map(|size| {
+            MenuEntry::Item(
+                MenuItem::new(
+                    crate::domain::thumbnails::tile_size_label(size),
+                    MenuCommand::SetTileSize(size),
+                )
+                .checked(model.tile_size == size),
+            )
+        }))
+        .collect();
+    MenuItem::new(
+        "Tiles",
+        MenuCommand::RunWithSubmenu(CommandId::ViewTiles, sizes),
+    )
+    .icon("menu-tiles")
+    .checked(model.view == ViewMode::Tiles)
+    .hint(Some(SUBMENU_ARROW.into()))
 }
 
 /// The menu for the current selection, in `ContextMenu.svelte`'s order.
@@ -277,26 +329,8 @@ pub fn file_menu_entries(
                 cmd("Details", CommandId::ViewDetails, "menu-details")
                     .checked(model.view == ViewMode::Details),
             ),
-            Item(if model.folder_peek {
-                cmd("List", CommandId::ViewList, "menu-list").checked(model.view == ViewMode::List)
-            } else {
-                // Classic List: the row still switches to List, and its
-                // Columns submenu opens beside it.
-                MenuItem::new(
-                    "List",
-                    MenuCommand::RunWithSubmenu(
-                        CommandId::ViewList,
-                        list_columns_submenu(model.list_columns),
-                    ),
-                )
-                .hint(hint(CommandId::ViewList))
-                .icon("menu-list")
-                .checked(model.view == ViewMode::List)
-            }),
-            Item(
-                cmd("Tiles", CommandId::ViewTiles, "menu-tiles")
-                    .checked(model.view == ViewMode::Tiles),
-            ),
+            Item(list_row(model, &cmd)),
+            Item(tiles_row(model)),
             Item(
                 cmd("Show hidden files", CommandId::ToggleHidden, "menu-eye")
                     .checked(model.show_hidden),
@@ -452,11 +486,11 @@ pub struct FileMenu {
     ring: bool,
     focus: FocusHandle,
     target: FocusHandle,
-    /// The open submenu (its row's index) and its keyboard focus.
-    sub_open: bool,
+    /// The open submenu's row and the submenu's keyboard focus.
+    sub_row: Option<usize>,
     sub_selected: Option<usize>,
-    /// Where the submenu's row was drawn; the submenu opens beside it.
-    submenu_anchor: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// Where each submenu row was drawn; its submenu opens beside it.
+    submenu_anchors: Rc<std::cell::RefCell<std::collections::HashMap<usize, Bounds<Pixels>>>>,
     /// Where the open submenu was drawn.
     submenu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
 }
@@ -514,74 +548,62 @@ impl FileMenu {
             ring: from_keyboard,
             focus: cx.focus_handle(),
             target,
-            sub_open: false,
+            sub_row: None,
             sub_selected: None,
-            submenu_anchor: Default::default(),
+            submenu_anchors: Default::default(),
             submenu_bounds: Default::default(),
         }
     }
 
-    fn is_submenu_row(&self, ix: usize) -> bool {
-        matches!(
-            self.entries.get(ix),
+    /// Row `ix`'s submenu, if it has one and is enabled.
+    fn submenu_at(&self, ix: usize) -> Option<&[MenuEntry<MenuCommand>]> {
+        match self.entries.get(ix) {
             Some(MenuEntry::Item(MenuItem {
-                command: MenuCommand::Submenu(_) | MenuCommand::RunWithSubmenu(..),
+                command: MenuCommand::Submenu(entries) | MenuCommand::RunWithSubmenu(_, entries),
                 disabled: false,
                 ..
-            }))
-        )
+            })) => Some(entries.as_slice()),
+            _ => None,
+        }
+    }
+
+    fn is_submenu_row(&self, ix: usize) -> bool {
+        self.submenu_at(ix).is_some()
     }
 
     fn submenu_entries(&self) -> &[MenuEntry<MenuCommand>] {
-        self.entries
-            .iter()
-            .find_map(|e| match e {
-                MenuEntry::Item(MenuItem {
-                    command: MenuCommand::Submenu(entries) | MenuCommand::RunWithSubmenu(_, entries),
-                    ..
-                }) => Some(entries.as_slice()),
-                _ => None,
-            })
+        self.sub_row
+            .and_then(|ix| self.submenu_at(ix))
             .unwrap_or(&[])
-    }
-
-    /// The open submenu's element id: the List row's Columns, else AI.
-    fn submenu_id(&self) -> &'static str {
-        let list = self.entries.iter().any(|e| {
-            matches!(
-                e,
-                MenuEntry::Item(MenuItem {
-                    command: MenuCommand::RunWithSubmenu(..),
-                    ..
-                })
-            )
-        });
-        if list {
-            "list-submenu"
-        } else {
-            "ai-submenu"
-        }
     }
 
     /// The submenu's entries, if one is open.
     pub fn open_submenu_entries(&self) -> Option<&[MenuEntry<MenuCommand>]> {
-        self.sub_open.then(|| self.submenu_entries())
+        self.sub_row.map(|_| self.submenu_entries())
     }
 
-    /// Opens the submenu; from the keyboard its first item takes focus.
-    fn open_submenu(&mut self, from_keyboard: bool, cx: &mut Context<Self>) {
-        self.sub_open = true;
+    /// Opens row `row`'s submenu; from the keyboard its first item takes
+    /// focus.
+    fn open_submenu(&mut self, row: usize, from_keyboard: bool, cx: &mut Context<Self>) {
+        self.sub_row = Some(row);
         self.sub_selected = from_keyboard
             .then(|| menu::step(self.submenu_entries(), None, 1))
             .flatten();
-        if let Some(row) = (0..self.entries.len()).find(|&i| self.is_submenu_row(i)) {
-            self.selected = Some(row);
-        }
+        self.selected = Some(row);
         cx.notify();
     }
 
+    /// The pointer left the submenu's row and the submenu together
+    /// (`.submenu-wrapper` `mouseleave`): it closes, unless the keyboard
+    /// is in it.
+    fn leave_submenu(&mut self, cx: &mut Context<Self>) {
+        if self.sub_row.is_some() && self.sub_selected.is_none() {
+            self.close_submenu(cx);
+        }
+    }
+
     fn close_submenu(&mut self, cx: &mut Context<Self>) {
-        self.sub_open = false;
+        self.sub_row = None;
         self.sub_selected = None;
         cx.notify();
     }
@@ -605,10 +627,13 @@ impl FileMenu {
 
     /// The open submenu, beside its row.
     fn submenu_element(&self, tk: &Tokens, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.sub_open {
-            return None;
-        }
-        let anchor = self.submenu_anchor.get()?;
+        let row = self.sub_row?;
+        let anchor = self.submenu_anchors.borrow().get(&row).copied()?;
+        // `ai-submenu`, `list-submenu`, `tiles-submenu`.
+        let id = match self.entries.get(row) {
+            Some(MenuEntry::Item(item)) => format!("{}-submenu", item.label.to_lowercase()),
+            _ => "submenu".into(),
+        };
         let m = self.style.metrics();
         let flyout = BoxShadow {
             color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
@@ -634,12 +659,22 @@ impl FileMenu {
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         div()
-                            .id(self.submenu_id())
+                            .id(SharedString::from(id))
                             .test_support()
                             .on_prepaint({
                                 let bounds = self.submenu_bounds.clone();
                                 move |b, _, _| bounds.set(Some(b))
                             })
+                            .on_hover(cx.listener(move |this, hovered: &bool, w, cx| {
+                                let onto_row = this
+                                    .submenu_anchors
+                                    .borrow()
+                                    .get(&row)
+                                    .is_some_and(|b| b.contains(&w.mouse_position()));
+                                if !*hovered && !onto_row {
+                                    this.leave_submenu(cx);
+                                }
+                            }))
                             .occlude()
                             .flex()
                             .flex_col()
@@ -671,7 +706,7 @@ impl FileMenu {
             return;
         }
         if let MenuCommand::Submenu(_) = item.command {
-            return self.open_submenu(true, cx);
+            return self.open_submenu(ix, true, cx);
         }
         let action = item.command.action();
         self.close(window, cx);
@@ -684,13 +719,13 @@ impl FileMenu {
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
-        if self.sub_open && self.sub_selected.is_some() {
+        if self.sub_row.is_some() && self.sub_selected.is_some() {
             self.sub_selected = menu::step(self.submenu_entries(), self.sub_selected, by);
             self.ring = true;
             cx.notify();
             return;
         }
-        self.sub_open = false;
+        self.sub_row = None;
         self.selected = menu::step(&self.entries, self.selected, by);
         self.ring = true;
         cx.notify();
@@ -764,14 +799,14 @@ impl Render for FileMenu {
             .on_action(cx.listener(|this, _: &SelectUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &SelectDown, _, cx| this.step(1, cx)))
             .on_action(cx.listener(|this, _: &Confirm, w, cx| {
-                if let (true, Some(ix)) = (this.sub_open, this.sub_selected) {
+                if let (true, Some(ix)) = (this.sub_row.is_some(), this.sub_selected) {
                     this.run_in(Which::Sub, ix, w, cx);
                 } else if let Some(ix) = this.selected {
                     this.run(ix, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &Cancel, w, cx| {
-                if this.sub_open && this.sub_selected.is_some() {
+                if this.sub_row.is_some() && this.sub_selected.is_some() {
                     this.close_submenu(cx);
                 } else {
                     this.close(w, cx);
@@ -779,18 +814,18 @@ impl Render for FileMenu {
             }))
             // gpui-component binds Left/Right in the `PopupMenu` context.
             .on_action(cx.listener(|this, _: &SelectRight, _, cx| {
-                if this.selected.is_some_and(|ix| this.is_submenu_row(ix)) {
-                    this.open_submenu(true, cx);
+                if let Some(ix) = this.selected.filter(|&ix| this.is_submenu_row(ix)) {
+                    this.open_submenu(ix, true, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &SelectLeft, _, cx| {
-                if this.sub_open {
+                if this.sub_row.is_some() {
                     this.close_submenu(cx);
                 }
             }))
             .on_mouse_down_out(cx.listener(|this, e: &MouseDownEvent, w, cx| {
                 // A press in the open submenu is inside the menu.
-                let in_submenu = this.sub_open
+                let in_submenu = this.sub_row.is_some()
                     && this
                         .submenu_bounds
                         .get()
@@ -984,14 +1019,36 @@ impl FileMenu {
         div()
             .id((prefix, ix))
             .when(which == Which::Main && self.is_submenu_row(ix), |d| {
-                let bounds = self.submenu_anchor.clone();
-                d.on_prepaint(move |b, _, _| bounds.set(Some(b)))
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered && !this.sub_open {
-                            this.open_submenu(false, cx);
+                let anchors = self.submenu_anchors.clone();
+                d.on_prepaint(move |b, _, _| {
+                    anchors.borrow_mut().insert(ix, b);
+                })
+                .on_hover(cx.listener(move |this, hovered: &bool, w, cx| {
+                    if *hovered && this.sub_row != Some(ix) {
+                        this.open_submenu(ix, false, cx);
+                    } else if !*hovered && this.sub_row == Some(ix) {
+                        let into_submenu = this
+                            .submenu_bounds
+                            .get()
+                            .is_some_and(|b| b.contains(&w.mouse_position()));
+                        if !into_submenu {
+                            this.leave_submenu(cx);
+                        }
+                    }
+                }))
+            })
+            // Leaving a submenu's row for another row closes it
+            // (`.submenu-wrapper` `mouseleave`), unless the keyboard is in it.
+            .when(
+                which == Which::Main && !self.is_submenu_row(ix) && self.sub_row.is_some(),
+                |d| {
+                    d.on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered {
+                            this.leave_submenu(cx);
                         }
                     }))
-            })
+                },
+            )
             .child(row)
             .into_any_element()
     }
@@ -1034,8 +1091,8 @@ mod tests {
             hide: HideChoice::Hide,
             ai_actions: vec![("ai-rename.suggest".into(), "Suggest rename\u{2026}".into())],
             plugin_actions: Vec::new(),
-            folder_peek: true,
-            list_columns: 0,
+            list_columns: Some(0),
+            tile_size: crate::domain::thumbnails::ThumbnailSize::Small,
         }
     }
 
@@ -1273,51 +1330,6 @@ mod tests {
         );
         assert_eq!(item(&background, "Details").checked, Some(true));
         assert_eq!(item(&background, "Show hidden files").checked, Some(false));
-    }
-
-    /// `folder-peek-setting.spec.ts` "List Columns submenu exists only
-    /// while Folder Peek is off": on, List is a plain item; off, it still
-    /// switches to List and opens Auto/1/2/3 beside it, the current
-    /// count checked.
-    #[test]
-    fn the_list_row_offers_columns_only_while_folder_peek_is_off() {
-        let on = file_menu_entries(&model(&[]), |_| None);
-        assert_eq!(
-            item(&on, "List").command,
-            MenuCommand::Run(CommandId::ViewList)
-        );
-        let off = file_menu_entries(
-            &MenuModel {
-                folder_peek: false,
-                list_columns: 2,
-                view: crate::domain::navigation::ViewMode::List,
-                ..model(&[])
-            },
-            |_| None,
-        );
-        let list = item(&off, "List");
-        assert_eq!(list.checked, Some(true));
-        let MenuCommand::RunWithSubmenu(run, columns) = &list.command else {
-            panic!("{:?}", list.command)
-        };
-        assert_eq!(*run, CommandId::ViewList);
-        assert_eq!(labels(columns), ["[Columns]", "Auto", "1", "2", "3"]);
-        let radios: Vec<(MenuCommand, Option<bool>)> = columns
-            .iter()
-            .filter_map(|e| match e {
-                MenuEntry::Item(i) => Some((i.command.clone(), i.checked)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            radios,
-            [
-                (MenuCommand::SetListColumns(0), Some(false)),
-                (MenuCommand::SetListColumns(1), Some(false)),
-                (MenuCommand::SetListColumns(2), Some(true)),
-                (MenuCommand::SetListColumns(3), Some(false)),
-            ]
-        );
     }
 
     #[test]

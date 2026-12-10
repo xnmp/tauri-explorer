@@ -40,6 +40,17 @@ pub enum ThumbnailSize {
     XLarge,
 }
 
+/// A size's name in menus and pickers (`tileSizeLabels`,
+/// `ContextMenu.svelte`; `view.setTileSize`).
+pub fn tile_size_label(size: ThumbnailSize) -> &'static str {
+    match size {
+        ThumbnailSize::Small => "Small",
+        ThumbnailSize::Medium => "Medium",
+        ThumbnailSize::Large => "Large",
+        ThumbnailSize::XLarge => "Extra Large",
+    }
+}
+
 impl ThumbnailSize {
     pub const ALL: [ThumbnailSize; 4] = [
         ThumbnailSize::Small,

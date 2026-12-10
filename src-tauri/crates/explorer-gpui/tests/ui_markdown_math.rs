@@ -526,23 +526,30 @@ fn what_the_helper_typeset_for_a_file_already_left_is_dropped(cx: &mut TestAppCo
     cx.update(|cx| cx.global_mut::<AppState>().preview_loader = Arc::new(loader));
     select(cx, &fx, "m");
     cx.simulate_keystrokes(fx.handle, "space");
-    // Load the file and start its job.
-    for _ in 0..50 {
+    // Load the file and start its job: running, or (a fast helper) already
+    // ended. Generously bounded, as a slow helper start must not skip the
+    // rest of the test.
+    let svg = cx.read(|cx| AppState::get(cx).svg.clone());
+    let started = |svg: &SvgWorker| !svg.is_idle() || !svg.outcomes().is_empty();
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !started(&svg) && std::time::Instant::now() < deadline {
         cx.run_until_parked();
         frame(cx, &fx);
-        if !cx.read(|cx| AppState::get(cx).svg.is_idle()) {
-            break;
-        }
         std::thread::sleep(Duration::from_millis(20));
     }
-    // The helper answers while the shell is busy elsewhere…
-    for _ in 0..1000 {
-        if cx.read(|cx| AppState::get(cx).svg.is_idle()) {
-            break;
-        }
+    assert!(started(&svg), "the math job started");
+    // The helper answers while the shell is busy elsewhere (nothing here
+    // runs the shell's tasks, so the answer waits unread)…
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !svg.is_idle() && std::time::Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert!(cx.read(|cx| AppState::get(cx).svg.is_idle()));
+    assert!(svg.is_idle(), "the helper answered");
+    assert_eq!(
+        svg.outcomes(),
+        vec![explorer_gpui::model::svg_worker::Outcome::Drawn],
+        "the helper typeset the formula"
+    );
     // …and the selection has moved on (the next file still loading) by the
     // time the answer is read.
     held.hold.store(true, std::sync::atomic::Ordering::SeqCst);

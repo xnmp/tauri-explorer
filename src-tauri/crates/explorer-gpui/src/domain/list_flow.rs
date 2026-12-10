@@ -39,6 +39,100 @@ pub fn rows_for_height(height: f32, slot: f32) -> usize {
     ((height / slot).floor().max(0.0) as usize).max(4)
 }
 
+/// Whether a scrollport `height` holds fewer than the 4-row floor
+/// (`use-list-columns` `short`): the flow then scrolls vertically too, so
+/// its lower slots stay reachable (`.list-scroller.short`).
+pub fn is_short(height: f32, slot: f32) -> bool {
+    height.is_finite() && slot > 0.0 && height < slot * 4.0
+}
+
+/// The vertical offset that shows slot `row` in a short scrollport of
+/// `view` design pixels currently scrolled to `current` (`Nearest`).
+pub fn short_reveal_top(row: usize, view: f32, current: f32, slot: f32) -> f32 {
+    let top = PADDING_Y + row as f32 * slot;
+    if top < current {
+        (top - PADDING_Y).max(0.0)
+    } else if top + slot > current + view {
+        (top + slot - view).max(0.0)
+    } else {
+        current
+    }
+}
+
+/// The sideways offset that shows `column` in a `view`-wide scrollport
+/// scrolled to `current` (`use-list-columns` `columnTarget`): a column left
+/// of the view, or any column in a view narrower than one, aligns its
+/// leading edge; one past the right edge aligns its trailing edge; else
+/// the offset stays.
+pub fn column_reveal_left(column: usize, view: f32, current: f32) -> f32 {
+    let start = PADDING_X + column as f32 * COLUMN_STRIDE;
+    let end = start + COLUMN_WIDTH;
+    if view < COLUMN_WIDTH || start < current + PADDING_X {
+        start - PADDING_X
+    } else if end > current + view - PADDING_X {
+        end - view + PADDING_X
+    } else {
+        current
+    }
+}
+
+/// A wheel event in DOM terms: positive is down/right.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wheel {
+    pub dx: f32,
+    pub dy: f32,
+    /// `deltaMode`: lines (one slot each) rather than pixels.
+    pub lines: bool,
+    pub ctrl: bool,
+}
+
+/// What a wheel step does to the flow's sideways offset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WheelStep {
+    /// The flow takes the event (otherwise native scrolling or zoom does).
+    pub consume: bool,
+    /// Pixels to add to the sideways offset.
+    pub apply: f32,
+    /// The sub-pixel remainder kept for the next event.
+    pub carry: f32,
+}
+
+const WHEEL_PASS: WheelStep = WheelStep {
+    consume: false,
+    apply: 0.0,
+    carry: 0.0,
+};
+
+/// `listWheelStep`: a vertical-dominant wheel scrolls the flow sideways in
+/// whole pixels, the sub-pixel remainder carried symmetrically (a carry
+/// against the new direction is dropped). Horizontal-dominant gestures,
+/// Ctrl-wheel and input that cannot move the flow (at its start or end)
+/// pass. Line deltas count one slot (`slot`) each.
+pub fn wheel_step(wheel: Wheel, carry: f32, scroll_left: f32, max: f32, slot: f32) -> WheelStep {
+    if wheel.ctrl || wheel.dx.abs() >= wheel.dy.abs() {
+        return WHEEL_PASS;
+    }
+    let delta = wheel.dy * if wheel.lines { slot } else { 1.0 };
+    if !delta.is_finite() || delta == 0.0 {
+        return WHEEL_PASS;
+    }
+    if (delta < 0.0 && scroll_left <= 0.0) || (delta > 0.0 && scroll_left >= max) {
+        return WHEEL_PASS;
+    }
+    let carry = if carry.is_finite() && carry * delta >= 0.0 {
+        carry
+    } else {
+        0.0
+    };
+    let total = carry + delta;
+    let apply = total.trunc() + 0.0; // normalises -0
+    WheelStep {
+        consume: true,
+        apply,
+        carry: total - apply,
+    }
+}
+
 /// Whole columns a page key moves.
 pub fn page_columns(width: f32) -> usize {
     let w = if width.is_finite() {
@@ -927,6 +1021,113 @@ mod tests {
     }
     use super::*;
     use crate::domain::folder_peek::{flatten, Child, ExpandedPaths, Level, PeekCapability};
+
+    #[test]
+    fn a_revealed_column_aligns_the_nearer_edge_and_a_narrow_view_the_leading_one() {
+        let view = 600.0;
+        assert_eq!(column_reveal_left(0, view, 0.0), 0.0);
+        assert_eq!(column_reveal_left(1, view, 0.0), 0.0, "already in view");
+        let right = column_reveal_left(3, view, 0.0);
+        assert_eq!(
+            right,
+            PADDING_X + 3.0 * COLUMN_STRIDE + COLUMN_WIDTH - view + PADDING_X
+        );
+        assert_eq!(
+            column_reveal_left(1, view, right),
+            COLUMN_STRIDE,
+            "back left"
+        );
+        // Narrower than a column: always the leading edge, never the
+        // trailing one, so repeated reveals in one column stay put.
+        for current in [0.0, 37.0, 500.0] {
+            assert_eq!(column_reveal_left(0, 200.0, current), 0.0);
+            assert_eq!(column_reveal_left(2, 200.0, current), 2.0 * COLUMN_STRIDE);
+        }
+    }
+
+    fn wheel(dx: f32, dy: f32) -> Wheel {
+        Wheel {
+            dx,
+            dy,
+            lines: false,
+            ctrl: false,
+        }
+    }
+
+    /// `list-column-flow.spec` "wheel maps vertical input once, normalizes
+    /// units, and leaves horizontal gestures and Ctrl to the browser".
+    #[test]
+    fn wheel_maps_vertical_input_and_passes_the_rest() {
+        let at = |w: Wheel| wheel_step(w, 0.0, 1000.0, 5000.0, SLOT);
+        assert_eq!(
+            at(wheel(0.0, 100.0)),
+            WheelStep {
+                consume: true,
+                apply: 100.0,
+                carry: 0.0
+            }
+        );
+        assert!(!at(wheel(80.0, 20.0)).consume, "horizontal-dominant");
+        assert!(!at(wheel(50.0, 50.0)).consume, "a tie is horizontal");
+        assert_eq!(at(wheel(10.0, -90.0)).apply, -90.0);
+        let lines = Wheel {
+            lines: true,
+            ..wheel(0.0, 2.0)
+        };
+        assert_eq!(at(lines).apply, 60.0, "a line is one slot");
+        let ctrl = Wheel {
+            ctrl: true,
+            ..wheel(0.0, 100.0)
+        };
+        assert!(!at(ctrl).consume, "Ctrl-wheel is zoom");
+        // Nothing to move at the ends: the event passes on.
+        assert!(!wheel_step(wheel(0.0, -10.0), 0.0, 0.0, 5000.0, SLOT).consume);
+        assert!(!wheel_step(wheel(0.0, 10.0), 0.0, 5000.0, 5000.0, SLOT).consume);
+        assert!(!at(wheel(0.0, 0.0)).consume);
+        assert!(!at(wheel(0.0, f32::NAN)).consume);
+        assert!(!at(wheel(0.0, f32::INFINITY)).consume);
+    }
+
+    /// "fractional wheel deltas scroll symmetrically in both directions".
+    #[test]
+    fn fractional_wheel_deltas_carry_symmetrically() {
+        for d in [0.4_f32, 0.7, 1.5] {
+            let run = |delta: f32| {
+                let (mut moved, mut carry) = (0.0, 0.0);
+                for _ in 0..20 {
+                    let step = wheel_step(wheel(0.0, delta), carry, 1000.0, 5000.0, SLOT);
+                    assert_eq!(step.apply.fract(), 0.0, "whole pixels");
+                    moved += step.apply;
+                    carry = step.carry;
+                }
+                moved
+            };
+            let down = run(d);
+            assert!((down - 20.0 * d).abs() <= 1.01, "{d}: {down}");
+            assert_eq!(run(-d), -down, "{d}: symmetric");
+        }
+        // A carry against the new direction is dropped.
+        assert_eq!(
+            wheel_step(wheel(0.0, -0.4), 0.9, 1000.0, 5000.0, SLOT).carry,
+            -0.4
+        );
+    }
+
+    /// `use-list-columns` `short`: under four slots of height the flow
+    /// scrolls vertically too, and a reveal brings a lower slot into view.
+    #[test]
+    fn a_short_scrollport_reveals_its_lower_slots() {
+        assert!(is_short(75.0, SLOT));
+        assert!(!is_short(120.0, SLOT));
+        assert!(!is_short(f32::NAN, SLOT));
+        assert!(!is_short(75.0, 0.0));
+        // 75px shows slots 0-1 and half of 2; row 3 scrolls in.
+        let top = short_reveal_top(3, 75.0, 0.0, SLOT);
+        assert!(top > 0.0);
+        assert!(PADDING_Y + 3.0 * SLOT + SLOT <= top + 75.0);
+        assert_eq!(short_reveal_top(1, 75.0, 0.0, SLOT), 0.0, "already shown");
+        assert_eq!(short_reveal_top(0, 75.0, top, SLOT), 0.0, "back to the top");
+    }
 
     fn rows(top: usize, open: &[(usize, usize)]) -> PeekRows<()> {
         // `top` root files f0.., where (i, n) opens folder i with n children.

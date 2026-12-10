@@ -124,6 +124,18 @@ fn fixture_prepared(
     settings: impl FnOnce(&mut Settings),
     prepare: impl FnOnce(&Path),
 ) -> Fixture {
+    fixture_saved(cx, launch, settings, prepare, |_| String::new())
+}
+
+/// [`fixture_prepared`], starting from a saved `open-history.json`
+/// document, as a relaunch does.
+fn fixture_saved(
+    cx: &mut TestAppContext,
+    launch: Result<(), String>,
+    settings: impl FnOnce(&mut Settings),
+    prepare: impl FnOnce(&Path),
+    saved: impl FnOnce(&Path) -> String,
+) -> Fixture {
     data_home();
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
@@ -137,6 +149,7 @@ fn fixture_prepared(
     let start = s(&root);
     let launched: Launches = Arc::default();
     let (file, history) = Persistence::memory();
+    *history.lock().unwrap() = saved(&root);
     cx.executor().allow_parking();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
@@ -272,6 +285,35 @@ fn a_rewritten_video_shows_its_new_length(cx: &mut TestAppContext) {
 /// "opening files fills their Date opened cells": a successful launch is
 /// an open; never-opened files and folders stay blank; the coalesced save
 /// reaches the shared document, in the WebView's format.
+/// "a reload keeps it": a relaunch reading the saved history fills the
+/// Date opened cell of the file opened before, and only that one. The
+/// history is keyed by path.
+#[gpui_kit::test]
+fn the_date_opened_survives_a_relaunch(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |s| s.os_recent_sources = false);
+    open(cx, &fx, "notes");
+    await_cell(cx, &fx, "opened", "notes.txt", "now");
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx, &fx);
+    let saved = fx.history.lock().unwrap().clone();
+    let before = s(&fx.root);
+    // The relaunch lists the same files in a fresh folder: the saved
+    // document names them there.
+    let again = fixture_saved(
+        cx,
+        Ok(()),
+        |s| s.os_recent_sources = false,
+        |_| {},
+        |root| saved.replace(&before, &s(root)),
+    );
+    assert!(
+        again.launched.lock().unwrap().is_empty(),
+        "nothing opened this time"
+    );
+    await_cell(cx, &again, "opened", "notes.txt", "now");
+    assert_eq!(cell(cx, &again, "opened", "report.pdf"), "");
+}
+
 #[gpui_kit::test]
 fn opening_a_file_fills_its_date_opened_and_saves_the_history(cx: &mut TestAppContext) {
     let fx = fixture(cx, Ok(()), |s| s.os_recent_sources = false);

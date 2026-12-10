@@ -1697,150 +1697,6 @@ fn a_tile_panels_grip_is_a_keyboard_separator(cx: &mut TestAppContext) {
     assert!((height(cx) - most).abs() < 0.5, "End is a bound");
 }
 
-fn palette(cx: &mut TestAppContext, fx: &Fixture, query: &str) -> Vec<String> {
-    keys(cx, fx, "ctrl-shift-p");
-    cx.simulate_input(fx.handle, query);
-    settle(cx, fx);
-    let rows = fx.ws.read_with(cx, |ws, cx| {
-        ws.picker()
-            .map(|p| p.read(cx).item_labels())
-            .unwrap_or_default()
-    });
-    keys(cx, fx, "escape");
-    rows
-}
-
-fn texts_under(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
-    let want = ElementId::from(SharedString::from(scope.to_string()));
-    cx.update_window(fx.handle, |_, w, _| {
-        gpui_kit::base::test_support::texts(w)
-            .into_iter()
-            .filter(|t| t.path().contains(&want))
-            .map(|t| t.text().to_string())
-            .collect()
-    })
-    .unwrap()
-}
-
-/// `folder-peek-setting.spec.ts`: the List Columns submenu and the "Set
-/// List View Column Count" command exist only while Folder Peek is off;
-/// choosing a count lays the classic List out in that many columns.
-#[gpui_kit::test]
-fn list_columns_are_offered_only_while_folder_peek_is_off(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
-    run(cx, &fx, CommandId::ViewList);
-    let command = "Set List View Column Count".to_string();
-    assert!(
-        !palette(cx, &fx, "column count").contains(&command),
-        "peek on"
-    );
-    // Peek on: hovering List opens nothing.
-    let pane_id = fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id);
-    let list_box = bounds(cx, &fx, SharedString::from(format!("pane-{pane_id}")));
-    let background = point(list_box.right() - px(20.), list_box.bottom() - px(20.));
-    let open_menu = |cx: &mut TestAppContext| {
-        pointer(
-            cx,
-            &fx,
-            MouseDownEvent {
-                button: MouseButton::Right,
-                position: background,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-                first_mouse: false,
-            }
-            .to_platform_input(),
-        );
-        pointer(
-            cx,
-            &fx,
-            MouseUpEvent {
-                button: MouseButton::Right,
-                position: background,
-                modifiers: Modifiers::default(),
-                click_count: 1,
-            }
-            .to_platform_input(),
-        );
-    };
-    let list_row = |cx: &mut TestAppContext| {
-        cx.update_window(fx.handle, |_, w, _| {
-            gpui_kit::base::test_support::texts(w)
-                .into_iter()
-                .find(|t| {
-                    t.text() == "List"
-                        && t.path()
-                            .contains(&ElementId::from(SharedString::from("popup-menu")))
-                })
-                .map(|t| t.bounds().center())
-        })
-        .unwrap()
-        .expect("the menu's List row")
-    };
-    open_menu(cx);
-    let at = list_row(cx);
-    hover(cx, &fx, at);
-    assert!(
-        texts_under(cx, &fx, "list-submenu").is_empty(),
-        "no Columns submenu"
-    );
-    keys(cx, &fx, "escape");
-
-    run(cx, &fx, CommandId::ToggleFolderPeek);
-    assert!(
-        palette(cx, &fx, "column count").contains(&command),
-        "peek off"
-    );
-    open_menu(cx);
-    let at = list_row(cx);
-    hover(cx, &fx, at);
-    // The section label is drawn uppercase (`.menu-section-label`).
-    assert_eq!(
-        texts_under(cx, &fx, "list-submenu"),
-        ["COLUMNS", "Auto", "1", "2", "3"]
-    );
-    // Choosing 1 lays the classic List out in one column.
-    // Rows: the Columns label, Auto, 1, 2, 3.
-    cx.update_window(fx.handle, |_, w, cx| {
-        w.within("list-submenu").click(("submenu-item", 2usize), cx)
-    })
-    .unwrap();
-    settle(cx, &fx);
-    assert_eq!(
-        cx.read(|cx| AppState::get(cx).settings.list_view_columns),
-        1
-    );
-    let alpha = bounds(cx, &fx, id("entry", &fx.root.join("alpha")));
-    let beta = bounds(cx, &fx, id("entry", &fx.root.join("beta")));
-    assert!(
-        beta.top() >= alpha.bottom(),
-        "one column: {alpha:?} {beta:?}"
-    );
-    // The command's picker sets it too.
-    run(cx, &fx, CommandId::SetListViewColumns);
-    let picker = cx
-        .read(|cx| fx.ws.read(cx).theme_picker())
-        .expect("the column count picker");
-    assert_eq!(
-        cx.read(|cx| picker.read(cx).names()),
-        ["Auto", "1 Column", "2 Columns", "3 Columns", "4 Columns"]
-    );
-    assert_eq!(
-        cx.read(|cx| picker.read(cx).selected_id()).as_deref(),
-        Some("1")
-    );
-    keys(cx, &fx, "down down");
-    cx.update_window(fx.handle, |_, w, cx| {
-        picker.update(cx, |p, cx| p.commit(w, cx))
-    })
-    .unwrap();
-    settle(cx, &fx);
-    assert_eq!(
-        cx.read(|cx| AppState::get(cx).settings.list_view_columns),
-        3
-    );
-}
-
 /// `executeCommand` refuses a command whose `when` is false, however it is
 /// started: with Folder Peek on, List has no column count to set, so Set
 /// List View Column Count does nothing from its key or a programmatic run.
@@ -1848,7 +1704,7 @@ fn list_columns_are_offered_only_while_folder_peek_is_off(cx: &mut TestAppContex
 fn an_unavailable_command_does_nothing_from_its_key_or_a_run(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::ViewList);
-    let key = explorer_gpui::domain::commands::spec(CommandId::SetListViewColumns).key;
+    let key = explorer_gpui::domain::commands::spec(CommandId::SetListColumns).key;
     cx.update(|cx| {
         AppState::set_keybindings(
             cx,
@@ -1859,13 +1715,13 @@ fn an_unavailable_command_does_nothing_from_its_key_or_a_run(cx: &mut TestAppCon
     });
     settle(cx, &fx);
     let picker_open =
-        |cx: &mut TestAppContext| cx.read(|cx| fx.ws.read(cx).theme_picker().is_some());
+        |cx: &mut TestAppContext| cx.read(|cx| fx.ws.read(cx).option_picker().is_some());
     keys(cx, &fx, "ctrl-alt-k");
     assert!(
         !picker_open(cx),
         "the key is refused while Folder Peek is on"
     );
-    run(cx, &fx, CommandId::SetListViewColumns);
+    run(cx, &fx, CommandId::SetListColumns);
     assert!(!picker_open(cx), "a run is refused while Folder Peek is on");
 
     settings(cx, &fx, |s| s.folder_peek = false);
@@ -1876,7 +1732,7 @@ fn an_unavailable_command_does_nothing_from_its_key_or_a_run(cx: &mut TestAppCon
     );
     keys(cx, &fx, "escape");
     assert!(!picker_open(cx));
-    run(cx, &fx, CommandId::SetListViewColumns);
+    run(cx, &fx, CommandId::SetListColumns);
     assert!(picker_open(cx), "a run opens it with Folder Peek off");
 }
 

@@ -51,12 +51,18 @@ pub struct SidebarResize {
 impl SidebarResize {
     pub fn new(cx: &mut App) -> Self {
         Self {
-            focus: cx.focus_handle(),
+            // `ResizeHandle.svelte`: `role="separator" tabindex="0"`.
+            focus: cx.focus_handle().tab_stop(true),
             origin: None,
             draft: None,
             hovered: false,
             hover_task: None,
         }
+    }
+
+    /// The handle's Tab stop.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
     }
 
     /// The width to lay out: the drag's, else the stored one.
@@ -68,12 +74,12 @@ impl SidebarResize {
         self.draft.is_some()
     }
 
-    fn hot(&self, window: &Window) -> bool {
+    fn hot(&self, window: &Window, cx: &App) -> bool {
         // `:focus-visible`: a press focuses the handle too, but only
         // keyboard focus shows the bar.
         self.dragging()
             || self.hovered
-            || (self.focus.is_focused(window) && window.last_input_was_keyboard())
+            || crate::ui::pane::FocusRing::focus_visible(&self.focus, window, cx)
     }
 
     pub(crate) fn handle(
@@ -82,7 +88,7 @@ impl SidebarResize {
         window: &Window,
         cx: &mut Context<WorkspaceView>,
     ) -> AnyElement {
-        let hot = self.hot(window);
+        let hot = self.hot(window, cx);
         let dragging = self.dragging();
         let scale = tk.scale;
         // The layout's handle (`[data-region="resize-handle"]`): Default's

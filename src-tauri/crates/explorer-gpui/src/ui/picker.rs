@@ -118,7 +118,7 @@ impl Picker {
             git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
             address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
             terminal_enabled: AppState::get(cx).settings.enable_terminal,
-            folder_peek_on: AppState::get(cx).settings.folder_peek,
+            folder_peek: AppState::get(cx).settings.folder_peek,
             ..Availability::default()
         };
         Self::with_git(kind, cwd, available, Vec::new(), window, cx)
@@ -292,18 +292,19 @@ impl Picker {
         local
     }
 
-    /// Publishes the backend snapshot merged with the local matches, keeping
-    /// the highlight on the same path when it is still listed.
+    /// Publishes the backend snapshot merged with the local matches. The
+    /// highlight keeps its row index, clamped to the rows
+    /// (`publishBackend`'s `clampSelection`): a later snapshot re-ranks under
+    /// a paged highlight without sending it back to the top.
     fn publish(&mut self, q: &str, cx: &App) {
         let store = &AppState::get(cx).store;
         let now = AppState::now_ms();
         let backend = ranking::rank_backend(&self.raw, q, |p| store.frecency_of(p, now));
-        let highlighted = self.highlighted_path();
         self.items = ranking::merge(backend, self.local_matches(q, cx), ranking::RESULT_LIMIT)
             .into_iter()
             .map(Item::Path)
             .collect();
-        self.select_path_or_first(highlighted.as_deref());
+        self.selected = ranking::clamp_selection(self.selected, self.items.len());
     }
 
     /// Quick Open (#600, #651, A:162): local matches render now; the shared
@@ -393,30 +394,20 @@ impl Picker {
         }));
     }
 
-    /// Re-runs the current query (the history changed underneath it),
-    /// keeping the highlight on the same path when it is still listed.
+    /// Re-ranks the Quick Open rows after the history changed underneath
+    /// them (`session.rerank()`): a typed query re-merges the snapshot it
+    /// has without restarting its walk, the Recent list is rebuilt, and the
+    /// highlight keeps its row index, clamped.
     pub fn requery(&mut self, cx: &mut Context<Self>) {
-        let highlighted = self.highlighted_path();
+        let index = self.selected;
         let q = self.input.read(cx).value().to_string();
-        self.query(&q, cx);
-        self.select_path_or_first(highlighted.as_deref());
-    }
-
-    fn highlighted_path(&self) -> Option<String> {
-        match self.items.get(self.selected) {
-            Some(Item::Path(hit)) => Some(hit.path.clone()),
-            _ => None,
+        if q.trim().is_empty() {
+            self.query_files(&q, cx);
+        } else {
+            self.publish(&q, cx);
         }
-    }
-
-    fn select_path_or_first(&mut self, path: Option<&str>) {
-        self.selected = path
-            .and_then(|p| {
-                self.items
-                    .iter()
-                    .position(|i| matches!(i, Item::Path(hit) if hit.path == p))
-            })
-            .unwrap_or(0);
+        self.selected = ranking::clamp_selection(index, self.items.len());
+        cx.notify();
     }
 
     /// The graph's targets changed while the palette is open (#1236): the
@@ -559,11 +550,9 @@ impl Picker {
         } else {
             // A typed query re-ranks with the lowered frecency
             // (`session.rerank()`): the row moves down, it is not hidden.
-            // The highlight keeps its row index (`clampSelection`), so the
-            // next Ctrl+Delete acts on the row that moved up.
-            let index = self.selected;
+            // The highlight keeps its row index, so the next Ctrl+Delete
+            // acts on the row that moved up.
             self.publish(&query, cx);
-            self.selected = ranking::clamp_selection(index, self.items.len());
         }
         cx.notify();
     }

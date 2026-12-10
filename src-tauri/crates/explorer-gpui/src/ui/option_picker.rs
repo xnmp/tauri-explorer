@@ -1,0 +1,268 @@
+//! The secondary option picker (`OptionPicker.svelte`): "Set List View
+//! Column Count" and "Tile View: Set Size" open it from the palette. A
+//! filter field titled with the question, the options below with the
+//! current one tagged; Enter or a click chooses, Escape or a click outside
+//! closes it unchanged. What a choice does is the opener's
+//! ([`OptionPickerEvent::Chosen`]).
+
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::domain::option_picker::{OptionList, PickerOption};
+use crate::ui::theme::Tokens;
+
+pub enum OptionPickerEvent {
+    /// The user chose the option with this id; the picker has closed.
+    Chosen(String),
+    /// Closed without a choice.
+    Closed,
+}
+
+impl EventEmitter<OptionPickerEvent> for OptionPicker {}
+
+pub struct OptionPicker {
+    pub input: Entity<InputState>,
+    list: OptionList,
+    scroll: ScrollHandle,
+    /// Hover selects only once the pointer has moved (`mouseMoved`), so a
+    /// pointer resting where the dialog opens does not steal the current
+    /// option.
+    pointer_moved: bool,
+    closed: bool,
+    _sub: Subscription,
+}
+
+impl OptionPicker {
+    pub fn new(
+        title: &str,
+        options: Vec<PickerOption>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(title.to_string()));
+        input.update(cx, |st, cx| st.focus(window, cx));
+        let sub = cx.subscribe_in(
+            &input,
+            window,
+            |this, input, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Change => {
+                    let q = input.read(cx).value().to_string();
+                    this.list.set_query(&q);
+                    this.scroll.scroll_to_item(0);
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.choose(window, cx),
+                _ => {}
+            },
+        );
+        let list = OptionList::new(options);
+        let scroll = ScrollHandle::new();
+        if let Some(i) = list.selected_index() {
+            scroll.scroll_to_item(i);
+        }
+        Self {
+            input,
+            list,
+            scroll,
+            pointer_moved: false,
+            closed: false,
+            _sub: sub,
+        }
+    }
+
+    /// The labels shown, in order (tests).
+    pub fn labels(&self) -> Vec<String> {
+        self.list
+            .visible()
+            .iter()
+            .map(|o| o.label.clone())
+            .collect()
+    }
+
+    /// The highlighted option's id.
+    pub fn selected_id(&self) -> Option<String> {
+        self.list.selected().map(|o| o.id.clone())
+    }
+
+    /// Enter or a click: the highlighted option.
+    pub fn choose(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.closed {
+            return;
+        }
+        let Some(id) = self.selected_id() else {
+            return;
+        };
+        self.closed = true;
+        cx.emit(OptionPickerEvent::Chosen(id));
+    }
+
+    /// Escape or a click outside.
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.closed {
+            return;
+        }
+        self.closed = true;
+        cx.emit(OptionPickerEvent::Closed);
+    }
+
+    fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match e.keystroke.key.as_str() {
+            "escape" => self.cancel(cx),
+            "down" => self.list.step(true),
+            "up" => self.list.step(false),
+            _ => return,
+        }
+        cx.stop_propagation();
+        self.pointer_moved = false;
+        if let Some(i) = self.list.selected_index() {
+            self.scroll.scroll_to_item(i);
+        }
+        cx.notify();
+    }
+}
+
+impl Render for OptionPicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        let top = window.viewport_size().height * 0.15;
+        let selected = self.list.selected_index();
+        let on_accent = tk.c(|t| t.text_on_accent);
+        let rows: Vec<AnyElement> = self
+            .list
+            .visible()
+            .iter()
+            .enumerate()
+            .map(|(i, option)| {
+                let is_selected = Some(i) == selected;
+                let label = option.label.clone();
+                div()
+                    .id(("option-picker-item", i))
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .gap(tk.px(12.))
+                    .px(tk.px(12.))
+                    .py(tk.px(10.))
+                    .rounded(tk.px(8.))
+                    .cursor_pointer()
+                    .when(is_selected, |d| {
+                        d.bg(tk.c(|t| t.accent)).text_color(on_accent)
+                    })
+                    .when(!is_selected, |d| d.text_color(tk.c(|t| t.text_primary)))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered && this.pointer_moved {
+                            this.list.hover(i);
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.list.hover(i);
+                        this.choose(window, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(tk.px(14.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(label.clone().test_text(label)),
+                    )
+                    .when(option.current, |d| {
+                        d.child(
+                            div()
+                                .px(tk.px(6.))
+                                .py(tk.px(2.))
+                                .rounded(tk.px(4.))
+                                .text_size(tk.px(10.))
+                                .bg(tk.c(|t| t.hover))
+                                .text_color(tk.c(|t| t.text_tertiary))
+                                .child("CURRENT".test_text("current")),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let empty = rows.is_empty();
+        div()
+            .id("option-picker-backdrop")
+            .test_support()
+            .size_full()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(top)
+            .bg(black().opacity(0.4))
+            .occlude()
+            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, _| {
+                this.pointer_moved = true;
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.cancel(cx)),
+            )
+            .child(
+                div()
+                    .id("option-picker")
+                    .test_support()
+                    .w(tk.px(450.))
+                    .max_w(relative(0.9))
+                    .flex()
+                    .flex_col()
+                    .rounded(tk.px(16.))
+                    .bg(tk.c(|t| t.background))
+                    .border_1()
+                    .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .capture_key_down(cx.listener(Self::key))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(8.))
+                            .p(tk.px(16.))
+                            .border_b_1()
+                            .border_color(tk.c(|t| t.divider.over(t.background)))
+                            // `.search-prefix`: an accent ">".
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(tk.px(18.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(tk.c(|t| t.accent))
+                                    .child(">"),
+                            )
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(&self.input)
+                                        .appearance(false)
+                                        .text_size(tk.px(14.))
+                                        .px(px(0.))
+                                        .py(px(0.)),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("option-picker-list")
+                            .test_support()
+                            .max_h(tk.px(300.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .p(tk.px(8.))
+                            .children(rows)
+                            .when(empty, |d| {
+                                d.child(
+                                    div()
+                                        .p(tk.px(16.))
+                                        .text_color(tk.c(|t| t.text_tertiary))
+                                        .child(
+                                            "No matching options".test_text("No matching options"),
+                                        ),
+                                )
+                            }),
+                    ),
+            )
+    }
+}

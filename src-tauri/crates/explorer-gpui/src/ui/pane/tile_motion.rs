@@ -172,7 +172,7 @@ impl PaneView {
     /// The geometry to draw for `model` this frame: steps the motion when
     /// the layout or the user's toggle changed, then mixes the running
     /// motion's frame, keeping the anchored row in place.
-    pub(super) fn tile_frame(
+    pub(super) fn motion_frame(
         &mut self,
         model: &TileModel,
         flat: bool,

@@ -12,6 +12,7 @@ use gpui_kit::component::{h_resizable, resizable_panel, v_resizable, Icon, Sizab
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::coalesce::Coalesce;
 use crate::domain::commands::{available, Availability, CommandId};
 use crate::domain::focus_ring::RowFocusRing;
@@ -42,6 +43,7 @@ use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
+use crate::ui::tab_keys;
 use crate::ui::theme::{self, Tokens};
 use crate::ui::theme_picker::Kind as ThemePickerKind;
 
@@ -173,6 +175,16 @@ fn restores_row_focus(id: CommandId) -> bool {
     )
 }
 
+/// What heads a split pane's box: its section stop, the stop's focus ring
+/// (laid over the box, which clips its own children inside its border) and
+/// its navigation bar.
+#[derive(Default)]
+struct PaneHead {
+    section: Option<AnyElement>,
+    ring: Option<AnyElement>,
+    nav: Option<AnyElement>,
+}
+
 pub struct WorkspaceView {
     model: Workspace,
     panes: HashMap<PaneId, Entity<PaneView>>,
@@ -202,6 +214,8 @@ pub struct WorkspaceView {
     /// Each pane's navigation bar measurements (a split gives every pane
     /// its own bar, as `ExplorerPane.svelte` holds its `NavigationBar`).
     nav_measures: HashMap<PaneId, NavMeasure>,
+    /// The navigation buttons' Enter and Space (`domain::button_keys`).
+    nav_keys: ButtonKeys<FocusHandle>,
     /// The preview pane; it follows the active pane's selection.
     preview: Entity<PreviewView>,
     _preview_sub: Subscription,
@@ -230,6 +244,7 @@ pub struct WorkspaceView {
     terminal: terminal_dock::TerminalDock,
     /// "Switch Theme...".
     theme_picker: Option<(Entity<crate::ui::theme_picker::ThemePicker>, Subscription)>,
+    option_picker: Option<(Entity<crate::ui::option_picker::OptionPicker>, Subscription)>,
     /// The theme catalog revision this window last drew with.
     applied_themes: u64,
     /// The user layouts revision last drawn.
@@ -318,7 +333,10 @@ impl WorkspaceView {
                     // Leaving the window ends any marquee drag, and a
                     // preview resize where it was (`blur` → `owner.cancel`).
                     for pane in this.panes.values() {
-                        pane.update(cx, |p, cx| p.cancel_marquee(cx));
+                        pane.update(cx, |p, cx| {
+                            p.cancel_marquee(cx);
+                            p.cancel_column_resize();
+                        });
                     }
                     this.preview.update(cx, |p, cx| p.end_resize(cx));
                     end_pending_chord(window, cx);
@@ -357,6 +375,7 @@ impl WorkspaceView {
             filter_pane: None,
             picker: None,
             nav_measures: HashMap::new(),
+            nav_keys: ButtonKeys::default(),
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -371,6 +390,7 @@ impl WorkspaceView {
             integrated_title_bar,
             terminal: terminal_dock::TerminalDock::default(),
             theme_picker: None,
+            option_picker: None,
             applied_themes: 0,
             applied_layouts: 0,
             diff_anchor: Default::default(),
@@ -446,6 +466,13 @@ impl WorkspaceView {
             let input = input.read(cx);
             (input.value().to_string(), input.selected_range())
         })
+    }
+
+    /// The filter bar's text while it is open.
+    pub fn filter_field(&self, cx: &App) -> Option<String> {
+        self.filter
+            .as_ref()
+            .map(|(input, _)| input.read(cx).value().to_string())
     }
 
     /// Whether the address field has keyboard focus.
@@ -696,7 +723,10 @@ impl WorkspaceView {
     /// `OVERLAY_IDS`): a dialog, Quick Open, the command palette or the
     /// theme picker. Fullscreen preview is not one.
     pub fn modal_open(&self) -> bool {
-        self.overlay.is_some() || self.picker.is_some() || self.theme_picker.is_some()
+        self.overlay.is_some()
+            || self.picker.is_some()
+            || self.theme_picker.is_some()
+            || self.option_picker.is_some()
     }
 
     pub fn picker(&self) -> Option<Entity<Picker>> {
@@ -979,6 +1009,7 @@ impl WorkspaceView {
                     self.close_filter(cx);
                     self.model.focus_pane(id);
                     self.sync_preview(cx);
+                    cx.notify();
                 }
             }
             // A pane's first folder is a visit too: the WebView's
@@ -1505,7 +1536,11 @@ impl WorkspaceView {
             }
             TogglePreviewPane => {
                 AppState::update_settings(cx, |s| s.show_preview_pane = !s.show_preview_pane);
-                self.focus_active(window, cx);
+                // Focus anywhere in the pane stays (Space on its section
+                // stop); focus the preview held, or none, goes to the list.
+                if !self.active_pane().read(cx).holds_focus(window, cx) {
+                    self.focus_active(window, cx);
+                }
             }
             TogglePreviewInfo => {
                 AppState::update_settings(cx, |s| s.show_preview_info = !s.show_preview_info)
@@ -1570,7 +1605,26 @@ impl WorkspaceView {
             }),
             SwitchTheme => self.open_theme_picker(ThemePickerKind::Color, window, cx),
             SwitchLayout => self.open_theme_picker(ThemePickerKind::Layout, window, cx),
-            SetListViewColumns => self.open_theme_picker(ThemePickerKind::ListColumns, window, cx),
+            SetListColumns => {
+                let current = AppState::get(cx).settings.list_view_columns;
+                self.open_option_picker(
+                    OptionPurpose::ListColumns,
+                    "Select column count",
+                    crate::domain::option_picker::list_column_options(current),
+                    window,
+                    cx,
+                )
+            }
+            SetTileSize => {
+                let current = self.active_pane().read(cx).wanted_tile_size(cx);
+                self.open_option_picker(
+                    OptionPurpose::TileSize,
+                    "Select tile size",
+                    crate::domain::option_picker::tile_size_options(current),
+                    window,
+                    cx,
+                )
+            }
             ToggleFloatingIslands => AppState::update_settings(cx, |s| {
                 use crate::domain::layout::{DEFAULT_ID, FLOATING_ISLANDS_ID};
                 s.layout_theme = if s.layout_theme == FLOATING_ISLANDS_ID {
@@ -1687,6 +1741,62 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    /// "Set List View Column Count" or "Tile View: Set Size"
+    /// (`dialogStore.openPicker`, `OptionPicker.svelte`).
+    fn open_option_picker(
+        &mut self,
+        purpose: OptionPurpose,
+        title: &str,
+        options: Vec<crate::domain::option_picker::PickerOption>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::ui::option_picker::{OptionPicker, OptionPickerEvent};
+        let picker = cx.new(|cx| OptionPicker::new(title, options, window, cx));
+        let sub = cx.subscribe_in(
+            &picker,
+            window,
+            move |this, _, ev: &OptionPickerEvent, window, cx| {
+                if let OptionPickerEvent::Chosen(id) = ev {
+                    this.option_chosen(purpose, id, cx);
+                }
+                this.option_picker = None;
+                this.focus_active(window, cx);
+                cx.notify();
+            },
+        );
+        self.option_picker = Some((picker, sub));
+        cx.notify();
+    }
+
+    fn option_chosen(&mut self, purpose: OptionPurpose, id: &str, cx: &mut Context<Self>) {
+        match purpose {
+            OptionPurpose::ListColumns => {
+                if let Ok(n) = id.parse::<usize>() {
+                    AppState::update_settings(cx, |s| s.list_view_columns = n);
+                }
+            }
+            OptionPurpose::TileSize => {
+                let Some(size) = crate::domain::thumbnails::ThumbnailSize::parse(id) else {
+                    return;
+                };
+                // The folder takes the size, and a built-in view switches
+                // to Tiles to show it (`view.setTileSize`).
+                let pane = self.active_pane().clone();
+                let folder = pane.read(cx).state.path().to_string();
+                pane.update(cx, |p, cx| {
+                    p.set_view(crate::domain::navigation::ViewMode::Tiles, cx)
+                });
+                AppState::set_folder_tile_size(cx, &folder, size);
+            }
+        }
+    }
+
+    /// The open option picker, if any.
+    pub fn option_picker(&self) -> Option<Entity<crate::ui::option_picker::OptionPicker>> {
+        self.option_picker.as_ref().map(|(p, _)| p.clone())
+    }
+
     /// The open theme picker, if any.
     pub fn theme_picker(&self) -> Option<Entity<crate::ui::theme_picker::ThemePicker>> {
         self.theme_picker.as_ref().map(|(p, _)| p.clone())
@@ -1705,7 +1815,6 @@ impl WorkspaceView {
             address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
             peek_enabled: pane.state.capability()
                 != crate::domain::folder_peek::PeekCapability::None,
-            folder_peek_on: AppState::get(cx).settings.folder_peek,
             peek_target: pane.state.peek_command_target().is_some(),
             peek_escape: pane.state.peek_escape_target().is_some(),
             terminal_enabled: AppState::get(cx).settings.enable_terminal,
@@ -1723,6 +1832,7 @@ impl WorkspaceView {
             split: self.model.active_tab().panes().len() > 1,
             crop_target: self.crop_target(cx).is_some(),
             translucency_available: AppState::get(cx).platform_material.is_some(),
+            folder_peek: AppState::get(cx).settings.folder_peek,
         }
     }
 
@@ -2109,16 +2219,28 @@ impl WorkspaceView {
             "up" if n > 0 => {
                 self.suggestion = Some(self.suggestion.map_or(n - 1, |i| (i + n - 1) % n))
             }
-            "tab" if n > 0 => {
-                let pick = self.suggestions[self.suggestion.unwrap_or(0)].clone() + "/";
-                if let Some((input, _)) = &self.address {
-                    input.update(cx, |st, cx| st.set_value(pick.clone(), window, cx));
-                }
-                self.update_suggestions(&pick, false, cx);
-            }
             _ => return,
         }
         cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Tab or Shift+Tab in the address field (`BreadcrumbAutocomplete`'s
+    /// `event.key === "Tab"`): with suggestions open it applies the
+    /// highlighted one (else the first), a slash after it, and keeps the
+    /// keyboard; with none it is the window's Tab.
+    fn address_tab(&mut self, _: &tab_keys::FieldTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pick) = self
+            .suggestions
+            .get(self.suggestion.unwrap_or(0))
+            .map(|s| format!("{s}/"))
+        else {
+            return cx.propagate();
+        };
+        if let Some((input, _)) = &self.address {
+            input.update(cx, |st, cx| st.set_value(pick.clone(), window, cx));
+        }
+        self.update_suggestions(&pick, false, cx);
         cx.notify();
     }
 
@@ -2296,7 +2418,7 @@ impl WorkspaceView {
         tk: &Tokens,
         lt: &LayoutTokens,
         split: bool,
-        navs: &mut HashMap<PaneId, AnyElement>,
+        heads: &mut HashMap<PaneId, PaneHead>,
     ) -> AnyElement {
         match node {
             Node::Leaf(id) => {
@@ -2311,6 +2433,7 @@ impl WorkspaceView {
                 let frame = div()
                     .id(SharedString::from(format!("pane-frame-{id}")))
                     .test_support()
+                    .key_context(actions::PANE)
                     .size_full();
                 let frame = if split {
                     let p = if active {
@@ -2323,9 +2446,12 @@ impl WorkspaceView {
                 } else {
                     frame
                 };
-                // A split pane's own navigation bar, inside its box
-                // (`ExplorerPane.svelte`); a lone pane's is the column's.
-                match navs.remove(id) {
+                // A split pane's section stop and navigation bar head its
+                // box (`ExplorerPane.svelte`); a lone pane's head the pane
+                // column (see `render`).
+                let head = heads.remove(id).unwrap_or_default();
+                let frame = frame.relative().children(head.section);
+                let frame = match head.nav {
                     Some(nav) => frame
                         .overflow_hidden()
                         .flex()
@@ -2334,6 +2460,15 @@ impl WorkspaceView {
                         .child(div().flex_1().min_h_0().min_w_0().child(pane))
                         .into_any_element(),
                     None => frame.overflow_hidden().child(pane).into_any_element(),
+                };
+                match head.ring {
+                    Some(ring) => div()
+                        .relative()
+                        .size_full()
+                        .child(frame)
+                        .child(ring)
+                        .into_any_element(),
+                    None => frame,
                 }
             }
             Node::Split {
@@ -2351,12 +2486,12 @@ impl WorkspaceView {
                     .size_full()
                     .when(row, |d| d.pr(half))
                     .when(!row, |d| d.pb(half))
-                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, navs));
+                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, heads));
                 let second_el = div()
                     .size_full()
                     .when(row, |d| d.pl(half))
                     .when(!row, |d| d.pt(half))
-                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, navs));
+                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, heads));
                 let total = 1000.0;
                 let group = match axis {
                     Axis::Row => h_resizable(SharedString::from(format!("split-{key}"))),
@@ -2390,6 +2525,86 @@ impl WorkspaceView {
         }
     }
 
+    /// The sidebar's resize handle's Tab stop (`ResizeHandle.svelte`).
+    pub fn sidebar_handle(&self) -> &FocusHandle {
+        self.sidebar_resize.focus_handle()
+    }
+
+    /// Pane `id`'s section stop (`<section class="explorer-pane"
+    /// tabindex="0">`), placed ahead of its bar: a Tab stop only, as a
+    /// press on the pane's chrome keeps the keyboard where it was. While it
+    /// has keyboard focus its pane box draws the focus ring: `:focus-visible`'s
+    /// 2px outline inset by its width, so on the box from its outer edge in
+    /// (`edge`: the box's border, which the ring's parent sits inside), with
+    /// the box's visible corners (`radius`).
+    fn pane_section_stop(
+        &self,
+        id: PaneId,
+        (radius, edge): (f32, f32),
+        tk: &Tokens,
+        window: &Window,
+        cx: &App,
+    ) -> (AnyElement, Option<AnyElement>) {
+        let handle = self.panes[&id].read(cx).section_stop().clone();
+        let ring = crate::ui::pane::FocusRing::focus_visible(&handle, window, cx).then(|| {
+            div()
+                .id("pane-section-ring")
+                .test_support()
+                .absolute()
+                .top(-layout::len(tk, edge))
+                .left(-layout::len(tk, edge))
+                .right(-layout::len(tk, edge))
+                .bottom(-layout::len(tk, edge))
+                .rounded(layout::len(tk, radius))
+                .border(tk.px(2.))
+                .border_color(tk.c(|t| t.focus_stroke))
+                .into_any_element()
+        });
+        let stop = div()
+            .id(SharedString::from(format!("pane-section-{id}")))
+            .absolute()
+            .size_0()
+            .track_focus(&handle)
+            .into_any_element();
+        (stop, ring)
+    }
+
+    /// A navigation button's key outcome: the button's keys stop here.
+    fn nav_key(
+        &mut self,
+        outcome: KeyOutcome,
+        enabled: bool,
+        pane: PaneId,
+        cmd: CommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            KeyOutcome::Press => {
+                cx.stop_propagation();
+                self.press_nav(enabled, pane, cmd, window, cx);
+            }
+            KeyOutcome::Consume => cx.stop_propagation(),
+            KeyOutcome::Pass => {}
+        }
+    }
+
+    /// A navigation button pressed (pointer, Enter, Space's release): a
+    /// disabled one does nothing.
+    fn press_nav(
+        &mut self,
+        enabled: bool,
+        pane: PaneId,
+        cmd: CommandId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if enabled {
+            self.activate_pane(pane, window, cx);
+            self.run(cmd, window, cx);
+        }
+    }
+
     /// Pane `id`'s navigation bar. Only the active pane's bar holds the
     /// address editor or the filter; another pane's bar shows its own
     /// folder, and a press on it activates that pane first.
@@ -2398,6 +2613,7 @@ impl WorkspaceView {
         id: PaneId,
         tk: &Tokens,
         lt: &LayoutTokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pane_id = id;
@@ -2418,6 +2634,11 @@ impl WorkspaceView {
         let btn_size = lt.toolbar.button_size;
         let btn_radius = lt.toolbar.button_radius;
         let btn_border = lt.toolbar.button_border;
+        // `.nav-btn`s are `<button>`s: Tab stops (the pane's own, so focus
+        // there activates it) that Enter and Space press.
+        let stops: Vec<FocusHandle> = (0..crate::ui::pane::NAV_BUTTONS)
+            .map(|i| pane.read(cx).nav_focus(i).clone())
+            .collect();
         let button = |id: &'static str,
                       icon: &'static str,
                       enabled: bool,
@@ -2425,10 +2646,62 @@ impl WorkspaceView {
                       cmd: CommandId,
                       cx: &mut Context<Self>| {
             let hover = tk.c(|t| t.hover);
+            let stop = &stops[match cmd {
+                CommandId::GoBack => 0,
+                CommandId::GoForward => 1,
+                CommandId::GoUp => 2,
+                _ => 3,
+            }];
+            // `.nav-btn:focus-visible`: a 2px `--focus-stroke-outer`
+            // outline 1px outside the button.
+            let ring = crate::ui::pane::FocusRing::focus_visible(stop, window, cx).then(|| {
+                div()
+                    .id("nav-focus-ring")
+                    .test_support()
+                    .absolute()
+                    .top(-tk.px(3.))
+                    .left(-tk.px(3.))
+                    .right(-tk.px(3.))
+                    .bottom(-tk.px(3.))
+                    .rounded(tk.px(btn_radius + 3.))
+                    .border(tk.px(2.))
+                    .border_color(tk.c(|t| t.focus_stroke))
+            });
             // `.nav-btn`: 28px square, 8px radius (Compact / Ledger: 24px).
             div()
                 .id(id)
                 .test_support()
+                .track_focus(stop)
+                .key_context(actions::CONTROL)
+                .relative()
+                // A press keeps the keyboard where it was (the list): the
+                // page's pane click hands focus back to it.
+                .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+                .on_key_down({
+                    let stop = stop.clone();
+                    cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                        let k = &e.keystroke;
+                        let modified = k.modifiers.modified();
+                        let (keys, outcome) = std::mem::take(&mut this.nav_keys).key_down(
+                            stop.clone(),
+                            &k.key,
+                            modified,
+                            e.is_held,
+                        );
+                        this.nav_keys = keys;
+                        this.nav_key(outcome, enabled, pane_id, cmd, w, cx);
+                    })
+                })
+                .on_key_up({
+                    let stop = stop.clone();
+                    cx.listener(move |this, e: &KeyUpEvent, w, cx| {
+                        let (keys, outcome) = std::mem::take(&mut this.nav_keys)
+                            .key_up(stop.clone(), &e.keystroke.key);
+                        this.nav_keys = keys;
+                        this.nav_key(outcome, enabled, pane_id, cmd, w, cx);
+                    })
+                })
+                .children(ring)
                 .flex_none()
                 .size(tk.px(btn_size))
                 .flex()
@@ -2445,10 +2718,9 @@ impl WorkspaceView {
                 })
                 .opacity(if enabled { 1.0 } else { 0.4 })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if enabled {
-                        this.activate_pane(pane_id, w, cx);
-                        this.run(cmd, w, cx);
+                .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
+                    if crate::ui::pointer_click(e) {
+                        this.press_nav(enabled, pane_id, cmd, w, cx)
                     }
                 }))
                 .child(crate::ui::icons::artwork_image(
@@ -2509,6 +2781,8 @@ impl WorkspaceView {
             div()
                 .flex_1()
                 .relative()
+                .key_context(tab_keys::FIELD)
+                .on_action(cx.listener(Self::address_tab))
                 .capture_key_down(cx.listener(Self::address_key))
                 .child(Input::new(input).small().cleanable(false))
                 .when(!self.suggestions.is_empty(), |d| {
@@ -3007,6 +3281,10 @@ fn record_visit(path: &str, cx: &mut App) {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A navigation button that lost focus drops its armed Space.
+        self.nav_keys = crate::ui::button_focus(std::mem::take(&mut self.nav_keys), window, |h| {
+            h.is_focused(window)
+        });
         let tk = Tokens::get(cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);
@@ -3029,14 +3307,38 @@ impl Render for WorkspaceView {
             for id in &pane_ids {
                 let graph_shown = self.panes[id].read(cx).graph().is_some();
                 if !graph_shown {
-                    let bar = self.render_nav_bar(*id, &tk, &lt, cx);
+                    let bar = self.render_nav_bar(*id, &tk, &lt, window, cx);
                     navs.insert(*id, bar);
                 }
             }
         }
         // A lone pane's bar heads the pane column; a split's sit in their panes.
         let nav = if split { None } else { navs.remove(&active_id) };
-        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split, &mut navs);
+        let mut heads: HashMap<PaneId, PaneHead> = if split {
+            pane_ids
+                .iter()
+                .map(|id| {
+                    // The split pane's own box (`render_node`'s frame).
+                    let p = if *id == active_id {
+                        &lt.split_active
+                    } else {
+                        &lt.split_pane
+                    };
+                    // Its ring lies over the frame, from its outer edge.
+                    let (stop, ring) =
+                        self.pane_section_stop(*id, (p.radius, 0.0), &tk, window, cx);
+                    let head = PaneHead {
+                        section: Some(stop),
+                        ring,
+                        nav: navs.remove(id),
+                    };
+                    (*id, head)
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split, &mut heads);
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
@@ -3072,6 +3374,7 @@ impl Render for WorkspaceView {
         let tabs = self.render_title_bar(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
+        let option_picker = self.option_picker.as_ref().map(|(p, _)| p.clone());
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let notice = self.render_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, window, cx);
@@ -3098,17 +3401,32 @@ impl Render for WorkspaceView {
             .min_w_0();
         // Inside it, a lone `.explorer-pane`'s 1px transparent border
         // frames the bar and the list together, as in the WebView.
+        let (section, ring) = if split {
+            (None, None)
+        } else {
+            // A lone pane's box is square inside its 1px border; the pane
+            // container's rounded clip (its padding box) cuts its corners.
+            let clip = lt.panes.radius - lt.panes.border.map_or(0.0, |b| b.width);
+            let (stop, ring) =
+                self.pane_section_stop(active_id, (clip.max(0.0), 1.0), &tk, window, cx);
+            (Some(stop), ring)
+        };
         let pane = div()
             .id("explorer-pane")
             .test_support()
+            .when(!split, |d| d.key_context(actions::PANE))
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .min_w_0()
             .when(!split, |d| d.border_1().border_color(transparent_black()))
+            .children(section)
             .children(nav)
-            .child(div().flex_1().min_h_0().min_w_0().child(tree));
+            .child(div().flex_1().min_h_0().min_w_0().child(tree))
+            // An outline paints over the box's content.
+            .children(ring);
         let files = if split {
             files
         } else {
@@ -3249,20 +3567,36 @@ impl Render for WorkspaceView {
                 )
                 .with_priority(1)
             }))
-            .children(
-                picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
-            )
+            // Every `Modal` layer traps Tab (`Modal.svelte`'s `trapTab`);
+            // `ThemePicker.svelte` and `OptionPicker.svelte` are none, and
+            // Tab leaves them.
+            .children(picker.map(|p| modal_layer("picker", p, 1)))
             .children(
                 theme_picker
                     .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
             )
             .children(
-                overlay.map(|o| deferred(div().absolute().inset_0().child(o)).with_priority(2)),
+                option_picker
+                    .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
             )
+            .children(overlay.map(|o| modal_layer("overlay", o, 2)))
             .children(notice.map(|n| deferred(n).with_priority(3)))
             .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))
     }
+}
+
+/// A modal over the window: drawn above it at `priority`, with Tab and
+/// Shift+Tab kept among its own controls (`tab_keys::modal`).
+fn modal_layer(layer: &'static str, view: impl IntoElement, priority: usize) -> Deferred {
+    deferred(tab_keys::modal(div().absolute().inset_0(), layer).child(view)).with_priority(priority)
+}
+
+/// What an open option picker's choice sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OptionPurpose {
+    ListColumns,
+    TileSize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

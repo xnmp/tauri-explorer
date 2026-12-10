@@ -21,6 +21,7 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::pdf_view::{
     self as dv, Click, Density, PdfKey, PdfView, Pointer, Wheel, FIT, MAX_ZOOM, ZOOM_STEP,
 };
@@ -123,6 +124,8 @@ pub struct PdfViewer {
     pointer: Pointer,
     focus: FocusHandle,
     controls: Vec<FocusHandle>,
+    /// The toolbar buttons' Enter and Space, by [`CONTROLS`] index.
+    control_keys: ButtonKeys<usize>,
     links: Vec<FocusHandle>,
 }
 
@@ -154,6 +157,7 @@ impl PdfViewer {
                 .iter()
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
+            control_keys: ButtonKeys::default(),
             links: Vec::new(),
         };
         this.load(cx);
@@ -693,13 +697,37 @@ impl PdfViewer {
     }
 
     fn root_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // A focused toolbar button activates on Enter or Space, as a
-        // `<button>` does; its other keys are not the viewer's.
+        // A focused toolbar button takes Enter and Space as a `<button>`
+        // does (`domain::button_keys`).
         if let Some(i) = self.controls.iter().position(|h| h.is_focused(window)) {
-            if matches!(e.keystroke.key.as_str(), "enter" | "space") {
+            let (keys, outcome) = std::mem::take(&mut self.control_keys).key_down(
+                i,
+                &e.keystroke.key,
+                e.keystroke.modifiers.modified(),
+                e.is_held,
+            );
+            self.control_keys = keys;
+            self.control_outcome(i, outcome, cx);
+        }
+    }
+
+    fn root_key_up(&mut self, e: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(i) = self.controls.iter().position(|h| h.is_focused(window)) {
+            let (keys, outcome) =
+                std::mem::take(&mut self.control_keys).key_up(i, &e.keystroke.key);
+            self.control_keys = keys;
+            self.control_outcome(i, outcome, cx);
+        }
+    }
+
+    fn control_outcome(&mut self, i: usize, outcome: KeyOutcome, cx: &mut Context<Self>) {
+        match outcome {
+            KeyOutcome::Press => {
                 cx.stop_propagation();
                 self.activate(CONTROLS[i], cx);
             }
+            KeyOutcome::Consume => cx.stop_propagation(),
+            KeyOutcome::Pass => {}
         }
     }
 
@@ -760,9 +788,11 @@ impl PdfViewer {
             .when(focused, |d| {
                 d.child(ring(u(2.), u(4.), tk.c(|t| t.focus_stroke)))
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                cx.stop_propagation();
-                this.activate(control, cx);
+            .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+                if crate::ui::pointer_click(e) {
+                    cx.stop_propagation();
+                    this.activate(control, cx);
+                }
             }))
             .child(glyph)
             .into_any_element()
@@ -876,7 +906,8 @@ impl PdfViewer {
             .child(pages)
             .children(zooms)
             .child(self.control(Control::Fullscreen, has_page, unit, density, window, cx))
-            .on_key_down(cx.listener(Self::root_key));
+            .on_key_down(cx.listener(Self::root_key))
+            .on_key_up(cx.listener(Self::root_key_up));
         div()
             .id("pdf-preview")
             .test_support()
@@ -1077,6 +1108,12 @@ pub(super) fn ring(width: Pixels, radius: Pixels, color: Hsla) -> Div {
 
 impl Render for PdfViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A toolbar button that lost focus drops its armed Space.
+        let controls = &self.controls;
+        self.control_keys =
+            crate::ui::button_focus(std::mem::take(&mut self.control_keys), window, |&i| {
+                controls.get(i).is_some_and(|h| h.is_focused(window))
+            });
         let unit = self.unit;
         self.render_with(unit, window, cx)
     }

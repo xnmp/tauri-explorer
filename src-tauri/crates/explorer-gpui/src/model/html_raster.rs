@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::domain::html_tiles::{self, Paint, Tile, TILE};
 use crate::domain::image_budget::RGBA;
+use crate::model::html_parse;
 use crate::model::svg_raster::{wire, Malformed};
 use crate::model::svg_worker::{Exchange, Lane};
 use explorer_platform::thumbnails::MAX_IMAGE_ALLOC_BYTES;
@@ -28,15 +29,12 @@ const RESPONSE: &[u8; 8] = b"TEHTMLR1";
 /// The most HTML one request carries: the preview's read limit
 /// (`model::preview::read_text`).
 pub const MAX_SOURCE_BYTES: u64 = 512 * 1024;
-/// The deepest element nesting laid out: Blink's HTML parser nests no
-/// deeper (`kMaximumHTMLParserDOMTreeDepth`), and style and layout recurse
-/// down the tree, so a deeper document (60,000 nested `<div>`s fit the
-/// read limit) would hold the shared Document lane to its deadline. It
-/// goes to the reader before any layout.
-pub const MAX_DEPTH: usize = 512;
-/// Why a deep document is refused: by the scan of its source, or by its
-/// parsed tree's depth.
-const TOO_DEEP: &str = "nested too deeply to parse";
+/// The deepest element nesting laid out: style and layout recurse down
+/// the tree, so a deeper document (60,000 nested `<div>`s fit the read
+/// limit) would hold the shared Document lane to its deadline. The parse
+/// stops at it ([`html_parse`]), and the built tree is checked again.
+pub use crate::model::html_parse::MAX_DEPTH;
+/// Why a document whose built tree is too deep is refused.
 const TREE_TOO_DEEP: &str = "nested too deeply to lay out";
 /// The longest error message kept.
 const MAX_MESSAGE: usize = 256;
@@ -325,104 +323,6 @@ fn percent_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Elements a later sibling or parent closes without an end tag, and
-/// void elements: they do not nest by themselves.
-const UNNESTED: &[&str] = &[
-    "html", "head", "body", "p", "li", "dt", "dd", "rt", "rp", "rb", "rtc", "optgroup", "option",
-    "colgroup", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "area", "base", "br",
-    "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
-    "keygen",
-];
-/// Elements whose content is text up to their end tag.
-const RAW_TEXT: &[&str] = &[
-    "script",
-    "style",
-    "textarea",
-    "title",
-    "xmp",
-    "iframe",
-    "noembed",
-    "noframes",
-    "noscript",
-    "plaintext",
-];
-
-/// Whether `source`'s elements may nest more than `max` deep, from a scan
-/// of its tags before any parse: each start tag of an element that needs
-/// its end tag opens a level (`<div/>` too, as HTML ignores the slash
-/// outside SVG and MathML) and its end tag closes one. Comments and raw
-/// text are skipped. An upper bound for well-formed markup; the parsed
-/// tree is checked as well ([`deeper_than`]).
-fn nests_deeper_than(source: &str, max: usize) -> bool {
-    let bytes = source.as_bytes();
-    let find = |from: usize, needle: &[u8]| {
-        bytes
-            .get(from..)
-            .and_then(|rest| {
-                rest.windows(needle.len())
-                    .position(|w| w.eq_ignore_ascii_case(needle))
-            })
-            .map(|at| from + at)
-    };
-    let mut depth = 0usize;
-    // The depth an `<svg>` or `<math>` opened at, inside which `/>`
-    // closes an element.
-    let mut foreign: Vec<usize> = Vec::new();
-    let mut i = 0;
-    while let Some(at) = find(i, b"<") {
-        let rest = &bytes[at + 1..];
-        if rest.starts_with(b"!--") {
-            match find(at + 4, b"-->") {
-                Some(end) => i = end + 3,
-                None => return false,
-            }
-            continue;
-        }
-        let closing = rest.first() == Some(&b'/');
-        let start = at + 1 + usize::from(closing);
-        let len = bytes[start..]
-            .iter()
-            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-' || **b == b':')
-            .count();
-        if len == 0 || !bytes[start].is_ascii_alphabetic() {
-            // `<!doctype>`, `<?…>`, or text.
-            i = at + 1;
-            continue;
-        }
-        let name = source[start..start + len].to_ascii_lowercase();
-        let Some(end) = find(start + len, b">") else {
-            return false;
-        };
-        i = end + 1;
-        if UNNESTED.contains(&name.as_str()) {
-            continue;
-        }
-        if closing {
-            depth = depth.saturating_sub(1);
-            while foreign.last().is_some_and(|&d| d > depth) {
-                foreign.pop();
-            }
-            continue;
-        }
-        if !foreign.is_empty() && bytes[end - 1] == b'/' {
-            continue;
-        }
-        depth += 1;
-        if depth > max {
-            return true;
-        }
-        if name == "svg" || name == "math" {
-            foreign.push(depth);
-        } else if foreign.is_empty() && RAW_TEXT.contains(&name.as_str()) {
-            match find(i, format!("</{name}").as_bytes()) {
-                Some(close) => i = close,
-                None => return false,
-            }
-        }
-    }
-    false
-}
-
 /// Whether the tree under `root` nests more than `max` deep (the root at
 /// depth 0), walked without recursion and stopping at the first node past
 /// it.
@@ -469,19 +369,17 @@ pub fn render(request: &Request) -> Result<Page, String> {
         ColorScheme::Light,
     );
     // Parsing a deep document is itself slow (the tree builder's scope
-    // checks walk the open elements), so the source is bounded first.
-    if nests_deeper_than(&request.source, MAX_DEPTH) {
-        return Err(TOO_DEEP.into());
-    }
-    let mut document = blitz_html::HtmlDocument::from_html(
+    // checks walk the open elements), so the parse stops at the budget.
+    let mut document = html_parse::document(
         &request.source,
         blitz_dom::DocumentConfig {
             viewport: Some(viewport),
             net_provider: Some(Arc::new(DataOnly)),
             ..Default::default()
         },
-    );
-    let doc = document.as_mut();
+    )
+    .map_err(|refused| refused.to_string())?;
+    let doc = &mut document;
     if deeper_than(
         doc.root_node().id,
         |id| doc.get_node(id).map_or(&[][..], |n| &n.children[..]),
@@ -786,54 +684,14 @@ mod tests {
         let nested = |n: usize| format!("{}x{}", "<div>".repeat(n), "</div>".repeat(n));
         // html, body and the divs: within the budget, laid out on the
         // child's layout stack.
-        let at_budget = nested(MAX_DEPTH - 8);
-        assert!(!nests_deeper_than(&at_budget, MAX_DEPTH));
-        let page = render_on_own_stack(request(&at_budget, 600, 800, 1.0, &[ORIGIN]));
+        let page = render_on_own_stack(request(&nested(MAX_DEPTH - 8), 600, 800, 1.0, &[ORIGIN]));
         assert!(page.is_ok(), "{page:?}");
-        // 60,000 deep fits the read limit: refused before it is parsed
-        // (parsing it alone takes seconds).
-        assert!(nests_deeper_than(&nested(60_000), MAX_DEPTH));
+        // 60,000 deep fits the read limit: refused while it is parsed
+        // (parsing it whole takes seconds).
+        let started = std::time::Instant::now();
         let deep = render(&request(&nested(60_000), 600, 800, 1.0, &[ORIGIN]));
-        assert_eq!(deep.unwrap_err(), TOO_DEEP);
-    }
-
-    #[test]
-    fn the_scan_counts_only_elements_that_nest() {
-        let n = MAX_DEPTH + 10;
-        let deep = |open: &str, close: &str| {
-            nests_deeper_than(&format!("{}{}", open.repeat(n), close.repeat(n)), MAX_DEPTH)
-        };
-        assert!(deep("<div class=\"a\">", "</div>"));
-        assert!(deep("<SPAN>", ""), "unclosed, any case");
-        assert!(deep("<div/>", ""), "HTML ignores the slash");
-        assert!(deep("<svg><g>", "</g></svg>"));
-        // Siblings, optional end tags, void elements, self-closed SVG.
-        assert!(!deep("<div></div>", ""));
-        assert!(!deep("<p>x", ""));
-        assert!(!deep("<li>x", ""));
-        assert!(!deep("<tr><td>x", ""));
-        assert!(!deep("<br><img src=x>", ""));
-        assert!(!nests_deeper_than(
-            &format!("<svg>{}</svg><p>after</p>", "<path d=\"M0 0\"/>".repeat(n)),
-            MAX_DEPTH
-        ));
-        // Tags in comments and raw text are not elements.
-        assert!(!nests_deeper_than(
-            &format!("<!--{}-->", "<div>".repeat(n)),
-            MAX_DEPTH
-        ));
-        assert!(!nests_deeper_than(
-            &format!(
-                "<script>{}</script><style>{}</style>",
-                "<div>".repeat(n),
-                "<b>".repeat(n)
-            ),
-            MAX_DEPTH
-        ));
-        // Truncated or garbled markup ends the scan.
-        for odd in ["<", "<div", "<!--", "a < b", "<1>", "</>", "<script>"] {
-            assert!(!nests_deeper_than(odd, MAX_DEPTH), "{odd}");
-        }
+        assert_eq!(deep.unwrap_err(), html_parse::Refused::TooDeep.to_string());
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]

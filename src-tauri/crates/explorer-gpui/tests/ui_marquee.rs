@@ -782,6 +782,72 @@ fn scrolling_under_a_still_band_reselects(cx: &mut TestAppContext) {
     up(cx, &fx, end);
 }
 
+/// `list-peek-in-place.spec.ts` "keyboard, marquee and drops work across
+/// the spill's column break" (#1365): after "+N more" spills a folder's rows
+/// into the rest of its column and the next, a band from the background
+/// under the first column's last row up into the next column selects the
+/// spilled rows it crosses in both columns, and only those.
+#[gpui_kit::test]
+fn a_band_across_a_spills_column_break_takes_rows_in_both_columns(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let many = s(&fx.root.join("many"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(SharedString::from(format!("caret-{many}")), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(SharedString::from(format!("list-more-{many}")), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, SharedString::from(format!("list-card-{many}"))).is_none(),
+        "spilled"
+    );
+    let items: Vec<(String, Bounds<Pixels>)> = drawn(cx, &fx)
+        .into_iter()
+        .filter(|(n, _)| n.starts_with("many/"))
+        .collect();
+    let header = find(cx, &fx, entry_id(&many)).unwrap();
+    let col0: Vec<&Bounds<Pixels>> = items
+        .iter()
+        .filter(|(_, b)| near(b.left(), header.left(), 1.0))
+        .map(|(_, b)| b)
+        .collect();
+    let col1_left = items
+        .iter()
+        .map(|(_, b)| b.left())
+        .filter(|l| *l > header.right())
+        .fold(px(f32::MAX), |a, b| a.min(b));
+    assert!(
+        col0.len() >= 4 && col1_left < px(f32::MAX),
+        "spill crosses a column break"
+    );
+    let last0 = col0.iter().map(|b| b.bottom()).max().unwrap();
+    let fourth_up = last0 - (col0[0].size.height + px(4.)) * 3.5;
+    let start = point(header.left() + px(30.), last0 + px(1.));
+    let end = point(col1_left + px(60.), fourth_up);
+    let expected = overlapped(&items, start, end);
+    let in_col0 = expected
+        .iter()
+        .filter(|n| {
+            items
+                .iter()
+                .any(|(m, b)| m == *n && near(b.left(), header.left(), 1.0))
+        })
+        .count();
+    assert!(
+        in_col0 >= 3 && expected.len() > in_col0,
+        "rows from both columns: {expected:?}"
+    );
+    down(cx, &fx, start, Modifiers::default());
+    drag_to(cx, &fx, start, end);
+    up(cx, &fx, end);
+    assert_eq!(selected(cx, &fx), expected);
+}
+
 /// `scaled-marquee.spec` (native, `LN:scaled-marquee`): at fractional app
 /// zooms (125 and 150%) and at 200%, in every view and both directions,
 /// the band frames the drag and selects exactly the entries it overlaps.

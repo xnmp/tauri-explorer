@@ -1,6 +1,7 @@
 //! GPUI views. Everything stateful worth testing lives in `model`; these
 //! modules render it and translate input into model calls.
 
+pub mod a11y_probe;
 pub mod about;
 pub mod actions;
 pub mod ai;
@@ -83,6 +84,27 @@ pub fn init(store: AppState, cx: &mut App) {
             crate::domain::focus_ring::RowFocusRing::key_press,
             cx,
         )
+    })
+    .detach();
+    // Keys the window resolves before any binding, in one interceptor so
+    // one Escape does one thing (an interceptor, since GPUI runs bindings
+    // before key listeners):
+    // - Escape during a drag cancels it, whatever holds focus
+    //   (`folder-peek-spring-load.spec.ts`: its springs close and the
+    //   release moves nothing);
+    // - otherwise the window's surface keys (`domain::window_keys`,
+    //   `resolveWindowKey`), ahead of every command and its `when`.
+    cx.intercept_keystrokes(|ev, window, cx| {
+        if ev.keystroke.key == "escape" && mutations::cancel_drag(window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let Some(ws) = workspace_of(window.window_handle(), cx) else {
+            return;
+        };
+        if ws.update(cx, |ws, cx| ws.surface_key(&ev.keystroke.key, window, cx)) {
+            cx.stop_propagation();
+        }
     })
     .detach();
     theme::load_fonts(cx);

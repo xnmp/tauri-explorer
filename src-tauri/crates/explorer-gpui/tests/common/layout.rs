@@ -757,7 +757,9 @@ pub fn pane_role(id: &str) -> Option<Role> {
     } else if (id.starts_with("tile-panel-")
         && !id.starts_with("tile-panel-close-")
         // The resize grip straddles its panel's far edge by design.
-        && !id.starts_with("tile-panel-grip-"))
+        && !id.starts_with("tile-panel-grip-")
+        // A fade lies over the tiles it fades, as a List card's does.
+        && !id.starts_with("tile-panel-fade-"))
         || (CONTAINERS.iter().any(|p| id.starts_with(p)) && !id.starts_with("list-card-fade-"))
     {
         Some(Role::Container)

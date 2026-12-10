@@ -17,6 +17,7 @@ use gpui_kit::*;
 use super::{load_error, PaneEvent, PaneView, ToastKind};
 use crate::domain::commands::CommandId;
 use crate::domain::folder_peek::{self, PeekCapability};
+use crate::domain::navigation::ViewMode;
 use crate::domain::wire::native;
 use crate::model::peek::filter_walk;
 use crate::model::trash;
@@ -34,6 +35,9 @@ pub(super) struct PanePeek {
     tick: Option<(std::time::Instant, Task<()>)>,
     /// The row under the pointer (caret-less rows show Open on hover).
     pub hovered: Option<String>,
+    /// The stacked Tiles panel whose ribbon is under the pointer: its
+    /// outline is emphasized (`TilePanelOutlines.svelte`'s ribbon hit).
+    pub ribbon_hot: Option<String>,
     /// List card content offsets (CSS px), per folder.
     pub card_scroll: HashMap<String, f32>,
     /// A List card grip drag: folder, start rows, start y, preview rows.
@@ -45,6 +49,10 @@ pub(super) struct PanePeek {
     /// Tiles with panels: the grid's own scroll and each panel's offset.
     pub tiles_scroll: ScrollHandle,
     pub panel_scroll: HashMap<String, f32>,
+    /// Each open peek's grip is a Tab stop of its own (a WAI movable
+    /// separator, `ListCardGrip.svelte`, `TilePanelGrip.svelte`); handles
+    /// live while their folder is open.
+    grip_focus: std::cell::RefCell<HashMap<String, FocusHandle>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +74,10 @@ pub(super) struct CaretGeometry {
     pub slot: (f32, f32),
     /// Indent per depth level.
     pub indent: f32,
+    /// The hover Open action's right margin: Details keeps it 4px inside
+    /// the Name column (`FileItem.svelte` `.caretless .peek-open`), List
+    /// puts it on the row's padding edge (`ListColumnsView.svelte`, #1359).
+    pub open_margin: f32,
 }
 
 impl CaretGeometry {
@@ -74,12 +86,14 @@ impl CaretGeometry {
         caret: (22.0, 24.0),
         slot: (22.0, -10.0),
         indent: folder_peek::DETAILS_INDENT,
+        open_margin: 4.0,
     };
     /// List: a 14×20 caret; carets move the name 16px right, 16px levels.
     pub const LIST: Self = Self {
         caret: (14.0, 20.0),
         slot: (14.0, -8.0),
         indent: folder_peek::LIST_INDENT,
+        open_margin: 0.0,
     };
 }
 
@@ -89,6 +103,22 @@ pub struct CardGripDrag;
 impl Render for CardGripDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+    }
+}
+
+impl PanePeek {
+    /// `path`'s grip focus handle, a Tab stop.
+    pub fn grip_focus(&self, path: &str, cx: &mut App) -> FocusHandle {
+        self.grip_focus
+            .borrow_mut()
+            .entry(path.to_string())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// Forgets the grips of folders no longer open.
+    fn retain_grips(&self, open: impl Fn(&str) -> bool) {
+        self.grip_focus.borrow_mut().retain(|p, _| open(p));
     }
 }
 
@@ -158,6 +188,8 @@ impl PaneView {
             .detach();
         }
         self.prune_peek_git();
+        let state = &self.state;
+        self.peek.retain_grips(|p| state.is_expanded(p));
         self.arm_loading_tick(cx);
         self.request_filter_scan(cx);
         self.update_peek_watches(cx);
@@ -263,31 +295,41 @@ impl PaneView {
     }
 
     /// Opens or closes a folder's peek (caret, click, command).
+    /// Tiles keeps the toggled row in place and reveals the opened panel
+    /// (`ui::pane::tile_motion`) instead of revealing the cursor.
     pub fn toggle_peek(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.before_peek_change();
         self.state.toggle_peek(path);
+        self.note_peek_change(path, true);
         if !self.state.is_expanded(path) {
             self.peek.card_scroll.remove(path);
         }
         self.pump_peeks(cx);
-        self.reveal_cursor();
+        if self.state.view != ViewMode::Tiles {
+            self.reveal_cursor();
+        }
         cx.notify();
     }
 
     pub fn collapse_all_peeks(&mut self, cx: &mut Context<Self>) {
+        self.before_peek_change();
         self.state.collapse_all_peeks();
+        let root = self.state.path().to_string();
+        self.note_peek_change(&root, true);
         self.peek.card_scroll.clear();
         self.pump_peeks(cx);
-        self.reveal_cursor();
+        if self.state.view != ViewMode::Tiles {
+            self.reveal_cursor();
+        }
         cx.notify();
     }
 
-    /// Escape: clears the selection first, then closes the peek holding the
-    /// cursor (two-step Escape).
+    /// Clear Selection (`escapeSelectionOrPeek`): clears the selection
+    /// first, then closes the peek holding the cursor (two-step Escape).
+    /// An open filter is not its business: Escape closes that as a window
+    /// surface key before any command (`domain::window_keys`).
     pub(super) fn escape(&mut self, cx: &mut Context<Self>) {
-        if self.state.filter_open {
-            self.state.close_filter();
-            self.state.peek.drop_filter_scan();
-        } else if !self.state.selection.is_empty() {
+        if !self.state.selection.is_empty() {
             self.state.selection.clear();
         } else if let Some(folder) = self.state.peek_escape_target() {
             self.toggle_peek(&folder, cx);
@@ -388,6 +430,7 @@ impl PaneView {
     pub(super) fn open_action(
         &self,
         path: &str,
+        margin_right: f32,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -400,7 +443,7 @@ impl PaneView {
             .flex_none()
             .size(tk.px(22.))
             .ml_auto()
-            .mr(tk.px(4.))
+            .mr(tk.px(margin_right))
             .flex()
             .items_center()
             .justify_center()
@@ -473,9 +516,12 @@ impl PaneView {
         let pad = (if carets { 41.0 } else { 29.0 }) + depth as f32 * folder_peek::DETAILS_INDENT;
         let target = parent.to_string();
         let message = message.to_string();
-        div()
+        // `DetailsView.svelte`: the message is a status, never a tree item.
+        let row = div()
             .id(SharedString::from(format!("peek-state-{parent}")))
             .test_support()
+            .role(Role::Status)
+            .aria_label(message.clone())
             .relative()
             .w_full()
             .h(tk.px(self.state.row_metrics.details_row))
@@ -493,8 +539,8 @@ impl PaneView {
             ))
             .child(message.clone().test_text(message))
             .when(true, |d| self.claim_press(d, cx))
-            .when(true, |d| self.drop_into(d, target, cx))
-            .into_any_element()
+            .when(true, |d| self.drop_into(d, target, cx));
+        crate::ui::a11y_probe::probe(row).into_any_element()
     }
 }
 

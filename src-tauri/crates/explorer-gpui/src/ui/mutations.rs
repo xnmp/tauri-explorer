@@ -67,6 +67,7 @@ pub fn retire(client: ClientId, cx: &mut App) {
 pub struct AppDrag {
     pub client: ClientId,
     pub paths: Vec<PathBuf>,
+    pub source: crate::ui::pane::DragSource,
 }
 
 /// A row drag started in window `drag.client`.
@@ -74,12 +75,24 @@ pub fn drag_started(drag: &crate::ui::pane::EntryDrag, cx: &mut App) {
     cx.global_mut::<AppState>().app_drag = Some(AppDrag {
         client: drag.client,
         paths: drag.paths.clone(),
+        source: drag.source,
     });
 }
 
 /// A drop landed in this app: the drag is over.
 pub fn drag_ended(cx: &mut App) {
     cx.global_mut::<AppState>().app_drag = None;
+}
+
+/// Cancels the drag in flight (Escape, or a dragged source that vanished):
+/// no drop follows, and every pane's spring peeks close on their next frame
+/// (`PaneView::render_spring`). Returns whether a drag was stopped.
+pub fn cancel_drag(window: &mut Window, cx: &mut App) -> bool {
+    let stopped = cx.stop_active_drag(window);
+    if stopped {
+        drag_ended(cx);
+    }
+    stopped
 }
 
 /// The pointer moved with no button held in one of this app's windows: no

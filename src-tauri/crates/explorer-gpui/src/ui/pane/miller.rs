@@ -81,6 +81,17 @@ impl PaneView {
         miller::effective_layers(self.state.miller, AppState::get(cx).settings.miller_layers)
     }
 
+    /// Whether a shown Miller column lists `path` (`MillerColumns.svelte`'s
+    /// drag `isListed`).
+    pub(super) fn miller_lists(&self, path: &str) -> bool {
+        let listings = &self.miller.listings;
+        listings.shown().iter().any(|column| {
+            listings
+                .entries(column)
+                .is_some_and(|entries| entries.iter().any(|e| e.path == path))
+        })
+    }
+
     /// `view.millerLayers0..3` and `view.toggleMillerColumns` on this pane.
     pub(super) fn run_miller(&mut self, id: CommandId, cx: &mut Context<Self>) {
         let settings = &AppState::get(cx).settings;
@@ -539,7 +550,14 @@ impl PaneView {
                 this.navigate(&target, cx);
             }))
             .on_drag(
-                EntryDrag::new(vec![native(&entry.path)], self.client),
+                EntryDrag::new(
+                    vec![native(&entry.path)],
+                    self.client,
+                    super::DragSource {
+                        pane: cx.entity_id(),
+                        miller: true,
+                    },
+                ),
                 move |d: &EntryDrag, _, _, cx| {
                     crate::ui::mutations::drag_started(d, cx);
                     cx.new(|_| super::DragGhost(ghost.clone()))

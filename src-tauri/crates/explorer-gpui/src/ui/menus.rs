@@ -504,7 +504,7 @@ impl Focusable for FileMenu {
 }
 
 /// The key context gpui-component binds Up/Down/Enter/Escape in.
-const MENU_CONTEXT: &str = "PopupMenu";
+pub(crate) const MENU_CONTEXT: &str = "PopupMenu";
 
 impl FileMenu {
     /// The file list's menu. Like `ContextMenu.svelte`, it focuses its

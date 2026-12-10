@@ -6,7 +6,8 @@
 
 use std::collections::HashMap;
 use std::path::Component;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use explorer_platform::git_badge_status::get_git_status_sync;
 use explorer_platform::git_common::{open_repo, open_repo_at, workdir_key};
@@ -158,44 +159,99 @@ impl GitBadges {
 /// (`useEntryGitStatus`: a peek row's statuses come from its own parent
 /// folder, resolved to whichever repository holds it). A repository
 /// peeked from a folder outside it gets its chips and tints this way.
+///
+/// Loads follow `git-status.svelte.ts`: a folder has at most one scan in
+/// flight; a request during it joins and asks for one more scan when it
+/// settles, and a folder that closes cancels its scan (polish #39).
 #[derive(Debug, Default)]
 pub struct PeekBadges {
-    /// Per folder: the ticket in flight, if any, and its statuses.
-    dirs: std::collections::HashMap<String, (Option<u64>, Option<BadgeSnapshot>)>,
+    dirs: HashMap<String, PeekDir>,
     /// Tickets are unique across folders and reopenings, so a load still
     /// in flight from before a folder closed can never pass for a newer
     /// one after it reopens.
     next: u64,
 }
 
+#[derive(Debug, Default)]
+struct PeekDir {
+    flight: Option<PeekLoad>,
+    /// A request arrived while the flight ran: scan once more after it.
+    again: bool,
+    snapshot: Option<BadgeSnapshot>,
+}
+
+/// One status scan to run: pass `cancelled` to [`load_badges`] and the
+/// ticket back to [`PeekBadges::settle`].
+#[derive(Debug, Clone)]
+pub struct PeekLoad {
+    pub ticket: u64,
+    pub cancelled: Arc<AtomicBool>,
+}
+
+/// What a settled scan did.
+#[derive(Debug, Default)]
+pub struct PeekSettled {
+    /// Its statuses are now shown.
+    pub applied: bool,
+    /// The follow-up scan requested while it ran.
+    pub again: Option<PeekLoad>,
+}
+
 impl PeekBadges {
-    /// Starts a load for peek folder `dir`; its current statuses stay
-    /// until the new ones land.
-    pub fn request(&mut self, dir: &str) -> u64 {
+    fn start(&mut self, dir: &str) -> PeekLoad {
         self.next += 1;
-        self.dirs.entry(dir.to_string()).or_default().0 = Some(self.next);
-        self.next
+        let load = PeekLoad {
+            ticket: self.next,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        };
+        let slot = self.dirs.entry(dir.to_string()).or_default();
+        slot.flight = Some(load.clone());
+        slot.again = false;
+        load
     }
 
-    /// Applies a finished load; false for a superseded ticket or a folder
-    /// no longer tracked.
-    pub fn apply(&mut self, dir: &str, ticket: u64, snapshot: BadgeSnapshot) -> bool {
-        let Some((pending, slot)) = self.dirs.get_mut(dir) else {
-            return false;
-        };
-        if *pending != Some(ticket) {
-            return false;
+    /// Asks for the statuses of peek folder `dir`; its current statuses
+    /// stay until the new ones land. `None`: a scan is in flight already,
+    /// and one more follows it.
+    pub fn request(&mut self, dir: &str) -> Option<PeekLoad> {
+        if let Some(slot) = self.dirs.get_mut(dir) {
+            if slot.flight.is_some() {
+                slot.again = true;
+                return None;
+            }
         }
-        *pending = None;
-        *slot = Some(snapshot);
-        true
+        Some(self.start(dir))
+    }
+
+    /// Settles scan `ticket` of `dir` with its statuses (`None`: it
+    /// failed, so the old ones stay). A superseded ticket or a folder no
+    /// longer tracked changes nothing.
+    pub fn settle(
+        &mut self,
+        dir: &str,
+        ticket: u64,
+        snapshot: Option<BadgeSnapshot>,
+    ) -> PeekSettled {
+        let Some(slot) = self.dirs.get_mut(dir) else {
+            return PeekSettled::default();
+        };
+        if slot.flight.as_ref().map(|f| f.ticket) != Some(ticket) {
+            return PeekSettled::default();
+        }
+        slot.flight = None;
+        let applied = snapshot.is_some();
+        if let Some(snapshot) = snapshot {
+            slot.snapshot = Some(snapshot);
+        }
+        let again = std::mem::take(&mut slot.again).then(|| self.start(dir));
+        PeekSettled { applied, again }
     }
 
     /// The status of `name_wire` inside peek folder `dir`.
     pub fn status(&self, dir: &str, name_wire: &str) -> Option<GitStatusCode> {
         self.dirs
             .get(dir)?
-            .1
+            .snapshot
             .as_ref()?
             .statuses
             .get(name_wire)
@@ -206,7 +262,7 @@ impl PeekBadges {
     pub fn roots(&self) -> std::collections::HashSet<String> {
         self.dirs
             .values()
-            .filter_map(|(_, snap)| snap.as_ref()?.repo_root.clone())
+            .filter_map(|slot| slot.snapshot.as_ref()?.repo_root.clone())
             .collect()
     }
 
@@ -220,14 +276,28 @@ impl PeekBadges {
         self.dirs.keys().cloned().collect()
     }
 
-    /// Forgets folders that are no longer open.
+    /// Forgets folders that are no longer open, cancelling their scans.
     pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        self.dirs.retain(|dir, _| keep(dir));
+        self.dirs.retain(|dir, slot| {
+            let kept = keep(dir);
+            if !kept {
+                slot.cancel();
+            }
+            kept
+        });
     }
 
-    /// Indicators off: forget everything.
+    /// Indicators off: forget everything, cancelling every scan.
     pub fn clear(&mut self) {
-        self.dirs.clear();
+        self.retain(|_| false);
+    }
+}
+
+impl PeekDir {
+    fn cancel(&mut self) {
+        if let Some(flight) = self.flight.take() {
+            flight.cancelled.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -709,42 +779,38 @@ mod peek_badge_tests {
         }
     }
 
+    fn cancelled(load: &PeekLoad) -> bool {
+        load.cancelled.load(Ordering::Relaxed)
+    }
+
     #[test]
-    fn each_peek_folder_keeps_its_own_statuses_latest_load_wins() {
+    fn each_peek_folder_keeps_its_own_statuses() {
         let mut b = PeekBadges::default();
-        let docs = b.request("/repo/docs");
-        let src = b.request("/repo/src");
-        assert!(b.apply(
+        let docs = b.request("/repo/docs").unwrap();
+        let src = b.request("/repo/src").unwrap();
+        let settled = b.settle(
             "/repo/src",
-            src,
-            snapshot(&[("main.rs", GitStatusCode::Modified)])
-        ));
+            src.ticket,
+            Some(snapshot(&[("main.rs", GitStatusCode::Modified)])),
+        );
+        assert!(settled.applied && settled.again.is_none());
         assert_eq!(
             b.status("/repo/src", "main.rs"),
             Some(GitStatusCode::Modified)
         );
         assert_eq!(b.status("/repo/docs", "main.rs"), None, "per folder");
-        // A newer load for docs supersedes the older one.
-        let newer = b.request("/repo/docs");
-        assert!(!b.apply(
-            "/repo/docs",
-            docs,
-            snapshot(&[("a.md", GitStatusCode::Untracked)])
-        ));
-        assert!(b.apply(
-            "/repo/docs",
-            newer,
-            snapshot(&[("a.md", GitStatusCode::Added)])
-        ));
-        assert_eq!(b.status("/repo/docs", "a.md"), Some(GitStatusCode::Added));
-        // The old statuses stay while a reload is in flight.
-        b.request("/repo/docs");
-        assert_eq!(b.status("/repo/docs", "a.md"), Some(GitStatusCode::Added));
+        assert!(
+            b.settle("/repo/docs", docs.ticket, Some(snapshot(&[])))
+                .applied
+        );
         // A closed folder is forgotten, and a late load for it is refused.
-        let late = b.request("/repo/src");
+        let late = b.request("/repo/src").unwrap();
         b.retain(|d| d != "/repo/src");
         assert!(!b.tracks("/repo/src"));
-        assert!(!b.apply("/repo/src", late, snapshot(&[])));
+        assert!(
+            !b.settle("/repo/src", late.ticket, Some(snapshot(&[])))
+                .applied
+        );
         assert_eq!(b.status("/repo/src", "main.rs"), None);
         assert_eq!(
             b.roots(),
@@ -755,18 +821,98 @@ mod peek_badge_tests {
         assert!(b.roots().is_empty());
     }
 
+    /// Polish #39: a request during a scan joins it and asks for exactly
+    /// one more, run after it settles; the old statuses stay meanwhile.
+    #[test]
+    fn requests_during_a_scan_join_it_and_queue_one_more() {
+        let mut b = PeekBadges::default();
+        let first = b.request("/repo/docs").unwrap();
+        assert!(b.request("/repo/docs").is_none());
+        assert!(b.request("/repo/docs").is_none());
+        assert!(!cancelled(&first), "a joined scan keeps running");
+        let settled = b.settle(
+            "/repo/docs",
+            first.ticket,
+            Some(snapshot(&[("a.md", GitStatusCode::Untracked)])),
+        );
+        assert!(settled.applied);
+        let again = settled.again.expect("one follow-up scan");
+        assert_eq!(
+            b.status("/repo/docs", "a.md"),
+            Some(GitStatusCode::Untracked)
+        );
+        // The follow-up is the only one, and the first ticket is spent.
+        assert!(
+            !b.settle("/repo/docs", first.ticket, Some(snapshot(&[])))
+                .applied
+        );
+        let settled = b.settle(
+            "/repo/docs",
+            again.ticket,
+            Some(snapshot(&[("a.md", GitStatusCode::Added)])),
+        );
+        assert!(settled.applied && settled.again.is_none());
+        assert_eq!(b.status("/repo/docs", "a.md"), Some(GitStatusCode::Added));
+    }
+
+    /// A failed scan keeps the statuses shown and frees the folder for the
+    /// next request (a stuck flight would swallow every later one).
+    #[test]
+    fn a_failed_scan_keeps_the_old_statuses_and_frees_the_folder() {
+        let mut b = PeekBadges::default();
+        let first = b.request("/r/d").unwrap();
+        b.settle(
+            "/r/d",
+            first.ticket,
+            Some(snapshot(&[("a", GitStatusCode::Added)])),
+        );
+        let failing = b.request("/r/d").unwrap();
+        let settled = b.settle("/r/d", failing.ticket, None);
+        assert!(!settled.applied && settled.again.is_none());
+        assert_eq!(b.status("/r/d", "a"), Some(GitStatusCode::Added));
+        assert!(b.request("/r/d").is_some());
+    }
+
+    /// Polish #39: closing a folder, or turning indicators off, cancels
+    /// its scan rather than letting it run to the end.
+    #[test]
+    fn closing_a_folder_cancels_its_scan() {
+        let mut b = PeekBadges::default();
+        let open = b.request("/r/open").unwrap();
+        let closed = b.request("/r/closed").unwrap();
+        b.retain(|d| d == "/r/open");
+        assert!(cancelled(&closed));
+        assert!(!cancelled(&open));
+        b.clear();
+        assert!(cancelled(&open));
+    }
+
     /// Review finding: closing a folder dropped its tickets, so after a
     /// reopen the new load reused ticket 1; the load still in flight from
     /// before the close was accepted and the fresh one refused.
     #[test]
     fn a_load_from_before_a_close_never_passes_for_the_reopened_folders() {
         let mut b = PeekBadges::default();
-        let old = b.request("/r/d");
+        let old = b.request("/r/d").unwrap();
         b.retain(|_| false);
-        let new = b.request("/r/d");
-        assert_ne!(old, new);
-        assert!(!b.apply("/r/d", old, snapshot(&[("a", GitStatusCode::Modified)])));
-        assert!(b.apply("/r/d", new, snapshot(&[("a", GitStatusCode::Added)])));
+        let new = b.request("/r/d").unwrap();
+        assert_ne!(old.ticket, new.ticket);
+        assert!(
+            !b.settle(
+                "/r/d",
+                old.ticket,
+                Some(snapshot(&[("a", GitStatusCode::Modified)]))
+            )
+            .applied
+        );
+        assert!(
+            b.settle(
+                "/r/d",
+                new.ticket,
+                Some(snapshot(&[("a", GitStatusCode::Added)]))
+            )
+            .applied
+        );
         assert_eq!(b.status("/r/d", "a"), Some(GitStatusCode::Added));
     }
 }

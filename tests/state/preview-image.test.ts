@@ -268,9 +268,25 @@ describe("loadPreviewImage with a rendition", () => {
 
   it("never asks for a rendition of a format that cannot have one, or of a virtual path", async () => {
     isTauri.mockReturnValue(true);
-    for (const path of ["/w/anim.gif", "/w/logo.svg", "/w/photo.avif", "/w/icon.icns", "zip:///a.zip/huge.png"]) {
+    for (const path of ["/w/anim.gif", "/w/logo.svg", "/w/icon.icns", "zip:///a.zip/huge.png", "zip:///a.zip/photo.avif"]) {
       await loadPreviewImage(path, "v", owner().value, withRendition);
     }
     expect(getPreviewImage).not.toHaveBeenCalled();
+  });
+
+  // #2107: WebKitGTK may not decode AVIF, and the backend's full-frame PNG
+  // fallback is capped at 32 MB, so a photo-sized AVIF showed nothing. The
+  // pane shows the backend-decoded rendition and never touches the original.
+  it("shows an AVIF through the backend rendition even when the webview cannot decode AVIF", async () => {
+    isTauri.mockReturnValue(true);
+    undecodable.add("asset://localhost/w/photo.AVIF");
+    readImageAsBlobUrl.mockResolvedValue({ ok: false, error: "Normalized image exceeds the preview size limit" });
+    getPreviewImage.mockResolvedValue({ ok: true, data: { kind: "rendition", path: RENDITION } });
+    const result = await loadPreviewImage("/w/photo.AVIF", "v", owner().value, withRendition);
+
+    expect(getPreviewImage).toHaveBeenCalledWith("/w/photo.AVIF", 2048);
+    expect(result).toMatchObject({ status: "ready", url: `asset://localhost${RENDITION}?v=v`, resolution: "rendition" });
+    expect(convertFileSrc).not.toHaveBeenCalledWith("/w/photo.AVIF");
+    expect(readImageAsBlobUrl).not.toHaveBeenCalled();
   });
 });

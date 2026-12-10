@@ -4890,3 +4890,90 @@ fn a_palette_command_after_a_split_acts_on_the_new_pane(cx: &mut TestAppContext)
         "the keys are the new pane's"
     );
 }
+
+/// `breadcrumb-drop.spec.ts`, C:4ae846196 (A:115, C:33343e527): an entry
+/// dragged onto an ancestor's breadcrumb moves into that folder, in every
+/// view, even with the copy modifier held (a breadcrumb drop never copies);
+/// the row leaves the listing and the move is reported.
+#[gpui_kit::test]
+fn dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let inner = fx.root.join("alpha/inner");
+    fs::create_dir(&inner).unwrap();
+    for (i, view) in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("trip-{i}.txt");
+        fs::write(inner.join(&name), "x").unwrap();
+        fx.ws
+            .update(cx, |ws, cx| ws.navigate_active(&s(&inner), cx));
+        settle(cx, &fx);
+        run(cx, &fx, view);
+        // The crumbs after the home anchor: alpha, inner.
+        assert!(with_window(cx, &fx, |w, _| w.try_find("crumb-1").is_some()));
+        // Hold the copy modifier through the drag.
+        let ctrl = gpui_kit::Modifiers {
+            control: true,
+            platform: cfg!(target_os = "macos"),
+            alt: cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::PlatformInput::ModifiersChanged(gpui_kit::ModifiersChangedEvent {
+                    modifiers: ctrl,
+                    capslock: Default::default(),
+                }),
+                cx,
+            );
+        });
+        let row = entry_id(&inner.join(&name));
+        with_window(cx, &fx, |w, cx| {
+            let from = w.find(row.clone()).bounds().center();
+            let to = w.find("crumb-0").bounds().center();
+            w.drag(from, to, cx);
+        });
+        settle(cx, &fx);
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::PlatformInput::ModifiersChanged(gpui_kit::ModifiersChangedEvent {
+                    modifiers: Default::default(),
+                    capslock: Default::default(),
+                }),
+                cx,
+            );
+        });
+        assert!(
+            fx.root.join("alpha").join(&name).exists(),
+            "{view:?}: in alpha"
+        );
+        assert!(!inner.join(&name).exists(), "{view:?}: moved, not copied");
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find(row.clone()).is_none()),
+            "{view:?}: the row left the listing"
+        );
+        assert!(
+            toasts(cx, &fx).iter().any(|(_, t)| t.starts_with("Moved")),
+            "{view:?}: {:?}",
+            toasts(cx, &fx)
+        );
+    }
+    // A folder is never moved into itself through its own crumb.
+    fx.ws.update(cx, |ws, cx| {
+        ws.navigate_active(&s(&fx.root.join("alpha")), cx)
+    });
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ViewDetails);
+    with_window(cx, &fx, |w, cx| {
+        let from = w.find(entry_id(&inner)).bounds().center();
+        let to = w.find("crumb-0").bounds().center();
+        w.drag(from, to, cx);
+    });
+    settle(cx, &fx);
+    assert!(inner.is_dir(), "inner stays where it was");
+}

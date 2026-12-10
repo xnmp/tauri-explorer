@@ -1592,6 +1592,28 @@ impl PaneView {
         }
     }
 
+    /// This app's entries dropped on a breadcrumb of this pane's bar
+    /// (`dropIntoDirectory(.., "breadcrumb")`, 4ae846196, A:115): always a
+    /// move, whatever modifier is held; a folder is never moved into itself
+    /// or below itself.
+    pub(crate) fn drop_on_breadcrumb(
+        &mut self,
+        drag: &EntryDrag,
+        dest: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        crate::ui::mutations::drag_ended(cx);
+        let dest = native(dest);
+        let sources = mutations::drop_sources(&drag.paths, &dest);
+        if sources.is_empty() {
+            return;
+        }
+        let origin = self.foreign_origin(drag.client);
+        let mode = mutations::TransferMode::Move;
+        self.transfer_from(sources, dest, mode, origin, window, cx);
+    }
+
     /// The drag's origin window when it is not this pane's: a cross-window
     /// drop.
     fn foreign_origin(&self, origin: mutations::ClientId) -> Option<mutations::ClientId> {

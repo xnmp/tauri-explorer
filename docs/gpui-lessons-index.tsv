@@ -528,7 +528,7 @@ A:111	archive	fix/quickopen-debug-settings: QuickOpen Score Breakdown	debug scor
 A:112	archive	feat/miller-view: Miller Columns	optional panel alongside view modes, dirs only	miller,columns,view	RULE	HONOURED-TESTED	-	miller-columns
 A:113	archive	fix/undo-paste + fix/undo-multi-drag: Paste Undo and Batch Undo	copy undo type; batch wrapper for multi-file ops	undo,paste,ctrl+z,multi-file	RULE	HONOURED-TESTED	-	undo-redo
 A:114	archive	feat/git-indicator-polish: Polished Git Indicators	VS Code style letter-only badges	git badge,style,letter,color	N/A-WEBVIEW	-	-	git-status
-A:115	archive	fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves	hardcode move on breadcrumb drop target	breadcrumb,drop,copy,ctrl	RULE	FEATURE-NOT-PORTED	-	dnd
+A:115	archive	fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves	hardcode move on breadcrumb drop target	breadcrumb,drop,copy,ctrl	RULE	HONOURED-TESTED	-	dnd
 A:116	archive	fix/remove-sidebar-buttons: Sidebar Cleanup	dead state/CSS removal, label rename	sidebar,dead code,label	N/A-WEBVIEW	-	-	sidebar-bookmarks
 A:117	archive	fix/mock-paste-ops: Mock Paste Operations	mock handler missing for new command	mock,paste,headless,estimate_size	N/A-WEBVIEW	-	-	other
 A:118	archive	fix/conflict-dialog-display: Conflict Dialog Details Missing	extend PasteSource to carry metadata; guard dir size	conflict dialog,size,modified,details	RULE	HONOURED-TESTED	-	file-ops
@@ -1333,8 +1333,8 @@ C:7d1d8a288	commit	fix: miller columns show only directories (#feat/miller-view)
 C:3e9b587f8	commit	fix: show only directories in miller columns, not files	duplicate of 7d1d8a288	miller,directories	DUP	-	-	miller-columns
 C:a16e8b127	commit	fix: Ctrl+Z works for pastes and multi-file drag (#fix/undo-paste, #fix/undo-multi-drag)	undo of copy/paste and batch ops	undo,paste,multi-file,drag	RULE	HONOURED-TESTED	-	undo-redo
 C:b84b78d62	commit	fix: add undo for copy-paste and batch undo for multi-file ops	duplicate of a16e8b127	undo,paste,batch	DUP	-	-	undo-redo
-C:33343e527	commit	fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move)	drop on breadcrumb uses move	breadcrumb,drop,move,copy	RULE	FEATURE-NOT-PORTED	-	dnd
-C:4ae846196	commit	fix: breadcrumb drop always moves, never copies	drop handler on crumb forced move	breadcrumb,drop,copy,move	RULE	FEATURE-NOT-PORTED	-	breadcrumbs-address
+C:33343e527	commit	fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move)	drop on breadcrumb uses move	breadcrumb,drop,move,copy	RULE	HONOURED-TESTED	-	dnd
+C:4ae846196	commit	fix: breadcrumb drop always moves, never copies	drop handler on crumb forced move	breadcrumb,drop,copy,move	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:1ac6b0172	commit	fix: change Ctrl+M chords back to Alt+M (#fix/revert-chord-prefix)	chord prefix Ctrl+M collides with Enter/CR	chord,Ctrl+M,Alt+M,terminal	RULE	HONOURED-UNTESTED	-	keybindings
 C:cd92e3582	commit	fix: revert chord shortcuts from Ctrl+M back to Alt+M	same as 1ac6b0172	chord,Ctrl+M,Alt+M	DUP	-	-	keybindings
 C:cab1c8ae9	commit	fix: sidebar cleanup — remove buttons, rename, fix icons (#fix/remove-sidebar-buttons)	sidebar visual cleanup	sidebar,buttons,icons	N/A-WEBVIEW	-	-	sidebar-bookmarks

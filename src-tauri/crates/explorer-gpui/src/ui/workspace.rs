@@ -38,7 +38,7 @@ use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::keybindings::KeybindingsView;
 use crate::ui::layout;
-use crate::ui::pane::{PaneEvent, PaneView};
+use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::settings::{DialogEvent, SettingsView};
@@ -3175,6 +3175,27 @@ impl WorkspaceView {
                                 .font_weight(FontWeight::MEDIUM)
                         }
                     })
+                    // `.crumb.drop-target`: `rgba(0, 120, 212, 0.2)` inside a
+                    // 1px accent edge while an entry drag is over it.
+                    .drag_over::<EntryDrag>(|s, _, _, cx| {
+                        let tk = Tokens::get(cx);
+                        s.bg(rgba(0x0078d433)).shadow(vec![BoxShadow {
+                            color: tk.c(|t| t.accent),
+                            offset: point(px(0.), px(0.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(1.),
+                            inset: true,
+                        }])
+                    })
+                    .on_drop(cx.listener({
+                        let dest = target.clone();
+                        move |this, drag: &EntryDrag, w, cx| {
+                            cx.stop_propagation();
+                            if let Some(pane) = this.panes.get(&pane_id).cloned() {
+                                pane.update(cx, |p, cx| p.drop_on_breadcrumb(drag, &dest, w, cx));
+                            }
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
                         this.activate_pane(pane_id, w, cx);

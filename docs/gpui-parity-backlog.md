@@ -633,7 +633,7 @@ Breadcrumb drop, drag carrier, Bin restore drags, cross-pane selection, conflict
 
 | ID | Spec / ref | Status | Current note | Done when |
 |---|---|---|---|---|
-| `LB:breadcrumb-drop` | `e2e/breadcrumb-drop.spec.ts` | Gap | No breadcrumb drop targets | Ported; T+R |
+| `LB:breadcrumb-drop` | `e2e/breadcrumb-drop.spec.ts` | Partial (T: `ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it` (fails when the crumb drop follows the copy modifier); R pending: coordinator, a real pointer drag onto a crumb on the release binary) | Batch NV2: each breadcrumb after the anchor is a drop target for the app's entry drags (`PaneView::drop_on_breadcrumb`): the drop moves into that folder in Details, List and Tiles even with the copy modifier held, the row leaves the listing and "Moved …" is reported; a folder is never moved into itself; the crumb shows `.crumb.drop-target` (`rgba(0,120,212,.2)` inside a 1px accent edge) while dragged over. Not ported: OS file drops and Recycle Bin restore drags onto a crumb (the WebView restores bin entries there, #1554), and the anchor is no drop target (as in the WebView). | Ported; T+R |
 | `LB:clipboard-paste` | `e2e/clipboard-paste.spec.ts` | Partial | A copied image pastes as a file when the clipboard holds no files (tests/ui_clipboard.rs a_copied_image_pastes_as_a_file); no paste-text-as-file | Gaps in note Ported; T+R |
 | `LB:conflict-dialog-details` | `e2e/conflict-dialog-details.spec.ts` | Partial | cut_paste_moves_and_conflicts_prompt; conflict dialog lacks file detail comparison | Gaps in note Ported; T+R |
 | `LB:cross-pane-selection` | `e2e/cross-pane-selection.spec.ts` | Gap | Selection is per pane; no cross-pane combined selection | Ported; T+R |
@@ -652,7 +652,7 @@ Scar rows (21):
 | `L:675-bookmark-file-drop-destination` | FEATURE-NOT-PORTED | dnd | Bookmark file-drop destinations |
 | `L:722-clipboard-image-progress` | HONOURED-TESTED (batch IE) | clipboard | Clipboard-image paste must own its progress lifetime (#722) |
 | `A:067` | FEATURE-NOT-PORTED | dnd | feat/drag-recent-bookmarks: Reuse existing Quick-Access drop target |
-| `A:115` | FEATURE-NOT-PORTED | dnd | fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves |
+| `A:115` | HONOURED-TESTED (batch NV2: a breadcrumb drop is always a move (PaneView::drop_on_breadcrumb); ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it fails when it follows the copy modifier) | dnd | fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves |
 | `C:d9bb4389d` | FEATURE-NOT-PORTED | dnd | fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707) |
 | `C:70f5c0b81` | HONOURED-TESTED (batch IE) | clipboard | fix: show immediate progress while pasting clipboard images (#722) (#961) |
 | `C:703ec8222` | FEATURE-NOT-PORTED | dnd | fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161) |
@@ -661,7 +661,7 @@ Scar rows (21):
 | `C:503ba7e55` | FEATURE-NOT-PORTED | dnd | fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms |
 | `C:a191fe490` | FEATURE-NOT-PORTED | dnd | fix: drag and drop into bookmarks from all sources on all platforms |
 | `C:f1576f961` | FEATURE-NOT-PORTED | dnd | fix: drag folders to bookmarks works again (#fix/drag-to-bookmarks) |
-| `C:33343e527` | FEATURE-NOT-PORTED | dnd | fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move) |
+| `C:33343e527` | HONOURED-TESTED (batch NV2: a breadcrumb drop is always a move (PaneView::drop_on_breadcrumb); ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it fails when it follows the copy modifier) | dnd | fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move) |
 | `R:comp-25` | FEATURE-NOT-PORTED | dnd | Drag and drop: - Bookmarks have two drop surfaces: a specific `.bookmark-drop-target[data-path]` preserves boo |
 | `R:domain-07` | FEATURE-NOT-PORTED | dnd | Bookmark drop feedback (#675): Bookmark feedback must state the action for the source kind: directory drags al |
 | `R:nfd-01` | FEATURE-NOT-PORTED | dnd | Native file drag rules: GNOME Wayland native drags consume keyboard events in Mutter. In-app copy intent comes |
@@ -789,7 +789,7 @@ Scar rows (8):
 | `C:c2802e606` | HONOURED-TESTED (batch NV: a pre-#471 settings.json without settingsVersion reads tabTitleGitRoot as the default (on), a stamped false is honoured; `ui_git::a_legacy_settings_file_still_shows_the_git_tab_icon` (fails with the `settings_file` v1 migration removed)) | tabs-panes | fix: enable git-root tab decoration by default — git icon on repo tabs (#471) |
 | `C:ecf6c33c2` | HONOURED-TESTED (batch NV: Auto-Enter Single Subfolder ported (domain::auto_enter, PaneView::navigate reads the descent on the blocking pool before it commits; one history entry, info toast). Up, Back and Forward never descend: ui_workspace::opening_a_lone_subfolder_chain_lands_at_its_end (fails with the manual-hidden filter dropped); ui_workspace::a_move_during_a_descent_supersedes_it (fails when Up keeps the pending descent)) | navigation-history | fix(explorer): up-one-level shouldn't auto-enter single subfolder |
 | `C:3527762c7` | HONOURED-TESTED (batch NV: breadcrumbs and the anchor go through navigate_exact; ui_workspace::a_breadcrumb_shows_its_folder_without_descending fails when they auto-enter. The drive-removed wording half: batch NV2, ui_workspace::ejecting_the_drive_a_pane_sits_on_shows_the_drive_gone_state) | navigation-history | fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs |
-| `C:4ae846196` | FEATURE-NOT-PORTED | breadcrumbs-address | fix: breadcrumb drop always moves, never copies |
+| `C:4ae846196` | HONOURED-TESTED (batch NV2: a breadcrumb drop is always a move (PaneView::drop_on_breadcrumb); ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it fails when it follows the copy modifier) | breadcrumbs-address | fix: breadcrumb drop always moves, never copies |
 | `C:698b1f82b` | HONOURED-TESTED (batch NV: each navigation bar hides its buttons when its content box is 400px or less (paths::nav_controls_fit, a container query per bar); ui_chrome::a_narrow_navigation_bar_drops_its_buttons fails when nav_controls_fit always answers true) | breadcrumbs-address | fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons) |
 
 ### Batch NV2: Sidebar, resize contracts and keyboard focus

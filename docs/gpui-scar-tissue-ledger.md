@@ -1198,7 +1198,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:112 | Miller is a panel showing directories only. | RULE | HONOURED-TESTED | A panel left of the list in every view, folders only. tests/ui_miller.rs toggling_shows_the_ancestor_columns_left_of_the_list. |
 | A:113 | paste and multi-item ops undo as one step. | RULE | HONOURED-TESTED | batch E (2026-12-07): one history entry per paste or drop (platform `Batch`): ui_history::one_undo_reverts_a_multi_item_drop, ui_history::undo_removes_what_a_paste_created. |
 | A:114 | feat/git-indicator-polish: Polished Git Indicators | N/A-WEBVIEW | - | Pure visual styling of badge component. |
-| A:115 | breadcrumb drops always move. | RULE | FEATURE-NOT-PORTED | GPUI has no breadcrumb drop targets (ledger breadcrumb-drop.spec Gap). |
+| A:115 | breadcrumb drops always move. | RULE | HONOURED-TESTED | batch NV2: a breadcrumb drop is always a move (PaneView::drop_on_breadcrumb); ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it fails when it follows the copy modifier |
 | A:116 | fix/remove-sidebar-buttons: Sidebar Cleanup | N/A-WEBVIEW | - | Svelte dead-state cleanup and labels. |
 | A:117 | fix/mock-paste-ops: Mock Paste Operations | N/A-WEBVIEW | - | mock-invoke and agent-browser harness issue. |
 | A:118 | conflict prompt shows source/target size and date. | RULE | HONOURED-TESTED | Fixed (#2022, 2026-12-06): the conflict prompt shows Source/Existing size (files with content) and age, read off the UI thread. Tests: ui/dialogs.rs conflict_details_compare_size_and_age_of_both_sides; tests/ui_workspace.rs cut_paste_moves_and_conflicts_prompt. |
@@ -2008,8 +2008,8 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `3e9b587f8` | fix: show only directories in miller columns, not files | DUP | - | Same as C:7d1d8a288. |
 | `a16e8b127` | fix: Ctrl+Z works for pastes and multi-file drag (#fix/undo-paste, #fix/undo-multi-drag) | RULE | HONOURED-TESTED | batch E (2026-12-07): ui_history::undo_removes_what_a_paste_created. |
 | `b84b78d62` | fix: add undo for copy-paste and batch undo for multi-file ops | DUP | - | Same as C:a16e8b127. |
-| `33343e527` | fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move) | RULE | FEATURE-NOT-PORTED | No drop target on breadcrumbs in GPUI (on_drop only pane.rs:1199,1717,1722). |
-| `4ae846196` | drop onto breadcrumb moves. | RULE | FEATURE-NOT-PORTED | GPUI crumbs (ui/workspace.rs:1173) have no on_drop; only folder rows accept drops (pane.rs:1199, Move). |
+| `33343e527` | fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move) | RULE | HONOURED-TESTED | batch NV2: a breadcrumb drop is always a move (PaneView::drop_on_breadcrumb); ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it fails when it follows the copy modifier |
+| `4ae846196` | drop onto breadcrumb moves. | RULE | HONOURED-TESTED | batch NV2: a breadcrumb drop is always a move (PaneView::drop_on_breadcrumb); ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it fails when it follows the copy modifier |
 | `1ac6b0172` | chord prefix is Alt+M, not Ctrl+M. | RULE | HONOURED-UNTESTED | domain/commands.rs:348 'alt-m b', :396 'alt-m g'; ctrl-m only NewPane as in WebView. |
 | `cd92e3582` | fix: revert chord shortcuts from Ctrl+M back to Alt+M | DUP | - | Duplicate of C:1ac6b0172 |
 | `cab1c8ae9` | fix: sidebar cleanup — remove buttons, rename, fix icons (#fix/remove-sidebar-buttons) | N/A-WEBVIEW | - | Visual layout choice of Svelte Sidebar; no behaviour contract |

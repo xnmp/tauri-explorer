@@ -43,6 +43,10 @@ pub(super) struct PanePeek {
     /// Tiles with panels: the grid's own scroll and each panel's offset.
     pub tiles_scroll: ScrollHandle,
     pub panel_scroll: HashMap<String, f32>,
+    /// Each open peek's grip is a Tab stop of its own (a WAI movable
+    /// separator, `ListCardGrip.svelte`, `TilePanelGrip.svelte`); handles
+    /// live while their folder is open.
+    grip_focus: std::cell::RefCell<HashMap<String, FocusHandle>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,6 +68,10 @@ pub(super) struct CaretGeometry {
     pub slot: (f32, f32),
     /// Indent per depth level.
     pub indent: f32,
+    /// The hover Open action's right margin: Details keeps it 4px inside
+    /// the Name column (`FileItem.svelte` `.caretless .peek-open`), List
+    /// puts it on the row's padding edge (`ListColumnsView.svelte`, #1359).
+    pub open_margin: f32,
 }
 
 impl CaretGeometry {
@@ -72,12 +80,14 @@ impl CaretGeometry {
         caret: (22.0, 24.0),
         slot: (22.0, -10.0),
         indent: folder_peek::DETAILS_INDENT,
+        open_margin: 4.0,
     };
     /// List: a 14×20 caret; carets move the name 16px right, 16px levels.
     pub const LIST: Self = Self {
         caret: (14.0, 20.0),
         slot: (14.0, -8.0),
         indent: folder_peek::LIST_INDENT,
+        open_margin: 0.0,
     };
 }
 
@@ -87,6 +97,22 @@ pub struct CardGripDrag;
 impl Render for CardGripDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+    }
+}
+
+impl PanePeek {
+    /// `path`'s grip focus handle, a Tab stop.
+    pub fn grip_focus(&self, path: &str, cx: &mut App) -> FocusHandle {
+        self.grip_focus
+            .borrow_mut()
+            .entry(path.to_string())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// Forgets the grips of folders no longer open.
+    fn retain_grips(&self, open: impl Fn(&str) -> bool) {
+        self.grip_focus.borrow_mut().retain(|p, _| open(p));
     }
 }
 
@@ -156,6 +182,8 @@ impl PaneView {
             .detach();
         }
         self.prune_peek_git();
+        let state = &self.state;
+        self.peek.retain_grips(|p| state.is_expanded(p));
         self.arm_loading_tick(cx);
         self.request_filter_scan(cx);
         self.update_peek_watches(cx);
@@ -386,6 +414,7 @@ impl PaneView {
     pub(super) fn open_action(
         &self,
         path: &str,
+        margin_right: f32,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -398,7 +427,7 @@ impl PaneView {
             .flex_none()
             .size(tk.px(22.))
             .ml_auto()
-            .mr(tk.px(4.))
+            .mr(tk.px(margin_right))
             .flex()
             .items_center()
             .justify_center()

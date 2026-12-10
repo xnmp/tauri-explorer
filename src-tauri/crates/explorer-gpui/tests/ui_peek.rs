@@ -21,7 +21,7 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::InputEvent as _;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString,
     TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
@@ -31,6 +31,7 @@ struct Fixture {
     root: PathBuf,
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
+    watcher: ManualWatcher,
 }
 
 fn s(p: &Path) -> String {
@@ -40,6 +41,12 @@ fn s(p: &Path) -> String {
 /// root/{alpha/{inner/{deep.txt}, one.txt, two.txt}, beta/, big/{f00..f09},
 /// notes.txt, zeta.md}
 fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |_| {})
+}
+
+/// [`fixture`] plus whatever `extra` adds under the root before the window
+/// opens.
+fn fixture_with(cx: &mut TestAppContext, extra: impl FnOnce(&Path)) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     fs::create_dir_all(root.join("alpha/inner")).unwrap();
@@ -53,12 +60,15 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     }
     fs::write(root.join("notes.txt"), "notes").unwrap();
     fs::write(root.join("zeta.md"), "# zeta").unwrap();
+    extra(&root);
     let start = s(&root);
+    let watcher = ManualWatcher::default();
+    let shared = watcher.clone();
     let (handle, ws) = cx.update(|cx| {
         let mut state = AppState::new(None);
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
-        state.watcher = Rc::new(ManualWatcher::default());
+        state.watcher = Rc::new(shared);
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -80,6 +90,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         root,
         handle,
         ws,
+        watcher,
     };
     settle(cx, &fx);
     fx
@@ -522,6 +533,73 @@ fn list_arrows_walk_into_a_card_and_stop_at_the_column_end(cx: &mut TestAppConte
     assert_eq!(selected(cx, &fx), ["beta"]);
 }
 
+/// `folder-peek-list.spec.ts` "assistive technology reads the List as a
+/// tree": rows are tree items that say whether their folder is open, and an
+/// open card is a group named for its folder. (Levels and sibling positions
+/// are written too; the test snapshot cannot read them, so
+/// `domain::folder_peek` tests the positions.)
+#[gpui_kit::test]
+fn the_list_reads_as_a_tree_with_open_cards_as_groups(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("entry", &alpha.join("one.txt")));
+    let facts = |cx: &mut TestAppContext, el: SharedString| {
+        cx.update_window(fx.handle, move |_, w, _| {
+            let e = w
+                .try_find(el.clone())
+                .unwrap_or_else(|| panic!("{el} is drawn"));
+            (
+                e.role(),
+                e.expanded(),
+                e.selected(),
+                e.label().map(str::to_string),
+            )
+        })
+        .unwrap()
+    };
+    let flow = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.try_find("list-flow").and_then(|e| e.role())
+        })
+        .unwrap();
+    assert_eq!(flow, Some(Role::Tree));
+    assert_eq!(
+        facts(cx, id("entry", &alpha)),
+        (
+            Some(Role::TreeItem),
+            Some(true),
+            Some(false),
+            Some("alpha".into())
+        )
+    );
+    assert_eq!(
+        facts(cx, id("entry", &fx.root.join("beta"))),
+        (
+            Some(Role::TreeItem),
+            Some(false),
+            Some(false),
+            Some("beta".into())
+        )
+    );
+    // A file is never expandable; the selected one says so.
+    assert_eq!(
+        facts(cx, id("entry", &alpha.join("one.txt"))),
+        (
+            Some(Role::TreeItem),
+            None,
+            Some(true),
+            Some("one.txt".into())
+        )
+    );
+    let card = facts(cx, id("list-card", &alpha));
+    assert_eq!(
+        (card.0, card.3),
+        (Some(Role::Group), Some("alpha contents".into()))
+    );
+}
+
 #[gpui_kit::test]
 fn folder_peek_off_lays_list_out_row_major(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -804,5 +882,640 @@ fn the_filter_keeps_no_folder_for_a_manually_hidden_match(cx: &mut TestAppContex
         rows(cx, &fx).contains(&"alpha".to_string()),
         "{:?}",
         rows(cx, &fx)
+    );
+}
+
+// ── Batch FP: filter, loading, Open action, watches ────────────────────────
+
+fn filter(cx: &mut TestAppContext, fx: &Fixture, query: &str) {
+    keys(cx, fx, "ctrl-f");
+    cx.simulate_input(fx.handle, query);
+    settle(cx, fx);
+}
+
+/// `folder-peek-filter.spec.ts` (#1510), in every view: a folder whose name
+/// does not match stays for a deeper match, its peek shows only the path to
+/// it, and closing the filter restores every row of the open peeks.
+#[gpui_kit::test]
+fn the_filter_keeps_the_path_to_a_deeper_match_in_every_view(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture(cx);
+        run(cx, &fx, view);
+        let alpha = fx.root.join("alpha");
+        if view != CommandId::ViewTiles {
+            filter(cx, &fx, "deep");
+            assert_eq!(
+                rows(cx, &fx),
+                ["alpha"],
+                "{view:?}: only the path to deep.txt"
+            );
+            fx.ws.update(cx, |ws, cx| {
+                ws.active_pane()
+                    .update(cx, |p, cx| p.toggle_peek(&s(&alpha), cx))
+            });
+            settle(cx, &fx);
+            assert_eq!(rows(cx, &fx), ["alpha", "alpha/inner"], "{view:?}");
+            fx.ws.update(cx, |ws, cx| {
+                ws.active_pane()
+                    .update(cx, |p, cx| p.toggle_peek(&s(&alpha.join("inner")), cx))
+            });
+            settle(cx, &fx);
+            assert_eq!(
+                rows(cx, &fx),
+                ["alpha", "alpha/inner", "alpha/inner/deep.txt"],
+                "{view:?}"
+            );
+            assert!(find(cx, &fx, id("entry", &alpha.join("inner/deep.txt"))).is_some());
+            assert!(find(cx, &fx, id("entry", &alpha.join("one.txt"))).is_none());
+        } else {
+            // Tiles panels open top-level folders only: the panel lists the
+            // kept subfolder and none of the non-matching files.
+            fx.ws.update(cx, |ws, cx| {
+                ws.active_pane()
+                    .update(cx, |p, cx| p.toggle_peek(&s(&alpha), cx))
+            });
+            settle(cx, &fx);
+            assert!(find(cx, &fx, id("entry", &alpha.join("one.txt"))).is_some());
+            filter(cx, &fx, "deep");
+            assert_eq!(rows(cx, &fx), ["alpha", "alpha/inner"], "{view:?}");
+            let panel = bounds(cx, &fx, id("tile-panel", &alpha));
+            let inner = bounds(cx, &fx, id("entry", &alpha.join("inner")));
+            assert!(panel.contains(&inner.center()), "{panel:?} {inner:?}");
+            assert!(find(cx, &fx, id("entry", &alpha.join("one.txt"))).is_none());
+        }
+        // Closing the filter restores the open peeks' every entry.
+        keys(cx, &fx, "escape");
+        let all = rows(cx, &fx);
+        for want in ["alpha/one.txt", "alpha/two.txt", "beta", "notes.txt"] {
+            assert!(
+                all.contains(&want.to_string()),
+                "{view:?}: {want} in {all:?}"
+            );
+        }
+    }
+}
+
+fn set_latency(cx: &mut TestAppContext, ms: u64) {
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().listing_latency = std::time::Duration::from_millis(ms)
+    });
+}
+
+fn advance(cx: &mut TestAppContext, fx: &Fixture, ms: u64) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    settle(cx, fx);
+}
+
+/// `folder-peek-loading.spec.ts` (#1509): an instant listing never shows
+/// "Loading…"; a slow one shows it only after 150ms, then its result; a
+/// reopened peek paints its remembered listing while a slow read
+/// revalidates it.
+#[gpui_kit::test]
+fn a_slow_peek_listing_says_loading_only_after_150ms(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    let loading =
+        |cx: &mut TestAppContext, fx: &Fixture| texts(cx, fx).iter().any(|t| t == "Loading…");
+    click(cx, &fx, id("caret", &alpha));
+    assert!(rows(cx, &fx).contains(&"alpha/one.txt".to_string()));
+    assert!(!loading(cx, &fx), "an instant listing shows no Loading row");
+    // Collapse and reopen with a slow disk: the remembered rows show at once
+    // and no Loading row appears while the read revalidates them.
+    click(cx, &fx, id("caret", &alpha));
+    set_latency(cx, 1500);
+    click(cx, &fx, id("caret", &alpha));
+    assert!(
+        rows(cx, &fx).contains(&"alpha/one.txt".to_string()),
+        "#1509"
+    );
+    for _ in 0..4 {
+        advance(cx, &fx, 100);
+        assert!(!loading(cx, &fx), "a remembered listing never says Loading");
+        assert!(rows(cx, &fx).contains(&"alpha/one.txt".to_string()));
+    }
+    advance(cx, &fx, 1200);
+    // A folder never listed: quiet until 150ms, then Loading, then Empty.
+    set_latency(cx, 600);
+    let beta = fx.root.join("beta");
+    click(cx, &fx, id("caret", &beta));
+    advance(cx, &fx, 140);
+    assert!(!loading(cx, &fx), "not before 150ms");
+    advance(cx, &fx, 20);
+    assert!(loading(cx, &fx), "after 150ms: {:?}", texts(cx, &fx));
+    advance(cx, &fx, 500);
+    assert!(!loading(cx, &fx));
+    assert!(texts(cx, &fx).iter().any(|t| t == "Empty folder"));
+}
+
+fn hover(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    pointer(
+        cx,
+        fx,
+        MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+}
+
+/// `peek-refinements.spec.ts` and `folder-peek-caret-option.spec.ts`
+/// (#1316, #1359): with carets off a hovered folder shows Open at the right
+/// end of Details' Name column (0-8px inside the header's column edge; the
+/// spec allows up to 26) and at the List row's edge (7-10px in); a long name truncates before it; resizing the Name column
+/// moves Open with the column, and Open navigates.
+#[gpui_kit::test]
+fn the_caretless_open_action_sits_at_the_name_end_and_follows_its_column(cx: &mut TestAppContext) {
+    let long = "a folder whose name is far too long to fit in a narrow Name column at all";
+    let fx = fixture_with(cx, |root| fs::create_dir(root.join(long)).unwrap());
+    settings(cx, &fx, |s| s.folder_peek_carets = false);
+    let folder = fx.root.join(long);
+    for view in [CommandId::ViewDetails, CommandId::ViewList] {
+        run(cx, &fx, view);
+        let row = bounds(cx, &fx, id("entry", &folder));
+        hover(cx, &fx, row.center());
+        let open = bounds(cx, &fx, id("peek-open", &folder));
+        let edge = if view == CommandId::ViewDetails {
+            // The Name column ends at its separator.
+            bounds(cx, &fx, "resize-0").center().x
+        } else {
+            row.right()
+        };
+        let gap = f32::from(edge - open.right());
+        let (lo, hi) = if view == CommandId::ViewDetails {
+            (0.0, 8.5)
+        } else {
+            (7.0, 10.5)
+        };
+        assert!(
+            gap >= lo && gap <= hi,
+            "{view:?}: Open {gap}px from the edge"
+        );
+        // The name is clipped before the button, which stays inside the row.
+        let name = cx
+            .update_window(fx.handle, |_, w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .find(|t| t.text() == long)
+                    .map(|t| t.bounds())
+            })
+            .unwrap()
+            .expect("the name is drawn");
+        assert!(
+            name.right() <= open.left() + px(0.5),
+            "{view:?}: {name:?} {open:?}"
+        );
+        assert!(open.right() <= row.right(), "{view:?}");
+    }
+    // Details: dragging the Name column wider moves Open right with it.
+    run(cx, &fx, CommandId::ViewDetails);
+    let row = bounds(cx, &fx, id("entry", &folder));
+    hover(cx, &fx, row.center());
+    let before = bounds(cx, &fx, id("peek-open", &folder));
+    let handle = bounds(cx, &fx, "resize-0").center();
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.drag(handle, point(handle.x + px(120.), handle.y), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    hover(cx, &fx, row.center());
+    let after = bounds(cx, &fx, id("peek-open", &folder));
+    assert!(
+        near(after.left(), before.left() + px(120.), 2.0),
+        "{before:?} -> {after:?}"
+    );
+    let column_end = bounds(cx, &fx, "resize-0").center().x;
+    let gap = f32::from(column_end - after.right());
+    assert!((0.0..=8.5).contains(&gap), "{gap}");
+    click(cx, &fx, id("peek-open", &folder));
+    assert_eq!(pane(cx, &fx, |st| st.path().to_string()), s(&folder));
+}
+
+/// `folder-peek-interactions.spec.ts` "Tab and Shift+Tab never stop on a
+/// caret": a caret is a pointer control, never a tab stop, so Tab from a
+/// row never lands where Space or Enter would toggle a peek.
+#[gpui_kit::test]
+fn tab_never_stops_on_a_caret(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("entry", &alpha));
+    let focused_is_caret = |cx: &mut TestAppContext, fx: &Fixture| {
+        cx.update_window(fx.handle, |_, w, _| {
+            ["alpha", "alpha/inner", "beta", "big"].iter().any(|name| {
+                let caret = id("caret", &fx.root.join(name));
+                w.try_find(caret).and_then(|e| e.focused()) == Some(true)
+            })
+        })
+        .unwrap()
+    };
+    for key in ["tab", "shift-tab", "shift-tab", "tab", "tab"] {
+        keys(cx, &fx, key);
+        assert!(!focused_is_caret(cx, &fx), "{key}");
+    }
+    click(cx, &fx, id("entry", &alpha));
+    keys(cx, &fx, "shift-tab");
+    assert!(!focused_is_caret(cx, &fx));
+    // Space or Enter where Tab left the keys never closed the peek.
+    keys(cx, &fx, "space");
+    assert!(rows(cx, &fx).contains(&"alpha/one.txt".to_string()));
+}
+
+fn toggle(cx: &mut TestAppContext, fx: &Fixture, path: &Path) {
+    let path = s(path);
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.toggle_peek(&path, cx))
+    });
+    settle(cx, fx);
+}
+
+/// `e2e-tauri/specs/folder-peek-watch.spec.ts` and #1260: the 16 newest
+/// open peeks hold watches; a watched peek re-lists on its own change; a
+/// peek past the cap has no watch of its own, yet a root notification
+/// re-lists it (no lease does not mean no refresh); a removed open folder
+/// leaves the expanded set; collapsing releases every peek watch.
+#[gpui_kit::test]
+fn the_newest_sixteen_peeks_are_watched_and_a_root_change_refreshes_the_rest(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(cx, |root| {
+        for i in 0..17 {
+            fs::create_dir(root.join(format!("folder-{i:02}"))).unwrap();
+        }
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    let folder = |i: usize| fx.root.join(format!("folder-{i:02}"));
+    for i in 0..17 {
+        toggle(cx, &fx, &folder(i));
+    }
+    assert_eq!(fx.watcher.live(&folder(0)), 0, "the oldest is past the cap");
+    for i in 1..17 {
+        assert_eq!(fx.watcher.live(&folder(i)), 1, "folder-{i:02} is watched");
+    }
+    // A watched peek re-lists on its own notification, after the debounce.
+    fs::write(folder(16).join("created.txt"), "").unwrap();
+    assert_eq!(fx.watcher.changed(&folder(16)), 1);
+    advance(cx, &fx, 200);
+    assert!(rows(cx, &fx).contains(&"folder-16/created.txt".to_string()));
+    // The unwatched one is reached through its ancestor's notification.
+    fs::write(folder(0).join("ancestor-refresh.txt"), "").unwrap();
+    assert_eq!(fx.watcher.changed(&folder(0)), 0, "no lease of its own");
+    assert!(fx.watcher.changed(&fx.root) >= 1);
+    advance(cx, &fx, 3000);
+    assert!(
+        rows(cx, &fx).contains(&"folder-00/ancestor-refresh.txt".to_string()),
+        "{:?}",
+        rows(cx, &fx)
+    );
+    // A removed open folder leaves the listing and the expanded set.
+    fs::remove_dir_all(folder(16)).unwrap();
+    fx.watcher.changed(&fx.root);
+    advance(cx, &fx, 3000);
+    assert!(!rows(cx, &fx).iter().any(|r| r.starts_with("folder-16")));
+    let open = pane(cx, &fx, |st| st.peek.expanded.paths());
+    assert!(!open.contains(&s(&folder(16))), "{open:?}");
+    // Collapsing everything releases the peek watches.
+    run(cx, &fx, CommandId::CollapseAllPeeks);
+    for i in 0..16 {
+        assert_eq!(fx.watcher.live(&folder(i)), 0, "folder-{i:02} released");
+    }
+}
+
+fn ctrl_click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) {
+    let at = bounds(cx, fx, id).center();
+    let ctrl = Modifiers {
+        control: true,
+        ..Modifiers::default()
+    };
+    pointer(
+        cx,
+        fx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: ctrl,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    pointer(
+        cx,
+        fx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: ctrl,
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+fn zips(dir: &Path) -> Vec<String> {
+    fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.ends_with(".zip"))
+        .collect()
+}
+
+/// `folder-peek-interactions.spec.ts` "compressing same-named children of
+/// two peeks is refused before any archive is written" (`archiveRoots`).
+#[gpui_kit::test]
+fn compressing_same_named_children_of_two_peeks_is_refused(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| fs::write(root.join("big/one.txt"), "b").unwrap());
+    run(cx, &fx, CommandId::ViewDetails);
+    let (alpha, big) = (fx.root.join("alpha"), fx.root.join("big"));
+    toggle(cx, &fx, &alpha);
+    toggle(cx, &fx, &big);
+    click(cx, &fx, id("entry", &alpha.join("one.txt")));
+    ctrl_click(cx, &fx, id("entry", &big.join("one.txt")));
+    assert_eq!(selected(cx, &fx), ["alpha/one.txt", "big/one.txt"]);
+    let toasts = record_toasts(cx, &fx);
+    cx.dispatch_action(fx.handle, explorer_gpui::ui::menus::CompressSelection);
+    settle(cx, &fx);
+    assert!(
+        toasts
+            .borrow()
+            .iter()
+            .any(|(k, m)| *k == ToastKind::Error && m == "Selected items have the same name"),
+        "{:?}",
+        toasts.borrow()
+    );
+    for dir in [&fx.root, &alpha, &big] {
+        assert_eq!(zips(dir), Vec::<String>::new(), "no archive in {dir:?}");
+    }
+}
+
+/// Tabs until the element `id` holds the keyboard focus (at most 40 stops).
+fn tab_to(cx: &mut TestAppContext, fx: &Fixture, id: SharedString) {
+    for _ in 0..40 {
+        let focused = cx
+            .update_window(fx.handle, |_, w, _| {
+                w.try_find(id.clone()).and_then(|e| e.focused())
+            })
+            .unwrap();
+        if focused == Some(true) {
+            return;
+        }
+        keys(cx, fx, "tab");
+    }
+    panic!("{id} is no Tab stop");
+}
+
+/// `folder-peek-list.spec.ts` "the grip resizes in whole rows, … is
+/// remembered and never exceeds a column": a List card's grip is a Tab
+/// stop; arrows step one row, Home/End jump to one row and the most the
+/// column allows; the height is remembered across close and reopen; a
+/// pointer press on it leaves focus and selection where they were.
+#[gpui_kit::test]
+fn a_list_cards_grip_is_a_keyboard_separator_and_its_height_is_remembered(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let big = fx.root.join("big");
+    click(cx, &fx, id("caret", &big));
+    let card =
+        |cx: &mut TestAppContext| f32::from(bounds(cx, &fx, id("list-card", &big)).size.height);
+    assert!((card(cx) - 180.0).abs() < 0.5, "six rows");
+    // A press on the grip does not move focus off the selected row.
+    click(cx, &fx, id("entry", &fx.root.join("alpha")));
+    let grip = bounds(cx, &fx, id("list-grip", &big)).center();
+    pointer(
+        cx,
+        &fx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: grip,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    pointer(
+        cx,
+        &fx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: grip,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    keys(cx, &fx, "down");
+    assert_eq!(selected(cx, &fx), ["beta"], "the list kept the keys");
+    tab_to(cx, &fx, id("list-grip", &big));
+    keys(cx, &fx, "down");
+    assert!((card(cx) - 210.0).abs() < 0.5, "one row more: {}", card(cx));
+    keys(cx, &fx, "home");
+    assert!((card(cx) - 30.0).abs() < 0.5, "one row: {}", card(cx));
+    keys(cx, &fx, "end");
+    assert!(
+        (card(cx) - 300.0).abs() < 0.5,
+        "all ten rows fit: {}",
+        card(cx)
+    );
+    keys(cx, &fx, "up");
+    assert!((card(cx) - 270.0).abs() < 0.5);
+    assert_eq!(
+        selected(cx, &fx),
+        ["beta"],
+        "grip keys never move the selection"
+    );
+    // Remembered across close and reopen.
+    click(cx, &fx, id("caret", &big));
+    click(cx, &fx, id("caret", &big));
+    assert!((card(cx) - 270.0).abs() < 0.5, "remembered: {}", card(cx));
+}
+
+/// PS-39a (`TilePanelGrip.svelte`, `gripKeyHeight`): a Tiles panel's grip
+/// is a Tab stop; Up/Down move its far edge one tile row, Home/End set the
+/// least and most the band can show.
+#[gpui_kit::test]
+fn a_tile_panels_grip_is_a_keyboard_separator(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        for i in 10..40 {
+            fs::write(root.join(format!("big/f{i:02}.txt")), "").unwrap();
+        }
+    });
+    run(cx, &fx, CommandId::ViewTiles);
+    let big = fx.root.join("big");
+    click(cx, &fx, id("caret", &big));
+    let height =
+        |cx: &mut TestAppContext| f32::from(bounds(cx, &fx, id("tile-panel", &big)).size.height);
+    let start = height(cx);
+    tab_to(cx, &fx, id("tile-panel-grip", &big));
+    keys(cx, &fx, "up");
+    let shorter = height(cx);
+    assert!(
+        shorter < start - 90.0 && shorter > start - 120.0,
+        "one tile row less: {start} -> {shorter}"
+    );
+    keys(cx, &fx, "down");
+    assert!((height(cx) - start).abs() < 1.0, "and back: {}", height(cx));
+    keys(cx, &fx, "home");
+    let least = height(cx);
+    assert!(least < shorter && least > 60.0, "one row: {least}");
+    keys(cx, &fx, "end");
+    let most = height(cx);
+    assert!(most > start, "the most it shows: {most}");
+    keys(cx, &fx, "down");
+    assert!((height(cx) - most).abs() < 0.5, "End is a bound");
+}
+
+fn palette(cx: &mut TestAppContext, fx: &Fixture, query: &str) -> Vec<String> {
+    keys(cx, fx, "ctrl-shift-p");
+    cx.simulate_input(fx.handle, query);
+    settle(cx, fx);
+    let rows = fx.ws.read_with(cx, |ws, cx| {
+        ws.picker()
+            .map(|p| p.read(cx).item_labels())
+            .unwrap_or_default()
+    });
+    keys(cx, fx, "escape");
+    rows
+}
+
+fn texts_under(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
+    let want = ElementId::from(SharedString::from(scope.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// `folder-peek-setting.spec.ts`: the List Columns submenu and the "Set
+/// List View Column Count" command exist only while Folder Peek is off;
+/// choosing a count lays the classic List out in that many columns.
+#[gpui_kit::test]
+fn list_columns_are_offered_only_while_folder_peek_is_off(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let command = "Set List View Column Count".to_string();
+    assert!(
+        !palette(cx, &fx, "column count").contains(&command),
+        "peek on"
+    );
+    // Peek on: hovering List opens nothing.
+    let pane_id = fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id);
+    let list_box = bounds(cx, &fx, SharedString::from(format!("pane-{pane_id}")));
+    let background = point(list_box.right() - px(20.), list_box.bottom() - px(20.));
+    let open_menu = |cx: &mut TestAppContext| {
+        pointer(
+            cx,
+            &fx,
+            MouseDownEvent {
+                button: MouseButton::Right,
+                position: background,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+        );
+        pointer(
+            cx,
+            &fx,
+            MouseUpEvent {
+                button: MouseButton::Right,
+                position: background,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+        );
+    };
+    let list_row = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| {
+                    t.text() == "List"
+                        && t.path()
+                            .contains(&ElementId::from(SharedString::from("popup-menu")))
+                })
+                .map(|t| t.bounds().center())
+        })
+        .unwrap()
+        .expect("the menu's List row")
+    };
+    open_menu(cx);
+    let at = list_row(cx);
+    hover(cx, &fx, at);
+    assert!(
+        texts_under(cx, &fx, "list-submenu").is_empty(),
+        "no Columns submenu"
+    );
+    keys(cx, &fx, "escape");
+
+    run(cx, &fx, CommandId::ToggleFolderPeek);
+    assert!(
+        palette(cx, &fx, "column count").contains(&command),
+        "peek off"
+    );
+    open_menu(cx);
+    let at = list_row(cx);
+    hover(cx, &fx, at);
+    // The section label is drawn uppercase (`.menu-section-label`).
+    assert_eq!(
+        texts_under(cx, &fx, "list-submenu"),
+        ["COLUMNS", "Auto", "1", "2", "3"]
+    );
+    // Choosing 1 lays the classic List out in one column.
+    // Rows: the Columns label, Auto, 1, 2, 3.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within("list-submenu").click(("submenu-item", 2usize), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.list_view_columns),
+        1
+    );
+    let alpha = bounds(cx, &fx, id("entry", &fx.root.join("alpha")));
+    let beta = bounds(cx, &fx, id("entry", &fx.root.join("beta")));
+    assert!(
+        beta.top() >= alpha.bottom(),
+        "one column: {alpha:?} {beta:?}"
+    );
+    // The command's picker sets it too.
+    run(cx, &fx, CommandId::SetListViewColumns);
+    let picker = cx
+        .read(|cx| fx.ws.read(cx).theme_picker())
+        .expect("the column count picker");
+    assert_eq!(
+        cx.read(|cx| picker.read(cx).names()),
+        ["Auto", "1 Column", "2 Columns", "3 Columns", "4 Columns"]
+    );
+    assert_eq!(
+        cx.read(|cx| picker.read(cx).selected_id()).as_deref(),
+        Some("1")
+    );
+    keys(cx, &fx, "down down");
+    cx.update_window(fx.handle, |_, w, cx| {
+        picker.update(cx, |p, cx| p.commit(w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.list_view_columns),
+        3
     );
 }

@@ -599,6 +599,42 @@ pub fn card_wheel_consumes(dx: f32, dy: f32, ctrl: bool, scroll_top: f32, max_sc
     }
 }
 
+/// A grip's separator key (`gripKeyRows`, `gripKeyHeight`): the WAI
+/// movable-separator keys of the List card and Tiles panel grips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GripKey {
+    Up,
+    Down,
+    Home,
+    End,
+}
+
+impl GripKey {
+    /// GPUI's key name, or `None` for a key the grip leaves alone.
+    pub fn from_key(key: &str) -> Option<GripKey> {
+        match key {
+            "up" => Some(GripKey::Up),
+            "down" => Some(GripKey::Down),
+            "home" => Some(GripKey::Home),
+            "end" => Some(GripKey::End),
+            _ => None,
+        }
+    }
+}
+
+/// `gripKeyRows`: one row per arrow, Home the minimum (one row), End the
+/// most the card may show (its content, 0.7R and the rows left below the
+/// header in its column, `limit`).
+pub fn grip_key_rows(key: GripKey, rows: usize, content: usize, r: usize, limit: usize) -> usize {
+    let within = |rows: usize| rows.min(limit.max(1));
+    match key {
+        GripKey::Up => within(card_visible_rows(content, rows.saturating_sub(1), r)),
+        GripKey::Down => within(card_visible_rows(content, rows + 1, r)),
+        GripKey::Home => card_visible_rows(content, 1, r),
+        GripKey::End => within(card_visible_rows(content, usize::MAX, r)),
+    }
+}
+
 /// Grip drag: start rows plus pointer travel in whole rows, within the rows
 /// left below the header in its column (`limit`).
 pub fn grip_rows(
@@ -793,6 +829,32 @@ pub fn resolve_move(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn grip_keys_step_one_row_and_jump_to_the_bounds() {
+        use super::{grip_key_rows, GripKey};
+        // R = 10: a card shows at most 7 rows; 50 rows of content.
+        assert_eq!(grip_key_rows(GripKey::Down, 6, 50, 10, usize::MAX), 7);
+        assert_eq!(
+            grip_key_rows(GripKey::Down, 7, 50, 10, usize::MAX),
+            7,
+            "0.7R"
+        );
+        assert_eq!(grip_key_rows(GripKey::Up, 6, 50, 10, usize::MAX), 5);
+        assert_eq!(
+            grip_key_rows(GripKey::Up, 1, 50, 10, usize::MAX),
+            1,
+            "never 0"
+        );
+        assert_eq!(grip_key_rows(GripKey::Home, 6, 50, 10, usize::MAX), 1);
+        assert_eq!(grip_key_rows(GripKey::End, 2, 50, 10, usize::MAX), 7);
+        // Never more rows than the content, nor than the column has left.
+        assert_eq!(grip_key_rows(GripKey::End, 2, 3, 10, usize::MAX), 3);
+        assert_eq!(grip_key_rows(GripKey::End, 2, 50, 10, 5), 5);
+        assert_eq!(grip_key_rows(GripKey::Down, 5, 50, 10, 5), 5);
+        assert_eq!(GripKey::from_key("down"), Some(GripKey::Down));
+        assert_eq!(GripKey::from_key("left"), None);
+    }
     use super::*;
     use crate::domain::folder_peek::{flatten, Child, ExpandedPaths, Level, PeekCapability};
 

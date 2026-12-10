@@ -106,6 +106,19 @@ for mode in ("details", "list", "tiles"):
           steps=select("explorer") + view(mode) + palette("Peek into Folder") + [("wait", 1.0)],
           notes="explorer-demo-repo peeked open in place.")
 
+# Batch FP. Caret-less List: a click on the selected folder opens its card
+# and leaves the pointer on the row, so its hover Open action shows; it sits
+# at the name's end in List (no 4px margin as in Details, #1359).
+scene("peek-list-caretless", "Folder Peek without carets, List view, hovered open folder",
+      settings={"folderPeek": True, "folderPeekCarets": False},
+      steps=select("explorer") + view("list") + [("click_selected", "left"), ("wait", 1.5)],
+      notes="The card under the header and the Open action right after the folder's name.")
+# Batch FP (LB:folder-peek-setting): with Folder Peek off, the background
+# menu's List row carries the Columns submenu (chevron on the row).
+scene("list-columns-menu", "List background context menu, Folder Peek off", path="explorer-demo-repo/src",
+      steps=view("list") + [("pointer", "move", 1450, 900, "click", "right"), ("wait", 1.0)],
+      notes="The View rows, the List row's submenu chevron.")
+
 scene("tabs-3", "Tab strip with three tabs", steps=[("key", "ctrl+t"), ("wait", 1.0), ("key", "ctrl+t"), ("wait", 1.0)],
       notes="Three tabs, the last active, and the New-tab button.")
 # Batch W2 (PS-1b): the strip's start gives its aligned 16px back to the

@@ -844,6 +844,24 @@ impl PaneState {
     }
 
     /// Open folders to watch, newest first, at most [`folder_peek::PEEK_WATCH_CAP`].
+    /// A watcher refresh of the pane's own folder reaches every open peek
+    /// that holds no watch of its own (past [`folder_peek::PEEK_WATCH_CAP`]):
+    /// no lease does not mean no refresh (#1260, `pane-peek-watch.ts`
+    /// `refresh(false)`). Watched peeks re-list on their own notifications.
+    pub fn refresh_unwatched_peeks(&mut self) {
+        let watched = self.peek_watch_targets();
+        let reachable = self
+            .tree
+            .as_ref()
+            .map(|t| t.rows.open.clone())
+            .unwrap_or_default();
+        for path in reachable {
+            if !watched.contains(&path) {
+                self.peek.mark_stale(&path);
+            }
+        }
+    }
+
     pub fn peek_watch_targets(&self) -> Vec<String> {
         let reachable = self
             .tree

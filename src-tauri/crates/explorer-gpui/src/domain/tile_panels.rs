@@ -377,6 +377,30 @@ impl GripRange {
         };
         clamp_preferred_height(self.height + direction * dy, self.content, bounds)
     }
+
+    /// `gripKeyHeight`: an arrow moves the far edge one tile row (away from
+    /// the parent grows: Down below it, Up above it), Home and End set the
+    /// least and most the band can show.
+    pub fn after_key(
+        &self,
+        key: crate::domain::list_flow::GripKey,
+        row_height: f32,
+        bounds: (f32, f32),
+    ) -> f32 {
+        use crate::domain::list_flow::GripKey;
+        let grow = if self.side == BandSide::Above {
+            GripKey::Up
+        } else {
+            GripKey::Down
+        };
+        let wanted = match key {
+            GripKey::Home => bounds.0,
+            GripKey::End => f32::INFINITY,
+            k if k == grow => self.height + row_height,
+            _ => self.height - row_height,
+        };
+        clamp_preferred_height(wanted, self.content, bounds)
+    }
 }
 
 /// A stacked panel's label is at least this wide.
@@ -1008,6 +1032,38 @@ pub fn resolve_tile_move(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn grip_keys_move_the_far_edge_one_row_and_jump_to_the_bounds() {
+        use crate::domain::list_flow::GripKey;
+        let below = GripRange {
+            side: BandSide::Below,
+            height: 200.0,
+            content: 600.0,
+        };
+        let bounds = (110.0, 500.0);
+        assert_eq!(below.after_key(GripKey::Down, 100.0, bounds), 300.0);
+        assert_eq!(
+            below.after_key(GripKey::Up, 100.0, bounds),
+            110.0,
+            "the least"
+        );
+        assert_eq!(below.after_key(GripKey::Home, 100.0, bounds), 110.0);
+        assert_eq!(below.after_key(GripKey::End, 100.0, bounds), 500.0);
+        // Above its parent the far edge is the top: Up grows.
+        let above = GripRange {
+            side: BandSide::Above,
+            ..below
+        };
+        assert_eq!(above.after_key(GripKey::Up, 100.0, bounds), 300.0);
+        assert_eq!(above.after_key(GripKey::Down, 100.0, bounds), 110.0);
+        // End stops at the tallest member's content.
+        let short = GripRange {
+            content: 250.0,
+            ..below
+        };
+        assert_eq!(short.after_key(GripKey::End, 100.0, bounds), 250.0);
+    }
     use super::*;
 
     #[test]

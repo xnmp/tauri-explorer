@@ -83,6 +83,7 @@ pub enum CommandId {
     ToggleTheme,
     SwitchTheme,
     SwitchLayout,
+    SetListViewColumns,
     ToggleFloatingIslands,
     ToggleCompact,
     ToggleIntegratedTitleBar,
@@ -703,6 +704,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         None,
         ["layout theme", "islands", "appearance"]
     ),
+    // Classic List only: Folder Peek's column flow sizes itself from the
+    // pane height (`view-commands.ts`, `when: !settingsStore.folderPeek`).
+    cmd!(
+        SetListViewColumns,
+        "view.setListColumns",
+        "Set List View Column Count",
+        View,
+        None,
+        []
+    ),
     // Keeps the retired floatingIslands toggle's id, so its keybindings
     // still work; it switches the layout theme (#1306).
     cmd!(
@@ -1236,6 +1247,9 @@ pub struct Availability {
     pub address_bar_hidden: bool,
     /// The active pane can peek (Folder Peek on, a plain folder).
     pub peek_enabled: bool,
+    /// The `folderPeek` setting: on, List is the column flow and has no
+    /// column count to set.
+    pub folder_peek_on: bool,
     /// The active pane's cursor has a folder to peek or a peek to close.
     pub peek_target: bool,
     /// Escape would close a peek: the cursor sits inside one
@@ -1331,6 +1345,8 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.peek_enabled
     } else if id == CommandId::CropImage {
         ctx.crop_target
+    } else if id == CommandId::SetListViewColumns {
+        !ctx.folder_peek_on
     } else {
         true
     }

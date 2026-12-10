@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView, RowTexts};
 use crate::domain::folder_peek::{self, PeekRow};
+use crate::domain::list_flow::GripKey;
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
 use crate::domain::thumbnails;
@@ -783,11 +784,20 @@ impl PaneView {
             path: path.to_string(),
         };
         let own = path.to_string();
+        let focus = self.peek.grip_focus(path, cx);
+        let key_members = members.clone();
+        let row_height = model.row_height;
         Some(
             div()
                 .id(SharedString::from(format!("tile-panel-grip-{path}")))
                 .test_support()
+                .track_focus(&focus)
+                .role(Role::Splitter)
                 .aria_label(format!("Resize {}", crate::domain::paths::basename(path)))
+                .aria_orientation(Orientation::Horizontal)
+                .aria_numeric_value(range.height.round() as f64)
+                .aria_min_numeric_value(bounds.0 as f64)
+                .aria_max_numeric_value(bounds.1.min(range.content) as f64)
                 .absolute()
                 .left(tk.px(GRID_X + b.x0 + b.width / 2.0 - 26.0))
                 .top(tk.px(edge - 7.0))
@@ -810,8 +820,31 @@ impl PaneView {
                             s.bg(tk.c(|t| t.text_tertiary.mix_transparent(70.0)))
                         }),
                 )
-                // Never a tile press, a marquee or a file drag.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                // Never a tile press, a marquee or a file drag, and focus
+                // stays where it was.
+                .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                    w.prevent_default();
+                    cx.stop_propagation()
+                })
+                // Separator keys (PS-39a, `gripKeyHeight`): an arrow moves
+                // the far edge one tile row, Home/End the bounds.
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                    let m = &e.keystroke.modifiers;
+                    if m.control || m.alt || m.shift || m.platform {
+                        return;
+                    }
+                    let Some(key) = GripKey::from_key(&e.keystroke.key) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    let height = range.after_key(key, row_height, bounds);
+                    if (height - range.height).abs() >= 0.5 {
+                        for m in &key_members {
+                            this.state.peek.tile_heights.insert(m.clone(), height);
+                        }
+                        cx.notify();
+                    }
+                }))
                 .on_drag(payload, |_, _, _, cx| cx.new(|_| super::EmptyDrag))
                 .on_drag_move::<TileGrip>(cx.listener(
                     move |this, e: &DragMoveEvent<TileGrip>, _, cx| {

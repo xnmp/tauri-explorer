@@ -1566,6 +1566,7 @@ impl WorkspaceView {
             }),
             SwitchTheme => self.open_theme_picker(ThemePickerKind::Color, window, cx),
             SwitchLayout => self.open_theme_picker(ThemePickerKind::Layout, window, cx),
+            SetListViewColumns => self.open_theme_picker(ThemePickerKind::ListColumns, window, cx),
             ToggleFloatingIslands => AppState::update_settings(cx, |s| {
                 use crate::domain::layout::{DEFAULT_ID, FLOATING_ISLANDS_ID};
                 s.layout_theme = if s.layout_theme == FLOATING_ISLANDS_ID {
@@ -1701,6 +1702,7 @@ impl WorkspaceView {
             address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
             peek_enabled: pane.state.capability()
                 != crate::domain::folder_peek::PeekCapability::None,
+            folder_peek_on: AppState::get(cx).settings.folder_peek,
             peek_target: pane.state.peek_command_target().is_some(),
             peek_escape: pane.state.peek_escape_target().is_some(),
             terminal_enabled: AppState::get(cx).settings.enable_terminal,

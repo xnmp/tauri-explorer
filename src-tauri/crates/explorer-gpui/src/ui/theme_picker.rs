@@ -2,7 +2,9 @@
 //! #164, #585, layouts #1306): the colour themes or the layouts in their
 //! catalog with a filter; moving the selection previews the choice live,
 //! Enter (or a click) commits it to `settings.json`, Escape (or a click
-//! outside) restores the saved one.
+//! outside) restores the saved one. "Set List View Column Count"
+//! (`view-commands.ts`' `openPicker`) chooses the classic List's columns
+//! through the same list, without a preview.
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -22,6 +24,8 @@ pub enum ThemePickerEvent {
 pub enum Kind {
     Color,
     Layout,
+    /// The classic List's column count (Folder Peek off).
+    ListColumns,
 }
 
 impl EventEmitter<ThemePickerEvent> for ThemePicker {}
@@ -80,6 +84,19 @@ impl ThemePicker {
                     .clone(),
                 "Select Layout",
             ),
+            Kind::ListColumns => (
+                ["Auto", "1 Column", "2 Columns", "3 Columns", "4 Columns"]
+                    .iter()
+                    .enumerate()
+                    .map(|(n, label)| Choice {
+                        id: n.to_string(),
+                        name: (*label).to_string(),
+                        description: String::new(),
+                    })
+                    .collect(),
+                state.settings.list_view_columns.to_string(),
+                "Select column count",
+            ),
         };
         let placeholder =
             format!("{title} (\u{2191}\u{2193} preview, Enter to apply, Esc to revert)");
@@ -128,6 +145,7 @@ impl ThemePicker {
             match self.kind {
                 Kind::Color => theme::preview(&id, window, cx),
                 Kind::Layout => crate::ui::layout::preview(Some(id), cx),
+                Kind::ListColumns => {}
             }
             window.refresh();
         }
@@ -143,6 +161,11 @@ impl ThemePicker {
             match self.kind {
                 Kind::Color => AppState::update_settings(cx, |s| s.theme = id.clone()),
                 Kind::Layout => AppState::update_settings(cx, |s| s.layout_theme = id.clone()),
+                Kind::ListColumns => {
+                    if let Ok(n) = id.parse::<usize>() {
+                        AppState::update_settings(cx, |s| s.list_view_columns = n)
+                    }
+                }
             }
             self.close(window, cx);
         }
@@ -166,6 +189,7 @@ impl ThemePicker {
                 theme::apply_settings(&settings, window, cx);
             }
             Kind::Layout => crate::ui::layout::preview(None, cx),
+            Kind::ListColumns => {}
         }
         window.refresh();
         cx.emit(ThemePickerEvent::Closed);

@@ -41,7 +41,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::menus::{
     self, CompressSelection, CopyPath, CreateSymlink, ExtractArchive, FileMenu, HideSelection,
-    MenuModel, OpenInTerminal, SetWallpaper, ToggleBookmark, ToggleColumn,
+    MenuModel, OpenInTerminal, SetListColumns, SetWallpaper, ToggleBookmark, ToggleColumn,
 };
 use crate::ui::theme::{hsla, Tokens};
 use gpui_kit::base::TestTextExt as _;
@@ -651,6 +651,9 @@ impl PaneView {
                 let entered =
                     this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if this.state.apply_load(ticket, result) {
+                    if origin == LoadOrigin::Watcher {
+                        this.state.refresh_unwatched_peeks();
+                    }
                     this.follow_graph(root.as_deref(), cx);
                     this.repo_root = root.map(|r| (path.clone(), r));
                     this.sync_peek(cx);
@@ -2945,7 +2948,7 @@ impl PaneView {
                 && can_peek
                 && !editing
                 && self.peek.hovered.as_deref() == Some(path))
-            .then(|| self.open_action(path, tk, cx)),
+            .then(|| self.open_action(path, geometry.open_margin, tk, cx)),
             fg_override: None,
             chip_at_end: false,
         }
@@ -3973,8 +3976,21 @@ impl Render for PaneView {
                     ));
                 }
             }))
+            .on_action(cx.listener(|_, a: &SetListColumns, _, cx| {
+                let n = a.0;
+                AppState::update_settings(cx, |s| s.list_view_columns = n);
+            }))
             .on_action(cx.listener(|this, _: &CompressSelection, w, cx| {
-                let roots = this.state.operation_roots();
+                // Peeked children of different folders can share a name,
+                // which one archive cannot hold: refuse before writing.
+                let roots =
+                    match folder_peek::archive_roots(this.state.operation_roots(), cfg!(windows)) {
+                        Ok(roots) => roots,
+                        Err(why) => {
+                            cx.emit(PaneEvent::Toast(ToastKind::Error, why.into()));
+                            return;
+                        }
+                    };
                 if !roots.is_empty() {
                     record_actioned(&roots, cx);
                     crate::ui::file_actions::run_archive(

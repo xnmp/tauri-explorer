@@ -12,11 +12,12 @@ use super::peek::{CardGripDrag, CaretGeometry, Grip};
 use super::{InlineEdit, PaneView};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::{
-    self, Card, ItemKind, ListKey, ListModel, ListMove, ListStage, Placement, COLUMN_STRIDE,
-    COLUMN_WIDTH, PADDING_X, PADDING_Y,
+    self, Card, GripKey, ItemKind, ListKey, ListModel, ListMove, ListStage, Placement,
+    COLUMN_STRIDE, COLUMN_WIDTH, PADDING_X, PADDING_Y,
 };
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
 use crate::domain::selection::SelectionChange;
+use crate::domain::{paths, wire};
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 
@@ -145,6 +146,8 @@ impl PaneView {
         let flow = div()
             .id("list-flow")
             .test_support()
+            .role(Role::Tree)
+            .aria_label("Files")
             .size_full()
             .overflow_x_scroll()
             .track_scroll(&self.flow_scroll)
@@ -232,8 +235,24 @@ impl PaneView {
             cx,
         );
         let metrics = self.state.row_metrics;
+        // The List reads as a tree (`folder-peek-list.spec.ts`): level,
+        // sibling position and, for folders, whether the peek is open.
+        let set = self.state.tree().and_then(|tree| {
+            match tree.rows.rows.get(*tree.rows.entry_rows.get(pos)?)? {
+                PeekRow::Entry { set, .. } => Some(*set),
+                PeekRow::State { .. } => None,
+            }
+        });
         Some(
             self.row_shell(pos, selected, tk, cx)
+                .role(Role::TreeItem)
+                .aria_label(wire::display(paths::basename(&texts.path)))
+                .aria_level(depth + 1)
+                .aria_selected(selected)
+                .when(texts.is_dir, |row| row.aria_expanded(expanded))
+                .when_some(set, |row, (position, size)| {
+                    row.aria_position_in_set(position).aria_size_of_set(size)
+                })
                 // `.list-entry`: 26px tall in its 30px slot (58 in 62 with
                 // row thumbnails).
                 .w_full()
@@ -497,10 +516,23 @@ impl PaneView {
         let start = card.visible_rows;
         let limit = rows.saturating_sub(placement.row + 1).max(1);
         let dragging = self.peek.grip.as_ref().is_some_and(|g| g.path == card.path);
+        let focus = self.peek.grip_focus(&card.path, cx);
+        let key_path = card.path.clone();
+        let most = list_flow::grip_key_rows(GripKey::End, start, content, rows, limit);
         out.push(
             div()
                 .id(SharedString::from(format!("list-grip-{}", card.path)))
                 .test_support()
+                .track_focus(&focus)
+                .role(Role::Splitter)
+                .aria_label(format!(
+                    "Resize {}",
+                    crate::domain::paths::basename(&card.path)
+                ))
+                .aria_orientation(Orientation::Horizontal)
+                .aria_numeric_value(start as f64)
+                .aria_min_numeric_value(1.0)
+                .aria_max_numeric_value(most as f64)
                 .absolute()
                 .bottom(tk.px(-5.))
                 .left(tk.px(COLUMN_WIDTH / 2.0 - 26.0))
@@ -518,9 +550,28 @@ impl PaneView {
                         .bg(tk.c(|t| t.text_tertiary))
                         .opacity(if dragging { 0.7 } else { 0.35 }),
                 )
+                // Separator keys: one row per arrow, Home/End the bounds.
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                    let m = &e.keystroke.modifiers;
+                    if m.control || m.alt || m.shift || m.platform {
+                        return;
+                    }
+                    let Some(key) = GripKey::from_key(&e.keystroke.key) else {
+                        return;
+                    };
+                    cx.stop_propagation();
+                    let next =
+                        list_flow::grip_key_rows(key, start, content, this.flow_rows(), limit);
+                    if next != start {
+                        this.state.peek.list.remember_rows(&key_path, next);
+                        cx.notify();
+                    }
+                }))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                        // A press leaves keyboard focus where it was.
+                        w.prevent_default();
                         cx.stop_propagation();
                         this.peek.grip = Some(Grip {
                             path: path.clone(),
@@ -668,6 +719,11 @@ impl PaneView {
         let body = div()
             .id(SharedString::from(format!("list-card-{}", card.path)))
             .test_support()
+            .role(Role::Group)
+            .aria_label(format!(
+                "{} contents",
+                wire::display(paths::basename(&card.path))
+            ))
             .relative()
             .w_full()
             .h(tk.px(visible as f32 * slot))

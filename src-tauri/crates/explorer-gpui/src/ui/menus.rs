@@ -75,6 +75,11 @@ pub struct SetWallpaper(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct HideSelection(pub bool);
 
+/// Sets the classic List's column count (0 = Auto).
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct SetListColumns(pub usize);
+
 /// What a file-menu item runs.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MenuCommand {
@@ -97,6 +102,12 @@ pub enum MenuCommand {
     /// Opens a submenu of these entries beside the row (the `AI ›`
     /// submenu, R:comp-18).
     Submenu(Vec<MenuEntry<MenuCommand>>),
+    /// Runs a command when chosen and opens these entries beside the row
+    /// on hover or Right (`ContextMenu.svelte`'s List row with its Columns
+    /// submenu while Folder Peek is off).
+    RunWithSubmenu(CommandId, Vec<MenuEntry<MenuCommand>>),
+    /// The classic List's column count.
+    SetListColumns(usize),
 }
 
 /// Runs a plugin's file-menu action on the list's selection.
@@ -136,6 +147,8 @@ impl MenuCommand {
             MenuCommand::OpenTerminal => Box::new(OpenInTerminal),
             MenuCommand::Plugin(key) => Box::new(RunPlugin(key.clone())),
             MenuCommand::Submenu(_) => Box::new(NoAction),
+            MenuCommand::RunWithSubmenu(id, _) => Box::new(Run(*id)),
+            MenuCommand::SetListColumns(n) => Box::new(SetListColumns(*n)),
         }
     }
 }
@@ -154,6 +167,10 @@ pub struct MenuModel {
     /// submenu's and the ungrouped ones after it.
     pub ai_actions: Vec<(String, String)>,
     pub plugin_actions: Vec<(String, String)>,
+    /// The `folderPeek` setting: off, List offers its Columns submenu.
+    pub folder_peek: bool,
+    /// The classic List's column count (0 = Auto).
+    pub list_columns: usize,
 }
 
 impl MenuModel {
@@ -200,8 +217,24 @@ impl MenuModel {
             hide,
             ai_actions,
             plugin_actions,
+            folder_peek: state.settings.folder_peek,
+            list_columns: state.settings.list_view_columns,
         }
     }
+}
+
+/// `ContextMenu.svelte`'s List Columns submenu: Auto, 1, 2, 3.
+fn list_columns_submenu(current: usize) -> Vec<MenuEntry<MenuCommand>> {
+    let mut out = vec![MenuEntry::Label("Columns".into())];
+    out.extend((0..=3).map(|n| {
+        let label = if n == 0 {
+            "Auto".to_string()
+        } else {
+            n.to_string()
+        };
+        MenuEntry::Item(MenuItem::new(label, MenuCommand::SetListColumns(n)).checked(current == n))
+    }));
+    out
 }
 
 /// `ARCHIVE_EXTENSIONS` (`ContextMenu.svelte`): files offered Extract.
@@ -244,9 +277,22 @@ pub fn file_menu_entries(
                 cmd("Details", CommandId::ViewDetails, "menu-details")
                     .checked(model.view == ViewMode::Details),
             ),
-            Item(
-                cmd("List", CommandId::ViewList, "menu-list").checked(model.view == ViewMode::List),
-            ),
+            Item(if model.folder_peek {
+                cmd("List", CommandId::ViewList, "menu-list").checked(model.view == ViewMode::List)
+            } else {
+                // Classic List: the row still switches to List, and its
+                // Columns submenu opens beside it.
+                MenuItem::new(
+                    "List",
+                    MenuCommand::RunWithSubmenu(
+                        CommandId::ViewList,
+                        list_columns_submenu(model.list_columns),
+                    ),
+                )
+                .hint(hint(CommandId::ViewList))
+                .icon("menu-list")
+                .checked(model.view == ViewMode::List)
+            }),
             Item(
                 cmd("Tiles", CommandId::ViewTiles, "menu-tiles")
                     .checked(model.view == ViewMode::Tiles),
@@ -479,7 +525,7 @@ impl FileMenu {
         matches!(
             self.entries.get(ix),
             Some(MenuEntry::Item(MenuItem {
-                command: MenuCommand::Submenu(_),
+                command: MenuCommand::Submenu(_) | MenuCommand::RunWithSubmenu(..),
                 disabled: false,
                 ..
             }))
@@ -491,12 +537,30 @@ impl FileMenu {
             .iter()
             .find_map(|e| match e {
                 MenuEntry::Item(MenuItem {
-                    command: MenuCommand::Submenu(entries),
+                    command: MenuCommand::Submenu(entries) | MenuCommand::RunWithSubmenu(_, entries),
                     ..
                 }) => Some(entries.as_slice()),
                 _ => None,
             })
             .unwrap_or(&[])
+    }
+
+    /// The open submenu's element id: the List row's Columns, else AI.
+    fn submenu_id(&self) -> &'static str {
+        let list = self.entries.iter().any(|e| {
+            matches!(
+                e,
+                MenuEntry::Item(MenuItem {
+                    command: MenuCommand::RunWithSubmenu(..),
+                    ..
+                })
+            )
+        });
+        if list {
+            "list-submenu"
+        } else {
+            "ai-submenu"
+        }
     }
 
     /// The submenu's entries, if one is open.
@@ -570,7 +634,7 @@ impl FileMenu {
                     .snap_to_window_with_margin(px(8.))
                     .child(
                         div()
-                            .id("ai-submenu")
+                            .id(self.submenu_id())
                             .test_support()
                             .on_prepaint({
                                 let bounds = self.submenu_bounds.clone();
@@ -970,6 +1034,8 @@ mod tests {
             hide: HideChoice::Hide,
             ai_actions: vec![("ai-rename.suggest".into(), "Suggest rename\u{2026}".into())],
             plugin_actions: Vec::new(),
+            folder_peek: true,
+            list_columns: 0,
         }
     }
 
@@ -1207,6 +1273,51 @@ mod tests {
         );
         assert_eq!(item(&background, "Details").checked, Some(true));
         assert_eq!(item(&background, "Show hidden files").checked, Some(false));
+    }
+
+    /// `folder-peek-setting.spec.ts` "List Columns submenu exists only
+    /// while Folder Peek is off": on, List is a plain item; off, it still
+    /// switches to List and opens Auto/1/2/3 beside it, the current
+    /// count checked.
+    #[test]
+    fn the_list_row_offers_columns_only_while_folder_peek_is_off() {
+        let on = file_menu_entries(&model(&[]), |_| None);
+        assert_eq!(
+            item(&on, "List").command,
+            MenuCommand::Run(CommandId::ViewList)
+        );
+        let off = file_menu_entries(
+            &MenuModel {
+                folder_peek: false,
+                list_columns: 2,
+                view: crate::domain::navigation::ViewMode::List,
+                ..model(&[])
+            },
+            |_| None,
+        );
+        let list = item(&off, "List");
+        assert_eq!(list.checked, Some(true));
+        let MenuCommand::RunWithSubmenu(run, columns) = &list.command else {
+            panic!("{:?}", list.command)
+        };
+        assert_eq!(*run, CommandId::ViewList);
+        assert_eq!(labels(columns), ["[Columns]", "Auto", "1", "2", "3"]);
+        let radios: Vec<(MenuCommand, Option<bool>)> = columns
+            .iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item(i) => Some((i.command.clone(), i.checked)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            radios,
+            [
+                (MenuCommand::SetListColumns(0), Some(false)),
+                (MenuCommand::SetListColumns(1), Some(false)),
+                (MenuCommand::SetListColumns(2), Some(true)),
+                (MenuCommand::SetListColumns(3), Some(false)),
+            ]
+        );
     }
 
     #[test]

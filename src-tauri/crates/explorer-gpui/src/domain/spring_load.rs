@@ -144,9 +144,54 @@ pub fn step(state: &SpringState, event: SpringEvent) -> SpringState {
     }
 }
 
+/// `springPeekDropFolder`: `folder` when it is a temporary peek or lies
+/// inside one, walking up through `parent_of` (None past the listing's top
+/// level). Bounded, so a malformed parent chain cannot loop.
+pub fn spring_drop_folder(
+    folder: &str,
+    temporary: &[String],
+    parent_of: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    if temporary.is_empty() {
+        return None;
+    }
+    let mut at = Some(folder.to_string());
+    for _ in 0..=SPRING_CAP * 16 {
+        let Some(path) = at else { break };
+        if temporary.contains(&path) {
+            return Some(folder.to_string());
+        }
+        at = parent_of(&path);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drop_folder_counts_only_inside_a_temporary_peek() {
+        let open = vec!["/r/a".to_string()];
+        let parent = |p: &str| match p {
+            "/r/a/b" => Some("/r/a".to_string()),
+            "/r/a/b/c" => Some("/r/a/b".to_string()),
+            _ => None,
+        };
+        assert_eq!(
+            spring_drop_folder("/r/a", &open, parent).as_deref(),
+            Some("/r/a")
+        );
+        assert_eq!(
+            spring_drop_folder("/r/a/b/c", &open, parent).as_deref(),
+            Some("/r/a/b/c")
+        );
+        assert_eq!(spring_drop_folder("/r/z", &open, parent), None, "outside");
+        assert_eq!(spring_drop_folder("/r/a", &[], parent), None, "no springs");
+        // A cyclic chain ends.
+        let cycle = |p: &str| Some(if p == "/x" { "/y" } else { "/x" }.to_string());
+        assert_eq!(spring_drop_folder("/x", &open, cycle), None);
+    }
 
     fn folder(path: &str, depth: usize) -> SpringFolder {
         SpringFolder {

@@ -2722,3 +2722,53 @@ fn a_tiles_spring_bridge_is_only_the_tab_column_between_row_and_panel(cx: &mut T
         "the bridge drops into alpha"
     );
 }
+
+/// Review round 1, finding 2 (`use-native-drop-target.svelte.ts`
+/// `peekRowDropTarget`): a row inset's gutter drops where the row's peek
+/// says only while it is a peek row: into a spring folder while springs are
+/// open, else into a permanent peek's folder below the top level; a
+/// top-level row's gutter, or any with Folder Peek off, is the pane
+/// background (the listed folder).
+#[gpui_kit::test]
+fn a_row_insets_gutter_drops_into_a_folder_only_inside_a_peek(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| fs::write(root.join("loose.txt"), "l").unwrap());
+    settings(cx, &fx, |s| s.layout_theme = "soft-cards".into());
+    run(cx, &fx, CommandId::ViewDetails);
+    let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
+    let gutter = |cx: &mut TestAppContext, row: &Path| {
+        let b = bounds(cx, &fx, id("entry", row));
+        point(b.left() - px(1.5), b.center().y)
+    };
+    // Drags `name` onto `big` and, before it springs, releases at `row`'s
+    // gutter.
+    let drop_at = |cx: &mut TestAppContext, name: &str, row: &Path| {
+        let from = centre(cx, &fx, id("entry", &fx.root.join(name)));
+        let rest = centre(cx, &fx, id("entry", &fx.root.join("big")));
+        hold_drag(cx, &fx, from, rest);
+        let at = gutter(cx, row);
+        release(cx, &fx, at);
+        settle(cx, &fx);
+        assert!(spring_open(cx, &fx).is_empty());
+    };
+    // A top-level folder's gutter with no spring open: the listed folder.
+    drop_at(cx, "zeta.md", &beta);
+    assert!(fx.root.join("zeta.md").is_file() && !beta.join("zeta.md").exists());
+    // Below the top level in a user's peek: the row's peek folder.
+    toggle(cx, &fx, &alpha);
+    let inner = alpha.join("inner");
+    drop_at(cx, "zeta.md", &inner);
+    assert!(
+        inner.join("zeta.md").is_file(),
+        "a peeked folder row's gutter"
+    );
+    let one = alpha.join("one.txt");
+    drop_at(cx, "notes.txt", &one);
+    assert!(
+        alpha.join("notes.txt").is_file(),
+        "a peeked file row's gutter"
+    );
+    // Folder Peek off: every gutter is the listed folder's.
+    settings(cx, &fx, |s| s.folder_peek = false);
+    drop_at(cx, "loose.txt", &beta);
+    assert!(fx.root.join("loose.txt").is_file() && !beta.join("loose.txt").exists());
+}

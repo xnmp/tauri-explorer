@@ -20,7 +20,9 @@ use gpui_kit::*;
 use super::PaneView;
 use crate::domain::marquee::HitItem;
 use crate::domain::navigation::ViewMode;
-use crate::domain::spring_load::{SpringEvent, SpringFolder, SpringObservation, SPRING_LOAD_DELAY};
+use crate::domain::spring_load::{
+    spring_drop_folder, SpringEvent, SpringFolder, SpringObservation, SPRING_LOAD_DELAY,
+};
 use crate::domain::wire;
 
 #[derive(Default)]
@@ -154,6 +156,34 @@ impl PaneView {
                 .find(|(h, _)| covers(h, x, y))
                 .and_then(|(_, target)| target.clone())
         })
+    }
+
+    /// Where a drop on the inset gutter of the row at `pos` lands
+    /// (`peekRowDropTarget`): while springs are open, the row's folder (a
+    /// folder row's own, a file row's parent) when it is inside a temporary
+    /// peek; else, with Folder Peek on, a permanent peek's folder below the
+    /// top level; else nothing (the pane background, the listed folder).
+    pub(super) fn gutter_drop_target(&self, pos: usize, cx: &App) -> Option<String> {
+        let place = self.state.place(pos)?;
+        let folder = if place.is_dir {
+            place.path.clone()
+        } else {
+            place.parent.clone()
+        };
+        let parent_of = |p: &str| {
+            self.state
+                .place_of(p)
+                .filter(|pl| pl.depth > 0)
+                .map(|pl| pl.parent)
+        };
+        if let Some(target) = spring_drop_folder(&folder, &self.state.peek.spring.open, parent_of) {
+            return Some(target);
+        }
+        let peek_on = cx
+            .global::<crate::ui::app_state::AppState>()
+            .settings
+            .folder_peek;
+        (peek_on && place.depth >= 1).then_some(folder)
     }
 
     /// Records `el` (a Details row's inset wrapper) while a drag is active

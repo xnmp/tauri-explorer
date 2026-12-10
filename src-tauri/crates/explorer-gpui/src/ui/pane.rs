@@ -3102,7 +3102,7 @@ impl PaneView {
                 if row_inset > 0.0 {
                     // The inset gutter resolves like the row it frames under
                     // a drag (`spring-rows.ts`' Details row wrapper).
-                    let target = self.row_drop_target(pos, &texts.path, is_dir);
+                    let target = self.gutter_drop_target(pos, cx);
                     let wrapper = div().w_full().px(tk.px(row_inset)).child(row);
                     self.spring_gutter(wrapper, texts.path.clone(), target, cx)
                         .into_any_element()

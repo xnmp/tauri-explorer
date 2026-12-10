@@ -220,8 +220,56 @@ pub fn webkit_vh(window: f32, vh: f32, plus: f32, zoom: f32, divide: bool) -> f3
     }
 }
 
+/// CSS `line-height: normal` for the UI face (Inter: ascender + descender
+/// over the em, 1.2109), in CSS px per px of type size.
+pub const NORMAL_LINE: f32 = 1.2109375;
+
+/// A `normal` line of `size` CSS px under `zoom` (1.4 at 140%), in design
+/// px. WebKit lays a `normal` line out at the font's line spacing in whole
+/// device pixels (`FontMetrics` rounds it), so 12px type takes a 15px line
+/// at 100% and 20px, not 20.3, at 140% (16.8px type). The parity run's
+/// shortcut rows (`PX2-N15`) step 66.7px at 140%, which only the whole
+/// line gives. A broken zoom (NaN, infinite, <= 0) counts as 100%.
+pub fn webkit_normal_line(size: f32, zoom: f32) -> f32 {
+    let zoom = sane_zoom(zoom);
+    (size * zoom * NORMAL_LINE).round() / zoom
+}
+
+/// A 1px CSS border under `zoom`, in design px: WebKit floors a border's
+/// width to whole device pixels, at least one, so at 140% it is one device
+/// pixel (1/1.4 design px), not 1.4.
+pub fn webkit_hairline(zoom: f32) -> f32 {
+    let zoom = sane_zoom(zoom);
+    zoom.floor().max(1.) / zoom
+}
+
+fn sane_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() && zoom > 0. {
+        zoom
+    } else {
+        1.
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    /// `PX2-N15`: whole device-pixel lines and borders, as WebKit lays
+    /// them: 12px type is a 15px line at 100% and 20 device px at 140%,
+    /// 13px 16 and 22; a 1px border is one device pixel at either zoom.
+    #[test]
+    fn normal_lines_and_hairlines_take_whole_device_pixels() {
+        assert_eq!(webkit_normal_line(12., 1.), 15.);
+        assert!((webkit_normal_line(12., 1.4) * 1.4 - 20.).abs() < 1e-4);
+        assert_eq!(webkit_normal_line(13., 1.), 16.);
+        assert!((webkit_normal_line(13., 1.4) * 1.4 - 22.).abs() < 1e-4);
+        assert_eq!(webkit_hairline(1.), 1.);
+        assert!((webkit_hairline(1.4) * 1.4 - 1.).abs() < 1e-4);
+        assert!((webkit_hairline(2.) - 1.).abs() < 1e-4);
+        assert_eq!(webkit_normal_line(12., f32::NAN), 15.);
+        assert_eq!(webkit_hairline(0.), 1.);
+        assert_eq!(webkit_hairline(f32::INFINITY), 1.);
+    }
+
     use super::*;
 
     /// Measured in run `2026-12-11-013409` (1000px window, 140%): Search in

@@ -21,7 +21,7 @@ use crate::ui::theme::{self, hsla, Tokens};
 
 /// CSS `line-height: normal` for the UI face (Inter: ascender + descender
 /// over the em, 1.2109). A field's text line is this times its type size.
-pub const NORMAL_LINE: f32 = 1.2109375;
+pub use crate::domain::dialog::NORMAL_LINE;
 
 /// One WebView text-field class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,8 +293,11 @@ impl Field {
             },
             // `padding: 6px 8px; font: inherit; font-size: 13px`, no
             // `::placeholder` rule, `:focus-visible` a 2px outline 2px out
-            // (`PluginsDialog.svelte:49-50`).
+            // (`PluginsDialog.svelte:49-50`). `font: inherit` carries the
+            // page's `line-height: 1.5` too: a 19.5px line, a 33.5px box
+            // (46px in the WebView at 140%, `PX2-N16`).
             Field::PluginsSearch => Look {
+                line: 13. * 1.5,
                 focus: Focus::Outline { offset: 2. },
                 ..base
             },
@@ -599,6 +602,14 @@ impl RenderOnce for TextField {
             Editor::Line(_) => 0.,
             Editor::Area(..) => AREA_INSET,
         };
+        // A one-line field without a 2px bottom edge takes its padding and
+        // line as one authored length plus its device-pixel edges, as
+        // WebKit lays it out (fractional content, borders floored to the
+        // device grid): GPUI rounds each length on its own, which left a
+        // 6/19.5/6 box 45px at 140% where the WebView's is 46 (`PX2-N16`).
+        let one_line = matches!(self.editor, Editor::Line(_)) && !split_bottom;
+        let line_box = (look.height.is_none() && one_line)
+            .then(|| tk.px(2. * pad_y + look.line) + tk.px(1.) * 2.);
         let grip = match (&self.editor, &self.resize) {
             (Editor::Area(_, rows), Some(resize)) => {
                 Some(area_grip(resize, self.field.height(*rows), &tk))
@@ -650,6 +661,7 @@ impl RenderOnce for TextField {
             .text_color(tk.c(|t| t.text_primary))
             .when(look.mono, |d| d.font_family(theme::mono_font(cx)))
             .when_some(look.height, |d, h| d.h(tk.px(h)).flex_none())
+            .when_some(line_box, |d, h| d.h(h).flex_none())
             .opacity(chrome.opacity)
             .when(look.hover.is_some() && !self.disabled, |d| {
                 d.hover(move |s| s.bg(hsla(hover)))
@@ -885,7 +897,10 @@ pub fn top_highlight(colour: Rgba, radius: f32, tk: &Tokens) -> Div {
 
 /// The transparent, borderless input inside a [`pill`] (`.filter-input`,
 /// `.path-input`): the pill's full width, 13px on a CSS `normal` line, its
-/// placeholder [`Prompt::Pill`]'s.
+/// placeholder [`Prompt::Pill`]'s. The text line (the selection's and the
+/// caret's height) is that `normal` line, not the page's 1.5, and the type
+/// is the zoomed 13px unrounded (18.2px at 140%), as WebKit sets it
+/// (`PX3-N6`).
 pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Input {
     prompt_placeholder(state, Prompt::Pill, tk, cx);
     Styled::h(
@@ -894,7 +909,8 @@ pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Inpu
             .cleanable(false)
             .px(px(0.))
             .py(px(0.))
-            .text_size(tk.px(PILL_TEXT)),
+            .text_size(px(PILL_TEXT * tk.scale))
+            .line_height(relative(NORMAL_LINE)),
         tk.px(PILL_TEXT * NORMAL_LINE),
     )
 }

@@ -2748,8 +2748,15 @@ fn the_shortcut_editor_sizes_to_its_400px_list_with_webview_rows(cx: &mut TestAp
     use common::layout::{self, Axis, Rect, Role};
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenKeybindings);
-    assert!(!exists(cx, &fx, "kb-row-navigation.openRecycleBin"));
-    assert!(!exists(cx, &fx, "kb-row-navigation.goHome"));
+    // The list builds only the rows in view, so look for them filtered.
+    for (query, row) in [
+        ("recycle bin", "kb-row-navigation.openRecycleBin"),
+        ("go to home", "kb-row-navigation.goHome"),
+    ] {
+        type_text(cx, &fx, query);
+        assert!(!exists(cx, &fx, row), "{row} is listed");
+        keys(cx, &fx, "escape");
+    }
     type_text(cx, &fx, "go back");
     assert_eq!(
         shown_shortcut(cx, &fx, "navigation.goBack"),
@@ -2792,9 +2799,17 @@ fn the_shortcut_editor_sizes_to_its_400px_list_with_webview_rows(cx: &mut TestAp
                     "{context}: the card is as tall as its content: {card:?} {list:?}"
                 );
             }
-            let rows = ["file.newFolder", "file.newFile"];
-            let a = Rect::of(bounds(cx, &fx, &format!("kb-row-{}", rows[0])).unwrap());
-            let b = Rect::of(bounds(cx, &fx, &format!("kb-row-{}", rows[1])).unwrap());
+            // The first group's first two rows (in view: the list opens at
+            // its top).
+            let groups = explorer_gpui::domain::keybindings::editor_groups(&Default::default(), "");
+            let key = |i: usize| {
+                format!(
+                    "kb-row-{}",
+                    explorer_gpui::domain::commands::spec(groups[0].1[i]).key
+                )
+            };
+            let a = Rect::of(bounds(cx, &fx, &key(0)).unwrap());
+            let b = Rect::of(bounds(cx, &fx, &key(1)).unwrap());
             let row = (12. + 16. + 2. + line(12.)) * scale;
             // Each padding, line and edge rounds to whole pixels
             // (`Tokens::px`; GPUI's 1px border does not zoom).
@@ -2819,5 +2834,123 @@ fn the_shortcut_editor_sizes_to_its_400px_list_with_webview_rows(cx: &mut TestAp
                 .unwrap();
             layout::assert_clean(&surface, &context);
         }
+    }
+}
+
+/// `PX2-N15` row pitch: a shortcut row is 6px padding round the Chord
+/// `.header-btn` (8+8 padding, a 12px CSS `normal` line, 1px edges), the
+/// rows 4px apart (`KeybindingsSettings.svelte:427-453`). WebKit lays the
+/// `normal` line at whole device pixels (15px at 100%, 20px at 140%) and
+/// floors the 1px edges to one device pixel, so the pitch is 49px at 100%
+/// and 66.8px at 140% (the parity run's Chord tops 365, 432, 499, 565, 632,
+/// 699, 766, 832: 66.7 a row). GPUI rounded each length and stepped 66, so
+/// the eighth row sat 5px high. Rows sit at that fractional pitch with no
+/// drift over a group.
+#[gpui_kit::test]
+fn the_shortcut_rows_step_webkits_pitch_without_drift(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    let groups = explorer_gpui::domain::keybindings::editor_groups(&Default::default(), "");
+    let (_, first) = &groups[0];
+    assert!(
+        first.len() >= 8,
+        "the first group has eight rows: {first:?}"
+    );
+    let key = |i: usize| {
+        format!(
+            "kb-row-{}",
+            explorer_gpui::domain::commands::spec(first[i]).key
+        )
+    };
+    for z in [100f32, 140.] {
+        zoom(cx, &fx, z);
+        resize(cx, &fx, 1600., 1000.);
+        let pitch = if z == 100. { 49. } else { 66.8 };
+        let top = |cx: &mut TestAppContext, i: usize| {
+            common::layout::Rect::of(bounds(cx, &fx, &key(i)).unwrap()).y0
+        };
+        let y0 = top(cx, 0);
+        for i in 1..8 {
+            let at = top(cx, i) - y0;
+            assert!(
+                (at - pitch * i as f32).abs() <= 1.,
+                "{z}%: row {i} starts {at} below row 0, CSS {}",
+                pitch * i as f32
+            );
+        }
+    }
+}
+
+/// `PX2-N15` windowing: the shortcut list builds only the rows its 400px
+/// view shows and the overscan, opened and wheeled to the end, and the
+/// rows it builds cover the view.
+#[gpui_kit::test]
+fn the_shortcut_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    let keys: Vec<String> =
+        explorer_gpui::domain::keybindings::editor_groups(&Default::default(), "")
+            .iter()
+            .flat_map(|(_, ids)| {
+                ids.iter()
+                    .map(|id| format!("kb-row-{}", explorer_gpui::domain::commands::spec(*id).key))
+            })
+            .collect();
+    let n = keys.len();
+    for z in [100f32, 140.] {
+        zoom(cx, &fx, z);
+        resize(cx, &fx, 1600., 1000.);
+        let check = |cx: &mut TestAppContext, what: &str| {
+            let (view, built) = cx
+                .update_window(fx.handle, |_, w, cx| {
+                    w.render_frame(cx);
+                    let view = common::layout::Rect::of(w.find("kb-list").bounds());
+                    let built: Vec<common::layout::Rect> = keys
+                        .iter()
+                        .filter_map(|k| {
+                            w.try_find(k.clone())
+                                .map(|e| common::layout::Rect::of(e.bounds()))
+                        })
+                        .collect();
+                    (view, built)
+                })
+                .unwrap();
+            // 400px over 49px rows: at most 9 meet it, plus 3 a side.
+            let bound = 400 / 45 + 2 + 2 * 3;
+            assert!(
+                !built.is_empty() && built.len() <= bound,
+                "{z}%, {what}: {} rows built of {n}",
+                built.len()
+            );
+            for y in [(view.y0 + view.y1) / 2., view.y1 - 1.] {
+                assert!(
+                    // A row, or the 16px group gap and 29.5px title round it.
+                    built
+                        .iter()
+                        .any(|r| r.y0 - 30. * z <= y && r.y1 + 20. * z > y),
+                    "{z}%, {what}: a row (or its group's gap) covers y{y}: {built:?}"
+                );
+            }
+        };
+        assert!(n > 20, "the editor lists {n} shortcuts");
+        check(cx, "opened");
+        let centre = bounds(cx, &fx, "kb-list").unwrap().center();
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_event(
+            gpui_kit::ScrollEvent {
+                position: centre,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-1e6))),
+                ..Default::default()
+            },
+        );
+        settle(cx, &fx);
+        check(cx, "wheeled to the end");
+        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_event(
+            gpui_kit::ScrollEvent {
+                position: centre,
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(1e6))),
+                ..Default::default()
+            },
+        );
+        settle(cx, &fx);
     }
 }

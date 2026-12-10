@@ -44,6 +44,27 @@ pub struct BuiltIn {
     pub activate: fn(&mut Registry<Handler>, &str),
 }
 
+/// Each built-in's manifest (`src/lib/plugins/<id>/index.ts`): the shell
+/// shows the plugin's own `description`, read from it (`PX3-N1`).
+pub mod manifest {
+    pub const DEMO: &str = include_str!("../../../../../src/lib/plugins/demo/index.ts");
+    pub const NANO_BANANA: &str =
+        include_str!("../../../../../src/lib/plugins/nano-banana/index.ts");
+    pub const AI_RENAME: &str = include_str!("../../../../../src/lib/plugins/ai-rename/index.ts");
+    pub const AI_ORGANIZE: &str =
+        include_str!("../../../../../src/lib/plugins/ai-organize/index.ts");
+    pub const THEME_FROM_IMAGE: &str =
+        include_str!("../../../../../src/lib/plugins/theme-from-image/index.ts");
+    pub const UPSCALE: &str = include_str!("../../../../../src/lib/plugins/upscale/index.ts");
+}
+
+/// A manifest's top-level `description` (empty when it cannot be read as
+/// one plain literal; `tests/ui_plugins_dialog.rs` holds each to the
+/// WebView's words).
+fn described(source: &'static str) -> &'static str {
+    contributions::manifest_field(source, "", "description").unwrap_or_default()
+}
+
 /// The built-in plugins, in the WebView's plugin-list order
 /// (`plugins/registry.svelte.ts`) minus those not ported (AI Columns).
 /// Their list position orders menus (#782).
@@ -52,44 +73,42 @@ pub fn built_ins() -> Vec<BuiltIn> {
         BuiltIn {
             id: "demo",
             name: "Demo Plugin",
-            description: "Shows how plugins add commands and context-menu items.",
+            description: described(manifest::DEMO),
             enabled_by_default: false,
             activate: activate_demo,
         },
         BuiltIn {
             id: "nano-banana",
             name: "Nano Banana",
-            description:
-                "AI image editing with Gemini — right-click an image to edit it with a text prompt.",
+            description: described(manifest::NANO_BANANA),
             enabled_by_default: true,
             activate: crate::ui::image_jobs::activate_nano_banana,
         },
         BuiltIn {
             id: "ai-rename",
             name: "AI Rename",
-            description: "Suggests file names with the default language model.",
+            description: described(manifest::AI_RENAME),
             enabled_by_default: true,
             activate: crate::ui::ai::activate_rename,
         },
         BuiltIn {
             id: "ai-organize",
             name: "AI Organize",
-            description:
-                "Suggests a destination folder for a file with the default language model.",
+            description: described(manifest::AI_ORGANIZE),
             enabled_by_default: true,
             activate: crate::ui::ai::activate_organize,
         },
         BuiltIn {
             id: "theme-from-image",
             name: "Theme from Image",
-            description: "Generate an app theme from any image's dominant colors",
+            description: described(manifest::THEME_FROM_IMAGE),
             enabled_by_default: true,
             activate: activate_theme_from_image,
         },
         BuiltIn {
             id: "upscale",
             name: "Upscale",
-            description: "AI image upscaling with SeedVR2 on fal.ai — right-click an image to increase its resolution.",
+            description: described(manifest::UPSCALE),
             enabled_by_default: true,
             activate: crate::ui::image_jobs::activate_upscale,
         },
@@ -136,7 +155,7 @@ impl Host {
 /// `sectionVisible`).
 pub fn settings_terms() -> &'static [&'static str] {
     static TERMS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
-        use crate::ui::plugins_dialog::{RENAME_COUNT, RENAME_INLINE};
+        use crate::ui::plugin_keys::{rename_count, rename_inline};
         let mut terms: Vec<&'static str> = built_ins()
             .into_iter()
             .flat_map(|p| [p.name, p.description])
@@ -145,10 +164,10 @@ pub fn settings_terms() -> &'static [&'static str] {
             terms.extend([title, label, help]);
         }
         terms.extend([
-            RENAME_COUNT.0,
-            RENAME_COUNT.1,
-            RENAME_INLINE.0,
-            RENAME_INLINE.1,
+            rename_count().0,
+            rename_count().1,
+            rename_inline().0,
+            rename_inline().1,
         ]);
         terms
     });

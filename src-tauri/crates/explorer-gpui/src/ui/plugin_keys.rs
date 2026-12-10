@@ -15,7 +15,8 @@ use crate::model::ai::Secret;
 use crate::model::image_jobs::KeyedPlugin;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField};
-use crate::ui::settings::text_button;
+use crate::ui::plugins_dialog::row;
+use crate::ui::settings::{text_button, toggle};
 use crate::ui::theme::Tokens;
 
 /// The key rows, in the WebView's section order: plugin, section title,
@@ -47,6 +48,26 @@ pub const KEY_ROWS: [(KeyedPlugin, &str, &str, &str); 4] = [
     ),
 ];
 
+/// AI Rename's section rows after its key (`ai-rename/index.ts:157-171`):
+/// label and help, the help read from the manifest (`PX3-N2`).
+pub fn rename_count() -> (&'static str, &'static str) {
+    manifest_row("Number of suggestions")
+}
+
+pub fn rename_inline() -> (&'static str, &'static str) {
+    manifest_row("Inline rename autocomplete")
+}
+
+fn manifest_row(label: &'static str) -> (&'static str, &'static str) {
+    let anchor = format!("label: \"{label}\"");
+    let help = crate::domain::contributions::manifest_field(
+        crate::ui::plugins::manifest::AI_RENAME,
+        &anchor,
+        "description",
+    );
+    (label, help.unwrap_or_default())
+}
+
 /// One key row: its plugin, label, help and whether a key is stored
 /// (`None` until read).
 struct KeyRow {
@@ -61,6 +82,8 @@ struct KeyRow {
 pub struct PluginKeysView {
     rows: Vec<KeyRow>,
     error: Option<String>,
+    /// AI Rename's rows read the store and the plugin's switch.
+    _store: Subscription,
 }
 
 impl PluginKeysView {
@@ -81,7 +104,12 @@ impl PluginKeysView {
                 stored: None,
             })
             .collect();
-        let mut view = Self { rows, error: None };
+        let store = cx.observe_global::<AppState>(|_, cx| cx.notify());
+        let mut view = Self {
+            rows,
+            error: None,
+            _store: store,
+        };
         view.read_keys(cx);
         view
     }
@@ -150,10 +178,90 @@ impl PluginKeysView {
     }
 }
 
+/// AI Rename's "Number of suggestions" (a stepper where the WebView has a
+/// `select`, 1 to 5) and "Inline rename autocomplete" rows, while the
+/// plugin is on (the WebView registers its section on activation).
+fn rename_rows(tk: &Tokens, cx: &mut Context<PluginKeysView>) -> Vec<AnyElement> {
+    let state = AppState::get(cx);
+    if !crate::ui::plugins::built_ins()
+        .iter()
+        .find(|p| p.id == "ai-rename")
+        .is_some_and(|p| crate::ui::plugins::is_enabled(p, cx))
+    {
+        return Vec::new();
+    }
+    let count = state
+        .store
+        .ai_rename_count
+        .unwrap_or(crate::domain::ai_suggest::DEFAULT_RENAME_COUNT)
+        .clamp(1, 5);
+    let inline = state.store.ai_rename_inline != Some(false);
+    let (count_label, count_help) = rename_count();
+    let (inline_label, inline_help) = rename_inline();
+    vec![
+        row(
+            "ai-rename-count".into(),
+            count_label.into(),
+            count_help.into(),
+            tk,
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(tk.px(6.))
+                .child(
+                    text_button("ai-rename-count-less", "\u{2212}", tk)
+                        .test_support()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            AppState::update_store(cx, |s| {
+                                s.ai_rename_count = Some(count.saturating_sub(1).max(1))
+                            });
+                        })),
+                )
+                .child(
+                    div()
+                        .id("ai-rename-count-value")
+                        .test_support()
+                        .w(tk.px(20.))
+                        .flex()
+                        .justify_center()
+                        .child(count.to_string().test_text(count.to_string())),
+                )
+                .child(
+                    text_button("ai-rename-count-more", "+", tk)
+                        .test_support()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            AppState::update_store(cx, |s| {
+                                s.ai_rename_count = Some((count + 1).min(5))
+                            });
+                        })),
+                ),
+        )
+        .into_any_element(),
+        row(
+            "ai-rename-inline".into(),
+            inline_label.into(),
+            inline_help.into(),
+            tk,
+        )
+        .child(
+            toggle("ai-rename-inline-toggle".into(), inline, tk)
+                .test_support()
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    AppState::update_store(cx, |s| s.ai_rename_inline = inline.then_some(false));
+                })),
+        )
+        .into_any_element(),
+    ]
+}
+
 impl Render for PluginKeysView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let rows = self.rows.iter().map(|r| {
+        let rename = rename_rows(&tk, cx);
+        let mut rename = Some(rename);
+        let rows = self.rows.iter().flat_map(|r| {
             let id = r.kind.id();
             let kind = r.kind;
             let state = match r.stored {
@@ -161,7 +269,7 @@ impl Render for PluginKeysView {
                 Some(false) => "Not set",
                 None => "",
             };
-            div()
+            let key = div()
                 .id(SharedString::from(format!("plugin-key-{id}")))
                 .w_full()
                 .flex()
@@ -239,6 +347,14 @@ impl Render for PluginKeysView {
                         ),
                 )
                 .test_support()
+                .into_any_element();
+            // AI Rename's section continues under its key (`PX3-N2`).
+            let more = if r.kind == KeyedPlugin::AiRename {
+                rename.take().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            std::iter::once(key).chain(more)
         });
         div()
             .id("plugin-keys")

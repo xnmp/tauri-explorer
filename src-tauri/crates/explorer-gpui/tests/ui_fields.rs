@@ -67,8 +67,10 @@ fn css_height(field: Field, rows: usize) -> f32 {
         (Field::SettingsSearch, _) => 10. + normal(13.) + 2.,
         // `.search-input`: 8px 12px (`KeybindingsSettings.svelte:354`).
         (Field::KeybindingsSearch, _) => 16. + normal(13.) + 2.,
-        // `.plugins-search`: 6px 8px (`PluginsDialog.svelte:49`).
-        (Field::PluginsSearch, _) => 12. + normal(13.) + 2.,
+        // `.plugins-search`: 6px 8px and `font: inherit`, so the page's
+        // `line-height: 1.5` (`PluginsDialog.svelte:49`): 6 + 19.5 + 6 and
+        // 1px edges, 33.5px (the WebView's 46px at 140%, `PX2-N16`).
+        (Field::PluginsSearch, _) => 33.5,
     }
 }
 

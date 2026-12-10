@@ -531,6 +531,23 @@ impl WorkspaceView {
         })
     }
 
+    /// The address field's text line while it is being edited, in window
+    /// px: the selection's and the caret's height (`PX3-N6`).
+    pub fn address_line_height(&self, cx: &App) -> Option<Pixels> {
+        self.address
+            .as_ref()
+            .and_then(|(input, _)| input.read(cx).line_height())
+    }
+
+    /// How far the address field's caret sits from the field's left edge,
+    /// in window px (the typed text's advance with the caret at its end).
+    pub fn address_caret_x(&self, cx: &App) -> Option<Pixels> {
+        self.address.as_ref().and_then(|(input, _)| {
+            let g = input.read(cx).prepaint_caret_geometry()?;
+            Some(g.cursor_bounds().left() - g.input_bounds().left())
+        })
+    }
+
     /// The filter bar's text while it is open.
     pub fn filter_field(&self, cx: &App) -> Option<String> {
         self.filter

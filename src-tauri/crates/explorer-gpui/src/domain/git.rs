@@ -722,6 +722,36 @@ pub fn scm_tree_rows(
     out
 }
 
+/// `.section-header` and `.row`: 22px each (`ScmSection.svelte`).
+pub const SCM_LINE: f32 = 22.;
+/// `.row-list { padding: 0 4px 4px }`: the space each list (the section's,
+/// and in the tree view every expanded folder's nested `.tree-list`, which
+/// takes `.row-list`'s padding since that rule comes later) leaves under
+/// its last line.
+pub const SCM_LIST_END: f32 = 4.;
+
+/// The heights of an SCM section's lines in design px, its header first
+/// and then one per row at `depths` (all 0 in the flat list), each with
+/// the space of the lists that end under it: a row closes one list for
+/// every level the next row climbs, and the last row closes its own and
+/// every enclosing one, the section's own included. An expanded section
+/// with no rows still draws its empty list's 4px; a collapsed one is its
+/// header alone.
+pub fn scm_section_heights(expanded: bool, depths: &[usize]) -> Vec<f32> {
+    if !expanded {
+        return vec![SCM_LINE];
+    }
+    let header = SCM_LINE + if depths.is_empty() { SCM_LIST_END } else { 0. };
+    let rows = depths.iter().enumerate().map(|(i, &depth)| {
+        let closed = match depths.get(i + 1) {
+            Some(&next) => depth.saturating_sub(next),
+            None => depth + 1,
+        };
+        SCM_LINE + SCM_LIST_END * closed as f32
+    });
+    std::iter::once(header).chain(rows).collect()
+}
+
 #[cfg(test)]
 mod scm_tree_tests {
     use std::collections::HashSet;
@@ -749,6 +779,30 @@ mod scm_tree_tests {
                 ScmTreeRow::File { depth, entry } => format!("{depth}:{}", entry.path),
             })
             .collect()
+    }
+
+    #[test]
+    fn scm_lines_leave_each_ending_lists_padding_under_them() {
+        // Collapsed: the header alone; expanded with no rows: its empty
+        // list's 4px under the header.
+        assert_eq!(scm_section_heights(false, &[0, 1]), vec![22.]);
+        assert_eq!(scm_section_heights(true, &[]), vec![26.]);
+        // Flat: the list ends under the last row.
+        assert_eq!(
+            scm_section_heights(true, &[0, 0, 0]),
+            vec![22., 22., 22., 26.]
+        );
+        // src/ (src/App.svelte, src/lib/ (index.css)), README.md: the lib
+        // and src lists end under index.css, the section's under README.
+        assert_eq!(
+            scm_section_heights(true, &[0, 1, 1, 2, 0]),
+            vec![22., 22., 22., 22., 30., 26.]
+        );
+        // A tree ending three levels deep closes all four lists.
+        assert_eq!(
+            scm_section_heights(true, &[0, 1, 2, 3]),
+            vec![22., 22., 22., 22., 38.]
+        );
     }
 
     #[test]

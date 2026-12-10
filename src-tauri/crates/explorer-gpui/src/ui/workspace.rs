@@ -1532,7 +1532,11 @@ impl WorkspaceView {
             }
             TogglePreviewPane => {
                 AppState::update_settings(cx, |s| s.show_preview_pane = !s.show_preview_pane);
-                self.focus_active(window, cx);
+                // Focus anywhere in the pane stays (Space on its section
+                // stop); focus the preview held, or none, goes to the list.
+                if !self.active_pane().read(cx).holds_focus(window, cx) {
+                    self.focus_active(window, cx);
+                }
             }
             TogglePreviewInfo => {
                 AppState::update_settings(cx, |s| s.show_preview_info = !s.show_preview_info)

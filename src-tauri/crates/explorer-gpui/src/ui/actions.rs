@@ -54,13 +54,12 @@ pub fn is_file_list_scoped(id: CommandId) -> bool {
 }
 
 /// The key context `id`'s binding lives in. Space toggles the preview from
-/// the list only (it types a space in inputs and continues a type-ahead),
-/// though the command itself is window-level: the pane lets it bubble
-/// unless a type-ahead is running.
+/// anywhere in the pane but a field (where it types), a keyed control
+/// (whose press it is) and the commit graph, as the WebView's window-level
+/// command does; the list lets it bubble unless a type-ahead is running,
+/// which it continues.
 pub fn context(id: CommandId) -> &'static str {
-    if id == CommandId::TogglePreviewPane {
-        FILE_LIST
-    } else if is_file_list_scoped(id) {
+    if is_file_list_scoped(id) || id == CommandId::TogglePreviewPane {
         PANE
     } else if is_git_graph_scoped(id) {
         GIT_GRAPH

@@ -2685,6 +2685,65 @@ fn a_one_column_tiles_pane_keeps_its_pitch_while_naming_a_new_folder(cx: &mut Te
     }
 }
 
+/// Review round 5: Space on the pane's section stop runs the window's
+/// Toggle Preview (`<section tabindex="0">` is no native button, so
+/// `isNativeControlActivation` leaves it to the command), while on a
+/// navigation button Space stays the button's press and on the list the
+/// list's own key.
+#[gpui_kit::test]
+fn space_on_the_section_stop_toggles_the_preview_and_a_button_keeps_it(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir_all(root.join("sub")).unwrap();
+            fs::write(root.join("sub/a.txt"), "x").unwrap();
+        },
+        (1100., 700.),
+        |s| s.show_preview_pane = false,
+    );
+    let shown =
+        |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_preview_pane);
+    let p = pane(cx, &fx);
+    let at = |cx: &mut TestAppContext| p.read_with(cx, |p, _| p.state.path().to_string());
+    let sub = s(&fx.root.join("sub"));
+    p.update(cx, |p, cx| p.navigate(&sub, cx));
+    settle(cx, &fx);
+    let first = entry(cx, &fx, "sub/a.txt").expect("drawn");
+    click(cx, &fx, first.center());
+    // The list: Space toggles the preview.
+    keys(cx, &fx, "space");
+    assert!(shown(cx), "from the list");
+    keys(cx, &fx, "space");
+    assert!(!shown(cx));
+    // The section stop (Tab: the sidebar's handle, then the section).
+    keys(cx, &fx, "tab tab");
+    assert!(with_window(cx, &fx, {
+        let p = p.clone();
+        move |w, cx| p.read(cx).section_stop().is_focused(w)
+    }));
+    keys(cx, &fx, "space");
+    assert!(shown(cx), "Space on the section stop toggled the preview");
+    keys(cx, &fx, "space");
+    assert!(!shown(cx), "and back");
+    assert!(
+        with_window(cx, &fx, {
+            let p = p.clone();
+            move |w, cx| p.read(cx).section_stop().is_focused(w)
+        }),
+        "the section keeps the keyboard"
+    );
+    // Back: Space is the button's press, not the command.
+    keys(cx, &fx, "tab");
+    assert!(with_window(cx, &fx, {
+        let p = p.clone();
+        move |w, cx| p.read(cx).nav_focus(0).is_focused(w)
+    }));
+    key_event(cx, &fx, true, "space", false);
+    key_event(cx, &fx, false, "space", false);
+    assert!(!shown(cx), "the button kept Space");
+    assert_eq!(at(cx), s(&fx.root), "Space pressed Back");
+}
+
 /// Review round 4: the create tile is a `.tile-item` inside the tile
 /// surface, so `.tile-surface :global(.tile-item)` (0,3,0) beats
 /// `.tile-inline-new-folder` (0,2,0) wherever they conflict: no accent

@@ -48,6 +48,7 @@ use crate::ui::theme::{self, Tokens};
 use crate::ui::theme_picker::Kind as ThemePickerKind;
 
 mod ai_filter;
+mod history_menu;
 mod notices;
 mod tabs;
 mod terminal_dock;
@@ -68,6 +69,9 @@ struct NavMeasure {
     /// The whole bar: its buttons hide in a narrow one
     /// (`paths::nav_controls_fit`, a container query per bar).
     nav: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Back's and Forward's bounds: the history popup hangs below the one
+    /// right-clicked.
+    history_anchors: std::rc::Rc<std::cell::Cell<[Option<Bounds<Pixels>>; 2]>>,
 }
 
 impl Default for NavMeasure {
@@ -75,6 +79,7 @@ impl Default for NavMeasure {
         Self {
             crumbs: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             nav: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            history_anchors: Default::default(),
         }
     }
 }
@@ -243,6 +248,8 @@ pub struct WorkspaceView {
     pub(crate) sidebar_resize: sidebar::SidebarResize,
     /// Tab strip measurements, scroll, search and the tab drag.
     tabs: tabs::TabStrip,
+    /// The Back/Forward history popup, while open.
+    history_menu: Option<history_menu::HistoryMenu>,
     /// The toasts on screen (`ToastOverlay.svelte`).
     toasts: Toasts,
     /// The crash report the notice banner offers.
@@ -356,6 +363,7 @@ impl WorkspaceView {
                     cx.notify();
                     // `WindowTabMenu.svelte`: `onblur={onClose}`.
                     this.close_tab_menu(window, cx);
+                    this.close_history_menu(window, cx);
                     end_pending_chord(window, cx);
                 }
             }),
@@ -363,6 +371,7 @@ impl WorkspaceView {
             cx.observe_window_bounds(window, |this, window, cx| {
                 // `onresize={onClose}`.
                 this.close_tab_menu(window, cx);
+                this.close_history_menu(window, cx);
                 let viewport = window.viewport_size();
                 this.preview
                     .update(cx, |p, cx| p.viewport_changed(viewport, cx));
@@ -407,6 +416,7 @@ impl WorkspaceView {
             sidebar_resize: sidebar::SidebarResize::new(cx),
             tabs: Default::default(),
             toasts: Default::default(),
+            history_menu: None,
             notice: None,
             integrated_title_bar,
             terminal: terminal_dock::TerminalDock::default(),
@@ -2871,6 +2881,11 @@ impl WorkspaceView {
                       cmd: CommandId,
                       cx: &mut Context<Self>| {
             let hover = tk.c(|t| t.hover);
+            let history_slot = match cmd {
+                CommandId::GoBack => Some(0),
+                CommandId::GoForward => Some(1),
+                _ => None,
+            };
             let stop = &stops[match cmd {
                 CommandId::GoBack => 0,
                 CommandId::GoForward => 1,
@@ -2942,6 +2957,33 @@ impl WorkspaceView {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
                 })
                 .opacity(if enabled { 1.0 } else { 0.4 })
+                // Right-clicking Back or Forward, even at the end of the
+                // history, opens the history popup below it.
+                .when_some(history_slot, |d, slot| {
+                    let anchors = measure.history_anchors.clone();
+                    let held = anchors.clone();
+                    d.child(
+                        canvas(
+                            move |bounds, _, _| {
+                                let mut all = anchors.get();
+                                all[slot] = Some(bounds);
+                                anchors.set(all);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, w, cx| {
+                            if let Some(at) = held.get()[slot] {
+                                cx.stop_propagation();
+                                this.open_history_menu(pane_id, at, w, cx);
+                            }
+                        }),
+                    )
+                })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
                     if crate::ui::pointer_click(e) {
@@ -3608,6 +3650,7 @@ impl Render for WorkspaceView {
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let notice = self.render_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, window, cx);
+        let history_menu = self.render_history_menu(&tk, window, cx);
         let jobs = crate::ui::jobs::render(
             &tk,
             self.jobs.model.rows(AppState::clock_ms(cx)),
@@ -3813,6 +3856,7 @@ impl Render for WorkspaceView {
             .children(notice.map(|n| deferred(n).with_priority(3)))
             .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))
+            .children(history_menu)
     }
 }
 

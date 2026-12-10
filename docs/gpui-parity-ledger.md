@@ -387,7 +387,7 @@ all: plugin file views in the View section and lineage options (ADR 0033,
 | `window-tab-drag-lifetime.spec.ts` | Ported | tests/ui_tabs.rs a_release_reorders_and_a_still_press_is_a_click, escape_cancels_a_drag_and_the_later_release_does_nothing, a_new_press_replaces_the_drag_and_another_button_cancels, closing_tabs_under_a_drag_ends_it (the strip's unmount: a changed tab count or a hidden row ends the drag) |
 | `window-tab-drag-polish.spec.ts` | Ported | tests/ui_tabs.rs dragging_a_tab_moves_the_others_aside_then_drops_it_there (live displacement, dimmed placeholder, ghost with icon), escape_cancels_a_drag_and_the_later_release_does_nothing, the_tab_menu_closes_others_to_the_right_duplicates_and_reopens, closing_the_active_middle_tab_activates_its_right_neighbour; the drop glide is not animated |
 | `window-title.spec.ts` | Ported | Title is "{folder} - Tauri Explorer", per window (ui_windows::each_window_title_follows_its_own_folder) |
-| `windows-fixes.spec.ts` | Partial | Back/Forward exist; no history popup menu; List sort rule unverified |
+| `windows-fixes.spec.ts` | Partial | right_clicking_back_lists_the_history_and_a_row_jumps, list_and_tiles_always_sort_by_name (batch NV); empty-folder context menu and drive-removed state unverified |
 | `zip-preview.spec.ts` | Ported | folders_and_zips_list_children_under_a_collapsed_root (folder-list format, single-root and chain descent) |
 | `zoom-positioning.spec.ts` | Partial | Zoom exists; overlay positioning under zoom unverified |
 

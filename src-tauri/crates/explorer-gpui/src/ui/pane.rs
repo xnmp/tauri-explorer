@@ -1071,6 +1071,19 @@ impl PaneView {
         }
     }
 
+    /// A history popup row: straight to that slot, as Back or Forward
+    /// would (no auto-enter; a vanished folder falls back to its parent).
+    pub fn go_to_history(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.descent = None;
+        self.cancel_edit();
+        if let Some(r) = self.state.go_to_history(index) {
+            explorer_platform::recent_actions::record("nav:history");
+            FocusRing::apply(self.client, RowFocusRing::row_refocused, cx);
+            cx.emit(PaneEvent::Navigated(r.path.clone()));
+            self.load(r, LoadOrigin::History, cx);
+        }
+    }
+
     pub fn up(&mut self, cx: &mut Context<Self>) {
         self.descent = None;
         let from = self.state.path().to_string();
@@ -1210,7 +1223,7 @@ impl PaneView {
             self.resize_origin = None;
             self.column_widths = Column::ALL.map(Column::default_width);
         }
-        self.state.view = view;
+        self.state.set_view(view);
         AppState::update_settings(cx, |s| s.set_view_mode(view));
         self.sync_peek(cx);
         self.reveal_cursor();

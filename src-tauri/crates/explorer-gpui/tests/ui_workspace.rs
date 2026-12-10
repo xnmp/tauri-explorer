@@ -4364,3 +4364,109 @@ fn going_to_the_folder_shown_selects_its_first_entry_again(cx: &mut TestAppConte
     settle(cx, &fx);
     assert_eq!(selected(cx, &fx), ["zeta.md"], "a newer choice wins");
 }
+
+/// `windows-fixes.spec.ts`: List and Tiles have no sort headers, so they
+/// list by name, ascending, whatever the folder's Details sort; Details
+/// keeps its own.
+#[gpui_kit::test]
+fn list_and_tiles_always_sort_by_name(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    run(cx, &fx, CommandId::SortByName);
+    assert_eq!(names(cx, &fx), ["beta", "alpha", "zeta.md", "notes.txt"]);
+    for view in [CommandId::ViewList, CommandId::ViewTiles] {
+        run(cx, &fx, view);
+        assert_eq!(
+            names(cx, &fx),
+            ["alpha", "beta", "notes.txt", "zeta.md"],
+            "{view:?}"
+        );
+    }
+    run(cx, &fx, CommandId::ViewDetails);
+    assert_eq!(names(cx, &fx), ["beta", "alpha", "zeta.md", "notes.txt"]);
+}
+
+/// `windows-fixes.spec.ts`: right-clicking Back lists the pane's whole
+/// history newest first with the current slot checked; a row jumps there
+/// and the history keeps its slots (`NavigationHistoryMenu.svelte`).
+#[gpui_kit::test]
+fn right_clicking_back_lists_the_history_and_a_row_jumps(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (alpha, inner) = (fx.root.join("alpha"), fx.root.join("alpha/inner"));
+    fs::create_dir(&inner).unwrap();
+    for p in [&alpha, &inner] {
+        let p = s(p);
+        fx.ws.update(cx, |ws, cx| ws.navigate_active(&p, cx));
+        settle(cx, &fx);
+    }
+    with_window(cx, &fx, |w, cx| w.right_click("back", cx));
+    settle(cx, &fx);
+    assert!(fx.ws.read_with(cx, |ws, _| ws.history_menu_open()));
+    let rows = texts_in(cx, &fx, "history-menu");
+    let root_name = explorer_gpui::domain::paths::basename(&s(&fx.root)).to_string();
+    let named: Vec<&String> = rows
+        .iter()
+        .filter(|t| ["inner", "alpha", root_name.as_str()].contains(&t.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        ["inner", "alpha", &root_name],
+        "newest first: {rows:?}"
+    );
+    let checked = with_window(cx, &fx, |w, _| {
+        w.within(ElementId::from(("history-item", 2usize)))
+            .try_find("history-check")
+            .is_some()
+    });
+    assert!(checked, "the current slot is checked");
+    // Each row spans the menu; the menu stays inside the window.
+    let surface = with_window(cx, &fx, |w, _| {
+        let menu = common::layout::Rect::of(w.find("history-menu").bounds());
+        common::layout::collect(
+            w,
+            "history menu",
+            &["history-menu"],
+            menu,
+            common::layout::Axis::Y,
+            |id| {
+                if id.starts_with("history-item") {
+                    Some(common::layout::Role::Item)
+                } else if id == "history-check" {
+                    Some(common::layout::Role::Part)
+                } else {
+                    None
+                }
+            },
+        )
+    });
+    assert_eq!(
+        surface
+            .nodes
+            .iter()
+            .filter(|n| n.role == common::layout::Role::Item)
+            .count(),
+        3
+    );
+    common::layout::assert_clean(&surface, "history menu");
+    let (menu, window) = with_window(cx, &fx, |w, _| {
+        (w.find("history-menu").bounds(), w.viewport_size())
+    });
+    for i in 0..3usize {
+        let row = with_window(cx, &fx, |w, _| {
+            w.find(ElementId::from(("history-item", i))).bounds()
+        });
+        assert!(
+            near(row.size.width, menu.size.width - px(10.), 1.0),
+            "row {i} spans the menu: {row:?} in {menu:?}"
+        );
+    }
+    assert!(menu.right() <= window.width && menu.left() >= px(0.));
+    with_window(cx, &fx, |w, cx| {
+        w.click(ElementId::from(("history-item", 0usize)), cx)
+    });
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root), "jumped to the oldest slot");
+    assert!(!fx.ws.read_with(cx, |ws, _| ws.history_menu_open()));
+    keys(cx, &fx, "ctrl-alt-right");
+    assert_eq!(path(cx, &fx), s(&alpha), "the later slots remain");
+}

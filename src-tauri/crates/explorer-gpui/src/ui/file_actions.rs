@@ -91,6 +91,42 @@ pub fn open_terminal(folder: String, window: &Window, cx: &mut App) {
     .detach();
 }
 
+/// Opens the operating system's own Recycle Bin view (`openRecycleBin`,
+/// the Trash view's "Open in System File Manager", KIT-B-R1).
+pub type RecycleBinOpener = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<(), String>>>;
+
+/// The shell has no Recycle Bin launcher yet: the platform's is still the
+/// Tauri app's `system::open_recycle_bin` (`src-tauri/src/system.rs`:
+/// Windows `shell:RecycleBinFolder`, macOS `~/.Trash`, Linux FileManager1
+/// and then a registered graphical file manager, never `gio`/`xdg-open`,
+/// R:files-08/09). Until it moves to `explorer-platform` (#2023) the app
+/// installs this one too, and choosing the item says so; tests record.
+pub fn refusing_recycle_bin() -> RecycleBinOpener {
+    Rc::new(|| {
+        Box::pin(async { Err("the system Recycle Bin is not opened from this build yet".into()) })
+    })
+}
+
+/// "Open in System File Manager" (`openRecycleBinWithFeedback`): a
+/// failure is an error toast in the window that asked.
+pub fn open_recycle_bin(window: &Window, cx: &mut App) {
+    let client = crate::ui::mutations::session(window, cx).client;
+    let work = (AppState::get(cx).recycle_bin)();
+    cx.spawn(async move |cx| {
+        if let Err(e) = work.await {
+            cx.update(|cx| {
+                toast(
+                    client,
+                    ToastKind::Error,
+                    format!("Could not open Recycle Bin: {e}"),
+                    cx,
+                )
+            });
+        }
+    })
+    .detach();
+}
+
 /// `PARTIAL_NOTICE_MS`: a partial wallpaper change's notice lingers.
 const PARTIAL_NOTICE_MS: u64 = 8000;
 

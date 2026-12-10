@@ -227,6 +227,10 @@ pub struct AppState {
     /// Opens the user's terminal at a folder: the platform's launcher in the
     /// app, one that refuses otherwise; tests record instead.
     pub terminal: crate::ui::file_actions::TerminalLauncher,
+    /// Opens the system's Recycle Bin view ("Open in System File Manager"
+    /// in the bin's background menu): refusing until the platform has a
+    /// launcher (`file_actions::refusing_recycle_bin`); tests record.
+    pub recycle_bin: crate::ui::file_actions::RecycleBinOpener,
     pub(crate) job_controls: crate::ui::jobs::Controls,
     pub(crate) jobs_ticking: bool,
     /// The colour themes: the bundled ones and the user's
@@ -580,6 +584,7 @@ impl AppState {
             folder_views,
             wallpaper: crate::ui::file_actions::refusing_wallpaper(),
             terminal: crate::ui::file_actions::refusing_terminal(),
+            recycle_bin: crate::ui::file_actions::refusing_recycle_bin(),
             job_controls: Default::default(),
             jobs_ticking: false,
             themes: Default::default(),

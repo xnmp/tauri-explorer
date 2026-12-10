@@ -2934,10 +2934,17 @@ impl PaneView {
 
     /// Shift+F10: the menu opens under the cursor row, as a browser opens
     /// it at the focused row; with that row out of view, at the list's
-    /// top-left.
+    /// top-left. In the Recycle Bin (KIT-B-R3) it is WebKit's keyboard
+    /// anchor for the focused row exactly (`EventHandler::
+    /// sendContextMenuEventForKey`: the focused element's box, its left
+    /// and 1px above its bottom), the row's own box being the WebView's
+    /// `.file-item`.
     fn open_file_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tk = Tokens::get(cx);
         let at = match self.cursor_row.get() {
+            Some(row) if self.in_bin() => {
+                point(row.left() + tk.px(bin::ROW_INSET), row.bottom() - px(1.))
+            }
             Some(row) => point(row.left() + tk.px(DETAILS_INSET), row.bottom()),
             None => {
                 let list = self.list_bounds.get();

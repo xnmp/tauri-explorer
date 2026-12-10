@@ -8,6 +8,7 @@
 //! lists it again.
 
 use explorer_core::DirArena;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -30,16 +31,24 @@ use crate::ui::theme::Tokens;
 pub enum BinAction {
     Restore,
     DeletePermanently,
+    /// The background menu's "Open in System File Manager".
+    OpenSystemView,
 }
 
 /// The Recycle Bin's menu for `selected` (`ContextMenu.svelte` in the
 /// Trash, which lists only the Trash's contributed actions,
 /// `state/trash-location.ts`): Restore when every selected item has a
-/// recorded origin, then Permanently Delete…; nothing for no selection
-/// (the WebView's "Open in System File Manager" is not ported).
+/// recorded origin, then Permanently Delete…; with no selection (a press
+/// off the rows) only "Open in System File Manager" (`trash.open-system`).
 pub fn bin_menu_entries(selected: &[TrashEntry]) -> Vec<MenuEntry<MenuCommand>> {
     if selected.is_empty() {
-        return Vec::new();
+        return vec![MenuEntry::Item(
+            MenuItem::new(
+                "Open in System File Manager",
+                MenuCommand::Dispatch(Dispatch::new(BinAction::OpenSystemView)),
+            )
+            .icon("menu-trash-open-system"),
+        )];
     }
     let restorable = selected.iter().all(|e| e.original_path.is_some());
     let restore = restorable.then(|| {
@@ -62,6 +71,9 @@ pub fn bin_menu_entries(selected: &[TrashEntry]) -> Vec<MenuEntry<MenuCommand>> 
         )))
         .collect()
 }
+
+/// The bin's rows sit this far inside the list on each side.
+pub(super) const ROW_INSET: f32 = 8.0;
 
 const COLUMNS: [(Column, &str); 4] = [
     (Column::Name, "Name"),
@@ -235,8 +247,8 @@ impl PaneView {
     }
 
     /// Opens the Recycle Bin's menu for its selection at `at` (window
-    /// coordinates), in the file menu's look; nothing opens without a
-    /// selection.
+    /// coordinates), in the file menu's look: the background menu without
+    /// a selection.
     pub(super) fn open_bin_menu(
         &mut self,
         at: Point<Pixels>,
@@ -245,9 +257,6 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) {
         let entries = bin_menu_entries(&self.bin.selected());
-        if entries.is_empty() {
-            return;
-        }
         let target = self.focus.clone();
         let menu =
             cx.new(|cx| FileMenu::styled(entries, MenuStyle::Context, target, from_keyboard, cx));
@@ -263,6 +272,7 @@ impl PaneView {
         match action {
             BinAction::Restore => self.restore_selected(window, cx),
             BinAction::DeletePermanently => self.request_purge(window, cx),
+            BinAction::OpenSystemView => crate::ui::file_actions::open_recycle_bin(window, cx),
         }
     }
 
@@ -379,16 +389,38 @@ impl PaneView {
             .pt(tk.px(4.))
             .into_any_element()
         };
+        // A right press off the rows, under the header, clears the
+        // selection and opens the Trash's background menu
+        // (`handleBackgroundContextMenu`, KIT-B-R1): only "Open in System
+        // File Manager". A row's own press stops before this.
+        let body = div()
+            .id("bin-body")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    cx.emit(PaneEvent::Activated);
+                    this.focus.focus(window, cx);
+                    this.bin.selection.clear();
+                    this.open_bin_menu(e.position, false, window, cx);
+                    cx.notify();
+                }),
+            )
+            .child(body);
         div()
             .id("bin")
             .test_support()
             .size_full()
             .flex()
             .flex_col()
-            // A right press off the rows clears the selection
-            // (`handleBackgroundContextMenu`) and opens no menu: the
-            // Trash's background menu holds only "Open in System File
-            // Manager", not ported. The file menu never opens here.
+            // A right press on the toolbar or header clears the selection
+            // and opens no menu. The file menu never opens here.
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -473,6 +505,12 @@ impl PaneView {
                 };
                 let cells = [entry.name.clone(), location, deleted, size];
                 let hover = tk.c(|t| t.hover);
+                // The cursor row's painted box anchors Shift+F10's menu
+                // (KIT-B-R3), as for a file-list row: its inset holder's,
+                // whose box has no border (`on_prepaint` measures inside
+                // one, and the row has its 3px selection edge).
+                let cursor_slot = (self.bin.selection.cursor() == Some(id.as_str()))
+                    .then(|| self.cursor_row.clone());
                 let row = div()
                     .id(SharedString::from(format!("bin-row-{id}")))
                     .test_support()
@@ -559,7 +597,16 @@ impl PaneView {
                 });
                 // The inset sits outside the row, so the row (and its
                 // selection) spans the list as a Details row does.
-                Some(div().w_full().px(tk.px(8.)).child(row).into_any_element())
+                Some(
+                    div()
+                        .w_full()
+                        .px(tk.px(ROW_INSET))
+                        .child(row)
+                        .when_some(cursor_slot, |d, slot| {
+                            d.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)))
+                        })
+                        .into_any_element(),
+                )
             })
             .collect()
     }
@@ -742,13 +789,20 @@ mod tests {
     }
 
     /// `ContextMenu.svelte`'s trash scope: Restore only when every selected
-    /// entry knows where it came from, Permanently Delete always, and no
-    /// menu without a selection.
+    /// entry knows where it came from, Permanently Delete always, and
+    /// without a selection only "Open in System File Manager"
+    /// (`trash.open-system`, `when: entries.length === 0`).
     #[test]
     fn restore_needs_every_selected_entrys_origin() {
         let restore = MenuCommand::Dispatch(Dispatch::new(BinAction::Restore));
         let delete = MenuCommand::Dispatch(Dispatch::new(BinAction::DeletePermanently));
-        assert!(items(&[]).is_empty());
+        assert_eq!(
+            items(&[]),
+            [(
+                "Open in System File Manager".to_string(),
+                MenuCommand::Dispatch(Dispatch::new(BinAction::OpenSystemView))
+            )]
+        );
         assert_eq!(
             items(&[entry("a", Some("/home/u/a")), entry("b", Some("/home/u/b"))]),
             [

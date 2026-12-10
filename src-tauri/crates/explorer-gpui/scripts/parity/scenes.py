@@ -645,8 +645,15 @@ scene("sidebar-row-menu", "Sidebar: a Bookmarks row's menu", settings=KIT_B,
       why_webview="The WebView's sidebar rows have no context menu (hover x buttons); GPUI-only, drawn "
                   "as the file menu.",
       notes="KIT-5: the row's one action in the file menu's chrome.")
-# The Recycle Bin menu has no scene: the private trash is empty and a scene
-# must not change the fixture (`tests/ui_trash.rs` covers it).
+# The Recycle Bin rows' menu has no scene: the private trash is empty and a
+# scene must not change the fixture (`tests/ui_trash.rs` covers it). The
+# empty bin's background menu needs no entries (KIT-B-R1).
+scene("bin-background-menu", "Recycle Bin: background menu", settings=KIT_B,
+      steps=palette("Open Recycle Bin") + [("wait", 1.0),
+                                           ("pointer", "move", "1000", "600", "click", "right"),
+                                           ("wait", 1.0)],
+      notes="KIT-B-R1: a right press in the empty bin opens the file menu's card with only 'Open in "
+            "System File Manager' and its external-link glyph (trash.open-system), at the pointer.")
 scene("settings-slider", "Settings: Preview font size slider",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "preview font"), ("wait", 1.5)],
       notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "

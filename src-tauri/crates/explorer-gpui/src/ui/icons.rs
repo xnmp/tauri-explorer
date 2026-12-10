@@ -324,6 +324,10 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "menu-trash-delete" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4H13M6 4V2H10V4M4 4L5 14H11L12 4M7 6V12M9 6V12" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
         }
+        // `trash.open-system` (`state/trash-location.ts`).
+        "menu-trash-open-system" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M9 3H13V7M13 3L7.5 8.5M11 9.5V12.5C11 13 10.5 13.5 10 13.5H3.5C3 13.5 2.5 13 2.5 12.5V6C2.5 5.5 3 5 3.5 5H6.5" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
+        }
         "menu-symlink" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 4L4 10M4 4V10H10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
@@ -560,6 +564,7 @@ mod glyph_tests {
             "menu-ai",
             "menu-trash-restore",
             "menu-trash-delete",
+            "menu-trash-open-system",
             "menu-open",
             "menu-open-with",
             "menu-wallpaper",

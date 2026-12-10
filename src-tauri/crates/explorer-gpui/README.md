@@ -304,7 +304,9 @@ Known limitations:
   one large file is untested headlessly.
 - The Recycle Bin view is Details-only (no List or Tiles), and the trash has
   no watcher: items trashed by another program appear on the next visit or
-  F5.
+  F5. Its background menu's "Open in System File Manager" reports that this
+  build cannot open the system trash: the launcher is still the Tauri app's
+  `system::open_recycle_bin` (`KIT-B-R1`).
 - Git: if the recursive repository watch cannot register (inotify limit),
   badges stop auto-refreshing for that repository until the pane leaves it.
   Closing the Source Control panel during a stage or commit drops that

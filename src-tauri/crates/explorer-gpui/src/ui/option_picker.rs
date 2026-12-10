@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::option_picker::{OptionList, PickerOption};
+use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::theme::Tokens;
 
 pub enum OptionPickerEvent {
@@ -35,6 +36,11 @@ pub struct OptionPicker {
 }
 
 impl OptionPicker {
+    /// The field the user types the query in (tests read its placeholder).
+    pub fn prompt_input(&self) -> &Entity<InputState> {
+        &self.input
+    }
+
     pub fn new(
         title: &str,
         options: Vec<PickerOption>,
@@ -126,6 +132,7 @@ impl OptionPicker {
 impl Render for OptionPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        prompt_placeholder(&self.input, Prompt::OptionPicker, &tk, cx);
         // `padding-top: 15vh` under the WebView's CSS zoom, which scales
         // viewport units too: the palette's offset (DV-P1).
         let top = window.viewport_size().height * crate::ui::picker::top_offset(tk.scale);

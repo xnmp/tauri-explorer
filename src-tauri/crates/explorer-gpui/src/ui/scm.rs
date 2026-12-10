@@ -29,6 +29,7 @@ use crate::domain::theme::Rgba;
 use crate::domain::wire;
 use crate::model::git::{self as model, DiffTarget, ScmState};
 use crate::ui::app_state::AppState;
+use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
 
@@ -1298,6 +1299,7 @@ impl ScmPanel {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        prompt_placeholder(&self.message, Prompt::CommitMessage, tk, cx);
         let message = self.message.read(cx).value().to_string();
         let enabled = can_commit(summary, &message, self.state.amend);
         let amend = self.state.amend;
@@ -1747,6 +1749,7 @@ fn model_blocking<T: Send + 'static>(
 impl Render for ScmPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        prompt_placeholder(&self.filter, Prompt::ScmFilter, &tk, cx);
         let lt = crate::ui::layout::tokens(window, cx);
         let base = div()
             .id("scm-panel")

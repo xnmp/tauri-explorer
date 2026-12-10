@@ -654,6 +654,14 @@ scene("settings-slider", "Settings: Preview font size slider",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "preview font"), ("wait", 1.5)],
       notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "
             "4px track, --accent fill to the thumb.")
+# TXT-R3: the empty prompt of each bare input in its CSS ::placeholder colour.
+for _cmd, _tag, _colour in (("Search in Files", "content-search", "--text-tertiary (query and result filter)"),
+                            ("Keyboard Shortcuts", "keybindings", "--text-tertiary"),
+                            ("Plugins", "plugins-dialog", "WebKit's darkGray #a9a9a9 (.plugins-search sets none)"),
+                            ("Switch Theme...", "theme-picker", "WebKit's darkGray #a9a9a9 (.search-input sets none)")):
+    scene(f"placeholder-{_tag}", f"{_cmd}: the empty prompt",
+          steps=palette(_cmd) + [("wait", 1.0)],
+          notes=f"TXT-R3: the empty field's placeholder in {_colour}.")
 scene("tooltip-hover", "Toolbar tooltip on the Up button", settings=KIT_B,
       steps=[("pointer", "move", "295", "21"), ("wait", 1.2)],
       notes="KIT-9: GTK 3 Adwaita tooltip (libgtk-3 3.24.32): rgba(0,0,0,.8) fill, 1px rgba(255,255,255,.1) "

@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 use crate::model::plugins::Package;
 use crate::ui::app_state::AppState;
+use crate::ui::field::Prompt;
 use crate::ui::plugins::{self, built_ins};
 use crate::ui::settings::{
     backdrop, card, close_button, dialog_title, search_field, section_title, text_button, toggle,
@@ -67,6 +68,11 @@ impl Focusable for PluginsView {
 }
 
 impl PluginsView {
+    /// The field the user types the query in (tests read its placeholder).
+    pub fn prompt_input(&self) -> &Entity<InputState> {
+        &self.search
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter plugins…"));
         search.update(cx, |s, cx| s.focus(window, cx));
@@ -522,7 +528,14 @@ impl Render for PluginsView {
                         .pt(tk.px(20.))
                         .pb(tk.px(12.))
                         .child(dialog_title("Plugins", &tk))
-                        .child(search_field(&self.search, None, &tk, window, cx))
+                        .child(search_field(
+                            &self.search,
+                            Prompt::PluginsSearch,
+                            None,
+                            &tk,
+                            window,
+                            cx,
+                        ))
                         .child(close_button("plugins-close", &tk, {
                             let me = cx.entity().downgrade();
                             move |_, _, cx| {

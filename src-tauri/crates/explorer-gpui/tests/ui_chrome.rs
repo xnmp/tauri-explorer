@@ -1063,23 +1063,21 @@ fn the_palette_and_quick_open_open_where_the_webview_puts_them(cx: &mut TestAppC
                 (f32::from(picker.top()) - want).abs() <= 1.0,
                 "{open:?} at {zoom}%: {picker:?}, want top {want}"
             );
-            // The prompt is the picker's own (drawn in `--text-tertiary`);
-            // the field paints none of its own, which would take the
-            // theme's muted (secondary) colour.
-            assert_eq!(
-                texts_in(cx, &fx, "picker-input-row")
-                    .iter()
-                    .filter(|t| *t == prompt)
-                    .count(),
-                1,
-                "{open:?}: one prompt"
-            );
-            assert!(texts_in(cx, &fx, "picker-placeholder").contains(&prompt.to_string()));
-            cx.simulate_input(fx.handle, "x");
-            settle(cx, &fx);
+            // The prompt is the field's own placeholder, painted in
+            // `--text-tertiary` (TXT-R3), not the theme's muted colour.
+            let (text, colour) = cx.read_entity(&fx.ws, |ws, cx| {
+                let input = ws.picker().expect("open").read(cx).prompt_input().clone();
+                let s = input.read(cx);
+                (
+                    s.presentation().placeholder().to_string(),
+                    s.placeholder_paint_color(),
+                )
+            });
+            assert_eq!(text, prompt, "{open:?}: its prompt");
+            assert_eq!(colour, c(tokens(cx).text_tertiary), "{open:?}: tertiary");
             assert!(
-                find(cx, &fx, "picker-placeholder").is_none(),
-                "typed: no prompt"
+                !texts_in(cx, &fx, "picker-input-row").contains(&prompt.to_string()),
+                "{open:?}: no second prompt drawn over the field"
             );
             cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
                 .unwrap();

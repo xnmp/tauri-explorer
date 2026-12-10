@@ -18,6 +18,7 @@ use crate::domain::settings::{
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
+use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::slider::{Range, SliderEvent, SliderState};
 use crate::ui::theme::Tokens;
 
@@ -102,14 +103,17 @@ pub(crate) fn dialog_title(title: &'static str, tk: &Tokens) -> Div {
 /// A filter field in the WebView's control chrome (`.settings-search`):
 /// 5px/10px padding, a 1px `--control-stroke` border that turns accent on
 /// focus, the `--control-fill` ground, 13px text and no focus ring
-/// (`outline: none`). The input draws nothing of its own.
+/// (`outline: none`). The input draws nothing of its own; its placeholder
+/// is `prompt`'s colour.
 pub(crate) fn search_field(
     input: &Entity<InputState>,
+    prompt: Prompt,
     width: Option<f32>,
     tk: &Tokens,
     window: &Window,
-    cx: &App,
+    cx: &mut App,
 ) -> Div {
+    prompt_placeholder(input, prompt, tk, cx);
     let focused = input.read(cx).focus_handle(cx).is_focused(window);
     div()
         .when_some(width, |d, w| d.w(tk.px(w)))
@@ -178,6 +182,11 @@ impl Focusable for SettingsView {
 const CONTROL_WIDTH: f32 = 240.;
 
 impl SettingsView {
+    /// The field the user types the query in (tests read its placeholder).
+    pub fn prompt_input(&self) -> &Entity<InputState> {
+        &self.search
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter settings..."));
         // Focus the filter on open so typing narrows the rows at once.
@@ -1390,7 +1399,14 @@ impl Render for SettingsView {
                                 div()
                                     .id("settings-filter")
                                     .test_support()
-                                    .child(search_field(&self.search, Some(200.), &tk, window, cx)),
+                                    .child(search_field(
+                                        &self.search,
+                                        Prompt::SettingsSearch,
+                                        Some(200.),
+                                        &tk,
+                                        window,
+                                        cx,
+                                    )),
                             ),
                         )
                         .child(

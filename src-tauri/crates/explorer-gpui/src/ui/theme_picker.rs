@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 use crate::domain::theme_picker::{Choice, ThemeList};
 use crate::ui::app_state::AppState;
+use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::theme::{self, hsla, Tokens};
 
 pub enum ThemePickerEvent {
@@ -37,6 +38,11 @@ pub struct ThemePicker {
 }
 
 impl ThemePicker {
+    /// The field the user types the query in (tests read its placeholder).
+    pub fn prompt_input(&self) -> &Entity<InputState> {
+        &self.input
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         Self::with_kind(Kind::Color, window, cx)
     }
@@ -196,6 +202,7 @@ impl Render for ThemePicker {
             }
         }
         let tk = Tokens::get(cx);
+        prompt_placeholder(&self.input, Prompt::ThemePicker, &tk, cx);
         let catalog = AppState::get(cx).themes.clone();
         let top = window.viewport_size().height * 0.15;
         let original = self.list.original().to_string();

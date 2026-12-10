@@ -5543,3 +5543,107 @@ fn dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it(cx: &mut TestAppC
     settle(cx, &fx);
     assert!(inner.is_dir(), "inner stays where it was");
 }
+
+/// TXT-R3: each bare input's placeholder takes its class's
+/// `::placeholder` colour, not the kit's muted (secondary) text: Quick
+/// Open, the Command Palette, the option picker, Settings', Keyboard
+/// Shortcuts' and Search in Files' query and result filter in
+/// `--text-tertiary` (`QuickOpen.svelte:425-427`,
+/// `CommandPalette.svelte:290-292`, `OptionPicker.svelte:180-182`,
+/// `SettingsDialog.svelte:626-628`, `KeybindingsSettings.svelte:375-377`,
+/// `ContentSearchDialog.svelte:440-442`, `:516-518`); the Plugins search
+/// (`.plugins-search`) and the theme picker (`.search-input`,
+/// `ThemePicker.svelte:264-272`) set none, so WebKit's `darkGray`; in a
+/// light and a dark theme. Quick Open and the palette show their prompt
+/// through the input's own placeholder.
+#[gpui_kit::test]
+fn each_bare_inputs_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::field::UA_PLACEHOLDER;
+    use explorer_gpui::ui::theme::{hsla, Tokens};
+    use explorer_gpui::ui::workspace::Overlay;
+    use gpui_kit::component::input::InputState;
+    let fx = fixture(cx);
+    let colour = |cx: &mut TestAppContext, input: Entity<InputState>| {
+        input.read_with(cx, |s, _| s.placeholder_paint_color())
+    };
+    for theme in ["light", "dark"] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme.into()));
+        settle(cx, &fx);
+        let t = cx.update(|cx| Tokens::get(cx).t);
+        assert_eq!(t.dark, theme == "dark", "the {theme} theme applied");
+        let tertiary = hsla(t.text_tertiary);
+        assert_ne!(tertiary, hsla(t.text_secondary));
+        let ua = hsla(UA_PLACEHOLDER);
+        let mut seen = Vec::new();
+        let mut check = |what: &str, got: gpui_kit::Hsla, want: gpui_kit::Hsla| {
+            assert_eq!(got, want, "{theme}: {what}");
+            seen.push(what.to_string());
+        };
+
+        for (id, prompt) in [
+            (CommandId::QuickOpen, "Search files..."),
+            (CommandId::CommandPalette, "Type a command..."),
+        ] {
+            run(cx, &fx, id);
+            let input = fx.ws.read_with(cx, |ws, cx| {
+                ws.picker().expect("open").read(cx).prompt_input().clone()
+            });
+            let text = input.read_with(cx, |s, _| s.presentation().placeholder().to_string());
+            assert_eq!(text, prompt, "{theme}: {id:?}'s prompt");
+            check(&format!("{id:?}"), colour(cx, input), tertiary);
+            keys(cx, &fx, "escape");
+        }
+
+        run(cx, &fx, CommandId::SetTileSize);
+        let input = fx.ws.read_with(cx, |ws, cx| {
+            ws.option_picker()
+                .expect("open")
+                .read(cx)
+                .prompt_input()
+                .clone()
+        });
+        check("option picker", colour(cx, input), tertiary);
+        keys(cx, &fx, "escape");
+
+        run(cx, &fx, CommandId::SwitchTheme);
+        let input = fx.ws.read_with(cx, |ws, cx| {
+            ws.theme_picker()
+                .expect("open")
+                .read(cx)
+                .prompt_input()
+                .clone()
+        });
+        check("theme picker", colour(cx, input), ua);
+        keys(cx, &fx, "escape");
+
+        run(cx, &fx, CommandId::OpenContentSearch);
+        let (query, filter) = fx.ws.read_with(cx, |ws, cx| {
+            let v = ws.content_search().expect("open").read(cx);
+            (v.prompt_input().clone(), v.filter_input().clone())
+        });
+        check("content search", colour(cx, query), tertiary);
+        check("content filter", colour(cx, filter), tertiary);
+        keys(cx, &fx, "escape");
+
+        for (id, ua_default) in [
+            (CommandId::OpenSettings, false),
+            (CommandId::OpenKeybindings, false),
+            (CommandId::OpenPlugins, true),
+        ] {
+            run(cx, &fx, id);
+            let input = fx.ws.read_with(cx, |ws, cx| match ws.overlay() {
+                Some(Overlay::Settings(v)) => v.read(cx).prompt_input().clone(),
+                Some(Overlay::Keybindings(v)) => v.read(cx).prompt_input().clone(),
+                Some(Overlay::Plugins(v)) => v.read(cx).prompt_input().clone(),
+                _ => panic!("{id:?} opened no dialog"),
+            });
+            check(
+                &format!("{id:?}"),
+                colour(cx, input),
+                if ua_default { ua } else { tertiary },
+            );
+            keys(cx, &fx, "escape");
+        }
+        assert_eq!(seen.len(), 9, "{theme}: {seen:?}");
+    }
+}

@@ -18,6 +18,7 @@ use crate::domain::keybindings::{
     Conflict, Overrides, RecordMode, Recording,
 };
 use crate::ui::app_state::AppState;
+use crate::ui::field::Prompt;
 use crate::ui::settings::{
     backdrop, card, close_button, dialog_title, search_field, text_button, DialogEvent, RADIUS_SM,
 };
@@ -71,6 +72,11 @@ fn overrides(cx: &App) -> Overrides {
 }
 
 impl KeybindingsView {
+    /// The field the user types the query in (tests read its placeholder).
+    pub fn prompt_input(&self) -> &Entity<InputState> {
+        &self.search
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts..."));
         search.update(cx, |st, cx| st.focus(window, cx));
@@ -779,7 +785,14 @@ impl Render for KeybindingsView {
                                         .test_support()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(search_field(&self.search, None, &tk, window, cx)),
+                                        .child(search_field(
+                                            &self.search,
+                                            Prompt::KeybindingsSearch,
+                                            None,
+                                            &tk,
+                                            window,
+                                            cx,
+                                        )),
                                 )
                                 .child(
                                     header_button("kb-export", "Export", &tk)

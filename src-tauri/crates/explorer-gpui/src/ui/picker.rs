@@ -18,6 +18,7 @@ use crate::domain::quick_open::{self as ranking, BackendHit, PaneEntry, RecentEn
 use crate::domain::{paths, wire};
 use crate::model::quick_open;
 use crate::ui::app_state::AppState;
+use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::icons;
 use crate::ui::theme::{hsla, Tokens};
 
@@ -111,6 +112,11 @@ impl EventEmitter<PickerEvent> for Picker {}
 pub type PaneSource = Rc<dyn Fn(&App) -> Option<(String, Vec<PaneEntry>)>>;
 
 impl Picker {
+    /// The field the user types the query in (tests read its placeholder).
+    pub fn prompt_input(&self) -> &Entity<InputState> {
+        &self.input
+    }
+
     pub fn new(kind: PickerKind, cwd: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let available = Availability {
             graph_active: false,
@@ -133,10 +139,9 @@ impl Picker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The prompt is drawn by the picker in `--text-tertiary`
-        // (`.search-input::placeholder`); the input's own would take the
-        // theme's muted text, the secondary colour (#2022).
-        let input = cx.new(|cx| InputState::new(window, cx));
+        // The empty field's prompt, painted in its CSS colour
+        // (`Prompt::QuickOpen` / `Prompt::Palette`, set as it draws).
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(kind.placeholder()));
         input.update(cx, |st, cx| st.focus(window, cx));
         let sub = cx.subscribe_in(
             &input,
@@ -904,7 +909,15 @@ impl Render for Picker {
         let tk = Tokens::get(cx);
         let commands = self.kind == PickerKind::Commands;
         let debug = AppState::get(cx).settings.quick_open_debug;
-        let has_text = !self.input.read(cx).value().is_empty();
+        prompt_placeholder(
+            &self.input,
+            match self.kind {
+                PickerKind::QuickOpen => Prompt::QuickOpen,
+                PickerKind::Commands => Prompt::Palette,
+            },
+            &tk,
+            cx,
+        );
         let has_query = !self.input.read(cx).value().trim().is_empty();
         // `.no-results`: Quick Open keeps its rows while the walk runs and
         // reports "no match" only once it settled.
@@ -1003,43 +1016,21 @@ impl Render for Picker {
                                     .into_any_element()
                             })
                             .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .relative()
-                                    .child(
-                                        // A 16px `<input>` at CSS `normal` line
-                                        // height, not gpui-component's 32px box.
-                                        // (`Input::h` sizes only multi-line
-                                        // inputs; the style refinement wins.)
-                                        Styled::h(
-                                            Input::new(&self.input)
-                                                .appearance(false)
-                                                .cleanable(false)
-                                                .px(px(0.))
-                                                .py(px(0.))
-                                                .text_size(tk.px(16.)),
-                                            tk.px(INPUT_LINE),
-                                        ),
-                                    )
-                                    .when(!has_text, |d| {
-                                        let prompt = self.kind.placeholder();
-                                        d.child(
-                                            div()
-                                                .id("picker-placeholder")
-                                                .test_support()
-                                                .absolute()
-                                                .left_0()
-                                                .top_0()
-                                                .h(tk.px(INPUT_LINE))
-                                                .flex()
-                                                .items_center()
-                                                .text_size(tk.px(16.))
-                                                .text_color(tk.c(|t| t.text_tertiary))
-                                                .whitespace_nowrap()
-                                                .child(prompt.test_text(prompt)),
-                                        )
-                                    }),
+                                div().flex_1().min_w_0().child(
+                                    // A 16px `<input>` at CSS `normal` line
+                                    // height, not gpui-component's 32px box.
+                                    // (`Input::h` sizes only multi-line
+                                    // inputs; the style refinement wins.)
+                                    Styled::h(
+                                        Input::new(&self.input)
+                                            .appearance(false)
+                                            .cleanable(false)
+                                            .px(px(0.))
+                                            .py(px(0.))
+                                            .text_size(tk.px(16.)),
+                                        tk.px(INPUT_LINE),
+                                    ),
+                                ),
                             )
                             // `.search-status`: "N scanned" and a spinner
                             // while the recursive search runs.

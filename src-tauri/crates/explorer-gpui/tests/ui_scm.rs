@@ -729,3 +729,30 @@ fn the_disabled_commit_button_fades_fill_and_label_as_one_group(cx: &mut TestApp
         "the disabled fill is the faded accent over the pane, opaque"
     );
 }
+
+/// TXT-R3: the filter's and the commit message's placeholders take their
+/// CSS colour, `--text-tertiary` (`.scm-filter-input::placeholder`,
+/// `ScmSidebarView.svelte:483-485`; `.commit-message::placeholder`,
+/// `ScmCommitPanel.svelte:172-174`), not the kit's muted (secondary) text,
+/// in a light and a dark theme.
+#[gpui_kit::test]
+fn the_filter_and_message_placeholders_take_their_css_colour(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for theme in ["light", "dark"] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme.into()));
+        settle(cx, &fx);
+        let t = cx.update(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+        assert_eq!(t.dark, theme == "dark", "the {theme} theme applied");
+        let p = panel(cx, &fx);
+        let (filter, message) = p.read_with(cx, |p, cx| {
+            (
+                p.filter_input().read(cx).placeholder_paint_color(),
+                p.message_input().read(cx).placeholder_paint_color(),
+            )
+        });
+        let tertiary = explorer_gpui::ui::theme::hsla(t.text_tertiary);
+        assert_ne!(tertiary, explorer_gpui::ui::theme::hsla(t.text_secondary));
+        assert_eq!(filter, tertiary, "{theme}: the filter");
+        assert_eq!(message, tertiary, "{theme}: the commit message");
+    }
+}

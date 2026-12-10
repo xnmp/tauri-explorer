@@ -25,8 +25,8 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::InputEvent as _;
 use gpui_kit::{
     point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Hsla, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Quad, TestAppContext,
-    WindowBounds, WindowOptions,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Quad, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -493,6 +493,185 @@ fn dragging_the_sidebar_edge_resizes_it_and_saves_the_width(cx: &mut TestAppCont
         drag(cx, &fx, from, point(from.x + px(1100.), from.y));
         assert_eq!(sidebar_width_setting(cx), 400.0);
     }
+}
+
+// ── Split pane dividers ────────────────────────────────────────────────────
+
+/// The x of the divider between split panes `a` and `b` (the gap's middle).
+fn divider_between(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    a: &'static str,
+    b: &'static str,
+) -> Point<Pixels> {
+    let (a, b) = (get(cx, fx, a), get(cx, fx, b));
+    point((a.right() + b.left()) / 2.0, a.center().y)
+}
+
+/// The active tab's top split ratio, as the session saves it.
+fn saved_ratio(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    cx.read_entity(&fx.ws, |ws, cx| {
+        let saved = ws.capture_window(cx);
+        match &saved.tabs[saved.active_tab].layout {
+            explorer_gpui::domain::window_session::SavedNode::Split { ratio, .. } => *ratio,
+            other => panic!("not a split: {other:?}"),
+        }
+    })
+}
+
+/// A press and moves with the button held, not released.
+fn press_and_move(cx: &mut TestAppContext, fx: &Fixture, from: Point<Pixels>, to: Point<Pixels>) {
+    mouse_move(cx, fx, from, false);
+    input(
+        cx,
+        fx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=6 {
+        let f = step as f32 / 6.0;
+        mouse_move(cx, fx, point(from.x + (to.x - from.x) * f, from.y), true);
+    }
+}
+
+fn release(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    input(
+        cx,
+        fx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: at,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}
+
+/// `pane-resize-lifetime.spec.ts`: dragging a split's divider resizes both
+/// panes and commits the ratio to the tab, which the session saves; it
+/// is that tab's alone, so another tab's split keeps its own.
+#[gpui_kit::test]
+fn dragging_a_split_divider_resizes_the_panes_and_saves_the_ratio(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1400., |_| {});
+    run(cx, &fx, CommandId::SplitRight);
+    let (a, b) = (get(cx, &fx, "pane-frame-1"), get(cx, &fx, "pane-frame-2"));
+    assert!((saved_ratio(cx, &fx) - 0.5).abs() < 1e-6);
+    let from = divider_between(cx, &fx, "pane-frame-1", "pane-frame-2");
+    drag(cx, &fx, from, point(from.x + px(140.), from.y));
+    let (a2, b2) = (get(cx, &fx, "pane-frame-1"), get(cx, &fx, "pane-frame-2"));
+    assert!(a2.size.width > a.size.width + px(100.), "{a:?} -> {a2:?}");
+    assert!(b2.size.width < b.size.width - px(100.), "{b:?} -> {b2:?}");
+    let committed = saved_ratio(cx, &fx);
+    assert!(committed > 0.6, "saved {committed}");
+    // Later hovering is inert: the gesture ended with the release.
+    mouse_move(cx, &fx, point(from.x - px(200.), from.y), false);
+    settle(cx, &fx);
+    assert_eq!(saved_ratio(cx, &fx), committed);
+    // A second tab's split starts at its own even ratio.
+    run(cx, &fx, CommandId::NewTab);
+    run(cx, &fx, CommandId::SplitRight);
+    assert!((saved_ratio(cx, &fx) - 0.5).abs() < 1e-6);
+    let (c, d) = (get(cx, &fx, "pane-frame-3"), get(cx, &fx, "pane-frame-4"));
+    assert!(
+        (f32::from(c.size.width) - f32::from(d.size.width)).abs() < 2.0,
+        "the new tab's panes are even: {c:?} {d:?}"
+    );
+    run(cx, &fx, CommandId::PrevTab);
+    assert_eq!(saved_ratio(cx, &fx), committed);
+    let a3 = get(cx, &fx, "pane-frame-1");
+    assert!((f32::from(a3.size.width) - f32::from(a2.size.width)).abs() < 1.0);
+}
+
+/// Leaving the window mid-drag drops the drag: the ratio stays where it
+/// was and the release commits nothing (`window blur cancels a queued
+/// resize`).
+#[gpui_kit::test]
+fn leaving_the_window_cancels_a_divider_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1400., |_| {});
+    run(cx, &fx, CommandId::SplitRight);
+    let before = get(cx, &fx, "pane-frame-1");
+    let from = divider_between(cx, &fx, "pane-frame-1", "pane-frame-2");
+    let to = point(from.x + px(200.), from.y);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    press_and_move(cx, &fx, from, to);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    release(cx, &fx, to);
+    settle(cx, &fx);
+    assert!(
+        (saved_ratio(cx, &fx) - 0.5).abs() < 1e-6,
+        "{}",
+        saved_ratio(cx, &fx)
+    );
+    let after = get(cx, &fx, "pane-frame-1");
+    assert!(
+        (f32::from(after.size.width) - f32::from(before.size.width)).abs() < 1.0,
+        "{before:?} -> {after:?}"
+    );
+}
+
+/// Switching tabs mid-drag drops the drag without changing either tab
+/// (`tab switch cancels a pending resize`).
+#[gpui_kit::test]
+fn switching_tabs_cancels_a_divider_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1400., |_| {});
+    run(cx, &fx, CommandId::NewTab);
+    run(cx, &fx, CommandId::PrevTab);
+    run(cx, &fx, CommandId::SplitRight);
+    let from = divider_between(cx, &fx, "pane-frame-1", "pane-frame-3");
+    let to = point(from.x + px(200.), from.y);
+    press_and_move(cx, &fx, from, to);
+    cx.dispatch_action(fx.handle, Run(CommandId::NextTab));
+    settle(cx, &fx);
+    release(cx, &fx, to);
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "pane-frame-3").is_none(),
+        "the other tab shows"
+    );
+    run(cx, &fx, CommandId::PrevTab);
+    assert!(
+        (saved_ratio(cx, &fx) - 0.5).abs() < 1e-6,
+        "{}",
+        saved_ratio(cx, &fx)
+    );
+}
+
+/// Each split pane's bar hides its own buttons when it is narrow
+/// (`@container (max-width: 400px)` per `NavigationBar`, polish #35).
+#[gpui_kit::test]
+fn a_narrow_split_pane_hides_only_its_own_navigation_buttons(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1400., |_| {});
+    run(cx, &fx, CommandId::SplitRight);
+    let controls = |cx: &mut TestAppContext, frame: &'static str| {
+        cx.update_window(fx.handle, |_, w, _| {
+            w.within(SharedString::from(frame))
+                .try_find("nav-controls")
+                .is_some()
+        })
+        .unwrap()
+    };
+    assert!(controls(cx, "pane-frame-1") && controls(cx, "pane-frame-2"));
+    let from = divider_between(cx, &fx, "pane-frame-1", "pane-frame-2");
+    let right = get(cx, &fx, "pane-frame-2").right();
+    drag(cx, &fx, from, point(right - px(250.), from.y));
+    assert!(
+        controls(cx, "pane-frame-1"),
+        "the wide pane keeps its buttons"
+    );
+    assert!(
+        !controls(cx, "pane-frame-2"),
+        "the narrow pane drops its own"
+    );
 }
 
 /// A press on the part of the handle that reaches over the file list

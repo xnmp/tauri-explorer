@@ -391,6 +391,22 @@ mod tests {
         assert!(!paths_insertion(&paths, &posix()).contains('\r'));
     }
 
+    /// `044673a8f` (#154) characterization: interactive cmd.exe has no
+    /// escape for `%` inside double quotes, so a folder named after a defined
+    /// variable is the one known gap; the path is still sent verbatim and
+    /// quoted, never expanded or mangled here.
+    #[test]
+    fn cmd_paths_go_verbatim_in_double_quotes() {
+        assert_eq!(
+            cd_sync_sequence("C:\\100% & co", &kind(ShellKind::Cmd)).as_deref(),
+            Some("\x1bcd /d \"C:\\100% & co\"\r")
+        );
+        assert_eq!(
+            paths_insertion(&["C:\\%PATH%".into()], &kind(ShellKind::Cmd)),
+            "\"C:\\%PATH%\" "
+        );
+    }
+
     #[test]
     fn cd_sync_clears_the_line_in_the_shells_dialect() {
         assert_eq!(

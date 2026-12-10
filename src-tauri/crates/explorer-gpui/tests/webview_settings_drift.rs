@@ -2,7 +2,9 @@
 //! WebView's TypeScript sources in this repository: `DEFAULT_SETTINGS`
 //! (`src/lib/state/settings.svelte.ts`), the highest migration in
 //! `src/lib/domain/settings-migration.ts` and the Settings rows' search
-//! terms (`src/lib/domain/settings-rows.ts`). A change on the WebView side
+//! terms (`src/lib/domain/settings-rows.ts`), and the palette registry's
+//! order around the generated setting toggles (`view-commands.ts`,
+//! `settings-toggles.ts`). A change on the WebView side
 //! fails here until the shell's copy follows. The parsing is deliberately
 //! simple: it reads the literal shapes those files use today.
 
@@ -166,4 +168,95 @@ fn settings_rows_search_by_the_webviews_terms() {
         seen += 1;
     }
     assert!(seen > 40, "parsed {seen} rows");
+}
+
+/// The ids `generateToggleCommands` registers, in `TOGGLE_SETTINGS` order:
+/// each entry's `id`, or `setting.toggle.<key>`.
+fn generated_toggle_ids() -> Vec<String> {
+    let source = webview_source("src/lib/state/settings-toggles.ts");
+    let start = source
+        .find("export const TOGGLE_SETTINGS")
+        .expect("TOGGLE_SETTINGS");
+    let end = start
+        + source[start..]
+            .find("\n];")
+            .expect("end of TOGGLE_SETTINGS");
+    let body = &source[start..end];
+    // Entries span one line or several; each opens with its `key`.
+    body.split("key: \"")
+        .skip(1)
+        .map(|entry| {
+            let key = entry.split('"').next().expect("key");
+            entry
+                .find("id: \"")
+                .and_then(|at| entry[at..].split('"').nth(1))
+                .map_or_else(|| format!("setting.toggle.{key}"), str::to_string)
+        })
+        .collect()
+}
+
+/// The ids `viewCommands` writes out by hand, before it spreads
+/// `generateToggleCommands()`.
+fn hand_written_view_ids() -> Vec<String> {
+    let source = webview_source("src/lib/state/commands/view-commands.ts");
+    let start = source
+        .find("export const viewCommands")
+        .expect("viewCommands");
+    let end = start
+        + source[start..]
+            .find("...generateToggleCommands()")
+            .expect("generateToggleCommands");
+    source[start..end]
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("id: \""))
+        .filter_map(|rest| rest.split('"').next())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Palette ties keep registry order (`commands::search_all`, the WebView's
+/// stable sort over `getAllCommands()`). The WebView registers its
+/// hand-written view commands, then the generated setting toggles, so a
+/// query that ties "Toggle Terminal" with "Toggle Terminal Follows
+/// Explorer" runs the panel toggle, not the setting. The registry here must
+/// keep that order, and the generated toggles in `TOGGLE_SETTINGS` order
+/// (docs/lessons/2022-gpui-palette-tie-registry-order.md).
+#[test]
+fn the_registry_lists_hand_written_view_commands_before_generated_toggles() {
+    use explorer_gpui::domain::commands::COMMANDS;
+    let position = |key: &str| COMMANDS.iter().position(|c| c.key == key);
+    let generated: Vec<(usize, String)> = generated_toggle_ids()
+        .into_iter()
+        .filter_map(|id| position(&id).map(|at| (at, id)))
+        .collect();
+    let hand: Vec<(usize, String)> = hand_written_view_ids()
+        .into_iter()
+        .filter_map(|id| position(&id).map(|at| (at, id)))
+        .collect();
+    assert!(
+        generated.len() > 25,
+        "found {} generated toggles",
+        generated.len()
+    );
+    assert!(
+        hand.len() > 20,
+        "found {} hand-written view commands",
+        hand.len()
+    );
+    let first_generated = generated.iter().map(|(at, _)| *at).min().unwrap();
+    let late: Vec<&str> = hand
+        .iter()
+        .filter(|(at, _)| *at > first_generated)
+        .map(|(_, id)| id.as_str())
+        .collect();
+    assert!(
+        late.is_empty(),
+        "hand-written view commands after the first generated toggle ({}): {late:?}",
+        COMMANDS[first_generated].key
+    );
+    let order: Vec<&str> = generated.iter().map(|(_, id)| id.as_str()).collect();
+    let mut sorted = generated.clone();
+    sorted.sort();
+    let sorted: Vec<&str> = sorted.iter().map(|(_, id)| id.as_str()).collect();
+    assert_eq!(sorted, order, "generated toggles in TOGGLE_SETTINGS order");
 }

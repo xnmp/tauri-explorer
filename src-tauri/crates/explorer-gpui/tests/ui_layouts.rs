@@ -485,6 +485,48 @@ fn split_panes_are_separate_islands(cx: &mut TestAppContext) {
     }
 }
 
+/// `ExplorerPane.svelte`: in a split the inactive pane fades to 0.7 with a
+/// divider edge, and the pointer over it lifts it to 0.9 with a
+/// text-tertiary edge (`.explorer-pane.inactive:hover`, polish #35).
+#[gpui_kit::test]
+fn the_pointer_lifts_an_inactive_split_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., DEFAULT_ID);
+    set_zoom(cx, &fx, 100);
+    run(cx, &fx, CommandId::SplitRight);
+    // The box's edge strips paint after its fill, over the same bounds.
+    let edge = |cx: &mut TestAppContext| {
+        let frame = get(cx, &fx, "pane-frame-1");
+        let (painted, scale) = quads(cx, &fx);
+        let device = |v: Pixels| (f32::from(v) * scale).round();
+        painted
+            .iter()
+            .rev()
+            .find(|q| {
+                q.bounds.origin.x.0.round() == device(frame.origin.x)
+                    && q.bounds.origin.y.0.round() == device(frame.origin.y)
+                    && q.bounds.size.width.0.round() == device(frame.size.width)
+            })
+            .and_then(|q| q.background.as_solid())
+            .expect("the inactive pane's edge")
+    };
+    let resting = edge(cx);
+    cx.update_window(fx.handle, |_, w, cx| w.hover("pane-frame-1", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let lifted = edge(cx);
+    let tertiary = cx.read(|cx| {
+        explorer_gpui::ui::theme::hsla(explorer_gpui::ui::theme::Tokens::get(cx).t.text_tertiary)
+    });
+    assert!(
+        lifted.a > resting.a + 0.1,
+        "0.7 -> 0.9: {resting:?} -> {lifted:?}"
+    );
+    assert!(
+        (lifted.h - tertiary.h).abs() < 0.02 && (lifted.l - tertiary.l).abs() < 0.02,
+        "a text-tertiary edge: {lifted:?} vs {tertiary:?}"
+    );
+}
+
 /// Switch Layout... previews as the selection moves, Escape restores the
 /// saved layout and Enter saves the chosen one; the island toggle flips
 /// between Floating Islands and Default, and compact folds into a flag.

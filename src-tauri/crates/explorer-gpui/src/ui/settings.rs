@@ -217,6 +217,11 @@ pub struct SettingsView {
     /// change made elsewhere (a reset, the other shell), never one of their
     /// own still in flight.
     shown: Settings,
+    /// The terminal line-editing action whose binding is being recorded
+    /// (`TerminalShortcutSettings.svelte`, #404), with the keystroke
+    /// interceptor that takes the next press before any binding.
+    line_recording: Option<&'static str>,
+    line_intercept: Option<Subscription>,
     _controls: Vec<Subscription>,
 }
 
@@ -309,6 +314,12 @@ impl SettingsView {
                 _ => {}
             }
         }
+        // Recording ends when the window loses focus (`blur`).
+        controls.push(cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.stop_line_recording(cx);
+            }
+        }));
         let probe = crate::model::platform::spawn(
             explorer_platform::files::external_apps::list_installed_terminals(),
         );
@@ -334,6 +345,8 @@ impl SettingsView {
             texts,
             terminals: Vec::new(),
             shown: current,
+            line_recording: None,
+            line_intercept: None,
             _controls: controls,
         }
     }
@@ -616,6 +629,199 @@ impl SettingsView {
         }
     }
 
+    /// The line-editing action being recorded, if any.
+    pub fn line_recording(&self) -> Option<&'static str> {
+        self.line_recording
+    }
+
+    /// Clicking an action's binding starts recording it; clicking it again
+    /// stops (`recordingActionId === action.id ? null : action.id`).
+    pub fn toggle_line_recording(
+        &mut self,
+        action: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.line_recording == Some(action) {
+            self.stop_line_recording(cx);
+            return;
+        }
+        self.line_recording = Some(action);
+        if self.line_intercept.is_none() {
+            let handle = window.window_handle();
+            let this = cx.entity().downgrade();
+            self.line_intercept = Some(cx.intercept_keystrokes(move |ev, window, cx| {
+                if window.window_handle() != handle {
+                    return;
+                }
+                let Some(this) = this.upgrade() else {
+                    return;
+                };
+                // The press is the recording's alone: no binding, field or
+                // dialog key handler sees it (Escape cancels the recording,
+                // not Settings).
+                cx.stop_propagation();
+                let keystroke = ev.keystroke.clone();
+                this.update(cx, |v, cx| v.record_line_key(&keystroke, cx));
+            }));
+        }
+        cx.notify();
+    }
+
+    fn stop_line_recording(&mut self, cx: &mut Context<Self>) {
+        if self.line_recording.take().is_some() {
+            self.line_intercept = None;
+            cx.notify();
+        }
+    }
+
+    fn record_line_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
+        let Some(action) = self.line_recording else {
+            return;
+        };
+        let m = keystroke.modifiers;
+        let press = crate::domain::terminal_keys::KeyPress {
+            key: &keystroke.key,
+            key_char: keystroke.key_char.as_deref(),
+            ctrl: m.control,
+            alt: m.alt,
+            shift: m.shift,
+            cmd: m.platform,
+        };
+        use crate::domain::terminal_keys::LineRecord;
+        let binding = match crate::domain::terminal_keys::record_line_key(
+            &press,
+            crate::domain::terminal_keys::PLATFORM_META,
+        ) {
+            LineRecord::Continue => return,
+            LineRecord::Cancel => None,
+            LineRecord::Clear => Some(String::new()),
+            LineRecord::Bind(b) => Some(b),
+        };
+        if let Some(b) = binding {
+            AppState::update_settings(cx, |s| *s = s.with_terminal_shortcut(action, Some(&b)));
+        }
+        self.stop_line_recording(cx);
+    }
+
+    /// The per-action recorders under "Line-Editing Shortcuts"
+    /// (`.terminal-shortcut-list`): the label, a 160px recorder button and,
+    /// for a user binding, a reset.
+    fn render_line_shortcuts(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        use crate::domain::terminal_keys::{line_binding_for, line_binding_label, LINE_ACTIONS};
+        let mac = cfg!(target_os = "macos");
+        let user = AppState::get(cx).settings.terminal_shortcuts.clone();
+        let defaults = crate::domain::terminal_keys::default_line_shortcuts(mac);
+        let rows = LINE_ACTIONS.iter().map(|action| {
+            let id = action.id;
+            let (binding, is_default) = line_binding_for(id, &user, mac);
+            let recording = self.line_recording == Some(id);
+            let text = if recording {
+                "Press keys\u{2026}".to_string()
+            } else if !binding.is_empty() {
+                format!(
+                    "{}{}",
+                    line_binding_label(&binding),
+                    if is_default { " (default)" } else { "" }
+                )
+            } else {
+                "unbound".to_string()
+            };
+            let color = if recording {
+                tk.c(|t| t.accent)
+            } else if binding.is_empty() {
+                tk.c(|t| t.text_tertiary)
+            } else {
+                tk.c(|t| t.text_primary)
+            };
+            let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
+            let record = div()
+                .id(SharedString::from(format!("terminal-shortcut-{id}")))
+                .test_support()
+                .w(tk.px(160.))
+                .flex_none()
+                .px(tk.px(8.))
+                .py(tk.px(3.))
+                .border_1()
+                .border_color(if recording {
+                    tk.c(|t| t.accent)
+                } else {
+                    tk.c(|t| t.control_stroke.over(t.background))
+                })
+                .rounded(tk.px(RADIUS_SM))
+                .bg(tk.c(|t| t.control_fill.over(t.background)))
+                .text_color(color)
+                .text_size(tk.px(12.))
+                .font_family(crate::ui::theme::mono_font(cx))
+                .text_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tooltip(|w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(
+                        "Click, then press the new key combo",
+                    )
+                    .build(w, cx)
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.toggle_line_recording(id, window, cx)
+                }))
+                .child(text.clone().test_text(text));
+            let reset = (!is_default).then(|| {
+                let title = if defaults.contains_key(id) {
+                    "Reset to default"
+                } else {
+                    "Remove binding"
+                };
+                let hover = tk.c(|t| t.hover.over(t.background));
+                div()
+                    .id(SharedString::from(format!("terminal-shortcut-reset-{id}")))
+                    .test_support()
+                    .px(tk.px(4.))
+                    .py(tk.px(2.))
+                    .rounded(tk.px(RADIUS_SM))
+                    .text_size(tk.px(13.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(title).build(w, cx)
+                    })
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        AppState::update_settings(cx, |s| *s = s.with_terminal_shortcut(id, None));
+                        cx.notify();
+                    }))
+                    .child("\u{21ba}".test_text("Reset binding"))
+            });
+            div()
+                .id(SharedString::from(format!("terminal-shortcut-row-{id}")))
+                .test_support()
+                .w_full()
+                .flex()
+                .items_center()
+                .gap(tk.px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(tk.px(12.))
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .child(action.label.test_text(action.label)),
+                )
+                .child(record)
+                .children(reset)
+        });
+        div()
+            .id("terminal-shortcut-list")
+            .test_support()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(tk.px(4.))
+            .mt(tk.px(8.))
+            .children(rows)
+            .into_any_element()
+    }
+
     /// Escape clears the filter first, then closes (`SettingsDialog.svelte`).
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if e.keystroke.key != "escape" {
@@ -791,6 +997,18 @@ impl SettingsView {
             );
         }
         let id = row.id();
+        if row.control == Control::LineShortcuts {
+            return setting_row_with(
+                SharedString::from(format!("setting-{id}")),
+                row.label,
+                description,
+                last,
+                tk,
+                Some(self.render_line_shortcuts(tk, cx)),
+            )
+            .test_support()
+            .into_any_element();
+        }
         setting_row(
             SharedString::from(format!("setting-{id}")),
             row.label,
@@ -928,6 +1146,19 @@ pub(crate) fn setting_row(
     last: bool,
     tk: &Tokens,
 ) -> Stateful<Div> {
+    setting_row_with(id, label, description, last, tk, None)
+}
+
+/// [`setting_row`] with `info` under the description (`SettingRow`'s
+/// `info` snippet).
+pub(crate) fn setting_row_with(
+    id: SharedString,
+    label: &'static str,
+    description: String,
+    last: bool,
+    tk: &Tokens,
+    info: Option<AnyElement>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .w_full()
@@ -962,7 +1193,8 @@ pub(crate) fn setting_row(
                             let description = SharedString::from(description);
                             description.clone().test_text(description)
                         }),
-                ),
+                )
+                .children(info),
         )
 }
 

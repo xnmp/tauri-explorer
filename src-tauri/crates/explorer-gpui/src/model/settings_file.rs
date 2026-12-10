@@ -156,12 +156,20 @@ pub fn reset_settings(current: &Settings) -> Settings {
 }
 
 /// Writes into `target` the parts of `current` that differ from `baseline`,
-/// recursing into objects so a nested change leaves its siblings alone.
+/// recursing into objects so a nested change leaves its siblings alone. A
+/// key `baseline` had and `current` no longer has (an entry removed from a
+/// map-valued setting, the WebView's `delete`) is removed from `target`;
+/// keys this shell never read are not in `baseline`, so they stay.
 fn merge_changes(
     target: &mut Map<String, Value>,
     baseline: &Map<String, Value>,
     current: &Map<String, Value>,
 ) {
+    for key in baseline.keys() {
+        if !current.contains_key(key) {
+            target.remove(key);
+        }
+    }
     for (key, now) in current {
         let before = baseline.get(key);
         if before == Some(now) {
@@ -634,6 +642,54 @@ mod tests {
         assert!(
             on_disk.get("showSidebar").is_none(),
             "defaults are not written out"
+        );
+    }
+
+    /// TM review H1: a map entry this shell read and then removed (a reset
+    /// line-editing binding, `setTerminalShortcut(id, null)`) leaves the
+    /// file, and the watcher's reload does not bring it back; entries it
+    /// never read (another shell's, or values it could not take) stay.
+    #[test]
+    fn a_removed_map_entry_leaves_the_file_and_foreign_entries_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write(
+            &path,
+            json!({
+                "terminalShortcuts": {"deleteWordBackward": "Ctrl+Y", "endOfLine": "Ctrl+E", "odd": 5},
+                "pluginsEnabled": {"demo": true, "ai-rename": false},
+                "foreignMap": {"x": 1}
+            }),
+        );
+        let (mut file, settings, _) = SettingsFile::load(path.clone(), None);
+        assert_eq!(
+            settings.terminal_shortcuts.len(),
+            2,
+            "`odd` is not a binding"
+        );
+        let mut next = settings.with_terminal_shortcut("deleteWordBackward", None);
+        next.plugins_enabled.remove("demo");
+        file.save(&next).unwrap();
+        let on_disk = read(&path);
+        assert_eq!(
+            on_disk["terminalShortcuts"],
+            json!({"endOfLine": "Ctrl+E", "odd": 5}),
+            "the reset entry is gone, the unread one stays"
+        );
+        assert_eq!(on_disk["pluginsEnabled"], json!({"ai-rename": false}));
+        assert_eq!(on_disk["foreignMap"], json!({"x": 1}));
+        assert_eq!(file.reload(&next), None, "the watcher does not restore it");
+
+        // The other shell adds a binding meanwhile; removing ours keeps it.
+        let mut disk = read(&path);
+        disk["terminalShortcuts"]["wordLeft"] = json!("Alt+B");
+        write(&path, disk);
+        let adopted = file.reload(&next).expect("the new binding is adopted");
+        let last = adopted.with_terminal_shortcut("endOfLine", None);
+        file.save(&last).unwrap();
+        assert_eq!(
+            read(&path)["terminalShortcuts"],
+            json!({"wordLeft": "Alt+B", "odd": 5})
         );
     }
 

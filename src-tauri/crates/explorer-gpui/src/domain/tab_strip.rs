@@ -230,8 +230,107 @@ pub fn reveal_scroll(
     (scroll + delta).clamp(0.0, max)
 }
 
+/// One row of a tab's context menu (`window-tab-actions.ts` `tabMenuItems`,
+/// #1749).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabMenuItem {
+    pub action: TabMenuAction,
+    pub label: &'static str,
+    pub disabled: bool,
+    pub separator_before: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabMenuAction {
+    Close,
+    CloseOthers,
+    CloseRight,
+    Duplicate,
+    Reopen,
+}
+
+/// The menu for the tab at `index` of `count`: Close, Close Others (not
+/// for a lone tab), Close to the Right (not for the last), Duplicate, and
+/// Reopen Closed Tab while something can be reopened.
+pub fn tab_menu_items(count: usize, index: usize, can_restore: bool) -> [TabMenuItem; 5] {
+    let item = |action, label, disabled, separator_before| TabMenuItem {
+        action,
+        label,
+        disabled,
+        separator_before,
+    };
+    [
+        item(TabMenuAction::Close, "Close", false, false),
+        item(
+            TabMenuAction::CloseOthers,
+            "Close Others",
+            count <= 1,
+            false,
+        ),
+        item(
+            TabMenuAction::CloseRight,
+            "Close to the Right",
+            index + 1 >= count,
+            false,
+        ),
+        item(TabMenuAction::Duplicate, "Duplicate", false, true),
+        item(
+            TabMenuAction::Reopen,
+            "Reopen Closed Tab",
+            !can_restore,
+            true,
+        ),
+    ]
+}
+
+/// The next enabled row from `from` (`None`: before the first) by `step`,
+/// wrapping (`WindowTabMenu.svelte`'s arrow keys).
+pub fn tab_menu_step(items: &[TabMenuItem], from: Option<usize>, step: isize) -> Option<usize> {
+    let enabled: Vec<usize> = (0..items.len()).filter(|&i| !items[i].disabled).collect();
+    if enabled.is_empty() {
+        return None;
+    }
+    let n = enabled.len() as isize;
+    let at = from.and_then(|f| enabled.iter().position(|&i| i == f));
+    let next = match at {
+        Some(at) => (at as isize + step).rem_euclid(n),
+        None if step >= 0 => 0,
+        None => n - 1,
+    };
+    Some(enabled[next as usize])
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_tab_menu_disables_what_cannot_run_and_its_keys_wrap() {
+        let items = tab_menu_items(1, 0, false);
+        let labels: Vec<_> = items.iter().map(|i| i.label).collect();
+        assert_eq!(
+            labels,
+            [
+                "Close",
+                "Close Others",
+                "Close to the Right",
+                "Duplicate",
+                "Reopen Closed Tab"
+            ]
+        );
+        let disabled: Vec<_> = items.iter().map(|i| i.disabled).collect();
+        assert_eq!(disabled, [false, true, true, false, true]);
+        assert!(items[3].separator_before && items[4].separator_before);
+        assert_eq!(tab_menu_step(&items, None, 1), Some(0));
+        assert_eq!(tab_menu_step(&items, Some(0), 1), Some(3), "skips disabled");
+        assert_eq!(tab_menu_step(&items, Some(3), 1), Some(0), "wraps");
+        assert_eq!(tab_menu_step(&items, Some(0), -1), Some(3));
+        let items = tab_menu_items(3, 1, true);
+        assert!(items.iter().all(|i| !i.disabled));
+        assert!(
+            tab_menu_items(3, 2, true)[2].disabled,
+            "nothing to the right"
+        );
+    }
+
     use super::*;
 
     fn close(a: f32, b: f32) -> bool {

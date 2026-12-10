@@ -3,6 +3,7 @@
 
 pub mod ai_filter;
 pub mod ai_suggest;
+pub mod auto_enter;
 pub mod backdrop;
 pub mod button_keys;
 pub mod clipboard;
@@ -74,6 +75,7 @@ pub mod tab_reorder;
 pub mod tab_strip;
 pub mod tab_transfer;
 pub mod terminal_keys;
+pub mod terminal_mouse;
 pub mod terminal_shell;
 pub mod terminal_theme;
 pub mod text_connections;

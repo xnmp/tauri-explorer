@@ -164,6 +164,13 @@ pub struct Settings {
     /// The external terminal Open in Terminal starts (`terminalApp`); empty
     /// lets the platform pick one.
     pub terminal_app: String,
+    /// Terminal line-editing bindings by action id (`terminalShortcuts`,
+    /// #375, `domain::terminal_keys::LINE_ACTIONS`): an empty binding
+    /// disables an action, an absent one takes the platform default.
+    /// Entries that are not strings are dropped, as
+    /// `normalizeSettingsInput` drops them.
+    #[serde(deserialize_with = "lenient_strings")]
+    pub terminal_shortcuts: std::collections::BTreeMap<String, String>,
     /// The file icon pack (`iconTheme`). Icon packs are not ported (DV2,
     /// `RM-24`): the row stores the choice, which the WebView applies.
     pub icon_theme: String,
@@ -255,6 +262,7 @@ impl Default for Settings {
             terminal_follows_explorer: true,
             explorer_follows_terminal: true,
             terminal_app: String::new(),
+            terminal_shortcuts: Default::default(),
             icon_theme: "default".into(),
             auto_enter_single_subdir: false,
             auto_update: true,
@@ -439,6 +447,41 @@ fn lenient_flags<'de, D: serde::Deserializer<'de>>(
         .map(|m| {
             m.iter()
                 .filter_map(|(k, v)| v.as_bool().map(|b| (k.clone(), b)))
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+impl Settings {
+    /// `setTerminalShortcut` (#375, #404): `Some` binds `action` (trimmed;
+    /// an empty binding is stored and disables it, masking a platform
+    /// default), `None` removes the user's entry so the default applies.
+    pub fn with_terminal_shortcut(&self, action: &str, binding: Option<&str>) -> Settings {
+        let mut next = self.clone();
+        match binding {
+            Some(b) => {
+                next.terminal_shortcuts
+                    .insert(action.to_string(), b.trim().to_string());
+            }
+            None => {
+                next.terminal_shortcuts.remove(action);
+            }
+        }
+        next
+    }
+}
+
+/// An object's string entries; anything else reads as empty.
+fn lenient_strings<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<std::collections::BTreeMap<String, String>, D::Error> {
+    use serde::Deserialize as _;
+    let value = serde_json::Value::deserialize(d)?;
+    Ok(value
+        .as_object()
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
                 .collect()
         })
         .unwrap_or_default())
@@ -663,6 +706,8 @@ impl Settings {
             EnableTerminal => Bool(self.enable_terminal),
             TerminalFollowsExplorer => Bool(self.terminal_follows_explorer),
             ExplorerFollowsTerminal => Bool(self.explorer_follows_terminal),
+            // The bindings are edited per action (`with_terminal_shortcut`).
+            TerminalShortcuts => Text(String::new()),
             IconTheme => Choice(self.icon_theme.clone()),
             AutoEnterSingleSubdir => Bool(self.auto_enter_single_subdir),
             AutoUpdate => Bool(self.auto_update),
@@ -846,6 +891,7 @@ pub enum SettingKey {
     EnableTerminal,
     TerminalFollowsExplorer,
     ExplorerFollowsTerminal,
+    TerminalShortcuts,
     IconTheme,
     AutoEnterSingleSubdir,
     AutoUpdate,
@@ -893,6 +939,9 @@ pub enum Control {
     Text {
         placeholder: &'static str,
     },
+    /// The terminal's line-editing bindings, one recorder per action
+    /// under the description (`TerminalShortcutSettings.svelte`).
+    LineShortcuts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1027,6 +1076,7 @@ impl SettingRow {
             EnableTerminal => "enable-terminal",
             TerminalFollowsExplorer => "terminal-follows-explorer",
             ExplorerFollowsTerminal => "explorer-follows-terminal",
+            TerminalShortcuts => "terminal-shortcuts",
             IconTheme => "icon-theme",
             AutoEnterSingleSubdir => "auto-enter-single-subdir",
             AutoUpdate => "auto-update",
@@ -1538,6 +1588,15 @@ pub const ROWS: &[SettingRow] = &[
         TOGGLE
     ),
     row!(
+        TerminalShortcuts,
+        Terminal,
+        "Line-Editing Shortcuts",
+        "Click a binding, then press the keys. Backspace clears (the key keeps its native behavior); Esc cancels.",
+        search: "Terminal Shortcuts",
+        ["line editing", "readline", "home", "end", "delete word"],
+        Control::LineShortcuts
+    ),
+    row!(
         EnableTerminal,
         Experimental,
         "Integrated Terminal",
@@ -1775,7 +1834,11 @@ mod tests {
             ),
             (
                 Section::Terminal,
-                vec!["Terminal Follows Explorer", "Explorer Follows Terminal"],
+                vec![
+                    "Terminal Follows Explorer",
+                    "Explorer Follows Terminal",
+                    "Line-Editing Shortcuts",
+                ],
             ),
             (
                 Section::Experimental,
@@ -1913,6 +1976,46 @@ mod tests {
         assert!(!visible_sections("hidden files")
             .iter()
             .any(|(s, _)| *s == Section::Ai));
+    }
+
+    /// RM-2: `terminalShortcuts` is read from the shared `settings.json`,
+    /// dropping non-string entries as `normalizeSettingsInput` does; an
+    /// empty binding is stored (it disables a default) and a reset removes
+    /// the entry. Its row answers the WebView's search terms.
+    #[test]
+    fn terminal_shortcuts_read_leniently_and_bind_clear_and_reset() {
+        let s: Settings = serde_json::from_str(
+            r#"{"terminalShortcuts": {"wordLeft": "Alt+B", "bogus": 3, "endOfLine": ""}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            s.terminal_shortcuts,
+            [
+                ("endOfLine".to_string(), String::new()),
+                ("wordLeft".to_string(), "Alt+B".to_string())
+            ]
+            .into()
+        );
+        let junk: Settings = serde_json::from_str(r#"{"terminalShortcuts": 5}"#).unwrap();
+        assert!(junk.terminal_shortcuts.is_empty());
+        let bound = s.with_terminal_shortcut("clearScreen", Some(" Ctrl+Shift+L "));
+        assert_eq!(bound.terminal_shortcuts["clearScreen"], "Ctrl+Shift+L");
+        let reset = bound.with_terminal_shortcut("wordLeft", None);
+        assert!(!reset.terminal_shortcuts.contains_key("wordLeft"));
+        let back = serde_json::to_value(&reset).unwrap();
+        assert_eq!(
+            back["terminalShortcuts"]["endOfLine"],
+            serde_json::json!("")
+        );
+        let row = row(SettingKey::TerminalShortcuts);
+        for term in [
+            "readline",
+            "line editing",
+            "delete word",
+            "terminal shortcuts",
+        ] {
+            assert!(row_matches(row, term), "{term}");
+        }
     }
 
     /// `showScmPanel` is read from the shared `settings.json` (default off,

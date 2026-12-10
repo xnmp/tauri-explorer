@@ -64,6 +64,56 @@ fn known_key(key: &str) -> bool {
     key.chars().count() == 1 || function || NAMED_KEYS.contains(&key)
 }
 
+/// The symbols Shift types on a US layout (`US_KEY_BY_CODE`). GPUI
+/// reports such a press as the symbol without Shift (Shift+/ is `?`:
+/// Linux `keystroke_from_xkb`, macOS `events.rs`); the WebView records
+/// `event.key` with Shift ("Shift+?"), but a shifted digit as its digit
+/// ("Shift+1", `shortcutKeyIdentity`).
+const SHIFTED_PUNCTUATION: &[char] = &['~', '_', '+', '{', '}', '|', ':', '"', '<', '>', '?'];
+const SHIFTED_DIGITS: &[(char, char)] = &[
+    ('1', '!'),
+    ('2', '@'),
+    ('3', '#'),
+    ('4', '$'),
+    ('5', '%'),
+    ('6', '^'),
+    ('7', '&'),
+    ('8', '*'),
+    ('9', '('),
+    ('0', ')'),
+];
+
+fn single(key: &str) -> Option<char> {
+    let mut chars = key.chars();
+    chars.next().filter(|_| chars.next().is_none())
+}
+
+/// The key the WebView writes after "Shift+" for a GPUI key that is a
+/// shifted symbol ("?" → "?", "!" → "1"); `None` for any other key.
+pub fn webview_shifted_key(key: &str) -> Option<char> {
+    let c = single(key)?;
+    if SHIFTED_PUNCTUATION.contains(&c) {
+        return Some(c);
+    }
+    SHIFTED_DIGITS
+        .iter()
+        .find(|(_, s)| *s == c)
+        .map(|(d, _)| *d)
+}
+
+/// GPUI's key for the WebView's Shift + `key`, when Shift turns that key
+/// into a symbol ("?" → "?", "1" → "!").
+fn gpui_shifted_key(key: &str) -> Option<char> {
+    let c = single(key)?;
+    if SHIFTED_PUNCTUATION.contains(&c) {
+        return Some(c);
+    }
+    SHIFTED_DIGITS
+        .iter()
+        .find(|(d, _)| *d == c)
+        .map(|(_, s)| *s)
+}
+
 const MODIFIER_KEYS: &[&str] = &[
     "shift", "control", "ctrl", "alt", "platform", "cmd", "super", "function", "fn",
 ];
@@ -124,6 +174,14 @@ fn stroke_from(mods: &[&str], key: &str, webview: bool) -> Option<Stroke> {
             s.shift = true;
         }
         lower
+    };
+    // "Shift+?" and "Shift+1" are GPUI's "?" and "!", which carry no Shift.
+    let key = match gpui_shifted_key(&key).filter(|_| webview && s.shift) {
+        Some(symbol) => {
+            s.shift = false;
+            symbol.to_string()
+        }
+        None => key,
     };
     if key.trim().is_empty() || MODIFIER_KEYS.contains(&key.as_str()) || !known_key(&key) {
         return None;
@@ -749,6 +807,48 @@ mod tests {
         );
         assert_eq!(stroke_string(true, false, false, false, "control"), None);
         assert_eq!(stroke_string(false, false, true, false, "shift"), None);
+    }
+
+    /// TM review L2 (round 2): GPUI reports a shifted symbol as the symbol
+    /// without Shift (Shift+/ is `{key: "?", shift: false}`: Linux
+    /// `keystroke_from_xkb`, macOS `events.rs`), while the WebView records
+    /// `event.key` with Shift ("Shift+?") and a shifted digit as the digit
+    /// ("Shift+1"). Both directions map between them, so a binding
+    /// recorded in either app fires in both.
+    #[test]
+    fn shifted_punctuation_persists_as_the_typed_character() {
+        // What the recorder builds from GPUI's real Ctrl+Shift+/ press.
+        let keys = stroke_string(true, false, false, false, "?").unwrap();
+        assert_eq!(keys, "ctrl-?");
+        assert_eq!(to_webview(&keys), "Ctrl+Shift+?");
+        assert_eq!(from_webview("Ctrl+Shift+?").as_deref(), Some("ctrl-?"));
+        for (gpui, webview) in [
+            ("?", "Shift+?"),
+            ("~", "Shift+~"),
+            ("_", "Shift+_"),
+            ("+", "Shift++"),
+            ("{", "Shift+{"),
+            ("}", "Shift+}"),
+            ("|", "Shift+|"),
+            (":", "Shift+:"),
+            ("\"", "Shift+\""),
+            ("<", "Shift+<"),
+            (">", "Shift+>"),
+            ("alt-? ?", "Alt+Shift+? Shift+?"),
+            ("!", "Shift+1"),
+            ("ctrl-@", "Ctrl+Shift+2"),
+            (")", "Shift+0"),
+            ("ctrl-/", "Ctrl+/"),
+            ("shift-a", "Shift+A"),
+        ] {
+            assert_eq!(to_webview(gpui), webview, "{gpui}");
+            assert_eq!(from_webview(webview).as_deref(), Some(gpui), "{webview}");
+        }
+        // Overrides recorded in either app land on the same command, and
+        // GPUI's keymap matches its own press shape.
+        let o = ov(&[("edit.copy", Some("Ctrl+Shift+?"))]);
+        assert_eq!(effective(&o, Copy).as_deref(), Some("ctrl-?"));
+        assert_eq!(shortcut_label("ctrl-?"), "Ctrl+Shift+?");
     }
 
     #[test]

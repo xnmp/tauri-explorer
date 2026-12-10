@@ -306,6 +306,11 @@ for mode in ("details", "list", "tiles"):
           settings={**GIT_STATUS, **PEEK}, steps=view(mode), final_wait=2.0,
           notes="explorer-demo-repo: the Git-coloured folder with its centred branch glyph; ordinary folders keep theirs.")
 scene("terminal", "Terminal panel", steps=palette("Toggle Terminal") + [("wait", 2.5)])
+# Batch TM (RM-2): Settings filtered to the Terminal section's line-editing
+# recorders: eight rows, a 160px recorder each, "unbound" on Linux.
+scene("settings-terminal-shortcuts", "Settings: terminal line-editing shortcuts",
+      steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "line editing"), ("wait", 1.5)],
+      notes="TerminalShortcutSettings.svelte: label, recorder button (mono, centred), no reset without a user entry.")
 
 
 # Layout themes (#2022). Each scene forces the layout through settings.json's
@@ -466,6 +471,23 @@ scene("new-folder-tiles", "Inline new folder, Tiles view",
             "border with a 3px bottom, so the box is 13px shorter than a tile at 100% (the 37px name "
             "block less the 24px editor) and ends 13px under the editor; the next tiles keep the row pitch.")
 
+
+# Batch NV: a split tab (each pane named in the tab, the focused one full
+# strength), the inactive pane under the pointer, and the tab's own menu.
+SPLIT = palette("Split Pane Right") + [("wait", 1.0)]
+scene("split-panes", "Split panes: per-pane bars, split tab title, active pane",
+      steps=SPLIT,
+      notes="LB:split-tab-title, PS-35a/b: the tab reads both folders (the inactive one at 50%) with "
+            "the split glyph; each pane its own navigation bar; the active pane's accent edge and "
+            "glow, the other at 0.7 opacity with a divider edge.")
+scene("split-pane-hover", "Split panes: the pointer over the inactive pane",
+      steps=SPLIT + [("pointer", "move", "520", "600"), ("wait", 0.6)],
+      notes="PS-35b: .explorer-pane.inactive:hover lifts the left pane to 0.9 with a text-tertiary edge.")
+scene("tab-menu", "Tab context menu",
+      steps=[("key", "ctrl+t"), ("wait", 1.0), ("pointer", "move", "150", "30", "click", "right"),
+             ("wait", 0.8)],
+      notes="LB:pane-tabs: right-click on the first tab: Close Tab, Close Other Tabs, Close Tabs to "
+            "the Right, Duplicate Tab, Reopen Closed Tab (WindowTabMenu.svelte), at the pointer.")
 
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")

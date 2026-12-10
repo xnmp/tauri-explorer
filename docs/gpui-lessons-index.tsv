@@ -610,7 +610,7 @@ A:193	archive	2026-07-10 fix/tab-strip-blend (#238): tab strip shade differed fr
 A:194	archive	2026-07-10 fix/fullscreen-preview-pan-zoom-center (#236): fullscreen image off-center; no pan/zoom	100vw overflow under CSS zoom; Svelte batching	fullscreen,off-center,zoom,pan	N/A-WEBVIEW	-	-	preview
 A:195	archive	2026-07-10 fix/marquee-zoom-offset (#241): marquee drifted at zoom AGAIN	Partial migration of zoom converters; Chromium-only tests	marquee,zoom,drift,webkit	N/A-WEBVIEW	-	-	marquee
 A:196	archive	2026-07-10 fix/drag-hover-folder-blink (#242): drop-target highlight blinked during hover	dragleave fires per element not subtree	drag,hover,folder,blink	RULE	HONOURED-UNTESTED	-	dnd
-A:197	archive	2026-07-10 fix/terminal-shortcut-precedence (#249): app shortcuts died while terminal focused	Hidden textarea swallows global key handler	terminal,shortcut,ctrl,focus	RULE	FEATURE-NOT-PORTED	-	terminal
+A:197	archive	2026-07-10 fix/terminal-shortcut-precedence (#249): app shortcuts died while terminal focused	Hidden textarea swallows global key handler	terminal,shortcut,ctrl,focus	RULE	HONOURED-TESTED	-	terminal
 A:198	archive	2026-07-10 fix/theme-switch-consistency (#251, #164): theme commit reverted itself	Global state mutated in $effect teardown with stale read	theme,revert,two attempts	N/A-WEBVIEW	-	-	themes-zoom
 A:199	archive	2026-07-10 fix/pane-split-hotkeys (#244): Super/Cmd bindings never fired on Linux	WebKitGTK never sets metaKey for Super	super,cmd,hotkey,linux,dead	N/A-WEBVIEW	-	-	keybindings
 A:200	archive	2026-07-10 fix/multi-file-dnd (#253): multi-file drag arrived as one concatenated path	WebKitGTK flattens text/uri-list on in-app drop	drag,multiple files,path not found	RULE	HONOURED-UNTESTED	-	dnd
@@ -659,7 +659,7 @@ C:f8f41aa1b	commit	fix: clicking a fullscreen video pauses it instead of minimiz
 C:c52d99173	commit	fix: call the trash "Recycle Bin" on Windows (#1919) (#1928)	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-UNTESTED	-	trash
 C:b0664a76d	commit	fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922)	DWM backdrop needs active NCACTIVATE	mica,acrylic,blur,focus loss	RULE	FEATURE-NOT-PORTED	-	window-chrome
 C:fcc2dd9c4	commit	fix: clear plugin start failures once the package is disabled or removed (#1597) (#1915)	module-level failure map never pruned on disable	plugin alert,stale error,disabled,uninstall	RULE	HONOURED-TESTED	-	plugins
-C:c9248d576	commit	fix: quote PowerShell terminal paths verbatim (#1597) (#1912)	double quotes expand $ and brackets in PowerShell	powershell,cd,dollar,brackets,quoting	RULE	FEATURE-NOT-PORTED	-	terminal
+C:c9248d576	commit	fix: quote PowerShell terminal paths verbatim (#1597) (#1912)	double quotes expand $ and brackets in PowerShell	powershell,cd,dollar,brackets,quoting	RULE	HONOURED-TESTED	-	terminal
 C:57b78535b	commit	fix: label every media-thumbnail extension as media (#1597) (#1908)	separate extension tables for label/icon/thumbnail drifted	webm,generic icon,EXT File,type label	RULE	HONOURED-UNTESTED	-	file-list-views
 C:1ece445ec	commit	fix: restore the selected tab's accent in Floating Islands (#1891) (#1898)	layout CSS reset border removed accent	tab,accent,missing,border	N/A-WEBVIEW	-	-	tabs-panes
 C:8132bf635	commit	fix: report issue dialog fits small and zoomed windows (#1892) (#1897)	viewport units scaled by CSS zoom	dialog,overflow,zoom,small window	N/A-WEBVIEW	-	-	reports-diagnostics
@@ -822,7 +822,7 @@ C:0b4391a3b	commit	fix: reload a terminated macOS WebContent and gate qualificat
 C:5f67c3bbd	commit	fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945)	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	SHARED-BACKEND	SHARED	-	clipboard
 C:6da9bd031	commit	fix: stop config watch handover deadlocking against the notify callback (#913) (#935)	callback-shared mutex held during watch calls	deadlock,config reload stops,CI hang	SHARED-BACKEND	SHARED	-	watcher-refresh
 C:50946c6d7	commit	fix: claim a Cut before moving it so only one paste moves it (#871) (#908)	claim lease on shared clipboard worker	double paste,cut duplicate,two windows,cross-volume move	RULE	HONOURED-TESTED	-	clipboard
-C:a75672a26	commit	fix: prune stale zsh shims and isolate PTY tests (#883) (#904)	prune stale zsh shims, isolate PTY tests	zsh,pty,terminal,shim	RULE	FEATURE-NOT-PORTED	-	terminal
+C:a75672a26	commit	fix: prune stale zsh shims and isolate PTY tests (#883) (#904)	prune stale zsh shims, isolate PTY tests	zsh,pty,terminal,shim	SHARED-BACKEND	SHARED	-	terminal
 C:1d68fa931	commit	fix: attribute plugin event, provider and activation failures (#890) (#906)	attribute plugin event/provider/activation failures	plugin,failure,attribution	RULE	HONOURED-TESTED	-	plugins
 C:7167ded7a	commit	fix: preserve report submission and draft ownership (#852)	preserve report submission and draft ownership	report,draft,submit	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 C:4c3fec510	commit	fix: keep frozen dependencies in release builds (#840)	frozen deps in release builds	ci,flake,build,test	N/A-INFRA	-	-	release
@@ -830,7 +830,7 @@ C:1404dd22d	commit	fix: keep immediate Windows Copy → Paste responsive (#834)	
 C:77a0e7cea	commit	fix: durable move retirement follow-ups (#760) (#790)	Admission budgets for durable move records	move, recovery, discard, budget	SHARED-BACKEND	SHARED	-	undo-redo
 C:32f831360	commit	fix: stop a reused symlink inode from disowning a new artifact root (#788) (#789)	Reused inode matches stale alias identity	inode reuse, alias, symlink, recovery	SHARED-BACKEND	SHARED	-	undo-redo
 C:252ef918a	commit	fix: keep plugin failures with the plugin that caused them (#782) (#783)	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	HONOURED-TESTED	-	plugins
-C:5cef5c6a4	commit	fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780)	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	RULE	FEATURE-NOT-PORTED	-	terminal
+C:5cef5c6a4	commit	fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780)	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	SHARED-BACKEND	SHARED	-	terminal
 C:bbf742dc6	commit	fix: keep terminal input in order on its way to the PTY (#709) (#775)	Serialize PTY writes per terminal	swapped characters,pty,typing	SHARED-BACKEND	SHARED	-	terminal
 C:44d53520e	commit	fix: bind permanent deletion to the selected object (#739) (#762)	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
 C:6f8b86fde	commit	fix: share entry admission with native rename inverses (#751)	share entry admission with native rename inverses	undo,rename,admission	RULE	HONOURED-UNTESTED	-	undo-redo
@@ -879,7 +879,7 @@ C:f39b21d6f	commit	fix: focus address bar in new windows (#622)	focus handoff in
 C:3a907337a	commit	fix: consolidate Windows installation (#581)	installer script and workflow	windows,installer,install	N/A-INFRA	-	-	other
 C:fed0ebea0	commit	fix: await pane loads during manager teardown (#614)	async teardown race in tab store	dispose,teardown,tab,race	N/A-WEBVIEW	-	-	tabs-panes
 C:f03fc32c0	commit	fix: copy path from context menu (#617)	context-menu Copy Path action	copy path,context menu,clipboard	RULE	HONOURED-TESTED	-	clipboard
-C:7a734c62e	commit	fix: keep Alt+M T available from terminal focus (#618)	terminal key ownership gate	terminal,shortcut,focus,toggle	RULE	FEATURE-NOT-PORTED	-	terminal
+C:7a734c62e	commit	fix: keep Alt+M T available from terminal focus (#618)	terminal key ownership gate	terminal,shortcut,focus,toggle	RULE	HONOURED-TESTED	-	terminal
 C:bbff4cd1d	commit	fix: reload bookmark and folder-view config changes (#613)	config watcher reloads bookmarks/folder views	bookmarks,external edit,autoreload	RULE	FEATURE-NOT-PORTED	-	sidebar-bookmarks
 C:7f11b38d6	commit	fix: include recycle bin in sidebar (#616)	sidebar entry plus showRecycleBin setting	recycle bin,sidebar,trash,setting	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
 C:ef02d3e2e	commit	fix: validate Git repository folder markers (#619)	stray .git entry must not flag repo	git icon,inbox,stray .git,badge	RULE	HONOURED-TESTED	-	git-status
@@ -896,7 +896,7 @@ C:ee9a12f75	commit	fix: theme-dedupe-dialog-crash-guard (#585)	duplicate user th
 C:46b5ec8e0	commit	fix: lazy dialog chunk-load failure no longer soft-locks hotkeys (#584)	failed chunk import leaves modal flag set	hotkeys dead,dialog,import failure	N/A-WEBVIEW	-	-	keyboard-focus
 C:76f25366c	commit	fix: lazy-dialog-load-failure soft-locks all hotkeys (#584)	failed chunk import leaves modal flag set	hotkeys dead,dialog,import failure	N/A-WEBVIEW	-	-	keyboard-focus
 C:2789f1529	commit	fix: make report fallback toast opaque (#582)	toast transparency CSS	toast,opaque,report	N/A-WEBVIEW	-	-	reports-diagnostics
-C:6e9c930e1	commit	fix: let terminal apps own non-core keybindings (#583)	terminal key ownership	terminal,ctrl+q,shortcut,vim	RULE	FEATURE-NOT-PORTED	-	terminal
+C:6e9c930e1	commit	fix: let terminal apps own non-core keybindings (#583)	terminal key ownership	terminal,ctrl+q,shortcut,vim	RULE	HONOURED-TESTED	-	terminal
 C:1e5beba4a	commit	fix: document FileChooser portal enablement (#580)	packaging docs	portal,filechooser,aur	N/A-INFRA	-	-	linux-desktop-integration
 C:7ffa930d6	commit	fix: instrument preview and directory navigation failures (#572)	diagnostic logging	logging,instrumentation,preview,navigation	N/A-INFRA	-	-	reports-diagnostics
 C:6a098f000	commit	fix: prevent badge git status from taking index locks (#565)	--no-optional-locks on status	git,index.lock,badge,conflict	SHARED-BACKEND	SHARED	-	git-status
@@ -920,7 +920,7 @@ C:0feffaecc	commit	fix: Details view scroll jank — flex min-height:auto defeat
 C:079371db6	commit	fix: Details view virtualization defeated by missing flex min-height:0 (#469)	all rows rendered	virtualization,details,scroll	DUP	-	-	file-list-views
 C:97e3383cc	commit	fix(git-graph): un-defeatable in-flight commit guard + stale count on partial stage (#466)	single in-flight commit per pane	commit,double,escape,reopen,count	RULE	HONOURED-UNTESTED	-	scm
 C:ead24ecba	commit	fix(git): reject a nothing-staged commit instead of creating an empty one (#466)	guard empty commit	commit,empty,nothing staged	SHARED-BACKEND	SHARED	-	scm
-C:c2802e606	commit	fix: enable git-root tab decoration by default — git icon on repo tabs (#471)	default flip	tab,git icon,default	RULE	FEATURE-NOT-PORTED	-	tabs-panes
+C:c2802e606	commit	fix: enable git-root tab decoration by default — git icon on repo tabs (#471)	default flip	tab,git icon,default	RULE	HONOURED-TESTED	-	tabs-panes
 C:a9327bef4	commit	fix: default the git-repo tab-title decoration on (#471)	default flip	tab,git icon,default	DUP	-	-	tabs-panes
 C:3f6b61ed4	commit	fix: PR details dropdown shows body + comments; Open-on-GitHub beside title; branch row removed (#468)	GitHub PR details UI	PR,details,comments	RULE	HONOURED-TESTED	-	git-graph
 C:ad131aeb7	commit	fix: trim leading blank line from git graph commit messages (#464)	trim_start on summary	commit message,blank line,graph	SHARED-BACKEND	SHARED	-	git-graph
@@ -949,8 +949,8 @@ C:f79c12042	commit	fix: Quick Open delegates WSL UNC walks to the distro's find 
 C:144b5f87f	commit	fix: F5 in git graph refreshes with visible feedback; toasts mounted at app root (#417)	toast on refresh	F5,graph,feedback,toast	RULE	HONOURED-TESTED	-	git-graph
 C:8d0ff5825	commit	fix: clipboard read failures surface readably and only when they matter (#401)	OS clipboard errors	clipboard,error,toast	RULE	HONOURED-TESTED	-	clipboard
 C:eda51e541	commit	fix: terminal counter-zooms so xterm selection aligns under app zoom (#419)	xterm under CSS zoom	terminal,zoom,selection	N/A-WEBVIEW	-	-	terminal
-C:1a526c2e2	commit	fix: terminal keeps primary-modifier clipboard combos on mac (#403)	terminal key ownership	terminal,mac,cmd+c	RULE	FEATURE-NOT-PORTED	-	terminal
-C:6ee2fdb60	commit	fix: terminal cd sync speaks the spawned shell's dialect (#409, #418)	shell-specific cd command	terminal,cd,powershell,sync	RULE	FEATURE-NOT-PORTED	-	terminal
+C:1a526c2e2	commit	fix: terminal keeps primary-modifier clipboard combos on mac (#403)	terminal key ownership	terminal,mac,cmd+c	RULE	HONOURED-TESTED	-	terminal
+C:6ee2fdb60	commit	fix: terminal cd sync speaks the spawned shell's dialect (#409, #418)	shell-specific cd command	terminal,cd,powershell,sync	RULE	HONOURED-TESTED	-	terminal
 C:c4f973878	commit	fix: SCM rows with empty diffs dropped; diffs survive poll refreshes (#395, #396)	hide entries with nothing to show	scm,empty diff,windows,flicker	SHARED-BACKEND	SHARED	-	scm
 C:3c49a9814	commit	fix: Quick Open can reach build-output folders again (#393)	deferred dirs searched in second pass	node_modules,target,build,quick open	RULE	HONOURED-TESTED	-	quick-open
 C:9d98a9834	commit	fix: SCM panel no longer invents modified files on Windows (#392)	ignore filemode on Windows	scm,windows,filemode,phantom	SHARED-BACKEND	SHARED	-	scm
@@ -961,10 +961,10 @@ C:baaf15ef9	commit	fix: SCM panel live updates — watcher key symmetry + pollin
 C:87aa3b6f4	commit	fix: stretched merge edges cross out of the child dot immediately (#390)	edge geometry under inline expansion	git graph,merge edge,expansion,line	RULE	HONOURED-TESTED	-	git-graph
 C:8156aee6c	commit	fix: let Windows Mica/Acrylic show through the islands (#382)	window backdrop CSS	mica,acrylic,windows	N/A-WEBVIEW	-	-	window-chrome
 C:a2907cad6	commit	fix: fullscreen preview clipped to the preview island on Windows (#379)	CSS stacking	fullscreen,clipped,windows	N/A-WEBVIEW	-	-	preview
-C:8ab1d9886	commit	fix: spawn wsl.exe for terminals opened in WSL folders on Windows (#378)	terminal spawn path for WSL folders	terminal,WSL,spawn,Windows	RULE	FEATURE-NOT-PORTED	-	terminal
+C:8ab1d9886	commit	fix: spawn wsl.exe for terminals opened in WSL folders on Windows (#378)	terminal spawn path for WSL folders	terminal,WSL,spawn,Windows	SHARED-BACKEND	SHARED	-	terminal
 C:5c6519675	commit	fix: git panel showed no changes on Windows — separator-blind dir filter (#380)	dir filter normalised separators and case	git panel,empty,Windows,backslash	RULE	HONOURED-TESTED	-	scm
-C:261efaed0	commit	fix: terminal-focused Ctrl+C copies selection, Ctrl+V pastes into shell (#374)	terminal key handling	terminal,Ctrl+C,copy,paste	RULE	FEATURE-NOT-PORTED	-	terminal
-C:72eb4bab6	commit	fix: count injected terminal cds so stale echoes can't drag tabs (#364)	terminal cwd sync echo counting	terminal,cwd,tab,stale echo	RULE	FEATURE-NOT-PORTED	-	terminal
+C:261efaed0	commit	fix: terminal-focused Ctrl+C copies selection, Ctrl+V pastes into shell (#374)	terminal key handling	terminal,Ctrl+C,copy,paste	RULE	HONOURED-TESTED	-	terminal
+C:72eb4bab6	commit	fix: count injected terminal cds so stale echoes can't drag tabs (#364)	terminal cwd sync echo counting	terminal,cwd,tab,stale echo	RULE	HONOURED-TESTED	-	terminal
 C:34f6e2730	commit	fix: git graph follows the pane's directory changes (#362)	retarget or close graph on pane navigation	graph,stale repo,navigate,sidebar	RULE	HONOURED-TESTED	-	git-graph
 C:3f9a10c16	commit	fix: live-refresh the git graph when the repo changes (#365)	repo watcher reloads graph	graph,refresh,external commit,stale	RULE	HONOURED-TESTED	-	git-graph
 C:ce96adea0	commit	fix: emit repo roots without trailing separator as cache keys (#369)	workdir_key normalises git2 workdir	repo root,trailing slash,cache key	SHARED-BACKEND	SHARED	-	git-status
@@ -988,12 +988,12 @@ C:4eaddf59f	commit	fix: SCM row action icons as SVGs with a visible hover pill (
 C:5d8c98cae	commit	fix: custom translucent ghost for single-file drags too (#269)	DOM drag image	drag ghost,opacity	N/A-WEBVIEW	-	-	dnd
 C:4ab4dbac1	commit	fix: multi-file drag ghost opacity lowered to 0.6 (#269)	DOM drag image opacity	drag ghost,opacity	N/A-WEBVIEW	-	-	dnd
 C:ecad14ee7	commit	fix: active tab side hairlines end at the fillet tangent point (#268)	CSS hairline geometry	tab,hairline,fillet	N/A-WEBVIEW	-	-	window-chrome
-C:305772604	commit	fix: terminal cwd sync no longer races fast tab switches (#266)	terminal cwd sync race	terminal,cwd,tab switch,race	RULE	FEATURE-NOT-PORTED	-	terminal
+C:305772604	commit	fix: terminal cwd sync no longer races fast tab switches (#266)	terminal cwd sync race	terminal,cwd,tab switch,race	RULE	HONOURED-TESTED	-	terminal
 C:3b3f87747	commit	fix: multi-file drag ghost shows a fanned stack with a count badge (#258)	DOM drag image	drag ghost,count badge	N/A-WEBVIEW	-	-	dnd
 C:4e18cba6c	commit	fix: taller folder silhouette so tile folders match thumbnail size (#264)	SVG icon dimensions	tiles,folder icon,size	N/A-WEBVIEW	-	-	file-list-views
 C:bbca17c4a	commit	fix: terminal repaints on theme switch under WebKitGTK (#261)	WebKitGTK stale paint xterm	terminal,theme,repaint,WebKitGTK	N/A-WEBVIEW	-	-	terminal
 C:1f266798c	commit	fix: git graph context menu opaque + one-click reopen on other commits (#263)	CSS menu background and click handling	graph,context menu,transparent	N/A-WEBVIEW	-	-	git-graph
-C:c2c582d3d	commit	fix: app-bound Ctrl shortcuts win over the shell in the terminal (#260)	terminal key ownership	terminal,Ctrl+P,shortcut,focus	RULE	FEATURE-NOT-PORTED	-	terminal
+C:c2c582d3d	commit	fix: app-bound Ctrl shortcuts win over the shell in the terminal (#260)	terminal key ownership	terminal,Ctrl+P,shortcut,focus	RULE	HONOURED-TESTED	-	terminal
 C:48ea0feac	commit	fix: inline new-folder editor renders inside the virtual list (#257)	inline create row in all views	new folder,inline,hidden,layout	RULE	HONOURED-UNTESTED	-	file-ops
 C:4c20710e3	commit	fix: hairline border traces the active tab's fillet curves (#262)	CSS hairline geometry	tab,hairline,fillet	N/A-WEBVIEW	-	-	window-chrome
 C:8ace34fc8	commit	fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259)	img element fade on remount	thumbnail,pixelated,flash	N/A-WEBVIEW	-	-	thumbnails
@@ -1008,8 +1008,8 @@ C:ade07b3ca	commit	fix(security): host-pin open_external_url and randomize AI jo
 C:1d503adc1	commit	fix: directory-into-itself guard fails closed when canonicalization fails	lexical fallback in dir-into-self check	paste into itself,canonicalize,symlink	RULE	HONOURED-UNTESTED	-	file-ops
 C:ba0bcff2b	commit	fix(security): harden ZIP extraction against symlink zip-slip and zip bombs	archive entry path validation	zip,extract,zip-slip,symlink	RULE	FEATURE-NOT-PORTED	-	file-ops
 C:1bc42db42	commit	fix: git status loading flag stays set until all pane fetches settle	pending counter vs boolean	git status,loading,concurrent	RULE	HONOURED-UNTESTED	-	git-status
-C:cdc1655ac	commit	fix: app shortcuts take precedence over the shell while terminal focused (#249)	terminal key ownership	terminal,shortcut,focus	RULE	FEATURE-NOT-PORTED	-	terminal
-C:d61d9c11b	commit	fix: Alt+M T toggles the integrated terminal instead of only opening it (#250)	toggle command	terminal,toggle,Alt+M T	RULE	FEATURE-NOT-PORTED	-	terminal
+C:cdc1655ac	commit	fix: app shortcuts take precedence over the shell while terminal focused (#249)	terminal key ownership	terminal,shortcut,focus	RULE	HONOURED-TESTED	-	terminal
+C:d61d9c11b	commit	fix: Alt+M T toggles the integrated terminal instead of only opening it (#250)	toggle command	terminal,toggle,Alt+M T	RULE	HONOURED-TESTED	-	terminal
 C:709551b0e	commit	fix: remove redundant repo-path header from git graph (#245)	UI header removal	graph,header	N/A-WEBVIEW	-	-	git-graph
 C:fa5efb6f7	commit	fix: folder drop-target highlight no longer blinks while dragging over it (#242)	dragenter/dragleave child bubbling	drag,hover,blink,highlight	N/A-WEBVIEW	-	-	dnd
 C:badb4983c	commit	fix: marquee coordinate conversions use standardized CSS zoom on every engine (#241)	CSS zoom coordinate maths	marquee,zoom,offset	N/A-WEBVIEW	-	-	marquee
@@ -1031,7 +1031,7 @@ C:316e8d8b8	commit	fix: mobile preview overlay covered all but one explorer row 
 C:377cdd833	commit	fix: security audit Tier 2 — nano-banana injection surface, asset denies, plugin docs (#209)	AI plugin arg injection, asset scope	nano-banana,injection,asset protocol	RULE	HONOURED-UNTESTED	-	ai
 C:9e0a71f9c	commit	fix: security audit Tier 1 — decode limits, selection contract, hardening (#208)	image decode limits, 0600 reports	decode,PNG bomb,memory,preview	RULE	UNCLEAR	-	preview
 C:c4ffc6254	commit	fix: mod palette landed inside portal's cfg gate, breaking non-Linux builds (#204)	cfg gating	build,cfg,non-Linux	N/A-INFRA	-	-	other
-C:b7e53d755	commit	fix: terminal opened blank when the prompt raced listener registration (#201)	PTY output vs listener race	terminal,blank,race	RULE	FEATURE-NOT-PORTED	-	terminal
+C:b7e53d755	commit	fix: terminal opened blank when the prompt raced listener registration (#201)	PTY output vs listener race	terminal,blank,race	SHARED-BACKEND	SHARED	-	terminal
 C:70d244b1f	commit	fix: harden terminal smoke against PTY-init races (#199)	e2e test hardening	e2e,terminal,flake	N/A-INFRA	-	-	terminal
 C:b75bcc31f	commit	fix: platform-specific asset-protocol scopes — macOS boot crash (#194)	Tauri asset protocol conf	macOS,asset protocol,crash	N/A-WEBVIEW	-	-	macos
 C:41442cc4f	commit	fix: CI hardening — perf noise floor, deracing tests (#189)	test/CI hardening	perf,flaky,CI	N/A-INFRA	-	-	other
@@ -1046,14 +1046,14 @@ C:66cb44fa7	commit	fix: run perf benches isolated from the unit suite (#147)	vit
 C:472672bbe	commit	fix: git panel stability pass + comprehensive E2E coverage (#156)	diff actions plus stateful mock	git panel,diff,stage,mock	RULE	HONOURED-TESTED	-	scm
 C:4ec00e9d7	commit	fix: macOS clipboard image paste (#162)	NSPasteboard image read	macOS,clipboard,image,paste	SHARED-BACKEND	SHARED	-	clipboard
 C:703ec8222	commit	fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161)	native drag-out URI encoding	drag out,GTK,path not found,spaces	RULE	FEATURE-NOT-PORTED	-	dnd
-C:044673a8f	commit	fix: terminal/plugin hardening batch (#154)	terminal command quoting, plugin races	terminal,plugin,quote	RULE	FEATURE-NOT-PORTED	-	terminal
+C:044673a8f	commit	fix: terminal/plugin hardening batch (#154)	terminal command quoting, plugin races	terminal,plugin,quote	RULE	HONOURED-TESTED	-	terminal
 C:56e630899	commit	fix: guard virtual scheme:// paths out of real-fs operations (#152)	virtual path scheme check	virtual path,scheme,fs op	RULE	HONOURED-TESTED	-	plugins
 C:9d3e44b35	commit	fix: list-view marquee E2E used the wrong background point (#130)	e2e test fix	e2e,marquee	N/A-INFRA	-	-	marquee
 C:a970be650	commit	fix: multi-item drag-and-drop is one undoable operation (#163)	single undo batch for multi DnD	dnd,undo,multi-item	RULE	HONOURED-TESTED	-	undo-redo
 C:9a92b0bf7	commit	fix: mock-invoke coverage for 8 unmocked commands (#117)	mock backend	mock,e2e	N/A-WEBVIEW	-	-	other
 C:b67e9f864	commit	fix: USB drive anchor shows icon then letter, not letter-in-icon (#159)	breadcrumb styling	usb,drive,icon	N/A-WEBVIEW	-	-	breadcrumbs-address
 C:feefb3084	commit	fix: hide desktop.ini (and Thumbs.db) by default (#160)	hidden-name rule	desktop.ini,Thumbs.db,hidden	SHARED-BACKEND	SHARED	-	listing-backend
-C:304b53b65	commit	fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150)	terminal cd command string	terminal,cd,Windows,Ctrl+U	RULE	FEATURE-NOT-PORTED	-	terminal
+C:304b53b65	commit	fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150)	terminal cd command string	terminal,cd,Windows,Ctrl+U	RULE	HONOURED-TESTED	-	terminal
 C:f57df1adb	commit	fix: plugin enable/disable race leaving a disabled plugin active (#151)	serialize enable/disable, latest request wins	plugin, enable, disable, race, stale	RULE	HONOURED-UNTESTED	-	plugins
 C:434b54306	commit	fix: don't resurrect a cleared Gemini API key (#153)	cleared setting not rewritten by stale async save	api key, cleared, resurrected, plugin	RULE	HONOURED-TESTED	-	ai
 C:57613bf34	commit	fix: no panics on poisoned mutexes (#110)	recover from poison or map to error	panic, poisoned, mutex, crash	RULE	HONOURED-UNTESTED	-	other
@@ -1074,10 +1074,10 @@ C:2d2927f08	commit	fix(rename): cap list/details box width; add no-shift + click
 C:b38cd2e3e	commit	fix(rename): content-sized rename boxes; wide tiles box without the stray accent line	CSS sizing of rename boxes	rename box, tiles, accent line	N/A-WEBVIEW	-	-	file-list-views
 C:a64a65e19	commit	fix(linux): drop Windows backslash asset-scope globs that crash the Linux build	platform tauri.linux.conf.json override	asset scope, glob, linux build crash	N/A-INFRA	-	-	other
 C:4bf441b63	commit	fix(ui): rename box, auto-enter flash, svg preview, frecency, zoomed history menu	record frecency only on file actions not navigation	frecency, recent locations, navigation, ranking	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-C:ecf6c33c2	commit	fix(explorer): up-one-level shouldn't auto-enter single subfolder	goUp passes autoEnterSingleSubdir false	up, auto-enter, single subfolder, loop	RULE	FEATURE-NOT-PORTED	-	navigation-history
+C:ecf6c33c2	commit	fix(explorer): up-one-level shouldn't auto-enter single subfolder	goUp passes autoEnterSingleSubdir false	up, auto-enter, single subfolder, loop	RULE	HONOURED-TESTED	-	navigation-history
 C:052f796ce	commit	fix(icons): move WSL Tux to the address-bar anchor, not the file list	icon placement in Svelte components	WSL icon, address bar, tux	N/A-WEBVIEW	-	-	wsl-windows-paths
 C:6d8ead01f	commit	fix(windows): allow deleting files on WSL/UNC paths	path classification accepts UNC/WSL for delete	delete, UNC, WSL, windows path	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
-C:3527762c7	commit	fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs	breadcrumb nav bypasses auto-enter option	breadcrumb, auto-enter, ancestor, drive removed	RULE	FEATURE-NOT-PORTED	-	navigation-history
+C:3527762c7	commit	fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs	breadcrumb nav bypasses auto-enter option	breadcrumb, auto-enter, ancestor, drive removed	RULE	HONOURED-TESTED	-	navigation-history
 C:aebf309f7	commit	fix(windows): standardize path separators to fix Ctrl+P duplicates	normalize separators before keying paths	duplicate, separators, backslash, Ctrl+P	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:c7af136e4	commit	fix(windows): gate context-menu zoom fix to the Chromium engine	engine-specific zoom coordinate math	context menu, zoom, WebView2, offset	N/A-WEBVIEW	-	-	themes-zoom
 C:ed335689d	commit	fix(windows): batch of explorer UX fixes	batch of Windows UX fixes (drive eject, sort, tux)	windows, drive removed, sort, history popup	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
@@ -1355,9 +1355,9 @@ C:0746810fc	commit	fix: fix ctrl+shift+t for undoing window closes (#fix/undo-wi
 C:af04fc117	commit	fix: refresh closedTabStack from localStorage before restore	stack not reloaded before restore	reopen tab,stack	DUP	-	-	tabs-panes
 C:a2d7f5d3a	commit	fix: fix multi-file drag and drop (#fix/multi-file-drag-drop)	drag moved only the dragged row	multi-select,drag,drop,move	RULE	HONOURED-UNTESTED	-	dnd
 C:d68859846	commit	fix: support multi-file drag and drop	same as a2d7f5d3a	multi-select,drag,drop	DUP	-	-	dnd
-C:698b1f82b	commit	fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons)	nav buttons crowd the address bar	narrow window,nav icons,overflow	RULE	UNCLEAR	-	breadcrumbs-address
+C:698b1f82b	commit	fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons)	nav buttons crowd the address bar	narrow window,nav icons,overflow	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:ac3f5effd	commit	fix: hide nav icons when address bar space is limited	same as 698b1f82b	narrow window,nav icons	DUP	-	-	breadcrumbs-address
-C:175b99bcb	commit	fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage)	chord keys leaked into terminal pty	terminal,chord,garbage	RULE	FEATURE-NOT-PORTED	-	terminal
+C:175b99bcb	commit	fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage)	chord keys leaked into terminal pty	terminal,chord,garbage	RULE	HONOURED-TESTED	-	terminal
 C:d9d58112f	commit	fix: change chord shortcuts from Alt+M to Ctrl+M prefix	superseded chord prefix change	chord,Ctrl+M	DUP	-	-	keybindings
 C:5c22044e6	commit	fix: improve QuickOpen scoring for filename matches (#fix/quickopen-filename-scoring)	filename match not weighted	quick open,score,filename	RULE	HONOURED-TESTED	-	quick-open
 C:d6da5298e	commit	fix: weight filename matches higher in QuickOpen scoring	same as 5c22044e6	quick open,score	DUP	-	-	quick-open

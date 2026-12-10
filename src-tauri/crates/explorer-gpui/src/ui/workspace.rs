@@ -48,6 +48,7 @@ use crate::ui::theme::{self, Tokens};
 use crate::ui::theme_picker::Kind as ThemePickerKind;
 
 mod ai_filter;
+mod history_menu;
 mod notices;
 mod tabs;
 mod terminal_dock;
@@ -68,6 +69,9 @@ struct NavMeasure {
     /// The whole bar: its buttons hide in a narrow one
     /// (`paths::nav_controls_fit`, a container query per bar).
     nav: std::rc::Rc<std::cell::Cell<f32>>,
+    /// Back's and Forward's bounds: the history popup hangs below the one
+    /// right-clicked.
+    history_anchors: std::rc::Rc<std::cell::Cell<[Option<Bounds<Pixels>>; 2]>>,
 }
 
 impl Default for NavMeasure {
@@ -75,6 +79,7 @@ impl Default for NavMeasure {
         Self {
             crumbs: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
             nav: std::rc::Rc::new(std::cell::Cell::new(f32::MAX)),
+            history_anchors: Default::default(),
         }
     }
 }
@@ -185,8 +190,19 @@ struct PaneHead {
     nav: Option<AnyElement>,
 }
 
+/// Whose split dividers a tree draws: the window (to commit a ratio), the
+/// tab, and the blur count that retires a drag in progress.
+struct SplitOwner {
+    this: WeakEntity<WorkspaceView>,
+    tab: u64,
+    epoch: u64,
+}
+
 pub struct WorkspaceView {
     model: Workspace,
+    /// Bumped when the window loses focus, dropping any split divider drag
+    /// (`PaneSplit.svelte` cancels on `blur`).
+    split_epoch: u64,
     panes: HashMap<PaneId, Entity<PaneView>>,
     _pane_subs: HashMap<PaneId, Subscription>,
     next_pane: PaneId,
@@ -232,6 +248,8 @@ pub struct WorkspaceView {
     pub(crate) sidebar_resize: sidebar::SidebarResize,
     /// Tab strip measurements, scroll, search and the tab drag.
     tabs: tabs::TabStrip,
+    /// The Back/Forward history popup, while open.
+    history_menu: Option<history_menu::HistoryMenu>,
     /// The toasts on screen (`ToastOverlay.svelte`).
     toasts: Toasts,
     /// The crash report the notice banner offers.
@@ -339,14 +357,25 @@ impl WorkspaceView {
                         });
                     }
                     this.preview.update(cx, |p, cx| p.end_resize(cx));
+                    this.end_terminal_resize(cx);
+                    // A split divider drag ends where it started.
+                    this.split_epoch += 1;
+                    cx.notify();
+                    // `WindowTabMenu.svelte`: `onblur={onClose}`.
+                    this.close_tab_menu(window, cx);
+                    this.close_history_menu(window, cx);
                     end_pending_chord(window, cx);
                 }
             }),
             // A window resize ends a preview resize where it was.
             cx.observe_window_bounds(window, |this, window, cx| {
+                // `onresize={onClose}`.
+                this.close_tab_menu(window, cx);
+                this.close_history_menu(window, cx);
                 let viewport = window.viewport_size();
                 this.preview
                     .update(cx, |p, cx| p.viewport_changed(viewport, cx));
+                this.terminal_viewport_changed(viewport, cx);
             }),
         ];
         AppState::request_prune(cx);
@@ -376,6 +405,7 @@ impl WorkspaceView {
             picker: None,
             nav_measures: HashMap::new(),
             nav_keys: ButtonKeys::default(),
+            split_epoch: 0,
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -386,6 +416,7 @@ impl WorkspaceView {
             sidebar_resize: sidebar::SidebarResize::new(cx),
             tabs: Default::default(),
             toasts: Default::default(),
+            history_menu: None,
             notice: None,
             integrated_title_bar,
             terminal: terminal_dock::TerminalDock::default(),
@@ -408,16 +439,22 @@ impl WorkspaceView {
             view.next_pane = 1;
             let active_tab = saved.active_tab.min(saved.tabs.len().saturating_sub(1));
             let mut built_tabs = Vec::with_capacity(saved.tabs.len());
+            let mut names = Vec::with_capacity(saved.tabs.len());
             for (idx, tab) in saved.tabs.into_iter().enumerate() {
                 let eager = idx == active_tab;
-                let (root, active) = view.materialize_saved_tab(tab, &[], eager, window, cx);
+                let (root, active, name) = view.materialize_saved_tab(tab, &[], eager, window, cx);
                 built_tabs.push((root, active));
+                names.push(name);
             }
             view.model = Workspace::from_tabs(built_tabs, active_tab);
+            for (idx, name) in names.into_iter().enumerate() {
+                view.model.set_tab_name(idx, name);
+            }
         } else if let Some((seed, peeks)) = tab_seed {
             view.next_pane = 1;
-            let (root, active) = view.materialize_saved_tab(seed, &peeks, true, window, cx);
+            let (root, active, name) = view.materialize_saved_tab(seed, &peeks, true, window, cx);
             view.model = Workspace::from_tabs(vec![(root, active)], 0);
+            view.model.set_tab_name(0, name);
         } else {
             let mut state = view.initial_pane_state(&start, cx);
             if let Some(mode) = view_mode {
@@ -524,7 +561,7 @@ impl WorkspaceView {
     }
 
     /// Materializes a persisted/transferred `SavedTab` into fresh pane entities
-    /// and a live `Node` tree, returning `(root, active_pane_id)`.
+    /// and a live `Node` tree, returning `(root, active_pane_id, name)`.
     fn materialize_saved_tab(
         &mut self,
         saved: SavedTab,
@@ -532,14 +569,14 @@ impl WorkspaceView {
         eager: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> (Node, PaneId) {
+    ) -> (Node, PaneId, Option<String>) {
         let mut leaf_ids = Vec::new();
         let root = self.materialize_node(saved.layout, peeks, eager, &mut leaf_ids, window, cx);
         let active = leaf_ids
             .get(saved.active_leaf)
             .copied()
             .unwrap_or_else(|| leaf_ids[0]);
-        (root, active)
+        (root, active, saved.name)
     }
 
     fn materialize_node(
@@ -673,6 +710,7 @@ impl WorkspaceView {
             SavedTab {
                 layout,
                 active_leaf,
+                name: tab.name.clone(),
             },
             peeks,
         ))
@@ -800,6 +838,7 @@ impl WorkspaceView {
             // The gesture's pixels per design pixel changed: end it where
             // it was (the WebView's root-style observer).
             self.preview.update(cx, |p, cx| p.end_resize(cx));
+            self.end_terminal_resize(cx);
         }
         if before.theme != now.theme
             || before.zoom_level != now.zoom_level
@@ -1118,9 +1157,10 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
-        let (root, active) = self.materialize_saved_tab(saved, &peeks, true, window, cx);
+        let (root, active, name) = self.materialize_saved_tab(saved, &peeks, true, window, cx);
         let idx = self.model.tabs().len();
         self.model.insert_tab_at(idx, root, active);
+        self.model.set_tab_name(self.model.active_index(), name);
         self.tabs.clear_reveal();
         self.focus_active(window, cx);
         self.persist_session(cx);
@@ -1362,8 +1402,9 @@ impl WorkspaceView {
             crate::ui::open_workspace_window(request, cx);
             return;
         }
-        let (root, active) = self.materialize_saved_tab(record.tab, &peeks, true, window, cx);
+        let (root, active, name) = self.materialize_saved_tab(record.tab, &peeks, true, window, cx);
         self.model.insert_tab_at(record.closed_at, root, active);
+        self.model.set_tab_name(self.model.active_index(), name);
         self.focus_active(window, cx);
         self.persist_session(cx);
     }
@@ -1436,13 +1477,8 @@ impl WorkspaceView {
         }
         use CommandId::*;
         match id {
-            // Without the integrated terminal, "Open Terminal Here" opens
-            // the user's terminal app instead (#237, #250).
-            OpenTerminal if !AppState::get(cx).settings.enable_terminal => {
-                let folder = self.active_pane().read(cx).state.path().to_string();
-                crate::ui::file_actions::open_terminal(folder, window, cx);
-            }
-            OpenTerminal | ToggleTerminal => self.toggle_terminal(window, cx),
+            OpenTerminal => self.terminal_here(window, cx),
+            ToggleTerminal => self.toggle_terminal(window, cx),
             InsertPathsIntoTerminal => self.insert_paths_into_terminal(window, cx),
             NewTab => {
                 let path = self.active_pane().read(cx).state.path().to_string();
@@ -1458,6 +1494,7 @@ impl WorkspaceView {
                 }
             }
             RestoreClosedTab => self.restore_closed_surface(window, cx),
+            OpenWorkspace => self.open_workspace_picker(window, cx),
             NextTab => {
                 self.end_address_edit(window, cx);
                 self.model.next_tab();
@@ -1758,7 +1795,7 @@ impl WorkspaceView {
             window,
             move |this, _, ev: &OptionPickerEvent, window, cx| {
                 if let OptionPickerEvent::Chosen(id) = ev {
-                    this.option_chosen(purpose, id, cx);
+                    this.option_chosen(purpose, id, window, cx);
                 }
                 this.option_picker = None;
                 this.focus_active(window, cx);
@@ -1769,7 +1806,106 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn option_chosen(&mut self, purpose: OptionPurpose, id: &str, cx: &mut Context<Self>) {
+    /// "Workspaces: Open..." (`workspace.openNamed`): a second menu listing
+    /// the saved workspaces; picking one restores its layout.
+    fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = AppState::get(cx)
+            .store
+            .workspaces
+            .iter()
+            .map(|w| crate::domain::option_picker::PickerOption {
+                id: w.id.clone(),
+                label: w.name.clone(),
+                current: false,
+            })
+            .collect();
+        self.open_option_picker(
+            OptionPurpose::Workspace,
+            "Open workspace",
+            options,
+            window,
+            cx,
+        );
+    }
+
+    /// `windowTabsManager.restoreFromState(workspace.state)`: the window's
+    /// tabs become the workspace's.
+    fn restore_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(saved) = AppState::get(cx)
+            .store
+            .workspaces
+            .iter()
+            .find(|w| w.id == id)
+            .map(|w| w.state.clone())
+        else {
+            return;
+        };
+        self.replace_tabs(saved, window, cx);
+    }
+
+    /// Replaces every tab with `saved`'s (the old panes are released; a
+    /// closed pane of a replaced tab can no longer come back).
+    fn replace_tabs(&mut self, saved: SavedWindow, window: &mut Window, cx: &mut Context<Self>) {
+        if saved.tabs.is_empty() {
+            return;
+        }
+        self.close_filter(cx);
+        self.end_address_edit(window, cx);
+        let old = self.model.all_panes();
+        let active_tab = saved.active_tab.min(saved.tabs.len() - 1);
+        let mut built = Vec::with_capacity(saved.tabs.len());
+        let mut names = Vec::with_capacity(saved.tabs.len());
+        for (idx, tab) in saved.tabs.into_iter().enumerate() {
+            let (root, active, name) =
+                self.materialize_saved_tab(tab, &[], idx == active_tab, window, cx);
+            built.push((root, active));
+            names.push(name);
+        }
+        self.model = Workspace::from_tabs(built, active_tab);
+        for (idx, name) in names.into_iter().enumerate() {
+            self.model.set_tab_name(idx, name);
+        }
+        self.remove_pane_entities(&old);
+        // Tab ids restart with the new tabs: old records would name them.
+        self.closed_panes.clear();
+        self.tabs.clear_reveal();
+        self.focus_active(window, cx);
+        self.persist_session(cx);
+        cx.notify();
+    }
+
+    /// Renames the tab at `index` (`renameTab`): a split tab only, and the
+    /// named layout is saved as a workspace (#228).
+    pub(crate) fn rename_tab(&mut self, index: usize, input: &str, cx: &mut Context<Self>) -> bool {
+        if !self.model.rename_tab(index, input) {
+            return false;
+        }
+        if let (Some((tab, _)), Some(name)) = (
+            self.capture_tab(index, cx),
+            self.model.tabs()[index].name.clone(),
+        ) {
+            let now = AppState::now_ms();
+            AppState::update_store(cx, |s| {
+                crate::domain::window_session::save_workspace(
+                    &mut s.workspaces,
+                    &name,
+                    SavedWindow::single(tab),
+                    now,
+                );
+            });
+        }
+        self.persist_session(cx);
+        cx.notify();
+        true
+    }
+
+    fn option_chosen(
+        &mut self,
+        purpose: OptionPurpose,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match purpose {
             OptionPurpose::ListColumns => {
                 if let Ok(n) = id.parse::<usize>() {
@@ -1789,6 +1925,7 @@ impl WorkspaceView {
                 });
                 AppState::set_folder_tile_size(cx, &folder, size);
             }
+            OptionPurpose::Workspace => self.restore_workspace(id, window, cx),
         }
     }
 
@@ -1868,6 +2005,7 @@ impl WorkspaceView {
             translucency_available: AppState::get(cx).platform_material.is_some(),
             folder_peek: AppState::get(cx).settings.folder_peek,
             bookmarked: AppState::get(cx).store.is_bookmarked(pane.state.path()),
+            has_workspaces: !AppState::get(cx).store.workspaces.is_empty(),
         }
     }
 
@@ -2116,6 +2254,13 @@ impl WorkspaceView {
     pub fn navigate_active(&mut self, path: &str, cx: &mut Context<Self>) {
         let pane = self.active_pane();
         pane.update(cx, |p, cx| p.navigate(path, cx));
+    }
+
+    /// A breadcrumb or the anchor: an ancestor, shown as it is (no
+    /// auto-enter back down into the folder just left).
+    fn navigate_active_exact(&mut self, path: &str, cx: &mut Context<Self>) {
+        let pane = self.active_pane();
+        pane.update(cx, |p, cx| p.navigate_exact(path, cx));
     }
 
     // ── Address bar ───────────────────────────────────────────────────────
@@ -2432,24 +2577,30 @@ impl WorkspaceView {
             TabAction::Close(i) => self.close_tab_at(i, window, cx),
             TabAction::CloseOthers(i) => self.close_other_tabs_at(i, window, cx),
             TabAction::CloseRight(i) => self.close_tabs_to_right_at(i, window, cx),
+            // `duplicateTab`: a copy of the whole pane layout, right after
+            // it and active.
             TabAction::Duplicate(i) => {
-                let pane = self.model.tabs().get(i).map(|t| t.active);
-                if let Some(path) = pane
-                    .and_then(|p| self.panes.get(&p))
-                    .map(|p| p.read(cx).state.path().to_string())
-                {
-                    self.model.activate_tab(i);
-                    self.new_tab_at(&path, window, cx);
+                if let Some((saved, peeks)) = self.capture_tab(i, cx) {
+                    self.end_address_edit(window, cx);
+                    let (root, active, name) =
+                        self.materialize_saved_tab(saved, &peeks, true, window, cx);
+                    self.model.insert_tab_at(i + 1, root, active);
+                    self.model.set_tab_name(self.model.active_index(), name);
+                    self.tabs.clear_reveal();
+                    self.focus_active(window, cx);
+                    self.persist_session(cx);
                 }
             }
         }
         cx.notify();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_node(
         &self,
         node: &Node,
         key: String,
+        owner: &SplitOwner,
         tk: &Tokens,
         lt: &LayoutTokens,
         split: bool,
@@ -2476,8 +2627,23 @@ impl WorkspaceView {
                     } else {
                         &lt.split_pane
                     };
+                    // `.explorer-pane.inactive:hover` lifts the faded pane
+                    // and its edge while the pointer is over it.
+                    let hover = (!active).then(|| {
+                        let h = &lt.split_hover;
+                        (h.opacity, h.border.map(|b| theme::hsla(b.color)))
+                    });
                     layout::panel(frame, p, lt.app.color, tk)
                         .when(p.opacity < 1.0, |d| d.opacity(p.opacity))
+                        .when_some(hover, |d, (opacity, edge)| {
+                            d.hover(move |s| {
+                                let s = s.opacity(opacity);
+                                match edge {
+                                    Some(c) => s.border_color(c),
+                                    None => s,
+                                }
+                            })
+                        })
                 } else {
                     frame
                 };
@@ -2521,18 +2687,45 @@ impl WorkspaceView {
                     .size_full()
                     .when(row, |d| d.pr(half))
                     .when(!row, |d| d.pb(half))
-                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, heads));
+                    .child(self.render_node(first, format!("{key}a"), owner, tk, lt, true, heads));
                 let second_el = div()
                     .size_full()
                     .when(row, |d| d.pl(half))
                     .when(!row, |d| d.pt(half))
-                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, heads));
+                    .child(self.render_node(second, format!("{key}b"), owner, tk, lt, true, heads));
                 let total = 1000.0;
+                // The divider's drag state belongs to this split of this
+                // tab at this ratio: another tab's split, a restored or
+                // committed ratio, or a window blur (`epoch`) starts from
+                // the model again, so a gesture they interrupt is dropped
+                // (`PaneSplit.svelte`'s owner checks).
+                let id = SharedString::from(format!(
+                    "split-{}-{key}-{:08x}-{}",
+                    owner.tab,
+                    ratio.to_bits(),
+                    owner.epoch
+                ));
                 let group = match axis {
-                    Axis::Row => h_resizable(SharedString::from(format!("split-{key}"))),
-                    Axis::Column => v_resizable(SharedString::from(format!("split-{key}"))),
+                    Axis::Row => h_resizable(id),
+                    Axis::Column => v_resizable(id),
                 };
+                // Releasing the divider commits its ratio to the tab, which
+                // the session saves (`setSplitRatio`).
+                let at: Vec<bool> = key.chars().skip(1).map(|c| c == 'b').collect();
+                let (this, tab) = (owner.this.clone(), owner.tab);
                 group
+                    .on_resize(move |state, _, cx| {
+                        let sizes = state.read(cx).sizes();
+                        let (Some(a), Some(b)) = (sizes.first(), sizes.get(1)) else {
+                            return;
+                        };
+                        let whole = f32::from(*a) + f32::from(*b);
+                        if whole > 0.0 {
+                            let ratio = f32::from(*a) / whole;
+                            this.update(cx, |ws, cx| ws.set_split_ratio(tab, &at, ratio, cx))
+                                .ok();
+                        }
+                    })
                     .with_handle_appearance(layout::split_handle(&lt.split_divider, tk))
                     .child(resizable_panel().size(px(total * ratio)).child(first_el))
                     .child(
@@ -2542,6 +2735,13 @@ impl WorkspaceView {
                     )
                     .into_any_element()
             }
+        }
+    }
+
+    fn set_split_ratio(&mut self, tab: u64, at: &[bool], ratio: f32, cx: &mut Context<Self>) {
+        if self.model.set_tab_ratio(tab, at, ratio) {
+            self.persist_session(cx);
+            cx.notify();
         }
     }
 
@@ -2681,6 +2881,11 @@ impl WorkspaceView {
                       cmd: CommandId,
                       cx: &mut Context<Self>| {
             let hover = tk.c(|t| t.hover);
+            let history_slot = match cmd {
+                CommandId::GoBack => Some(0),
+                CommandId::GoForward => Some(1),
+                _ => None,
+            };
             let stop = &stops[match cmd {
                 CommandId::GoBack => 0,
                 CommandId::GoForward => 1,
@@ -2752,6 +2957,33 @@ impl WorkspaceView {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
                 })
                 .opacity(if enabled { 1.0 } else { 0.4 })
+                // Right-clicking Back or Forward, even at the end of the
+                // history, opens the history popup below it.
+                .when_some(history_slot, |d, slot| {
+                    let anchors = measure.history_anchors.clone();
+                    let held = anchors.clone();
+                    d.child(
+                        canvas(
+                            move |bounds, _, _| {
+                                let mut all = anchors.get();
+                                all[slot] = Some(bounds);
+                                anchors.set(all);
+                            },
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .size_full(),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, w, cx| {
+                            if let Some(at) = held.get()[slot] {
+                                cx.stop_propagation();
+                                this.open_history_menu(pane_id, at, w, cx);
+                            }
+                        }),
+                    )
+                })
                 .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                 .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
                     if crate::ui::pointer_click(e) {
@@ -2908,7 +3140,7 @@ impl WorkspaceView {
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
                         this.activate_pane(pane_id, w, cx);
-                        this.navigate_active(&target, cx);
+                        this.navigate_active_exact(&target, cx);
                         this.focus_active(w, cx);
                     }))
                     .child(label)
@@ -2993,7 +3225,7 @@ impl WorkspaceView {
                         .on_click(cx.listener(move |this, _, w, cx| {
                             cx.stop_propagation();
                             this.activate_pane(pane_id, w, cx);
-                            this.navigate_active(&anchor_target, cx);
+                            this.navigate_active_exact(&anchor_target, cx);
                             this.focus_active(w, cx);
                         }))
                         .child(crate::ui::icons::artwork_image(
@@ -3373,7 +3605,12 @@ impl Render for WorkspaceView {
         } else {
             HashMap::new()
         };
-        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split, &mut heads);
+        let owner = SplitOwner {
+            this: cx.entity().downgrade(),
+            tab: tab.id,
+            epoch: self.split_epoch,
+        };
+        let tree = self.render_node(&tab.root, "r".into(), &owner, &tk, &lt, split, &mut heads);
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));
@@ -3413,6 +3650,7 @@ impl Render for WorkspaceView {
         let overlay = self.overlay.as_ref().map(|(o, _)| o.view());
         let notice = self.render_notice(&tk, cx);
         let toasts = self.render_toasts(&tk, window, cx);
+        let history_menu = self.render_history_menu(&tk, window, cx);
         let jobs = crate::ui::jobs::render(
             &tk,
             self.jobs.model.rows(AppState::clock_ms(cx)),
@@ -3618,6 +3856,7 @@ impl Render for WorkspaceView {
             .children(notice.map(|n| deferred(n).with_priority(3)))
             .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))
+            .children(history_menu)
     }
 }
 
@@ -3632,6 +3871,7 @@ fn modal_layer(layer: &'static str, view: impl IntoElement, priority: usize) -> 
 enum OptionPurpose {
     ListColumns,
     TileSize,
+    Workspace,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

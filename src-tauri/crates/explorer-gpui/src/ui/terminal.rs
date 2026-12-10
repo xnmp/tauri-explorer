@@ -19,14 +19,18 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::CommandId;
+use crate::domain::dock_resize::{self, DockKey, DockResize};
 use crate::domain::keybindings::{self, Stroke};
-use crate::domain::settings::clamp_terminal_height;
-use crate::domain::terminal_keys::{self, KeyPress, KeyRouter, Route, Special};
+use crate::domain::terminal_keys::{self, KeyAction, KeyPress, KeyRouter, Route};
+use crate::domain::terminal_mouse::{self as mouse, MouseEvent as Reported, Tracking, Wheel};
 use crate::domain::terminal_shell::{self, CwdFollow, InjectedCds};
 use crate::domain::terminal_theme::{palette, TerminalPalette};
-use crate::model::terminal::{self as session, GridSize, PtyEvent, Span, TerminalSession};
+use crate::model::terminal::{
+    self as session, GridSize, PtyEvent, ScreenCell, SelectionKind, Span, TerminalSession,
+};
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
+use crate::ui::pane::EntryDrag;
 use crate::ui::theme::{hsla, mono_font, Tokens};
 
 /// `BASE_FONT_SIZE`, scaled by zoom.
@@ -52,7 +56,13 @@ pub enum TerminalEvent {
     /// The shell moved to this folder (OSC 7) and "Explorer Follows
     /// Terminal" is on.
     Navigate(String),
+    /// A followed folder waits for the running command to end (the
+    /// WebView's `notifyQueued` toast, once per wait).
+    CdQueued,
 }
+
+/// `notifyQueued`'s message.
+pub const CD_QUEUED: &str = "Terminal is running a command \u{2014} will follow when it finishes";
 
 impl EventEmitter<TerminalEvent> for TerminalPanel {}
 
@@ -84,8 +94,25 @@ pub struct TerminalPanel {
     pending_inserts: Vec<Vec<String>>,
     /// The grid area's size as last painted (px), measured each frame.
     measured: Rc<Cell<(f32, f32)>>,
-    /// The height being dragged, until release.
-    draft: Option<f32>,
+    /// The grid area's top-left corner as last painted (window px): where
+    /// cell (0, 0) starts.
+    origin: Rc<Cell<Point<Pixels>>>,
+    /// A mouse selection is being dragged.
+    selecting: bool,
+    /// The button whose press went to the application (mouse tracking):
+    /// its moves and release go there too.
+    reporting: Option<mouse::Button>,
+    /// The cell the application last heard of: moves report a new cell
+    /// only (xterm.js `CoreMouseService`'s `_lastEvent`).
+    reported_cell: Option<(usize, usize)>,
+    /// The top edge's resize gesture (`domain::dock_resize`, the
+    /// WebView's `useControlledSize`): a drag's draft, saved once it ends.
+    resize: DockResize,
+    /// The viewport when a resize began: a window resize ends it.
+    resize_viewport: Option<Size<Pixels>>,
+    /// The top edge's separator (`role="separator"`, a Tab stop): its
+    /// arrows step the height.
+    separator: FocusHandle,
     /// A PTY resize is running; another is due when it ends.
     resizing: bool,
     resize_again: bool,
@@ -126,7 +153,12 @@ impl TerminalPanel {
             this.update(cx, |t, cx| t.on_key(&keystroke, window, cx));
         });
         cx.on_focus_out(&focus, window, |this: &mut Self, _, _, _| {
-            this.router.reset()
+            this.router.reset();
+            this.report_focus(false);
+        })
+        .detach();
+        cx.on_focus(&focus, window, |this: &mut Self, _, _| {
+            this.report_focus(true)
         })
         .detach();
         let owner = owner_label(window);
@@ -159,7 +191,13 @@ impl TerminalPanel {
             poll: None,
             pending_inserts: Vec::new(),
             measured: Rc::new(Cell::new((0., 0.))),
-            draft: None,
+            origin: Rc::new(Cell::new(Point::default())),
+            selecting: false,
+            reporting: None,
+            reported_cell: None,
+            resize: DockResize::default(),
+            resize_viewport: None,
+            separator: cx.focus_handle().tab_stop(true),
             resizing: false,
             resize_again: false,
             _intercept: intercept,
@@ -309,8 +347,7 @@ impl TerminalPanel {
 
     /// Types `text` at the prompt, as typing would.
     pub fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.session.scroll_to_bottom();
-        self.write_bytes(text.as_bytes());
+        self.user_input(text.as_bytes());
         cx.notify();
     }
 
@@ -345,29 +382,71 @@ impl TerminalPanel {
             Route::Swallow => {}
             Route::Terminal => {
                 let mac = cfg!(target_os = "macos");
-                if terminal_keys::special(&press, mac) == Some(Special::Paste) {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        let bytes = terminal_keys::encode_paste(&text, self.session.modes());
-                        self.session.scroll_to_bottom();
-                        self.write_bytes(&bytes);
+                let shortcuts = terminal_keys::effective_line_shortcuts(
+                    &AppState::get(cx).settings.terminal_shortcuts,
+                    mac,
+                );
+                let action = terminal_keys::key_action(
+                    &press,
+                    self.session.modes(),
+                    mac,
+                    terminal_keys::PLATFORM_META,
+                    self.session.has_selection(),
+                    &shortcuts,
+                );
+                match action {
+                    KeyAction::Copy => {
+                        // VS Code parity (#374): the user is copying
+                        // terminal text, not interrupting the shell.
+                        // A selection of blank cells copies its empty
+                        // text (`getSelection`), as xterm.js does.
+                        let text = self.session.selection_text().unwrap_or_default();
+                        self.session.clear_selection();
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
-                } else if let Some(bytes) = terminal_keys::encode(&press, self.session.modes(), mac)
-                {
-                    self.session.scroll_to_bottom();
-                    self.write_bytes(&bytes);
+                    KeyAction::Paste => {
+                        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                            let bytes = terminal_keys::encode_paste(&text, self.session.modes());
+                            self.user_input(&bytes);
+                        }
+                    }
+                    KeyAction::ScrollPage(pages) => {
+                        let page = i32::from(self.session.size().rows.saturating_sub(1)).max(1);
+                        self.session.scroll(pages * page);
+                    }
+                    KeyAction::Write(bytes) => self.user_input(&bytes),
+                    KeyAction::Nothing => {}
                 }
                 cx.notify();
             }
         }
     }
 
-    /// Alt+T (#265): the selected paths at the prompt, quoted for the
-    /// spawned shell; held until its dialect is known.
+    /// DECSET 1004: an application that asked hears `ESC [ I` when the
+    /// terminal gets the keyboard and `ESC [ O` when it loses it (xterm.js
+    /// `CoreBrowserTerminal`'s textarea focus and blur).
+    fn report_focus(&mut self, focused: bool) {
+        if self.session.focus_reporting() {
+            self.write_bytes(if focused { b"\x1b[I" } else { b"\x1b[O" });
+        }
+    }
+
+    /// Typed or pasted input (xterm.js `onUserInput`): it clears the
+    /// selection and returns the view to the live screen.
+    fn user_input(&mut self, bytes: &[u8]) {
+        self.session.clear_selection();
+        self.session.scroll_to_bottom();
+        self.write_bytes(bytes);
+    }
+
+    /// Alt+T or a drop (#265): the paths at the prompt, quoted for the
+    /// spawned shell; held until its dialect is known, and with the shell
+    /// exited until Restart starts the next one.
     pub fn insert_paths(&mut self, paths: Vec<String>, cx: &mut Context<Self>) {
         if paths.is_empty() {
             return;
         }
-        if self.phase == Phase::Starting {
+        if self.phase != Phase::Running {
             self.pending_inserts.push(paths);
         } else {
             self.insert_now(&paths);
@@ -421,8 +500,12 @@ impl TerminalPanel {
                 }
                 let cwd = cwd.map(|c| terminal_shell::from_shell_cwd(&c, &t.session.profile));
                 let active = t.active.clone();
+                let waiting = t.follow.queued().is_some();
                 if let Some(path) = t.follow.decide(&target, &active, cwd.as_deref(), busy) {
                     t.inject_cd(&path);
+                }
+                if t.follow.queued().is_some() && !waiting {
+                    cx.emit(TerminalEvent::CdQueued);
                 }
                 if t.follow.queued().is_some() && t.poll.is_none() {
                     t.start_poll(id, cx);
@@ -473,7 +556,8 @@ impl TerminalPanel {
 
     // ── Size ────────────────────────────────────────────────────────────
 
-    fn cell_size(window: &mut Window, cx: &App) -> (f32, f32) {
+    /// One cell's (width, height) in window pixels at the current zoom.
+    pub fn cell_size(window: &mut Window, cx: &App) -> (f32, f32) {
         let tk = Tokens::get(cx);
         let size = tk.px(FONT_SIZE);
         let ts = window.text_system();
@@ -536,11 +620,261 @@ impl TerminalPanel {
         .detach();
     }
 
-    fn commit_height(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(h) = self.draft.take() {
-            AppState::update_settings(cx, |s| s.terminal_panel_height = clamp_terminal_height(h));
+    /// Ends a resize gesture, saving its moved draft: the release, a
+    /// window blur or resize, a zoom change, hiding the panel or turning
+    /// the terminal off (`useControlledSize`'s `cancel`).
+    pub fn end_resize(&mut self, cx: &mut Context<Self>) {
+        let source = dock_resize::terminal_source(&AppState::get(cx).settings);
+        self.resize_viewport = None;
+        let active = self.resize.is_resizing(&source);
+        if let Some(commit) = self.resize.end(&source) {
+            AppState::update_settings(cx, |s| commit.target.write(s, commit.value));
+        }
+        if active {
             cx.notify();
         }
+    }
+
+    /// The window was resized: a gesture's coordinates no longer hold.
+    pub fn viewport_changed(&mut self, viewport: Size<Pixels>, cx: &mut Context<Self>) {
+        if self
+            .resize_viewport
+            .is_some_and(|started| started != viewport)
+        {
+            self.end_resize(cx);
+        }
+    }
+
+    /// A resize gesture owns the panel (`.terminal-panel.resizing`).
+    pub fn is_resizing(&self, cx: &App) -> bool {
+        self.resize
+            .is_resizing(&dock_resize::terminal_source(&AppState::get(cx).settings))
+    }
+
+    /// The panel's height in design pixels: a live draft, else the saved
+    /// one.
+    pub fn height(&self, cx: &App) -> f32 {
+        self.resize
+            .value(&dock_resize::terminal_source(&AppState::get(cx).settings))
+    }
+
+    /// Gives the keyboard to the top edge's separator (the WebView's Tab
+    /// stop), where Up/Down step 10px and Home/End jump to the bounds.
+    pub fn focus_separator(&self, window: &mut Window, cx: &mut App) {
+        self.separator.focus(window, cx);
+    }
+
+    fn separator_key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let m = &e.keystroke.modifiers;
+        if m.control || m.alt || m.platform {
+            return;
+        }
+        let Some(key) = DockKey::from_key(&e.keystroke.key) else {
+            return;
+        };
+        let source = dock_resize::terminal_source(&AppState::get(cx).settings);
+        let Some(commits) = self.resize.key(key, &source) else {
+            return;
+        };
+        self.resize_viewport = None;
+        for commit in commits {
+            AppState::update_settings(cx, |s| commit.target.write(s, commit.value));
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    // ── Selection (RM-1) ────────────────────────────────────────────────
+
+    /// The screen cell under `position` (window px), clamped to the grid.
+    fn cell_at(&self, position: Point<Pixels>, window: &mut Window, cx: &App) -> ScreenCell {
+        let (cw, ch) = Self::cell_size(window, cx);
+        let origin = self.origin.get();
+        let x = (f32::from(position.x - origin.x) / cw).max(0.0);
+        let y = (f32::from(position.y - origin.y) / ch).max(0.0);
+        ScreenCell {
+            row: y.floor() as usize,
+            col: x.floor() as usize,
+            right_half: x.fract() >= 0.5,
+        }
+    }
+
+    /// The screen cell under `position` for a mouse report: 0-based and
+    /// clamped to the grid (xterm.js `getMouseReportCoords`).
+    fn report_cell(
+        &self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &App,
+    ) -> (usize, usize) {
+        let cell = self.cell_at(position, window, cx);
+        let size = self.session.size();
+        (
+            cell.col.min(usize::from(size.cols).saturating_sub(1)),
+            cell.row.min(usize::from(size.rows).saturating_sub(1)),
+        )
+    }
+
+    /// Sends `event` at `position` to the application, if its tracking mode
+    /// reports it.
+    fn report(
+        &mut self,
+        event: Reported,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (col, row) = self.report_cell(position, window, cx);
+        let modes = self.session.mouse_modes();
+        if let Some(bytes) = mouse::report(&modes, event, mouse_mods(modifiers), col, row) {
+            self.reported_cell = Some((col, row));
+            self.user_input(&bytes);
+            cx.notify();
+        }
+    }
+
+    /// A press the application takes (mouse tracking, no selection forced):
+    /// reported, no selection (xterm.js `bindMouse`'s `mousedown`).
+    fn app_press(
+        &mut self,
+        e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(button) = mouse_button(e.button) else {
+            return false;
+        };
+        let mac = cfg!(target_os = "macos");
+        if !mouse::app_takes_pointer(&self.session.mouse_modes(), mouse_mods(e.modifiers), mac) {
+            return false;
+        }
+        self.focus.focus(window, cx);
+        cx.stop_propagation();
+        self.selecting = false;
+        self.reporting = Some(button);
+        self.report(Reported::Press(button), e.position, e.modifiers, window, cx);
+        true
+    }
+
+    fn press(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app_press(e, window, cx) {
+            return;
+        }
+        self.focus.focus(window, cx);
+        cx.stop_propagation();
+        let kind = match e.click_count {
+            0 | 1 => SelectionKind::Cells,
+            2 => SelectionKind::Words,
+            _ => SelectionKind::Lines,
+        };
+        let cell = self.cell_at(e.position, window, cx);
+        self.session.start_selection(cell, kind);
+        self.selecting = true;
+        cx.notify();
+    }
+
+    /// A move while a reported button is held, anywhere in the window
+    /// (xterm.js listens on the document): reported at the grid's nearest
+    /// cell. A move without the button means its release was missed.
+    fn held_move(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(button) = self.reporting else {
+            return;
+        };
+        if e.pressed_button.and_then(mouse_button) != Some(button) {
+            self.reporting = None;
+            return;
+        }
+        if self.reported_cell != Some(self.report_cell(e.position, window, cx)) {
+            self.report(
+                Reported::Move(Some(button)),
+                e.position,
+                e.modifiers,
+                window,
+                cx,
+            );
+        }
+    }
+
+    fn pointer_moved(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reporting.is_some() {
+            // The window-wide listener has it (`held_move`).
+            return;
+        }
+        let tracking = self.session.mouse_modes().tracking;
+        if tracking == Tracking::Motion && !self.selecting {
+            if self.reported_cell != Some(self.report_cell(e.position, window, cx)) {
+                self.report(Reported::Move(None), e.position, e.modifiers, window, cx);
+            }
+            return;
+        }
+        if !self.selecting {
+            return;
+        }
+        if e.pressed_button != Some(MouseButton::Left) {
+            // Its release was missed (outside the window).
+            self.selecting = false;
+            return;
+        }
+        let cell = self.cell_at(e.position, window, cx);
+        self.session.extend_selection(cell);
+        cx.notify();
+    }
+
+    fn release(&mut self, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let reported = mouse_button(e.button).filter(|b| self.reporting == Some(*b));
+        if let Some(button) = reported {
+            self.reporting = None;
+            self.report(
+                Reported::Release(button),
+                e.position,
+                e.modifiers,
+                window,
+                cx,
+            );
+            return;
+        }
+        if e.button == MouseButton::Left {
+            self.selecting = false;
+        }
+    }
+
+    /// One wheel event: reported, arrow keys in the alternate screen, or
+    /// the scrollback (`domain::terminal_mouse::wheel`).
+    fn wheel(&mut self, e: &ScrollEvent, line_h: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let dy = f32::from(e.delta.pixel_delta(px(line_h)).y);
+        let lines = (dy / line_h).round() as i32;
+        let (col, row) = self.report_cell(e.position, window, cx);
+        let modes = self.session.mouse_modes();
+        match mouse::wheel(&modes, lines, mouse_mods(e.modifiers), col, row) {
+            Wheel::Send(bytes) => self.user_input(&bytes),
+            Wheel::Scroll(lines) => self.session.scroll(lines),
+            Wheel::Nothing => return,
+        }
+        cx.notify();
+    }
+
+    /// The selected text, if any.
+    pub fn selection_text(&self) -> Option<String> {
+        self.session.selection_text()
+    }
+
+    // ── Drops (RM-4) ────────────────────────────────────────────────────
+
+    /// Files dropped on the panel: their paths at the prompt, as Alt+T
+    /// types them, and the keyboard to the shell (#265).
+    fn dropped(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths: Vec<String> = paths
+            .iter()
+            .map(|p| crate::domain::wire::to_wire(p))
+            .collect();
+        self.insert_paths(paths, cx);
+        self.focus.focus(window, cx);
     }
 
     // ── Queries (tests) ─────────────────────────────────────────────────
@@ -575,6 +909,11 @@ impl TerminalPanel {
         self.session.closed()
     }
 
+    /// A cd waits behind a running command and is being polled for.
+    pub fn cd_queued(&self) -> bool {
+        self.poll.is_some()
+    }
+
     pub fn grid_size(&self) -> GridSize {
         self.session.size()
     }
@@ -597,43 +936,132 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    fn render_line(spans: &[Span], palette: &TerminalPalette, family: &SharedString) -> StyledText {
+    /// One screen row: one styled text with a run per span (a full screen
+    /// of single-cell runs stays one element per row). A wide character
+    /// (CJK, emoji) is two blank cells in that text, carrying its colours,
+    /// so every later column stays where the pointer's cell arithmetic
+    /// (`cell_at`) finds it whatever the fallback glyph's advance; the
+    /// character paints over them in a two-cell box.
+    fn render_line(
+        row: usize,
+        spans: &[Span],
+        palette: &TerminalPalette,
+        family: &SharedString,
+        cell_w: f32,
+    ) -> Div {
         let mut text = String::new();
         let mut runs = Vec::with_capacity(spans.len());
+        let mut wide = Vec::new();
+        let mut col = 0u16;
         for span in spans {
-            let (mut fg, mut bg) = (
-                span.fg.resolve(palette),
-                span.bg.map(|b| b.resolve(palette)),
-            );
-            if span.cursor {
-                bg = Some(palette.cursor);
-                fg = palette.background;
+            if span.wide {
+                text.push_str("  ");
+                runs.push(Self::span_run(span, 2, palette, family));
+                let glyph = TextRun {
+                    background_color: None,
+                    ..Self::span_run(span, span.text.len(), palette, family)
+                };
+                wide.push(
+                    div()
+                        .id(SharedString::from(format!("terminal-wide-{row}-{col}")))
+                        .test_support()
+                        .absolute()
+                        .top_0()
+                        .left(px(cell_w * f32::from(col)))
+                        .w(px(cell_w * 2.0))
+                        .child(StyledText::new(span.text.clone()).with_runs(vec![glyph])),
+                );
+            } else {
+                text.push_str(&span.text);
+                runs.push(Self::span_run(span, span.text.len(), palette, family));
             }
-            let mut f = font(family.clone());
-            if span.bold {
-                f.weight = FontWeight::BOLD;
-            }
-            if span.italic {
-                f.style = FontStyle::Italic;
-            }
-            text.push_str(&span.text);
-            runs.push(TextRun {
-                len: span.text.len(),
-                font: f,
-                color: hsla(fg),
-                background_color: bg.map(hsla),
-                underline: span.underline.then(|| UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(hsla(fg)),
-                    wavy: false,
-                }),
-                strikethrough: span.strikeout.then(|| StrikethroughStyle {
-                    thickness: px(1.),
-                    color: Some(hsla(fg)),
-                }),
-            });
+            col += span.cols;
         }
-        StyledText::new(text).with_runs(runs)
+        div()
+            .relative()
+            .child(
+                div()
+                    .flex_none()
+                    .child(StyledText::new(text).with_runs(runs)),
+            )
+            .children(wide)
+    }
+
+    /// A span's colours and style for `len` bytes of text.
+    fn span_run(
+        span: &Span,
+        len: usize,
+        palette: &TerminalPalette,
+        family: &SharedString,
+    ) -> TextRun {
+        let (mut fg, mut bg) = (
+            span.fg.resolve(palette),
+            span.bg.map(|b| b.resolve(palette)),
+        );
+        if span.cursor {
+            bg = Some(palette.cursor);
+            fg = palette.background;
+        } else if span.selected {
+            // xterm.js paints its translucent selection over the cell.
+            bg = Some(palette.selection.over(bg.unwrap_or(palette.background)));
+        }
+        let mut f = font(family.clone());
+        f.features = cell_features();
+        if span.bold {
+            f.weight = FontWeight::BOLD;
+        }
+        if span.italic {
+            f.style = FontStyle::Italic;
+        }
+        TextRun {
+            len,
+            font: f,
+            color: hsla(fg),
+            background_color: bg.map(hsla),
+            underline: span.underline.then(|| UnderlineStyle {
+                thickness: px(1.),
+                color: Some(hsla(fg)),
+                wavy: false,
+            }),
+            strikethrough: span.strikeout.then(|| StrikethroughStyle {
+                thickness: px(1.),
+                color: Some(hsla(fg)),
+            }),
+        }
+    }
+}
+
+/// Font features of every terminal run: standard (`liga`) and contextual
+/// (`calt`) ligatures off, so each character keeps its own cell as in
+/// xterm.js (no ligatures by default). With them on, a font such as Nimbus
+/// Mono PS shapes `fi`/`ffi` to one glyph and every later column paints
+/// left of the cell the pointer and the cursor use. One shared list, since
+/// a run is built per span per frame.
+fn cell_features() -> FontFeatures {
+    static OFF: std::sync::LazyLock<FontFeatures> = std::sync::LazyLock::new(|| {
+        FontFeatures(std::sync::Arc::new(vec![
+            ("liga".into(), 0),
+            ("calt".into(), 0),
+        ]))
+    });
+    OFF.clone()
+}
+
+/// A button the terminal reports (xterm.js reports the first three).
+fn mouse_button(button: MouseButton) -> Option<mouse::Button> {
+    match button {
+        MouseButton::Left => Some(mouse::Button::Left),
+        MouseButton::Middle => Some(mouse::Button::Middle),
+        MouseButton::Right => Some(mouse::Button::Right),
+        _ => None,
+    }
+}
+
+fn mouse_mods(m: Modifiers) -> mouse::Mods {
+    mouse::Mods {
+        shift: m.shift,
+        alt: m.alt,
+        ctrl: m.control,
     }
 }
 
@@ -657,10 +1085,8 @@ impl Render for TerminalPanel {
         let tk = Tokens::get(cx);
         let palette = Self::palette(cx);
         let family = mono_font(cx);
-        let (_, line_h) = Self::cell_size(window, cx);
-        let height = self
-            .draft
-            .unwrap_or(AppState::get(cx).settings.terminal_panel_height);
+        let (cell_w, line_h) = Self::cell_size(window, cx);
+        let height = self.height(cx);
         let scale = tk.scale;
         // The layout's terminal box (`ui::layout`): the island's outline
         // is drawn round this panel and counts in its height (CSS
@@ -674,6 +1100,7 @@ impl Render for TerminalPanel {
         let rule = lt.terminal_rule;
         let lines = self.session.lines();
         let measured = self.measured.clone();
+        let origin = self.origin.clone();
         let grid = div()
             .id("terminal-grid")
             .test_support()
@@ -690,24 +1117,60 @@ impl Render for TerminalPanel {
             .text_size(tk.px(FONT_SIZE))
             .line_height(px(line_h))
             .text_color(hsla(palette.foreground))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
             .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, w, cx| {
-                    this.focus.focus(w, cx);
-                    cx.stop_propagation();
+                MouseButton::Middle,
+                cx.listener(|this, e, w, cx| {
+                    this.app_press(e, w, cx);
                 }),
             )
-            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
-                let dy = f32::from(e.delta.pixel_delta(px(line_h)).y);
-                let lines = (dy / line_h).round() as i32;
-                if lines != 0 {
-                    this.session.scroll(lines);
-                    cx.notify();
-                }
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e, w, cx| {
+                    this.app_press(e, w, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(Self::pointer_moved))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::release))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::release))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::release))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::release))
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
+                this.wheel(e, line_h, w, cx);
             }))
+            // While a reported button is held, its moves and release are
+            // the application's wherever the pointer goes (xterm.js adds
+            // document listeners on the press).
+            .when(self.reporting.is_some(), |grid| {
+                let this = cx.entity().downgrade();
+                grid.child(
+                    canvas(
+                        |_, _, _| {},
+                        move |_, _, window, _| {
+                            let moved = this.clone();
+                            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                                if phase == DispatchPhase::Capture {
+                                    moved.update(cx, |t, cx| t.held_move(e, window, cx)).ok();
+                                }
+                            });
+                            let released = this.clone();
+                            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                                if phase == DispatchPhase::Capture {
+                                    released.update(cx, |t, cx| t.release(e, window, cx)).ok();
+                                }
+                            });
+                        },
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            })
             .child(
                 canvas(
                     move |bounds, window, _| {
+                        origin.set(bounds.origin);
                         let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
                         if measured.replace(size) != size {
                             window.refresh();
@@ -725,9 +1188,10 @@ impl Render for TerminalPanel {
                 let text: String = spans.iter().map(|s| s.text.as_str()).collect();
                 div()
                     .id(("terminal-line", i))
+                    .test_support()
                     .h(px(line_h))
                     .whitespace_nowrap()
-                    .child(Self::render_line(spans, &palette, &family))
+                    .child(Self::render_line(i, spans, &palette, &family, cell_w))
                     .test_text(text.trim_end().to_string())
             }));
         let hide = div()
@@ -804,6 +1268,8 @@ impl Render for TerminalPanel {
                         .child("Restart".test_text("Restart")),
                 )
         });
+        let drop_fill = hsla(tk.t.accent.mix_transparent(8.0).over(palette.background));
+        let accent = tk.c(|t| t.accent);
         div()
             .id("terminal-panel")
             .test_support()
@@ -819,20 +1285,161 @@ impl Render for TerminalPanel {
             .child(header)
             .child(grid)
             .children(exited)
+            // Drop target (#265): files dropped here are typed at the
+            // prompt. The outline (`box-shadow: inset 0 0 0 1px accent`)
+            // is an overlay, so the feedback never moves the grid.
+            .drag_over::<EntryDrag>(move |s, _, _, _| s.bg(drop_fill))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(drop_fill))
+            .on_drop(cx.listener(|this, d: &EntryDrag, window, cx| {
+                cx.stop_propagation();
+                crate::ui::mutations::drag_ended(cx);
+                this.dropped(&d.paths, window, cx);
+            }))
+            .on_drop(cx.listener(|this, p: &ExternalPaths, window, cx| {
+                cx.stop_propagation();
+                this.dropped(p.paths(), window, cx);
+            }))
+            .child(
+                div()
+                    .id("terminal-drop-outline")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .rounded(inner)
+                    .border_1()
+                    .border_color(transparent_black())
+                    .drag_over::<EntryDrag>(move |s, _, _, _| s.border_color(accent))
+                    .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(accent)),
+            )
             .child(
                 resize_handle::<TerminalResize, ResizeGhost>("terminal-resize", Axis::Vertical)
                     .inside(HandleEdge::Leading)
                     .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
+                    .track_focus(&self.separator)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            // The separator's own press leaves the keyboard
+                            // where it was (`startResize` prevents the
+                            // pointerdown's default).
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            if e.click_count > 1 {
+                                return;
+                            }
+                            let source = dock_resize::terminal_source(&AppState::get(cx).settings);
+                            this.resize_viewport = Some(window.viewport_size());
+                            if let Some(commit) =
+                                this.resize
+                                    .start(f32::from(e.position.y), scale, None, &source)
+                            {
+                                AppState::update_settings(cx, |s| {
+                                    commit.target.write(s, commit.value)
+                                });
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .on_key_down(cx.listener(Self::separator_key))
                     .on_drag(TerminalResize, |_, _, _, cx| cx.new(|_| ResizeGhost)),
             )
             .on_drag_move::<TerminalResize>(cx.listener(
                 move |this, e: &DragMoveEvent<TerminalResize>, _, cx| {
-                    let h = f32::from(e.bounds.bottom() - e.event.position.y) / scale;
-                    this.draft = Some(clamp_terminal_height(h));
+                    // The button is no longer held: its release was missed,
+                    // so the drag ends here.
+                    if e.event.pressed_button != Some(MouseButton::Left) {
+                        this.end_resize(cx);
+                        return;
+                    }
+                    let source = dock_resize::terminal_source(&AppState::get(cx).settings);
+                    this.resize.drag(f32::from(e.event.position.y), &source);
                     cx.notify();
                 },
             ))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::commit_height))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::commit_height))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::SharedString;
+
+    use super::{Span, TerminalPanel};
+    use crate::model::terminal::CellColor;
+
+    fn span(text: &str) -> Span {
+        Span {
+            text: text.into(),
+            fg: CellColor::Foreground,
+            bg: None,
+            bold: false,
+            italic: false,
+            underline: false,
+            strikeout: false,
+            cursor: false,
+            selected: false,
+            cols: text.chars().count() as u16,
+            wide: false,
+        }
+    }
+
+    /// TM review: every run the terminal paints, plain or styled, under the
+    /// cursor or selected, turns standard and contextual ligatures off, so
+    /// `fi`, `ffi` or `->` keep one cell per character (xterm.js draws no
+    /// ligatures by default). The test text system cannot shape ligatures,
+    /// so the run's features are the contract.
+    #[test]
+    fn every_terminal_run_turns_ligatures_off() {
+        let palette =
+            crate::domain::terminal_theme::palette(&crate::domain::theme::tokens(true), |_| None);
+        let family = SharedString::from("Nimbus Mono PS");
+        let styled = [
+            span("office -> fi"),
+            Span {
+                bold: true,
+                ..span("ffi")
+            },
+            Span {
+                italic: true,
+                ..span("fl")
+            },
+            Span {
+                underline: true,
+                strikeout: true,
+                ..span("=>")
+            },
+            Span {
+                cursor: true,
+                ..span("f")
+            },
+            Span {
+                selected: true,
+                bg: Some(CellColor::Indexed(4)),
+                ..span("fi")
+            },
+            Span {
+                wide: true,
+                cols: 2,
+                ..span("中")
+            },
+        ];
+        for s in &styled {
+            let run = TerminalPanel::span_run(s, s.text.len(), &palette, &family);
+            let features = run.font.features.tag_value_list();
+            for tag in ["liga", "calt"] {
+                assert!(
+                    features.iter().any(|(t, v)| t == tag && *v == 0),
+                    "{tag} is not off for {s:?}: {features:?}"
+                );
+            }
+            assert_eq!(run.font.family, family, "{s:?}");
+        }
     }
 }

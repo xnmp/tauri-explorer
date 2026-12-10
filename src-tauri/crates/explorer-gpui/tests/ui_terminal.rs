@@ -25,8 +25,8 @@ use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, SharedString,
-    TestAppContext, WindowBounds, WindowOptions,
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Point,
+    SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -57,6 +57,10 @@ fn s(p: &Path) -> String {
 }
 
 fn fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |_| {})
+}
+
+fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
     hermetic_shell();
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
@@ -69,6 +73,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        configure(&mut state);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let bounds = Bounds {
@@ -226,6 +231,44 @@ fn alt_m_t_opens_a_live_shell_and_toggles_it_without_ending_it(cx: &mut TestAppC
     assert_eq!(panel.read_with(cx, |p, _| p.terminal_id()), id);
     run_command(cx, &fx, "echo still-alive");
     assert!(painted(cx, &fx).iter().any(|l| l == "still-alive"));
+    // `C:175b99bcb`: the chord's keys never reached the shell, so the line
+    // holds only what was typed.
+    assert!(
+        painted(cx, &fx)
+            .iter()
+            .any(|l| l == "READY> echo still-alive"),
+        "{:?}",
+        painted(cx, &fx)
+    );
+}
+
+/// The parity harness's `terminal` scene, key for key: Ctrl+Shift+P, the
+/// label typed as keystrokes, Enter. "Toggle Terminal Follows Explorer"
+/// ties with "Toggle Terminal" on score; the WebView lists its generated
+/// setting toggles after the hand-written view commands, so the exact
+/// command is highlighted and Enter opens the panel with the keyboard
+/// (docs/lessons/2022-gpui-palette-tie-registry-order.md).
+#[gpui_kit::test]
+fn toggle_terminal_typed_into_the_palette_opens_and_focuses_the_panel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let follows = cx.read(|cx| AppState::get(cx).settings.terminal_follows_explorer);
+    keys(cx, &fx, "ctrl-shift-p");
+    type_keys(cx, &fx, "Toggle Terminal");
+    let highlighted = fx.ws.read_with(cx, |ws, cx| {
+        ws.picker().and_then(|p| p.read(cx).selected_label())
+    });
+    assert_eq!(highlighted.as_deref(), Some("Toggle Terminal"));
+    keys(cx, &fx, "enter");
+    wait_until(cx, &fx, "the first prompt", |cx| {
+        painted(cx, &fx).iter().any(|l| l.starts_with("READY>"))
+    });
+    assert!(visible(cx, &fx), "the panel is shown");
+    assert!(terminal_focused(cx, &fx), "the shell has the keyboard");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.terminal_follows_explorer),
+        follows,
+        "no setting flipped"
+    );
 }
 
 #[gpui_kit::test]
@@ -362,13 +405,20 @@ fn exit_offers_restart_which_starts_a_new_shell(cx: &mut TestAppContext) {
     assert!(cx
         .update_window(fx.handle, |_, w, _| w.try_find("terminal-exited").is_some())
         .unwrap());
+    // A path dropped on the exited panel waits for the next shell instead
+    // of going to the dead PTY.
+    let sub = s(&fx.root.join("sub"));
+    panel.update(cx, |p, cx| p.insert_paths(vec![sub.clone()], cx));
     cx.update_window(fx.handle, |_, w, cx| w.click("terminal-restart", cx))
         .unwrap();
-    wait_until(cx, &fx, "a new prompt", |cx| {
+    let typed = format!("READY> '{sub}'");
+    wait_until(cx, &fx, "a new prompt with the held path", |cx| {
+        // Written as typeahead, it is echoed again at the first prompt.
         !panel.read_with(cx, |p, _| p.exited())
-            && painted(cx, &fx).iter().any(|l| l.starts_with("READY>"))
+            && painted(cx, &fx).iter().any(|l| l.ends_with(&typed))
     });
     assert_ne!(panel.read_with(cx, |p, _| p.terminal_id()), first);
+    keys(cx, &fx, "ctrl-u");
     run_command(cx, &fx, "echo again");
     assert!(painted(cx, &fx).iter().any(|l| l == "again"));
 }
@@ -424,8 +474,8 @@ fn the_grid_fits_the_panel_and_the_shell_sees_the_size(cx: &mut TestAppContext) 
         .ws
         .read_with(cx, |_, cx| AppState::get(cx).settings.terminal_panel_height);
     assert_eq!(
-        saved, 338.0,
-        "the top edge moves to the pointer: 240 + 100 - 2"
+        saved, 340.0,
+        "the top edge moves with the pointer's travel: 240 + 100"
     );
     let top = cx
         .update_window(fx.handle, |_, w, _| {
@@ -434,8 +484,8 @@ fn the_grid_fits_the_panel_and_the_shell_sees_the_size(cx: &mut TestAppContext) 
         .unwrap();
     assert_eq!(
         top,
-        y - px(100.),
-        "the panel's top sits under the released pointer"
+        edge.origin.y - px(100.),
+        "the panel's top moved with the pointer"
     );
     let after = panel.read_with(cx, |p, _| p.grid_size());
     assert!(after.rows > before.rows, "{before:?} -> {after:?}");
@@ -720,4 +770,1256 @@ fn a_stored_binding_for_an_unknown_command_does_not_take_the_terminal_chord(
     rebind(cx, &fx, &[("view.focusFilesSidebar", "Alt+M T")]);
     open_terminal(cx, &fx);
     assert!(visible(cx, &fx));
+}
+
+// ── Pointer input ───────────────────────────────────────────────────────────
+
+fn input(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(event, cx);
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn mouse_down(at: Point<gpui_kit::Pixels>, clicks: usize) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseDownEvent {
+        button: gpui_kit::MouseButton::Left,
+        position: at,
+        modifiers: Default::default(),
+        click_count: clicks,
+        first_mouse: false,
+    }
+    .to_platform_input()
+}
+
+fn mouse_move(at: Point<gpui_kit::Pixels>) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseMoveEvent {
+        position: at,
+        pressed_button: Some(gpui_kit::MouseButton::Left),
+        modifiers: Default::default(),
+    }
+    .to_platform_input()
+}
+
+fn mouse_up(at: Point<gpui_kit::Pixels>, clicks: usize) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseUpEvent {
+        button: gpui_kit::MouseButton::Left,
+        position: at,
+        modifiers: Default::default(),
+        click_count: clicks,
+    }
+    .to_platform_input()
+}
+
+fn bounds(cx: &mut TestAppContext, fx: &Fixture, id: &'static str) -> Bounds<gpui_kit::Pixels> {
+    cx.update_window(fx.handle, |_, w, _| w.find(id).bounds())
+        .unwrap()
+}
+
+/// The screen row painting exactly `text`.
+fn row_of(cx: &mut TestAppContext, fx: &Fixture, text: &str) -> usize {
+    let t = terminal(cx, fx).expect("terminal");
+    let screen = t.read_with(cx, |t, _| t.screen_text());
+    screen
+        .lines()
+        .position(|l| l == text)
+        .unwrap_or_else(|| panic!("no row {text:?} in {screen}"))
+}
+
+/// A point inside cell (`row`, `col`): its left quarter, or its right
+/// quarter when `right`.
+fn cell(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    row: usize,
+    col: usize,
+    right: bool,
+) -> Point<gpui_kit::Pixels> {
+    let line = cx
+        .update_window(fx.handle, |_, w, _| w.find(("terminal-line", row)).bounds())
+        .unwrap();
+    let (cw, ch) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::terminal::TerminalPanel::cell_size(w, cx)
+        })
+        .unwrap();
+    let x = cw * (col as f32 + if right { 0.75 } else { 0.25 });
+    Point::new(line.origin.x + px(x), line.origin.y + px(ch / 2.0))
+}
+
+fn clipboard_text(cx: &mut TestAppContext) -> Option<String> {
+    cx.update(|cx| cx.read_from_clipboard().and_then(|c| c.text()))
+}
+
+fn selection(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    terminal(cx, fx)
+        .expect("terminal")
+        .read_with(cx, |t, _| t.selection_text())
+}
+
+/// RM-1, `C:261efaed0` (#374): text selected with the pointer is copied by
+/// Ctrl+C, which then neither interrupts the shell nor touches the files;
+/// without a selection Ctrl+C is SIGINT again. A drag selects cell by cell,
+/// a double click a word, a triple click the line, and typing clears the
+/// selection (xterm.js `onUserInput`).
+#[gpui_kit::test]
+fn the_pointer_selects_shell_output_and_ctrl_c_copies_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    run_command(cx, &fx, "echo abc-123 tail");
+    let row = row_of(cx, &fx, "abc-123 tail");
+    // Drag from the 'a' to the second 'c'.
+    let from = cell(cx, &fx, row, 0, false);
+    let to = cell(cx, &fx, row, 2, true);
+    input(cx, &fx, mouse_down(from, 1));
+    input(cx, &fx, mouse_move(to));
+    input(cx, &fx, mouse_up(to, 1));
+    assert_eq!(selection(cx, &fx).as_deref(), Some("abc"));
+    assert!(terminal_focused(cx, &fx), "a press focuses the shell");
+    let prompts_before = prompts(cx, &fx);
+    keys(cx, &fx, "ctrl-c");
+    assert_eq!(clipboard_text(cx).as_deref(), Some("abc"), "copied");
+    assert_eq!(selection(cx, &fx), None, "and the selection cleared");
+    // A double click selects the word; '-' belongs to it.
+    let word = cell(cx, &fx, row, 4, false);
+    input(cx, &fx, mouse_down(word, 1));
+    input(cx, &fx, mouse_up(word, 1));
+    input(cx, &fx, mouse_down(word, 2));
+    input(cx, &fx, mouse_up(word, 2));
+    assert_eq!(selection(cx, &fx).as_deref(), Some("abc-123"));
+    keys(cx, &fx, "ctrl-c");
+    assert_eq!(clipboard_text(cx).as_deref(), Some("abc-123"));
+    // A triple click selects the line.
+    input(cx, &fx, mouse_down(word, 3));
+    input(cx, &fx, mouse_up(word, 3));
+    assert_eq!(selection(cx, &fx).as_deref(), Some("abc-123 tail\n"));
+    // Typing clears it.
+    type_keys(cx, &fx, "echo x");
+    assert_eq!(selection(cx, &fx), None, "typing clears the selection");
+    // No copy reached the shell: the half-typed line is still there, and
+    // Ctrl+C without a selection interrupts it.
+    assert_eq!(prompts(cx, &fx), prompts_before, "no ^C ran");
+    assert!(painted(cx, &fx).iter().any(|l| l.ends_with("echo x")));
+    keys(cx, &fx, "ctrl-c");
+    wait_until(cx, &fx, "the interrupted line", |cx| {
+        prompts(cx, &fx) > prompts_before
+    });
+    // Nothing was copied into the folder.
+    assert_eq!(fs::read_dir(&fx.root).unwrap().count(), 2);
+    // The copied word pastes back into the shell.
+    keys(cx, &fx, "ctrl-v");
+    wait_until(cx, &fx, "the pasted word", |cx| {
+        painted(cx, &fx)
+            .last()
+            .is_some_and(|l| l.ends_with("abc-123"))
+            || painted(cx, &fx).iter().any(|l| l == "READY> abc-123")
+    });
+}
+
+/// LN:terminal-resize (scrollback half): Shift+PageUp pages back through
+/// the PTY's real output, never reaching the shell, and typing returns to
+/// the live screen.
+#[gpui_kit::test]
+fn shift_page_up_pages_through_the_scrollback(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let panel = open_terminal(cx, &fx);
+    run_text(cx, &fx, COUNT_TO_80, "79");
+    assert!(painted(cx, &fx).iter().any(|l| l == "79"));
+    keys(cx, &fx, "shift-pageup");
+    let rows = painted(cx, &fx);
+    assert!(!rows.iter().any(|l| l == "79"), "{rows:?}");
+    assert!(
+        rows.iter().any(|l| l.parse::<u32>().is_ok()),
+        "earlier output shows: {rows:?}"
+    );
+    keys(cx, &fx, "shift-pagedown");
+    assert!(painted(cx, &fx).iter().any(|l| l == "79"), "back down");
+    keys(cx, &fx, "shift-pageup");
+    type_keys(cx, &fx, "x");
+    assert!(
+        painted(cx, &fx).iter().any(|l| l == "79"),
+        "typing returns to the live screen"
+    );
+    assert!(panel.read_with(cx, |p, _| !p.exited()));
+}
+
+/// Types `command` (any text) and Enter, and waits until `last` is painted
+/// above a fresh prompt (output may scroll the earlier prompts away).
+fn run_text(cx: &mut TestAppContext, fx: &Fixture, command: &str, last: &str) {
+    let t = terminal(cx, fx).expect("terminal");
+    t.update(cx, |t, cx| t.type_text(&format!("{command}\r"), cx));
+    wait_until(cx, fx, command, |cx| {
+        let rows = painted(cx, fx);
+        let rows: Vec<&String> = rows.iter().filter(|l| !l.is_empty()).collect();
+        rows.len() >= 2 && rows[rows.len() - 1] == "READY>" && rows[rows.len() - 2] == last
+    });
+}
+
+/// Prints 0..79, one per line (`terminal-resize.spec.ts` `countTo80`).
+const COUNT_TO_80: &str = "i=0; while [ $i -lt 80 ]; do echo $i; i=$((i+1)); done";
+
+// ── Resize contract (`terminal-resize-contract.spec.ts`) ───────────────────
+
+fn saved_height(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    fx.ws
+        .read_with(cx, |_, cx| AppState::get(cx).settings.terminal_panel_height)
+}
+
+fn panel_height(cx: &mut TestAppContext, fx: &Fixture) -> f32 {
+    f32::from(bounds(cx, fx, "terminal-panel").size.height)
+}
+
+fn handle_centre(cx: &mut TestAppContext, fx: &Fixture) -> Point<gpui_kit::Pixels> {
+    bounds(cx, fx, "terminal-resize").center()
+}
+
+/// Moves the pressed pointer to `to` (GPUI starts a drag on the first move
+/// past its threshold and reports moves from the next one).
+fn pointer_to(cx: &mut TestAppContext, fx: &Fixture, to: Point<gpui_kit::Pixels>) {
+    for _ in 0..2 {
+        input(cx, fx, mouse_move(to));
+    }
+}
+
+fn up_by(at: Point<gpui_kit::Pixels>, by: f32) -> Point<gpui_kit::Pixels> {
+    Point::new(at.x, at.y - px(by))
+}
+
+fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: f64) {
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+    settle(cx, fx);
+}
+
+/// LB:terminal-resize-contract ("terminal drag follows visual pointer at
+/// 80%/150% and commits on release"): the top edge follows the pointer's
+/// travel in window pixels, nothing is saved mid-drag, and the release
+/// saves the travel in design pixels.
+#[gpui_kit::test]
+fn a_zoomed_drag_follows_the_pointer_and_commits_on_release(cx: &mut TestAppContext) {
+    for zoom in [80.0, 150.0] {
+        let fx = fixture(cx);
+        set_zoom(cx, &fx, zoom);
+        open_terminal(cx, &fx);
+        let (before, initial) = (panel_height(cx, &fx), saved_height(cx, &fx));
+        let at = handle_centre(cx, &fx);
+        input(cx, &fx, mouse_down(at, 1));
+        for travel in [30.0, 60.0] {
+            pointer_to(cx, &fx, up_by(at, travel));
+            let grown = panel_height(cx, &fx) - before;
+            assert!(
+                (grown - travel).abs() < 1.0,
+                "{zoom}%: {grown} for {travel}"
+            );
+            assert_eq!(saved_height(cx, &fx), initial, "{zoom}%: not yet saved");
+        }
+        input(cx, &fx, mouse_up(up_by(at, 60.0), 1));
+        let scale = (zoom / 100.0) as f32;
+        assert_eq!(
+            saved_height(cx, &fx),
+            (initial + 60.0 / scale).round(),
+            "{zoom}%: design pixels saved once"
+        );
+        assert!((panel_height(cx, &fx) - before - 60.0).abs() < 1.0);
+    }
+}
+
+/// LB:terminal-resize-contract ("terminal blur / hide retires the drag
+/// before later pointer input").
+#[gpui_kit::test]
+fn a_blur_or_hiding_the_panel_retires_the_drag(cx: &mut TestAppContext) {
+    for retirement in ["blur", "hide"] {
+        let fx = fixture(cx);
+        cx.update_window(fx.handle, |_, w, _| w.activate_window())
+            .unwrap();
+        open_terminal(cx, &fx);
+        let (before, initial) = (panel_height(cx, &fx), saved_height(cx, &fx));
+        let at = handle_centre(cx, &fx);
+        input(cx, &fx, mouse_down(at, 1));
+        if retirement == "blur" {
+            gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+            settle(cx, &fx);
+            cx.update_window(fx.handle, |_, w, _| w.activate_window())
+                .unwrap();
+            settle(cx, &fx);
+        } else {
+            keys(cx, &fx, "alt-m t");
+            assert!(!visible(cx, &fx));
+        }
+        pointer_to(cx, &fx, up_by(at, 60.0));
+        input(cx, &fx, mouse_up(up_by(at, 60.0), 1));
+        assert_eq!(saved_height(cx, &fx), initial, "{retirement}");
+        if retirement == "hide" {
+            keys(cx, &fx, "alt-m t");
+        }
+        assert!(
+            (panel_height(cx, &fx) - before).abs() < 1.0,
+            "{retirement}: the panel kept its height"
+        );
+        let panel = terminal(cx, &fx).expect("terminal");
+        assert!(
+            !panel.read_with(cx, |p, cx| p.is_resizing(cx)),
+            "{retirement}: no gesture is left holding the panel"
+        );
+    }
+}
+
+/// LB:terminal-resize-contract ("a window resize or zoom change ends the
+/// drag where it was"): the draft is saved, and later input of that
+/// pointer moves nothing.
+#[gpui_kit::test]
+fn a_window_resize_or_zoom_change_ends_the_drag_where_it_was(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    let initial = saved_height(cx, &fx);
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at, 1));
+    pointer_to(cx, &fx, up_by(at, 30.0));
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1150.), px(780.)));
+    settle(cx, &fx);
+    assert_eq!(
+        saved_height(cx, &fx),
+        initial + 30.0,
+        "a resize saves the draft"
+    );
+    pointer_to(cx, &fx, up_by(at, 80.0));
+    input(cx, &fx, mouse_up(up_by(at, 80.0), 1));
+    assert_eq!(
+        saved_height(cx, &fx),
+        initial + 30.0,
+        "and ignores later input"
+    );
+
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at, 1));
+    pointer_to(cx, &fx, up_by(at, 20.0));
+    set_zoom(cx, &fx, 150.0);
+    assert_eq!(
+        saved_height(cx, &fx),
+        initial + 50.0,
+        "a zoom change saves the draft"
+    );
+    pointer_to(cx, &fx, up_by(at, 80.0));
+    input(cx, &fx, mouse_up(up_by(at, 80.0), 1));
+    assert_eq!(saved_height(cx, &fx), initial + 50.0);
+    assert!((panel_height(cx, &fx) - (initial + 50.0) * 1.5).abs() < 2.0);
+}
+
+/// LB:terminal-resize-contract ("external terminal height replaces an
+/// active draft without stale pointer overwrite").
+#[gpui_kit::test]
+fn a_height_set_elsewhere_replaces_an_active_draft(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at, 1));
+    pointer_to(cx, &fx, up_by(at, 10.0));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.terminal_panel_height = 320.0));
+    settle(cx, &fx);
+    assert!((panel_height(cx, &fx) - 320.0).abs() < 1.0);
+    pointer_to(cx, &fx, up_by(at, 30.0));
+    input(cx, &fx, mouse_up(up_by(at, 30.0), 1));
+    assert_eq!(saved_height(cx, &fx), 320.0);
+    assert!((panel_height(cx, &fx) - 320.0).abs() < 1.0);
+}
+
+fn focus_separator(cx: &mut TestAppContext, fx: &Fixture) {
+    let t = terminal(cx, fx).expect("terminal");
+    cx.update_window(fx.handle, |_, w, cx| {
+        t.update(cx, |t, cx| t.focus_separator(w, cx))
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// LB:terminal-resize-contract ("terminal separator supports bounded
+/// vertical keyboard resizing"): Up grows 10px and is saved at once,
+/// Home and End jump to 96 and 800; the keys never reach the files or
+/// the shell.
+#[gpui_kit::test]
+fn the_separator_steps_with_the_arrows_and_jumps_to_the_bounds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    let (before, initial) = (panel_height(cx, &fx), saved_height(cx, &fx));
+    let path = pane_path(cx, &fx);
+    focus_separator(cx, &fx);
+    keys(cx, &fx, "up");
+    assert_eq!(saved_height(cx, &fx), initial + 10.0);
+    assert!((panel_height(cx, &fx) - before - 10.0).abs() < 1.0);
+    keys(cx, &fx, "down");
+    assert_eq!(saved_height(cx, &fx), initial);
+    keys(cx, &fx, "home");
+    assert_eq!(saved_height(cx, &fx), 96.0);
+    keys(cx, &fx, "end");
+    assert_eq!(saved_height(cx, &fx), 800.0);
+    keys(cx, &fx, "end");
+    assert_eq!(saved_height(cx, &fx), 800.0, "bounded");
+    assert_eq!(pane_path(cx, &fx), path);
+    assert!(!painted(cx, &fx).iter().any(|l| l.contains("[A")));
+}
+
+/// LB:terminal-resize-contract ("disabling Terminal unmounts and releases
+/// a live drag" / "... after a published drag preserves the size without
+/// re-enabling the feature").
+#[gpui_kit::test]
+fn turning_the_terminal_off_mid_drag_keeps_what_was_published(cx: &mut TestAppContext) {
+    for travel in [0.0_f32, 30.0] {
+        let fx = fixture(cx);
+        open_terminal(cx, &fx);
+        let initial = saved_height(cx, &fx);
+        let at = handle_centre(cx, &fx);
+        input(cx, &fx, mouse_down(at, 1));
+        if travel > 0.0 {
+            pointer_to(cx, &fx, up_by(at, travel));
+        }
+        cx.update(|cx| AppState::update_settings(cx, |s| s.enable_terminal = false));
+        settle(cx, &fx);
+        assert!(!visible(cx, &fx));
+        pointer_to(cx, &fx, up_by(at, 90.0));
+        input(cx, &fx, mouse_up(up_by(at, 90.0), 1));
+        assert_eq!(saved_height(cx, &fx), initial + travel, "travel {travel}");
+        let enabled = fx
+            .ws
+            .read_with(cx, |_, cx| AppState::get(cx).settings.enable_terminal);
+        assert!(!enabled, "the feature stays off");
+    }
+}
+
+/// LN:terminal-resize (`e2e-tauri/specs/terminal-resize.spec.ts`): at
+/// 150% zoom, with real PTY scrollback on screen, a drag stays continuous
+/// (30px of travel is a 20px draft, 60px saves 40px and grows the panel
+/// 60 window pixels), the separator's Up then adds 10px (15 on screen),
+/// and the shell runs commands at the new size.
+#[gpui_kit::test]
+fn a_zoomed_drag_over_scrollback_and_a_keyboard_step_leave_a_usable_shell(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    set_zoom(cx, &fx, 150.0);
+    let panel = open_terminal(cx, &fx);
+    run_text(cx, &fx, COUNT_TO_80, "79");
+    keys(cx, &fx, "shift-pageup");
+    assert!(!painted(cx, &fx).iter().any(|l| l == "79"));
+    let initial = saved_height(cx, &fx);
+    let before = panel_height(cx, &fx);
+    let at = handle_centre(cx, &fx);
+    input(cx, &fx, mouse_down(at, 1));
+    pointer_to(cx, &fx, up_by(at, 30.0));
+    assert_eq!(panel.read_with(cx, |p, cx| p.height(cx)), initial + 20.0);
+    pointer_to(cx, &fx, up_by(at, 60.0));
+    input(cx, &fx, mouse_up(up_by(at, 60.0), 1));
+    assert_eq!(saved_height(cx, &fx), initial + 40.0);
+    assert!((panel_height(cx, &fx) - before - 60.0).abs() < 1.0);
+    focus_separator(cx, &fx);
+    keys(cx, &fx, "up");
+    assert_eq!(saved_height(cx, &fx), initial + 50.0);
+    assert!((panel_height(cx, &fx) - before - 75.0).abs() < 1.0);
+    // Back to the shell: it runs commands and sees the grid's size.
+    cx.update_window(fx.handle, |_, w, cx| {
+        panel.update(cx, |p, cx| p.focus(w, cx))
+    })
+    .unwrap();
+    run_command(cx, &fx, "echo resizeproof");
+    assert!(painted(cx, &fx).iter().any(|l| l == "resizeproof"));
+    let grid = panel.read_with(cx, |p, _| p.grid_size());
+    run_command(cx, &fx, "stty size");
+    let want = format!("{} {}", grid.rows, grid.cols);
+    assert!(
+        painted(cx, &fx).contains(&want),
+        "{want}: {:?}",
+        painted(cx, &fx)
+    );
+}
+
+// ── External terminal, drops, line editing, queued cds ─────────────────────
+
+type TerminalLog = Rc<std::cell::RefCell<Vec<(String, Option<String>)>>>;
+
+fn toasts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    fx.ws.read_with(cx, |ws, _| {
+        ws.toasts().into_iter().map(|(_, m)| m).collect()
+    })
+}
+
+/// RM-3, #237 (`general.openTerminal`): with the integrated terminal off,
+/// Alt+M T opens the user's terminal app in the active pane's folder and
+/// shows no panel; a launch failure toasts; Toggle Terminal is unavailable
+/// (`when: enableTerminal`) and does nothing.
+#[gpui_kit::test]
+fn terminal_here_with_the_panel_off_opens_the_terminal_app(cx: &mut TestAppContext) {
+    let asked: TerminalLog = Rc::default();
+    let log = asked.clone();
+    let fx = fixture_with(cx, move |state| {
+        state.settings.enable_terminal = false;
+        state.settings.terminal_app = "kitty".into();
+        state.terminal = Rc::new(move |path: String, terminal: Option<String>| {
+            log.borrow_mut().push((path, terminal.clone()));
+            Box::pin(async move {
+                match terminal.as_deref() {
+                    Some("broken") => Err("No terminal emulator found".to_string()),
+                    _ => Ok(()),
+                }
+            })
+        });
+    });
+    let sub = s(&fx.root.join("sub"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&sub, cx));
+    settle(cx, &fx);
+    focus_files(cx, &fx);
+    keys(cx, &fx, "alt-m t");
+    assert_eq!(
+        asked.borrow().as_slice(),
+        [(sub.clone(), Some("kitty".into()))]
+    );
+    assert!(!visible(cx, &fx), "no integrated panel");
+    assert!(terminal(cx, &fx).is_none(), "and no shell was spawned");
+    cx.dispatch_action(fx.handle, Run(CommandId::ToggleTerminal));
+    settle(cx, &fx);
+    assert_eq!(asked.borrow().len(), 1, "Toggle Terminal is unavailable");
+    assert!(!visible(cx, &fx));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.terminal_app = "broken".into()));
+    keys(cx, &fx, "alt-m t");
+    assert_eq!(asked.borrow().len(), 2);
+    assert!(
+        toasts(cx, &fx).contains(&"Open terminal failed: No terminal emulator found".to_string()),
+        "{:?}",
+        toasts(cx, &fx)
+    );
+    // Turned on, the same chord opens the panel instead.
+    cx.update(|cx| AppState::update_settings(cx, |s| s.enable_terminal = true));
+    settle(cx, &fx);
+    open_terminal(cx, &fx);
+    assert_eq!(asked.borrow().len(), 2, "the app is not launched again");
+}
+
+fn named_bounds(cx: &mut TestAppContext, fx: &Fixture, id: String) -> Bounds<gpui_kit::Pixels> {
+    let id = gpui_kit::ElementId::from(SharedString::from(id));
+    cx.update_window(fx.handle, |_, w, _| w.find(id).bounds())
+        .unwrap()
+}
+
+fn root_names(fx: &Fixture) -> Vec<std::ffi::OsString> {
+    let mut names: Vec<std::ffi::OsString> = fs::read_dir(&fx.root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    names
+}
+
+/// RM-4 (`TerminalPanel.svelte` drop zone, `use-pointer-drag`'s terminal
+/// target, `use-native-drop-*`): a row dragged onto the terminal types its
+/// quoted path at the prompt without running it, focuses the shell and
+/// moves nothing; an OS drop does the same; the grid keeps its size while
+/// a drag is over it.
+#[gpui_kit::test]
+fn dropping_files_on_the_terminal_types_their_quoted_paths(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    open_terminal(cx, &fx);
+    type_keys(cx, &fx, "cat ");
+    focus_files(cx, &fx);
+    let before = root_names(&fx);
+    let file = fx.root.join("it's here.txt");
+    let from = named_bounds(cx, &fx, format!("entry-{}", s(&file))).center();
+    let grid = bounds(cx, &fx, "terminal-grid");
+    cx.update_window(fx.handle, |_, w, cx| w.drag(from, grid.center(), cx))
+        .unwrap();
+    settle(cx, &fx);
+    let quoted = format!("READY> cat '{}/it'\\''s here.txt'", fx.root.display());
+    wait_until(cx, &fx, "the dropped path", |cx| {
+        painted(cx, &fx).contains(&quoted)
+    });
+    assert!(terminal_focused(cx, &fx), "the drop focuses the shell");
+    assert_eq!(
+        root_names(&fx),
+        before,
+        "a drop on the terminal moves nothing"
+    );
+    run_text(cx, &fx, "", "hello-from-file");
+
+    // An OS drop (a file manager's paths).
+    let outside = tempfile::tempdir().unwrap();
+    let ext = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
+    fs::write(&ext, "from-outside\n").unwrap();
+    type_keys(cx, &fx, "cat ");
+    focus_files(cx, &fx);
+    let over = grid.center();
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+        position: over,
+        paths: gpui_kit::ExternalPaths([ext.clone()].into_iter().collect()),
+    });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position: over });
+    settle(cx, &fx);
+    assert_eq!(
+        bounds(cx, &fx, "terminal-grid"),
+        grid,
+        "drag-over keeps the grid"
+    );
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position: over });
+    settle(cx, &fx);
+    assert!(terminal_focused(cx, &fx));
+    run_text(cx, &fx, "", "from-outside");
+    assert_eq!(root_names(&fx), before, "nothing copied into the folder");
+    assert!(ext.exists(), "nor moved away");
+}
+
+/// `C:044673a8f` (#154) and the queued-cd toast (`terminal-cwd-sync.ts`):
+/// a pane change while the shell runs a command waits for it, telling the
+/// user once; the cd runs when the command ends. A shell that dies while a
+/// cd waits stops the poll instead of polling a gone terminal.
+/// `wait_until` with the scheduler's clock following real time, so the
+/// panel's queue poll (a scheduler timer) ticks while the shell works.
+fn wait_ticking(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    what: &str,
+    mut done: impl FnMut(&mut TestAppContext) -> bool,
+) {
+    let mut last = Instant::now();
+    wait_until(cx, fx, what, |cx| {
+        let now = Instant::now();
+        cx.executor().advance_clock(now - last);
+        last = now;
+        done(cx)
+    });
+}
+
+#[gpui_kit::test]
+fn a_cd_behind_a_busy_command_waits_and_a_dead_shell_ends_the_wait(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let panel = open_terminal(cx, &fx);
+    // Each notice the panel raises (a toast replaces one of its kind, so
+    // the toast list alone cannot tell one notice from two).
+    let notices = Rc::new(std::cell::Cell::new(0));
+    let seen = notices.clone();
+    let _sub = cx.update(|cx| {
+        cx.subscribe(&panel, move |_, e: &ui::terminal::TerminalEvent, _| {
+            if matches!(e, ui::terminal::TerminalEvent::CdQueued) {
+                seen.set(seen.get() + 1);
+            }
+        })
+    });
+    panel.update(cx, |p, cx| p.type_text("sleep 2\r", cx));
+    // Busy once the shell has handed the PTY to `sleep`.
+    std::thread::sleep(Duration::from_millis(300));
+    let sub = s(&fx.root.join("sub"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&sub, cx));
+    wait_until(cx, &fx, "the queued cd", |cx| {
+        panel.read_with(cx, |p, _| p.cd_queued())
+    });
+    let told = |cx: &mut TestAppContext| {
+        toasts(cx, &fx)
+            .iter()
+            .filter(|m| *m == ui::terminal::CD_QUEUED)
+            .count()
+    };
+    assert_eq!(told(cx), 1, "{:?}", toasts(cx, &fx));
+    // Moving on while it still waits retargets the wait without telling
+    // the user again.
+    let root = s(&fx.root);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&root, cx));
+    settle(cx, &fx);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&sub, cx));
+    settle(cx, &fx);
+    assert_eq!(told(cx), 1, "{:?}", toasts(cx, &fx));
+    assert_eq!(notices.get(), 1, "one notice per wait");
+    wait_ticking(cx, &fx, "the cd after the command", |cx| {
+        !panel.read_with(cx, |p, _| p.cd_queued())
+    });
+    run_command(cx, &fx, "pwd");
+    assert!(painted(cx, &fx).contains(&sub), "{:?}", painted(cx, &fx));
+    assert_eq!(told(cx), 1, "told once per wait");
+
+    // The shell dies while a cd waits.
+    panel.update(cx, |p, cx| p.type_text("sleep 1; exit\r", cx));
+    std::thread::sleep(Duration::from_millis(300));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&root, cx));
+    wait_until(cx, &fx, "the second queued cd", |cx| {
+        panel.read_with(cx, |p, _| p.cd_queued())
+    });
+    wait_ticking(cx, &fx, "the shell to exit", |cx| {
+        panel.read_with(cx, |p, _| p.exited())
+    });
+    wait_ticking(cx, &fx, "the poll to stop", |cx| {
+        !panel.read_with(cx, |p, _| p.cd_queued())
+    });
+}
+
+fn line_shortcut(cx: &mut TestAppContext, fx: &Fixture, action: &str) -> Option<String> {
+    fx.ws.read_with(cx, |_, cx| {
+        AppState::get(cx)
+            .settings
+            .terminal_shortcuts
+            .get(action)
+            .cloned()
+    })
+}
+
+fn click_named(cx: &mut TestAppContext, fx: &Fixture, id: String) {
+    let id = gpui_kit::ElementId::from(SharedString::from(id));
+    // A row below the scrolled Settings body is scrolled into view first.
+    let shift = cx
+        .update_window(fx.handle, |_, w, _| {
+            let body = w.find_all("settings-body").first().map(|b| b.bounds())?;
+            let row = w.try_find(id.clone())?.bounds();
+            (row.bottom() > body.bottom()).then(|| -(row.bottom() - body.bottom() + px(16.)))
+        })
+        .unwrap();
+    if let Some(dy) = shift {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.scroll(
+                "settings-body",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), dy)),
+                cx,
+            )
+        })
+        .unwrap();
+        settle(cx, fx);
+    }
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, id: String) -> Vec<String> {
+    let want = gpui_kit::ElementId::from(SharedString::from(id));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn settings_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, _| {
+        matches!(ws.overlay(), Some(ui::workspace::Overlay::Settings(_)))
+    })
+}
+
+/// RM-2 (#375, #404, `TerminalShortcutSettings.svelte`): Settings' Terminal
+/// section records a line-editing binding from the next key press, even an
+/// app chord such as Ctrl+P (which opens nothing meanwhile); Escape cancels
+/// without closing Settings; Backspace alone clears to "unbound"; the reset
+/// removes the user's entry; a blur cancels; and a bound key sends the
+/// action's readline sequence to the shell.
+#[gpui_kit::test]
+fn line_editing_shortcuts_record_clear_reset_and_reach_the_shell(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    open_terminal(cx, &fx);
+    focus_files(cx, &fx);
+    cx.dispatch_action(fx.handle, Run(CommandId::OpenSettings));
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.input("line editing", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let button = "terminal-shortcut-deleteWordBackward".to_string();
+    let record = |cx: &mut TestAppContext| click_named(cx, &fx, button.clone());
+    assert_eq!(texts_in(cx, &fx, button.clone()), ["unbound"]);
+
+    // A plain key is recorded, not typed into the focused search.
+    record(cx);
+    keys(cx, &fx, "x");
+    assert_eq!(
+        line_shortcut(cx, &fx, "deleteWordBackward").as_deref(),
+        Some("X")
+    );
+    assert_eq!(
+        texts_in(cx, &fx, button.clone()),
+        ["X"],
+        "the row is still listed"
+    );
+
+    record(cx);
+    assert_eq!(texts_in(cx, &fx, button.clone()), ["Press keys\u{2026}"]);
+    keys(cx, &fx, "ctrl-p");
+    assert_eq!(
+        line_shortcut(cx, &fx, "deleteWordBackward").as_deref(),
+        Some("Ctrl+P")
+    );
+    assert!(settings_open(cx, &fx), "the chord was recorded, not run");
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),
+        "no Quick Open"
+    );
+
+    record(cx);
+    keys(cx, &fx, "escape");
+    assert!(settings_open(cx, &fx), "Escape cancels the recording only");
+    assert_eq!(
+        line_shortcut(cx, &fx, "deleteWordBackward").as_deref(),
+        Some("Ctrl+P")
+    );
+    assert_ne!(texts_in(cx, &fx, button.clone()), ["Press keys\u{2026}"]);
+
+    record(cx);
+    keys(cx, &fx, "backspace");
+    assert_eq!(
+        line_shortcut(cx, &fx, "deleteWordBackward").as_deref(),
+        Some("")
+    );
+    assert_eq!(texts_in(cx, &fx, button.clone()), ["unbound"]);
+
+    click_named(cx, &fx, "terminal-shortcut-reset-deleteWordBackward".into());
+    assert_eq!(line_shortcut(cx, &fx, "deleteWordBackward"), None);
+
+    record(cx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-y");
+    assert_eq!(
+        line_shortcut(cx, &fx, "deleteWordBackward"),
+        None,
+        "a blur cancels"
+    );
+
+    record(cx);
+    keys(cx, &fx, "ctrl-y");
+    assert_eq!(
+        line_shortcut(cx, &fx, "deleteWordBackward").as_deref(),
+        Some("Ctrl+Y")
+    );
+    // Escape clears the search, then closes Settings.
+    keys(cx, &fx, "escape escape");
+    assert!(!settings_open(cx, &fx));
+
+    // Ctrl+Y is readline's yank (nothing to yank here); bound, it deletes
+    // the word before the cursor.
+    let t = terminal(cx, &fx).expect("terminal");
+    cx.update_window(fx.handle, |_, w, cx| t.update(cx, |t, cx| t.focus(w, cx)))
+        .unwrap();
+    type_keys(cx, &fx, "echo keep drop");
+    keys(cx, &fx, "ctrl-y");
+    run_text(cx, &fx, "", "keep");
+}
+
+/// TM review round 2, H2: a key pressed while an OS drag is over the
+/// window (after typing before it, too) leaves the drop landing. FileDrop
+/// events must put the window back in mouse modality themselves, Submit
+/// included: nothing else moves between that key and the release.
+#[gpui_kit::test]
+fn an_os_drop_with_a_key_pressed_mid_drag_lands(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let outside = tempfile::tempdir().unwrap();
+    let a = fs::canonicalize(outside.path()).unwrap().join("mid.txt");
+    fs::write(&a, "mid").unwrap();
+    focus_files(cx, &fx);
+    type_keys(cx, &fx, "s");
+    let pane = named_bounds(cx, &fx, "pane-1".into());
+    let at = Point::new(pane.center().x, pane.bottom() - px(20.));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+        position: at,
+        paths: gpui_kit::ExternalPaths([a.clone()].into_iter().collect()),
+    });
+    vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position: at });
+    keys(cx, &fx, "down");
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position: at });
+    settle(cx, &fx);
+    wait_until(cx, &fx, "the copy into the folder", |_| {
+        fx.root.join("mid.txt").exists()
+    });
+}
+
+/// TM review H2: an OS file drop right after a key press lands. GPUI
+/// leaves the window in keyboard modality for file-drop events, and hit
+/// tests then report nothing hovered, so the drop reached no target
+/// (`ui::os_drop`). The platform's own sequence (Entered, Pending,
+/// Submit) after typing, on every OS drop surface: the list background,
+/// a folder row and the terminal.
+#[gpui_kit::test]
+fn an_os_drop_after_a_key_press_lands_on_every_drop_surface(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let outside = tempfile::tempdir().unwrap();
+    let outside = fs::canonicalize(outside.path()).unwrap();
+    let os_drop = |cx: &mut TestAppContext, at: Point<gpui_kit::Pixels>, file: &Path| {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+            position: at,
+            paths: gpui_kit::ExternalPaths([file.to_path_buf()].into_iter().collect()),
+        });
+        vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position: at });
+        vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position: at });
+        settle(cx, &fx);
+    };
+    // The list background, after typing in the files (type-ahead).
+    let a = outside.join("a.txt");
+    fs::write(&a, "a").unwrap();
+    focus_files(cx, &fx);
+    type_keys(cx, &fx, "s");
+    let pane = named_bounds(cx, &fx, "pane-1".into());
+    os_drop(cx, Point::new(pane.center().x, pane.bottom() - px(20.)), &a);
+    wait_until(cx, &fx, "the copy into the folder", |_| {
+        fx.root.join("a.txt").exists()
+    });
+    // A folder row.
+    let b = outside.join("b.txt");
+    fs::write(&b, "b").unwrap();
+    keys(cx, &fx, "escape");
+    let sub = named_bounds(cx, &fx, format!("entry-{}", s(&fx.root.join("sub")))).center();
+    os_drop(cx, sub, &b);
+    wait_until(cx, &fx, "the copy into sub", |_| {
+        fx.root.join("sub").join("b.txt").exists()
+    });
+    // The terminal, after typing in the shell.
+    open_terminal(cx, &fx);
+    type_keys(cx, &fx, "cat ");
+    let c = outside.join("c.txt");
+    fs::write(&c, "from-c\n").unwrap();
+    let grid = bounds(cx, &fx, "terminal-grid");
+    os_drop(cx, grid.center(), &c);
+    assert!(terminal_focused(cx, &fx));
+    run_text(cx, &fx, "", "from-c");
+    assert!(
+        !fx.root.join("c.txt").exists(),
+        "the terminal copies nothing"
+    );
+}
+
+/// Layout invariants for the panel this batch changed (selection runs, the
+/// drop outline, the focusable separator): every painted line lies inside
+/// the grid, one under the other, with its text inside it, at 100% and
+/// 150% and while a selection is shown.
+#[gpui_kit::test]
+fn the_terminal_lines_stay_inside_the_grid(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    for zoom in [100.0, 150.0] {
+        set_zoom(cx, &fx, zoom);
+        if terminal(cx, &fx).is_none() {
+            open_terminal(cx, &fx);
+        }
+        run_text(cx, &fx, "printf 'alpha beta\\ngamma\\n'", "gamma");
+        let row = row_of(cx, &fx, "alpha beta");
+        let at = cell(cx, &fx, row, 0, false);
+        input(cx, &fx, mouse_down(at, 2));
+        input(cx, &fx, mouse_up(at, 2));
+        assert_eq!(selection(cx, &fx).as_deref(), Some("alpha"));
+        let grid = bounds(cx, &fx, "terminal-grid");
+        let surface = cx
+            .update_window(fx.handle, |_, w, _| {
+                layout::collect(
+                    w,
+                    "terminal-grid",
+                    &["terminal-grid"],
+                    Rect::of(grid),
+                    Axis::Y,
+                    |id| id.starts_with("terminal-line").then_some(Role::Item),
+                )
+            })
+            .unwrap();
+        assert!(surface.nodes.len() >= 5, "{}", surface.nodes.len());
+        layout::assert_clean(&surface, &format!("terminal grid at {zoom}%"));
+        let panel = bounds(cx, &fx, "terminal-panel");
+        let outline = named_bounds(cx, &fx, "terminal-drop-outline".into());
+        // The outline (CSS `box-shadow: inset`) fills the padding box: the
+        // whole panel inside its top rule.
+        let rule = px(zoom as f32 / 100.0 + 0.5);
+        assert!(
+            outline.left() == panel.left()
+                && outline.right() == panel.right()
+                && outline.bottom() == panel.bottom()
+                && outline.top() >= panel.top()
+                && outline.top() - panel.top() <= rule,
+            "{zoom}%: the drop outline covers the panel: {outline:?} in {panel:?}"
+        );
+    }
+}
+
+// ── Mouse reporting (TM review M2) ─────────────────────────────────────────
+
+/// Types `command` and waits until `marker` is painted on a row of its own.
+fn start_program(cx: &mut TestAppContext, fx: &Fixture, command: &str, marker: &str) {
+    let t = terminal(cx, fx).expect("terminal");
+    t.update(cx, |t, cx| t.type_text(&format!("{command}\r"), cx));
+    wait_until(cx, fx, marker, |cx| {
+        painted(cx, fx).iter().any(|l| l == marker)
+    });
+}
+
+fn shifted() -> gpui_kit::Modifiers {
+    gpui_kit::Modifiers {
+        shift: true,
+        ..Default::default()
+    }
+}
+
+/// xterm.js `CoreMouseService`: an application that enables mouse tracking
+/// (1000) with SGR reports (1006) hears a click as press and release at its
+/// 1-based cell, and no selection starts; Shift-drag still selects and
+/// sends nothing. The program reads the bytes raw from a real PTY.
+#[gpui_kit::test]
+fn an_application_tracking_the_mouse_hears_clicks_and_shift_drag_selects(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1000h\\033[?1006hARMED\\n'; \
+         x=$(dd bs=1 count=18 2>/dev/null | cat -v); \
+         printf '\\033[?1000l\\033[?1006l'; stty sane; echo \"got $x\"",
+        "ARMED",
+    );
+    let row = row_of(cx, &fx, "ARMED");
+    // Shift-drag over ARMED selects it, and the program hears nothing (its
+    // first bytes below are the click's).
+    let (from, to) = (cell(cx, &fx, row, 0, false), cell(cx, &fx, row, 4, true));
+    let shift_down = gpui_kit::MouseDownEvent {
+        button: gpui_kit::MouseButton::Left,
+        position: from,
+        modifiers: shifted(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    input(cx, &fx, shift_down.to_platform_input());
+    for _ in 0..2 {
+        let drag = gpui_kit::MouseMoveEvent {
+            position: to,
+            pressed_button: Some(gpui_kit::MouseButton::Left),
+            modifiers: shifted(),
+        };
+        input(cx, &fx, drag.to_platform_input());
+    }
+    input(cx, &fx, mouse_up(to, 1));
+    assert_eq!(selection(cx, &fx).as_deref(), Some("ARMED"));
+    // A click on row 0, column 2: SGR press and release at 3;1, and the
+    // click selects nothing.
+    let at = cell(cx, &fx, 0, 2, false);
+    input(cx, &fx, mouse_down(at, 1));
+    input(cx, &fx, mouse_up(at, 1));
+    assert_eq!(selection(cx, &fx), None, "the press went to the program");
+    wait_until(cx, &fx, "the reported click", |cx| {
+        painted(cx, &fx)
+            .iter()
+            .any(|l| l == "got ^[[<0;3;1M^[[<0;3;1m")
+    });
+}
+
+/// xterm.js's wheel in the alternate screen (vim, less, tmux without mouse
+/// tracking): one arrow key per wheel event, not the scrollback, even with
+/// DECSET 1007 off (xterm.js 6 never reads it).
+#[gpui_kit::test]
+fn the_wheel_in_the_alternate_screen_sends_arrow_keys(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1049h\\033[?1007lALT\\n'; \
+         x=$(dd bs=1 count=6 2>/dev/null | cat -v); \
+         printf '\\033[?1049l'; stty sane; echo \"got $x\"",
+        "ALT",
+    );
+    let grid = bounds(cx, &fx, "terminal-grid");
+    for _ in 0..2 {
+        let up = gpui_kit::ScrollEvent {
+            position: grid.center(),
+            delta: gpui_kit::ScrollDelta::Lines(Point::new(0.0, 1.0)),
+            modifiers: Default::default(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: Default::default(),
+        };
+        input(cx, &fx, up.to_platform_input());
+    }
+    wait_until(cx, &fx, "two arrow keys", |cx| {
+        painted(cx, &fx).iter().any(|l| l == "got ^[[A^[[A")
+    });
+}
+
+/// TM review L1: a wide character (CJK, emoji) paints across exactly two
+/// cells and the columns after it stay on the grid, so the pointer's cell
+/// is the painted one: a drag from 中 to b selects "中文b".
+#[gpui_kit::test]
+fn wide_characters_paint_two_cells_and_select_by_cell(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    // a=0, 中=1-2, 文=3-4, b=5, 😀=6-7, c=8
+    run_text(
+        cx,
+        &fx,
+        "printf 'a\\344\\270\\255\\346\\226\\207b\\360\\237\\230\\200c\\n'",
+        "a中文b😀c",
+    );
+    let row = row_of(cx, &fx, "a中文b😀c");
+    let line = cx
+        .update_window(fx.handle, |_, w, _| w.find(("terminal-line", row)).bounds())
+        .unwrap();
+    let (cw, _) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::terminal::TerminalPanel::cell_size(w, cx)
+        })
+        .unwrap();
+    // Each wide character paints in a two-cell box at its column.
+    for col in [1, 3, 6] {
+        let id = format!("terminal-wide-{row}-{col}");
+        let run = named_bounds(cx, &fx, id.clone());
+        let x = f32::from(run.origin.x - line.origin.x);
+        assert!(
+            (x - cw * col as f32).abs() < 0.5,
+            "{id} starts at {x}, not column {col}"
+        );
+        let width = f32::from(run.size.width);
+        assert!(
+            (width - cw * 2.0).abs() < 0.5,
+            "{id} is {width} wide, not 2 cells"
+        );
+    }
+    let from = cell(cx, &fx, row, 1, false);
+    input(cx, &fx, mouse_down(from, 1));
+    let to = cell(cx, &fx, row, 5, true);
+    for _ in 0..2 {
+        input(cx, &fx, mouse_move(to));
+    }
+    input(cx, &fx, mouse_up(to, 1));
+    assert_eq!(selection(cx, &fx).as_deref(), Some("中文b"));
+}
+
+/// TM review L4 (xterm.js `hasSelection`): a drag over blank cells is a
+/// selection, so Ctrl+C copies it (empty text) and clears it rather than
+/// interrupting the line being typed.
+#[gpui_kit::test]
+fn ctrl_c_on_a_blank_selection_copies_it_and_keeps_the_line(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    let t = terminal(cx, &fx).expect("terminal");
+    t.update(cx, |t, cx| t.type_text("echo kept", cx));
+    wait_until(cx, &fx, "the typed line", |cx| {
+        painted(cx, &fx).iter().any(|l| l == "READY> echo kept")
+    });
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into())));
+    let last = t.read_with(cx, |t, _| t.grid_size().rows as usize) - 1;
+    let from = cell(cx, &fx, last, 2, false);
+    let to = cell(cx, &fx, last, 8, true);
+    input(cx, &fx, mouse_down(from, 1));
+    for _ in 0..2 {
+        input(cx, &fx, mouse_move(to));
+    }
+    input(cx, &fx, mouse_up(to, 1));
+    keys(cx, &fx, "ctrl-c");
+    assert_ne!(clipboard_text(cx).as_deref(), Some("before"), "copied");
+    assert_eq!(selection(cx, &fx), None, "cleared");
+    run_text(cx, &fx, "", "kept");
+}
+
+/// TM review round 2: an application that enables focus reporting (DECSET
+/// 1004: vim's FocusGained autoread, tmux `focus-events`) hears `ESC [ O`
+/// when the terminal loses the keyboard (to the files, or with its window)
+/// and `ESC [ I` when it gets it back (xterm.js `CoreBrowserTerminal`'s
+/// textarea focus and blur).
+#[gpui_kit::test]
+fn focus_reporting_tells_the_application_of_focus_and_blur(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    open_terminal(cx, &fx);
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1004hARMED\\n'; \
+         x=$(dd bs=1 count=12 2>/dev/null | cat -v); \
+         printf '\\033[?1004l'; stty sane; echo \"got $x\"",
+        "ARMED",
+    );
+    focus_files(cx, &fx);
+    assert!(!terminal_focused(cx, &fx));
+    let t = terminal(cx, &fx).expect("terminal");
+    cx.update_window(fx.handle, |_, w, cx| {
+        let focus = t.read(cx).focus_handle().clone();
+        focus.focus(w, cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(terminal_focused(cx, &fx));
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    wait_until(cx, &fx, "blur, focus, window out and back reported", |cx| {
+        painted(cx, &fx).iter().any(|l| l == "got ^[[O^[[I^[[O^[[I")
+    });
+}
+
+/// TM review round 2 (xterm.js listens on the document while a reported
+/// button is held): a drag in an application that tracks drags (1002)
+/// keeps reporting when the pointer leaves the grid, clamped to the edge
+/// cell, and the release outside is reported too.
+#[gpui_kit::test]
+fn a_reported_drag_follows_the_pointer_out_of_the_grid(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    // Press 0;3;2M (9 bytes), move 32;6;1M (10), release 0;6;1m (9).
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1002h\\033[?1006hARMED\\n'; \
+         x=$(dd bs=1 count=28 2>/dev/null | cat -v); \
+         printf '\\033[?1002l\\033[?1006l'; stty sane; echo \"got $x\"",
+        "ARMED",
+    );
+    let grid = bounds(cx, &fx, "terminal-grid");
+    let at = cell(cx, &fx, 1, 2, false);
+    // Over the files, above the grid, in column 5's x.
+    let out = Point::new(cell(cx, &fx, 0, 5, false).x, grid.origin.y - px(40.));
+    input(cx, &fx, mouse_down(at, 1));
+    input(cx, &fx, mouse_move(out));
+    input(cx, &fx, mouse_up(out, 1));
+    wait_until(cx, &fx, "the drag and release outside", |cx| {
+        painted(cx, &fx)
+            .iter()
+            .any(|l| l == "got ^[[<0;3;2M^[[<32;6;1M^[[<0;6;1m")
+    });
+}
+
+/// TM review round 2, item 4: the panel's frame cost on a full screen of
+/// alternating colours (every cell its own run), about 200×50. Run with
+/// `cargo test --release --test ui_terminal -- --ignored measure_terminal`;
+/// prints the median frame time.
+#[gpui_kit::test]
+#[ignore = "measurement"]
+fn measure_terminal_full_screen_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(gpui_kit::size(px(1800.), px(1000.)));
+    cx.update(|cx| AppState::update_settings(cx, |s| s.terminal_panel_height = 800.0));
+    open_terminal(cx, &fx);
+    settle(cx, &fx);
+    let t = terminal(cx, &fx).expect("terminal");
+    run_text(
+        cx,
+        &fx,
+        "awk 'BEGIN{for(r=0;r<60;r++){l=\"\";for(c=0;c<200;c++){l=l sprintf(\"\\033[3%dmx\",c%2+1)}print l}printf \"\\033[0mDONE\\n\"}'",
+        "DONE",
+    );
+    let size = t.read_with(cx, |t, _| t.grid_size());
+    let mut times = Vec::new();
+    for _ in 0..60 {
+        let started = Instant::now();
+        cx.update_window(fx.handle, |_, w, cx| {
+            t.update(cx, |_, cx| cx.notify());
+            w.render_frame(cx);
+        })
+        .unwrap();
+        times.push(started.elapsed());
+    }
+    times.sort();
+    eprintln!(
+        "MEASURE grid {}x{}: median {:?}, p90 {:?}, min {:?}",
+        size.cols,
+        size.rows,
+        times[times.len() / 2],
+        times[times.len() * 9 / 10],
+        times[0]
+    );
 }

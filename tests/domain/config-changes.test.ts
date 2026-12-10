@@ -8,6 +8,7 @@ import {
   configChangesForKeys,
   isEmptyConfigChanges,
   mergeConfigText,
+  migrationConfigChanges,
 } from "$lib/domain/config-changes";
 
 describe("changedConfigKeys", () => {
@@ -99,5 +100,21 @@ describe("mergeConfigText (the platform merge contract, #2122 review)", () => {
 
   it("keeps the later seed when combining", () => {
     expect(combineConfigChanges({ set: {}, remove: [], seed: { a: 1 } }, { set: {}, remove: [], seed: { a: 2 } }).seed).toEqual({ a: 2 });
+  });
+});
+
+describe("migrationConfigChanges (#2122 review)", () => {
+  it("sets the keys a migration changed and only fills keys the file lacked", () => {
+    const from = { theme: "dark", legacy: true, kept: 1 };
+    const to = { theme: "aurora", compact: false, kept: 1 };
+    expect(migrationConfigChanges(from, to)).toEqual({
+      set: { theme: "aurora" },
+      remove: ["legacy"],
+      fill: { compact: false },
+    });
+  });
+
+  it("writes nothing for a migration that changed nothing", () => {
+    expect(isEmptyConfigChanges(migrationConfigChanges({ a: 1 }, { a: 1 }))).toBe(true);
   });
 });

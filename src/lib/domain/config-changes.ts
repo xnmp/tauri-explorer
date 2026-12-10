@@ -154,3 +154,23 @@ export function mergeConfigText(current: string | null, changes: ConfigChanges):
   return { ok: true, text: JSON.stringify(merged, null, 2) };
 }
 
+
+/**
+ * What a migration of the file object `from` into `to` writes back: keys it
+ * changed are set, keys `from` lacked (filled from defaults while parsing)
+ * only fill, so a value another writer stored meanwhile is not overwritten
+ * with a default (#2122 review).
+ */
+export function migrationConfigChanges(
+  from: Record<string, unknown>,
+  to: Record<string, unknown>,
+): ConfigChanges {
+  const changes = configChangesForKeys(changedConfigKeys(from, to), to);
+  const set: Record<string, unknown> = {};
+  const fill: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(changes.set)) {
+    if (Object.hasOwn(from, key)) set[key] = value;
+    else fill[key] = value;
+  }
+  return { set, remove: changes.remove, fill };
+}

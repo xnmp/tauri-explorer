@@ -8,7 +8,7 @@
  * `merge_config_file`, which mirrors the platform writer.
  */
 import { describe, it, expect, vi } from "vitest";
-import { createPluginStorage } from "$lib/plugins/api";
+import { createPluginStorage } from "$lib/plugins/plugin-storage";
 import { readConfigFile, writeConfigFile } from "$lib/api/config";
 
 let sequence = 0;

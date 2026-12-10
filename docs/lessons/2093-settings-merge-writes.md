@@ -42,13 +42,14 @@ migration's rewrite of `settings.json`.
   deleted while running came back as the one changed key, after which the
   window adopted defaults for everything else. A seed is not an
   unconditional fill: that would resurrect keys another writer deleted.
-- **WebView settings** (`state/settings.svelte.ts`): every change marks the
+- **WebView settings** (`state/settings.svelte.ts`, writing through
+  `state/config-merge-sync.ts`): every change marks the
   top-level keys whose persisted value moved as *dirty* (with a revision). A
   save sends exactly the dirty keys through `persisted.mergeConfigQueued`. A
   key leaves `dirty` only when the write that carried its latest revision
   succeeds. A failed write is retried with backoff (1 s doubling to 30 s), and
   after every readable reload, even one that changes nothing; a reload never
-  reverts a change still on its way to disk (`keepLocal` overlays dirty keys,
+  reverts a change still on its way to disk (`settings-input.keepLocal` overlays dirty keys,
   as it does the per-window `showPreviewPane`, #2110).
 - **The merge result is adopted.** The backend returns the merged text; the
   store adopts it (with the overlay) and fires `onExternalChange`, which
@@ -64,7 +65,7 @@ migration's rewrite of `settings.json`.
   keys the file lacks): another writer may create the file between our read
   and our write, and its keys win. **Reset** sends every default key, not only
   those that differ in this window's memory.
-- **Plugin storage** keeps the plugin-facing API (`set(wholeDocument)`) and
+- **Plugin storage** (`plugins/plugin-storage.ts`) keeps the plugin-facing API (`set(wholeDocument)`) and
   diffs it against the document it last read or wrote; only changed keys go
   out. After a write that baseline is the merged file (what subscribers
   receive) with keys still in flight overlaid, never the plugin's own
@@ -120,6 +121,6 @@ the size limit is refused; an edit injected between staging and rename survives;
 settles is not overwritten; symlink and dangling-symlink targets; missing,
 blank, corrupt and oversized files; 16 concurrent `merge_config_file` calls
 keep every key). Vitest: `tests/state/settings-merge-writes.test.ts`,
-`tests/plugins/plugin-storage-merge.test.ts`, `tests/state/config-writer.test.ts`
+`tests/plugins/plugin-storage-merge.test.ts`, `tests/state/config-merge-sync.test.ts`, `tests/state/config-writer.test.ts`
 (`mergeConfigQueued`), `tests/domain/config-changes.test.ts`. Each regression
 fails with the store, storage or merge step reverted.

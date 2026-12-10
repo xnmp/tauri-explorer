@@ -380,7 +380,9 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `open-history.svelte.ts` — shared file open history for Details "Date opened" (#1525, loaded lazily): records successful launches, lazy tolerant load, BroadcastChannel publication, coalesced saves that replay unsaved changes over the stored document.
 - `open-history-combined.svelte.ts` — what Details "Date opened" reads (#1526, lazy): app history merged newest-wins with a batched, TTL-cached resolver for OS recent-file times (`api/os-opened.ts`); off when `osRecentSources` is disabled.
 - `settings.svelte.ts` — global settings store (toggles, defaults). Very hot for feature flags. `reloadFromDisk()` adopts external settings.json edits (#599).
-- `settings-input.ts` — Pure persisted-settings input contract: normalization against defaults, enum/numeric validation, unknown-key carry-through, size bound (split from settings.svelte.ts, #1679).
+- `settings-input.ts` — Pure persisted-settings input contract: normalization against defaults, enum/numeric validation, unknown-key carry-through, size bound (split from settings.svelte.ts, #1679); `parseSettingsBlob` (parse, migrate, migration diff) and `keepLocal` (a re-read file with this window's dirty keys and preview pane kept, #2093).
+- `settings-types.ts` — the `Settings` shape (`NavBarButtons`, `ColumnVisibility`, `PaneLayoutMode`), re-exported by `settings.svelte.ts` (split for the file-size budget, #2093).
+- `config-merge-sync.ts` — `createConfigMergeSync`: one config file's per-key merge writes, dirty keys tracked by revision until a write confirms them, the writer's document as `seed`, failed writes retried with backoff, one-off writes (#2093); settings.json's writer.
 - `settings-toggles.ts` — `TOGGLE_SETTINGS` metadata and `generateToggleCommands` for the command palette (split from settings.svelte.ts, #1523).
 - `update-request.svelte.ts` — manual "Check for Updates" request counter (#1901); `UpdateCheck` loads `UpdateNotice` past the throttle when it moves and the notice reports the outcome.
 - `icon-theme.svelte.ts` — transient icon-pack preview and reactive resolution against saved settings and applied color-theme CSS revisions; previews never persist.
@@ -677,7 +679,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `retained-tabs.ts` — which recently active tabs keep their pane tree mounted while hidden: stable render order plus LRU eviction (#1173).
 - `titlebar.ts` — title bar / tab strip visibility rules.
 - `config-reload.ts` — pure decision for whether an observed config-file change is an external edit or our own write echoing back (#599).
-- `config-changes.ts` — per-key config changes (`set`/`remove`) for settings and plugin storage merge writes: diff, combine, apply, canonical (key-sorted) JSON comparison (#2093).
+- `config-changes.ts` — per-key config changes (`set`/`remove`/`fill`/`seed`) for settings and plugin storage merge writes: diff, combine, apply, canonical (key-sorted) JSON comparison, `mergeConfigText` (the platform merge contract for the mock and fakes), `migrationConfigChanges` (#2093).
 - `settings-migration.ts` — versioned one-shot migrations for the persisted settings blob; `migrateSettings` + the append-only ledger (#506).
 - `layout-theme.ts` — layout-theme catalog (#1306): built-ins, leading-comment metadata, user-file validation, resolution/fallback reasons, row-height parsing.
 - `layout-theme-ids.ts` — eager built-in layout ids, `tabOwnsWindow` (which bases draw the tab seam: Floating Islands, Default, Hairline Ledger), the legacy Floating Islands → `layoutTheme` mapping used by settings migration, and `foldLegacyCompactLayout` (the retired Compact layout → Default + `compact: true`, applied on every settings load, #1878).
@@ -748,6 +750,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 ## src/lib/plugins/ — plugin system + built-in plugins.
 
 - `api.ts` — plugin API surface exposed to plugins; the context reports a command or menu action failure under the plugin's name and logs it (#782).
+- `plugin-storage.ts` — `createPluginStorage`/`PluginStorage` (`ctx.storage`): `plugin.<id>.json` as per-key merges against the merged-file baseline, seeded with the plugin's document (#2093); type re-exported from `api.ts`.
 - `src/lib/plugins/plugin-jobs-api.ts` — type-only `ctx.jobs` contract (`PluginJobs`, `JobCost`, `JobReveal`), re-exported from `api.ts`.
 - `registry.svelte.ts` — built-in plugin lifecycle; published activation/shutdown drains, terminal admission and context-first reentrant teardown. Startup activations run together so one hung plugin blocks no other; contributions are placed by list position, not completion order (#782).
 - `dialog-registry.svelte.ts` — registry for plugin modal dialogs; PluginContext wiring injects the window-owned pane host.

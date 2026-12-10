@@ -410,6 +410,110 @@ pub fn color(value: &str, lookup: &dyn Fn(&str) -> Option<String>, dark: bool) -
     ))
 }
 
+/// Resolves a CSS `box-shadow` (`--shadow-dialog`): `none`, or up to two
+/// comma-separated layers of `[inset] <x> <y> [<blur> [<spread>]] <color>`
+/// with pixel lengths, through `var()` and with colours as [`color`] reads
+/// them. Lengths round to whole pixels; layers past the second are left out.
+/// `None` when a layer does not parse.
+pub fn shadows(
+    value: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    dark: bool,
+) -> Option<crate::domain::theme::Shadows> {
+    shadows_at(value, lookup, dark, 0)
+}
+
+fn shadows_at(
+    value: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    dark: bool,
+    depth: u8,
+) -> Option<crate::domain::theme::Shadows> {
+    use crate::domain::theme::{ShadowLayer, Shadows};
+    let value = value.trim();
+    if depth > 8 {
+        return None;
+    }
+    if let Some(inner) = function(value, "var") {
+        let parts = args(inner);
+        let name = parts.first()?.trim().trim_start_matches("--");
+        return match lookup(name) {
+            Some(raw) => shadows_at(&raw, lookup, dark, depth + 1),
+            None => shadows_at(parts.get(1)?, lookup, dark, depth + 1),
+        };
+    }
+    if value.eq_ignore_ascii_case("none") {
+        return Some(Shadows::default());
+    }
+    let mut out = Shadows::default();
+    for (slot, layer) in args(value).into_iter().enumerate() {
+        let mut lengths = Vec::new();
+        let mut color = None;
+        let mut inset = false;
+        for token in words(layer) {
+            if token.eq_ignore_ascii_case("inset") {
+                inset = true;
+            } else if let Some(len) = length(token) {
+                lengths.push(len);
+            } else {
+                color = Some(self::color(token, lookup, dark)?);
+            }
+        }
+        if !(2..=4).contains(&lengths.len()) {
+            return None;
+        }
+        let layer = ShadowLayer {
+            x: lengths[0],
+            y: lengths[1],
+            blur: lengths.get(2).copied().unwrap_or(0),
+            spread: lengths.get(3).copied().unwrap_or(0),
+            // CSS: a shadow without a colour takes `currentcolor`; every
+            // theme names one, so black stands in.
+            color: color.unwrap_or(Rgba(0, 0, 0, 255)),
+            inset,
+        };
+        if let Some(cell) = out.0.get_mut(slot) {
+            *cell = Some(layer);
+        }
+    }
+    Some(out)
+}
+
+/// Splits at top-level whitespace (not inside parentheses).
+fn words(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = None;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            c if c.is_whitespace() && depth == 0 => {
+                if let Some(st) = start.take() {
+                    out.push(&s[st..i]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        start.get_or_insert(i);
+    }
+    if let Some(st) = start {
+        out.push(&s[st..]);
+    }
+    out
+}
+
+/// A `px` length or a bare `0`, rounded to whole pixels.
+fn length(token: &str) -> Option<i32> {
+    let n = match token.strip_suffix("px") {
+        Some(n) => n.parse::<f32>().ok()?,
+        None if token.parse::<f32>().ok()? == 0.0 => 0.0,
+        None => return None,
+    };
+    Some(n.round() as i32)
+}
+
 fn eval_alpha_expr(expr: &str, origin_alpha: f32) -> Option<f32> {
     let mut s = expr.trim();
     while s.starts_with('(') && s.ends_with(')') {
@@ -648,6 +752,52 @@ mod tests {
 
     fn no_vars(_: &str) -> Option<String> {
         None
+    }
+
+    /// `--shadow-dialog` as the bundled themes spell it (`dark.css`,
+    /// `hacker.css`, generated themes), through `var()`, and the spellings
+    /// that must be refused or bounded rather than guessed.
+    #[test]
+    fn dialog_shadows_parse_as_the_themes_spell_them() {
+        use crate::domain::theme::{ShadowLayer, Shadows};
+        let s = |v: &str| shadows(v, &no_vars, true);
+        assert_eq!(
+            s("0 32px 64px rgba(0, 0, 0, 0.6), 0 4px 24px rgba(0, 0, 0, 0.35)"),
+            Some(Shadows::pair(
+                ShadowLayer::drop(32, 64, Rgba(0, 0, 0, 153)),
+                ShadowLayer::drop(4, 24, Rgba(0, 0, 0, 89)),
+            ))
+        );
+        // One layer; a glow with no offset.
+        let glow = s("0 32px 64px rgba(0, 0, 0, 0.7), 0 0 16px rgba(0, 255, 65, 0.08)").unwrap();
+        assert_eq!(glow.0[1].unwrap().blur, 16);
+        assert_eq!(glow.0[1].unwrap().y, 0);
+        let one = s("0 32px 64px rgba(8, 9, 12, 0.6)").unwrap();
+        assert!(one.0[1].is_none());
+        // Spread, inset, colour first, `none`.
+        let full = s("inset rgba(0,0,0,.5) 1px 2px 3px -4px").unwrap().0[0].unwrap();
+        assert_eq!(
+            (full.x, full.y, full.blur, full.spread, full.inset),
+            (1, 2, 3, -4, true)
+        );
+        assert_eq!(s("none"), Some(Shadows::default()));
+        // Through a custom property.
+        let vars = |n: &str| (n == "shadow").then(|| "0 8px 16px #000".to_string());
+        assert_eq!(
+            shadows("var(--shadow)", &vars, false).unwrap().0[0]
+                .unwrap()
+                .blur,
+            16
+        );
+        // Not a shadow, or one length short: refused, never guessed.
+        assert_eq!(s("12px"), None);
+        assert_eq!(s("0 4px 8px notacolour"), None);
+        assert_eq!(s("0 4em 8px #000"), None);
+        // More than two layers keep the first two; a var() cycle ends.
+        let three = s("0 1px #000, 0 2px #000, 0 3px #000").unwrap();
+        assert_eq!(three.layers().count(), 2);
+        let cycle = |_: &str| Some("var(--x)".to_string());
+        assert_eq!(shadows("var(--x)", &cycle, false), None);
     }
 
     #[test]

@@ -193,6 +193,8 @@ pub struct HtmlPageInfo {
     pub tiles: Vec<(Tile, (u32, u32))>,
     /// The last paint's tiles still drawn under these.
     pub stale: usize,
+    /// The paint those were drawn at.
+    pub stale_paint: Option<Paint>,
 }
 
 /// A button of the HTML zoom bar.
@@ -266,6 +268,7 @@ impl PreviewView {
             height: page.current.as_ref().and_then(|c| c.height),
             tiles,
             stale: page.stale.as_ref().map_or(0, |s| s.tiles.len()),
+            stale_paint: page.stale.as_ref().map(|s| s.paint),
         }
     }
 
@@ -420,14 +423,32 @@ impl PreviewView {
                             .into_iter()
                             .flatten()
                             .find(|c| c.paint.same(&paint));
+                        let tiles = drawn
+                            .tiles
+                            .into_iter()
+                            .map(|(tile, frame)| (tile, Arc::new(RenderImage::new(vec![frame]))));
                         if let Some(painted) = painted {
                             painted.height = Some(drawn.height);
-                            for (tile, frame) in drawn.tiles {
-                                let image = Arc::new(RenderImage::new(vec![frame]));
+                            for (tile, image) in tiles {
                                 if let Some(old) = painted.tiles.insert(tile, image) {
                                     page.retired.push(old);
                                 }
                             }
+                        } else if page.current.as_ref().is_some_and(|c| {
+                            html_tiles::better_underlay(
+                                &paint,
+                                &c.paint,
+                                page.stale.as_ref().map(|s| &s.paint),
+                            )
+                        }) {
+                            // A zoom moved on while it drew: its tiles go
+                            // under the latest paint, not to waste.
+                            let landed = Painted {
+                                paint,
+                                height: Some(drawn.height),
+                                tiles: tiles.collect(),
+                            };
+                            page.keep_under(Some(landed));
                         }
                     }
                     // Dropped, as nobody shows the file any more: a later

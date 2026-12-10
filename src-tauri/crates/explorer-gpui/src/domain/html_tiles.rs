@@ -178,9 +178,59 @@ pub fn evict(held: &[Tile], wanted: &[Tile], cap: usize) -> Vec<Tile> {
     spare
 }
 
+/// Whether the tiles of a superseded paint `landed` (a job that finished
+/// after a zoom moved on) are a better underlay for the `current` paint
+/// than the `stale` one drawn under it now. Only a paint of the same layout
+/// width lines up. Zoom keeps the view's centre, so a paint at the current
+/// scale or below holds the whole view: one that does beats one that does
+/// not; of two that do, the sharper wins, of two that do not, the one
+/// nearer the current scale.
+pub fn better_underlay(landed: &Paint, current: &Paint, stale: Option<&Paint>) -> bool {
+    if landed.width != current.width {
+        return false;
+    }
+    let Some(stale) = stale.filter(|s| s.width == current.width) else {
+        return true;
+    };
+    let covers = |p: &Paint| p.scale <= current.scale;
+    match (covers(landed), covers(stale)) {
+        (true, false) => true,
+        (false, true) => false,
+        (true, true) => landed.scale > stale.scale,
+        (false, false) => landed.scale < stale.scale,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_underlay_is_the_sharpest_paint_that_holds_the_view() {
+        let at = |scale: f32| Paint {
+            width: 1280,
+            height: 800,
+            scale,
+        };
+        let current = at(2.0);
+        // Below the current scale it holds the view; the sharper wins.
+        assert!(better_underlay(&at(1.5), &current, Some(&at(1.0))));
+        assert!(!better_underlay(&at(1.0), &current, Some(&at(1.5))));
+        // Holding the view beats not holding it.
+        assert!(better_underlay(&at(1.5), &current, Some(&at(3.0))));
+        assert!(!better_underlay(&at(3.0), &current, Some(&at(1.5))));
+        // Neither holds it: the nearer.
+        assert!(better_underlay(&at(2.5), &current, Some(&at(3.0))));
+        // Nothing under it yet, or a stale paint of another layout width.
+        assert!(better_underlay(&at(3.0), &current, None));
+        let narrow = Paint {
+            width: 900,
+            ..at(1.0)
+        };
+        assert!(better_underlay(&at(1.0), &current, Some(&narrow)));
+        // A paint of another layout width never lines up.
+        assert!(!better_underlay(&narrow, &current, None));
+    }
 
     #[test]
     fn the_scale_is_quantised_and_capped_by_the_page_width() {

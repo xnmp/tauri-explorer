@@ -481,6 +481,11 @@ fn fault(source: &[u8]) {
             .open(log)
             .and_then(|mut f| f.write_all(b"."));
     }
+    if let Some(rest) = after("slow:") {
+        // Takes `<ms>` longer, then goes on.
+        let ms = name_at(rest).parse().unwrap_or(0);
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
     let mut out = io::stdout().lock();
     if let Some(rest) = after("hang-once:") {
         // Hangs the first time `<name>` is drawn, then draws.

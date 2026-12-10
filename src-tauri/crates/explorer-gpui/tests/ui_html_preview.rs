@@ -1047,6 +1047,57 @@ fn quick_zooms_never_blank_the_page(cx: &mut TestAppContext) {
     assert!(held(cx) > 0);
 }
 
+/// A zoom burst while the helper draws keeps the running job (no restart,
+/// `a_zoom_does_not_restart_a_pending_page`) and costs at most one more
+/// for the latest zoom; the running job's tiles, when they land, go under
+/// the latest paint as the sharpest that covers it rather than being
+/// thrown away (PV-a2 review round 3).
+#[gpui_kit::test]
+fn a_zoom_burst_reuses_the_running_job(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    let lines: String = (0..300).map(|i| format!("<p>Line {i}</p>")).collect();
+    fs::write(
+        fx.root.join("zoomburst.html"),
+        format!("<!doctype html><!--te-fault:slow:600--><html><body>{lines}</body></html>"),
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "z");
+    settle(cx, &fx);
+    assert_eq!(preview(cx, &fx, |p| p.html_page()).engine, HtmlEngine::Page);
+    let jobs = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).svg.outcomes().len());
+    let before = jobs(cx);
+    with_window(cx, &fx, |w, cx| w.click("html-zoom-in", cx));
+    frames(cx, &fx, 2);
+    let first = preview(cx, &fx, |p| p.html_page()).paint;
+    assert!(
+        !preview(cx, &fx, |p| p.html_idle()),
+        "the first zoom is drawing"
+    );
+    for _ in 0..3 {
+        with_window(cx, &fx, |w, cx| w.click("html-zoom-in", cx));
+        frames(cx, &fx, 2);
+    }
+    let mut underlay = false;
+    for _ in 0..2000 {
+        frames(cx, &fx, 1);
+        underlay |= preview(cx, &fx, |p| p.html_page()).stale_paint == first;
+        if preview(cx, &fx, |p| p.html_idle()) && jobs(cx) > before + 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    settle(cx, &fx);
+    let ran = jobs(cx) - before;
+    assert!(ran <= 3, "{ran} helper jobs for one burst");
+    assert!(
+        underlay,
+        "the running job's tiles went under the latest zoom"
+    );
+}
+
 /// Without a helper (or when it fails), the reader shows the text.
 #[gpui_kit::test]
 fn without_the_helper_the_reader_shows_the_text(cx: &mut TestAppContext) {

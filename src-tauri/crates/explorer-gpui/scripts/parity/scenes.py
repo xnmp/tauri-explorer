@@ -592,16 +592,19 @@ scene("filter-focused", "Pane filter focused with text",
       steps=[("key", "ctrl+f"), ("wait", 0.8), ("type", "notes"), ("wait", 1.0)],
       notes="KIT-2: FilterBar.svelte's 220x30 pill after the address bar (which stays): tertiary search "
             "glyph, transparent 13px input, the 18px clear button, :focus-within accent edge, "
-            "control-fill-secondary and the 2px accent glow.")
+            "control-fill-secondary and the 2px accent glow. The address bar beside it, at rest, "
+            "draws its 1px inset top highlight (KIT-A-R4).")
 scene("address-edit", "Address bar in edit mode",
       steps=[("key", "ctrl+l"), ("wait", 1.0)],
       notes="KIT-2: the address bar's own pill (30px, full radius) around the transparent 13px path "
-            "input, accent edge, secondary fill and glow; not a 24px box.")
+            "input, accent edge, secondary fill and glow (which replaces the inset top highlight, "
+            "KIT-A-R4); not a 24px box.")
 scene("report-field-focused", "Report Issue: the focused title field",
       steps=palette("Report Issue") + [("wait", 1.0)],
       notes="KIT-1: UserReportDialog.svelte's fields: 9px/10px padding, 13px, --surface-stroke edge, "
             "--control-fill, the page's inset 2px --focus-stroke-outer ring on the focused title; the "
-            "8-row description below.")
+            "8-row description below, with its resize grip in the corner (KIT-A-R1); empty fields' "
+            "placeholders in WebKit's darkGray (KIT-A-R2).")
 scene("settings-language-models", "Settings: language models section",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "language model"), ("wait", 1.5)],
       notes="KIT-1: .settings-input fields (32px, 6px/10px, 13px). The Name/Model fields show only with "

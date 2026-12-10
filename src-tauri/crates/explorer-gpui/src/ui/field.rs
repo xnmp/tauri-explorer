@@ -94,7 +94,14 @@ pub struct Look {
     pub disabled_opacity: f32,
     /// `font-family: var(--font-mono)`.
     pub mono: bool,
+    /// `::placeholder { color }`: the class's own rule, else the engine's
+    /// default ([`UA_PLACEHOLDER`]).
+    pub placeholder: Option<fn(&ThemeTokens) -> Rgba>,
 }
+
+/// WebKit's user-agent `::placeholder { color: darkGray }` (`html.css`),
+/// for a class that sets no placeholder colour of its own.
+pub const UA_PLACEHOLDER: Rgba = Rgba::hex(0xa9a9a9);
 
 /// What the field is doing now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -141,13 +148,16 @@ impl Field {
             invalid: |t| t.critical,
             disabled_opacity: 1.,
             mono: false,
+            placeholder: None,
         };
         match self {
             // `padding: 10px var(--spacing-md)`, 14px (`--font-size-body`),
             // `border-bottom: 2px var(--control-stroke-secondary)`, hover
             // `--control-fill-secondary`, focus accent all round, disabled .5
             // (`modal.css:71-110`).
+            // `::placeholder { color: var(--text-tertiary) }` (`modal.css:87-89`).
             Field::Modal => Look {
+                placeholder: Some(|t| t.text_tertiary),
                 pad: (10., 12.),
                 text: 14.,
                 line: line(14.),
@@ -181,7 +191,9 @@ impl Field {
             },
             // `padding: 10px 14px`, 14px, focus accent, disabled .6
             // (`plugin-dialog.css:151-174`).
+            // `::placeholder` `--text-tertiary` (`plugin-dialog.css:167-169`).
             Field::PluginPrompt => Look {
+                placeholder: Some(|t| t.text_tertiary),
                 pad: (10., 14.),
                 text: 14.,
                 line: line(14.),
@@ -191,7 +203,9 @@ impl Field {
             // `height: 32px; line-height: 18px; padding: 6px 10px`, 13px,
             // hover `--control-fill-secondary`, focus accent, disabled .5
             // (`settings-form.css:23-54`).
+            // `::placeholder` `--text-tertiary` (`settings-form.css:40-42`).
             Field::Settings => Look {
+                placeholder: Some(|t| t.text_tertiary),
                 pad: (6., 10.),
                 line: 18.,
                 height: Some(32.),
@@ -255,6 +269,11 @@ impl Field {
                 ..base
             },
         }
+    }
+
+    /// The placeholder's colour under theme `t`.
+    pub fn placeholder(self, t: &ThemeTokens) -> Rgba {
+        self.look().placeholder.map_or(UA_PLACEHOLDER, |p| p(t))
     }
 
     /// The field's paint in `status` under theme `t`.
@@ -395,6 +414,11 @@ impl RenderOnce for TextField {
             invalid: self.invalid,
         };
         let chrome = self.field.chrome(status, &tk.t);
+        let placeholder = Some(hsla(self.field.placeholder(&tk.t)));
+        match &self.editor {
+            Editor::Line(e) => e.update(cx, |s, _| s.set_placeholder_color(placeholder)),
+            Editor::Area(e, _) => e.update(cx, |s, _| s.set_placeholder_color(placeholder)),
+        }
         let hover = self
             .field
             .chrome(
@@ -590,9 +614,37 @@ pub fn pill(
         .text_color(tk.c(|t| t.text_primary))
 }
 
+/// The address pill's inset top highlight (`.breadcrumbs-container`'s
+/// `box-shadow: inset 0 1px 0 var(--address-bar-highlight)`,
+/// `NavigationBar.svelte:565`): a layer filling the padding box of a
+/// pill with a 1px border whose corners are `radius`, its top edge
+/// `colour`, thinning round the inner corners as the shadow does. Drawn as
+/// a quad edge rather than a GPUI inset shadow, which GPUI paints from the
+/// border box under the border; the pill's first child, so it paints over
+/// the fill and under the content, as CSS paints a shadow.
+pub fn top_highlight(colour: Rgba, radius: f32, tk: &Tokens) -> Div {
+    let layer = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .border_t(tk.px(1.))
+        .border_color(hsla(colour));
+    if radius >= 999. {
+        layer.rounded_full()
+    } else {
+        layer.rounded(tk.px((radius - 1.).max(0.)))
+    }
+}
+
 /// The transparent, borderless input inside a [`pill`] (`.filter-input`,
-/// `.path-input`): the pill's full width, 13px on a CSS `normal` line.
-pub fn pill_input(state: &Entity<InputState>, tk: &Tokens) -> Input {
+/// `.path-input`): the pill's full width, 13px on a CSS `normal` line, its
+/// placeholder `--text-tertiary` (`FilterBar.svelte:218-220`,
+/// `BreadcrumbAutocomplete.svelte:192-194`).
+pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Input {
+    let placeholder = Some(tk.c(|t| t.text_tertiary));
+    state.update(cx, |s, _| s.set_placeholder_color(placeholder));
     Styled::h(
         Input::new(state)
             .appearance(false)

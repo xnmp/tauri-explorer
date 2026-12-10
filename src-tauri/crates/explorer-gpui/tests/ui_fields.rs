@@ -384,3 +384,42 @@ fn each_fields_states_paint_the_themes_tokens(cx: &mut TestAppContext) {
         hover(cx, &fx, (1390., 1090.));
     }
 }
+
+/// The colour the field's editor paints its placeholder in, as of the
+/// last frame.
+fn placeholder_paint(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> Hsla {
+    let view = fx.view.clone();
+    cx.update(|cx| match &view.read(cx).editors[i] {
+        Editor::Line(e) => e.read(cx).placeholder_paint_color(),
+        Editor::Area(e) => e.read(cx).placeholder_paint_color(),
+    })
+}
+
+/// KIT-A-R2: each class's placeholder is the colour its CSS gives:
+/// `--text-tertiary` where the class has a `::placeholder` rule
+/// (`modal.css:87-89`, `plugin-dialog.css:167-169`, `settings-form.css:40-42`),
+/// else WebKit's own `darkGray` (`html.css`), never the kit's muted
+/// colour (the theme's secondary text). In a light and a dark theme.
+#[gpui_kit::test]
+fn each_fields_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
+    let fx = open(cx);
+    for t in [LIGHT, DARK] {
+        let name = if t.dark { "dark" } else { "light" };
+        use_theme(cx, &fx, t, 100.);
+        for (i, (field, rows)) in FIELDS.iter().enumerate() {
+            let want = match field {
+                Field::Modal | Field::PluginPrompt | Field::Settings => t.text_tertiary,
+                _ => Rgba::hex(0xa9a9a9),
+            };
+            let got = placeholder_paint(cx, &fx, i);
+            assert!(
+                same(got, hsla(want)),
+                "{name}: {field:?} x{rows}: {got:?}, CSS {want:?}"
+            );
+            assert!(
+                !same(got, hsla(t.text_secondary)),
+                "{name}: {field:?}: not the kit's muted colour"
+            );
+        }
+    }
+}

@@ -3794,9 +3794,8 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
         let (display_text, text_color) = if is_empty {
             (
                 &Rope::from(placeholder.as_str()),
-                dim(state
-                    .placeholder_color
-                    .unwrap_or(state.editor_style.muted_foreground)),
+                // explorer-gpui patch: the field's own placeholder colour.
+                dim(state.placeholder_paint_color()),
             )
         } else if state.masked {
             (

@@ -960,6 +960,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.placeholder_color = color;
     }
 
+    /// explorer-gpui patch: the colour the placeholder is painted in (as of
+    /// the last render, which resolves the editor style).
+    pub fn placeholder_paint_color(&self) -> Hsla {
+        self.placeholder_color
+            .unwrap_or(self.editor_style.muted_foreground)
+    }
+
     pub fn set_text_align(&mut self, text_align: TextAlign, cx: &mut Context<Self>) {
         if !self.is_single_line() || self.text_align == text_align {
             return;

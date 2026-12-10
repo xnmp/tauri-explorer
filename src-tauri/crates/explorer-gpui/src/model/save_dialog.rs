@@ -2,13 +2,17 @@
 //!
 //! GPUI's `prompt_for_new_path` takes a folder and a suggested name only;
 //! its Linux portal request is always titled "Save File". On Linux the
-//! app asks the FileChooser portal itself, parented to the window as GPUI
-//! parents its own, and falls back to GPUI's prompt when the portal fails.
+//! app asks the FileChooser portal itself ([`FileChooser`], behind
+//! [`SavePortal`]), parented to the window as GPUI parents its own, and
+//! falls back to GPUI's prompt when the portal fails; only the user
+//! dismissing it cancels.
 //! macOS and Windows keep GPUI's prompt, untitled (residual `PV-b-R3a`:
 //! `NSSavePanel.title` and `IFileSaveDialog::SetTitle`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use futures::future::LocalBoxFuture;
 use gpui_kit::{App, Task, Window};
 
 /// What the dialog asks.
@@ -19,26 +23,57 @@ pub struct SaveRequest {
     pub name: String,
 }
 
+/// What a titled dialog answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PortalAnswer {
+    /// The location chosen, as a URI.
+    Chosen(String),
+    /// The user dismissed it.
+    Cancelled,
+}
+
+/// A dialog that takes a title (Linux: the FileChooser portal,
+/// [`FileChooser`]). An error (no portal, the request failed, the portal's
+/// "other" response) falls back to GPUI's prompt; only a dismissal
+/// cancels.
+pub trait SavePortal {
+    fn ask(
+        &self,
+        request: &SaveRequest,
+        window: &Window,
+    ) -> LocalBoxFuture<'static, anyhow::Result<PortalAnswer>>;
+}
+
 /// Which dialog asks. [`SaveDialog::Gpui`] by default, so tests answer it
 /// with `simulate_new_path_selection` and never reach the session bus;
-/// the app installs [`SaveDialog::Titled`] (`ui::run`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// the app installs [`SaveDialog::Titled`] with [`FileChooser`] on Linux
+/// (`ui::run`).
+#[derive(Clone, Default)]
 pub enum SaveDialog {
     #[default]
     Gpui,
-    Titled,
+    Titled(Arc<dyn SavePortal>),
+}
+
+impl std::fmt::Debug for SaveDialog {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Gpui => "Gpui",
+            Self::Titled(_) => "Titled",
+        })
+    }
 }
 
 /// Asks where to save: `Ok(None)` when the dialog is dismissed.
 pub fn prompt(
-    dialog: SaveDialog,
+    dialog: &SaveDialog,
     request: SaveRequest,
     window: &Window,
     cx: &mut App,
 ) -> Task<anyhow::Result<Option<PathBuf>>> {
     match dialog {
         SaveDialog::Gpui => untitled(request, cx),
-        SaveDialog::Titled => titled(request, window, cx),
+        SaveDialog::Titled(portal) => titled(portal.as_ref(), request, window, cx),
     }
 }
 
@@ -47,68 +82,93 @@ fn untitled(request: SaveRequest, cx: &mut App) -> Task<anyhow::Result<Option<Pa
     cx.spawn(async move |_| chosen.await.unwrap_or(Ok(None)))
 }
 
-#[cfg(not(target_os = "linux"))]
-fn titled(request: SaveRequest, _: &Window, cx: &mut App) -> Task<anyhow::Result<Option<PathBuf>>> {
-    untitled(request, cx)
-}
-
-#[cfg(target_os = "linux")]
 fn titled(
+    portal: &dyn SavePortal,
     request: SaveRequest,
     window: &Window,
     cx: &mut App,
 ) -> Task<anyhow::Result<Option<PathBuf>>> {
-    // Raw handles, read while the window is borrowed: the portal names the
-    // window it is modal to (an X11 id, or a Wayland surface exported
-    // through xdg-foreign before the request is sent).
-    let handle = raw_window_handle::HasWindowHandle::window_handle(window)
-        .ok()
-        .map(|h| h.as_raw());
-    let display = raw_window_handle::HasDisplayHandle::display_handle(window)
-        .ok()
-        .map(|d| d.as_raw());
-    cx.spawn(async move |cx| {
-        let identifier = match handle {
-            Some(handle) => {
-                ashpd::WindowIdentifier::from_raw_handle(&handle, display.as_ref()).await
-            }
-            None => None,
-        };
-        match portal(&request, identifier).await {
-            Ok(chosen) => Ok(chosen),
-            Err(error) => {
-                log::warn!("save dialog: the FileChooser portal failed ({error}); asking GPUI");
-                let chosen =
-                    cx.update(|cx| cx.prompt_for_new_path(&request.directory, Some(&request.name)));
-                chosen.await.unwrap_or(Ok(None))
-            }
+    let asked = portal.ask(&request, window);
+    cx.spawn(async move |cx| match asked.await {
+        Ok(PortalAnswer::Chosen(uri)) => file_path(&uri)
+            .map(Some)
+            .ok_or_else(|| anyhow::anyhow!("the chosen location is not a local file")),
+        Ok(PortalAnswer::Cancelled) => Ok(None),
+        Err(error) => {
+            log::warn!("save dialog: the titled dialog failed ({error}); asking GPUI");
+            let chosen =
+                cx.update(|cx| cx.prompt_for_new_path(&request.directory, Some(&request.name)));
+            chosen.await.unwrap_or(Ok(None))
         }
     })
 }
 
+/// The FileChooser portal's `SaveFile`, modal to the window as GPUI
+/// parents its own dialogs.
 #[cfg(target_os = "linux")]
-async fn portal(
-    request: &SaveRequest,
-    identifier: Option<ashpd::WindowIdentifier>,
-) -> anyhow::Result<Option<PathBuf>> {
-    let builder = ashpd::desktop::file_chooser::SaveFileRequest::default()
-        .identifier(identifier)
-        .modal(true)
-        .title(request.title)
-        .current_name(request.name.as_str())
-        .current_folder(&request.directory)?;
-    let reply = builder.send().await?;
-    match reply.response() {
-        Ok(files) => Ok(files.uris().first().and_then(|uri| file_path(uri.as_str()))),
-        // Cancelled or closed.
-        Err(ashpd::Error::Response(_)) => Ok(None),
+pub struct FileChooser;
+
+#[cfg(target_os = "linux")]
+impl SavePortal for FileChooser {
+    fn ask(
+        &self,
+        request: &SaveRequest,
+        window: &Window,
+    ) -> LocalBoxFuture<'static, anyhow::Result<PortalAnswer>> {
+        // Raw handles, read while the window is borrowed: the portal names
+        // the window it is modal to (an X11 id, or a Wayland surface
+        // exported through xdg-foreign before the request is sent).
+        let handle = raw_window_handle::HasWindowHandle::window_handle(window)
+            .ok()
+            .map(|h| h.as_raw());
+        let display = raw_window_handle::HasDisplayHandle::display_handle(window)
+            .ok()
+            .map(|d| d.as_raw());
+        let request = request.clone();
+        Box::pin(async move {
+            let identifier = match handle {
+                Some(handle) => {
+                    ashpd::WindowIdentifier::from_raw_handle(&handle, display.as_ref()).await
+                }
+                None => None,
+            };
+            let reply = ashpd::desktop::file_chooser::SaveFileRequest::default()
+                .identifier(identifier)
+                .modal(true)
+                .title(request.title)
+                .current_name(request.name.as_str())
+                .current_folder(&request.directory)?
+                .send()
+                .await?;
+            portal_answer(
+                reply
+                    .response()
+                    .map(|files| files.uris().iter().map(|u| u.to_string()).collect()),
+            )
+        })
+    }
+}
+
+/// The portal's response as an answer: only `Cancelled` is the user
+/// dismissing it; `Other` (the dialog failed, not the user) is an error,
+/// which falls back to GPUI's prompt.
+#[cfg(target_os = "linux")]
+fn portal_answer(response: Result<Vec<String>, ashpd::Error>) -> anyhow::Result<PortalAnswer> {
+    match response {
+        Ok(uris) => uris
+            .into_iter()
+            .next()
+            .map(PortalAnswer::Chosen)
+            .ok_or_else(|| anyhow::anyhow!("the portal chose nothing")),
+        Err(ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled)) => {
+            Ok(PortalAnswer::Cancelled)
+        }
         Err(error) => Err(error.into()),
     }
 }
 
 /// The local path a portal's `file://` answer names; anything else is no
 /// answer.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn file_path(uri: &str) -> Option<PathBuf> {
     let url = url::Url::parse(uri).ok()?;
     if url.scheme() != "file" {
@@ -120,6 +180,23 @@ fn file_path(uri: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_a_dismissal_cancels_the_portal() {
+        use ashpd::desktop::ResponseError;
+        let uri = "file:///home/me/a.webm".to_string();
+        assert_eq!(
+            portal_answer(Ok(vec![uri.clone()])).unwrap(),
+            PortalAnswer::Chosen(uri)
+        );
+        assert_eq!(
+            portal_answer(Err(ashpd::Error::Response(ResponseError::Cancelled))).unwrap(),
+            PortalAnswer::Cancelled
+        );
+        assert!(portal_answer(Err(ashpd::Error::Response(ResponseError::Other))).is_err());
+        assert!(portal_answer(Ok(vec![])).is_err());
+    }
 
     #[cfg(unix)]
     #[test]

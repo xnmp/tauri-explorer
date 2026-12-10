@@ -724,7 +724,12 @@ pub fn run(launch: Launch) {
             state.video_decoder =
                 std::sync::Arc::new(crate::model::video::ffmpeg::Ffmpeg::platform());
             state.audio_sink = std::sync::Arc::new(crate::model::video::speaker::Speaker);
-            state.save_dialog = crate::model::save_dialog::SaveDialog::Titled;
+            #[cfg(target_os = "linux")]
+            {
+                state.save_dialog = crate::model::save_dialog::SaveDialog::Titled(
+                    std::sync::Arc::new(crate::model::save_dialog::FileChooser),
+                );
+            }
             state.recent_errors = report::app_errors();
             state.report_clipboard = report::app_clipboard();
             state.wallpaper = file_actions::app_wallpaper();

@@ -949,7 +949,7 @@ impl VideoPlayer {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("/"));
         let chosen = crate::model::save_dialog::prompt(
-            AppState::get(cx).save_dialog,
+            &AppState::get(cx).save_dialog.clone(),
             save_request(directory, &self.name),
             window,
             cx,

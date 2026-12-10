@@ -119,6 +119,11 @@ pub struct PaneState {
     /// Visible position by entry name for the current projection.
     positions: HashMap<String, u32>,
     pending: Option<LoadRequest>,
+    /// A navigation to the folder already shown: its load's ticket and the
+    /// selection it started with. The listing it lands selects the first
+    /// entry again, unless the selection changed meanwhile (`isSeeded` in
+    /// `navigateInternal`).
+    reselect: Option<(u64, Selection)>,
     next_ticket: u64,
     error: Option<LoadError>,
     sort_by_dir: HashMap<String, SortSpec>,
@@ -177,6 +182,7 @@ impl PaneState {
             listing: None,
             positions: HashMap::new(),
             pending: None,
+            reselect: None,
             next_ticket: 1,
             error: None,
             sort_by_dir: HashMap::new(),
@@ -282,8 +288,13 @@ impl PaneState {
         if path != self.path() {
             self.history.push(path);
             self.leave_location();
+            return self.reload();
         }
-        self.reload()
+        // The folder already shown: a fresh look at it, unfiltered.
+        self.close_filter();
+        let request = self.reload();
+        self.reselect = Some((request.ticket, self.selection.clone()));
+        request
     }
 
     pub fn back(&mut self) -> Option<LoadRequest> {
@@ -350,6 +361,10 @@ impl PaneState {
                     self.pending = Some(request);
                     return false;
                 }
+                let reselect = self
+                    .reselect
+                    .take()
+                    .is_some_and(|(t, before)| t == request.ticket && before == self.selection);
                 self.error = None;
                 let arena = Arc::new(arena);
                 let same_dir = self
@@ -374,7 +389,10 @@ impl PaneState {
                     self.peek.prune_root(&request.path, &arena);
                 }
                 self.rebuild_tree();
-                if !same_dir {
+                if reselect {
+                    self.selection.reset();
+                }
+                if !same_dir || reselect {
                     self.select_first_unless_chosen();
                 }
             }

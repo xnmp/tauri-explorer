@@ -4340,3 +4340,27 @@ fn a_move_during_a_descent_supersedes_it(cx: &mut TestAppContext) {
     let parent = explorer_gpui::domain::paths::parent(&s(&fx.root)).unwrap();
     assert_eq!(path(cx, &fx), parent);
 }
+
+/// Going to the folder already shown (the address bar, a bookmark) selects
+/// its first entry again, as a fresh listing does; a selection made while
+/// that listing loads is kept (`navigateInternal`'s `isSeeded`; polish #32).
+#[gpui_kit::test]
+fn going_to_the_folder_shown_selects_its_first_entry_again(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    let root = s(&fx.root);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&root, cx));
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    assert!(!pane(cx, &fx, |st| st.can_go_back()), "no history entry");
+
+    let zeta = s(&fx.root.join("zeta.md"));
+    let pane_view = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane_view.update(cx, |p, cx| {
+        p.navigate(&root, cx);
+        p.state.selection.select_only(zeta.clone());
+    });
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["zeta.md"], "a newer choice wins");
+}

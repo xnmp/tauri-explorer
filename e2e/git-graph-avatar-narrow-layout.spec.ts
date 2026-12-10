@@ -29,9 +29,11 @@ test("visible avatars do not widen narrow commit details beyond the graph viewpo
   const detail = view.getByTestId("git-graph-detail");
   await expect(detail).toBeVisible();
 
-  // The existing metadata columns require 88px of horizontal overflow in
-  // Chromium and 96px in WebKit for this fixture. Avatars belong inside the
-  // flexible message cell and must not add their own 28px to that boundary.
+  // The existing metadata columns require 109px of horizontal overflow in
+  // Chromium and 117px in WebKit for this fixture (88/96px before #2101 sized
+  // the Date column to fit a dated year: 84px -> 105px in en-US). Avatars
+  // belong inside the flexible message cell and must not add their own 28px
+  // to that boundary.
   await expect.poll(() => view.evaluate((root) => {
     const scroller = root.querySelector<HTMLElement>(".graph-scroller");
     const panel = root.querySelector<HTMLElement>(".commit-detail-inline");
@@ -40,5 +42,5 @@ test("visible avatars do not widen narrow commit details beyond the graph viewpo
       scroller.scrollWidth - scroller.clientWidth,
       panel.getBoundingClientRect().right - scroller.getBoundingClientRect().right,
     );
-  })).toBeLessThanOrEqual(100);
+  })).toBeLessThanOrEqual(121);
 });

@@ -470,7 +470,11 @@
 
   .date {
     flex-shrink: 0;
-    width: 84px;
+    /* Never wrap: a second line paints into the next absolutely positioned
+       row (#2101). A narrowed column clips with an ellipsis instead. */
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     text-align: right;
     color: var(--text-tertiary);
     font-variant-numeric: tabular-nums;

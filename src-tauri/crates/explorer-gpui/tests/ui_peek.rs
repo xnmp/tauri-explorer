@@ -680,6 +680,169 @@ fn an_open_tiles_folder_joins_its_panel_in_one_outline(cx: &mut TestAppContext) 
     assert!(find(cx, &fx, id("tile-outline", &alpha)).is_none());
 }
 
+/// Opens alpha, beta and big (columns 0, 1, 2) in Tiles: alpha takes the
+/// band below the row and beta the band above, so big's panel is stacked
+/// under the row, its ribbon running round alpha's panel.
+fn three_tiles_panels(cx: &mut TestAppContext, fx: &Fixture, spring_big: bool) {
+    run(cx, fx, CommandId::ViewTiles);
+    for name in ["alpha", "beta"] {
+        toggle(cx, fx, &fx.root.join(name));
+    }
+    if !spring_big {
+        toggle(cx, fx, &fx.root.join("big"));
+    }
+}
+
+fn outline_hot(cx: &mut TestAppContext, fx: &Fixture, path: &Path) -> bool {
+    let path = s(path);
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).tile_outline_hot(&path)
+    })
+}
+
+/// `folder-peek-tiles.spec.ts` "a stacked panel's label" and "outlines
+/// paint the contour, accent, fill, ribbon and parent highlight" (#1241,
+/// spec §9.4): a stacked panel's outline rises from its label through a
+/// ribbon round the panel between to its parent tile's highlight, and
+/// hovering the ribbon emphasizes it.
+#[gpui_kit::test]
+fn a_stacked_tiles_panel_joins_its_parent_tile_through_a_ribbon(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    three_tiles_panels(cx, &fx, false);
+    let (alpha, big) = (fx.root.join("alpha"), fx.root.join("big"));
+    let sides = pane(cx, &fx, |p| p.peek.tile_sides.clone());
+    assert_eq!(
+        sides.get(&s(&big)),
+        Some(&explorer_gpui::domain::tile_panels::BandSide::Stacked),
+        "{sides:?}"
+    );
+    let tile = bounds(cx, &fx, id("entry", &big));
+    let label = bounds(cx, &fx, id("tile-panel-label", &big));
+    let panel = bounds(cx, &fx, id("tile-panel", &big));
+    let below = bounds(cx, &fx, id("tile-panel", &alpha));
+    let ribbon = bounds(cx, &fx, id("tile-ribbon", &big));
+    let outline = bounds(cx, &fx, id("tile-outline", &big));
+    // From the parent tile's bottom edge to the label's top edge.
+    assert!(
+        near(ribbon.top(), tile.bottom(), 1.0),
+        "{ribbon:?} {tile:?}"
+    );
+    assert!(
+        near(ribbon.bottom(), label.top(), 1.0),
+        "{ribbon:?} {label:?}"
+    );
+    assert!(
+        label.bottom() <= panel.top() + px(1.),
+        "{label:?} {panel:?}"
+    );
+    // It leaves under the tile, and its channel runs past alpha's panel
+    // (which lies under big's tile) at least 12px clear of it.
+    assert!(below.left() < tile.center().x && below.right() > tile.center().x);
+    assert!(ribbon.left() < tile.right() && ribbon.left() > tile.left());
+    let channel = ribbon.right() - px(4.5);
+    // (Element bounds snap to whole pixels.)
+    assert!(channel >= below.right() + px(11.), "{ribbon:?} {below:?}");
+    // The panel's turn of the row leaves room for the bend above alpha's panel.
+    assert!(
+        below.top() - tile.bottom() >= px(76. - 1.),
+        "{tile:?} {below:?}"
+    );
+    // One contour: the parent highlight round the tile down to the panel.
+    assert!(near(outline.top(), tile.top(), 1.0), "{outline:?} {tile:?}");
+    assert!(
+        near(outline.bottom(), panel.bottom(), 1.0),
+        "{outline:?} {panel:?}"
+    );
+    assert!(
+        outline.right() >= ribbon.right() - px(1.),
+        "{outline:?} {ribbon:?}"
+    );
+    // Hovering the ribbon emphasizes the outline; leaving it quiets it.
+    assert!(!outline_hot(cx, &fx, &big));
+    let on = point(channel, (below.top() + below.bottom()) / 2.);
+    hover(cx, &fx, on);
+    assert!(
+        outline_hot(cx, &fx, &big),
+        "the ribbon is hovered at {on:?}"
+    );
+    assert!(!outline_hot(cx, &fx, &alpha));
+    hover(cx, &fx, point(channel + px(20.), on.y));
+    assert!(!outline_hot(cx, &fx, &big), "beside the 14px stroke");
+    // Closed from its label, the ribbon goes with the panel.
+    click(cx, &fx, id("tile-panel-close", &big));
+    assert!(find(cx, &fx, id("tile-ribbon", &big)).is_none());
+}
+
+/// `folder-peek-spring-load.spec.ts` "tiles: a stacked temporary panel is
+/// reachable through the channel around its ribbon, and the ribbon takes a
+/// drop" (#1242): from the tile down the channel either side of the ribbon
+/// the pointer stays inside the peek, and a drop on the ribbon lands in its
+/// folder.
+#[gpui_kit::test]
+fn a_stacked_spring_panel_is_reachable_along_its_ribbon_which_takes_a_drop(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(cx, |root| fs::write(root.join("drag-me.txt"), "d").unwrap());
+    three_tiles_panels(cx, &fx, true);
+    let (alpha, big) = (fx.root.join("alpha"), fx.root.join("big"));
+    let from = centre(cx, &fx, id("entry", &fx.root.join("drag-me.txt")));
+    let over = centre(cx, &fx, id("entry", &big));
+    hold_drag(cx, &fx, from, over);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&big)]);
+    assert!(find(cx, &fx, id("tile-panel", &big)).is_some());
+    let tile = bounds(cx, &fx, id("entry", &big));
+    let ribbon = bounds(cx, &fx, id("tile-ribbon", &big));
+    let below = bounds(cx, &fx, id("tile-panel", &alpha));
+    let channel = ribbon.right() - px(4.5);
+    assert!(channel > below.right(), "{ribbon:?} {below:?}");
+    // Down from the tile along the ribbon's first run, then down the
+    // channel to the label, 20px either side of the ribbon (alpha's panel
+    // bounds the channel on the left): never outside the peek.
+    let inside = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        held_move(cx, &fx, at);
+        assert_eq!(spring_open(cx, &fx), [s(&big)], "inside the peek at {at:?}");
+    };
+    let start = ribbon.left() + px(4.5);
+    for offset in [-20., 0., 20.] {
+        let mut y = tile.bottom() - px(4.);
+        while y < tile.bottom() + px(30.) {
+            inside(cx, point(start + px(offset), y));
+            y += px(6.);
+        }
+    }
+    let left = f32::from(channel - below.right() - px(2.)).min(20.);
+    for offset in [-left, 0., 20.] {
+        let mut y = tile.bottom() + px(40.);
+        while y < ribbon.bottom() {
+            inside(cx, point(channel + px(offset), y));
+            y += px(12.);
+        }
+    }
+    // The label is part of the panel.
+    let label = bounds(cx, &fx, id("tile-panel-label", &big));
+    inside(cx, point(label.left() + px(60.), label.center().y));
+    // Over alpha's panel the point is alpha's, not big's peek.
+    held_move(cx, &fx, point(below.right() - px(10.), below.center().y));
+    assert!(
+        spring_open(cx, &fx).is_empty(),
+        "alpha's panel is outside it"
+    );
+    held_move(cx, &fx, over);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&big)]);
+    // It holds open on the channel, and a drop on the ribbon lands in big.
+    let on = point(channel, (below.top() + below.bottom()) / 2.);
+    held_move(cx, &fx, on);
+    advance(cx, &fx, 700);
+    assert_eq!(spring_open(cx, &fx), [s(&big)], "holds open");
+    release(cx, &fx, on);
+    settle(cx, &fx);
+    assert!(big.join("drag-me.txt").is_file(), "dropped into big");
+    assert!(!fx.root.join("drag-me.txt").exists());
+    assert!(spring_open(cx, &fx).is_empty(), "the drop closes it");
+}
+
 #[gpui_kit::test]
 fn a_split_pane_starts_without_peeks(cx: &mut TestAppContext) {
     let fx = fixture(cx);

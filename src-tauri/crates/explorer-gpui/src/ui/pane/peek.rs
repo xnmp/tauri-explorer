@@ -34,6 +34,9 @@ pub(super) struct PanePeek {
     tick: Option<(std::time::Instant, Task<()>)>,
     /// The row under the pointer (caret-less rows show Open on hover).
     pub hovered: Option<String>,
+    /// The stacked Tiles panel whose ribbon is under the pointer: its
+    /// outline is emphasized (`TilePanelOutlines.svelte`'s ribbon hit).
+    pub ribbon_hot: Option<String>,
     /// List card content offsets (CSS px), per folder.
     pub card_scroll: HashMap<String, f32>,
     /// A List card grip drag: folder, start rows, start y, preview rows.

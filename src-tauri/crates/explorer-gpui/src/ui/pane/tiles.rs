@@ -1,7 +1,8 @@
 //! The Tiles view. With Folder Peek panels open (#1241) the grid is laid
 //! out by `domain::tile_panels`: each open folder's contents sit in a panel
 //! in a band below or above its row, or stacked under it, joined to the
-//! folder's tile by a tab. Without panels the grid is a plain uniform list.
+//! folder's tile by a tab (a stacked panel's label by a ribbon). Without
+//! panels the grid is a plain uniform list.
 
 use std::collections::HashMap;
 
@@ -16,7 +17,7 @@ use crate::domain::selection::SelectionChange;
 use crate::domain::thumbnails;
 use crate::domain::tile_grid;
 use crate::domain::tile_label;
-use crate::domain::tile_outline::{self, Outline, Seg};
+use crate::domain::tile_outline::{self, PanelOutline, Seg};
 use crate::domain::tile_panels::{
     self, Arrow, BandSide, EntryLocation, PanelSource, TileInput, TileKey, TileModel,
     PANEL_PAD_NEAR, STACKED_LABEL_HEIGHT,
@@ -537,7 +538,6 @@ impl PaneView {
         let view = self.design_viewport().1;
         let scroll = -(self.peek.tiles_scroll.offset().y.to_f64() as f32) / self.zoom.max(0.01);
         let total = model.offsets.last().copied().unwrap_or(0.0);
-        let fill = tk.c(|t| t.pressed);
         let mut children: Vec<AnyElement> = Vec::new();
         for (g, geometry) in model.geometry.iter().enumerate() {
             let (g0, g1) = (model.offsets[g], model.offsets[g + 1]);
@@ -545,43 +545,19 @@ impl PaneView {
                 continue;
             }
             let row_y = GRID_TOP + g0 + geometry.row_top;
-            // Outlines and tabs first, so tiles and panels paint over them.
-            for b in &geometry.boxes {
-                if let Some(outline) =
-                    tile_outline::attached_outline(b, &model.metrics, geometry.row_top)
-                {
-                    // Emphasized while its tile or a tile in its panel is
-                    // hovered (#503: immediate).
-                    let hot = self
-                        .peek
-                        .hovered
-                        .as_deref()
-                        .is_some_and(|h| crate::domain::paths::is_within(h, &b.path));
-                    children.push(outline_element(
-                        &b.path,
-                        outline,
-                        b.x0,
-                        b.width,
-                        GRID_TOP + g0,
-                        hot,
-                        tk,
-                    ));
-                    continue;
+            let group_top = GRID_TOP + g0;
+            // Outlines first, so tiles and panels paint over them.
+            for o in tile_outline::group_outlines(geometry, &model.metrics, false) {
+                children.push(outline_element(
+                    &o,
+                    group_top,
+                    self.tile_outline_hot(&o.path),
+                    tk,
+                ));
+                if let Some(ribbon) = &o.ribbon {
+                    children
+                        .push(self.ribbon_element(&o.path, ribbon, geometry, group_top, tk, cx));
                 }
-                // A stacked panel's tab (its ribbon is not ported).
-                let (x0, x1) = tile_panels::tab_x(b.col, &model.metrics);
-                let (y0, y1) = (row_y, row_y + self.state.tile_layout.height);
-                children.push(
-                    div()
-                        .absolute()
-                        .left(tk.px(GRID_X + x0))
-                        .w(tk.px(x1 - x0))
-                        .top(tk.px(y0))
-                        .h(tk.px((y1 - y0).max(0.0)))
-                        .bg(fill)
-                        .rounded(px(8.))
-                        .into_any_element(),
-                );
             }
             for (i, &entry) in model.top.iter().enumerate().skip(g * c).take(c) {
                 let (x0, x1) = tile_panels::cell_x(i % c, &model.metrics);
@@ -688,8 +664,8 @@ impl PaneView {
         // fades out. GPUI has no alpha mask, so the panel's surface fades
         // in over the tiles instead (as the List card does).
         let (fade_top, fade_bottom) = tile_panels::panel_fades(spec.content_height, b.height, top);
-        // Attached or stacked, the panel's surface is `pressed` over the
-        // pane (its outline's fill, or its own box).
+        // The panel's surface is `pressed` over the pane (its outline's
+        // fill).
         let surface = tk.c(|t| t.pressed.over(t.background));
         let fade = |edge: &str, bottom: bool| {
             div()
@@ -722,13 +698,7 @@ impl PaneView {
             .w(tk.px(b.width))
             .h(tk.px(b.height))
             .rounded(px(tile_panels::R_PANEL))
-            // An attached panel's surface is its outline's (painted under
-            // the row); a stacked one draws its own box.
-            .when(!tile_outline::is_outlined(b), |d| {
-                d.bg(tk.c(|t| t.pressed))
-                    .border_1()
-                    .border_color(tk.c(|t| t.surface_stroke))
-            })
+            // The surface is its outline's, painted under the row.
             .overflow_hidden()
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
                 let scale = Tokens::get(cx).scale;
@@ -926,7 +896,12 @@ impl PaneView {
         let count = spec.entries.len();
         let close = spec.path.clone();
         let hover = tk.c(|t| t.pressed);
-        div()
+        let label = div()
+            .id(SharedString::from(format!(
+                "tile-panel-label-{}",
+                spec.path
+            )))
+            .test_support()
             .absolute()
             .left(tk.px(GRID_X + x0))
             .top(tk.px(panel_top - STACKED_LABEL_HEIGHT))
@@ -968,41 +943,151 @@ impl PaneView {
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_peek(&close, cx))),
-            )
+            );
+        // The label is part of its panel (`TilePanel.svelte`): a drop on
+        // it lands in the folder, and under a drag it is inside the peek.
+        self.drop_into(label, spec.path.clone(), cx)
+            .into_any_element()
+    }
+
+    /// Whether `path`'s outline is emphasized: its tile or a tile in its
+    /// panel is hovered, or its ribbon is (#503: immediate).
+    pub fn tile_outline_hot(&self, path: &str) -> bool {
+        self.peek.ribbon_hot.as_deref() == Some(path)
+            || self
+                .peek
+                .hovered
+                .as_deref()
+                .is_some_and(|h| crate::domain::paths::is_within(h, path))
+    }
+
+    /// A stacked panel's ribbon as input: hovering its 14px stroke
+    /// emphasizes the outline (`.outline-ribbon-hit`), and while the panel
+    /// is a drag's temporary peek the channel 32px either side of it, where
+    /// no tile, panel or label covers it, is inside the peek and takes its
+    /// drops (`.outline-channel-hit`, `[data-spring-bridge]`). The element
+    /// spans the ribbon, for tests.
+    fn ribbon_element(
+        &self,
+        path: &str,
+        ribbon: &tile_outline::Ribbon,
+        geometry: &tile_panels::GroupGeometry,
+        group_top: f32,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let centre = &ribbon.geometry.centre;
+        let half = tile_panels::RIBBON_HALF;
+        let (x0, x1, y0, y1) = centre.iter().fold(
+            (
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+            ),
+            |(a, b, c, d), q| (a.min(q.x), b.max(q.x), c.min(q.y), d.max(q.y)),
+        );
+        let (x0, x1) = (x0 - half, x1 + half);
+        let scale = tk.scale;
+        let hit = ribbon.geometry.clone();
+        let owner = path.to_string();
+        let weak = cx.entity().downgrade();
+        let el = div()
+            .id(SharedString::from(format!("tile-ribbon-{path}")))
+            .test_support()
+            .absolute()
+            .left(tk.px(GRID_X + x0))
+            .top(tk.px(group_top + y0))
+            .w(tk.px(x1 - x0))
+            .h(tk.px((y1 - y0).max(0.0)))
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let mask = window.content_mask().bounds;
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                            if phase != DispatchPhase::Bubble {
+                                return;
+                            }
+                            let local = e.position - bounds.origin;
+                            let (x, y) = (
+                                f32::from(local.x) / scale + x0,
+                                f32::from(local.y) / scale + y0,
+                            );
+                            let over = mask.contains(&e.position)
+                                && tile_outline::ribbon_hit(&hit, x, y, RIBBON_HIT_HALF);
+                            let owner = owner.clone();
+                            let _ = weak.update(cx, |this, cx| {
+                                let hot = this.peek.ribbon_hot.as_deref() == Some(owner.as_str());
+                                if over && !hot && !this.marquee_active() {
+                                    this.peek.ribbon_hot = Some(owner);
+                                    cx.notify();
+                                } else if !over && hot {
+                                    this.peek.ribbon_hot = None;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        if !self.state.is_spring_open(path) {
+            return el.into_any_element();
+        }
+        // The tiles, panels and labels sit over the channel; the parent
+        // tile and the panel's own label are the peek's anyway.
+        let mut covered: Vec<tile_panels::Rect> = geometry
+            .boxes
+            .iter()
+            .filter(|b| b.path != path)
+            .flat_map(tile_outline::panel_rects)
+            .collect();
+        covered.push(tile_panels::Rect {
+            x0: f32::NEG_INFINITY,
+            x1: f32::INFINITY,
+            y0: geometry.row_top,
+            y1: ribbon.route.sy,
+        });
+        let rects = tile_outline::ribbon_corridor(&ribbon.geometry, RIBBON_CHANNEL_HALF, &covered)
+            .into_iter()
+            .map(|r| (r.x0 - x0, r.y0 - y0, r.x1 - x0, r.y1 - y0))
+            .collect();
+        self.spring_bridge_rects(el, path.to_string(), rects, scale)
             .into_any_element()
     }
 }
 
+/// Half the ribbon's hover stroke (`.outline-ribbon-hit`, 14px).
+const RIBBON_HIT_HALF: f32 = 7.0;
+/// Half the channel's stroke (`.outline-channel-hit`, 64px).
+const RIBBON_CHANNEL_HALF: f32 = 32.0;
+
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::Sizable as _;
 
-/// The tab-and-page outline of an attached panel (#1241, spec §9.3,
-/// `TilePanelOutlines.svelte`): the contour's fill, a hairline, and an
-/// accent that is solid round the tab and fades into the hairline down the
-/// panel. Quiet at 78% unless its folder's tile is hovered. Decorative: it
-/// takes no input. The wrapper spans the contour, for tests.
-fn outline_element(
-    path: &str,
-    outline: Outline,
-    x0: f32,
-    width: f32,
-    group_top: f32,
-    hot: bool,
-    tk: &Tokens,
-) -> AnyElement {
-    let (top, bottom) = (outline.top, outline.bottom);
+/// A panel's tab-and-page outline (#1241, spec §9.3–§9.4,
+/// `TilePanelOutlines.svelte`): the contour's fill, a 1px hairline, and a
+/// 1.5px accent that is solid round the tab (a stacked panel's parent
+/// highlight and label) and fades into the hairline (along the ribbon, and
+/// down the panel). Quiet at 78% unless emphasized. Decorative: it takes
+/// no input. The wrapper spans the contour, for tests.
+fn outline_element(o: &PanelOutline, group_top: f32, hot: bool, tk: &Tokens) -> AnyElement {
+    let outline = o.outline.clone();
+    let (x0, top, bottom) = (outline.x0, outline.top, outline.bottom);
     let scale = tk.scale;
     let fill = tk.c(|t| t.pressed);
     let hair = tk.c(|t| t.surface_stroke);
     let accent = tk.c(|t| t.accent);
     let opacity = if hot { 1.0 } else { 0.78 };
     div()
-        .id(SharedString::from(format!("tile-outline-{path}")))
+        .id(SharedString::from(format!("tile-outline-{}", o.path)))
         .test_support()
         .absolute()
         .left(tk.px(GRID_X + x0))
         .top(tk.px(group_top + top))
-        .w(tk.px(width))
+        .w(tk.px(outline.x1 - x0))
         .h(tk.px(bottom - top))
         .child(
             canvas(
@@ -1025,6 +1110,10 @@ fn outline_element(
                                     sweep,
                                     at(to),
                                 ),
+                                Seg::Quad { ctrl, to } => builder.curve_to(at(to), at(ctrl)),
+                                Seg::Cubic { c1, c2, to } => {
+                                    builder.cubic_bezier_to(at(to), at(c1), at(c2))
+                                }
                                 Seg::Close => builder.close(),
                             }
                         }
@@ -1036,27 +1125,45 @@ fn outline_element(
                     if let Some(p) = build(PathBuilder::stroke(px(scale))) {
                         window.paint_path(p, hair.opacity(opacity));
                     }
-                    // The accent's gradient runs over the stroke's bounds
-                    // (the contour plus half the line): solid up to the
-                    // panel edge the tab leaves, clear `fade` into it.
+                    // GPUI's gradients take two stops: the accent is painted
+                    // band by band between its stops, each band masked to
+                    // its rows. A gradient runs over the stroke's bounds
+                    // (the contour plus half the line).
                     let half = 0.75;
                     let span = (bottom - top + 2.0 * half).max(1.0);
-                    let below = outline.accent_clear_at > outline.accent_solid_to;
-                    let from_far = |y: f32| {
-                        if below {
-                            (y - top + half) / span
-                        } else {
-                            (bottom + half - y) / span
-                        }
-                    };
+                    let frac = |y: f32| (y - top + half) / span;
                     let solid = accent.opacity(opacity);
-                    let gradient = linear_gradient(
-                        if below { 180. } else { 0. },
-                        linear_color_stop(solid, from_far(outline.accent_solid_to)),
-                        linear_color_stop(solid.opacity(0.), from_far(outline.accent_clear_at)),
-                    );
-                    if let Some(p) = build(PathBuilder::stroke(px(1.5 * scale))) {
-                        window.paint_path(p, gradient);
+                    let mut bands = Vec::with_capacity(outline.accent.len() + 1);
+                    if let (Some(first), Some(last)) =
+                        (outline.accent.first(), outline.accent.last())
+                    {
+                        bands.push((top - 2.0, first.opacity, first.y, first.opacity));
+                        bands.extend(
+                            outline
+                                .accent
+                                .windows(2)
+                                .map(|w| (w[0].y, w[0].opacity, w[1].y, w[1].opacity)),
+                        );
+                        bands.push((last.y, last.opacity, bottom + 2.0, last.opacity));
+                    }
+                    for (ya, oa, yb, ob) in bands {
+                        if (oa <= 0.0 && ob <= 0.0) || yb <= ya {
+                            continue;
+                        }
+                        let mask = Bounds::from_corners(
+                            point(bounds.left() - px(4. * scale), at((x0, ya)).y),
+                            point(bounds.right() + px(4. * scale), at((x0, yb)).y),
+                        );
+                        let gradient = linear_gradient(
+                            180.,
+                            linear_color_stop(solid.opacity(oa), frac(ya)),
+                            linear_color_stop(solid.opacity(ob), frac(yb)),
+                        );
+                        if let Some(p) = build(PathBuilder::stroke(px(1.5 * scale))) {
+                            window.with_content_mask(Some(ContentMask { bounds: mask }), |w| {
+                                w.paint_path(p, gradient)
+                            });
+                        }
                     }
                 },
             )

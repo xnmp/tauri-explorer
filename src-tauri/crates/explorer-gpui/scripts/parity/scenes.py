@@ -106,6 +106,19 @@ for mode in ("details", "list", "tiles"):
           steps=select("explorer") + view(mode) + palette("Peek into Folder") + [("wait", 1.0)],
           notes="explorer-demo-repo peeked open in place.")
 
+# Batch FP (FP-R2): the root's first three folders (columns 0, 1, 2) peeked
+# in Tiles: the first takes the band below the row, the second the band
+# above, so explorer-demo-repo's panel is stacked under the row and its label
+# joins the tile's highlight through a ribbon round the first panel.
+scene("peek-tiles-stacked", "Folder Peek, Tiles, a stacked panel's ribbon", settings=PEEK,
+      steps=view("tiles")
+      + select("An even") + palette("Peek into Folder")
+      + select("Empty folder") + palette("Peek into Folder")
+      + select("explorer") + palette("Peek into Folder")
+      + [("pointer", "move", 5, 5), ("wait", 1.0)],
+      notes="Below and above bands, the stacked label, the ribbon bending past the below panel into its channel, "
+            "and the parent highlight round explorer-demo-repo's tile.")
+
 # Batch FP. Caret-less List: a click on the selected folder opens its card
 # and leaves the pointer on the row, so its hover Open action shows; it sits
 # at the name's end in List (no 4px margin as in Details, #1359).

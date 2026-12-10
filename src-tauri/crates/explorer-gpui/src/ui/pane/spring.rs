@@ -104,6 +104,31 @@ impl PaneView {
         })
     }
 
+    /// Records `rects` (design px from `el`'s top-left: left, top, right,
+    /// bottom) as bridges of temporary peek `folder`, clipped to the mask
+    /// `el` paints in: a stacked panel's channel round its ribbon
+    /// (`outline-channel-hit`), which follows no element's box.
+    pub(super) fn spring_bridge_rects<E: gpui_kit::base::ElementExt>(
+        &self,
+        el: E,
+        folder: String,
+        rects: Vec<(f32, f32, f32, f32)>,
+        scale: f32,
+    ) -> E {
+        let bridges = self.spring.bridges.clone();
+        el.on_prepaint(move |bounds, window, _| {
+            let clip = rect_of(window.content_mask().bounds);
+            let at = |x: f32, y: f32| bounds.origin + point(px(x * scale), px(y * scale));
+            bridges
+                .borrow_mut()
+                .extend(rects.iter().map(|&(l, t, r, b)| HitItem {
+                    path: folder.clone(),
+                    bounds: rect_of(Bounds::from_corners(at(l, t), at(r, b))),
+                    clip,
+                }));
+        })
+    }
+
     /// The temporary peek whose bridge lies under window point `at`.
     fn spring_bridge_at(&self, at: Point<Pixels>) -> Option<String> {
         let (x, y) = (f32::from(at.x), f32::from(at.y));

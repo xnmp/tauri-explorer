@@ -307,6 +307,12 @@ impl PaneState {
         request
     }
 
+    /// How many scans this pane has asked for (every load, refresh and
+    /// navigation takes a ticket).
+    pub fn loads_requested(&self) -> u64 {
+        self.next_ticket - 1
+    }
+
     pub fn navigate(&mut self, path: &str) -> LoadRequest {
         if path != self.path() {
             self.history.push(path);

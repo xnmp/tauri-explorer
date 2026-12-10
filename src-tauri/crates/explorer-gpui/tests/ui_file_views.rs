@@ -3938,3 +3938,84 @@ fn submenus_flip_on_the_webviews_allowance_at_zoom(cx: &mut TestAppContext) {
         "downward: its top 6px above its row's: {sub:?} row {row:?}"
     );
 }
+
+/// `tab-switch-retained.spec.ts` (#1173, L:1173): switching away from a
+/// tab scrolled deep into a large Details listing and back, three times,
+/// keeps its pane (the same view, not rebuilt), its scroll offset (the same
+/// rows drawn where they were) and its listing (no scan asked for again).
+/// The hidden tab keeps no keyboard: after Ctrl+Tab, type-ahead selects in
+/// the shown tab.
+#[gpui_kit::test]
+fn switching_tabs_keeps_the_rows_scroll_and_listing_of_a_tab(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("zz-other")).unwrap();
+            fs::write(root.join("zz-other/alpha.txt"), "x").unwrap();
+            fs::write(root.join("zz-other/only.txt"), "x").unwrap();
+            for i in 0..2000 {
+                fs::write(root.join(name(i)), "x").unwrap();
+            }
+        },
+        (1100., 700.),
+        |_| {},
+    );
+    wheel_px(cx, &fx, 0., 12_000.);
+    let first_tab = pane(cx, &fx);
+    let drawn = |cx: &mut TestAppContext| -> Vec<(usize, Bounds<Pixels>)> {
+        (0..2000)
+            .filter_map(|i| entry(cx, &fx, &name(i)).map(|b| (i, b)))
+            .collect()
+    };
+    let before = drawn(cx);
+    assert!(
+        before.first().is_some_and(|(i, _)| *i > 100),
+        "scrolled deep: {:?}",
+        before.first()
+    );
+    let loads = first_tab.read_with(cx, |p, _| p.state.loads_requested());
+    keys(cx, &fx, "ctrl-t");
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::workspace::NavigateTo(s(&fx.root.join("zz-other"))),
+    );
+    settle(cx, &fx);
+    for round in 0..3 {
+        keys(cx, &fx, "ctrl-shift-tab");
+        assert_eq!(
+            pane(cx, &fx).entity_id(),
+            first_tab.entity_id(),
+            "round {round}: the same pane"
+        );
+        assert_eq!(
+            drawn(cx),
+            before,
+            "round {round}: the same rows, where they were"
+        );
+        keys(cx, &fx, "ctrl-tab");
+    }
+    assert_eq!(
+        first_tab.read_with(cx, |p, _| p.state.loads_requested()),
+        loads,
+        "no scan asked for again"
+    );
+    // The keyboard follows the shown tab, not the hidden one.
+    let other = pane(cx, &fx);
+    assert_ne!(other.entity_id(), first_tab.entity_id());
+    keys(cx, &fx, "ctrl-shift-tab");
+    let target = before[3].0;
+    with_window(cx, &fx, |w, cx| w.click(entry_id(&fx, &name(target)), cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-tab");
+    keys(cx, &fx, "o");
+    let shown = other.read_with(cx, |p, _| {
+        p.state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(shown, [s(&fx.root.join("zz-other/only.txt"))]);
+    let hidden = first_tab.read_with(cx, |p, _| p.state.cursor());
+    assert_eq!(hidden, Some(target + 1), "the hidden tab kept its row");
+}

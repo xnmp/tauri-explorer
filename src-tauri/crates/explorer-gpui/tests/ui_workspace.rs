@@ -4849,3 +4849,44 @@ fn a_click_before_the_new_tabs_listing_lands_keeps_its_row(cx: &mut TestAppConte
         "the landed listing keeps it"
     );
 }
+
+/// L:1703 (`1703-pane-continuity`): right after a split, a command picked in
+/// the palette acts on the new pane, the one that has focus, and leaves the
+/// source pane as it was; the keys go back to the new pane after it.
+#[gpui_kit::test]
+fn a_palette_command_after_a_split_acts_on_the_new_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let source = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    run(cx, &fx, CommandId::SplitRight);
+    let split = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    assert_ne!(
+        split.entity_id(),
+        source.entity_id(),
+        "the new pane is active"
+    );
+    keys(cx, &fx, "ctrl-shift-p");
+    type_text(cx, &fx, "List View");
+    press(cx, &fx, "enter");
+    assert_eq!(split.read_with(cx, |p, _| p.state.view), ViewMode::List);
+    assert_eq!(
+        source.read_with(cx, |p, _| p.state.view),
+        ViewMode::Details,
+        "the source pane is untouched"
+    );
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.active_pane()).entity_id(),
+        split.entity_id(),
+        "still the active pane"
+    );
+    select(cx, &fx, "ze");
+    assert_eq!(
+        split.read_with(cx, |p, _| p
+            .state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect::<Vec<_>>()),
+        [s(&fx.root.join("zeta.md"))],
+        "the keys are the new pane's"
+    );
+}

@@ -38,7 +38,7 @@ L:1169-marquee-settled-preview	lesson	#1169: Marquee drags stalled when the band
 L:1170-report-relay-video-deployment	lesson	Video reports and relay deployment (#1170)	Relay deployment lagged app; error message dropped	report,video,relay,invalid	N/A-INFRA	-	-	reports-diagnostics
 L:1171-linux-video-silent-audio	lesson	#1171 — Linux videos play without sound	Missing GStreamer audio decoder leaves audio unlinked	video,no sound,Linux,gstreamer	N/A-WEBVIEW	-	-	preview
 L:1172-process-custody-inference	lesson	Process custody must be explicit, never inferred from unreleased admissions	Plugin process admission ledger ambiguous ownership	plugin,process,custody,codex	RULE	FEATURE-NOT-PORTED	-	plugins
-L:1173-tab-switch-remount	lesson	Tab switches rebuilt the whole pane tree (#1173)	Active-tab-only rendering destroys scroll and rows	tab switch,slow,scroll lost,5000 entries	RULE	UNCLEAR	-	tabs-panes
+L:1173-tab-switch-remount	lesson	Tab switches rebuilt the whole pane tree (#1173)	Active-tab-only rendering destroys scroll and rows	tab switch,slow,scroll lost,5000 entries	RULE	HONOURED-TESTED	-	tabs-panes
 L:1174-keydown-availability-cost	lesson	Keydown routing must match keys before evaluating availability (#1174)	Chord prefix check evaluated expensive availability first	keydown,slow,arrow,chord	RULE	HONOURED-UNTESTED	-	keybindings
 L:1176-test-cache-trust-and-expiration	lesson	Test-result cache trust and expiration	CI test-result cache provenance	CI,cache,artifact,expiry	N/A-INFRA	-	-	other
 L:1179-windows-child-env-test-import	lesson	1179: Windows smoke failed on a Unix-only test module import	cfg(unix) test module unused import under clippy	windows,clippy,unused import,CI	N/A-INFRA	-	-	other
@@ -170,7 +170,7 @@ L:1666-ubuntu-2604-runner-image	lesson	Ubuntu 26.04 runner image: renamed WebKit
 L:1682-release-backtrace-symbols	lesson	Release panic backtraces need the symbol table (#1682)	strip=symbols removed names from backtraces	unknown frames,backtrace,strip,release	N/A-INFRA	-	-	other
 L:1691-appimage-launch-cwd	lesson	#1691 — AppImage launches opened their own mount	AppRun cwd inside mount used as initial folder	appimage,cwd,mount,first tab	RULE	HONOURED-TESTED	-	startup-session
 L:1699-miller-islands-split-panes	lesson	#1699 — Miller columns jumped between pane and left island in split panes	hoist condition depended on active pane	miller,split pane,layout jump,island	RULE	HONOURED-TESTED	-	miller-columns
-L:1703-pane-continuity	lesson	1703: pane continuity requires stable DOM ancestry	remount reset scroll; stale focus reactivated old pane after palette	split,scroll reset,palette wrong pane	RULE	UNCLEAR	-	tabs-panes
+L:1703-pane-continuity	lesson	1703: pane continuity requires stable DOM ancestry	remount reset scroll; stale focus reactivated old pane after palette	split,scroll reset,palette wrong pane	RULE	HONOURED-TESTED	-	tabs-panes
 L:1704-native-drop-position-scale	lesson	#1704: native drag targets resolved at cursor ÷ scale on HiDPI displays	wry drag positions mixed logical/physical units	hidpi,drop target,wrong folder,scale	RULE	FEATURE-NOT-PORTED	-	dnd
 L:1705-tab-overflow	lesson	#1705 — Crowded window tabs need bounded targets and persistent controls	tab strip hid New tab when crowded	many tabs,new tab hidden,close glyph	RULE	HONOURED-TESTED	-	tabs-panes
 L:1709-pane-motion-perf	lesson	1709: animate the visible region, not the file-grid dimensions	CSS clip animation avoided ResizeObserver relayout	split animation,jank,relayout	N/A-WEBVIEW	-	-	tabs-panes

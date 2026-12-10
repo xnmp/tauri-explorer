@@ -23,7 +23,7 @@ use crate::domain::git_pr::{
 };
 use crate::model::github::{FailedCiCheck, MergeMethod, PrInfo, PrRequest};
 use crate::ui::app_state::AppState;
-use crate::ui::field::{Field, TextField};
+use crate::ui::field::{AreaResize, Field, TextField};
 use crate::ui::git_pr;
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
@@ -61,6 +61,8 @@ struct PrDialog {
     base: Entity<InputState>,
     /// `<textarea rows="4">`: Enter adds a line (`KIT-4`).
     body: Entity<TextareaState>,
+    /// The description's `resize: vertical` grip (`KIT-A-R1`).
+    body_resize: Entity<AreaResize>,
     method: MergeMethod,
     retry_acknowledged: bool,
     /// Submitted; closes once its mutation ends without an error.
@@ -393,6 +395,7 @@ impl GitGraphView {
             title,
             base,
             body,
+            body_resize: cx.new(|_| AreaResize::default()),
             method: MergeMethod::Squash,
             retry_acknowledged: false,
             submitted: false,
@@ -1135,6 +1138,7 @@ impl GitGraphView {
                         &dialog.body,
                         PR_DESCRIPTION_ROWS,
                     )
+                    .resizable(&dialog.body_resize)
                     .disabled(busy)
                     .w_full()
                     .into_any_element(),

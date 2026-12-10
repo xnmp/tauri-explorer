@@ -46,6 +46,9 @@ impl EditField {
                     .auto_grow(1, WRAP_MAX_ROWS)
                     .submit_on_enter(true)
                     .default_value(value);
+                // `.tile-rename { text-align: center }`: each wrapped row
+                // centred on its own (the vendored kit's row alignment).
+                state.set_row_align(Some(TextAlign::Center), cx);
                 // `overflow: hidden`: the box grows to its text and never
                 // scrolls, so it draws no scrollbar (the editor's own
                 // would flash a thumb whenever a wrap lands a frame before
@@ -112,7 +115,13 @@ impl EditField {
     /// it was laid out.
     pub fn text_start(&self, cx: &App) -> Option<Bounds<Pixels>> {
         let first = self.value(cx).chars().next()?.len_utf8();
-        each!(self, e => e.read(cx).range_to_bounds(&(0..first)))
+        self.range_bounds(0..first, cx)
+    }
+
+    /// Where the draft's bytes `range` (on one drawn line) were last laid
+    /// out (window px).
+    pub fn range_bounds(&self, range: Range<usize>, cx: &App) -> Option<Bounds<Pixels>> {
+        each!(self, e => e.read(cx).range_to_bounds(&range))
     }
 
     /// Listens to the field's events.
@@ -163,31 +172,51 @@ impl EditField {
                         .text_size(text),
                 )
                 .into_any_element(),
-            // The Tiles box (`.tile-rename`): its text starts in the box's
-            // own padding and wraps at `wrap` across, whatever the box's
-            // width now. The kit's multi-line editor insets its text by its
-            // padding and wraps short of its right edge by a reserve, so it
-            // is laid out that much wider and pulled left by its inset; an
-            // editor as wide as the box wrapped ~30px before the box was
-            // full (RN: `h.pn` / `g`). A width that followed the box would
-            // change the wrap at every keystroke, and the kit takes a new
-            // wrap width's row count a frame late: the box would flash a
-            // line taller. Nothing paints past the box (no fill; the text
-            // wraps inside it).
-            (EditField::Wrap(e), FieldLook::Wrapped { line, text, wrap }) => div()
-                .id("rename-wrap")
-                .test_support()
-                .flex_none()
-                .w(wrap + px(WRAP_INSET * 2. + WRAP_RESERVE))
-                .ml(-px(WRAP_INSET))
-                .child(
-                    Textarea::new(e)
-                        .appearance(false)
-                        .xsmall()
-                        .text_size(text)
-                        .line_height(line),
-                )
-                .into_any_element(),
+            // The Tiles box (`.tile-rename`): its text wraps at `wrap`
+            // across, whatever the box's width now, each row centred in
+            // the box's `inner` width (`text-align: center`). The kit's
+            // multi-line editor insets its text by its padding and wraps
+            // short of its right edge by a reserve, so it is laid out that
+            // much wider; an editor as wide as the box wrapped ~30px before
+            // the box was full (RN: `h.pn` / `g`). A width that followed
+            // the box would change the wrap at every keystroke, and the kit
+            // takes a new wrap width's row count a frame late: the box
+            // would flash a line taller. The editor's text area (inset and
+            // reserve included) is symmetric about its centre, which is
+            // put on the box's centre, so a centred row is centred in the
+            // box; the editor overhangs the box on both sides and is
+            // clipped to it (`overflow: hidden`), so a press beside the box
+            // is not the field's.
+            (
+                EditField::Wrap(e),
+                FieldLook::Wrapped {
+                    line,
+                    text,
+                    wrap,
+                    inner,
+                },
+            ) => {
+                let editor = wrap + px(WRAP_INSET * 2. + WRAP_RESERVE);
+                div()
+                    .w(inner)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .id("rename-wrap")
+                            .test_support()
+                            .flex_none()
+                            .w(editor)
+                            .ml((inner - editor) / 2.)
+                            .child(
+                                Textarea::new(e)
+                                    .appearance(false)
+                                    .xsmall()
+                                    .text_size(text)
+                                    .line_height(line),
+                            ),
+                    )
+                    .into_any_element()
+            }
             (EditField::Wrap(e), _) => Textarea::new(e).appearance(false).into_any_element(),
             (EditField::Line(e), FieldLook::Wrapped { line, text, .. }) => {
                 EditField::Line(e.clone()).element(FieldLook::Plain { line, text })
@@ -219,11 +248,12 @@ pub(super) enum FieldLook {
     /// edge: one line `line` tall in `text`-sized type.
     Plain { line: Pixels, text: Pixels },
     /// Plain inside the Tiles box: `line`-tall lines of `text`-sized type
-    /// wrapping at `wrap` across.
+    /// wrapping at `wrap` across, centred in the box's `inner` width.
     Wrapped {
         line: Pixels,
         text: Pixels,
         wrap: Pixels,
+        inner: Pixels,
     },
 }
 

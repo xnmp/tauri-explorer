@@ -23,7 +23,7 @@ use crate::domain::toast::ToastKind;
 use crate::domain::user_report::{self as rules, DiagnosticKind, Kind};
 use crate::model::user_report::{Attachment, Submission};
 use crate::ui::app_state::AppState;
-use crate::ui::field::{Field as FieldClass, TextField};
+use crate::ui::field::{AreaResize, Field as FieldClass, TextField};
 use crate::ui::modal::{dialog_button, ButtonSize, Kind as ModalKind};
 use crate::ui::settings::{backdrop, DialogEvent};
 use crate::ui::theme::Tokens;
@@ -175,6 +175,8 @@ pub struct ReportView {
     focus: FocusHandle,
     title: Entity<InputState>,
     body: Entity<TextareaState>,
+    /// The description's `resize: vertical` grip (`KIT-A-R1`).
+    body_resize: Entity<AreaResize>,
     contact: Entity<InputState>,
     _subs: Vec<Subscription>,
     /// The attachment error under the buttons (`role="alert"`).
@@ -253,6 +255,7 @@ impl ReportView {
             focus: cx.focus_handle(),
             title,
             body,
+            body_resize: cx.new(|_| AreaResize::default()),
             contact,
             _subs: subs,
             error: None,
@@ -937,6 +940,7 @@ impl Render for ReportView {
                     // `<textarea rows="8">`, at least 130px: 8 lines of the 1.5 line.
                     .child(
                         TextField::area("report-description", FieldClass::Report, &self.body, 8)
+                            .resizable(&self.body_resize)
                             .w_full(),
                     ),
             )

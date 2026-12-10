@@ -505,7 +505,7 @@ for _mode in ("details", "list", "tiles"):
                  ("wait", 0.8)],
           notes="A:181: Details/List the box capped at 340px over the next columns, rows unmoved; "
                 "Tiles 200px wide, wrapped and grown in height over the tiles below, which keep "
-                "their places.")
+                "their places, each wrapped line centred (RN-R1).")
 # Batch RN (the user's recording: hylian-crest.png renamed in Tiles): the
 # box mid-edit, typed over the selected stem of notes.md, then the whole
 # name, in Tiles at 100% and at 150%, and in List.
@@ -515,8 +515,8 @@ for _typed, _tag in (("hyl", "typing"), ("hylian-crest", "typed")):
                  ("type", _typed), ("wait", 0.8)],
           notes=f"RN: the box centred on the notes.md tile, one line ('{_typed}.md', never broken "
                 "inside a word or '.md'), 64px wide for 'hyl.md' and about 8px wider than the text for "
-                "'hylian-crest.md'; no scrollbar; GPUI's text is left-aligned in the box where the "
-                "WebView centres it (a 4px difference on one line, polish spec item 57).")
+                "'hylian-crest.md'; no scrollbar; the text centred in the box (RN-R1, polish spec "
+                "item 57).")
 scene("rename-tiles-typed-zoomed", "Tiles rename mid-edit at 150%",
       settings={"zoomLevel": 150},
       steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
@@ -592,16 +592,19 @@ scene("filter-focused", "Pane filter focused with text",
       steps=[("key", "ctrl+f"), ("wait", 0.8), ("type", "notes"), ("wait", 1.0)],
       notes="KIT-2: FilterBar.svelte's 220x30 pill after the address bar (which stays): tertiary search "
             "glyph, transparent 13px input, the 18px clear button, :focus-within accent edge, "
-            "control-fill-secondary and the 2px accent glow.")
+            "control-fill-secondary and the 2px accent glow. The address bar beside it, at rest, "
+            "draws its 1px inset top highlight (KIT-A-R4).")
 scene("address-edit", "Address bar in edit mode",
       steps=[("key", "ctrl+l"), ("wait", 1.0)],
       notes="KIT-2: the address bar's own pill (30px, full radius) around the transparent 13px path "
-            "input, accent edge, secondary fill and glow; not a 24px box.")
+            "input, accent edge, secondary fill and glow (which replaces the inset top highlight, "
+            "KIT-A-R4); not a 24px box.")
 scene("report-field-focused", "Report Issue: the focused title field",
       steps=palette("Report Issue") + [("wait", 1.0)],
       notes="KIT-1: UserReportDialog.svelte's fields: 9px/10px padding, 13px, --surface-stroke edge, "
             "--control-fill, the page's inset 2px --focus-stroke-outer ring on the focused title; the "
-            "8-row description below.")
+            "8-row description below, with its resize grip in the corner (KIT-A-R1); empty fields' "
+            "placeholders in WebKit's darkGray (KIT-A-R2).")
 scene("settings-language-models", "Settings: language models section",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "language model"), ("wait", 1.5)],
       notes="KIT-1: .settings-input fields (32px, 6px/10px, 13px). The Name/Model fields show only with "

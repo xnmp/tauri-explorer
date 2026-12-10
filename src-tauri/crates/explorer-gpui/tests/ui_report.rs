@@ -1216,3 +1216,92 @@ fn the_dialog_lays_out_cleanly_at_every_zoom_and_window_size(cx: &mut TestAppCon
         }
     }
 }
+
+fn drag(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    from: Point<gpui_kit::Pixels>,
+    to: Point<gpui_kit::Pixels>,
+) {
+    common::drag(cx, fx.handle, from, to);
+    settle(cx, fx);
+}
+
+/// KIT-A-R1: the description is `resize: vertical`
+/// (`UserReportDialog.svelte:550`): its corner grip drags its bottom edge
+/// with the pointer, never under the height it opened at (WebKit's
+/// `minimumSizeForResizing`: the 8 rows, 176px, above `min-height: 130px`)
+/// and never past `field::AREA_MAX_HEIGHT`, at 100% and 150%.
+#[gpui_kit::test]
+fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppContext) {
+    let max = explorer_gpui::ui::field::AREA_MAX_HEIGHT;
+    for zoom in [100f32, 150.] {
+        let fx = fixture_with(
+            cx,
+            Options {
+                window: (1600., 1400.),
+                ..Default::default()
+            },
+        );
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        open(cx, &fx);
+        let s = zoom / 100.;
+        let height = |cx: &mut TestAppContext| {
+            let b = boxes(cx, &fx, &["report-description"], s)[0];
+            b.3 - b.1
+        };
+        let grip = |cx: &mut TestAppContext| {
+            cx.update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                (
+                    w.find("area-grip").bounds(),
+                    w.find("report-description").bounds(),
+                )
+            })
+            .unwrap()
+        };
+        let near = |got: f32, want: f32, what: &str| {
+            // Each padding, line and edge rounds to whole pixels when zoomed.
+            let slack = if zoom == 100. { 1.0 } else { 2.0 };
+            assert!(
+                (got - want).abs() <= slack,
+                "{zoom}%: {what}: {got} not {want}"
+            );
+        };
+        near(height(cx), 176., "opens at its 8 rows");
+        let (g, field) = grip(cx);
+        assert!(
+            g.right() <= field.right()
+                && g.bottom() <= field.bottom()
+                && g.left() > field.center().x,
+            "{zoom}%: the grip is in the bottom-right corner: {g:?} in {field:?}"
+        );
+        let from = g.center();
+        drag(cx, &fx, from, gpui_kit::point(from.x, from.y + px(40. * s)));
+        near(height(cx), 216., "the edge follows the pointer down");
+        let from = grip(cx).0.center();
+        drag(cx, &fx, from, gpui_kit::point(from.x, from.y - px(20. * s)));
+        near(height(cx), 196., "and back up");
+        let from = grip(cx).0.center();
+        drag(
+            cx,
+            &fx,
+            from,
+            gpui_kit::point(from.x, from.y - px(300. * s)),
+        );
+        near(height(cx), 176., "never under the height it opened at");
+        let from = grip(cx).0.center();
+        drag(cx, &fx, from, gpui_kit::point(from.x, from.y + px(40. * s)));
+        near(height(cx), 216., "and grows again at once from there");
+        let from = grip(cx).0.center();
+        drag(
+            cx,
+            &fx,
+            from,
+            gpui_kit::point(from.x, from.y + px(5000. * s)),
+        );
+        near(height(cx), max, "never past the cap");
+        keys(cx, &fx, "escape");
+    }
+}

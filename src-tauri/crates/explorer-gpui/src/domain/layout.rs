@@ -617,6 +617,10 @@ pub struct AddressBar {
     pub crumb_gap: f32,
     pub crumb_font_size: f32,
     pub mono: bool,
+    /// The 1px line along the pill's inside top edge, the colour of its
+    /// `box-shadow: inset 0 1px 0 <colour>` (`--address-bar-highlight`);
+    /// `None` where a layout sets another shadow or none (Hairline Ledger).
+    pub highlight: Option<Rgba>,
 }
 
 /// Details column header styling (`[data-region="column-header"]`).
@@ -974,6 +978,12 @@ const COMPONENT: &[Component] = &[
     c("[data-region=\"address-bar\"]", "padding", "0 10px"),
     c("[data-region=\"address-bar\"]", "border-radius", "9999px"),
     c("[data-region=\"address-bar\"] button", "font-size", "13px"),
+    // NavigationBar.svelte: .breadcrumbs-container's inset top highlight
+    c(
+        "[data-region=\"address-bar\"]",
+        "box-shadow",
+        "inset 0 1px 0 var(--address-bar-highlight, rgba(255, 255, 255, 0.04))",
+    ),
     // DetailsView.svelte & FileItem.svelte
     c("[data-region=\"column-header\"]", "min-height", "0px"),
     c("[data-region=\"column-header\"]", "padding", "6px 16px"),
@@ -1873,6 +1883,12 @@ impl LayoutTokens {
                     .and_then(|v| px(&v))
                     .unwrap_or(13.0),
                 mono: chrome_mono || r.is_mono(bar),
+                highlight: match r.shadows(bar).as_slice() {
+                    [s] if s.inset && (s.x, s.y, s.blur, s.spread) == (0.0, 1.0, 0.0, 0.0) => {
+                        Some(s.color).filter(|c| c.3 > 0)
+                    }
+                    _ => None,
+                },
             }
         };
         let column_header = {
@@ -2904,5 +2920,19 @@ mod tests {
         let ledger = tokens_premium("hairline-ledger", "light", true).address_bar;
         assert_eq!(ledger.crumb_radius, 0.0);
         assert_eq!(ledger.crumb_bg, Some(Rgba(0, 102, 204, 13)));
+    }
+
+    /// KIT-A-R4: `.breadcrumbs-container`'s `box-shadow: inset 0 1px 0
+    /// var(--address-bar-highlight, rgba(255, 255, 255, 0.04))` takes each
+    /// theme's colour (`light.css:62` .5 white, `dark.css:67` .04 white);
+    /// Hairline Ledger's `box-shadow: none` removes it.
+    #[test]
+    fn the_address_bar_keeps_its_inset_highlight_unless_a_layout_drops_it() {
+        let light = tokens_premium(DEFAULT_ID, "light", true).address_bar;
+        assert_eq!(light.highlight, Some(Rgba(255, 255, 255, 128)));
+        let dark = tokens_premium(DEFAULT_ID, "dark", true).address_bar;
+        assert_eq!(dark.highlight, Some(Rgba(255, 255, 255, 10)));
+        let ledger = tokens_premium("hairline-ledger", "light", true).address_bar;
+        assert_eq!(ledger.highlight, None);
     }
 }

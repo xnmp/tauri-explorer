@@ -40,3 +40,58 @@ pub fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, rounds: usize) {
     }
     panic!("a file mutation never settled");
 }
+
+/// Drags with the left button from `from` to `to` (window px) in six
+/// moves, as the platform delivers a pointer drag.
+#[allow(dead_code)] // Not every suite that shares `common` drags.
+pub fn drag(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    from: gpui_kit::Point<gpui_kit::Pixels>,
+    to: gpui_kit::Point<gpui_kit::Pixels>,
+) {
+    use gpui_kit::{
+        InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    };
+    let send = |cx: &mut TestAppContext, e: gpui_kit::PlatformInput| {
+        cx.update_window(handle, |_, w, cx| {
+            w.dispatch_event(e, cx);
+        })
+        .unwrap();
+    };
+    let moved = |position, held: bool| {
+        MouseMoveEvent {
+            position,
+            pressed_button: held.then_some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    send(cx, moved(from, false));
+    send(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=6 {
+        let f = step as f32 / 6.;
+        let at = gpui_kit::point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        send(cx, moved(at, true));
+    }
+    send(
+        cx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+}

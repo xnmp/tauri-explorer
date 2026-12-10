@@ -228,8 +228,9 @@ pub struct AppState {
     /// app, one that refuses otherwise; tests record instead.
     pub terminal: crate::ui::file_actions::TerminalLauncher,
     /// Opens the system's Recycle Bin view ("Open in System File Manager"
-    /// in the bin's background menu): refusing until the platform has a
-    /// launcher (`file_actions::refusing_recycle_bin`); tests record.
+    /// in the bin's background menu): the platform's launcher in the app
+    /// (`file_actions::app_recycle_bin`), one that refuses otherwise; tests
+    /// record.
     pub recycle_bin: crate::ui::file_actions::RecycleBinOpener,
     pub(crate) job_controls: crate::ui::jobs::Controls,
     pub(crate) jobs_ticking: bool,

@@ -1601,7 +1601,7 @@ pub const ROWS: &[SettingRow] = &[
         Experimental,
         "Integrated Terminal",
         "Enable the embedded terminal panel (Alt+M T)",
-        search: "Feature flag: the embedded terminal panel and its Alt+M T shortcut",
+        search: "Feature flag: the embedded terminal panel and its toggle shortcut",
         ["experimental", "feature flag"],
         TOGGLE
     ),

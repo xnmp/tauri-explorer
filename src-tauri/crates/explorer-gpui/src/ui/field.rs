@@ -339,7 +339,53 @@ pub struct TextField {
     disabled: bool,
     invalid: bool,
     centred: bool,
+    resize: Option<Entity<AreaResize>>,
     style: StyleRefinement,
+}
+
+/// The most a `resize: vertical` drag makes a field (design px). The CSS
+/// sets no `max-height`, so WebKit follows the pointer as far as it goes;
+/// this bound only keeps a runaway drag from laying out a box without end.
+pub const AREA_MAX_HEIGHT: f32 = 1200.;
+
+/// A `resize: vertical` drag's border-box height (design px): the height
+/// when the drag began plus the pointer's travel, never under `min`, the
+/// field's own height (WebKit keeps a textarea at least the size it had
+/// when first resized: `Element::minimumSizeForResizing`), nor over
+/// [`AREA_MAX_HEIGHT`]. A broken travel keeps the height it began at.
+pub fn dragged_height(start: f32, travel: f32, min: f32) -> f32 {
+    let to = start + travel;
+    let to = if to.is_finite() { to } else { start };
+    to.min(AREA_MAX_HEIGHT).max(min)
+}
+
+/// A textarea's vertical resize (`resize: vertical`): the height its grip
+/// was dragged to, and the drag in progress. The view that owns the field
+/// keeps one per field ([`TextField::resizable`]).
+#[derive(Debug, Default)]
+pub struct AreaResize {
+    /// The border-box height once dragged (design px).
+    height: Option<f32>,
+    /// The drag: the pointer's window y and the height when it began.
+    from: Option<(f32, f32)>,
+}
+
+impl AreaResize {
+    /// The dragged border-box height (design px), if the grip was used.
+    pub fn height(&self) -> Option<f32> {
+        self.height
+    }
+}
+
+/// A grip being dragged: the [`AreaResize`] it resizes.
+struct AreaGrip(EntityId);
+
+struct AreaGripView;
+
+impl Render for AreaGripView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
 }
 
 impl TextField {
@@ -367,8 +413,16 @@ impl TextField {
             disabled: false,
             invalid: false,
             centred: false,
+            resize: None,
             style: StyleRefinement::default(),
         }
+    }
+
+    /// `resize: vertical`: a corner grip drags a multi-line field's height,
+    /// kept in `resize`, from its rows' height up to [`AREA_MAX_HEIGHT`].
+    pub fn resizable(mut self, resize: &Entity<AreaResize>) -> Self {
+        self.resize = Some(resize.clone());
+        self
     }
 
     pub fn disabled(mut self, disabled: bool) -> Self {
@@ -436,6 +490,12 @@ impl RenderOnce for TextField {
             Editor::Line(_) => 0.,
             Editor::Area(..) => AREA_INSET,
         };
+        let grip = match (&self.editor, &self.resize) {
+            (Editor::Area(_, rows), Some(resize)) => {
+                Some(area_grip(resize, self.field.height(*rows), &tk))
+            }
+            _ => None,
+        };
         let editor = match self.editor {
             // `Styled::h`: `Input::h` sizes only a multi-line editor.
             Editor::Line(e) => Styled::h(
@@ -450,14 +510,23 @@ impl RenderOnce for TextField {
                 tk.px(look.line),
             )
             .into_any_element(),
-            Editor::Area(e, rows) => Textarea::new(&e)
-                .appearance(false)
-                .disabled(self.disabled)
-                .xsmall()
-                .text_size(tk.px(look.text))
-                .line_height(tk.px(look.line))
-                .h(tk.px(look.line * rows as f32))
-                .into_any_element(),
+            Editor::Area(e, rows) => {
+                // A dragged height adds to the rows' text area.
+                let natural = self.field.height(rows);
+                let extra = self
+                    .resize
+                    .as_ref()
+                    .and_then(|r| r.read(cx).height)
+                    .map_or(0., |h| h - natural);
+                Textarea::new(&e)
+                    .appearance(false)
+                    .disabled(self.disabled)
+                    .xsmall()
+                    .text_size(tk.px(look.text))
+                    .line_height(tk.px(look.line))
+                    .h(tk.px(look.line * rows as f32 + extra))
+                    .into_any_element()
+            }
         };
         let mut frame = div()
             .id(self.id)
@@ -517,8 +586,57 @@ impl RenderOnce for TextField {
                     .border_color(hsla(color))
             }))
             .child(div().flex_1().min_w_0().child(editor))
+            .children(grip)
             .test_support()
     }
+}
+
+/// A resizable textarea's corner grip (the UA resizer of `resize:
+/// vertical`; the SCM message box's glyph): a press starts a drag that
+/// moves the field's bottom edge with the pointer ([`dragged_height`]),
+/// wherever the pointer goes until the button is released.
+fn area_grip(resize: &Entity<AreaResize>, natural: f32, tk: &Tokens) -> AnyElement {
+    let id = resize.entity_id();
+    let scale = tk.scale;
+    let down = resize.clone();
+    let moved = resize.clone();
+    div()
+        .id("area-grip")
+        .test_support()
+        .absolute()
+        .right(tk.px(1.))
+        .bottom(tk.px(1.))
+        .size(tk.px(10.))
+        .cursor(CursorStyle::ResizeUpDown)
+        .child(crate::ui::icons::artwork_image(
+            crate::ui::icons::glyph("resize-grip", tk.t.text_tertiary),
+            f32::from(tk.px(10.)),
+        ))
+        .on_mouse_down(MouseButton::Left, move |e, _, cx| {
+            let y = f32::from(e.position.y);
+            down.update(cx, |r, _| r.from = Some((y, r.height.unwrap_or(natural))));
+            cx.stop_propagation();
+        })
+        .on_drag(AreaGrip(id), |_, _, _, cx| cx.new(|_| AreaGripView))
+        .on_drag_move::<AreaGrip>(move |e, window, cx| {
+            if e.drag(cx).0 != id {
+                return;
+            }
+            let y = f32::from(e.event.position.y);
+            let changed = moved.update(cx, |r, _| {
+                let Some((y0, h0)) = r.from else {
+                    return false;
+                };
+                let next = dragged_height(h0, (y - y0) / scale, natural);
+                let changed = r.height != Some(next);
+                r.height = Some(next);
+                changed
+            });
+            if changed {
+                window.refresh();
+            }
+        })
+        .into_any_element()
 }
 
 /// The shared chrome of the pane filter (`FilterBar.svelte` `.filter-bar`)
@@ -654,4 +772,21 @@ pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Inpu
             .text_size(tk.px(PILL_TEXT)),
         tk.px(PILL_TEXT * NORMAL_LINE),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dragged_height, AREA_MAX_HEIGHT};
+
+    /// A grip drag follows the pointer between the field's own height and
+    /// the cap; a broken travel (NaN, infinite) keeps where it began.
+    #[test]
+    fn a_grip_drag_stays_between_the_fields_height_and_the_cap() {
+        assert_eq!(dragged_height(176., 40., 176.), 216.);
+        assert_eq!(dragged_height(216., -300., 176.), 176.);
+        assert_eq!(dragged_height(176., 1e9, 176.), AREA_MAX_HEIGHT);
+        assert_eq!(dragged_height(200., f32::NAN, 176.), 200.);
+        assert_eq!(dragged_height(200., f32::INFINITY, 176.), 200.);
+        assert_eq!(dragged_height(200., f32::NEG_INFINITY, 176.), 200.);
+    }
 }

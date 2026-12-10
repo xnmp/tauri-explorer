@@ -287,6 +287,10 @@ scene("crop-editor-narrow", "Image editor, narrow window", size=NARROW, steps=CR
 
 scene("palette", "Command palette", steps=[("key", "ctrl+shift+p"), ("wait", 1.0)])
 scene("quick-open", "Quick Open", steps=[("key", "ctrl+p"), ("wait", 0.8), ("type", "notes"), ("wait", 2.0)])
+scene("quick-open-empty", "Quick Open, empty prompt", steps=[("key", "ctrl+p"), ("wait", 1.5)],
+      notes="PX2-N19 / TXT-R3: nothing typed: the 'Search files...' placeholder in --text-tertiary, "
+            "the magnifier, the 51.375px header, and the RECENT rows or the "
+            "'Start typing to search files...' hint (.no-results.hint, --text-tertiary).")
 scene("settings", "Settings dialog", steps=[("key", "ctrl+comma"), ("wait", 1.5)])
 scene("cheatsheet", "Shortcut cheatsheet", steps=[("key", "ctrl+slash"), ("wait", 1.0)])
 scene("scm", "Source Control panel", path="explorer-demo-repo",

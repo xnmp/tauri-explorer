@@ -2744,10 +2744,12 @@ fn palette_box_rows_and_backdrop_match_the_webview_geometry(cx: &mut TestAppCont
     });
     assert!(rows.len() > 3, "the palette lists commands");
     let first = rows[0].bounds();
-    // The list has 8px padding inside the box's 1px stroke.
+    // The list has 8px padding inside the box's 1px stroke; every command
+    // overflows it, so its right side also keeps the 8px scrollbar gutter
+    // (`PX2-N6`).
     assert!(
         near(first.left(), picker.left() + px(9.), 0.5)
-            && near(first.right(), picker.right() - px(9.), 0.5),
+            && near(first.right(), picker.right() - px(17.), 0.5),
         "rows span the list: {first:?} in {picker:?}"
     );
     for pair in rows.windows(2) {

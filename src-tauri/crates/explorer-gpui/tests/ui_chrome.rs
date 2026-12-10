@@ -1086,6 +1086,364 @@ fn the_palette_and_quick_open_open_where_the_webview_puts_them(cx: &mut TestAppC
     }
 }
 
+/// The open picker's boxes in window pixels: the card, its header row (its
+/// 1px divider is the row's bottom edge), the list, the footer, and the
+/// first `rows` rows.
+struct PickerBoxes {
+    card: Bounds<Pixels>,
+    header: Bounds<Pixels>,
+    list: Bounds<Pixels>,
+    footer: Bounds<Pixels>,
+    rows: Vec<Bounds<Pixels>>,
+}
+
+fn picker_boxes(cx: &mut TestAppContext, fx: &Fixture, rows: usize) -> PickerBoxes {
+    let rows = cx
+        .update_window(fx.handle, |_, w, _| {
+            (0..rows)
+                .map_while(|i| w.try_find(("picker-item", i)).map(|e| e.bounds()))
+                .collect()
+        })
+        .unwrap();
+    PickerBoxes {
+        card: get(cx, fx, "picker"),
+        header: get(cx, fx, "picker-input-row"),
+        list: get(cx, fx, "picker-list"),
+        footer: get(cx, fx, "picker-footer"),
+        rows,
+    }
+}
+
+/// A 1600x1000 window (the parity capture's), `settings` applied.
+fn capture_fixture(
+    cx: &mut TestAppContext,
+    settings: impl FnOnce(&mut explorer_gpui::domain::settings::Settings),
+) -> Fixture {
+    let fx = fixture(cx, 1600., settings);
+    cx.simulate_window_resize(fx.handle, size(px(1600.), px(1000.)));
+    settle(cx, &fx);
+    fx
+}
+
+/// `a` and `b` (window pixels) within `tol` window pixels.
+fn close(a: Pixels, b: f32, tol: f32) -> bool {
+    (f32::from(a) - b).abs() <= tol
+}
+
+/// `CommandPalette.svelte` (PX2-N3, N4, N6), run `2026-12-11-013409`:
+/// - `.search-container` is 16px padding round the 18px ">" on the page's
+///   1.5 line (27px): its divider sits 59 CSS px under the card's top edge
+///   (y294 at 140%, where GPUI drew 292).
+/// - `.command-item` is 10px padding round a 21px line, 41 CSS px, and
+///   WebKit lays rows out in fractions: a 57.4px pitch at 140%, so row 8 is
+///   459px down, not 8 x 57.
+/// - `.commands-container { overflow-y: auto }` reserves the 8px scrollbar
+///   gutter when the list overflows, so rows end 8 + 8 CSS px inside the
+///   list (x1197, not x1208); a list that fits keeps the full width.
+#[gpui_kit::test]
+fn the_palette_header_rows_and_gutter_follow_the_webview(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.0;
+        run(cx, &fx, CommandId::CommandPalette);
+        let b = picker_boxes(cx, &fx, 9);
+        let divider = f32::from(b.header.bottom()) - 1.0;
+        let top = f32::from(b.card.top()) + 1.0;
+        assert!(
+            (divider - top - 59.0 * z).abs() <= 0.75,
+            "{zoom}%: header {} px, want {} ({:?} in {:?})",
+            divider - top,
+            59.0 * z,
+            b.header,
+            b.card
+        );
+        assert_eq!(b.rows.len(), 9, "{zoom}%: nine rows drawn");
+        let first = b.rows[0];
+        for (k, row) in b.rows.iter().enumerate().skip(1) {
+            let want = f32::from(first.top()) + k as f32 * 41.0 * z;
+            assert!(
+                close(row.top(), want, 0.75),
+                "{zoom}%: row {k} at {:?}, want {want} (pitch {})",
+                row.top(),
+                41.0 * z
+            );
+        }
+        let gutter_right = f32::from(b.list.right()) - 16.0 * z;
+        assert!(
+            close(first.right(), gutter_right, 0.75),
+            "{zoom}%: an overflowing list keeps its gutter: row ends {:?}, want {gutter_right}",
+            first.right()
+        );
+        // The highlight scrolls into view (`scrollIntoView({ block:
+        // "nearest" })`): Up from the first row wraps to the last.
+        let last = picker_labels(cx, &fx).len() - 1;
+        for (key, row) in [("up", last), ("down", 0)] {
+            cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
+                .unwrap();
+            settle(cx, &fx);
+            let shown = find(cx, &fx, ("picker-item", row)).expect("row drawn");
+            assert!(
+                shown.top() >= b.list.top() - px(0.5)
+                    && shown.bottom() <= b.list.bottom() + px(0.5),
+                "{zoom}%: {key} shows row {row}: {shown:?} in {:?}",
+                b.list
+            );
+        }
+        // A query that leaves a few rows: no overflow, no gutter.
+        cx.simulate_input(fx.handle, "rename");
+        settle(cx, &fx);
+        let b = picker_boxes(cx, &fx, 1);
+        let full_right = f32::from(b.list.right()) - 8.0 * z;
+        assert!(
+            close(b.rows[0].right(), full_right, 0.75),
+            "{zoom}%: a list that fits spans it: row ends {:?}, want {full_right}",
+            b.rows[0].right()
+        );
+        cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+            .unwrap();
+        settle(cx, &fx);
+    }
+}
+
+/// The lines a picker row's debug block shows (`palette-debug-<ix>` /
+/// `quick-open-debug-<ix>`), in order, with their bounds.
+fn debug_lines(cx: &mut TestAppContext, fx: &Fixture, id: String) -> Vec<(String, Bounds<Pixels>)> {
+    let id = ElementId::Name(SharedString::from(id));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&id))
+            .map(|t| (t.text().to_string(), t.bounds()))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// PX2-N5: the per-row "0" is `CommandPalette.svelte`'s
+/// `.debug-breakdown` (`:212-222`), shown while Quick Open's debug toggle
+/// (`settingsStore.quickOpenDebug`) is on: the row's total score, then its
+/// fuzzy and frecency parts when non-zero. An empty query scores every
+/// command 0 (`total: Math.round(frecency * 100)`); a query scores by
+/// `scoreCommand`, all of it fuzzy. The block sits left of the shortcut,
+/// 12px from it, inside the row.
+#[gpui_kit::test]
+fn the_palette_shows_each_rows_score_while_debug_is_on(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.0;
+        run(cx, &fx, CommandId::CommandPalette);
+        let labels = picker_labels(cx, &fx);
+        let lines = debug_lines(cx, &fx, "palette-debug-1".into());
+        assert_eq!(
+            lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(),
+            ["0"],
+            "{zoom}%: {} with an empty query",
+            labels[1]
+        );
+        // Focus Address Bar has a shortcut: the block ends 12px before it.
+        let row = picker_boxes(cx, &fx, 2).rows[1];
+        let block = find(cx, &fx, SharedString::from("palette-debug-1")).expect("block");
+        assert!(
+            block.left() > row.left() && block.right() < row.right(),
+            "{zoom}%: {block:?} in {row:?}"
+        );
+        cx.simulate_input(fx.handle, "rename");
+        settle(cx, &fx);
+        let lines = debug_lines(cx, &fx, "palette-debug-0".into());
+        let texts: Vec<&str> = lines.iter().map(|l| l.0.as_str()).collect();
+        let total: u32 = texts
+            .first()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or_else(|| panic!("{zoom}%: a total in {lines:?}"));
+        assert!(total > 0, "{zoom}%: {texts:?}");
+        assert_eq!(
+            texts,
+            [total.to_string(), format!("fuzzy:{total}")],
+            "{zoom}%"
+        );
+        // `display: flex; gap: 6px` in one row.
+        let (a, b) = (lines[0].1, lines[1].1);
+        assert!(
+            close(b.left() - a.right(), 6.0 * z, 0.75) && close(a.top(), f32::from(b.top()), 0.75),
+            "{zoom}%: {a:?} then {b:?}"
+        );
+        cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+            .unwrap();
+        settle(cx, &fx);
+    }
+    cx.update(|cx| AppState::update_settings(cx, |s| s.quick_open_debug = false));
+    run(cx, &fx, CommandId::CommandPalette);
+    assert!(
+        find(cx, &fx, SharedString::from("palette-debug-0")).is_none(),
+        "no block with debug off"
+    );
+}
+
+/// `QuickOpen.svelte` (PX2-N7, PX2-N8), run `2026-12-11-013409`:
+/// - `.search-container`: 16px padding round the 16px input on a CSS
+///   `normal` line (19.375px): the divider 51.375 CSS px under the card's
+///   top (y283 at 140%).
+/// - `.result-item`: 10px padding round `.result-content` (21px name, 2px
+///   gap, 18px path), 61 CSS px; the list is its 8px padding round them
+///   and the footer (10px round a 20px chip) follows it: the box ends at
+///   y619 with three rows, not 614.
+/// - `.debug-breakdown`: 9px monospace at line-height 1.2 (10.8px lines),
+///   1px apart, the total an 11px `<b>` (13.2px line). Four lines (a
+///   folder's `dir:` part) outgrow the 41px name and path, and that row
+///   grows to 10px round the block.
+#[gpui_kit::test]
+fn quick_open_rows_box_and_debug_block_follow_the_webview(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.0;
+        run(cx, &fx, CommandId::QuickOpen);
+        cx.simulate_input(fx.handle, "o");
+        cx.executor().advance_clock(Duration::from_millis(400));
+        settle(cx, &fx);
+        let b = picker_boxes(cx, &fx, 8);
+        let n = b.rows.len();
+        assert!(n >= 2, "{zoom}%: rows for \"o\"");
+        let divider = f32::from(b.header.bottom()) - 1.0;
+        let top = f32::from(b.card.top()) + 1.0;
+        let header = 32.0 + 16.0 * 1.2109375;
+        assert!(
+            (divider - top - header * z).abs() <= 0.75,
+            "{zoom}%: header {}, want {}",
+            divider - top,
+            header * z
+        );
+        // A row is 61px unless its debug block is taller than the name
+        // and path: then 10px padding round the block.
+        let heights: Vec<f32> = (0..n)
+            .map(|k| {
+                let parts = debug_lines(cx, &fx, format!("quick-open-debug-{k}")).len();
+                assert!(parts >= 2, "{zoom}%: row {k}'s debug block");
+                61f32.max(20.0 + 13.2 + (parts - 1) as f32 * 11.8)
+            })
+            .collect();
+        assert!(
+            heights.contains(&61.0) && heights.iter().any(|h| *h > 61.0),
+            "{zoom}%: the fixture has a three-line block and a taller one: {heights:?}"
+        );
+        let mut want = f32::from(b.rows[0].top());
+        for (k, row) in b.rows.iter().enumerate() {
+            assert!(
+                close(row.top(), want, 0.75),
+                "{zoom}%: row {k} at {:?}, want {want} ({heights:?})",
+                row.top()
+            );
+            want += heights[k] * z;
+        }
+        let rows: f32 = heights.iter().sum();
+        assert!(
+            close(b.list.size.height, (16.0 + rows) * z, 0.75),
+            "{zoom}%: list {:?} for rows {heights:?}",
+            b.list
+        );
+        assert!(
+            close(b.footer.top(), f32::from(b.list.bottom()), 0.75)
+                && close(b.footer.size.height, 40.0 * z + 1.0, 0.75)
+                && close(b.card.bottom(), f32::from(b.footer.bottom()) + 1.0, 0.75),
+            "{zoom}%: footer {:?} under {:?} in {:?}",
+            b.footer,
+            b.list,
+            b.card
+        );
+        let lines = debug_lines(cx, &fx, "quick-open-debug-0".into());
+        assert!(lines.len() >= 2, "{zoom}%: {lines:?}");
+        let block = find(cx, &fx, SharedString::from("quick-open-debug-0")).expect("block");
+        let want = 13.2 + (lines.len() - 1) as f32 * (1.0 + 10.8);
+        // Each text line rounds up to a whole pixel.
+        assert!(
+            (f32::from(block.size.height) - want * z).abs() <= lines.len() as f32,
+            "{zoom}%: block {:?} for {} lines, want {}",
+            block,
+            lines.len(),
+            want * z
+        );
+        assert!(
+            close(lines[0].1.size.height, 13.2 * z, 1.0)
+                && close(lines[1].1.size.height, 10.8 * z, 1.0),
+            "{zoom}%: the total's line and a part's: {lines:?}"
+        );
+        cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+            .unwrap();
+        settle(cx, &fx);
+    }
+}
+
+/// The palette and Quick Open lists as layout surfaces (PX2-N4, N6, N7):
+/// rows inside the list and apart, spanning it less its 8px padding and,
+/// while the bar shows, its gutter; nothing under the scrollbar; each
+/// row's parts and texts inside it. At 900 and 1600px, 100 and 140%, with
+/// the debug blocks off and on.
+#[gpui_kit::test]
+fn the_picker_lists_keep_their_rows_clean_at_every_size(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role, Span};
+    let fx = capture_fixture(cx, |_| {});
+    for debug in [false, true] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.quick_open_debug = debug));
+        for width in [900.0f32, 1600.] {
+            cx.simulate_window_resize(fx.handle, size(px(width), px(1000.)));
+            for zoom in [100u32, 140] {
+                set_zoom(cx, &fx, zoom);
+                let z = zoom as f32 / 100.0;
+                for (open, query) in [
+                    (CommandId::CommandPalette, ""),
+                    (CommandId::CommandPalette, "rename"),
+                    (CommandId::QuickOpen, "o"),
+                ] {
+                    run(cx, &fx, open);
+                    if !query.is_empty() {
+                        cx.simulate_input(fx.handle, query);
+                        cx.executor().advance_clock(Duration::from_millis(400));
+                        settle(cx, &fx);
+                    }
+                    let context = format!("{open:?} {query:?}, debug {debug}, {width}px, {zoom}%");
+                    let mut surface = cx
+                        .update_window(fx.handle, |_, w, _| {
+                            let list = Rect::of(w.find("picker-list").bounds());
+                            layout::collect(w, "picker", &["picker-list"], list, Axis::Y, |id| {
+                                if id.starts_with("picker-item-") {
+                                    Some(Role::Item)
+                                } else if id.starts_with("palette-debug-")
+                                    || id.starts_with("quick-open-debug-")
+                                    || id.starts_with("quick-open-downvote-")
+                                {
+                                    Some(Role::Part)
+                                } else {
+                                    None
+                                }
+                            })
+                        })
+                        .unwrap();
+                    let rows: Vec<Rect> = surface
+                        .nodes
+                        .iter()
+                        .filter(|n| n.role == Role::Item)
+                        .map(|n| n.rect)
+                        .collect();
+                    assert!(!rows.is_empty(), "{context}: rows");
+                    let gutter = if surface.bars.is_empty() { 0.0 } else { 8.0 };
+                    surface.spans.push(Span {
+                        name: "picker rows".into(),
+                        x0: surface.content.x0 + 8.0 * z,
+                        x1: surface.content.x1 - (8.0 + gutter) * z,
+                        rows,
+                    });
+                    layout::assert_clean(&surface, &context);
+                    cx.update_window(fx.handle, |_, w, cx| w.press("escape", cx))
+                        .unwrap();
+                    settle(cx, &fx);
+                }
+            }
+        }
+    }
+}
+
 /// `navigation-commands.ts` and friends: the palette leaves out commands
 /// that cannot run (`when`), such as Go Back and Go Forward with no
 /// history; they appear once they can.

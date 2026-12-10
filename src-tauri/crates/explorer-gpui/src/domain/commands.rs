@@ -1584,6 +1584,46 @@ pub fn search_all(
     shortcut: impl Fn(CommandId) -> Option<String>,
     extras: &[String],
 ) -> Vec<Hit> {
+    search_scored(query, available, shortcut, extras)
+        .into_iter()
+        .map(|(hit, _)| hit)
+        .collect()
+}
+
+/// A palette row's score as Quick Open's debug toggle shows it
+/// (`CommandPalette.svelte` `filteredScored`, `:52-86`): the total, its
+/// fuzzy part and its frecency part. The shell keeps no command frecency
+/// yet (backlog `PQO-R1`), so the frecency part is 0 and an empty query
+/// scores every row 0 (`total: Math.round(frecency * 100)`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Score {
+    pub total: u32,
+    pub fuzzy: u32,
+    pub frecency: u32,
+}
+
+impl Score {
+    /// `.debug-breakdown` (`:212-222`): the total, then `fuzzy:` and
+    /// `frec:` when non-zero.
+    pub fn debug_lines(self) -> Vec<String> {
+        let mut out = vec![self.total.to_string()];
+        if self.fuzzy > 0 {
+            out.push(format!("fuzzy:{}", self.fuzzy));
+        }
+        if self.frecency > 0 {
+            out.push(format!("frec:{}", self.frecency));
+        }
+        out
+    }
+}
+
+/// [`search_all`] with each row's [`Score`].
+pub fn search_scored(
+    query: &str,
+    available: impl Fn(CommandId) -> bool,
+    shortcut: impl Fn(CommandId) -> Option<String>,
+    extras: &[String],
+) -> Vec<(Hit, Score)> {
     let q = query.trim().to_lowercase();
     let candidates: Vec<(Hit, String, &str, String, &[&str])> = COMMANDS
         .iter()
@@ -1612,7 +1652,10 @@ pub fn search_all(
         }))
         .collect();
     if q.is_empty() {
-        return candidates.into_iter().map(|c| c.0).collect();
+        return candidates
+            .into_iter()
+            .map(|c| (c.0, Score::default()))
+            .collect();
     }
     let mut scored: Vec<(u32, usize, Hit)> = candidates
         .into_iter()
@@ -1630,7 +1673,18 @@ pub fn search_all(
         })
         .collect();
     scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, hit)| hit).collect()
+    scored
+        .into_iter()
+        .map(|(total, _, hit)| {
+            // `fuzzyPts = total - frecencyPts`; frecency is 0 (`PQO-R1`).
+            let score = Score {
+                total,
+                fuzzy: total,
+                frecency: 0,
+            };
+            (hit, score)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1874,6 +1928,35 @@ mod tests {
         assert!(!hits.contains(&Hit::Command(CommandId::Paste)));
         assert_eq!(hits.last(), Some(&Hit::Extra(1)));
         assert!(search_all("zzzz", |_| true, none, &extras).is_empty());
+    }
+
+    /// `filteredScored` (`CommandPalette.svelte:52-86`): an empty query
+    /// scores 0 and shows only "0"; a query's score is all fuzzy, shown as
+    /// the total then `fuzzy:`; a frecency part shows as `frec:`.
+    #[test]
+    fn palette_scores_read_as_the_webviews_debug_breakdown() {
+        let none = |_| None;
+        let empty = search_scored("", |_| true, none, &[]);
+        assert!(empty.iter().all(|(_, s)| *s == Score::default()));
+        assert_eq!(Score::default().debug_lines(), ["0"]);
+        let hits = search_scored("rename", |_| true, none, &[]);
+        let (_, top) = hits.first().copied().expect("a match");
+        assert!(top.total > 0 && top.fuzzy == top.total && top.frecency == 0);
+        assert_eq!(
+            top.debug_lines(),
+            [top.total.to_string(), format!("fuzzy:{}", top.total)]
+        );
+        let both = Score {
+            total: 130,
+            fuzzy: 100,
+            frecency: 30,
+        };
+        assert_eq!(both.debug_lines(), ["130", "fuzzy:100", "frec:30"]);
+        // Ranking is unchanged: the hits are `search_all`'s, in order.
+        assert_eq!(
+            hits.iter().map(|(h, _)| *h).collect::<Vec<_>>(),
+            search_all("rename", |_| true, none, &[])
+        );
     }
 
     #[test]

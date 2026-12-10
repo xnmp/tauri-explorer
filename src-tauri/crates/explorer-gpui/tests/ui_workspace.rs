@@ -328,6 +328,77 @@ fn a_change_while_a_folder_is_first_read_is_picked_up(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx), vec!["late.log".to_string()]);
 }
 
+/// A folder's watch registers on the blocking pool, never the UI thread
+/// (as the WebView awaits `observe_directory`): while it hangs (a hung
+/// NFS, sshfs or SMB mount) the window still answers, a navigation away
+/// works, and the late registration is dropped when it lands (PV-a2
+/// review round 3).
+#[gpui_kit::test]
+fn a_hung_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
+    fs::write(beta.join("b.txt"), "b").unwrap();
+    fx.watcher.stall(&alpha);
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert_eq!(pane(cx, &fx, |st| st.path().to_string()), s(&alpha));
+    assert!(
+        pane(cx, &fx, |st| st.is_loading()),
+        "alpha waits for its watch"
+    );
+    // Back to the root, and into beta, while alpha's registration hangs.
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(pane(cx, &fx, |st| st.path().to_string()), s(&fx.root));
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    assert_eq!(names(cx, &fx), vec!["b.txt".to_string()]);
+    assert_eq!(fx.watcher.live(&beta), 1, "beta is watched");
+    fx.watcher.release(&alpha);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(
+        fx.watcher.live(&alpha),
+        0,
+        "the late registration is dropped"
+    );
+    assert_eq!(fx.watcher.live(&beta), 1);
+    assert_eq!(names(cx, &fx), vec!["b.txt".to_string()]);
+}
+
+/// The folder is read once its watch has registered, so a file made while
+/// the registration runs is listed.
+#[gpui_kit::test]
+fn a_file_made_while_the_watch_registers_is_listed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fx.watcher.stall(&alpha);
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    fs::write(alpha.join("early.log"), "x").unwrap();
+    assert_eq!(fx.watcher.changed(&alpha), 0, "not registered yet");
+    fx.watcher.release(&alpha);
+    settle(cx, &fx);
+    assert_eq!(names(cx, &fx), vec!["early.log".to_string()]);
+    assert_eq!(fx.watcher.changed(&alpha), 1, "watched once registered");
+}
+
+/// A refused registration still lists the folder, and the next load of it
+/// tries again.
+#[gpui_kit::test]
+fn a_refused_watch_is_tried_again_on_the_next_load(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("a.txt"), "a").unwrap();
+    fx.watcher.refuse(&alpha, true);
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert_eq!(names(cx, &fx), vec!["a.txt".to_string()]);
+    assert_eq!(fx.watcher.live(&alpha), 0);
+    fx.watcher.refuse(&alpha, false);
+    keys(cx, &fx, "f5");
+    assert_eq!(fx.watcher.live(&alpha), 1, "F5 registered it");
+}
+
 /// A folder that stays quiet while it is first read is read once
 /// (`directory-listing-handoff.spec.ts`, "uses one foreground scan").
 #[gpui_kit::test]

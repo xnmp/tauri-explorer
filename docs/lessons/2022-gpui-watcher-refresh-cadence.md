@@ -73,3 +73,23 @@ loading. Once the listing lands, `serve_held_changes` rescans. A quiet
 folder is read once. The tests are in `tests/ui_workspace.rs`:
 `a_change_while_a_folder_is_first_read_is_picked_up` and
 `a_quiet_folder_is_read_once`.
+
+Round 3 moved the registration off the UI thread. A watch registration
+runs `stat`, then inotify or ReadDirectoryChangesW, and a hung NFS, sshfs,
+autofs or SMB mount blocks it. Registering inside `load` therefore froze
+the window, where before only the scan stalled. The WebView awaits
+`observe_directory` instead.
+
+- **The registration.** `DirWatcher::registration` returns the work for
+  the blocking pool. The load task awaits it, starts listening, then
+  starts the read.
+- **A newer load.** A later load replaces that task, so a registration
+  that lands late is dropped together with its guard.
+- **A refused registration.** The folder is still listed, and the next
+  load tries the registration again.
+- **The Recycle Bin.** It holds no watch (`load_bin`).
+
+Tests: `a_hung_watch_registration_leaves_the_window_working`,
+`a_file_made_while_the_watch_registers_is_listed`,
+`a_refused_watch_is_tried_again_on_the_next_load` (`tests/ui_workspace.rs`)
+and `the_bin_lets_go_of_the_folders_watch` (`tests/ui_trash.rs`).

@@ -5,28 +5,47 @@
 //! by its own real-filesystem test below.
 
 use std::any::Any;
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 
 /// One message per observed change burst; consumers debounce.
 pub type Changes = UnboundedReceiver<()>;
 
-/// Keeps a watch alive; dropping it stops notifications.
-pub struct WatchGuard(#[allow(dead_code)] Box<dyn Any>);
+/// Keeps a watch alive; dropping it stops notifications. It may be made
+/// on a blocking pool and handed to the UI thread.
+pub struct WatchGuard(#[allow(dead_code)] Box<dyn Any + Send>);
 
 impl WatchGuard {
     /// Keeps `owner` (a watcher handle) alive as long as the guard.
-    pub(crate) fn new(owner: Box<dyn Any>) -> Self {
+    pub(crate) fn new(owner: Box<dyn Any + Send>) -> Self {
         Self(owner)
     }
 }
 
+/// A watch made by [`PendingWatch::work`].
+pub type Watched = Option<(WatchGuard, Changes)>;
+
+/// A registration that may block on the filesystem (a `stat`, the
+/// platform's inotify or ReadDirectoryChangesW registration; a hung mount
+/// holds either), as work for a blocking pool, never the UI thread
+/// (`DirWatcher::registration`).
+pub struct PendingWatch {
+    pub work: Box<dyn FnOnce() -> Watched + Send>,
+    /// Opens when the work may start: a test source's stalled
+    /// registration ([`ManualWatcher::stall`]). `None` starts it at once.
+    pub gate: Option<futures::channel::oneshot::Receiver<()>>,
+}
+
 pub trait DirWatcher {
     /// Watches `dir` non-recursively. `None` when the platform refuses.
+    /// Blocks while the registration does: call it off the UI thread, or
+    /// use [`DirWatcher::registration`].
     fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)>;
+
+    /// [`DirWatcher::watch`] as work for a blocking pool.
+    fn registration(&self, dir: &Path) -> PendingWatch;
 
     /// Watches a repository's whole work tree (and its `.git`), as the
     /// WebView's git watch does (`git_watch/target.rs`): reports every change
@@ -69,6 +88,14 @@ impl DirWatcher for NotifyWatcher {
         follow(dir, notify::RecursiveMode::NonRecursive, move |paths| {
             paths.is_empty() || paths.iter().any(|p| p.starts_with(&root))
         })
+    }
+
+    fn registration(&self, dir: &Path) -> PendingWatch {
+        let dir = dir.to_path_buf();
+        PendingWatch {
+            work: Box::new(move || NotifyWatcher.watch(&dir)),
+            gate: None,
+        }
     }
 
     /// The recursive registration walks the whole tree, so it runs on the
@@ -299,15 +326,29 @@ type Watch = (PathBuf, UnboundedSender<()>);
 /// Test watcher: changes are announced explicitly with [`ManualWatcher::changed`].
 #[derive(Clone, Default)]
 pub struct ManualWatcher {
-    watches: Rc<RefCell<Vec<Watch>>>,
+    inner: Arc<Mutex<Manual>>,
+}
+
+#[derive(Default)]
+struct Manual {
+    watches: Vec<Watch>,
+    /// Folders whose registrations wait, and the gates they wait on.
+    stalled: Vec<(PathBuf, Vec<futures::channel::oneshot::Sender<()>>)>,
+    /// Folders the watcher refuses.
+    refused: Vec<PathBuf>,
 }
 
 impl ManualWatcher {
+    fn inner(&self) -> std::sync::MutexGuard<'_, Manual> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Announces a change in `dir`; returns how many live watches heard it.
     pub fn changed(&self, dir: &Path) -> usize {
-        let mut watches = self.watches.borrow_mut();
-        watches.retain(|(_, tx)| !tx.is_closed());
-        watches
+        let mut inner = self.inner();
+        inner.watches.retain(|(_, tx)| !tx.is_closed());
+        inner
+            .watches
             .iter()
             .filter(|(p, _)| p == dir)
             .filter(|(_, tx)| tx.unbounded_send(()).is_ok())
@@ -317,17 +358,78 @@ impl ManualWatcher {
     /// How many watches on `dir` are still listened to (their receiver,
     /// which the watching task owns, alive): teardown tests check that a closed window let go of its own.
     pub fn live(&self, dir: &Path) -> usize {
-        let mut watches = self.watches.borrow_mut();
-        watches.retain(|(_, tx)| !tx.is_closed());
-        watches.iter().filter(|(p, _)| p == dir).count()
+        let mut inner = self.inner();
+        inner.watches.retain(|(_, tx)| !tx.is_closed());
+        inner.watches.iter().filter(|(p, _)| p == dir).count()
+    }
+
+    /// Registrations of `dir` hang, as on a hung mount, until
+    /// [`ManualWatcher::release`]. One made on the calling thread
+    /// ([`DirWatcher::watch`]) would block it: that panics.
+    pub fn stall(&self, dir: &Path) {
+        self.inner().stalled.push((dir.to_path_buf(), Vec::new()));
+    }
+
+    /// Lets `dir`'s stalled registrations finish.
+    pub fn release(&self, dir: &Path) {
+        let gates: Vec<_> = {
+            let mut inner = self.inner();
+            let (released, kept) = std::mem::take(&mut inner.stalled)
+                .into_iter()
+                .partition::<Vec<_>, _>(|(p, _)| p == dir);
+            inner.stalled = kept;
+            released.into_iter().flat_map(|(_, gates)| gates).collect()
+        };
+        for gate in gates {
+            let _ = gate.send(());
+        }
+    }
+
+    /// Whether registrations of `dir` fail (an exhausted inotify budget, a
+    /// folder the platform cannot watch).
+    pub fn refuse(&self, dir: &Path, refused: bool) {
+        let mut inner = self.inner();
+        inner.refused.retain(|p| p != dir);
+        if refused {
+            inner.refused.push(dir.to_path_buf());
+        }
     }
 }
 
 impl DirWatcher for ManualWatcher {
     fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)> {
+        let mut inner = self.inner();
+        assert!(
+            !inner.stalled.iter().any(|(p, _)| p == dir),
+            "a hung registration of {} would block the calling thread",
+            dir.display()
+        );
+        if inner.refused.iter().any(|p| p == dir) {
+            return None;
+        }
         let (tx, rx) = unbounded();
-        self.watches.borrow_mut().push((dir.to_path_buf(), tx));
+        inner.watches.push((dir.to_path_buf(), tx));
         Some((WatchGuard(Box::new(())), rx))
+    }
+
+    fn registration(&self, dir: &Path) -> PendingWatch {
+        let gate = {
+            let mut inner = self.inner();
+            inner
+                .stalled
+                .iter_mut()
+                .find(|(p, _)| p == dir)
+                .map(|(_, gates)| {
+                    let (tx, rx) = futures::channel::oneshot::channel();
+                    gates.push(tx);
+                    rx
+                })
+        };
+        let (watcher, dir) = (self.clone(), dir.to_path_buf());
+        PendingWatch {
+            work: Box::new(move || watcher.watch(&dir)),
+            gate,
+        }
     }
 
     /// Announced with `changed(root)`.

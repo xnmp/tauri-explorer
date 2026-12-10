@@ -773,18 +773,20 @@ impl PaneView {
             self.cadence.1.covered();
             self.refresh_timer = None;
         }
-        // Watched before it is read, as the WebView observes a folder before
-        // scanning it (`resolve_observed_directory_for_pane`): a change
+        // Watched before it is read, as the WebView awaits `observe_directory`
+        // before scanning (`resolve_observed_directory_for_pane`): a change
         // between the read and the listing landing is heard, held while
-        // the load runs and rescanned after it (`serve_held_changes`).
-        self.watch(&path, cx);
+        // the load runs and rescanned after it (`serve_held_changes`). The
+        // registration runs on the blocking pool (a hung mount holds it),
+        // and the read starts once it lands.
+        let registration = self.register_watch(&path, cx);
         let fall_back = origin != LoadOrigin::Navigate;
         let scan_path = path.clone();
         let latency = AppState::get(cx).listing_latency;
         let executor = cx.background_executor().clone();
         // The disk work runs on the blocking pool (a hung mount must not hold
         // one of GPUI's fixed threads); the test latency runs after it.
-        let disk = AppState::spawn_blocking(cx, move || {
+        let disk = move || {
             // The tab labels a folder inside a repository by its root
             // (`repoRootCache`); each load re-resolves it, so a watcher
             // reload after `git init` or a removed `.git` updates the tab.
@@ -808,16 +810,24 @@ impl PaneView {
                 _ => None,
             };
             (listing, root, ancestor)
-        });
-        let scan = cx.background_executor().spawn(async move {
-            let result = disk.await;
+        };
+        // A later load replaces this task: a registration still running for
+        // it is dropped when it lands, its guard with it.
+        self.load_task = Some(cx.spawn(async move |this, cx| {
+            if let Some(registration) = registration {
+                let watched = registration.await;
+                let listening = this.update(cx, |this, cx| this.listen(&path, watched, cx));
+                if listening.is_err() {
+                    return;
+                }
+            }
+            let Ok(disk) = this.update(cx, |_, cx| AppState::spawn_blocking(cx, disk)) else {
+                return;
+            };
+            let (result, root, ancestor) = disk.await;
             if !latency.is_zero() {
                 executor.timer(latency).await;
             }
-            result
-        });
-        self.load_task = Some(cx.spawn(async move |this, cx| {
-            let (result, root, ancestor) = scan.await;
             this.update(cx, |this, cx| {
                 let now = cx.background_executor().now();
                 if let Some(delay) = this.cadence.1.finish(ticket, now) {
@@ -857,26 +867,51 @@ impl PaneView {
         cx.notify();
     }
 
-    /// Watches `path` unless it is watched already.
-    fn watch(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// The registration of `path`'s watch, on the blocking pool, unless it
+    /// is watched already; the previous folder's watch goes now.
+    fn register_watch(
+        &mut self,
+        path: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<crate::model::watch::Watched>> {
         if self
             ._watch
             .as_ref()
             .is_some_and(|(watched, ..)| watched == path)
         {
-            return;
+            return None;
         }
         self._watch = None;
-        let watcher = AppState::get(cx).watcher.clone();
-        let Some((guard, mut rx)) = watcher.watch(&native(path)) else {
+        let state = AppState::get(cx);
+        let crate::model::watch::PendingWatch { work, gate } =
+            state.watcher.registration(&native(path));
+        let (pool, executor) = (state.blocking, cx.background_executor().clone());
+        Some(cx.background_executor().spawn(async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            pool.spawn(&executor, work).await
+        }))
+    }
+
+    /// Hears `path`'s changes through the watch that registered for it;
+    /// none (the platform refused) is tried again at the next load.
+    fn listen(
+        &mut self,
+        path: &str,
+        watched: crate::model::watch::Watched,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((guard, mut rx)) = watched else {
+            self._watch = None;
             return;
         };
-        let watched = path.to_string();
+        let heard = path.to_string();
         let task = cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
                 while rx.try_recv().is_ok() {}
                 if this
-                    .update(cx, |this, cx| this.watch_event(&watched, cx))
+                    .update(cx, |this, cx| this.watch_event(&heard, cx))
                     .is_err()
                 {
                     break;

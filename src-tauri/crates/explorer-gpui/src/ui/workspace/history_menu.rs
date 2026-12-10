@@ -23,6 +23,8 @@ pub(super) struct HistoryMenu {
     /// The pressed button's bounds, in window pixels.
     anchor: Bounds<Pixels>,
     focus: FocusHandle,
+    /// No tooltip while it is open.
+    _tooltips: crate::ui::tooltip::MenuGuard,
 }
 
 impl WorkspaceView {
@@ -42,6 +44,7 @@ impl WorkspaceView {
             pane,
             anchor,
             focus,
+            _tooltips: Default::default(),
         });
         cx.notify();
     }

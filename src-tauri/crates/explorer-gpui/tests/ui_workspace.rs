@@ -5190,6 +5190,77 @@ fn a_toolbar_tooltip_is_gtks_after_its_delay_and_hides_on_leave_and_press(cx: &m
     assert!(shown(cx).is_none(), "a press hides it");
 }
 
+/// KIT-B-R11: GTK hides a tooltip on any press and shows none again until
+/// the pointer leaves the widget and comes back, and none while a popup
+/// menu is up. Right-clicking a bookmark row opened its menu and, 500ms
+/// later, laid the row's tooltip over the menu.
+#[gpui_kit::test]
+fn a_press_holds_the_tooltip_until_the_pointer_leaves(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let row = "side-Bookmarks-0";
+    let shown = |cx: &mut TestAppContext| found(cx, &fx, "tooltip").is_some();
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(600));
+        settle(cx, &fx);
+    };
+    let hover = |cx: &mut TestAppContext, id: &'static str| {
+        with_window(cx, &fx, |w, cx| w.hover(id, cx));
+        settle(cx, &fx);
+    };
+    // The row has a tooltip.
+    hover(cx, row);
+    wait(cx);
+    assert!(shown(cx), "the bookmark row's tooltip");
+    hover(cx, "sidebar");
+    assert!(!shown(cx));
+
+    // Right-click as the pointer arrives: the menu, and no tooltip over it.
+    hover(cx, row);
+    with_window(cx, &fx, |w, cx| w.right_click(row, cx));
+    settle(cx, &fx);
+    wait(cx);
+    assert!(menu_open(cx, &fx), "the row's menu");
+    assert!(!shown(cx), "no tooltip over the open menu");
+    // Closed, the pointer still on the row: still none.
+    keys(cx, &fx, "escape");
+    assert!(!menu_open(cx, &fx));
+    hover(cx, row);
+    wait(cx);
+    assert!(!shown(cx), "none until the pointer leaves the row");
+    // It leaves and comes back: shown again.
+    hover(cx, "sidebar");
+    hover(cx, row);
+    wait(cx);
+    assert!(shown(cx), "back after leaving");
+
+    // A press while it shows hides it, and moving on the row brings none.
+    hover(cx, "up");
+    wait(cx);
+    assert!(shown(cx), "the Up button's tooltip");
+    with_window(cx, &fx, |w, cx| w.click("up", cx));
+    settle(cx, &fx);
+    hover(cx, "up");
+    wait(cx);
+    assert!(!shown(cx), "a press holds it while the pointer stays");
+    // Another target is a fresh hover.
+    hover(cx, row);
+    wait(cx);
+    assert!(shown(cx), "another target shows its own");
+
+    // While a menu is up, no target shows one.
+    hover(cx, "sidebar");
+    with_window(cx, &fx, |w, cx| w.right_click(row, cx));
+    settle(cx, &fx);
+    assert!(menu_open(cx, &fx));
+    wait(cx);
+    // Long after the press that opened it.
+    hover(cx, "up");
+    wait(cx);
+    assert!(menu_open(cx, &fx), "still open");
+    assert!(!shown(cx), "none while a menu is up");
+    keys(cx, &fx, "escape");
+}
+
 /// The popup menu's rows as a layout surface: rows inside its 4px padding
 /// and 1px edge, their check, icon and label parts inside each row.
 fn menu_surface(cx: &mut TestAppContext, fx: &Fixture, inset: f32) -> common::layout::Surface {

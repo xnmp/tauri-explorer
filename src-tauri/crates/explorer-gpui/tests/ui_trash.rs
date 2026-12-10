@@ -16,7 +16,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
@@ -75,6 +75,21 @@ struct Fixture {
     handle: AnyWindowHandle,
     ws: Entity<WorkspaceView>,
     watcher: ManualWatcher,
+    /// Held to the end: the tests take the one trash in turn.
+    _serial: MutexGuard<'static, ()>,
+}
+
+/// The binary's tests share one trash (the process's `XDG_DATA_HOME`), so
+/// they run one at a time, each on an empty trash: another test's rows,
+/// trashed under the same names in the same second, would sit between a
+/// test's own and push them out of view.
+fn take_the_trash() -> MutexGuard<'static, ()> {
+    static TRASH: Mutex<()> = Mutex::new(());
+    let turn = TRASH
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _ = fs::remove_dir_all(home_trash());
+    turn
 }
 
 fn s(p: &Path) -> String {
@@ -85,6 +100,7 @@ fn s(p: &Path) -> String {
 /// home, so its trash is the home trash.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
     let home = data_home();
+    let serial = take_the_trash();
     let dir = tempfile::Builder::new()
         .prefix("files")
         .tempdir_in(home.parent().unwrap())
@@ -125,6 +141,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         handle,
         ws,
         watcher,
+        _serial: serial,
     };
     settle(cx, &fx);
     fx
@@ -892,8 +909,7 @@ fn a_bin_rows_menu_offers_the_trash_actions_and_restores(cx: &mut TestAppContext
 }
 
 /// A right press in the bin's body above its first row, so off every row
-/// (other tests in this binary share the trash, so any row may be
-/// listed).
+/// however many it lists.
 fn right_click_body(cx: &mut TestAppContext, fx: &Fixture) {
     cx.update_window(fx.handle, |_, w, cx| {
         let body = w.find("bin-body").bounds();

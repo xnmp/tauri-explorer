@@ -544,6 +544,8 @@ pub struct FileMenu {
     submenu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// Where the menu itself was drawn: its submenus' flip reads it.
     menu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// No tooltip while it is open.
+    _tooltips: crate::ui::tooltip::MenuGuard,
 }
 
 impl EventEmitter<DismissEvent> for FileMenu {}
@@ -604,6 +606,7 @@ impl FileMenu {
             submenu_anchors: Default::default(),
             submenu_bounds: Default::default(),
             menu_bounds: Default::default(),
+            _tooltips: Default::default(),
         }
     }
 
@@ -1488,7 +1491,7 @@ mod tests {
             ]
         );
         assert!(!item(&entries, "AI").disabled);
-        assert!(super::opens_submenu(item(&entries, "AI")));
+        assert!(super::opens_submenu(&item(&entries, "AI")));
         assert_eq!(item(&entries, "AI").hint, None, "its arrow is no hint");
         assert!(item(&entries, "Delete").danger);
         assert!(!item(&entries, "Rename").danger);

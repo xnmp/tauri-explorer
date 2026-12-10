@@ -339,6 +339,7 @@ impl WorkspaceView {
                 AppState::window_closed(client, cx);
                 crate::ui::mutations::retire(client, cx);
                 crate::ui::pane::FocusRing::forget(client, cx);
+                crate::ui::tooltip::forget(client, cx);
                 layout::forget_window(closed.as_u64(), cx);
             }
         });
@@ -3673,13 +3674,18 @@ fn record_visit(path: &str, cx: &mut App) {
 /// `capture_any_mouse_down` fires only while its own hitbox is hovered, and
 /// an overlay (Settings, a dialog) occludes the workspace's (KIT-B-R7). A
 /// right press is the row's own (`PaneView::row_mouse_down`): on the row
-/// that already has focus it moves no focus.
+/// that already has focus it moves no focus. Any press also hides the
+/// tooltip until the pointer leaves its target, as GTK does (KIT-B-R11).
 fn pointer_modality() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| {
             window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
-                if phase == DispatchPhase::Capture && e.button != MouseButton::Right {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                crate::ui::tooltip::pointer_pressed(window, cx);
+                if e.button != MouseButton::Right {
                     let client = window.window_handle().window_id().as_u64();
                     crate::ui::pane::FocusRing::apply(client, RowFocusRing::pointer_press, cx)
                 }

@@ -357,6 +357,8 @@ pub struct GitGraphView {
     _avatars: Subscription,
     modal: Option<Modal>,
     overlay_menu: Option<OverlayMenu>,
+    /// Held while `overlay_menu` is drawn: no tooltip shows over it.
+    overlay_menu_tooltips: Option<crate::ui::tooltip::MenuGuard>,
     filter_open: bool,
     path_input: Option<(Entity<InputState>, Subscription)>,
     branch_search_input: Option<(Entity<InputState>, Subscription)>,
@@ -496,6 +498,7 @@ impl GitGraphView {
             },
             modal: None,
             overlay_menu: None,
+            overlay_menu_tooltips: None,
             filter_open: false,
             path_input: None,
             branch_search_input: None,
@@ -3348,6 +3351,14 @@ fn expanded_lanes_canvas(
 
 impl Render for GitGraphView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The menu's many closing paths all re-render: its guard follows
+        // what is drawn.
+        if self.overlay_menu.is_some() != self.overlay_menu_tooltips.is_some() {
+            self.overlay_menu_tooltips = self
+                .overlay_menu
+                .is_some()
+                .then(crate::ui::tooltip::MenuGuard::new);
+        }
         let tk = Tokens::get(cx);
         self.painted_rows.borrow_mut().clear();
         let graph_prefs = &AppState::get(cx).store.git_graph;

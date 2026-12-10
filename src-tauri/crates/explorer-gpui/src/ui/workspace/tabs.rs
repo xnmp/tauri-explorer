@@ -96,6 +96,8 @@ struct TabMenu {
     selected: Option<usize>,
     lit: bool,
     focus: FocusHandle,
+    /// No tooltip while it is open.
+    _tooltips: crate::ui::tooltip::MenuGuard,
 }
 
 /// The tab being renamed (by id, so a reorder keeps it) and its field.
@@ -832,6 +834,7 @@ impl WorkspaceView {
             selected: tab_strip::tab_menu_step(&items, None, 1),
             lit: false,
             focus,
+            _tooltips: Default::default(),
         });
         cx.notify();
     }

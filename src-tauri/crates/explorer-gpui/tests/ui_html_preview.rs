@@ -1020,6 +1020,33 @@ fn a_reload_of_a_timed_out_page_goes_straight_to_the_reader(cx: &mut TestAppCont
     assert_eq!(timeouts(cx), 2, "selected afresh, the helper tries again");
 }
 
+/// Two quick zooms (or resize frames) keep the page drawn: the paint
+/// before them stays under the new one until that lands, even when the
+/// zoom between had drawn nothing yet.
+#[gpui_kit::test]
+fn quick_zooms_never_blank_the_page(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "ta");
+    assert_eq!(preview(cx, &fx, |p| p.html_page()).engine, HtmlEngine::Page);
+    let held = |cx: &mut TestAppContext| preview(cx, &fx, |p| p.html_tile_images().len());
+    for id in ["html-zoom-in", "html-zoom-in", "html-zoom-out", "html-fit"] {
+        with_window(cx, &fx, |w, cx| w.click(id, cx));
+        frames(cx, &fx, 1);
+        assert!(held(cx) > 0, "{id}: drawn at once");
+    }
+    for frame in 0..2000 {
+        frames(cx, &fx, 1);
+        assert!(held(cx) > 0, "frame {frame} draws no tiles");
+        if preview(cx, &fx, |p| p.html_idle()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    settle(cx, &fx);
+    assert!(held(cx) > 0);
+}
+
 /// Without a helper (or when it fails), the reader shows the text.
 #[gpui_kit::test]
 fn without_the_helper_the_reader_shows_the_text(cx: &mut TestAppContext) {

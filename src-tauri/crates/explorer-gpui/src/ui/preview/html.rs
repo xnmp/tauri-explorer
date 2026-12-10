@@ -133,12 +133,16 @@ impl Page {
     }
 
     /// Draws `painted` under the next paint until that covers the view,
-    /// letting go of the stale paint it replaces; with no paint (none
-    /// drawn yet, a reload of the same file) the stale one stays.
+    /// letting go of the stale paint it replaces; a paint with no tiles yet
+    /// (none, a reload of the same file, a zoom or resize frame whose tiles
+    /// have not landed) leaves the stale one drawn.
     fn keep_under(&mut self, painted: Option<Painted>) {
-        if painted.is_some() {
-            let stale = std::mem::replace(&mut self.stale, painted);
-            self.retire(stale);
+        match painted {
+            Some(painted) if !painted.tiles.is_empty() => {
+                let stale = self.stale.replace(painted);
+                self.retire(stale);
+            }
+            empty => self.retire(empty),
         }
     }
 

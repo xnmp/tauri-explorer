@@ -2,18 +2,19 @@
 //! Recycle Bin), Removable Drives and Recent folders.
 
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
 
+use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::theme::Rgba;
 use crate::domain::{paths, wire};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
+use crate::ui::menus::{Dispatch, MenuCommand, MenuHost, MenuStyle};
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::Tooltip;
 use crate::ui::workspace::{NavigateTo, WorkspaceView};
 
 mod resize;
@@ -206,12 +207,80 @@ pub fn handle(action: &SidebarAction, cx: &mut App) {
     }
 }
 
+/// The Bookmarks header's menu (`FilesSidebarView.svelte`): Restore
+/// default folders, disabled while none is hidden.
+pub fn bookmarks_menu(any_hidden: bool) -> Vec<MenuEntry<MenuCommand>> {
+    vec![MenuEntry::Item(
+        MenuItem::new(
+            "Restore default folders",
+            MenuCommand::Dispatch(Dispatch::new(SidebarAction::RestoreSystemFolders)),
+        )
+        .disabled(!any_hidden),
+    )]
+}
+
+/// The Recent header's menu (`RecentCountMenu.svelte`, #1661): the
+/// "Show recent items" label, then each choice, the current one checked.
+pub fn recent_menu(current: usize) -> Vec<MenuEntry<MenuCommand>> {
+    std::iter::once(MenuEntry::Label("Show recent items".into()))
+        .chain(
+            crate::domain::settings::recent_count_choices(current)
+                .into_iter()
+                .map(|n| {
+                    MenuEntry::Item(
+                        MenuItem::new(
+                            n.to_string(),
+                            MenuCommand::Dispatch(Dispatch::new(SidebarAction::SetRecentCount(n))),
+                        )
+                        .checked(n == current),
+                    )
+                }),
+        )
+        .collect()
+}
+
+/// A row's menu: its one removal or mount action. The WebView offers these
+/// as the row's hover button (`.remove-bookmark`) and its click; the shell
+/// also offers them here, drawn as the file menu is.
+pub fn row_menu(action: SidebarAction) -> Vec<MenuEntry<MenuCommand>> {
+    let label = match &action {
+        SidebarAction::RemoveBookmark(_) => "Remove Bookmark",
+        SidebarAction::DismissRecent(_) => "Remove from Recent",
+        SidebarAction::HideSystemFolder(_) => "Remove from Bookmarks",
+        SidebarAction::RestoreSystemFolders => "Restore default folders",
+        SidebarAction::SetRecentCount(_) => "Recent items to show",
+        SidebarAction::MountDrive(_) => "Mount",
+    };
+    vec![MenuEntry::Item(MenuItem::new(
+        label,
+        MenuCommand::Dispatch(Dispatch::new(action)),
+    ))]
+}
+
+/// Opens `entries` in the sidebar's menu at the pointer, on a right press.
+fn on_menu_press(
+    host: &Entity<MenuHost>,
+    style: MenuStyle,
+    entries: impl Fn() -> Vec<MenuEntry<MenuCommand>> + 'static,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let host = host.clone();
+    move |e, window, cx| {
+        cx.stop_propagation();
+        window.prevent_default();
+        let entries = entries();
+        host.update(cx, |h, cx| {
+            h.show(entries, style, e.position, false, window, cx)
+        });
+    }
+}
+
 pub fn render(
     ws: &WorkspaceView,
     tk: &Tokens,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
+    let menu_host = window.use_keyed_state("sidebar-menu-host", cx, |_, _| MenuHost::default());
     let lt = crate::ui::layout::tokens(window, cx);
     let state = AppState::get(cx);
     let width = ws.sidebar_resize.width(state.settings.sidebar_width);
@@ -308,32 +377,22 @@ pub fn render(
                                 // Without this, hiding a system folder would
                                 // be irreversible.
                                 header
-                                    .context_menu(move |menu: PopupMenu, _, _| {
-                                        menu.menu_with_disabled(
-                                            "Restore default folders",
-                                            Box::new(SidebarAction::RestoreSystemFolders),
-                                            !any_hidden,
-                                        )
-                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        on_menu_press(&menu_host, MenuStyle::Section, move || {
+                                            bookmarks_menu(any_hidden)
+                                        }),
+                                    )
                                     .into_any_element()
                             } else if title == "Recent" {
                                 // "Recent items to show" (`RecentCountMenu`).
                                 header
-                                    .context_menu(move |menu: PopupMenu, _, _| {
-                                        let choices = crate::domain::settings::recent_count_choices(
-                                            recent_count,
-                                        );
-                                        choices.into_iter().fold(
-                                            menu.label("Show recent items"),
-                                            |menu, n| {
-                                                menu.menu_with_check(
-                                                    n.to_string(),
-                                                    n == recent_count,
-                                                    Box::new(SidebarAction::SetRecentCount(n)),
-                                                )
-                                            },
-                                        )
-                                    })
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        on_menu_press(&menu_host, MenuStyle::Section, move || {
+                                            recent_menu(recent_count)
+                                        }),
+                                    )
                                     .into_any_element()
                             } else {
                                 header.into_any_element()
@@ -357,6 +416,7 @@ pub fn render(
                                                 mono.clone(),
                                                 hover,
                                                 pressed,
+                                                &menu_host,
                                             )
                                         },
                                     )),
@@ -367,6 +427,7 @@ pub fn render(
         }));
     // `.sidebar-container`: the sidebar at its width, its edge hairline and
     // the resize handle (`Sidebar.svelte`, `ResizeHandle.svelte`).
+    let body = body.child(menu_host);
     let container = div()
         .id("sidebar-container")
         .test_support()
@@ -426,6 +487,7 @@ fn render_row(
     mono: Option<SharedString>,
     hover: Hsla,
     pressed: Hsla,
+    menu_host: &Entity<MenuHost>,
 ) -> AnyElement {
     let target = row.path.clone();
     let mount = row.mount.clone();
@@ -488,28 +550,101 @@ fn render_row(
                 .child(detail.clone().test_text(detail))
         }));
     match row.removable {
-        Some(action) => {
-            let label = match &action {
-                SidebarAction::RemoveBookmark(_) => "Remove Bookmark",
-                SidebarAction::DismissRecent(_) => "Remove from Recent",
-                SidebarAction::HideSystemFolder(_) => "Remove from Bookmarks",
-                SidebarAction::RestoreSystemFolders => "Restore default folders",
-                SidebarAction::SetRecentCount(_) => "Recent items to show",
-                SidebarAction::MountDrive(_) => "Mount",
-            };
-            row_el
-                .context_menu(move |menu: PopupMenu, _, _| {
-                    menu.menu(label, Box::new(action.clone()))
-                })
-                .into_any_element()
-        }
+        Some(action) => row_el
+            .on_mouse_down(
+                MouseButton::Right,
+                on_menu_press(menu_host, MenuStyle::Context, move || {
+                    row_menu(action.clone())
+                }),
+            )
+            .into_any_element(),
         None => row_el.into_any_element(),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{bookmarks_menu, recent_menu, row_menu};
     use super::{sections, AppState, Drive, DriveKind, SidebarAction};
+    use crate::domain::menu::MenuEntry;
+    use crate::ui::menus::{Dispatch, MenuCommand};
+
+    /// What a menu lists: labels, with each item's check and disabled state.
+    fn listed(entries: Vec<MenuEntry<MenuCommand>>) -> Vec<(String, Option<bool>, bool)> {
+        entries
+            .into_iter()
+            .map(|e| match e {
+                MenuEntry::Item(i) => (i.label, i.checked, i.disabled),
+                MenuEntry::Label(l) => (format!("label:{l}"), None, false),
+                MenuEntry::Separator => ("---".into(), None, false),
+            })
+            .collect()
+    }
+
+    fn commands(entries: Vec<MenuEntry<MenuCommand>>) -> Vec<MenuCommand> {
+        entries
+            .into_iter()
+            .filter_map(|e| match e {
+                MenuEntry::Item(i) => Some(i.command),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `SidebarSectionMenu.svelte`'s two menus: Restore default folders,
+    /// disabled while nothing is hidden; the Recent count, its label first
+    /// and the current count checked; each item dispatching its action.
+    #[test]
+    fn the_section_menus_list_their_webview_items() {
+        assert_eq!(
+            listed(bookmarks_menu(false)),
+            [("Restore default folders".into(), None, true)]
+        );
+        assert_eq!(
+            listed(bookmarks_menu(true)),
+            [("Restore default folders".into(), None, false)]
+        );
+        assert_eq!(
+            commands(bookmarks_menu(true)),
+            [MenuCommand::Dispatch(Dispatch::new(
+                SidebarAction::RestoreSystemFolders
+            ))]
+        );
+        let recent = listed(recent_menu(10));
+        assert_eq!(recent[0].0, "label:Show recent items");
+        let checked: Vec<_> = recent.iter().filter(|r| r.1 == Some(true)).collect();
+        assert_eq!(checked.len(), 1);
+        assert_eq!(checked[0].0, "10");
+        assert!(recent[1..].iter().all(|r| r.1.is_some()), "{recent:?}");
+        assert!(
+            commands(recent_menu(10)).contains(&MenuCommand::Dispatch(Dispatch::new(
+                SidebarAction::SetRecentCount(10)
+            )))
+        );
+    }
+
+    #[test]
+    fn a_rows_menu_offers_its_one_action() {
+        let remove = SidebarAction::RemoveBookmark("/home/u/p".into());
+        assert_eq!(
+            listed(row_menu(remove.clone())),
+            [("Remove Bookmark".into(), None, false)]
+        );
+        assert_eq!(
+            commands(row_menu(remove.clone())),
+            [MenuCommand::Dispatch(Dispatch::new(remove))]
+        );
+        assert_eq!(
+            listed(row_menu(SidebarAction::DismissRecent("/x".into())))[0].0,
+            "Remove from Recent"
+        );
+        assert_ne!(
+            commands(row_menu(SidebarAction::DismissRecent("/x".into()))),
+            commands(row_menu(SidebarAction::DismissRecent("/y".into()))),
+            "the command carries its row"
+        );
+    }
+
     use crate::model::store::Store;
 
     fn state(home: &str) -> AppState {

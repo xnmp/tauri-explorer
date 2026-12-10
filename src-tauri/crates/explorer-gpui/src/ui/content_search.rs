@@ -12,7 +12,6 @@ use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -822,11 +821,11 @@ impl Render for ContentSearchView {
                                         .border_color(divider)
                                         .text_size(tk.px(13.))
                                         .text_color(tk.c(|t| t.text_secondary))
-                                        .child(
-                                            Spinner::new()
-                                                .with_size(tk.px(16.))
-                                                .color(tk.c(|t| t.accent)),
-                                        )
+                                        .child(crate::ui::spinner::spinner(
+                                            "search-spinner",
+                                            crate::ui::spinner::Size::Search,
+                                            &tk,
+                                        ))
                                         .child(text.clone().test_text(text)),
                                 )
                             })

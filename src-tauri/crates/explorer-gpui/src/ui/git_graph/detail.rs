@@ -718,7 +718,7 @@ impl GitGraphView {
                         .text_color(tk.c(|t| t.text_tertiary))
                         .cursor_pointer()
                         .tooltip(|w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("Close details").build(w, cx)
+                            crate::ui::tooltip::Tooltip::new("Close details").build(w, cx)
                         })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
@@ -887,8 +887,7 @@ impl GitGraphView {
                             .when(is_open, |d| d.bg(hover))
                             .when(!is_open, |d| d.hover(move |s| s.bg(hover)))
                             .tooltip(move |w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(tooltip_path.clone())
-                                    .build(w, cx)
+                                crate::ui::tooltip::Tooltip::new(tooltip_path.clone()).build(w, cx)
                             })
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.toggle_file_diff(

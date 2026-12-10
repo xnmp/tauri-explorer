@@ -1038,7 +1038,7 @@ impl VideoPlayer {
             })
             .when_some(title, |d, title| {
                 d.tooltip(move |window, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(title).build(window, cx)
+                    crate::ui::tooltip::Tooltip::new(title).build(window, cx)
                 })
             })
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())

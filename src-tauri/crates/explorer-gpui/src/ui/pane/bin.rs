@@ -9,18 +9,19 @@
 
 use explorer_core::DirArena;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{PaneEvent, PaneView, ToastKind, DETAILS_ROW, SELECTION_BAR};
 use crate::domain::commands::CommandId;
 use crate::domain::format::format_size;
+use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::navigation::NavKey;
 use crate::domain::selection::{ClickModifiers, SelectionChange};
 use crate::domain::status::KindCounts;
 use crate::model::trash::{self, Column, Report, TrashEntry};
 use crate::ui::app_state::AppState;
+use crate::ui::menus::{Dispatch, FileMenu, MenuCommand, MenuStyle};
 use crate::ui::theme::Tokens;
 
 /// Bin row and toolbar actions (also its context menu).
@@ -29,6 +30,37 @@ use crate::ui::theme::Tokens;
 pub enum BinAction {
     Restore,
     DeletePermanently,
+}
+
+/// The Recycle Bin's menu for `selected` (`ContextMenu.svelte` in the
+/// Trash, which lists only the Trash's contributed actions,
+/// `state/trash-location.ts`): Restore when every selected item has a
+/// recorded origin, then Permanently Delete…; nothing for no selection
+/// (the WebView's "Open in System File Manager" is not ported).
+pub fn bin_menu_entries(selected: &[TrashEntry]) -> Vec<MenuEntry<MenuCommand>> {
+    if selected.is_empty() {
+        return Vec::new();
+    }
+    let restorable = selected.iter().all(|e| e.original_path.is_some());
+    let restore = restorable.then(|| {
+        MenuEntry::Item(
+            MenuItem::new(
+                "Restore",
+                MenuCommand::Dispatch(Dispatch::new(BinAction::Restore)),
+            )
+            .icon("menu-trash-restore"),
+        )
+    });
+    restore
+        .into_iter()
+        .chain(std::iter::once(MenuEntry::Item(
+            MenuItem::new(
+                "Permanently Delete\u{2026}",
+                MenuCommand::Dispatch(Dispatch::new(BinAction::DeletePermanently)),
+            )
+            .icon("menu-trash-delete"),
+        )))
+        .collect()
 }
 
 const COLUMNS: [(Column, &str); 4] = [
@@ -202,7 +234,32 @@ impl PaneView {
         true
     }
 
-    fn bin_action(&mut self, action: &BinAction, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens the Recycle Bin's menu for its selection at `at` (window
+    /// coordinates), in the file menu's look; nothing opens without a
+    /// selection.
+    pub(super) fn open_bin_menu(
+        &mut self,
+        at: Point<Pixels>,
+        from_keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = bin_menu_entries(&self.bin.selected());
+        if entries.is_empty() {
+            return;
+        }
+        let target = self.focus.clone();
+        let menu =
+            cx.new(|cx| FileMenu::styled(entries, MenuStyle::Context, target, from_keyboard, cx));
+        self.show_menu(menu, at, window, cx);
+    }
+
+    pub(super) fn bin_action(
+        &mut self,
+        action: &BinAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match action {
             BinAction::Restore => self.restore_selected(window, cx),
             BinAction::DeletePermanently => self.request_purge(window, cx),
@@ -328,7 +385,21 @@ impl PaneView {
             .size_full()
             .flex()
             .flex_col()
-            .on_action(cx.listener(|this, a: &BinAction, w, cx| this.bin_action(a, w, cx)))
+            // A right press off the rows clears the selection
+            // (`handleBackgroundContextMenu`) and opens no menu: the
+            // Trash's background menu holds only "Open in System File
+            // Manager", not ported. The file menu never opens here.
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    window.prevent_default();
+                    cx.emit(PaneEvent::Activated);
+                    this.focus.focus(window, cx);
+                    this.bin.selection.clear();
+                    cx.notify();
+                }),
+            )
             .child(toolbar)
             .child(self.render_bin_header(tk, cx))
             .child(body)
@@ -451,15 +522,24 @@ impl PaneView {
                             cx.notify();
                         }),
                     )
+                    // A right press selects the row (unless it is already
+                    // in the selection) and opens the bin's menu for the
+                    // selection at the pointer; the pane's own handler
+                    // (the file menu) never sees it.
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            cx.emit(PaneEvent::Activated);
+                            this.focus.focus(window, cx);
                             let id = this.bin.order().get(ix).cloned();
                             if let Some(id) = id {
                                 if !this.bin.selection.is_selected(&id) {
                                     this.bin.selection.select_only(id);
                                 }
                             }
+                            this.open_bin_menu(e.position, false, window, cx);
                             cx.notify();
                         }),
                     );
@@ -476,15 +556,6 @@ impl PaneView {
                 };
                 let row = row.on_drag(TrashDrag(dragged), move |_, _, _, cx| {
                     cx.new(|_| super::DragGhost(ghost.clone()))
-                });
-                let restorable = entry.original_path.is_some();
-                let row = row.context_menu(move |menu: PopupMenu, _, _| {
-                    menu.menu_with_disabled("Restore", Box::new(BinAction::Restore), !restorable)
-                        .separator()
-                        .menu(
-                            "Permanently Delete…",
-                            Box::new(BinAction::DeletePermanently),
-                        )
                 });
                 // The inset sits outside the row, so the row (and its
                 // selection) spans the list as a Details row does.
@@ -638,5 +709,60 @@ impl PaneView {
             .ok();
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bin_menu_entries, BinAction};
+    use crate::domain::menu::MenuEntry;
+    use crate::model::trash::TrashEntry;
+    use crate::ui::menus::{Dispatch, MenuCommand};
+
+    fn entry(name: &str, original: Option<&str>) -> TrashEntry {
+        TrashEntry {
+            id: name.into(),
+            name: name.into(),
+            original_path: original.map(Into::into),
+            deleted_at: None,
+            kind: "file",
+            size: 0,
+            is_symlink: false,
+        }
+    }
+
+    fn items(selected: &[TrashEntry]) -> Vec<(String, MenuCommand)> {
+        bin_menu_entries(selected)
+            .into_iter()
+            .map(|e| match e {
+                MenuEntry::Item(i) => (i.label, i.command),
+                other => panic!("only items: {other:?}"),
+            })
+            .collect()
+    }
+
+    /// `ContextMenu.svelte`'s trash scope: Restore only when every selected
+    /// entry knows where it came from, Permanently Delete always, and no
+    /// menu without a selection.
+    #[test]
+    fn restore_needs_every_selected_entrys_origin() {
+        let restore = MenuCommand::Dispatch(Dispatch::new(BinAction::Restore));
+        let delete = MenuCommand::Dispatch(Dispatch::new(BinAction::DeletePermanently));
+        assert!(items(&[]).is_empty());
+        assert_eq!(
+            items(&[entry("a", Some("/home/u/a")), entry("b", Some("/home/u/b"))]),
+            [
+                ("Restore".to_string(), restore.clone()),
+                ("Permanently Delete\u{2026}".to_string(), delete.clone()),
+            ]
+        );
+        assert_eq!(
+            items(&[entry("a", Some("/home/u/a")), entry("b", None)]),
+            [("Permanently Delete\u{2026}".to_string(), delete)]
+        );
+        assert_ne!(
+            restore,
+            MenuCommand::Dispatch(Dispatch::new(BinAction::DeletePermanently))
+        );
     }
 }

@@ -312,6 +312,14 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "menu-ai" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2.5L9.5 5.5L12.5 7L9.5 8.5L8 11.5L6.5 8.5L3.5 7L6.5 5.5L8 2.5Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
         }
+        // The Trash's contributed actions (`state/trash-location.ts`,
+        // drawn by `ContextMenu.svelte` at 1.25px with round joins).
+        "menu-trash-restore" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 8a5 5 0 1 0 1.5-3.5M3 2.5V5h2.5" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
+        }
+        "menu-trash-delete" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4H13M6 4V2H10V4M4 4L5 14H11L12 4M7 6V12M9 6V12" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
+        }
         "menu-symlink" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 4L4 10M4 4V10H10" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
@@ -546,6 +554,8 @@ mod glyph_tests {
             "google-drive",
             "tux",
             "menu-ai",
+            "menu-trash-restore",
+            "menu-trash-delete",
             "menu-open",
             "menu-open-with",
             "menu-wallpaper",

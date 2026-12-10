@@ -467,20 +467,33 @@ fn the_toggle_theme_command_and_ctrl_zero_go_through_the_same_settings(cx: &mut 
     assert_eq!(settings_file(&fx)["theme"], Value::from("light"));
 }
 
+/// The default view seeds a pane that opens without a source
+/// (`explorer.svelte.ts`: `seed?.viewMode ?? settingsStore.viewMode`), so
+/// it is saved and the next launch opens in it; a tab opened on the source
+/// pane's own folder is seeded with that pane's view instead
+/// (`createAndRegisterExplorer`, `window-tabs.svelte.ts`).
 #[gpui_kit::test]
-fn default_view_applies_to_new_tabs(cx: &mut TestAppContext) {
+fn default_view_seeds_unsourced_panes_and_a_same_folder_tab_keeps_its_source_view(
+    cx: &mut TestAppContext,
+) {
     let fx = fixture(cx);
     run(cx, &fx, CommandId::OpenSettings);
     type_text(cx, &fx, "default view");
     choose(cx, &fx, "default-view", "tiles");
     keys(cx, &fx, "escape");
     keys(cx, &fx, "escape");
+    assert_eq!(settings_file(&fx)["viewMode"], Value::from("tiles"));
     run(cx, &fx, CommandId::NewTab);
     let view = fx
         .ws
         .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.view);
-    assert_eq!(view, ViewMode::Tiles);
-    assert_eq!(settings_file(&fx)["viewMode"], Value::from("tiles"));
+    assert_eq!(view, ViewMode::Details, "seeded from the Details source");
+
+    let relaunched = fixture_with(cx, Some(r#"{"viewMode":"tiles"}"#));
+    let view = relaunched
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.view);
+    assert_eq!(view, ViewMode::Tiles, "an unsourced pane takes the default");
 }
 
 #[gpui_kit::test]
@@ -1041,6 +1054,52 @@ fn preview_font_size_is_a_slider(cx: &mut TestAppContext) {
         .iter()
         .any(|t| t.ends_with("(8px)")));
     assert_eq!(settings_file(&fx)["previewFontSize"], Value::from(8.0));
+}
+
+/// KIT-8: the range takes WebKit's keys once a press has focused it
+/// (`RangeInputType::handleKeydownEvent`): arrows a step, Page Up/Down a
+/// tenth of the range on the step, Home/End the ends, each written to
+/// `settings.json`; its `:focus-visible` ring shows once a key is pressed.
+/// (A press inside an overlay does not reset the modality yet: KIT-B-R7.)
+#[gpui_kit::test]
+fn the_preview_font_slider_takes_webkits_keys(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "preview font");
+    let track = bounds(cx, &fx, "slider").expect("a slider");
+    let id = ElementId::from(SharedString::from("slider"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(px(0.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let size = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.preview_font_size);
+    assert_eq!(size(cx), 8.0);
+    for (key, want) in [
+        ("right", 9.0),
+        ("up", 10.0),
+        ("left", 9.0),
+        ("pageup", 11.0),
+        ("end", 24.0),
+        ("right", 24.0),
+        ("pagedown", 22.0),
+        ("home", 8.0),
+        ("down", 8.0),
+    ] {
+        keys(cx, &fx, key);
+        assert_eq!(size(cx), want, "after {key}");
+    }
+    assert!(exists(cx, &fx, "slider-focus-ring"), "a key shows the ring");
+    keys(cx, &fx, "end");
+    assert_eq!(settings_file(&fx)["previewFontSize"], Value::from(24.0));
+    assert!(texts_in(cx, &fx, "setting-preview-font-size")
+        .iter()
+        .any(|t| t.ends_with("(24px)")));
+    assert_eq!(overlay(cx, &fx), Some("settings"), "keys stay in the range");
 }
 
 /// RM-25: every row the WebView's Settings offers appears, rows for

@@ -621,6 +621,38 @@ scene("tab-rename", "Window tab being renamed",
 # KIT-4 (PR description textarea) has no scene: the create dialog needs a
 # GitHub remote and a pointer target on a branch chip (as DLG-4).
 
+# KIT-B. Pointer targets are measured from the GPUI suite's layout at 100%
+# (`tests/ui_workspace.rs`: Bookmarks header centre (120, 56), first
+# Bookmarks row (122, 87), the Up button (325, 58), at the default 240px
+# sidebar), so these scenes pin the zoom; recheck them against a probe
+# capture of each app.
+# KIT-B scenes aim at sidebar and toolbar points measured with the sidebar
+# shown; the user's settings may hide it.
+KIT_B = {"zoomLevel": 100, "showSidebar": True}
+scene("sidebar-menu", "Sidebar: Bookmarks header menu", settings=KIT_B,
+      steps=[("pointer", "move", "65", "17", "click", "right"), ("wait", 1.0)],
+      notes="KIT-5: SidebarSectionMenu.svelte's .section-menu at the pointer: min 180px, 4px padding, "
+            "--background-card, 1px --divider, 12px radius, 0 4px 16px shadow; Restore default folders "
+            "6px/10px at 13px, disabled (tertiary) while no folder is hidden.")
+scene("sidebar-row-menu", "Sidebar: a Bookmarks row's menu", settings=KIT_B,
+      webview=None,
+      gpui=[("pointer", "move", "122", "87", "click", "right"), ("wait", 1.0)],
+      why_webview="The WebView's sidebar rows have no context menu (hover x buttons); GPUI-only, drawn "
+                  "as the file menu.",
+      notes="KIT-5: the row's one action in the file menu's chrome.")
+# The Recycle Bin menu has no scene: the private trash is empty and a scene
+# must not change the fixture (`tests/ui_trash.rs` covers it).
+scene("settings-slider", "Settings: Preview font size slider",
+      steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "preview font"), ("wait", 1.5)],
+      notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "
+            "4px track, --accent fill to the thumb.")
+scene("tooltip-hover", "Toolbar tooltip on the Up button", settings=KIT_B,
+      steps=[("pointer", "move", "295", "21"), ("wait", 1.2)],
+      notes="KIT-9: GTK 3 Adwaita tooltip (libgtk-3 3.24.32): rgba(0,0,0,.8) fill, 1px rgba(255,255,255,.1) "
+            "edge, 5px radius, 10px padding, white 11pt text, after 500ms. GPUI draws it below the "
+            "pointer, GTK centres it under the cursor (KIT-B-R2).")
+# KIT-7's Go back pill is the existing `empty-folder` scene.
+
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")
     out = []

@@ -120,8 +120,7 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
             .rounded(tk.px(8.))
             .hover(move |s| s.bg(hover_bg))
             .tooltip(move |window, cx| {
-                gpui_kit::component::tooltip::Tooltip::new(control.label(maximized))
-                    .build(window, cx)
+                crate::ui::tooltip::Tooltip::new(control.label(maximized)).build(window, cx)
             })
             // Windows hit-tests these areas natively (HTMIN / HTMAX /
             // HTCLOSE, snap layouts on maximise). It hands the non-client

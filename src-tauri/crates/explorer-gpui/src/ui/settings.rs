@@ -18,8 +18,8 @@ use crate::domain::settings::{
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
+use crate::ui::slider::{Range, SliderEvent, SliderState};
 use crate::ui::theme::Tokens;
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 
 /// What a dialog asks of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -200,19 +200,14 @@ impl SettingsView {
             let key = row.key;
             match (row.control, current.get(key)) {
                 (Control::Slider { min, max, step }, SettingValue::Number(n)) => {
-                    let state = cx.new(|_| {
-                        SliderState::new()
-                            .min(min as f32)
-                            .max(max as f32)
-                            .step(step as f32)
-                            .default_value(n.clamp(min as f64, max as f64) as f32)
-                    });
+                    let range = Range::new(min as f32, max as f32, step as f32);
+                    let state = cx.new(|cx| SliderState::new(range, n as f32, cx));
                     controls.push(cx.subscribe_in(
                         &state,
                         window,
                         move |_, _, ev: &SliderEvent, _, cx| {
-                            let (SliderEvent::Change(v) | SliderEvent::Release(v)) = ev;
-                            let n = SettingValue::Number(v.start() as f64);
+                            let SliderEvent::Change(v) = ev;
+                            let n = SettingValue::Number(*v as f64);
                             if AppState::get(cx).settings.get(key) != n {
                                 // A drag steps many times a second: the file
                                 // is written off the UI thread, latest value
@@ -367,8 +362,8 @@ impl SettingsView {
         self.shown = settings.clone();
         for (key, state) in &self.sliders {
             if let SettingValue::Number(n) = settings.get(*key) {
-                if state.read(cx).value().start() != n as f32 {
-                    state.update(cx, |st, cx| st.set_value(n as f32, window, cx));
+                if state.read(cx).value() != n as f32 {
+                    state.update(cx, |st, cx| st.set_value(n as f32, cx));
                 }
             }
         }
@@ -702,10 +697,8 @@ impl SettingsView {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .tooltip(|w, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(
-                        "Click, then press the new key combo",
-                    )
-                    .build(w, cx)
+                    crate::ui::tooltip::Tooltip::new("Click, then press the new key combo")
+                        .build(w, cx)
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.toggle_line_recording(id, window, cx)
@@ -728,9 +721,7 @@ impl SettingsView {
                     .text_color(tk.c(|t| t.text_secondary))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .tooltip(move |w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(title).build(w, cx)
-                    })
+                    .tooltip(move |w, cx| crate::ui::tooltip::Tooltip::new(title).build(w, cx))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         AppState::update_settings(cx, |s| *s = s.with_terminal_shortcut(id, None));
                         cx.notify();
@@ -818,7 +809,7 @@ impl SettingsView {
                         // `.range-input`: 140px wide.
                         .w(tk.px(140.))
                         .flex_none()
-                        .child(Slider::new(state).horizontal())
+                        .child(state.clone())
                         .into_any_element(),
                     None => div().into_any_element(),
                 }

@@ -32,6 +32,7 @@ use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
 use crate::ui::pane::EntryDrag;
 use crate::ui::theme::{hsla, mono_font, Tokens};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// `BASE_FONT_SIZE`, scaled by zoom.
 const FONT_SIZE: f32 = 13.0;
@@ -1206,7 +1207,7 @@ impl Render for TerminalPanel {
             .cursor_pointer()
             .text_color(tk.c(|t| t.text_secondary))
             .hover(|s| s.bg(tk.c(|t| t.hover)))
-            .tooltip(|w, cx| crate::ui::tooltip::Tooltip::new("Hide terminal").build(w, cx))
+            .gtk_tooltip("Hide terminal")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Hide)))
             .child(crate::ui::icons::artwork_image(
                 crate::ui::icons::glyph("terminal-hide", tk.t.text_secondary),

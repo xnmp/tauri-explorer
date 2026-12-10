@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::ui::tooltip::Tooltip;
+use crate::ui::tooltip::TooltipExt as _;
 use explorer_core::{OsVfs, ScanOptions, Vfs};
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
@@ -418,7 +418,7 @@ impl PaneView {
             .cursor_pointer()
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
-            .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+            .gtk_tooltip(label.clone())
             .child(
                 Icon::new(if expanded {
                     IconName::ChevronDown
@@ -464,7 +464,7 @@ impl PaneView {
             .cursor_pointer()
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
-            .tooltip(move |w, cx| Tooltip::new(label.clone()).build(w, cx))
+            .gtk_tooltip(label.clone())
             .child(Icon::new(IconName::ArrowRight).with_size(tk.px(14.)))
             .on_mouse_down(
                 MouseButton::Left,

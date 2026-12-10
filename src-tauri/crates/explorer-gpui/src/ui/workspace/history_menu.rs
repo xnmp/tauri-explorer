@@ -44,7 +44,7 @@ impl WorkspaceView {
             pane,
             anchor,
             focus,
-            _tooltips: Default::default(),
+            _tooltips: crate::ui::tooltip::MenuGuard::new(window, cx),
         });
         cx.notify();
     }

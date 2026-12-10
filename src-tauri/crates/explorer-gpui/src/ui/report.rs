@@ -28,6 +28,7 @@ use crate::ui::modal::{dialog_button, ButtonSize, Kind as ModalKind};
 use crate::ui::settings::{backdrop, DialogEvent};
 use crate::ui::theme::Tokens;
 
+use crate::ui::tooltip::TooltipExt as _;
 use explorer_platform::user_report::{
     ReportAttachment, ReportDiagnostic, ReportSubmission, SubmitReportError, SubmittedUserReport,
 };
@@ -1002,12 +1003,7 @@ impl Render for ReportView {
                                     .child(text.test_text(text))
                                     .when(!enabled, |b| b.opacity(0.5))
                                     .when(!self.clipboard_available, |b| {
-                                        b.tooltip(|w, cx| {
-                                            crate::ui::tooltip::Tooltip::new(
-                                                "No image or copied file in clipboard",
-                                            )
-                                            .build(w, cx)
-                                        })
+                                        b.gtk_tooltip("No image or copied file in clipboard",)
                                     })
                                     .when(enabled, |b| {
                                         b.on_click(

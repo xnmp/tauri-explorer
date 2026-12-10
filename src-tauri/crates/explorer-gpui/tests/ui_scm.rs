@@ -729,3 +729,36 @@ fn the_disabled_commit_button_fades_fill_and_label_as_one_group(cx: &mut TestApp
         "the disabled fill is the faded accent over the pane, opaque"
     );
 }
+
+/// KIT-B-R11 review: a press holds the element pressed whatever its
+/// tooltip then says. The Tree toggle's title changes with the press
+/// ("Switch to tree view" to "Switch to flat list"); keyed by text, the
+/// new title counted as another target and showed under the pointer.
+#[gpui_kit::test]
+fn a_toggle_whose_title_changes_on_its_press_stays_held(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let toggle = bounds_of(cx, &fx, "scm-view-toggle").expect("toggle");
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(600));
+        settle(cx, &fx);
+    };
+    hover(cx, &fx, toggle.center());
+    wait(cx);
+    assert_eq!(texts_in(cx, &fx, "tooltip"), ["Switch to tree view"]);
+    click(cx, &fx, "scm-view-toggle");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    // The pointer moves on the toggle: its new title stays held.
+    hover(cx, &fx, toggle.center() + gpui_kit::point(px(1.), px(0.)));
+    wait(cx);
+    assert!(
+        texts_in(cx, &fx, "tooltip").is_empty(),
+        "held until the pointer leaves"
+    );
+    // It leaves and comes back: the new title shows.
+    hover(cx, &fx, toggle.center() + gpui_kit::point(px(0.), px(200.)));
+    hover(cx, &fx, toggle.center());
+    wait(cx);
+    assert_eq!(texts_in(cx, &fx, "tooltip"), ["Switch to flat list"]);
+}

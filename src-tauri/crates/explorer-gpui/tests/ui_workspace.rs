@@ -5319,6 +5319,264 @@ fn a_press_holds_the_tooltip_until_the_pointer_leaves(cx: &mut TestAppContext) {
     assert!(menu_open(cx, &fx), "still open");
     assert!(!shown(cx), "none while a menu is up");
     keys(cx, &fx, "escape");
+
+    // Pressed while it shows, then the pointer leaves before any tooltip is
+    // due anywhere, and comes back later: the hold ended when it left,
+    // whether or not GPUI built a tooltip on the way out.
+    hover(cx, "sidebar");
+    hover(cx, "up");
+    wait(cx);
+    assert!(shown(cx), "the Up button's tooltip again");
+    with_window(cx, &fx, |w, cx| w.click("up", cx));
+    settle(cx, &fx);
+    hover(cx, "sidebar");
+    wait(cx);
+    hover(cx, "up");
+    wait(cx);
+    assert!(shown(cx), "back after leaving, no tooltip built in between");
+
+    // Pressed, then the pointer leaves the window from the target (no move
+    // off it inside the window) and comes back onto it: shown.
+    with_window(cx, &fx, |w, cx| w.click("up", cx));
+    settle(cx, &fx);
+    let up = found(cx, &fx, "up").expect("Up");
+    with_window(cx, &fx, |w, cx| {
+        use gpui_kit::InputEvent as _;
+        w.dispatch_event(
+            gpui_kit::MouseExitEvent {
+                position: up.center(),
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, &fx);
+    hover(cx, "up");
+    wait(cx);
+    assert!(shown(cx), "back after leaving the window");
+}
+
+/// KIT-B-R11 review: a press holds the target it lands on, not one drawn
+/// under whatever took it: a press on the Settings overlay over the Up
+/// button leaves Up's tooltip free once the overlay is gone.
+#[gpui_kit::test]
+fn a_press_on_what_covers_a_target_does_not_hold_it(cx: &mut TestAppContext) {
+    use gpui_kit::InputEvent as _;
+    let fx = fixture(cx);
+    let at = found(cx, &fx, "up").expect("Up").center();
+    let before = path(cx, &fx);
+    run(cx, &fx, CommandId::OpenSettings);
+    let event = |down: bool| {
+        if down {
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: gpui_kit::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input()
+        } else {
+            gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: gpui_kit::Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input()
+        }
+    };
+    with_window(cx, &fx, |w, cx| {
+        w.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(event(true), cx);
+        w.dispatch_event(event(false), cx);
+    });
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), before, "the press did not reach Up");
+    if found(cx, &fx, "settings-body").is_some() {
+        keys(cx, &fx, "escape");
+    }
+    with_window(cx, &fx, |w, cx| w.hover("up", cx));
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx, &fx);
+    assert!(found(cx, &fx, "tooltip").is_some(), "Up's tooltip");
+}
+
+/// KIT-B-R11 review: while a menu is open only targets outside it are
+/// held back; the menu's own rows keep theirs. `ContextMenu.svelte:477`
+/// titles a disabled Open with… with its reason, and the WebView's menu is
+/// HTML (no GTK grab), so WebKitGTK shows that title over the open menu.
+#[gpui_kit::test]
+fn an_open_menus_own_rows_keep_their_tooltips(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let shown = |cx: &mut TestAppContext| texts_in(cx, &fx, "tooltip");
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(600));
+        settle(cx, &fx);
+    };
+    // A folder's menu starts with a disabled Open with…, its reason titled.
+    let alpha = format!("entry-{}", s(&fx.root.join("alpha")));
+    with_window(cx, &fx, |w, cx| w.right_click(alpha, cx));
+    settle(cx, &fx);
+    assert!(menu_open(cx, &fx));
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").hover(0usize, cx));
+    settle(cx, &fx);
+    wait(cx);
+    let reason = shown(cx);
+    assert!(
+        reason.iter().any(|t| !t.is_empty()),
+        "the disabled row's reason shows over its own menu: {reason:?}"
+    );
+    // A target outside the menu still shows none.
+    with_window(cx, &fx, |w, cx| w.hover("up", cx));
+    settle(cx, &fx);
+    wait(cx);
+    assert!(menu_open(cx, &fx), "still open");
+    assert!(shown(cx).is_empty(), "none from outside the menu");
+    keys(cx, &fx, "escape");
+}
+
+/// KIT-B-R11 review: a press holds the element pressed, not every element
+/// whose tooltip reads the same. Two tabs on one folder share their title
+/// (its path); pressing one and moving to the other shows the other's, and
+/// an element inside the pressed one keeps its own.
+#[gpui_kit::test]
+fn a_press_holds_its_target_not_every_target_with_its_text(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::NewTab);
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.navigate(&s(&fx.root), cx))
+    });
+    settle(cx, &fx);
+    let shown = |cx: &mut TestAppContext| texts_in(cx, &fx, "tooltip");
+    let wait = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(Duration::from_millis(600));
+        settle(cx, &fx);
+    };
+    with_window(cx, &fx, |w, cx| w.hover(("tab", 0usize), cx));
+    settle(cx, &fx);
+    wait(cx);
+    let first = shown(cx);
+    assert!(!first.is_empty(), "the first tab's title");
+    with_window(cx, &fx, |w, cx| w.click(("tab", 0usize), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.hover(("tab", 1usize), cx));
+    settle(cx, &fx);
+    wait(cx);
+    assert_eq!(shown(cx), first, "the other tab, same text, shows its own");
+
+    // A target inside the pressed one is another target: pressed on its
+    // title, the active tab holds its own tooltip, not its Close button's.
+    with_window(cx, &fx, |w, cx| w.click(("tab", 1usize), cx));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.hover(("tab-close", 1usize), cx));
+    settle(cx, &fx);
+    wait(cx);
+    assert_eq!(
+        shown(cx),
+        ["Close"],
+        "the Close button inside the pressed tab"
+    );
+}
+
+/// KIT-B-R11 review: the Go back pill pressed by Enter takes the folder
+/// away and the keyboard to the list. In the WebView focus drops to the
+/// body with the pill, and the held key's auto-repeats go nowhere; here
+/// they reached the list and opened the cursor row (the folder just left).
+/// A fresh Enter after the release is the list's again.
+#[gpui_kit::test]
+fn a_held_enter_that_pressed_go_back_opens_nothing_on_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("empty");
+    fs::create_dir(&empty).unwrap();
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.navigate(&s(&empty), cx))
+    });
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
+        .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "shift-tab");
+    let enter = |cx: &mut TestAppContext, down: bool, held: bool| {
+        let keystroke = gpui_kit::Keystroke::parse("enter").unwrap();
+        with_window(cx, &fx, |w, cx| {
+            let event = if down {
+                gpui_kit::InputEvent::to_platform_input(gpui_kit::KeyDownEvent {
+                    keystroke,
+                    is_held: held,
+                    prefer_character_input: false,
+                })
+            } else {
+                gpui_kit::InputEvent::to_platform_input(gpui_kit::KeyUpEvent { keystroke })
+            };
+            w.dispatch_event(event, cx);
+        });
+        settle(cx, &fx);
+    };
+    enter(cx, true, false);
+    assert_eq!(path(cx, &fx), s(&fx.root), "Enter on the pill goes back");
+    for _ in 0..3 {
+        enter(cx, true, true);
+    }
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root),
+        "the held Enter's repeats open nothing"
+    );
+    // Released, the next Enter (no other key between) is the list's: it
+    // opens the cursor row.
+    enter(cx, false, false);
+    enter(cx, true, false);
+    assert_ne!(path(cx, &fx), s(&fx.root), "a fresh Enter opens the row");
+
+    // Another key ends an auto-repeat, and a window that loses focus gets
+    // no key-up: either way the next Enter is the list's again.
+    let press_pill = |cx: &mut TestAppContext| {
+        for dir in [&fx.root, &empty] {
+            fx.ws.update(cx, |ws, cx| {
+                ws.active_pane().update(cx, |p, cx| p.navigate(&s(dir), cx))
+            });
+            settle(cx, &fx);
+        }
+        cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
+            .unwrap();
+        settle(cx, &fx);
+        keys(cx, &fx, "shift-tab");
+        enter(cx, true, false);
+        assert_eq!(path(cx, &fx), s(&fx.root));
+        enter(cx, true, true);
+        assert_eq!(path(cx, &fx), s(&fx.root), "a repeat");
+    };
+    press_pill(cx);
+    keys(cx, &fx, "down");
+    enter(cx, true, false);
+    assert_ne!(path(cx, &fx), s(&fx.root), "Enter after another key");
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    press_pill(cx);
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    enter(cx, true, false);
+    assert_ne!(
+        path(cx, &fx),
+        s(&fx.root),
+        "Enter after the window came back"
+    );
 }
 
 /// The popup menu's rows as a layout surface: rows inside its 4px padding

@@ -1100,3 +1100,75 @@ fn shift_f10_in_the_bin_opens_at_the_cursor_row(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// KIT-B-R11 review: a right press off the bin's rows clears the selection
+/// and puts the keyboard on the list, not on a row (the WebView's
+/// `.file-list` takes the press's focus; `clearSelection` keeps the cursor).
+/// Shift+F10 then opens the background menu at WebKit's keyboard anchor for
+/// the list (its box's left edge, 1px above its bottom), not under the
+/// cursor row; an arrow key puts the keyboard back on a row.
+#[gpui_kit::test]
+fn shift_f10_after_a_press_off_the_rows_opens_the_background_menu_at_the_list(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    trash(cx, &fx, &fx.root.join("zeta.md"));
+    open_bin(cx, &fx, 2);
+    let entries = bin_entries(cx, &fx);
+    click(cx, &fx, bin_row(&entries[0]));
+    let body = cx
+        .update_window(fx.handle, |_, w, _| w.find("bin-body").bounds())
+        .unwrap();
+    let anchor = gpui_kit::point(body.left(), body.bottom() - px(1.));
+    let menu = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| w.find("popup-menu").bounds())
+            .unwrap()
+    };
+    right_click_body(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Open in System File Manager"]
+    );
+    press(cx, &fx, "escape");
+    keys(cx, &fx, "shift-f10");
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Open in System File Manager"],
+        "the background menu: nothing is selected"
+    );
+    // At the anchor, kept 12px inside the window as a menu opened there
+    // by the pointer is (`fixedMenuPosition(..., 12)`).
+    let keyed = menu(cx);
+    let window = cx
+        .update_window(fx.handle, |_, w, _| w.viewport_size())
+        .unwrap();
+    let want = gpui_kit::point(
+        anchor
+            .x
+            .min(window.width - keyed.size.width - px(12.))
+            .max(px(12.)),
+        anchor
+            .y
+            .min(window.height - keyed.size.height - px(12.))
+            .max(px(12.)),
+    );
+    assert!(
+        (keyed.origin.x - want.x).abs() <= px(1.) && (keyed.origin.y - want.y).abs() <= px(1.),
+        "at the list's keyboard anchor {anchor:?} ({want:?}), not the cursor row: {keyed:?}"
+    );
+    press(cx, &fx, "escape");
+    // An arrow key: the keyboard is on a row again.
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "shift-f10");
+    let row = cx
+        .update_window(fx.handle, |_, w, _| w.find(bin_row(&entries[1])).bounds())
+        .unwrap();
+    let keyed = menu(cx);
+    assert!(
+        (keyed.origin.x - row.left()).abs() <= px(1.)
+            && (keyed.origin.y - (row.bottom() - px(1.))).abs() <= px(1.),
+        "under the cursor row {row:?}: {keyed:?}"
+    );
+    press(cx, &fx, "escape");
+}

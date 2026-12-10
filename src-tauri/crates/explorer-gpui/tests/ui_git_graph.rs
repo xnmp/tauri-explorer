@@ -2923,14 +2923,13 @@ fn merge_base_jump_pages_through_700_commits_to_reveal_fork_point(cx: &mut TestA
     );
 }
 
-#[gpui_kit::test]
-fn keyboard_scrolling_dismisses_scroll_anchored_reference_menu(cx: &mut TestAppContext) {
+/// A repository with `total` linear commits on main, checked out.
+fn linear_repo(total: usize) -> (tempfile::TempDir, PathBuf, String) {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.name", "t"]);
     git(&root, &["config", "user.email", "t@t"]);
-    let total = 50;
     let mut stream = String::new();
     for i in 0..total {
         let msg = format!("k{i}");
@@ -2962,6 +2961,12 @@ fn keyboard_scrolling_dismisses_scroll_anchored_reference_menu(cx: &mut TestAppC
     assert!(child.wait().unwrap().success());
     git(&root, &["reset", "-q", "--hard", "main"]);
     let head = rev(&root, "HEAD");
+    (dir, root, head)
+}
+
+#[gpui_kit::test]
+fn keyboard_scrolling_dismisses_scroll_anchored_reference_menu(cx: &mut TestAppContext) {
+    let (dir, root, head) = linear_repo(50);
 
     let fx = open_sized(cx, dir, root, 1200., 500.);
     run(cx, &fx, CommandId::GitShowGraph);
@@ -2990,6 +2995,57 @@ fn keyboard_scrolling_dismisses_scroll_anchored_reference_menu(cx: &mut TestAppC
         !exists(cx, &fx, "popup-menu"),
         "End keyboard scrolling must dismiss scroll-anchored references menu on frame 1"
     );
+}
+
+/// KIT-B-R11 review: the references menu holds back the window's tooltips
+/// exactly while it is open. The render-time scroll-anchored dismissal
+/// (the viewport moved without a scroll event: here GPUI clamps the
+/// horizontal scroll when a wider window leaves nothing to scroll) closes
+/// it inside a render; a guard synced at the top of that render outlived
+/// the menu until a later one.
+#[gpui_kit::test]
+fn a_scroll_dismissed_menu_stops_holding_back_tooltips_at_once(cx: &mut TestAppContext) {
+    let (dir, root, head) = linear_repo(5);
+    let fx = open_sized(cx, dir, root, 900., 500.);
+    run(cx, &fx, CommandId::GitShowGraph);
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            s.git_graph.graph_width = Some(400.0);
+            s.git_graph.show_parent = true;
+        });
+    });
+    settle(cx, &fx);
+    let g = graph(cx, &fx);
+    cx.update_window(fx.handle, |_, _, cx| {
+        g.update(cx, |g, cx| g.set_horizontal_scroll(40.0, cx));
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(g.read_with(cx, |g, _| g.horizontal_scroll_left()) > 0.);
+    let holds = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            explorer_gpui::ui::tooltip::menu_holds(w, cx)
+        })
+        .unwrap()
+    };
+    assert!(!holds(cx));
+    click(cx, &fx, &format!("graph-refs-button-{head}"));
+    assert!(exists(cx, &fx, "popup-menu"));
+    assert!(holds(cx), "the open menu holds tooltips back");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(gpui_kit::size(px(2400.), px(500.)));
+    let mut dismissed = false;
+    for _ in 0..8 {
+        if !exists(cx, &fx, "popup-menu") {
+            assert!(!holds(cx), "its hold ends with it, in the same frame");
+            dismissed = true;
+            break;
+        }
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+    assert!(dismissed, "the moved viewport dismissed the anchored menu");
 }
 
 // ── Batch GG3: pixel residuals ──────────────────────────────────────────────

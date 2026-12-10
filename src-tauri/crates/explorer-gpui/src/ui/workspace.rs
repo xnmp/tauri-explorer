@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::ui::tooltip::Tooltip;
+use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
@@ -3032,7 +3032,7 @@ impl WorkspaceView {
                         }),
                     )
                 })
-                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                .gtk_tooltip(tip.clone())
                 .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
                     if crate::ui::pointer_click(e) {
                         this.press_nav(enabled, pane_id, cmd, w, cx)
@@ -3700,22 +3700,29 @@ fn record_visit(path: &str, cx: &mut App) {
 /// `capture_any_mouse_down` fires only while its own hitbox is hovered, and
 /// an overlay (Settings, a dialog) occludes the workspace's (KIT-B-R7). A
 /// right press is the row's own (`PaneView::row_mouse_down`): on the row
-/// that already has focus it moves no focus. Any press also hides the
-/// tooltip until the pointer leaves its target, as GTK does (KIT-B-R11).
+/// that already has focus it moves no focus. The tooltip rules follow the
+/// pointer here too (KIT-B-R11): a pressed target stays held until a move
+/// or the pointer leaving the window finds it off the target, as GTK does.
 fn pointer_modality() -> impl IntoElement {
     canvas(
         |_, _, _| {},
         |_, _, window, _| {
             window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                crate::ui::tooltip::pointer_pressed(window, cx);
-                if e.button != MouseButton::Right {
+                if phase == DispatchPhase::Capture && e.button != MouseButton::Right {
                     let client = window.window_handle().window_id().as_u64();
                     crate::ui::pane::FocusRing::apply(client, RowFocusRing::pointer_press, cx)
                 }
-            })
+            });
+            window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    crate::ui::tooltip::pointer_moved(window, e.position, cx);
+                }
+            });
+            window.on_mouse_event(|_: &MouseExitEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    crate::ui::tooltip::pointer_left(window, cx);
+                }
+            });
         },
     )
     .absolute()

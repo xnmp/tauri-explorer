@@ -34,6 +34,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::markdown;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -831,9 +832,7 @@ impl PreviewView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(tk.px(14.))
                         .text_color(tk.c(|t| t.text_primary))
-                        .tooltip(move |w, cx| {
-                            crate::ui::tooltip::Tooltip::new(path.clone()).build(w, cx)
-                        })
+                        .gtk_tooltip(path.clone())
                         .child(name),
                 )
                 .child(
@@ -2043,9 +2042,7 @@ impl PreviewView {
                         .cursor_pointer()
                         .text_color(tk.c(|t| t.text_secondary))
                         .bg(tk.c(|t| t.hover))
-                        .tooltip(|w, cx| {
-                            crate::ui::tooltip::Tooltip::new("Exit full screen (Esc)").build(w, cx)
-                        })
+                        .gtk_tooltip("Exit full screen (Esc)")
                         .on_click(cx.listener(|this, _, w, cx| {
                             cx.stop_propagation();
                             this.set_fullscreen(false, w, cx);

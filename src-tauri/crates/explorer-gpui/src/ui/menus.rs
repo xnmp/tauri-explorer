@@ -32,6 +32,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::pane::PaneView;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::base::ElementExt as _;
 use std::rc::Rc;
 
@@ -544,8 +545,8 @@ pub struct FileMenu {
     submenu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// Where the menu itself was drawn: its submenus' flip reads it.
     menu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    /// No tooltip while it is open.
-    _tooltips: crate::ui::tooltip::MenuGuard,
+    /// While it is open no tooltip shows but its own rows'.
+    tooltips: crate::ui::tooltip::MenuGuard,
 }
 
 impl EventEmitter<DismissEvent> for FileMenu {}
@@ -568,12 +569,13 @@ impl FileMenu {
         entries: Vec<MenuEntry<MenuCommand>>,
         target: FocusHandle,
         ring: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let selected = menu::step(&entries, None, 1);
         Self {
             ring,
-            ..Self::styled(entries, MenuStyle::Context, target, false, cx)
+            ..Self::styled(entries, MenuStyle::Context, target, false, window, cx)
         }
         .with_selected(selected)
     }
@@ -588,6 +590,7 @@ impl FileMenu {
         style: MenuStyle,
         target: FocusHandle,
         from_keyboard: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Self {
         // The keyboard lands on the first row; a pointer leaves none lit.
@@ -606,7 +609,7 @@ impl FileMenu {
             submenu_anchors: Default::default(),
             submenu_bounds: Default::default(),
             menu_bounds: Default::default(),
-            _tooltips: Default::default(),
+            tooltips: crate::ui::tooltip::MenuGuard::new(window, cx),
         }
     }
 
@@ -1137,9 +1140,7 @@ impl FileMenu {
                             )
                         })
                         .when_some(item.reason.clone(), |d, reason| {
-                            d.tooltip(move |w, cx| {
-                                crate::ui::tooltip::Tooltip::new(reason.clone()).build(w, cx)
-                            })
+                            d.menu_tooltip(reason.clone(), &self.tooltips)
                         })
                         .when(!item.disabled, |d| {
                             d.cursor_pointer()
@@ -1345,7 +1346,7 @@ impl MenuHost {
                 .get_or_insert_with(|| cx.focus_handle())
                 .clone(),
         };
-        let menu = cx.new(|cx| FileMenu::styled(entries, style, target, from_keyboard, cx));
+        let menu = cx.new(|cx| FileMenu::styled(entries, style, target, from_keyboard, window, cx));
         let sub = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
             this.open = None;
             cx.notify();

@@ -58,6 +58,7 @@ use crate::ui::theme::Tokens;
 use crate::ui::watch_slot::WatchSlot;
 
 use self::menus::{MenuScope, OverlayMenu};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// `GRAPH_ROW_HEIGHT` / `GRAPH_LANE_WIDTH` (`git-graph-view.ts`).
 pub const ROW_HEIGHT: f32 = 28.0;
@@ -356,9 +357,7 @@ pub struct GitGraphView {
     /// Cancels this view's waiting avatar lookups when it goes away.
     _avatars: Subscription,
     modal: Option<Modal>,
-    overlay_menu: Option<OverlayMenu>,
-    /// Held while `overlay_menu` is drawn: no tooltip shows over it.
-    overlay_menu_tooltips: Option<crate::ui::tooltip::MenuGuard>,
+    overlay_menu: Option<menus::OpenOverlay>,
     filter_open: bool,
     path_input: Option<(Entity<InputState>, Subscription)>,
     branch_search_input: Option<(Entity<InputState>, Subscription)>,
@@ -498,7 +497,6 @@ impl GitGraphView {
             },
             modal: None,
             overlay_menu: None,
-            overlay_menu_tooltips: None,
             filter_open: false,
             path_input: None,
             branch_search_input: None,
@@ -741,7 +739,7 @@ impl GitGraphView {
 
     pub(super) fn dismiss_anchored_menu(&mut self) {
         let is_anchored = matches!(
-            &self.overlay_menu,
+            self.overlay_menu.as_deref(),
             Some(OverlayMenu::References { .. })
                 | Some(OverlayMenu::CommitActions {
                     anchor_viewport: Some(_),
@@ -1294,6 +1292,7 @@ impl GitGraphView {
     pub(super) fn open_menu_at_point(
         &mut self,
         pos: Point<Pixels>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
         let hit_oid = self
@@ -1312,7 +1311,7 @@ impl GitGraphView {
             self.graph.decorations(&commit.oid),
             self.graph.head_branch(),
         );
-        self.open_commit_menu(commit, chips, MenuScope::Row, pos, false, cx);
+        self.open_commit_menu(commit, chips, MenuScope::Row, pos, false, window, cx);
         true
     }
 
@@ -1911,14 +1910,18 @@ impl GitGraphView {
                         .text_color(tk.c(|t| t.text_tertiary))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
-                        .tooltip(|w, cx| {
-                            crate::ui::tooltip::Tooltip::new("Show all references").build(w, cx)
-                        })
+                        .gtk_tooltip("Show all references")
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                                 cx.stop_propagation();
-                                this.open_references_menu(c.clone(), ch.clone(), ev.position, cx);
+                                this.open_references_menu(
+                                    c.clone(),
+                                    ch.clone(),
+                                    ev.position,
+                                    window,
+                                    cx,
+                                );
                             }),
                         )
                         .child("\u{b7}\u{b7}\u{b7}"),
@@ -1986,13 +1989,14 @@ impl GitGraphView {
             .when(!synthetic, |d| {
                 d.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.open_commit_menu(
                             rclick_commit.clone(),
                             rclick_chips.clone(),
                             MenuScope::Row,
                             ev.position,
                             false,
+                            window,
                             cx,
                         );
                         cx.stop_propagation();
@@ -2088,13 +2092,10 @@ impl GitGraphView {
                         .text_size(tk.px(10.))
                         .line_height(tk.px(20.))
                         .font_weight(FontWeight::BOLD)
-                        .tooltip({
-                            let who: SharedString = if commit.author_name.is_empty() {
-                                commit.author_email.clone().into()
-                            } else {
-                                commit.author_name.clone().into()
-                            };
-                            move |w, cx| crate::ui::tooltip::Tooltip::new(who.clone()).build(w, cx)
+                        .gtk_tooltip(if commit.author_name.is_empty() {
+                            commit.author_email.clone()
+                        } else {
+                            commit.author_name.clone()
                         })
                         .child(match image {
                             Some(image) => img(ImageSource::Render(image))
@@ -2278,13 +2279,14 @@ impl GitGraphView {
                 .test_support()
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.open_commit_menu(
                             c.clone(),
                             ch.clone(),
                             MenuScope::Branch(branch_name.clone()),
                             ev.position,
                             false,
+                            window,
                             cx,
                         );
                         cx.stop_propagation();
@@ -2313,13 +2315,14 @@ impl GitGraphView {
                 .test_support()
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.open_commit_menu(
                             c.clone(),
                             ch.clone(),
                             MenuScope::Remote(rem.clone()),
                             ev.position,
                             false,
+                            window,
                             cx,
                         );
                         cx.stop_propagation();
@@ -2348,13 +2351,14 @@ impl GitGraphView {
                 .test_support()
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         this.open_commit_menu(
                             c.clone(),
                             ch.clone(),
                             MenuScope::Tag(tag_name.clone()),
                             ev.position,
                             false,
+                            window,
                             cx,
                         );
                         cx.stop_propagation();
@@ -2451,8 +2455,8 @@ impl GitGraphView {
             .text_color(tk.c(|t| t.text_tertiary))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                    this.open_column_menu(ev.position, cx);
+                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    this.open_column_menu(ev.position, window, cx);
                     cx.stop_propagation();
                 }),
             )
@@ -2481,9 +2485,7 @@ impl GitGraphView {
                             .cursor_pointer()
                             .when(filtered, |d| d.text_color(tk.c(|t| t.accent)))
                             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
-                            .tooltip(|w, cx| {
-                                crate::ui::tooltip::Tooltip::new("Filter branches").build(w, cx)
-                            })
+                            .gtk_tooltip("Filter branches")
                             .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.toggle_filter_bar(w, cx)
                             }))
@@ -2511,9 +2513,7 @@ impl GitGraphView {
                             .bg(tk.c(|t| t.critical))
                             .text_color(white())
                             .font_weight(FontWeight::BOLD)
-                            .tooltip(move |w, cx| {
-                                crate::ui::tooltip::Tooltip::new(title.clone()).build(w, cx)
-                            })
+                            .gtk_tooltip(title.clone())
                             .child(label.clone().test_text(label))
                     }))
                     .child(div().absolute().top_0().bottom_0().right(tk.px(-4.)).child(
@@ -3124,7 +3124,7 @@ fn render_status_badge(
         .text_size(tk.px(11.))
         .line_height(relative(1.5))
         .font_weight(FontWeight::MEDIUM)
-        .tooltip(move |w, cx| crate::ui::tooltip::Tooltip::new(title.clone()).build(w, cx))
+        .gtk_tooltip(title.clone())
         .child(badge.label.test_text(badge.label))
         .into_any_element()
 }
@@ -3351,14 +3351,6 @@ fn expanded_lanes_canvas(
 
 impl Render for GitGraphView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The menu's many closing paths all re-render: its guard follows
-        // what is drawn.
-        if self.overlay_menu.is_some() != self.overlay_menu_tooltips.is_some() {
-            self.overlay_menu_tooltips = self
-                .overlay_menu
-                .is_some()
-                .then(crate::ui::tooltip::MenuGuard::new);
-        }
         let tk = Tokens::get(cx);
         self.painted_rows.borrow_mut().clear();
         let graph_prefs = &AppState::get(cx).store.git_graph;
@@ -3375,7 +3367,7 @@ impl Render for GitGraphView {
         self.sync_cached_trace(cx);
         // Check scroll-anchored menu dismissal on every render (#1082).
         let current_vp = self.current_viewport_position();
-        let should_dismiss = match &self.overlay_menu {
+        let should_dismiss = match self.overlay_menu.as_deref() {
             Some(OverlayMenu::References {
                 anchor_viewport, ..
             }) => crate::domain::git_graph::graph_viewport_moved(*anchor_viewport, current_vp),

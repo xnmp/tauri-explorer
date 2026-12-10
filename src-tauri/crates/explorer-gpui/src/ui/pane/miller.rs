@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::ui::tooltip::Tooltip;
+use crate::ui::tooltip::TooltipExt as _;
 use explorer_core::{OsVfs, ScanMode, ScanOptions, Vfs};
 use explorer_platform::files::emptiness::directory_is_empty;
 use futures::StreamExt as _;
@@ -445,7 +445,7 @@ impl PaneView {
             .id(SharedString::from(format!("miller-header-{id}-{i}")))
             .test_support()
             // `title={column.path}`.
-            .tooltip(move |w, cx| Tooltip::new(full_path.clone()).build(w, cx))
+            .gtk_tooltip(full_path.clone())
             .flex_none()
             .px(tk.px(8.))
             .py(tk.px(6.))

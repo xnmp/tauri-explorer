@@ -31,6 +31,7 @@ use crate::model::git::{self as model, DiffTarget, ScmState};
 use crate::ui::app_state::AppState;
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// Default panel width (`SCM_PANEL_WIDTH.default`).
 pub const SCM_PANEL_WIDTH: f32 = 280.0;
@@ -837,7 +838,7 @@ impl ScmPanel {
                     s.bg(pill).text_color(primary)
                 }
             })
-            .tooltip(move |w, cx| crate::ui::tooltip::Tooltip::new(label.clone()).build(w, cx))
+            .gtk_tooltip(label.clone())
             .child(Icon::new(icon).with_size(tk.px(12.)))
     }
 
@@ -1236,7 +1237,7 @@ impl ScmPanel {
                 None => d.hover(move |s| s.bg(hover)),
             })
             .when(active, |d| d.font_weight(FontWeight::MEDIUM))
-            .tooltip(move |w, cx| crate::ui::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+            .gtk_tooltip(tip.clone())
             .children(depth.map(|d| Self::depth_guides(d, tk)).unwrap_or_default())
             .child(
                 div()
@@ -1357,13 +1358,10 @@ impl ScmPanel {
                                         .hover(move |s| s.bg(toggle_hover))
                                 }
                             })
-                            .tooltip(move |w, cx| {
-                                crate::ui::tooltip::Tooltip::new(if tree {
-                                    "Switch to flat list"
-                                } else {
-                                    "Switch to tree view"
-                                })
-                                .build(w, cx)
+                            .gtk_tooltip(if tree {
+                                "Switch to flat list"
+                            } else {
+                                "Switch to tree view"
                             })
                             .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                                 AppState::update_settings(cx, |s| {
@@ -1636,9 +1634,7 @@ impl ScmPanel {
                     .text_color(crate::ui::theme::hsla(text))
                     .text_size(tk.px(11.))
                     .font_weight(FontWeight::MEDIUM)
-                    .tooltip(move |w, cx| {
-                        crate::ui::tooltip::Tooltip::new(tip.clone()).build(w, cx)
-                    })
+                    .gtk_tooltip(tip.clone())
                     .child(label.test_text(label))
             };
         let blocked = conflicts > 0;

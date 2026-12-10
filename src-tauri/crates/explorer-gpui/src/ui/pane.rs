@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::ui::tooltip::Tooltip;
+use crate::ui::tooltip::TooltipExt as _;
 use edit_field::{EditField, FieldLook};
 use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
 use futures::StreamExt as _;
@@ -427,6 +427,9 @@ pub struct PaneView {
     /// Whether the Go back pill draws its `:focus-visible` ring, set each
     /// frame.
     go_back_ring: bool,
+    /// Set while the Enter that pressed the Go back pill is still held
+    /// (`swallow_held_enter`).
+    held_enter: Option<(Subscription, Subscription)>,
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
     resize_origin: Option<(usize, f32, f32)>,
@@ -494,6 +497,8 @@ pub struct PaneView {
     cursor_row: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The list's bounds as last painted.
     list_bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// The Recycle Bin's list box (`bin-body`), as last laid out.
+    bin_list: Rc<Cell<Bounds<Pixels>>>,
     /// The repository root of the listed folder, keyed by that folder.
     repo_root: Option<(String, String)>,
     /// The Recycle Bin listing, while the pane shows `trash://`.
@@ -700,6 +705,7 @@ impl PaneView {
             separator_ring: None,
             go_back_focus: cx.focus_handle().tab_stop(true),
             go_back_keys: Default::default(),
+            held_enter: None,
             go_back_ring: false,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
@@ -728,6 +734,7 @@ impl PaneView {
             file_menu: None,
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
+            bin_list: Rc::default(),
             repo_root: None,
             bin: RecycleBin::default(),
             bin_revision: 0,
@@ -2469,7 +2476,7 @@ impl PaneView {
                             .text_size(tk.px(12.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .cursor_pointer()
-                            .tooltip(|w, cx| Tooltip::new("Press Tab to accept").build(w, cx))
+                            .gtk_tooltip("Press Tab to accept")
                             // A press must not blur (and so commit) the
                             // field first.
                             .on_mouse_down(MouseButton::Left, |_, window, _| {
@@ -2944,7 +2951,7 @@ impl PaneView {
         let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
         let target = self.focus.clone();
         let ring = from_keyboard || FocusRing::shown(self.client, cx);
-        let menu = cx.new(|cx| FileMenu::new(entries, target, ring, cx));
+        let menu = cx.new(|cx| FileMenu::new(entries, target, ring, window, cx));
         self.show_menu(menu, at, window, cx);
     }
 
@@ -2971,10 +2978,15 @@ impl PaneView {
     /// anchor for the focused row exactly (`EventHandler::
     /// sendContextMenuEventForKey`: the focused element's box, its left
     /// and 1px above its bottom), the row's own box being the WebView's
-    /// `.file-item`.
+    /// `.file-item`; with the keyboard on the bin's list rather than a row
+    /// (after a press off the rows), the same anchor for the list's box.
     fn open_file_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tk = Tokens::get(cx);
         let at = match self.cursor_row.get() {
+            _ if self.in_bin() && self.bin.keys_on_list => {
+                let list = self.bin_list.get();
+                point(list.left(), list.bottom() - px(1.))
+            }
             Some(row) if self.in_bin() => {
                 point(row.left() + tk.px(bin::ROW_INSET), row.bottom() - px(1.))
             }
@@ -3593,7 +3605,7 @@ impl PaneView {
                 div()
                     .id(SharedString::from(format!("link-{}", texts.path)))
                     .flex_none()
-                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+                    .gtk_tooltip(tip.clone())
                     .child(
                         Icon::new(IconName::Link)
                             .with_size(tk.px(10.))
@@ -4841,6 +4853,9 @@ impl PaneView {
                     e.is_held,
                 );
                 this.go_back_keys = keys;
+                if outcome == KeyOutcome::Press && k.key == "enter" {
+                    this.swallow_held_enter(w, cx);
+                }
                 key(this, outcome, w, cx);
             }))
             .on_key_up(cx.listener(move |this, e: &KeyUpEvent, w, cx| {
@@ -4857,6 +4872,38 @@ impl PaneView {
                 }
             }))
             .children(ring)
+    }
+
+    /// Enter pressed the Go back pill, which leaves with its folder and
+    /// hands the keyboard to the list. In the WebView focus drops to the
+    /// body with the pill, so the held key's auto-repeats go nowhere; here
+    /// they would reach the list and open its cursor row. Until Enter is
+    /// released (the list's key-up), another key is pressed (which ends an
+    /// auto-repeat) or the window loses focus (its key-up goes elsewhere),
+    /// Enter in this window does nothing: every Enter before its release
+    /// is a repeat.
+    fn swallow_held_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ours = window.window_handle();
+        let pane = cx.entity().downgrade();
+        let keys = cx.intercept_keystrokes(move |ev, window, cx| {
+            if window.window_handle() != ours {
+                return;
+            }
+            if ev.keystroke.key == "enter" && !ev.keystroke.modifiers.modified() {
+                cx.stop_propagation();
+            } else {
+                let pane = pane.clone();
+                cx.defer(move |cx| {
+                    pane.update(cx, |p, _| p.held_enter = None).ok();
+                });
+            }
+        });
+        let focus = cx.observe_window_activation(window, |this, window, _| {
+            if !window.is_window_active() {
+                this.held_enter = None;
+            }
+        });
+        self.held_enter = Some((keys, focus));
     }
 
     /// The Go back pill pressed: the keyboard goes back to the list (the
@@ -4949,7 +4996,7 @@ fn detail_cell(
         (Some(id), Some(title)) => {
             let title: SharedString = title.into();
             cell.id(SharedString::from(format!("{id}-{}", texts.path)))
-                .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
+                .gtk_tooltip(title.clone())
                 .test_support()
                 .into_any_element()
         }
@@ -5276,6 +5323,12 @@ impl Render for PaneView {
             .size_full()
             .relative()
             .on_key_down(cx.listener(Self::key_down))
+            // The Enter that pressed the Go back pill is released.
+            .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, _| {
+                if e.keystroke.key == "enter" {
+                    this.held_enter = None;
+                }
+            }))
             // The Recycle Bin's menu dispatches from the pane's menu layer.
             .on_action(cx.listener(|this, a: &BinAction, w, cx| this.bin_action(a, w, cx)))
             // Pointer and wheel input take the scroll position over from a

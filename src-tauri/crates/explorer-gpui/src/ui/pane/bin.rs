@@ -241,6 +241,7 @@ impl PaneView {
             SelectionChange::Replace
         };
         self.bin.selection.move_to(order.as_slice(), target, change);
+        self.bin.keys_on_list = false;
         self.rows_scroll
             .scroll_to_item(target, ScrollStrategy::Nearest);
         true
@@ -258,8 +259,16 @@ impl PaneView {
     ) {
         let entries = bin_menu_entries(&self.bin.selected());
         let target = self.focus.clone();
-        let menu =
-            cx.new(|cx| FileMenu::styled(entries, MenuStyle::Context, target, from_keyboard, cx));
+        let menu = cx.new(|cx| {
+            FileMenu::styled(
+                entries,
+                MenuStyle::Context,
+                target,
+                from_keyboard,
+                window,
+                cx,
+            )
+        });
         self.show_menu(menu, at, window, cx);
     }
 
@@ -393,9 +402,13 @@ impl PaneView {
         // selection and opens the Trash's background menu
         // (`handleBackgroundContextMenu`, KIT-B-R1): only "Open in System
         // File Manager". A row's own press stops before this.
+        // The list's box: Shift+F10's anchor while the keyboard is on the
+        // list rather than a row.
+        let list_bounds = self.bin_list.clone();
         let body = div()
             .id("bin-body")
             .test_support()
+            .on_prepaint(move |bounds, _, _| list_bounds.set(bounds))
             .flex_1()
             .min_h_0()
             .flex()
@@ -408,6 +421,7 @@ impl PaneView {
                     cx.emit(PaneEvent::Activated);
                     this.focus.focus(window, cx);
                     this.bin.selection.clear();
+                    this.bin.keys_on_list = true;
                     this.open_bin_menu(e.position, false, window, cx);
                     cx.notify();
                 }),
@@ -548,6 +562,7 @@ impl PaneView {
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                             cx.emit(PaneEvent::Activated);
                             this.focus.focus(window, cx);
+                            this.bin.keys_on_list = false;
                             let order = this.bin.order().to_vec();
                             let mods = ClickModifiers {
                                 toggle: e.modifiers.control || e.modifiers.platform,
@@ -571,6 +586,7 @@ impl PaneView {
                             window.prevent_default();
                             cx.emit(PaneEvent::Activated);
                             this.focus.focus(window, cx);
+                            this.bin.keys_on_list = false;
                             let id = this.bin.order().get(ix).cloned();
                             if let Some(id) = id {
                                 if !this.bin.selection.is_selected(&id) {

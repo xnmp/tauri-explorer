@@ -48,6 +48,31 @@ pub(super) enum OverlayMenu {
     },
 }
 
+/// An open overlay menu with the hold it keeps on its window's tooltips
+/// (`tooltip::MenuGuard`): both go together, whichever way the menu
+/// closes (`overlay_menu = None`, `take`, a replacement).
+pub(super) struct OpenOverlay {
+    menu: OverlayMenu,
+    _tooltips: crate::ui::tooltip::MenuGuard,
+}
+
+impl OpenOverlay {
+    fn new(menu: OverlayMenu, window: &Window, cx: &mut App) -> Self {
+        OpenOverlay {
+            menu,
+            _tooltips: crate::ui::tooltip::MenuGuard::new(window, cx),
+        }
+    }
+}
+
+impl std::ops::Deref for OpenOverlay {
+    type Target = OverlayMenu;
+
+    fn deref(&self) -> &OverlayMenu {
+        &self.menu
+    }
+}
+
 enum BuiltItem {
     Action {
         id: Option<String>,
@@ -77,7 +102,7 @@ impl GitGraphView {
     /// delivery at the same position preserves the menu.
     pub fn notify_scroll_position(&mut self, cx: &mut Context<Self>) {
         let current = self.current_viewport_position();
-        let moved = match &self.overlay_menu {
+        let moved = match self.overlay_menu.as_deref() {
             Some(OverlayMenu::References {
                 anchor_viewport, ..
             }) => graph_viewport_moved(*anchor_viewport, current),
@@ -102,6 +127,7 @@ impl GitGraphView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn open_commit_menu(
         &mut self,
         commit: GraphCommit,
@@ -109,10 +135,11 @@ impl GitGraphView {
         scope: MenuScope,
         pos: Point<Pixels>,
         inherit_anchor: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let anchor_viewport = if inherit_anchor {
-            match &self.overlay_menu {
+            match self.overlay_menu.as_deref() {
                 Some(OverlayMenu::References {
                     anchor_viewport, ..
                 }) => Some(*anchor_viewport),
@@ -125,13 +152,17 @@ impl GitGraphView {
             None
         };
         self.modal = None;
-        self.overlay_menu = Some(OverlayMenu::CommitActions {
-            commit,
-            chips,
-            scope,
-            pos,
-            anchor_viewport,
-        });
+        self.overlay_menu = Some(OpenOverlay::new(
+            OverlayMenu::CommitActions {
+                commit,
+                chips,
+                scope,
+                pos,
+                anchor_viewport,
+            },
+            window,
+            cx,
+        ));
         cx.notify();
     }
 
@@ -140,21 +171,36 @@ impl GitGraphView {
         commit: GraphCommit,
         chips: RefChips,
         pos: Point<Pixels>,
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         self.modal = None;
-        self.overlay_menu = Some(OverlayMenu::References {
-            commit,
-            chips,
-            pos,
-            anchor_viewport: self.current_viewport_position(),
-        });
+        let anchor_viewport = self.current_viewport_position();
+        self.overlay_menu = Some(OpenOverlay::new(
+            OverlayMenu::References {
+                commit,
+                chips,
+                pos,
+                anchor_viewport,
+            },
+            window,
+            cx,
+        ));
         cx.notify();
     }
 
-    pub(super) fn open_column_menu(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+    pub(super) fn open_column_menu(
+        &mut self,
+        pos: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         self.modal = None;
-        self.overlay_menu = Some(OverlayMenu::ColumnMenu { pos });
+        self.overlay_menu = Some(OpenOverlay::new(
+            OverlayMenu::ColumnMenu { pos },
+            window,
+            cx,
+        ));
         cx.notify();
     }
 
@@ -163,7 +209,7 @@ impl GitGraphView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let menu = self.overlay_menu.as_ref()?;
+        let menu = self.overlay_menu.as_deref()?;
         let root_origin = self.root_origin;
         let max_w = (self.pane_width - 16.0).max(240.0);
         let clamp_pos = |pos: Point<Pixels>, est_w: f32, est_h: f32| -> (Pixels, Pixels) {
@@ -343,13 +389,14 @@ impl GitGraphView {
                             .rounded(tk.px(5.))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_commit_menu(
                                     c.clone(),
                                     ch.clone(),
                                     MenuScope::Row,
                                     p,
                                     true,
+                                    window,
                                     cx,
                                 );
                             }))
@@ -392,13 +439,14 @@ impl GitGraphView {
                             .rounded(tk.px(5.))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_commit_menu(
                                     c.clone(),
                                     ch.clone(),
                                     MenuScope::Branch(branch_name.clone()),
                                     p,
                                     true,
+                                    window,
                                     cx,
                                 );
                             }))
@@ -430,13 +478,14 @@ impl GitGraphView {
                             .rounded(tk.px(5.))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_commit_menu(
                                     c.clone(),
                                     ch.clone(),
                                     MenuScope::Remote(rem.clone()),
                                     p,
                                     true,
+                                    window,
                                     cx,
                                 );
                             }))
@@ -468,13 +517,14 @@ impl GitGraphView {
                             .rounded(tk.px(5.))
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.open_commit_menu(
                                     c.clone(),
                                     ch.clone(),
                                     MenuScope::Tag(tag_name.clone()),
                                     p,
                                     true,
+                                    window,
                                     cx,
                                 );
                             }))
@@ -634,11 +684,11 @@ impl GitGraphView {
                 )
                 .on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                    cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                         // One-click backdrop right-click (#263): if the pointer
                         // is over a different commit row, switch directly to its
                         // menu instead of merely dismissing the previous one.
-                        if !this.open_menu_at_point(ev.position, cx) {
+                        if !this.open_menu_at_point(ev.position, window, cx) {
                             this.overlay_menu = None;
                             cx.notify();
                         }

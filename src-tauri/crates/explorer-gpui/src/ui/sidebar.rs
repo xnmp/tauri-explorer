@@ -14,7 +14,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
 use crate::ui::menus::{Dispatch, MenuCommand, MenuHost, MenuStyle};
 use crate::ui::theme::Tokens;
-use crate::ui::tooltip::Tooltip;
+use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::workspace::{NavigateTo, WorkspaceView};
 
 mod resize;
@@ -525,7 +525,7 @@ fn render_row(
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
-        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+        .gtk_tooltip(tip.clone())
         .on_click(move |_, window, cx| match &mount {
             Some(device) => {
                 window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)

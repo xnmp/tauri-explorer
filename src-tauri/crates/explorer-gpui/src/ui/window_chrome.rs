@@ -18,6 +18,7 @@ use gpui_kit::*;
 
 use crate::ui::icons;
 use crate::ui::theme::Tokens;
+use crate::ui::tooltip::TooltipExt as _;
 
 /// `.control-btn`: 34x30, after a 4px gap from the tab room.
 pub const CONTROL_WIDTH: f32 = 34.0;
@@ -119,9 +120,7 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
             .justify_center()
             .rounded(tk.px(8.))
             .hover(move |s| s.bg(hover_bg))
-            .tooltip(move |window, cx| {
-                crate::ui::tooltip::Tooltip::new(control.label(maximized)).build(window, cx)
-            })
+            .gtk_tooltip(control.label(maximized))
             // Windows hit-tests these areas natively (HTMIN / HTMAX /
             // HTCLOSE, snap layouts on maximise). It hands the non-client
             // press to GPUI first, and a press GPUI handles never reaches

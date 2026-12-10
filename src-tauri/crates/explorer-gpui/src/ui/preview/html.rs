@@ -115,6 +115,10 @@ struct Page {
     task: Option<Task<()>>,
     /// The helper could not draw this document.
     failed: bool,
+    /// It was killed at its deadline: a reload of the same file goes
+    /// straight to the reader rather than holding the shared Document lane
+    /// (PDF pages and math in every window) for another deadline.
+    timed_out: bool,
     /// Pictures to drop from GPUI's atlas at the next render.
     retired: Vec<Arc<RenderImage>>,
     /// The scroll offsets (logical pixels) the tiles were last asked for.
@@ -169,7 +173,8 @@ impl Page {
         self.source = Some(source);
         self.asked.clear();
         self.task = None;
-        self.failed = false;
+        self.timed_out &= keep;
+        self.failed = self.timed_out;
     }
 }
 
@@ -345,9 +350,10 @@ impl PreviewView {
         if page.current.as_ref().is_none_or(|c| !c.paint.same(&paint)) {
             let current = page.current.take();
             page.keep_under(current);
+            // A job still drawing the last paint goes on (a zoom or resize
+            // restarting it would restart its deadline too): once it lands
+            // the latest paint is asked for.
             page.current = Some(Painted::new(paint));
-            page.asked.clear();
-            page.task = None;
         }
         let Some(current) = page.current.as_mut() else {
             return;
@@ -404,14 +410,17 @@ impl PreviewView {
                 page.asked.clear();
                 match answer {
                     Ok(Ok(drawn)) => {
-                        // Another paint since: these are not shown.
-                        if let Some(current) =
-                            page.current.as_mut().filter(|c| c.paint.same(&paint))
-                        {
-                            current.height = Some(drawn.height);
+                        // Another paint since: these go under it, as the
+                        // last paint's, if that is still drawn.
+                        let painted = [page.current.as_mut(), page.stale.as_mut()]
+                            .into_iter()
+                            .flatten()
+                            .find(|c| c.paint.same(&paint));
+                        if let Some(painted) = painted {
+                            painted.height = Some(drawn.height);
                             for (tile, frame) in drawn.tiles {
                                 let image = Arc::new(RenderImage::new(vec![frame]));
-                                if let Some(old) = current.tiles.insert(tile, image) {
+                                if let Some(old) = painted.tiles.insert(tile, image) {
                                     page.retired.push(old);
                                 }
                             }
@@ -424,6 +433,7 @@ impl PreviewView {
                     // its deadline: the reader shows the text.
                     Ok(Err(_)) | Err(_) => {
                         page.failed = true;
+                        page.timed_out = matches!(answer, Err(Outcome::TimedOut));
                         let current = page.current.take();
                         page.retire(current);
                         let stale = page.stale.take();

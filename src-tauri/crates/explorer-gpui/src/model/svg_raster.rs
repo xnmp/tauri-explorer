@@ -439,7 +439,7 @@ fn child() -> i32 {
             };
             #[cfg(debug_assertions)]
             fault(request.faults());
-            html_raster::write_response(&mut out, &html_raster::render(&request))
+            html_raster::write_response(&mut out, &html_raster::render_on_own_stack(request))
         }
         _ => return 65,
     };

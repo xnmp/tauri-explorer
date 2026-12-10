@@ -28,6 +28,16 @@ const RESPONSE: &[u8; 8] = b"TEHTMLR1";
 /// The most HTML one request carries: the preview's read limit
 /// (`model::preview::read_text`).
 pub const MAX_SOURCE_BYTES: u64 = 512 * 1024;
+/// The deepest element nesting laid out: Blink's HTML parser nests no
+/// deeper (`kMaximumHTMLParserDOMTreeDepth`), and style and layout recurse
+/// down the tree, so a deeper document (60,000 nested `<div>`s fit the
+/// read limit) would hold the shared Document lane to its deadline. It
+/// goes to the reader before any layout.
+pub const MAX_DEPTH: usize = 512;
+/// Why a deep document is refused: by the scan of its source, or by its
+/// parsed tree's depth.
+const TOO_DEEP: &str = "nested too deeply to parse";
+const TREE_TOO_DEEP: &str = "nested too deeply to lay out";
 /// The longest error message kept.
 const MAX_MESSAGE: usize = 256;
 
@@ -315,6 +325,135 @@ fn percent_decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Elements a later sibling or parent closes without an end tag, and
+/// void elements: they do not nest by themselves.
+const UNNESTED: &[&str] = &[
+    "html", "head", "body", "p", "li", "dt", "dd", "rt", "rp", "rb", "rtc", "optgroup", "option",
+    "colgroup", "caption", "thead", "tbody", "tfoot", "tr", "td", "th", "area", "base", "br",
+    "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+    "keygen",
+];
+/// Elements whose content is text up to their end tag.
+const RAW_TEXT: &[&str] = &[
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+];
+
+/// Whether `source`'s elements may nest more than `max` deep, from a scan
+/// of its tags before any parse: each start tag of an element that needs
+/// its end tag opens a level (`<div/>` too, as HTML ignores the slash
+/// outside SVG and MathML) and its end tag closes one. Comments and raw
+/// text are skipped. An upper bound for well-formed markup; the parsed
+/// tree is checked as well ([`deeper_than`]).
+fn nests_deeper_than(source: &str, max: usize) -> bool {
+    let bytes = source.as_bytes();
+    let find = |from: usize, needle: &[u8]| {
+        bytes
+            .get(from..)
+            .and_then(|rest| {
+                rest.windows(needle.len())
+                    .position(|w| w.eq_ignore_ascii_case(needle))
+            })
+            .map(|at| from + at)
+    };
+    let mut depth = 0usize;
+    // The depth an `<svg>` or `<math>` opened at, inside which `/>`
+    // closes an element.
+    let mut foreign: Vec<usize> = Vec::new();
+    let mut i = 0;
+    while let Some(at) = find(i, b"<") {
+        let rest = &bytes[at + 1..];
+        if rest.starts_with(b"!--") {
+            match find(at + 4, b"-->") {
+                Some(end) => i = end + 3,
+                None => return false,
+            }
+            continue;
+        }
+        let closing = rest.first() == Some(&b'/');
+        let start = at + 1 + usize::from(closing);
+        let len = bytes[start..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphanumeric() || **b == b'-' || **b == b':')
+            .count();
+        if len == 0 || !bytes[start].is_ascii_alphabetic() {
+            // `<!doctype>`, `<?…>`, or text.
+            i = at + 1;
+            continue;
+        }
+        let name = source[start..start + len].to_ascii_lowercase();
+        let Some(end) = find(start + len, b">") else {
+            return false;
+        };
+        i = end + 1;
+        if UNNESTED.contains(&name.as_str()) {
+            continue;
+        }
+        if closing {
+            depth = depth.saturating_sub(1);
+            while foreign.last().is_some_and(|&d| d > depth) {
+                foreign.pop();
+            }
+            continue;
+        }
+        if !foreign.is_empty() && bytes[end - 1] == b'/' {
+            continue;
+        }
+        depth += 1;
+        if depth > max {
+            return true;
+        }
+        if name == "svg" || name == "math" {
+            foreign.push(depth);
+        } else if foreign.is_empty() && RAW_TEXT.contains(&name.as_str()) {
+            match find(i, format!("</{name}").as_bytes()) {
+                Some(close) => i = close,
+                None => return false,
+            }
+        }
+    }
+    false
+}
+
+/// Whether the tree under `root` nests more than `max` deep (the root at
+/// depth 0), walked without recursion and stopping at the first node past
+/// it.
+fn deeper_than<'a, Id: Copy + 'a>(root: Id, children: impl Fn(Id) -> &'a [Id], max: usize) -> bool {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((id, depth)) = stack.pop() {
+        if depth > max {
+            return true;
+        }
+        stack.extend(children(id).iter().map(|&child| (child, depth + 1)));
+    }
+    false
+}
+
+/// The stack [`render_on_own_stack`] gives a layout: style and layout
+/// recurse down the tree, and a main thread's stack is 1 MiB on Windows.
+/// A document [`MAX_DEPTH`] deep needs a few MiB in a debug build.
+pub const STACK: usize = 64 << 20;
+
+/// [`render`] on a thread of its own with a [`STACK`]-sized stack (child
+/// only); a panic there goes on as the child's.
+pub fn render_on_own_stack(request: Request) -> Result<Page, String> {
+    std::thread::Builder::new()
+        .name("html-layout".into())
+        .stack_size(STACK)
+        .spawn(move || render(&request))
+        .map_err(|e| format!("no layout thread: {e}"))?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 /// The document laid out and its tiles drawn (child only).
 pub fn render(request: &Request) -> Result<Page, String> {
     use anyrender::ImageRenderer as _;
@@ -329,6 +468,11 @@ pub fn render(request: &Request) -> Result<Page, String> {
         paint.scale,
         ColorScheme::Light,
     );
+    // Parsing a deep document is itself slow (the tree builder's scope
+    // checks walk the open elements), so the source is bounded first.
+    if nests_deeper_than(&request.source, MAX_DEPTH) {
+        return Err(TOO_DEEP.into());
+    }
     let mut document = blitz_html::HtmlDocument::from_html(
         &request.source,
         blitz_dom::DocumentConfig {
@@ -338,6 +482,13 @@ pub fn render(request: &Request) -> Result<Page, String> {
         },
     );
     let doc = document.as_mut();
+    if deeper_than(
+        doc.root_node().id,
+        |id| doc.get_node(id).map_or(&[][..], |n| &n.children[..]),
+        MAX_DEPTH,
+    ) {
+        return Err(TREE_TOO_DEEP.into());
+    }
     // The sandbox answers every fetch as it is asked (a stylesheet's, a
     // picture's, a font face's, a CSS background's during layout), and
     // `resolve` takes in what arrived before it lays out.
@@ -628,6 +779,70 @@ mod tests {
             !fetch("data:,body{}", true),
             "a stylesheet, whatever its type"
         );
+    }
+
+    #[test]
+    fn a_document_nested_past_the_budget_is_refused_before_layout() {
+        let nested = |n: usize| format!("{}x{}", "<div>".repeat(n), "</div>".repeat(n));
+        // html, body and the divs: within the budget, laid out on the
+        // child's layout stack.
+        let at_budget = nested(MAX_DEPTH - 8);
+        assert!(!nests_deeper_than(&at_budget, MAX_DEPTH));
+        let page = render_on_own_stack(request(&at_budget, 600, 800, 1.0, &[ORIGIN]));
+        assert!(page.is_ok(), "{page:?}");
+        // 60,000 deep fits the read limit: refused before it is parsed
+        // (parsing it alone takes seconds).
+        assert!(nests_deeper_than(&nested(60_000), MAX_DEPTH));
+        let deep = render(&request(&nested(60_000), 600, 800, 1.0, &[ORIGIN]));
+        assert_eq!(deep.unwrap_err(), TOO_DEEP);
+    }
+
+    #[test]
+    fn the_scan_counts_only_elements_that_nest() {
+        let n = MAX_DEPTH + 10;
+        let deep = |open: &str, close: &str| {
+            nests_deeper_than(&format!("{}{}", open.repeat(n), close.repeat(n)), MAX_DEPTH)
+        };
+        assert!(deep("<div class=\"a\">", "</div>"));
+        assert!(deep("<SPAN>", ""), "unclosed, any case");
+        assert!(deep("<div/>", ""), "HTML ignores the slash");
+        assert!(deep("<svg><g>", "</g></svg>"));
+        // Siblings, optional end tags, void elements, self-closed SVG.
+        assert!(!deep("<div></div>", ""));
+        assert!(!deep("<p>x", ""));
+        assert!(!deep("<li>x", ""));
+        assert!(!deep("<tr><td>x", ""));
+        assert!(!deep("<br><img src=x>", ""));
+        assert!(!nests_deeper_than(
+            &format!("<svg>{}</svg><p>after</p>", "<path d=\"M0 0\"/>".repeat(n)),
+            MAX_DEPTH
+        ));
+        // Tags in comments and raw text are not elements.
+        assert!(!nests_deeper_than(
+            &format!("<!--{}-->", "<div>".repeat(n)),
+            MAX_DEPTH
+        ));
+        assert!(!nests_deeper_than(
+            &format!(
+                "<script>{}</script><style>{}</style>",
+                "<div>".repeat(n),
+                "<b>".repeat(n)
+            ),
+            MAX_DEPTH
+        ));
+        // Truncated or garbled markup ends the scan.
+        for odd in ["<", "<div", "<!--", "a < b", "<1>", "</>", "<script>"] {
+            assert!(!nests_deeper_than(odd, MAX_DEPTH), "{odd}");
+        }
+    }
+
+    #[test]
+    fn depth_counts_the_deepest_branch_only() {
+        // 0 → 1 → 2 → 3, and 0 → 4: three deep.
+        let tree: [&[usize]; 5] = [&[1, 4], &[2], &[3], &[], &[]];
+        assert!(!deeper_than(0, |id| tree[id], 3));
+        assert!(deeper_than(0, |id| tree[id], 2));
+        assert!(!deeper_than(4, |id| tree[id], 0));
     }
 
     #[test]

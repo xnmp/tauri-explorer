@@ -924,6 +924,102 @@ fn reloading_a_page_keeps_its_tiles_until_the_new_ones_land(cx: &mut TestAppCont
     panic!("the rewritten page never landed");
 }
 
+/// Draws `n` frames without waiting for the page job (which `settle` does).
+fn frames(cx: &mut TestAppContext, fx: &Fixture, n: usize) {
+    for _ in 0..n {
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    }
+}
+
+fn document_child(cx: &mut TestAppContext) -> Option<u32> {
+    cx.read(|cx| {
+        AppState::get(cx)
+            .svg
+            .child_in(explorer_gpui::model::svg_worker::Lane::Document)
+    })
+}
+
+/// A zoom while the helper still lays a page out does not restart its job
+/// (and its deadline, holding the shared Document lane for PDF pages and
+/// math): the job goes on, and the latest zoom is asked for once it lands.
+#[gpui_kit::test]
+fn a_zoom_does_not_restart_a_pending_page(cx: &mut TestAppContext) {
+    let fx = page_fixture_with(cx, 1200., Duration::from_secs(2));
+    show_preview(cx, &fx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.simulate_keystrokes(fx.handle, "h a");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    let mut pid = None;
+    for _ in 0..500 {
+        frames(cx, &fx, 1);
+        pid = document_child(cx);
+        if pid.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid = pid.expect("the page's job started");
+    for id in ["html-actual", "html-zoom-in", "html-fit"] {
+        with_window(cx, &fx, |w, cx| w.click(id, cx));
+        frames(cx, &fx, 4);
+        assert_eq!(document_child(cx), Some(pid), "{id}: the same job goes on");
+    }
+    settle(cx, &fx);
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_page()).engine,
+        HtmlEngine::Reader
+    );
+    let timeouts = cx.read(|cx| AppState::get(cx).svg.outcomes());
+    assert_eq!(
+        timeouts
+            .iter()
+            .filter(|o| **o == explorer_gpui::model::svg_worker::Outcome::TimedOut)
+            .count(),
+        1,
+        "one deadline spent: {timeouts:?}"
+    );
+}
+
+/// A page the helper timed out on stays with the reader when the file is
+/// rewritten: the reload does not spend another deadline. Selecting it
+/// afresh tries the helper again.
+#[gpui_kit::test]
+fn a_reload_of_a_timed_out_page_goes_straight_to_the_reader(cx: &mut TestAppContext) {
+    use explorer_gpui::model::svg_worker::Outcome;
+    let fx = page_fixture_with(cx, 1200., Duration::from_millis(800));
+    let timeouts = |cx: &mut TestAppContext| {
+        cx.read(|cx| AppState::get(cx).svg.outcomes())
+            .iter()
+            .filter(|o| **o == Outcome::TimedOut)
+            .count()
+    };
+    show_preview(cx, &fx);
+    select(cx, &fx, "ha");
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_page()).engine,
+        HtmlEngine::Reader
+    );
+    assert_eq!(timeouts(cx), 1);
+    fs::write(
+        fx.root.join("hang.html"),
+        "<!doctype html><p>Hung page, rewritten</p><!--te-fault:hang-->",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    lapse(cx, &fx);
+    assert!(texts(cx, &fx).contains("Hung page, rewritten"));
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_page()).engine,
+        HtmlEngine::Reader
+    );
+    assert_eq!(timeouts(cx), 1, "no second deadline");
+    select(cx, &fx, "pa");
+    select(cx, &fx, "ha");
+    assert_eq!(timeouts(cx), 2, "selected afresh, the helper tries again");
+}
+
 /// Without a helper (or when it fails), the reader shows the text.
 #[gpui_kit::test]
 fn without_the_helper_the_reader_shows_the_text(cx: &mut TestAppContext) {

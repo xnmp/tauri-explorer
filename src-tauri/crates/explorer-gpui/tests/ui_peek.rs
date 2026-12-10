@@ -1915,6 +1915,151 @@ fn a_list_folder_whose_card_wraps_stays_open_and_takes_the_drop_in_its_old_slot(
     );
 }
 
+/// The folders ending each List column (the flow's last-row entries), in
+/// order, for `many_folders`.
+fn column_bottoms(cx: &mut TestAppContext, fx: &Fixture) -> Vec<usize> {
+    let mut bottoms = Vec::new();
+    for i in 0..79 {
+        let a = find(cx, fx, id("entry", &fx.root.join(format!("d{i:02}"))));
+        let b = find(cx, fx, id("entry", &fx.root.join(format!("d{:02}", i + 1))));
+        if let (Some(a), Some(b)) = (a, b) {
+            if b.left() > a.right() {
+                bottoms.push(i);
+            }
+        }
+    }
+    bottoms
+}
+
+fn d(fx: &Fixture, i: usize) -> PathBuf {
+    fx.root.join(format!("d{i:02}"))
+}
+
+/// FP-R1 (`folder-peek-spring-load.spec.ts` R=4, `springCardFits`): a
+/// temporary card that starts the next column ends it, so the row after it
+/// starts the column after, level with the card and outside its bridges:
+/// a drop there lands in it, and hovering it arms its own spring.
+#[gpui_kit::test]
+fn a_list_spring_card_that_wraps_ends_its_column_and_the_displaced_row_is_its_own(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(cx, many_folders);
+    run(cx, &fx, CommandId::ViewList);
+    let bottom = column_bottoms(cx, &fx)[0];
+    // Two slots left below it: the card does not fit and wraps.
+    let (folder, displaced) = (d(&fx, bottom - 1), d(&fx, bottom));
+    let gesture = |cx: &mut TestAppContext, source: &Path| {
+        let from = centre(cx, &fx, id("entry", source));
+        let over = centre(cx, &fx, id("entry", &folder));
+        hold_drag(cx, &fx, from, over);
+        advance(cx, &fx, 650);
+        assert_eq!(spring_open(cx, &fx), [s(&folder)]);
+        let card = bounds(cx, &fx, id("entry", &folder));
+        let row = bounds(cx, &fx, id("entry", &displaced));
+        assert!(near(row.top(), card.top(), 0.5), "level: {card:?} {row:?}");
+        assert!(
+            row.left() > card.right(),
+            "the column after: {card:?} {row:?}"
+        );
+        row.center()
+    };
+    // Sources from the next column, so column 0 keeps its rows.
+    // A drop on the displaced row lands in it, not in the bridged folder.
+    let first = d(&fx, bottom + 2);
+    let at = gesture(cx, &first);
+    release(cx, &fx, at);
+    settle(cx, &fx);
+    assert!(
+        displaced.join(first.file_name().unwrap()).is_dir(),
+        "dropped into the displaced row"
+    );
+    assert!(!folder.join(first.file_name().unwrap()).exists());
+    assert!(spring_open(cx, &fx).is_empty());
+    // Hovering it leaves the card's peek and arms its own spring.
+    let second = d(&fx, bottom + 3);
+    let at = gesture(cx, &second);
+    held_move(cx, &fx, at);
+    assert!(spring_open(cx, &fx).is_empty(), "left the card's peek");
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&displaced)]);
+    release(cx, &fx, point(px(5.), px(5.)));
+    settle(cx, &fx);
+}
+
+/// FP-R1 (`folder-peek-spring-load.spec.ts` "a folder in a column's last row
+/// springs into the next column ... (a reveal scroll to the next column)"):
+/// a wrapped temporary card in a column the viewport cuts is revealed whole;
+/// the bridges span both columns, so the pointer stays inside the peek on
+/// the old slot, sideways along the old row and up into the card, where a
+/// drop lands in the folder.
+#[gpui_kit::test]
+fn a_list_spring_card_that_wraps_out_of_view_is_revealed_and_the_way_to_it_stays_inside(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture_with(cx, many_folders);
+    run(cx, &fx, CommandId::ViewList);
+    let flow = bounds(cx, &fx, "list-flow");
+    // The bottom of the last column wholly in view: its next column is cut.
+    let bottoms = column_bottoms(cx, &fx);
+    let bottom = *bottoms
+        .iter()
+        .rev()
+        .find(|&&i| bounds(cx, &fx, id("entry", &d(&fx, i))).right() <= flow.right())
+        .unwrap();
+    let after = bounds(cx, &fx, id("entry", &d(&fx, bottom + 1)));
+    assert!(
+        after.right() > flow.right(),
+        "the next column is cut: {after:?} {flow:?}"
+    );
+    let folder = d(&fx, bottom);
+    let source = d(&fx, bottom - 1);
+    let from = centre(cx, &fx, id("entry", &source));
+    let slot = centre(cx, &fx, id("entry", &folder));
+    hold_drag(cx, &fx, from, slot);
+    advance(cx, &fx, 650);
+    settle(cx, &fx);
+    assert_eq!(spring_open(cx, &fx), [s(&folder)]);
+    let card = bounds(cx, &fx, id("list-card", &folder));
+    assert!(
+        card.left() >= flow.left() - px(0.5) && card.right() <= flow.right() + px(0.5),
+        "revealed: {card:?} {flow:?}"
+    );
+    // On the old slot (now scrolled), then sideways and up: never outside.
+    held_move(cx, &fx, slot);
+    advance(cx, &fx, 650);
+    assert_eq!(spring_open(cx, &fx), [s(&folder)], "the old slot is inside");
+    // Sideways along the old row to the column gap beside the card, up its
+    // channel, and into the card (`springWrapBridges`' three bands).
+    let child = centre(cx, &fx, id("entry", &folder.join("x.txt")));
+    let gap = card.left() - px(8.);
+    let steps = 8;
+    for k in 1..=steps {
+        let x = slot.x + (gap - slot.x) * (k as f32 / steps as f32);
+        held_move(cx, &fx, point(x, slot.y));
+        assert_eq!(spring_open(cx, &fx), [s(&folder)], "sideways at {x:?}");
+    }
+    let mut y = slot.y;
+    while y > child.y {
+        held_move(cx, &fx, point(gap, y));
+        assert_eq!(spring_open(cx, &fx), [s(&folder)], "up at {y:?}");
+        y -= px(12.);
+    }
+    held_move(cx, &fx, child);
+    release(cx, &fx, child);
+    settle(cx, &fx);
+    assert!(
+        folder.join(source.file_name().unwrap()).is_dir(),
+        "dropped into the folder"
+    );
+    assert!(spring_open(cx, &fx).is_empty());
+    assert!(find(
+        cx,
+        &fx,
+        SharedString::from(format!("list-spring-bridge-0-{}", s(&folder)))
+    )
+    .is_none());
+}
+
 /// Review finding: Tiles draws its plain grid and its panel layout with
 /// two scrolls; a spring from a scrolled plain grid kept the hovered tile
 /// under the pointer only once both share the offset.

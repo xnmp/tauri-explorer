@@ -2,7 +2,8 @@
 //! an open top-level folder is a card (#1240) or spills its rows into the
 //! flow (#1324, #1365). Off, it is the classic row-major grid. Pure layout,
 //! stage and keyboard policy ported from `list-column-flow.ts` and
-//! `list-cards.ts`; the spring-loaded (drag-hover) fits are not ported.
+//! `list-cards.ts`, spring-loaded (drag-hover) cards included
+//! (`springCardFits`, `springWrapBridges`).
 
 use std::collections::{HashMap, HashSet};
 
@@ -67,6 +68,9 @@ pub struct SlotSpec {
     /// Keep the place while `fit` slots are left, shrinking to them;
     /// otherwise start the next column.
     pub fit: Option<usize>,
+    /// An item that `fit` moved to the next column ends that column too, so
+    /// the rows below it stay empty (a spring card, #1242).
+    pub alone: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,11 +129,13 @@ impl FlowCursor {
         if !spec.card {
             slots = 1;
         }
+        let mut alone = false;
         match spec.fit.filter(|f| *f >= 1) {
             Some(fit) => {
                 if self.row > 0 && r - self.row < fit {
                     self.column += 1;
                     self.row = 0;
+                    alone = spec.alone;
                 }
                 slots = slots.min(r - self.row);
             }
@@ -152,7 +158,7 @@ impl FlowCursor {
         self.layout.columns[self.column].push(placement);
         self.layout.by_index.push(placement);
         self.row += slots;
-        if self.row == r {
+        if self.row == r || alone {
             self.column += 1;
             self.row = 0;
         }
@@ -338,12 +344,15 @@ struct FlowGroup {
 
 /// `buildListStructure` + `sizeListModel`: top-level items in row order (an
 /// open folder's rows become a card, or ordinary slots when spilled or in
-/// full flow), flowed into `r` rows per column.
+/// full flow), flowed into `r` rows per column. `temporary`: the spring
+/// peeks open (#1242); a card holding one that starts the next column ends
+/// it too (`springCardFits`), so the row a drag holds stays put.
 pub fn build_model<I>(
     rows: &PeekRows<I>,
     creating: bool,
     r: usize,
     memory: &ListPeekMemory,
+    temporary: &[String],
 ) -> ListModel {
     let r = r.max(4);
     let entry_count = rows.entry_count();
@@ -471,11 +480,13 @@ pub fn build_model<I>(
             slots: 1 + card.visible_rows,
             card: true,
             fit: Some(SPRING_CARD_FIT),
+            alone: temporary.contains(&card.path),
         },
         None => SlotSpec {
             slots: 1,
             card: false,
             fit: item.open_header.then_some(SPRING_CARD_FIT),
+            alone: false,
         },
     };
     // Cut spills while flowing: a header's row decides its cap.
@@ -540,6 +551,65 @@ pub fn build_model<I>(
 }
 
 /// The scroll range of a card's content.
+/// A transparent region of the flow (design px from the first slot's
+/// top-left, before `PADDING_X`/`PADDING_Y`) that counts as inside
+/// temporary peek `path` (`ListSpringBridge`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpringBridge {
+    pub path: String,
+    pub left: f32,
+    pub top: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+/// `springWrapBridges`: for each temporary card that started the next
+/// column, its folder's vacated rows and the column gap beside them, the
+/// rows below the card in its new column, and the gap channel up to the
+/// card, so the wrap never closes the peek under a pointer still on the
+/// folder's old slot. The band spans both columns, so revealing the card
+/// leaves the pointer inside it or on the card.
+pub fn spring_wrap_bridges(
+    model: &ListModel,
+    temporary: &[String],
+    slot: f32,
+) -> Vec<SpringBridge> {
+    let r = model.layout.rows;
+    let mut bridges = Vec::new();
+    for (index, item) in model.items.iter().enumerate().skip(1) {
+        let Some(card) = item.card.as_ref().filter(|c| temporary.contains(&c.path)) else {
+            continue;
+        };
+        let placement = model.layout.by_index[index];
+        let previous = model.layout.by_index[index - 1];
+        let vacated = previous.row + previous.slots;
+        if placement.row != 0 || previous.column + 1 != placement.column || vacated >= r {
+            continue;
+        }
+        let x = previous.column as f32 * COLUMN_STRIDE;
+        let below = vacated.max(placement.slots);
+        let bridge = |left: f32, top: usize, width: f32, rows: usize| SpringBridge {
+            path: card.path.clone(),
+            left,
+            top: top as f32 * slot,
+            width,
+            height: rows as f32 * slot,
+        };
+        bridges.push(bridge(x, vacated, COLUMN_STRIDE, r - vacated));
+        if below < r {
+            bridges.push(bridge(x + COLUMN_STRIDE, below, COLUMN_WIDTH, r - below));
+        }
+        bridges.push(bridge(x + COLUMN_WIDTH, 0, COLUMN_GAP, vacated));
+    }
+    bridges
+}
+
+/// `springCardWrapped`: whether temporary card `path` started the next
+/// column (and so is revealed).
+pub fn spring_card_wrapped(bridges: &[SpringBridge], path: &str) -> bool {
+    bridges.iter().any(|b| b.path == path)
+}
+
 fn scroll_range(content: usize, visible: usize, scroll_top: f32, slot: f32) -> (f32, f32) {
     let max = (content.saturating_sub(visible)) as f32 * slot;
     let top = if scroll_top.is_finite() {
@@ -916,7 +986,7 @@ mod tests {
 
     #[test]
     fn plain_items_flow_down_then_across() {
-        let model = build_model(&rows(10, &[]), false, 4, &ListPeekMemory::default());
+        let model = build_model(&rows(10, &[]), false, 4, &ListPeekMemory::default(), &[]);
         let at: Vec<(usize, usize)> = model
             .layout
             .by_index
@@ -930,7 +1000,13 @@ mod tests {
 
     #[test]
     fn an_open_folder_is_a_card_with_default_rows_capped_at_seventy_percent() {
-        let model = build_model(&rows(3, &[(0, 20)]), false, 10, &ListPeekMemory::default());
+        let model = build_model(
+            &rows(3, &[(0, 20)]),
+            false,
+            10,
+            &ListPeekMemory::default(),
+            &[],
+        );
         let card = model.items[0].card.clone().expect("card");
         assert_eq!(card.visible_rows, CARD_DEFAULT_ROWS);
         assert_eq!(model.layout.by_index[0].slots, 1 + CARD_DEFAULT_ROWS);
@@ -947,7 +1023,7 @@ mod tests {
         assert_eq!(model.entry_offset[5], Some(4));
         let mut memory = ListPeekMemory::default();
         memory.remember_rows("/r/000", 99);
-        let tall = build_model(&rows(3, &[(0, 20)]), false, 10, &memory);
+        let tall = build_model(&rows(3, &[(0, 20)]), false, 10, &memory, &[]);
         assert_eq!(tall.items[0].card.as_ref().unwrap().visible_rows, 7, "0.7R");
     }
 
@@ -956,8 +1032,13 @@ mod tests {
         // The no-move invariant (#1365) over every header row and several R.
         for r in [4, 5, 7, 10] {
             for before in 0..2 * r {
-                let closed =
-                    build_model(&rows(before + 2, &[]), false, r, &ListPeekMemory::default());
+                let closed = build_model(
+                    &rows(before + 2, &[]),
+                    false,
+                    r,
+                    &ListPeekMemory::default(),
+                    &[],
+                );
                 let open = rows(before + 2, &[(before, 12)]);
                 let left = r - (before % r);
                 for memory in [
@@ -973,7 +1054,7 @@ mod tests {
                         m
                     },
                 ] {
-                    let model = build_model(&open, false, r, &memory);
+                    let model = build_model(&open, false, r, &memory, &[]);
                     let header = header_of(&model, &format!("/r/{before:03}"));
                     let was = closed.layout.by_index[before];
                     if left >= SPRING_CARD_FIT {
@@ -999,7 +1080,7 @@ mod tests {
         let r = 5;
         let mut memory = ListPeekMemory::default();
         memory.set_stage("/r/000", Some(ListStage::Spill));
-        let model = build_model(&rows(2, &[(0, 30)]), false, r, &memory);
+        let model = build_model(&rows(2, &[(0, 30)]), false, r, &memory, &[]);
         // Header at row 0: cap = 2R - 1 = 9 slots: 8 rows + "+N more".
         let more = model.items.iter().find_map(|it| match &it.kind {
             ItemKind::More { count, .. } => Some(*count),
@@ -1015,7 +1096,7 @@ mod tests {
         let last = *model.layout.by_index.last().unwrap();
         assert_eq!((last.column, last.row), (2, 0));
         memory.set_stage("/r/000", Some(ListStage::Full));
-        let full = build_model(&rows(2, &[(0, 30)]), false, r, &memory);
+        let full = build_model(&rows(2, &[(0, 30)]), false, r, &memory, &[]);
         assert!(full.entry_item.iter().all(Option::is_some));
         assert_eq!(more_expansion(None), ListStage::Spill);
         assert_eq!(more_expansion(Some(ListStage::Spill)), ListStage::Full);
@@ -1101,7 +1182,7 @@ mod tests {
         // R=6: card (0) shows 4 of 5 rows at rows 1..=4; file 1 at row 5.
         let mut memory = ListPeekMemory::default();
         memory.remember_rows("/r/000", 4);
-        let model = build_model(&rows(4, &[(0, 5)]), false, 6, &memory);
+        let model = build_model(&rows(4, &[(0, 5)]), false, 6, &memory, &[]);
         let none = |_: &str| 0.0;
         let mv =
             |key, cursor| resolve_move(key, false, false, &model, Some(cursor), 600.0, SLOT, &none);
@@ -1167,7 +1248,7 @@ mod tests {
                 preserve: true
             })
         );
-        let empty = build_model(&rows(0, &[]), false, 6, &memory);
+        let empty = build_model(&rows(0, &[]), false, 6, &memory, &[]);
         assert_eq!(
             resolve_move(
                 ListKey::Down,
@@ -1180,6 +1261,136 @@ mod tests {
                 &none
             ),
             Some(ListMove::Handled)
+        );
+    }
+
+    /// `springCardFits` (R=4 in `folder-peek-spring-load.spec.ts`): a
+    /// temporary card that starts the next column ends it, so the rows after
+    /// it start the column after; the same card opened by the user lets
+    /// them follow it.
+    #[test]
+    fn a_spring_card_that_starts_the_next_column_ends_it() {
+        let tree = rows(7, &[(2, 2)]);
+        let folder = "/r/002".to_string();
+        let memory = ListPeekMemory::default();
+        let user = build_model(&tree, false, 4, &memory, &[]);
+        let spring = build_model(&tree, false, 4, &memory, std::slice::from_ref(&folder));
+        let after = |m: &ListModel| {
+            let p = m.layout.by_index[3];
+            (p.column, p.row)
+        };
+        assert_eq!(header_of(&user, &folder), header_of(&spring, &folder));
+        assert_eq!(
+            (
+                header_of(&spring, &folder).column,
+                header_of(&spring, &folder).row
+            ),
+            (1, 0)
+        );
+        assert_eq!(after(&user), (1, 3), "a user card's column goes on");
+        assert_eq!(after(&spring), (2, 0), "a spring card's column ends");
+        // Its old slot (rows 2..4 of column 0 and the gap), the row below it
+        // in column 1, and the gap channel up to it are bridges.
+        let bridges = spring_wrap_bridges(&spring, std::slice::from_ref(&folder), SLOT);
+        let rects: Vec<_> = bridges
+            .iter()
+            .map(|b| (b.left, b.top, b.width, b.height))
+            .collect();
+        assert_eq!(
+            rects,
+            [
+                (0.0, 2.0 * SLOT, COLUMN_STRIDE, 2.0 * SLOT),
+                (COLUMN_STRIDE, 3.0 * SLOT, COLUMN_WIDTH, SLOT),
+                (COLUMN_WIDTH, 0.0, COLUMN_GAP, 2.0 * SLOT),
+            ]
+        );
+        assert!(bridges.iter().all(|b| b.path == folder));
+        assert!(spring_card_wrapped(&bridges, &folder));
+        assert!(spring_wrap_bridges(&user, &[], SLOT).is_empty());
+        assert!(!spring_card_wrapped(&[], &folder));
+    }
+
+    /// A temporary card with its header and two rows left in its column
+    /// keeps its place, shrinking to them, and needs no bridge; slot
+    /// heights scale the bridges.
+    #[test]
+    fn a_spring_card_with_room_keeps_its_place_and_shrinks() {
+        let tree = rows(4, &[(1, 9)]);
+        let folder = "/r/001".to_string();
+        let open = std::slice::from_ref(&folder);
+        let model = build_model(&tree, false, 4, &ListPeekMemory::default(), open);
+        let header = header_of(&model, &folder);
+        assert_eq!((header.column, header.row, header.slots), (0, 1, 3));
+        let card = model.items[header.index].card.as_ref().unwrap();
+        assert_eq!(card.visible_rows, 2, "shrunk to the rows left");
+        assert!(spring_wrap_bridges(&model, open, SLOT).is_empty());
+        // A card in a column's last row wraps; with 62px slots its bridges
+        // are 62px rows.
+        let last = build_model(
+            &rows(5, &[(3, 2)]),
+            false,
+            4,
+            &ListPeekMemory::default(),
+            &["/r/003".into()],
+        );
+        let tall = spring_wrap_bridges(&last, &["/r/003".into()], 62.0);
+        assert_eq!(tall.len(), 3);
+        assert_eq!((tall[0].top, tall[0].height), (3.0 * 62.0, 62.0));
+    }
+
+    /// `alone` takes effect only for an item `fit` moved: a spring card at
+    /// the top of a column, a user card holding a nested spring, an unknown
+    /// or empty temporary list, and a malformed fit leave the flow as is.
+    #[test]
+    fn only_a_moved_spring_card_ends_its_column() {
+        let mut cursor = FlowCursor::new(4);
+        let spec = |slots, fit, alone| SlotSpec {
+            slots,
+            card: true,
+            fit,
+            alone,
+        };
+        assert_eq!(cursor.place(spec(2, Some(3), true)).row, 0);
+        assert_eq!(
+            cursor.place(spec(1, None, false)).row,
+            2,
+            "placed in place: no end"
+        );
+        let moved = cursor.place(spec(2, Some(3), true));
+        assert_eq!((moved.column, moved.row), (1, 0));
+        let next = cursor.place(spec(1, None, false));
+        assert_eq!(
+            (next.column, next.row),
+            (2, 0),
+            "a moved alone card ends it"
+        );
+        // Fit 0 is no fit: the card wraps whole and never ends a column.
+        let mut cursor = FlowCursor::new(4);
+        cursor.place(spec(1, None, false));
+        cursor.place(spec(1, None, false));
+        let whole = cursor.place(spec(3, Some(0), true));
+        assert_eq!((whole.column, whole.row, whole.slots), (1, 0, 3));
+        assert_eq!(cursor.place(spec(1, None, false)).column, 1);
+        // A nested spring inside a user card: the card is not temporary.
+        let tree = rows(7, &[(2, 2)]);
+        let nested = build_model(
+            &tree,
+            false,
+            4,
+            &ListPeekMemory::default(),
+            &["/r/002/000".into()],
+        );
+        let user = build_model(&tree, false, 4, &ListPeekMemory::default(), &[]);
+        assert_eq!(nested, user);
+        assert_eq!(
+            build_model(
+                &tree,
+                false,
+                4,
+                &ListPeekMemory::default(),
+                &["/nope".into()]
+            ),
+            user
         );
     }
 
@@ -1206,7 +1417,7 @@ mod tests {
             false,
             |_| Some(Level::Loaded(vec![])),
         );
-        let model = build_model(&tree, true, 4, &ListPeekMemory::default());
+        let model = build_model(&tree, true, 4, &ListPeekMemory::default(), &[]);
         assert_eq!(model.items[0].kind, ItemKind::Create);
         let card = model.items[1].card.clone().unwrap();
         assert_eq!((card.content(), card.visible_rows), (1, 1));

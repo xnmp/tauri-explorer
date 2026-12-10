@@ -38,7 +38,38 @@ impl PaneView {
             false,
             self.flow_rows(),
             &self.state.peek.list,
+            &self.state.peek.spring.open,
         ))
+    }
+
+    /// The bridges of temporary cards that started the next column
+    /// (`springWrapBridges`).
+    pub(super) fn list_spring_bridges(&self, model: &ListModel) -> Vec<list_flow::SpringBridge> {
+        list_flow::spring_wrap_bridges(
+            model,
+            &self.state.peek.spring.open,
+            self.state.row_metrics.list_slot,
+        )
+    }
+
+    /// A spring card that started the next column is revealed (the least
+    /// sideways scroll that shows its column): its bridges span both
+    /// columns, so the pointer stays inside the peek.
+    pub(super) fn reveal_spring_card(&mut self, path: &str) {
+        let Some(model) = self.list_model() else {
+            return;
+        };
+        if !list_flow::spring_card_wrapped(&self.list_spring_bridges(&model), path) {
+            return;
+        }
+        let column = model
+            .items
+            .iter()
+            .position(|item| item.card.as_ref().is_some_and(|c| c.path == path))
+            .map(|index| model.layout.by_index[index].column);
+        if let Some(column) = column {
+            self.reveal_flow_column(column);
+        }
     }
 
     /// Classic List columns: the setting, or as many max-width columns as fit.
@@ -375,11 +406,25 @@ impl PaneView {
         let (first, last) = self.visible_columns(columns);
         let now = AppState::now_ms();
         let carets = self.carets_shown(cx);
-        let children = model.layout.columns[first..last]
+        let mut children: Vec<AnyElement> = model.layout.columns[first..last]
             .iter()
             .flatten()
             .filter_map(|placement| self.list_item(model, *placement, carets, now, tk, cx))
             .collect();
+        // `.list-spring-bridge`: transparent, inside its temporary peek.
+        for (i, bridge) in self.list_spring_bridges(model).into_iter().enumerate() {
+            let el = div()
+                .id(SharedString::from(format!(
+                    "list-spring-bridge-{i}-{}",
+                    bridge.path
+                )))
+                .absolute()
+                .left(tk.px(PADDING_X + bridge.left))
+                .top(tk.px(PADDING_Y + bridge.top))
+                .w(tk.px(bridge.width))
+                .h(tk.px(bridge.height));
+            children.push(self.spring_bridge(el, bridge.path, 0.0).into_any_element());
+        }
         (columns as f32 * COLUMN_STRIDE, children)
     }
 

@@ -29,19 +29,14 @@ pub(super) struct PaneSpring {
     /// each drops into.
     pub anchors: Rc<RefCell<Vec<HitItem>>>,
     /// Gaps of temporary peeks painted this frame (the Tiles tile-to-panel
-    /// gap): inside their peek, and they take its drops
-    /// (`[data-spring-bridge]`).
+    /// gap, a wrapped List card's `springWrapBridges`): inside their peek,
+    /// and they take its drops (`[data-spring-bridge]`).
     pub bridges: Rc<RefCell<Vec<HitItem>>>,
     /// Details row gutters painted this frame during a drag (a layout's
     /// `--layout-row-inset`), each with the drop target of the row it
     /// frames: they resolve like that row for hover and drop
     /// (`spring-rows.ts`: a Details row wrapper resolves like the row).
     gutters: Rc<RefCell<Vec<Gutter>>>,
-    /// A List folder's row where it was when its temporary card opened: a
-    /// card that does not fit moves its header to the next column, and the
-    /// vacated slot stays inside the peek and takes its drops
-    /// (`springWrapBridges`), so the pointer is never left over nothing.
-    vacated: Vec<HitItem>,
     /// The running delay: its folder, location epoch and timer.
     timer: Option<(String, u64, Task<()>)>,
     /// The drag the state belongs to (#1269): a hover from another drag
@@ -116,7 +111,6 @@ impl PaneView {
             .bridges
             .borrow()
             .iter()
-            .chain(&self.spring.vacated)
             .filter(|h| self.state.is_spring_open(&h.path))
             .find(|h| covers(h, x, y))
             .map(|h| h.path.clone())
@@ -212,13 +206,6 @@ impl PaneView {
                 .map(|h| h.path.clone()),
         );
         anchors.extend(under().flat_map(|(_, target)| target.clone()));
-        anchors.extend(
-            self.spring
-                .vacated
-                .iter()
-                .filter(|h| covers(h, x, y))
-                .map(|h| h.path.clone()),
-        );
         SpringObservation { anchors, folder }
     }
 
@@ -262,44 +249,26 @@ impl PaneView {
     }
 
     pub(super) fn step_spring(&mut self, event: SpringEvent, cx: &mut Context<Self>) {
-        let elapsed = matches!(event, SpringEvent::Elapsed(_));
+        let opened = match &event {
+            SpringEvent::Elapsed(path) => Some(path.clone()),
+            _ => None,
+        };
         let was_flat = self.state.tree().is_none();
         let changed = self.state.spring(event);
         self.arm_spring(cx);
         if !changed {
             return;
         }
-        if elapsed {
-            self.remember_vacated();
-        }
         // Forget what only temporary peeks used.
         let state = &self.state;
-        self.spring
-            .vacated
-            .retain(|h| state.is_spring_open(&h.path));
         self.peek.card_scroll.retain(|p, _| state.is_open(p));
         self.peek.panel_scroll.retain(|p, _| state.is_open(p));
         self.keep_tiles_scroll(was_flat);
+        if let Some(path) = opened.filter(|_| self.state.view == ViewMode::List) {
+            self.reveal_spring_card(&path);
+        }
         self.pump_peeks(cx);
         cx.notify();
-    }
-
-    /// A List folder's row as painted when its card opened (see `vacated`).
-    fn remember_vacated(&mut self) {
-        if self.state.view != ViewMode::List {
-            return;
-        }
-        let Some(newest) = self.state.peek.spring.open.last().cloned() else {
-            return;
-        };
-        let row = self
-            .marquee
-            .hits
-            .borrow()
-            .iter()
-            .find(|h| h.path == newest)
-            .cloned();
-        self.spring.vacated.extend(row);
     }
 
     /// Tiles draws a plain grid without peeks and the panel layout with

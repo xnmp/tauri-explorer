@@ -267,18 +267,8 @@ pub enum Block {
     Facts(Vec<(String, Vec<String>)>),
 }
 
-/// A button's variant within its card's family.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    /// `.btn.secondary` / `.btn` / `.scm-confirm-btn`.
-    Secondary,
-    /// `.btn.primary` / `.btn-primary`.
-    Primary,
-    /// `.btn.danger` / `.scm-confirm-btn.danger`.
-    Danger,
-    /// `ConflictDialog.svelte`'s `.btn-cancel`: secondary text.
-    Quiet,
-}
+/// A button's variant within its card's family (`ui::button`).
+pub use crate::ui::button::Kind;
 
 /// A button: its element id, label, variant and what it does (besides
 /// closing the dialog, which every button does first).
@@ -341,16 +331,8 @@ impl Dialog {
     }
 }
 
-/// The button styles of one stylesheet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Buttons {
-    /// `modal.css` `.btn`.
-    Modal,
-    /// `ConflictDialog.svelte` `.btn`.
-    Conflict,
-    /// `ScmSidebarView.svelte` `.scm-confirm-btn`.
-    Scm,
-}
+/// The button styles of one stylesheet (`ui::button`).
+use crate::ui::button::Family as Buttons;
 
 /// A confirmation card's layout and type, from its stylesheet.
 struct Look {
@@ -453,146 +435,6 @@ impl Look {
         }
     }
 }
-
-/// A button's paint in its family.
-struct ButtonPaint {
-    fill: Hsla,
-    stroke: Hsla,
-    text: Hsla,
-    hover: Option<Hsla>,
-    active: Option<Hsla>,
-    /// `.btn-primary:hover { opacity: .9 }`.
-    hover_opacity: Option<f32>,
-}
-
-fn button_paint(family: Buttons, kind: Kind, base: Rgba, t: &ThemeTokens) -> ButtonPaint {
-    let c = |v: Rgba| hsla(v.over(base));
-    let white = Rgba::hex(0xffffff);
-    let clear = hsla(Rgba::with_alpha(0, 0.));
-    match (family, kind) {
-        (Buttons::Modal, Kind::Primary) => ButtonPaint {
-            fill: c(t.accent),
-            stroke: clear,
-            text: hsla(t.text_on_accent),
-            hover: Some(c(t.accent_dark)),
-            active: Some(c(t.accent_dark)),
-            hover_opacity: None,
-        },
-        // `.btn.danger`: `--system-critical`, white; hover `#a61b0f`,
-        // pressed `#8a1610`; in a dark scheme `#dc3545`, hover `#c82333`.
-        (Buttons::Modal, Kind::Danger) => ButtonPaint {
-            fill: hsla(if t.dark {
-                Rgba::hex(0xdc3545)
-            } else {
-                t.critical.over(base)
-            }),
-            stroke: clear,
-            text: hsla(white),
-            hover: Some(hsla(Rgba::hex(if t.dark { 0xc82333 } else { 0xa61b0f }))),
-            active: Some(hsla(Rgba::hex(0x8a1610))),
-            hover_opacity: None,
-        },
-        (Buttons::Modal, _) => ButtonPaint {
-            fill: c(t.control_fill),
-            stroke: c(t.control_stroke),
-            text: hsla(t.text_primary),
-            hover: Some(c(t.control_fill_secondary)),
-            active: Some(c(t.control_fill_tertiary)),
-            hover_opacity: None,
-        },
-        (Buttons::Conflict, Kind::Primary) => ButtonPaint {
-            fill: c(t.accent),
-            stroke: c(t.accent),
-            text: hsla(white),
-            hover: None,
-            active: None,
-            hover_opacity: Some(0.9),
-        },
-        (Buttons::Conflict, kind) => ButtonPaint {
-            fill: c(t.control_fill),
-            stroke: c(t.divider),
-            text: hsla(if kind == Kind::Quiet {
-                t.text_secondary
-            } else {
-                t.text_primary
-            }),
-            hover: Some(c(t.hover)),
-            active: None,
-            hover_opacity: None,
-        },
-        // `.scm-confirm-btn.danger { background: var(--system-critical,
-        // #dc2626); color: #fff; border-color: transparent }`.
-        (Buttons::Scm, Kind::Danger) => ButtonPaint {
-            fill: c(t.critical),
-            stroke: clear,
-            text: hsla(white),
-            hover: None,
-            active: None,
-            hover_opacity: None,
-        },
-        (Buttons::Scm, _) => ButtonPaint {
-            fill: c(t.card),
-            stroke: c(t.divider),
-            text: hsla(t.text_primary),
-            hover: None,
-            active: None,
-            hover_opacity: None,
-        },
-    }
-}
-
-/// A button family's box: padding (y, x), radius, text size and weight,
-/// least width and the focus outline's offset.
-struct ButtonBox {
-    py: f32,
-    px: f32,
-    radius: f32,
-    size: f32,
-    weight: FontWeight,
-    min_w: f32,
-    ring_offset: f32,
-}
-
-fn button_box(family: Buttons) -> ButtonBox {
-    match family {
-        // `min-width: 100px; padding: 8px 16px; border-radius: 8px;
-        // font: 14px/500`; `:focus-visible` 2px outline, offset 1px.
-        Buttons::Modal => ButtonBox {
-            py: 8.,
-            px: 16.,
-            radius: RADIUS_SM,
-            size: 14.,
-            weight: FontWeight::MEDIUM,
-            min_w: 100.,
-            ring_offset: 1.,
-        },
-        // `padding: 6px 16px; border-radius: 4px; font-size: 13px`.
-        Buttons::Conflict => ButtonBox {
-            py: 6.,
-            px: 16.,
-            radius: 4.,
-            size: 13.,
-            weight: FontWeight::NORMAL,
-            min_w: 0.,
-            ring_offset: 1.,
-        },
-        // `padding: 6px 14px; border-radius: var(--radius-sm); 12px`;
-        // outline offset 2px.
-        Buttons::Scm => ButtonBox {
-            py: 6.,
-            px: 14.,
-            radius: RADIUS_SM,
-            size: 12.,
-            weight: FontWeight::NORMAL,
-            min_w: 0.,
-            ring_offset: 2.,
-        },
-    }
-}
-
-/// `line-height: normal` of a `<button>` in Inter (ascent + descent over
-/// the em: 1.21).
-const BUTTON_LINE: f32 = 1.21;
 
 /// One open confirmation.
 pub struct ModalView {
@@ -1135,87 +977,21 @@ impl ModalView {
     ) -> AnyElement {
         let family = self.spec.card.look().buttons;
         let base = self.spec.card.fill_rgba(&tk.t);
-        let b = button_box(family);
         let handle = &self.buttons[i];
-        let edge = b.ring_offset + 2.;
-        let ring = crate::ui::pane::FocusRing::focus_visible(handle, window, cx).then(|| {
-            div()
-                .absolute()
-                .top(-tk.px(edge))
-                .left(-tk.px(edge))
-                .right(-tk.px(edge))
-                .bottom(-tk.px(edge))
-                .rounded(tk.px(b.radius + edge))
-                .border(tk.px(2.))
-                .border_color(tk.c(|t| t.focus_stroke))
-        });
+        let ring = crate::ui::pane::FocusRing::focus_visible(handle, window, cx)
+            .then(|| crate::ui::button::focus_ring(family, tk));
         let label = action.label.clone();
-        shell(
-            action.id,
-            family,
-            action.kind,
-            ButtonSize::Regular,
-            base,
-            tk,
-        )
-        .test_support()
-        .track_focus(handle)
-        .on_click(cx.listener(move |this, _, window, cx| this.press(i, window, cx)))
-        .child(label.clone().test_text(label))
-        .children(ring)
-        .into_any_element()
+        crate::ui::button::frame(action.id, family, action.kind, base, tk)
+            .test_support()
+            .track_focus(handle)
+            .on_click(cx.listener(move |this, _, window, cx| this.press(i, window, cx)))
+            .child(label.clone().test_text(label))
+            .children(ring)
+            .into_any_element()
     }
 }
 
-/// Which `.btn` box a button takes: `modal.css` `.btn`, or the dialog's
-/// own `.compact` (`padding: 6px 10px; font-size: 12px`, which wins over
-/// `.btn`'s on `UserReportDialog.svelte`'s buttons).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ButtonSize {
-    Regular,
-    Compact,
-}
-
-/// A button's box and paint in `family`, without a label or handlers.
-fn shell(
-    id: impl Into<ElementId>,
-    family: Buttons,
-    kind: Kind,
-    size: ButtonSize,
-    base: Rgba,
-    tk: &Tokens,
-) -> Stateful<Div> {
-    let paint = button_paint(family, kind, base, &tk.t);
-    let mut b = button_box(family);
-    if size == ButtonSize::Compact {
-        b.py = 6.;
-        b.px = 10.;
-        b.size = 12.;
-    }
-    div()
-        .id(id)
-        .relative()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .min_w(tk.px(b.min_w))
-        .py(tk.px(b.py))
-        .px(tk.px(b.px))
-        .rounded(tk.px(b.radius))
-        .border_1()
-        .border_color(paint.stroke)
-        .bg(paint.fill)
-        .text_size(tk.px(b.size))
-        .line_height(tk.px(b.size * BUTTON_LINE))
-        .font_weight(b.weight)
-        .text_color(paint.text)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .when_some(paint.hover, |d, h| d.hover(move |s| s.bg(h)))
-        .when_some(paint.hover_opacity, |d, o| d.hover(move |s| s.opacity(o)))
-        .when_some(paint.active, |d, a| d.active(move |s| s.bg(a)))
-}
+pub(crate) use crate::ui::button::Size as ButtonSize;
 
 /// A `modal.css` `.btn` in a `Card::Modal` dialog (Report Issue): `kind`
 /// is `.secondary` or `.primary`. The caller adds the label and handlers.
@@ -1225,7 +1001,7 @@ pub(crate) fn dialog_button(
     size: ButtonSize,
     tk: &Tokens,
 ) -> Stateful<Div> {
-    shell(
+    crate::ui::button::sized_frame(
         id,
         Buttons::Modal,
         kind,

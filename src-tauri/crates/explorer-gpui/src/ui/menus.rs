@@ -5,6 +5,15 @@
 //! plain-text hints, Delete in the critical colour). gpui-component's
 //! `PopupMenu` fixes its row height and container radius and opens from the
 //! keyboard at its trigger's corner, so the file list draws its own.
+//!
+//! The sidebar's and the Recycle Bin's menus draw here too (backlog
+//! `KIT-5`): the Recycle Bin's rows open the file menu's look
+//! (`ContextMenu.svelte` lists the Trash's contributed actions), the
+//! sidebar's section headers `SidebarSectionMenu.svelte`'s
+//! ([`MenuStyle::Section`]), both opened through a [`MenuHost`] where no
+//! pane holds them. Their commands are any action
+//! ([`MenuCommand::Dispatch`]), dispatched from the menu's own place in
+//! the tree, so the element that hosts the menu handles it.
 
 use gpui_kit::base::actions::{Cancel, Confirm, SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::TestTextExt as _;
@@ -114,6 +123,36 @@ pub enum MenuCommand {
     RunWithSubmenu(CommandId, Vec<MenuEntry<MenuCommand>>),
     SetListColumns(usize),
     SetTileSize(ThumbnailSize),
+    /// Dispatches this action from the menu, through the element that
+    /// hosts it (the sidebar, the Recycle Bin), not to the list's focus.
+    Dispatch(Dispatch),
+}
+
+/// An action a menu row dispatches ([`MenuCommand::Dispatch`]).
+pub struct Dispatch(pub Box<dyn Action>);
+
+impl Dispatch {
+    pub fn new(action: impl Action) -> Self {
+        Dispatch(Box::new(action))
+    }
+}
+
+impl Clone for Dispatch {
+    fn clone(&self) -> Self {
+        Dispatch(self.0.boxed_clone())
+    }
+}
+
+impl PartialEq for Dispatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.partial_eq(other.0.as_ref())
+    }
+}
+
+impl std::fmt::Debug for Dispatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Dispatch({:?})", self.0)
+    }
 }
 
 /// Runs a plugin's file-menu action on the list's selection.
@@ -156,6 +195,7 @@ impl MenuCommand {
             MenuCommand::RunWithSubmenu(id, _) => Box::new(Run(*id)),
             MenuCommand::SetListColumns(n) => Box::new(SetListColumns(*n)),
             MenuCommand::SetTileSize(size) => Box::new(SetFolderTileSize(*size)),
+            MenuCommand::Dispatch(d) => d.0.boxed_clone(),
         }
     }
 }
@@ -487,6 +527,10 @@ pub fn column_menu_entries(
 pub enum MenuStyle {
     Context,
     Columns,
+    /// `SidebarSectionMenu.svelte`'s `.section-menu`: the sidebar section
+    /// headers' menus (Bookmarks: Restore default folders; Recent: how
+    /// many to show, `RecentCountMenu.svelte`).
+    Section,
 }
 
 /// An open file-list menu. It emits [`DismissEvent`] when it closes, and
@@ -635,10 +679,24 @@ impl FileMenu {
                 if item.disabled {
                     return;
                 }
-                let action = item.command.action();
-                self.close(window, cx);
-                self.target.dispatch_action(action.as_ref(), window, cx);
+                let command = item.command.clone();
+                self.fire(&command, window, cx);
             }
+        }
+    }
+
+    /// Closes the menu and runs `command`: a [`MenuCommand::Dispatch`]
+    /// from the menu's own place in the tree (its host handles it), the
+    /// others on the list's focus.
+    fn fire(&mut self, command: &MenuCommand, window: &mut Window, cx: &mut Context<Self>) {
+        let action = command.action();
+        if let MenuCommand::Dispatch(_) = command {
+            let own = self.focus.clone();
+            own.dispatch_action(action.as_ref(), window, cx);
+            self.close(window, cx);
+        } else {
+            self.close(window, cx);
+            self.target.dispatch_action(action.as_ref(), window, cx);
         }
     }
 
@@ -757,9 +815,8 @@ impl FileMenu {
         if let MenuCommand::Submenu(_) = item.command {
             return self.open_submenu(ix, true, cx);
         }
-        let action = item.command.action();
-        self.close(window, cx);
-        self.target.dispatch_action(action.as_ref(), window, cx);
+        let command = item.command.clone();
+        self.fire(&command, window, cx);
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -792,6 +849,13 @@ struct Metrics {
     text: f32,
     line_height: f32,
     separator_mx: f32,
+    /// A row's radius.
+    item_radius: f32,
+    /// The check column before the label (`.column-menu-check`,
+    /// `.check`), or none (the context menu's check sits at the end).
+    check_lead: Option<f32>,
+    /// A section label: padding (top, x, bottom), type size, upper case.
+    label: (f32, f32, f32, f32, bool),
 }
 
 impl MenuStyle {
@@ -810,6 +874,11 @@ impl MenuStyle {
                 // the 16px glyph sets the row: 34px with its 9px padding.
                 line_height: 1.2,
                 separator_mx: 8.,
+                item_radius: 8.,
+                check_lead: None,
+                // `.menu-section-label { padding: 6px 14px 4px; 10px;
+                // uppercase }`.
+                label: (6., 14., 4., 10., true),
             },
             // `.column-menu` / `.column-menu-item`: body text.
             MenuStyle::Columns => Metrics {
@@ -822,7 +891,83 @@ impl MenuStyle {
                 text: 14.,
                 line_height: 1.2,
                 separator_mx: 6.,
+                item_radius: 8.,
+                check_lead: Some(16.),
+                label: (6., 14., 4., 10., true),
             },
+            // `.section-menu { min-width: 180px; padding: 4px;
+            // border-radius: var(--radius-md) }`, `.section-menu-item
+            // { gap: 6px; padding: 6px 10px; border-radius:
+            // var(--radius-sm); font-size: 13px }`, `.check { width: 12px }`,
+            // `.menu-label { padding: 4px 10px 2px; font-size: 11px }`.
+            MenuStyle::Section => Metrics {
+                min_width: 180.,
+                padding: 4.,
+                radius: 12.,
+                item_px: 10.,
+                item_py: 6.,
+                gap: 6.,
+                text: 13.,
+                // A `<button>`'s `line-height: normal` (Inter: 1.21).
+                line_height: 1.21,
+                separator_mx: 6.,
+                item_radius: 8.,
+                check_lead: Some(12.),
+                label: (4., 10., 2., 11., false),
+            },
+        }
+    }
+}
+
+/// A menu card's paint: fill, edge and shadow.
+pub struct MenuChrome {
+    pub fill: Hsla,
+    pub stroke: Hsla,
+    pub shadow: BoxShadow,
+    /// A row under the pointer.
+    pub hover: Hsla,
+}
+
+impl MenuStyle {
+    /// The card's paint in the theme: the flyout tint for the file menu
+    /// and the column chooser; `.section-menu`'s `--background-card`
+    /// inside a 1px `--divider` with `0 4px 16px rgba(0, 0, 0, .25)`, its
+    /// rows hovering to `--subtle-fill-secondary`.
+    pub fn chrome(self, tk: &Tokens) -> MenuChrome {
+        match self {
+            MenuStyle::Context | MenuStyle::Columns => MenuChrome {
+                fill: tk.c(|t| t.acrylic.over(t.background)),
+                stroke: tk.c(|t| t.surface_stroke.over(t.background)),
+                shadow: BoxShadow {
+                    color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
+                    offset: point(px(0.), tk.px(8.)),
+                    blur_radius: tk.px(16.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+                hover: tk.c(|t| t.hover.over(t.acrylic.over(t.background))),
+            },
+            MenuStyle::Section => MenuChrome {
+                fill: tk.c(|t| t.card.over(t.background)),
+                stroke: tk.c(|t| t.divider.over(t.card.over(t.background))),
+                shadow: BoxShadow {
+                    color: hsla(0., 0., 0., 0.25),
+                    offset: point(px(0.), tk.px(4.)),
+                    blur_radius: tk.px(16.),
+                    spread_radius: px(0.),
+                    inset: false,
+                },
+                hover: tk.c(|t| t.hover.over(t.card.over(t.background))),
+            },
+        }
+    }
+
+    /// How far inside the window edges the menu is kept: the file menu's
+    /// `fixedMenuPosition(..., 12)`, `SidebarSectionMenu`'s default 8.
+    pub fn window_margin(self) -> f32 {
+        match self {
+            MenuStyle::Section => 8.,
+            _ => 12.,
         }
     }
 }
@@ -832,14 +977,7 @@ impl Render for FileMenu {
         let tk = Tokens::get(cx);
         let m = self.style.metrics();
         let columns = self.style == MenuStyle::Columns;
-        let surface = tk.c(|t| t.acrylic.over(t.background));
-        let flyout = BoxShadow {
-            color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
-            offset: point(px(0.), tk.px(8.)),
-            blur_radius: tk.px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        };
+        let chrome = self.style.chrome(&tk);
         div()
             .id(if columns { "column-menu" } else { "popup-menu" })
             .test_support()
@@ -896,10 +1034,10 @@ impl Render for FileMenu {
             .max_w(tk.px(360.))
             .p(tk.px(m.padding))
             .rounded(tk.px(m.radius))
-            .bg(surface)
+            .bg(chrome.fill)
             .border_1()
-            .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-            .shadow(vec![flyout])
+            .border_color(chrome.stroke)
+            .shadow(vec![chrome.shadow])
             .font_family(crate::ui::theme::UI_FONT)
             .text_size(tk.px(m.text))
             .line_height(relative(m.line_height))
@@ -929,7 +1067,8 @@ impl FileMenu {
     ) -> AnyElement {
         let m = self.style.metrics();
         let columns = self.style == MenuStyle::Columns;
-        let hover = tk.c(|t| t.hover.over(t.acrylic.over(t.background)));
+        let context = self.style == MenuStyle::Context;
+        let hover = self.style.chrome(tk).hover;
         let lit = tk.c(|t| t.pressed.over(t.acrylic.over(t.background)));
         let icon_px = f32::from(tk.px(16.));
         let prefix: SharedString = match which {
@@ -950,13 +1089,18 @@ impl FileMenu {
                     .bg(tk.c(|t| t.divider))
                     .into_any_element(),
                 MenuEntry::Label(label) => {
-                    let upper = label.to_uppercase();
+                    let (pt, px_, pb, size, upper_case) = m.label;
+                    let upper = if upper_case {
+                        label.to_uppercase()
+                    } else {
+                        label.clone()
+                    };
                     div()
                         .id(rid.clone())
-                        .pt(tk.px(6.))
-                        .pb(tk.px(4.))
-                        .px(tk.px(14.))
-                        .text_size(tk.px(10.))
+                        .pt(tk.px(pt))
+                        .pb(tk.px(pb))
+                        .px(tk.px(px_))
+                        .text_size(tk.px(size))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(tk.c(|t| t.text_tertiary))
                         .child(upper.clone().test_text(upper))
@@ -978,14 +1122,12 @@ impl FileMenu {
                         .gap(tk.px(m.gap))
                         .px(tk.px(m.item_px))
                         .py(tk.px(m.item_py))
-                        .rounded(tk.px(8.))
+                        .rounded(tk.px(m.item_radius))
                         .text_color(tk.c(|_| text))
                         // `.menu-item.selected`: a checked View choice
                         // rests on the pressed fill.
                         .relative()
-                        .when((selected && columns) || (checked && !columns), |d| {
-                            d.bg(lit)
-                        })
+                        .when((selected && columns) || (checked && context), |d| d.bg(lit))
                         // `.menu-item:focus-visible`: a 2px
                         // `--focus-stroke-outer` outline at `-2px`.
                         .when(ring, |d| {
@@ -1002,8 +1144,7 @@ impl FileMenu {
                         })
                         .when_some(item.reason.clone(), |d, reason| {
                             d.tooltip(move |w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(reason.clone())
-                                    .build(w, cx)
+                                crate::ui::tooltip::Tooltip::new(reason.clone()).build(w, cx)
                             })
                         })
                         .when(!item.disabled, |d| {
@@ -1026,23 +1167,37 @@ impl FileMenu {
                                     }),
                                 )
                         })
-                        // `.column-menu-check`: a 16px accent column
-                        // before the label.
-                        .when(columns, |d| {
-                            d.child(
-                                div()
-                                    .id(("menu-check", ix))
-                                    .test_support()
-                                    .w(tk.px(16.))
-                                    .flex_none()
-                                    .flex()
-                                    .justify_center()
-                                    .text_size(tk.px(12.))
-                                    .text_color(tk.c(|t| t.accent))
-                                    .when(checked, |d| d.child("\u{2713}".test_text("\u{2713}"))),
-                            )
-                        })
-                        .when_some(item.icon.filter(|_| !columns), |d, name| {
+                        // `.column-menu-check` (16px) and `.check` (12px):
+                        // an accent column before the label of a row that
+                        // can be checked (Restore default folders has none).
+                        .when_some(
+                            m.check_lead.filter(|_| item.checked.is_some()),
+                            |d, width| {
+                                d.child(
+                                    div()
+                                        .id(("menu-check", ix))
+                                        .test_support()
+                                        .w(tk.px(width))
+                                        .flex_none()
+                                        .flex()
+                                        .justify_center()
+                                        .text_size(tk.px(12.))
+                                        .text_color(tk.c(|t| t.accent))
+                                        .when(checked && columns, |d| {
+                                            d.child("\u{2713}".test_text("\u{2713}"))
+                                        })
+                                        // `RecentCountMenu.svelte`'s 12px check
+                                        // in `--accent-text`.
+                                        .when(checked && !columns, |d| {
+                                            d.items_center().child(artwork_image(
+                                                glyph("check", tk.t.status_text.accent),
+                                                f32::from(tk.px(12.)),
+                                            ))
+                                        }),
+                                )
+                            },
+                        )
+                        .when_some(item.icon.filter(|_| m.check_lead.is_none()), |d, name| {
                             d.child(
                                 div()
                                     .id(("menu-icon", ix))
@@ -1066,7 +1221,7 @@ impl FileMenu {
                                     .child(hint.clone().test_text(hint)),
                             )
                         })
-                        .when(checked && !columns, |d| {
+                        .when(checked && m.check_lead.is_none(), |d| {
                             d.child(div().id(("menu-check", ix)).test_support().child(
                                 artwork_image(glyph("check", tk.t.accent), f32::from(tk.px(12.))),
                             ))
@@ -1129,6 +1284,73 @@ pub fn item_colors<C>(item: &MenuItem<C>, t: &ThemeTokens) -> (Rgba, Rgba) {
 /// (`getCommandShortcut`).
 pub fn hint(cx: &App) -> impl Fn(CommandId) -> Option<String> + '_ {
     move |id| actions::shortcut(cx, id).map(|keys| shortcut_label(&keys))
+}
+
+/// Holds an open [`FileMenu`] for a surface no pane owns (the sidebar):
+/// drawn where the host is rendered, so the menu's
+/// [`MenuCommand::Dispatch`] actions bubble through the host's ancestors.
+/// It closes on a choice, Escape or a press outside, and focus goes back
+/// where it was when it opened.
+#[derive(Default)]
+pub struct MenuHost {
+    open: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
+    /// Focus to return to when nothing was focused on open.
+    fallback: Option<FocusHandle>,
+}
+
+impl MenuHost {
+    /// Opens `entries` at `at` (window coordinates), replacing any menu
+    /// this host shows. `from_keyboard` lights the first item.
+    pub fn show(
+        &mut self,
+        entries: Vec<MenuEntry<MenuCommand>>,
+        style: MenuStyle,
+        at: Point<Pixels>,
+        from_keyboard: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if entries.is_empty() {
+            return;
+        }
+        // Back to where focus was, not to a menu this host replaces.
+        let target = match (&self.open, window.focused(cx)) {
+            (Some((menu, _, _)), _) => menu.read(cx).target.clone(),
+            (None, Some(focused)) => focused,
+            (None, None) => self
+                .fallback
+                .get_or_insert_with(|| cx.focus_handle())
+                .clone(),
+        };
+        let menu = cx.new(|cx| FileMenu::styled(entries, style, target, from_keyboard, cx));
+        let sub = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.open = None;
+            cx.notify();
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        self.open = Some((menu, at, sub));
+        cx.notify();
+    }
+
+    /// The open menu, if any.
+    pub fn menu(&self) -> Option<&Entity<FileMenu>> {
+        self.open.as_ref().map(|(m, _, _)| m)
+    }
+}
+
+impl Render for MenuHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        div().children(self.open.as_ref().map(|(menu, at, _)| {
+            let margin = tk.px(menu.read(cx).style.window_margin());
+            deferred(
+                gpui_kit::base::Positioner::corner(Anchor::TopLeft, *at)
+                    .margin(margin)
+                    .child(menu.clone()),
+            )
+            .with_priority(1)
+        }))
+    }
 }
 
 #[cfg(test)]

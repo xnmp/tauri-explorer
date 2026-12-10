@@ -1909,8 +1909,7 @@ impl GitGraphView {
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover_bg))
                         .tooltip(|w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("Show all references")
-                                .build(w, cx)
+                            crate::ui::tooltip::Tooltip::new("Show all references").build(w, cx)
                         })
                         .on_mouse_down(
                             MouseButton::Left,
@@ -2092,9 +2091,7 @@ impl GitGraphView {
                             } else {
                                 commit.author_name.clone().into()
                             };
-                            move |w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(who.clone()).build(w, cx)
-                            }
+                            move |w, cx| crate::ui::tooltip::Tooltip::new(who.clone()).build(w, cx)
                         })
                         .child(match image {
                             Some(image) => img(ImageSource::Render(image))
@@ -2482,8 +2479,7 @@ impl GitGraphView {
                             .when(filtered, |d| d.text_color(tk.c(|t| t.accent)))
                             .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                             .tooltip(|w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new("Filter branches")
-                                    .build(w, cx)
+                                crate::ui::tooltip::Tooltip::new("Filter branches").build(w, cx)
                             })
                             .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
                                 this.toggle_filter_bar(w, cx)
@@ -2513,8 +2509,7 @@ impl GitGraphView {
                             .text_color(white())
                             .font_weight(FontWeight::BOLD)
                             .tooltip(move |w, cx| {
-                                gpui_kit::component::tooltip::Tooltip::new(title.clone())
-                                    .build(w, cx)
+                                crate::ui::tooltip::Tooltip::new(title.clone()).build(w, cx)
                             })
                             .child(label.clone().test_text(label))
                     }))
@@ -3126,9 +3121,7 @@ fn render_status_badge(
         .text_size(tk.px(11.))
         .line_height(relative(1.5))
         .font_weight(FontWeight::MEDIUM)
-        .tooltip(move |w, cx| {
-            gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
-        })
+        .tooltip(move |w, cx| crate::ui::tooltip::Tooltip::new(title.clone()).build(w, cx))
         .child(badge.label.test_text(badge.label))
         .into_any_element()
 }

@@ -5,12 +5,12 @@
 
 use std::collections::HashMap;
 
+use crate::ui::tooltip::Tooltip;
 use explorer_core::{OsVfs, ScanMode, ScanOptions, Vfs};
 use explorer_platform::files::emptiness::directory_is_empty;
 use futures::StreamExt as _;
 use gpui_kit::base::{HandleEdge, TestTextExt as _};
 use gpui_kit::component::resize_handle;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 

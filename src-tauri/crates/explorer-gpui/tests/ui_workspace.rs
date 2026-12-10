@@ -4783,6 +4783,349 @@ fn right_clicking_back_lists_the_history_and_a_row_jumps(cx: &mut TestAppContext
     assert_eq!(path(cx, &fx), s(&alpha), "the later slots remain");
 }
 
+// ── Batch KIT-B: small menus, the Go back button and tooltips ─────────────
+
+/// The top paint at `p` (window px), if a solid one.
+fn top_solid(cx: &mut TestAppContext, fx: &Fixture, p: (f32, f32)) -> Option<gpui_kit::Hsla> {
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    match common::paint::top_paint(&quads, scale, point(p.0, p.1)) {
+        Some(common::paint::Paint::Solid(c)) => Some(c),
+        _ => None,
+    }
+}
+
+fn menu_ring(cx: &mut TestAppContext, fx: &Fixture) -> Option<Bounds<Pixels>> {
+    with_window(cx, fx, |w, _| {
+        w.try_find("menu-focus-ring").map(|e| e.bounds())
+    })
+}
+
+fn menu_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    with_window(cx, fx, |w, _| w.try_find("popup-menu").is_some())
+}
+
+/// KIT-5: the Bookmarks header opens `SidebarSectionMenu.svelte`'s
+/// `.section-menu` at the pointer, not the kit's popup: at least 180px, a
+/// 4px padding inside a 1px `--divider` edge on `--background-card`, rows
+/// 6px/10px at 13px (27.7px: a button's normal line), Restore default
+/// folders disabled while no folder is hidden. Its choice runs through the
+/// sidebar; Escape and a press outside close it and give the keys back to
+/// the list; the keyboard steps it with the visible ring.
+#[gpui_kit::test]
+fn the_bookmarks_header_opens_the_webviews_section_menu(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let header = find_bounds(cx, &fx, "side-header-Bookmarks");
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    let menu = find_bounds(cx, &fx, "popup-menu");
+    assert!(
+        near(menu.left(), header.center().x, 1.0) && near(menu.top(), header.center().y, 1.0),
+        "at the pointer: {menu:?}, header {header:?}"
+    );
+    assert!(menu.size.width >= px(180.), "180px minimum: {menu:?}");
+    let row = with_window(cx, &fx, |w, _| w.within("popup-menu").find(0usize).bounds());
+    assert!(
+        near(row.size.height, px(12. + 13. * 1.21), 1.0),
+        "6px padding around a 13px line: {row:?}"
+    );
+    assert!(
+        near(row.left(), menu.left() + px(5.), 0.5)
+            && near(row.right(), menu.right() - px(5.), 0.5),
+        "rows span the menu inside its 4px padding and 1px edge: {row:?} in {menu:?}"
+    );
+    assert_eq!(texts_in(cx, &fx, "popup-menu"), ["Restore default folders"]);
+    let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
+    let mid = f32::from(menu.center().y);
+    let card = top_solid(cx, &fx, (f32::from(menu.left()) + 3., mid));
+    assert!(
+        card.is_some_and(|c| common::paint::same(c, tk.c(|t| t.card.over(t.background)))),
+        "--background-card: {card:?}"
+    );
+    let edge = top_solid(cx, &fx, (f32::from(menu.left()) + 0.5, mid));
+    assert!(
+        edge.is_some_and(|c| {
+            common::paint::same(c, tk.c(|t| t.divider.over(t.card.over(t.background))))
+        }),
+        "--divider edge: {edge:?}"
+    );
+    // Disabled while nothing is hidden: a click runs nothing.
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+    settle(cx, &fx);
+    assert!(menu_open(cx, &fx), "a disabled row leaves the menu open");
+    assert!(menu_ring(cx, &fx).is_none(), "a pointer menu rings nothing");
+    press(cx, &fx, "escape");
+    assert!(!menu_open(cx, &fx), "Escape closes it");
+    select(cx, &fx, "no");
+    assert_eq!(
+        selected(cx, &fx),
+        ["notes.txt"],
+        "the list has the keys back"
+    );
+
+    // Hide Downloads through its row's menu, then restore it from the
+    // keyboard: Down rings the row, Enter chooses it.
+    let first_row =
+        |cx: &mut TestAppContext| texts_in(cx, &fx, "side-Bookmarks-0").into_iter().next();
+    with_window(cx, &fx, |w, cx| w.right_click("side-Bookmarks-0", cx));
+    settle(cx, &fx);
+    assert_eq!(texts_in(cx, &fx, "popup-menu"), ["Remove from Bookmarks"]);
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(0usize, cx));
+    settle(cx, &fx);
+    assert_eq!(first_row(cx).as_deref(), Some("Documents"));
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "down");
+    let row = with_window(cx, &fx, |w, _| w.within("popup-menu").find(0usize).bounds());
+    assert_eq!(menu_ring(cx, &fx), Some(row), "Down rings the first row");
+    keys(cx, &fx, "enter");
+    assert!(!menu_open(cx, &fx), "a choice closes the menu");
+    assert_eq!(first_row(cx).as_deref(), Some("Downloads"), "restored");
+
+    // A press outside closes it and chooses nothing.
+    with_window(cx, &fx, |w, cx| w.right_click("side-Bookmarks-0", cx));
+    settle(cx, &fx);
+    assert!(menu_open(cx, &fx));
+    with_window(cx, &fx, |w, cx| {
+        w.click(entry_id(&fx.root.join("zeta.md")), cx)
+    });
+    settle(cx, &fx);
+    assert!(!menu_open(cx, &fx), "an outside press closes it");
+    assert_eq!(
+        first_row(cx).as_deref(),
+        Some("Downloads"),
+        "and runs nothing"
+    );
+}
+
+/// KIT-5: `RecentCountMenu.svelte`: a "Show recent items" label in its
+/// own case (not the file menu's upper-case section label), the choices,
+/// the current one checked in the 12px check column, rows hovering to
+/// `--subtle-fill-secondary`; a choice sets `recentItemsCount`.
+#[gpui_kit::test]
+fn the_recent_header_menu_lists_the_counts_and_sets_one(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("beta/doc.txt"), "x").unwrap();
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    select(cx, &fx, "d");
+    keys(cx, &fx, "enter");
+    assert_eq!(sidebar_recent(cx), ["beta"]);
+    let current = cx.read(|cx| AppState::get(cx).settings.recent_items_count);
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Recent", cx));
+    settle(cx, &fx);
+    let choices = explorer_gpui::domain::settings::recent_count_choices(current);
+    let mut want = vec!["Show recent items".to_string()];
+    want.extend(choices.iter().map(|n| n.to_string()));
+    assert_eq!(texts_in(cx, &fx, "popup-menu"), want);
+    let check = |cx: &mut TestAppContext, ix: usize| {
+        with_window(cx, &fx, |w, _| {
+            w.within("popup-menu")
+                .try_find(("menu-check", ix))
+                .map(|e| e.bounds())
+        })
+    };
+    let lead = check(cx, 1).expect("the check column");
+    assert!(near(lead.size.width, px(12.), 0.5), "12px: {lead:?}");
+    let pick = choices.iter().position(|&n| n != current).unwrap() + 1;
+    let row = with_window(cx, &fx, |w, _| w.within("popup-menu").find(pick).bounds());
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").hover(pick, cx));
+    settle(cx, &fx);
+    let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
+    let lit = top_solid(
+        cx,
+        &fx,
+        (f32::from(row.right()) - 4., f32::from(row.center().y)),
+    );
+    assert!(
+        lit.is_some_and(|c| common::paint::same(
+            c,
+            tk.c(|t| t.hover.over(t.card.over(t.background)))
+        )),
+        "hover: {lit:?}"
+    );
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(pick, cx));
+    settle(cx, &fx);
+    assert!(!menu_open(cx, &fx));
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.recent_items_count),
+        choices[pick - 1]
+    );
+}
+
+/// KIT-7: an unreadable folder's Go back is the `.go-up-button` pill, as
+/// under an empty folder: chevron and label, 6px/14px padding, the medium
+/// radius, `--control-fill` inside `--control-stroke`; it goes back.
+#[gpui_kit::test]
+fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let gone = fx.root.join("alpha");
+    let typed = s(&gone);
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&typed, cx))
+    });
+    settle(cx, &fx);
+    fs::remove_dir(&gone).unwrap();
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.navigate(&s(&gone.join("missing")), cx))
+    });
+    settle(cx, &fx);
+    let button = found(cx, &fx, "go-back").expect("Go back on the error");
+    assert_eq!(texts_in(cx, &fx, "go-back"), ["Go back"]);
+    let height = f32::from(button.size.height);
+    assert!(
+        (12. + 13. * 1.21 + 2. - 1.0..=12. + 13. * 1.21 + 2. + 1.0).contains(&height),
+        "6px padding, a 13px line, 1px edges: {height}"
+    );
+    let tk = cx.read(explorer_gpui::ui::theme::Tokens::get);
+    // Away from the pill, so it shows its rest fill.
+    cx.update_window(fx.handle, |_, w, cx| w.hover("sidebar", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let mid = f32::from(button.center().y);
+    let fill = top_solid(cx, &fx, (f32::from(button.right()) - 4., mid));
+    assert!(
+        fill.is_some_and(|c| common::paint::same(c, tk.c(|t| t.control_fill))),
+        "--control-fill: {fill:?}"
+    );
+    let edge = top_solid(cx, &fx, (f32::from(button.right()) - 0.5, mid));
+    assert!(
+        edge.is_some_and(|c| common::paint::same(c, tk.c(|t| t.control_stroke))),
+        "--control-stroke: {edge:?}"
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.click("go-back", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root),
+        "back to where the user came from"
+    );
+}
+
+/// KIT-9: a toolbar button's tooltip is GTK's (the WebView's `title=`
+/// under WebKitGTK), not the kit's bubble: it shows after GTK's 500ms
+/// hover delay, not before; it reads the button's title on Adwaita's
+/// translucent black; the pointer leaving or a press hides it.
+#[gpui_kit::test]
+fn a_toolbar_tooltip_is_gtks_after_its_delay_and_hides_on_leave_and_press(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::tooltip::LOOK;
+    let fx = fixture(cx);
+    let shown = |cx: &mut TestAppContext| found(cx, &fx, "tooltip");
+    cx.update_window(fx.handle, |_, w, cx| w.hover("up", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    assert!(shown(cx).is_none(), "not before 500ms");
+    cx.executor().advance_clock(Duration::from_millis(150));
+    settle(cx, &fx);
+    let tip = shown(cx).expect("shown after 500ms");
+    let want = cx.read(|cx| ui::workspace::nav_tooltip(cx, CommandId::GoUp));
+    assert_eq!(texts_in(cx, &fx, "tooltip"), [want]);
+    let up = find_bounds(cx, &fx, "up");
+    assert!(
+        tip.top() >= up.center().y + px(LOOK.below),
+        "below the pointer as GTK places it: {tip:?}, button {up:?}"
+    );
+    let fill = top_solid(
+        cx,
+        &fx,
+        (f32::from(tip.left()) + 6., f32::from(tip.center().y)),
+    );
+    assert!(
+        fill.is_some_and(|c| common::paint::same(c, explorer_gpui::ui::theme::hsla(LOOK.fill))),
+        "rgba(0, 0, 0, .8): {fill:?}"
+    );
+    // The pointer leaves: hidden.
+    cx.update_window(fx.handle, |_, w, cx| w.hover("sidebar", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(shown(cx).is_none(), "leaving hides it");
+    // Back, shown again, then a press hides it.
+    cx.update_window(fx.handle, |_, w, cx| w.hover("up", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx, &fx);
+    assert!(shown(cx).is_some());
+    let at = up.center();
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_mouse_down(at, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+    settle(cx, &fx);
+    assert!(shown(cx).is_none(), "a press hides it");
+}
+
+/// The popup menu's rows as a layout surface: rows inside its 4px padding
+/// and 1px edge, their check, icon and label parts inside each row.
+fn menu_surface(cx: &mut TestAppContext, fx: &Fixture, inset: f32) -> common::layout::Surface {
+    use common::layout::{self, Axis, Rect, Role};
+    with_window(cx, fx, |w, _| {
+        let menu = Rect::of(w.find("popup-menu").bounds());
+        let content = Rect::new(
+            menu.x0 + inset,
+            menu.y0 + inset,
+            menu.x1 - inset,
+            menu.y1 - inset,
+        );
+        layout::collect(w, "popup menu", &["popup-menu"], content, Axis::Y, |id| {
+            if id.parse::<usize>().is_ok() {
+                Some(Role::Item)
+            } else if id.starts_with("menu-") {
+                Some(Role::Part)
+            } else {
+                None
+            }
+        })
+    })
+}
+
+/// KIT-5: the sidebar's section and row menus hold the layout invariants
+/// at 100% and 150%, at the pointer and against the window's bottom edge.
+#[gpui_kit::test]
+fn the_sidebar_menus_hold_the_layout_invariants(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("beta/doc.txt"), "x").unwrap();
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    select(cx, &fx, "d");
+    keys(cx, &fx, "enter");
+    assert_eq!(sidebar_recent(cx), ["beta"]);
+    for zoom in [100u32, 150] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let scale = zoom as f32 / 100.;
+        for target in [
+            "side-header-Bookmarks",
+            "side-header-Recent",
+            "side-Bookmarks-0",
+        ] {
+            with_window(cx, &fx, |w, cx| w.right_click(target, cx));
+            settle(cx, &fx);
+            assert!(menu_open(cx, &fx), "{target} at {zoom}% opens its menu");
+            let context = format!("{target} at {zoom}%");
+            let surface = menu_surface(cx, &fx, (5. * scale).floor());
+            assert!(
+                surface
+                    .nodes
+                    .iter()
+                    .any(|n| n.role == common::layout::Role::Item),
+                "{context}: rows are observed"
+            );
+            common::layout::assert_clean(&surface, &context);
+            let (menu, window) = with_window(cx, &fx, |w, _| {
+                (w.find("popup-menu").bounds(), w.viewport_size())
+            });
+            assert!(
+                menu.bottom() <= window.height && menu.right() <= window.width,
+                "{context}: inside the window: {menu:?}"
+            );
+            press(cx, &fx, "escape");
+            assert!(!menu_open(cx, &fx));
+        }
+    }
+}
+
 /// `windows-fixes.spec.ts` "Context menu in empty folder": a right-click on
 /// the empty folder's placeholder still opens the folder's menu, with New
 /// folder in it, and New folder creates one there.

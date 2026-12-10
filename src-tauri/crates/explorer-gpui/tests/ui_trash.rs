@@ -769,3 +769,124 @@ fn a_miller_column_folder_is_deleted_from_its_context_menu(cx: &mut TestAppConte
     open_bin(cx, &fx, 1);
     assert_eq!(names_in_bin(cx, &fx), ["beta"]);
 }
+
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
+    let want = gpui_kit::ElementId::from(gpui_kit::SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// KIT-5: a Recycle Bin row's menu is the file menu's drawing with the
+/// Trash's own actions (`ContextMenu.svelte` lists the contributed
+/// `trash.restore` and `trash.delete`, `state/trash-location.ts`): Restore,
+/// then Permanently Delete…, no rule between them, each with its glyph.
+/// Restore runs on the selection; Shift+F10 opens the same menu, never the
+/// file menu; a right press off the rows clears the selection and opens
+/// nothing.
+#[gpui_kit::test]
+fn a_bin_rows_menu_offers_the_trash_actions_and_restores(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = fx.root.join("notes.txt");
+    trash(cx, &fx, &notes);
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(bin_row(&entry), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Restore", "Permanently Delete\u{2026}"]
+    );
+    for ix in [0usize, 1] {
+        assert!(
+            cx.update_window(fx.handle, |_, w, _| {
+                w.within("popup-menu").try_find(("menu-icon", ix)).is_some()
+            })
+            .unwrap(),
+            "row {ix} leads with its glyph"
+        );
+    }
+    let menu = cx
+        .update_window(fx.handle, |_, w, _| w.find("popup-menu").bounds())
+        .unwrap();
+    assert!(
+        menu.size.width >= gpui_kit::px(220.),
+        "the file menu's 220px: {menu:?}"
+    );
+    // Its rows hold the layout invariants at 100% and 150%.
+    for zoom in [100u32, 150] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        cx.update_window(fx.handle, |_, w, cx| w.right_click(bin_row(&entry), cx))
+            .unwrap();
+        settle(cx, &fx);
+        let surface = cx
+            .update_window(fx.handle, |_, w, _| {
+                use common::layout::{self, Axis, Rect, Role};
+                let menu = Rect::of(w.find("popup-menu").bounds());
+                let inset = (5. * zoom as f32 / 100.).floor();
+                let content = Rect::new(
+                    menu.x0 + inset,
+                    menu.y0 + inset,
+                    menu.x1 - inset,
+                    menu.y1 - inset,
+                );
+                layout::collect(w, "bin menu", &["popup-menu"], content, Axis::Y, |id| {
+                    if id.parse::<usize>().is_ok() {
+                        Some(Role::Item)
+                    } else if id.starts_with("menu-") {
+                        Some(Role::Part)
+                    } else {
+                        None
+                    }
+                })
+            })
+            .unwrap();
+        assert_eq!(
+            surface
+                .nodes
+                .iter()
+                .filter(|n| n.role == common::layout::Role::Item)
+                .count(),
+            2,
+            "both rows observed at {zoom}%"
+        );
+        common::layout::assert_clean(&surface, &format!("bin menu at {zoom}%"));
+    }
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
+    settle(cx, &fx);
+
+    // Off the rows: the selection clears and no menu opens.
+    press(cx, &fx, "escape");
+    cx.update_window(fx.handle, |_, w, cx| w.right_click("bin-header", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(!rendered(cx, &fx, "popup-menu"), "no menu off the rows");
+    let selected = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).bin_counts().1.total()
+    });
+    assert_eq!(selected, 0, "the selection cleared");
+
+    // Shift+F10 on the selection: the bin's menu, not the file menu.
+    click(cx, &fx, bin_row(&entry));
+    keys(cx, &fx, "shift-f10");
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["Restore", "Permanently Delete\u{2026}"]
+    );
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within("popup-menu").click(0usize, cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    wait_for(cx, &fx, "the restore", |cx, fx| {
+        notes.exists() && bin_entries(cx, fx).is_empty()
+    });
+    assert!(!rendered(cx, &fx, "popup-menu"), "the choice closed it");
+}

@@ -34,7 +34,6 @@ use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::markdown;
 use crate::ui::theme::Tokens;
-use gpui_kit::component::spinner::Spinner;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -833,7 +832,7 @@ impl PreviewView {
                         .text_size(tk.px(14.))
                         .text_color(tk.c(|t| t.text_primary))
                         .tooltip(move |w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(w, cx)
+                            crate::ui::tooltip::Tooltip::new(path.clone()).build(w, cx)
                         })
                         .child(name),
                 )
@@ -2045,8 +2044,7 @@ impl PreviewView {
                         .text_color(tk.c(|t| t.text_secondary))
                         .bg(tk.c(|t| t.hover))
                         .tooltip(|w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("Exit full screen (Esc)")
-                                .build(w, cx)
+                            crate::ui::tooltip::Tooltip::new("Exit full screen (Esc)").build(w, cx)
                         })
                         .on_click(cx.listener(|this, _, w, cx| {
                             cx.stop_propagation();
@@ -2252,11 +2250,7 @@ impl PreviewView {
 
 /// `.spinner`: 20px, in the accent (`PreviewPane.svelte`).
 fn spinner(tk: &Tokens) -> impl IntoElement {
-    div().id("preview-loading").test_support().child(
-        Spinner::new()
-            .with_size(tk.px(20.))
-            .color(tk.c(|t| t.accent)),
-    )
+    crate::ui::spinner::spinner("preview-loading", crate::ui::spinner::Size::Preview, tk)
 }
 
 /// The version a remembered picture is keyed by.

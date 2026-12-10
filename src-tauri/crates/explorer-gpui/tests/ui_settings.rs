@@ -1043,6 +1043,52 @@ fn preview_font_size_is_a_slider(cx: &mut TestAppContext) {
     assert_eq!(settings_file(&fx)["previewFontSize"], Value::from(8.0));
 }
 
+/// KIT-8: the range takes WebKit's keys once a press has focused it
+/// (`RangeInputType::handleKeydownEvent`): arrows a step, Page Up/Down a
+/// tenth of the range on the step, Home/End the ends, each written to
+/// `settings.json`; its `:focus-visible` ring shows once a key is pressed.
+/// (A press inside an overlay does not reset the modality yet: KIT-B-R7.)
+#[gpui_kit::test]
+fn the_preview_font_slider_takes_webkits_keys(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "preview font");
+    let track = bounds(cx, &fx, "slider").expect("a slider");
+    let id = ElementId::from(SharedString::from("slider"));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click_at(
+            id.clone(),
+            gpui_kit::point(px(0.), track.size.height / 2.),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let size = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.preview_font_size);
+    assert_eq!(size(cx), 8.0);
+    for (key, want) in [
+        ("right", 9.0),
+        ("up", 10.0),
+        ("left", 9.0),
+        ("pageup", 11.0),
+        ("end", 24.0),
+        ("right", 24.0),
+        ("pagedown", 22.0),
+        ("home", 8.0),
+        ("down", 8.0),
+    ] {
+        keys(cx, &fx, key);
+        assert_eq!(size(cx), want, "after {key}");
+    }
+    assert!(exists(cx, &fx, "slider-focus-ring"), "a key shows the ring");
+    keys(cx, &fx, "end");
+    assert_eq!(settings_file(&fx)["previewFontSize"], Value::from(24.0));
+    assert!(texts_in(cx, &fx, "setting-preview-font-size")
+        .iter()
+        .any(|t| t.ends_with("(24px)")));
+    assert_eq!(overlay(cx, &fx), Some("settings"), "keys stay in the range");
+}
+
 /// RM-25: every row the WebView's Settings offers appears, rows for
 /// features this shell has not ported included, each wired to its key in
 /// the shared `settings.json`.

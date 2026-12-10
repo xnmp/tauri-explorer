@@ -7,7 +7,6 @@ use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -746,7 +745,7 @@ impl Picker {
                         .opacity(if selected { 1.0 } else { 0.0 })
                         .group_hover("picker-row", |s| s.opacity(1.0))
                         .tooltip(|w, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new(
+                            crate::ui::tooltip::Tooltip::new(
                                 "Downvote \u{2014} lowers this result's ranking. Not permanent: it recovers if you open it again. (Ctrl+Delete)",
                             )
                             .build(w, cx)
@@ -1064,11 +1063,11 @@ impl Render for Picker {
                                                 .child(text.clone().test_text(text)),
                                         )
                                     })
-                                    .child(
-                                        Spinner::new()
-                                            .with_size(tk.px(16.))
-                                            .color(tk.c(|t| t.accent)),
-                                    )
+                                    .child(crate::ui::spinner::spinner(
+                                        "quick-open-spinner",
+                                        crate::ui::spinner::Size::Search,
+                                        &tk,
+                                    ))
                             })),
                     )
                     .when(recent, |d| {

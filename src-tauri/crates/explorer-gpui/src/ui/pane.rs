@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::ui::tooltip::Tooltip;
 use edit_field::{EditField, FieldLook};
 use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
 use futures::StreamExt as _;
@@ -13,7 +14,6 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::component::menu::ShowContextMenu;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -2868,6 +2868,10 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The Recycle Bin's rows are no files: its own menu (`KIT-5`).
+        if self.in_bin() {
+            return self.open_bin_menu(at, from_keyboard, window, cx);
+        }
         let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
         let target = self.focus.clone();
         let ring = from_keyboard || FocusRing::shown(self.client, cx);
@@ -4599,20 +4603,7 @@ impl PaneView {
                         .text_size(tk.px(12.))
                         .child(SharedString::from(b.clone()).test_text(b))
                 }))
-                .when(back, |d| {
-                    d.child(
-                        gpui_kit::component::button::Button::new("go-back")
-                            .label("Go back")
-                            .small()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.state.can_go_back() {
-                                    this.back(cx)
-                                } else {
-                                    this.up(cx)
-                                }
-                            })),
-                    )
-                })
+                .when(back, |d| d.child(self.go_back_button(tk, cx)))
                 .into_any_element()
         };
         if let Some(err) = self.state.error() {
@@ -4651,15 +4642,6 @@ impl PaneView {
                 r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M8 16C8 13.7909 9.79086 12 12 12H19.1716C19.702 12 20.2107 12.2107 20.5858 12.5858L23 15H36C38.2091 15 40 16.7909 40 19V34C40 36.2091 38.2091 38 36 38H12C9.79086 38 8 36.2091 8 34V16Z" stroke="{ink}" stroke-width="2" opacity="0.3"/><path d="M20 27H28" stroke="{ink}" stroke-width="2" stroke-linecap="round" opacity="0.5"/></svg>"#
             ),
         };
-        let text = crate::ui::icons::rgb_hex(tk.t.text_primary.over(tk.t.background));
-        let chevron = crate::ui::icons::Artwork::Markup {
-            key: format!("go-back-chevron:{text}"),
-            svg: format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8L10 13" stroke="{text}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
-            ),
-        };
-        // `.go-up-button:hover`: `--subtle-fill-secondary`.
-        let hover = tk.c(|t| t.hover);
         div()
             .id("empty-state")
             .test_support()
@@ -4678,38 +4660,22 @@ impl PaneView {
                     .text_size(tk.px(14.))
                     .child("This folder is empty".test_text("This folder is empty")),
             )
-            .child(
-                div()
-                    .id("go-back")
-                    .test_support()
-                    .mt(tk.px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(6.))
-                    .px(tk.px(14.))
-                    .py(tk.px(6.))
-                    .border_1()
-                    .border_color(tk.c(|t| t.control_stroke))
-                    .rounded(tk.px(12.))
-                    .bg(tk.c(|t| t.control_fill))
-                    .text_color(tk.c(|t| t.text_primary))
-                    .text_size(tk.px(13.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .child(crate::ui::icons::artwork_image(
-                        chevron,
-                        (14. * tk.scale).round(),
-                    ))
-                    .child("Go back")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.state.can_go_back() {
-                            this.back(cx)
-                        } else {
-                            this.up(cx)
-                        }
-                    })),
-            )
+            .child(self.go_back_button(tk, cx))
             .into_any_element()
+    }
+
+    /// `.go-up-button` (`ui::button::go_up`, `KIT-7`): back to the folder
+    /// the user came from, else up (`explorer.goBack()`, C:f08a28e79).
+    fn go_back_button(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::button::go_up("go-back", tk)
+            .test_support()
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.state.can_go_back() {
+                    this.back(cx)
+                } else {
+                    this.up(cx)
+                }
+            }))
     }
 }
 
@@ -5107,6 +5073,8 @@ impl Render for PaneView {
             .size_full()
             .relative()
             .on_key_down(cx.listener(Self::key_down))
+            // The Recycle Bin's menu dispatches from the pane's menu layer.
+            .on_action(cx.listener(|this, a: &BinAction, w, cx| this.bin_action(a, w, cx)))
             // Pointer and wheel input take the scroll position over from a
             // keyboard reveal (`L:trace-virtual-viewport`).
             .capture_any_mouse_down(

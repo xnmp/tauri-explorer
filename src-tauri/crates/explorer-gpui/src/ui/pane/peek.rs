@@ -6,10 +6,10 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::ui::tooltip::Tooltip;
 use explorer_core::{OsVfs, ScanOptions, Vfs};
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

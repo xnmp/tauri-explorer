@@ -961,7 +961,7 @@ impl Render for ReportView {
                                         .when(!enabled, |b| b.opacity(0.5))
                                         .when(!self.clipboard_available, |b| {
                                             b.tooltip(|w, cx| {
-                                                gpui_kit::component::tooltip::Tooltip::new(
+                                                crate::ui::tooltip::Tooltip::new(
                                                     "No image or copied file in clipboard",
                                                 )
                                                 .build(w, cx)

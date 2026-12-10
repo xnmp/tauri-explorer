@@ -1,0 +1,294 @@
+//! The shell's buttons, drawn from the WebView's button CSS (#2022, backlog
+//! `KIT-7`): one [`Family`] per stylesheet, one [`Kind`] per variant
+//! inside it. [`paint`] is a state's colours, read from the theme's tokens;
+//! [`metrics`] is the family's box; [`frame`] draws both onto an element
+//! the caller finishes (label, click, focus). The confirmation dialogs
+//! (`ui/modal.rs`) and the file list's Go back pills (`ui/pane.rs`) draw
+//! through it; the kit's `Button` appears nowhere. Measured values and
+//! their sources: `docs/gpui-polish-spec.md` § "Buttons, spinner, slider,
+//! tooltips and small menus".
+
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::domain::theme::{Rgba, ThemeTokens};
+use crate::ui::theme::{hsla, Tokens};
+
+/// One WebView button stylesheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Family {
+    /// `modal.css` `.modal-card .btn`.
+    Modal,
+    /// `ConflictDialog.svelte` `.btn`.
+    Conflict,
+    /// `ScmSidebarView.svelte` `.scm-confirm-btn`.
+    Scm,
+    /// `FileList.svelte` `.go-up-button`: the Go back pill under an empty
+    /// folder, an unavailable drive or a failed listing.
+    GoUp,
+}
+
+/// A button's variant within its family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// `.btn.secondary` / `.btn` / `.scm-confirm-btn` / `.go-up-button`.
+    Secondary,
+    /// `.btn.primary` / `.btn-primary`.
+    Primary,
+    /// `.btn.danger` / `.scm-confirm-btn.danger`.
+    Danger,
+    /// `ConflictDialog.svelte`'s `.btn-cancel`: secondary text.
+    Quiet,
+}
+
+/// A button's paint: at rest, hovered and pressed.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Paint {
+    pub fill: Hsla,
+    pub stroke: Hsla,
+    pub text: Hsla,
+    pub hover: Option<Hsla>,
+    pub active: Option<Hsla>,
+    /// `.btn-primary:hover { opacity: .9 }`.
+    pub hover_opacity: Option<f32>,
+}
+
+/// The paint of `kind` in `family`, its translucent tokens composited over
+/// `base` (the surface the button sits on).
+pub fn paint(family: Family, kind: Kind, base: Rgba, t: &ThemeTokens) -> Paint {
+    let c = |v: Rgba| hsla(v.over(base));
+    let white = Rgba::hex(0xffffff);
+    let clear = hsla(Rgba::with_alpha(0, 0.));
+    match (family, kind) {
+        (Family::Modal, Kind::Primary) => Paint {
+            fill: c(t.accent),
+            stroke: clear,
+            text: hsla(t.text_on_accent),
+            hover: Some(c(t.accent_dark)),
+            active: Some(c(t.accent_dark)),
+            hover_opacity: None,
+        },
+        // `.btn.danger`: `--system-critical`, white; hover `#a61b0f`,
+        // pressed `#8a1610`; in a dark scheme `#dc3545`, hover `#c82333`.
+        (Family::Modal, Kind::Danger) => Paint {
+            fill: hsla(if t.dark {
+                Rgba::hex(0xdc3545)
+            } else {
+                t.critical.over(base)
+            }),
+            stroke: clear,
+            text: hsla(white),
+            hover: Some(hsla(Rgba::hex(if t.dark { 0xc82333 } else { 0xa61b0f }))),
+            active: Some(hsla(Rgba::hex(0x8a1610))),
+            hover_opacity: None,
+        },
+        (Family::Modal, _) => Paint {
+            fill: c(t.control_fill),
+            stroke: c(t.control_stroke),
+            text: hsla(t.text_primary),
+            hover: Some(c(t.control_fill_secondary)),
+            active: Some(c(t.control_fill_tertiary)),
+            hover_opacity: None,
+        },
+        (Family::Conflict, Kind::Primary) => Paint {
+            fill: c(t.accent),
+            stroke: c(t.accent),
+            text: hsla(white),
+            hover: None,
+            active: None,
+            hover_opacity: Some(0.9),
+        },
+        (Family::Conflict, kind) => Paint {
+            fill: c(t.control_fill),
+            stroke: c(t.divider),
+            text: hsla(if kind == Kind::Quiet {
+                t.text_secondary
+            } else {
+                t.text_primary
+            }),
+            hover: Some(c(t.hover)),
+            active: None,
+            hover_opacity: None,
+        },
+        // `.scm-confirm-btn.danger { background: var(--system-critical,
+        // #dc2626); color: #fff; border-color: transparent }`.
+        (Family::Scm, Kind::Danger) => Paint {
+            fill: c(t.critical),
+            stroke: clear,
+            text: hsla(white),
+            hover: None,
+            active: None,
+            hover_opacity: None,
+        },
+        (Family::Scm, _) => Paint {
+            fill: c(t.card),
+            stroke: c(t.divider),
+            text: hsla(t.text_primary),
+            hover: None,
+            active: None,
+            hover_opacity: None,
+        },
+        // `.go-up-button`: `--control-fill` inside a 1px `--control-stroke`,
+        // `--text-primary`; `:hover` `--subtle-fill-secondary` (the theme's
+        // hover fill, not the control's own secondary fill). No `:active`.
+        (Family::GoUp, _) => Paint {
+            fill: hsla(t.control_fill),
+            stroke: hsla(t.control_stroke),
+            text: hsla(t.text_primary),
+            hover: Some(hsla(t.hover)),
+            active: None,
+            hover_opacity: None,
+        },
+    }
+}
+
+/// A family's box (CSS px).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metrics {
+    pub py: f32,
+    pub px: f32,
+    pub radius: f32,
+    pub size: f32,
+    pub weight: FontWeight,
+    pub min_w: f32,
+    /// The gap between a leading glyph and the label.
+    pub gap: f32,
+    /// The `:focus-visible` outline's offset (2px wide); negative is inset.
+    pub ring_offset: f32,
+}
+
+/// `--radius-sm` / `--radius-md` (`+page.svelte`).
+const RADIUS_SM: f32 = 8.;
+const RADIUS_MD: f32 = 12.;
+
+/// `line-height: normal` of a `<button>` in Inter (ascent + descent over
+/// the em: 1.21).
+pub const LINE: f32 = 1.21;
+
+pub fn metrics(family: Family) -> Metrics {
+    match family {
+        // `min-width: 100px; padding: 8px 16px; border-radius: 8px;
+        // font: 14px/500; gap: var(--spacing-sm)`; `:focus-visible` 2px
+        // outline, offset 1px.
+        Family::Modal => Metrics {
+            py: 8.,
+            px: 16.,
+            radius: RADIUS_SM,
+            size: 14.,
+            weight: FontWeight::MEDIUM,
+            min_w: 100.,
+            gap: 8.,
+            ring_offset: 1.,
+        },
+        // `padding: 6px 16px; border-radius: 4px; font-size: 13px`.
+        Family::Conflict => Metrics {
+            py: 6.,
+            px: 16.,
+            radius: 4.,
+            size: 13.,
+            weight: FontWeight::NORMAL,
+            min_w: 0.,
+            gap: 6.,
+            ring_offset: 1.,
+        },
+        // `padding: 6px 14px; border-radius: var(--radius-sm); 12px`;
+        // outline offset 2px.
+        Family::Scm => Metrics {
+            py: 6.,
+            px: 14.,
+            radius: RADIUS_SM,
+            size: 12.,
+            weight: FontWeight::NORMAL,
+            min_w: 0.,
+            gap: 6.,
+            ring_offset: 2.,
+        },
+        // `display: inline-flex; gap: 6px; padding: 6px 14px;
+        // border-radius: var(--radius-md); font-size: 13px`; no focus rule
+        // of its own, so the page's `:focus-visible` (2px, offset -2px).
+        Family::GoUp => Metrics {
+            py: 6.,
+            px: 14.,
+            radius: RADIUS_MD,
+            size: 13.,
+            weight: FontWeight::NORMAL,
+            min_w: 0.,
+            gap: 6.,
+            ring_offset: -2.,
+        },
+    }
+}
+
+/// A button's frame: `id`, its family's box and `kind`'s paint over
+/// `base`, hover and press, ready for a label, a click and a focus handle.
+pub fn frame(
+    id: impl Into<ElementId>,
+    family: Family,
+    kind: Kind,
+    base: Rgba,
+    tk: &Tokens,
+) -> Stateful<Div> {
+    let p = paint(family, kind, base, &tk.t);
+    let m = metrics(family);
+    div()
+        .id(id)
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(tk.px(m.gap))
+        .min_w(tk.px(m.min_w))
+        .py(tk.px(m.py))
+        .px(tk.px(m.px))
+        .rounded(tk.px(m.radius))
+        .border_1()
+        .border_color(p.stroke)
+        .bg(p.fill)
+        .text_size(tk.px(m.size))
+        .line_height(tk.px(m.size * LINE))
+        .font_weight(m.weight)
+        .text_color(p.text)
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .when_some(p.hover, |d, h| d.hover(move |s| s.bg(h)))
+        .when_some(p.hover_opacity, |d, o| d.hover(move |s| s.opacity(o)))
+        .when_some(p.active, |d, a| d.active(move |s| s.bg(a)))
+}
+
+/// The `:focus-visible` outline of `family`'s button: 2px of
+/// `--focus-stroke-outer` at the family's offset, following its radius.
+pub fn focus_ring(family: Family, tk: &Tokens) -> Stateful<Div> {
+    let m = metrics(family);
+    let edge = m.ring_offset + 2.;
+    div()
+        .id("button-focus-ring")
+        .absolute()
+        .top(-tk.px(edge))
+        .left(-tk.px(edge))
+        .right(-tk.px(edge))
+        .bottom(-tk.px(edge))
+        .rounded(tk.px((m.radius + edge).max(0.)))
+        .border(tk.px(2.))
+        .border_color(tk.c(|t| t.focus_stroke))
+}
+
+/// `FileList.svelte`'s `.go-up-button` (`KIT-7`): a 14px left chevron and
+/// "Go back" (the `M10 3L5 8L10 13` path at 1.5px), 6px apart, 8px below
+/// what precedes it. The caller adds the click.
+pub fn go_up(id: impl Into<ElementId>, tk: &Tokens) -> Stateful<Div> {
+    let text = crate::ui::icons::rgb_hex(tk.t.text_primary.over(tk.t.background));
+    let chevron = crate::ui::icons::Artwork::Markup {
+        key: format!("go-back-chevron:{text}"),
+        svg: format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8L10 13" stroke="{text}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        ),
+    };
+    frame(id, Family::GoUp, Kind::Secondary, tk.t.background, tk)
+        .mt(tk.px(8.))
+        .child(crate::ui::icons::artwork_image(
+            chevron,
+            (14. * tk.scale).round(),
+        ))
+        .child(gpui_kit::base::TestTextExt::test_text("Go back", "Go back"))
+}

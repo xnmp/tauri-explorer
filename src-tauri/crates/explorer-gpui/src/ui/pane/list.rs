@@ -686,7 +686,7 @@ impl PaneView {
             .text_color(tk.c(|t| t.text_secondary))
             .cursor_pointer()
             .hover(move |s| s.bg(hover).text_color(primary))
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(title).build(w, cx))
+            .tooltip(move |w, cx| crate::ui::tooltip::Tooltip::new(title).build(w, cx))
             // The button, not the row under it, takes the press.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(label.clone().test_text(label))

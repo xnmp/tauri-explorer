@@ -1206,9 +1206,7 @@ impl Render for TerminalPanel {
             .cursor_pointer()
             .text_color(tk.c(|t| t.text_secondary))
             .hover(|s| s.bg(tk.c(|t| t.hover)))
-            .tooltip(|w, cx| {
-                gpui_kit::component::tooltip::Tooltip::new("Hide terminal").build(w, cx)
-            })
+            .tooltip(|w, cx| crate::ui::tooltip::Tooltip::new("Hide terminal").build(w, cx))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Hide)))
             .child(crate::ui::icons::artwork_image(
                 crate::ui::icons::glyph("terminal-hide", tk.t.text_secondary),

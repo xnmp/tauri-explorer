@@ -522,6 +522,14 @@ scene("rename-tiles-typed-zoomed", "Tiles rename mid-edit at 150%",
       steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
              ("type", "hylian-crest"), ("wait", 0.8)],
       notes="RN: as rename-tiles-typed, scaled: one line, a box about 36px tall, centred on the tile.")
+# TXT-R1: a run of spaces where the first row fills hangs past the box's
+# edge (`<textarea>` `white-space: pre-wrap`); 'from' starts the second row.
+scene("rename-tiles-hanging-spaces", "Tiles rename with spaces at a full row",
+      steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+             ("type", "summer holiday photos" + " " * 20 + "from the lake"), ("wait", 0.8)],
+      notes="TXT-R1: two rows, 'summer holiday photos' (the spaces hang past the right edge, "
+            "the row centred by its glyphs) and 'from the lake.md'; no row starts with spaces "
+            "and 'photos' is not taken down.")
 scene("rename-list-typed", "List rename mid-edit",
       steps=view("list") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
              ("type", "hylian-crest"), ("wait", 0.8)],

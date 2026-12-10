@@ -49,6 +49,9 @@ impl EditField {
                 // `.tile-rename { text-align: center }`: each wrapped row
                 // centred on its own (the vendored kit's row alignment).
                 state.set_row_align(Some(TextAlign::Center), cx);
+                // A `<textarea>` is `white-space: pre-wrap`: spaces ending a
+                // row hang past the box's edge (TXT-R1).
+                state.set_hanging_spaces(true, cx);
                 // `overflow: hidden`: the box grows to its text and never
                 // scrolls, so it draws no scrollbar (the editor's own
                 // would flash a thumb whenever a wrap lands a frame before

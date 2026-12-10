@@ -429,6 +429,13 @@ impl DisplayMap {
         self.rebuild_fold_projection();
     }
 
+    /// explorer-gpui patch: spaces ending a wrapped row hang past the wrap
+    /// width (CSS `white-space: pre-wrap`) instead of counting toward it.
+    pub fn set_hanging_spaces(&mut self, hang: bool, cx: &mut App) {
+        self.wrap_map.set_hanging_spaces(hang, cx);
+        self.rebuild_fold_projection();
+    }
+
     /// Set the wrapping indent for continuation lines.
     pub fn set_wrapping_indent(&mut self, wrapping_indent: WrappingIndent, cx: &mut App) {
         self.wrap_map.set_wrapping_indent(wrapping_indent, cx);

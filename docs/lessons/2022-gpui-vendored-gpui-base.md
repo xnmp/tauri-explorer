@@ -44,3 +44,12 @@ field its own placeholder colour (`::placeholder`, `KIT-A-R2`). Gotchas:
   a public wrapper over the private mouse-down handler) keeps Shift, drag
   and double-click as on the text; recomputing an offset in the shell
   would not (`TXT-R2`).
+- **An input's plain text does not wrap through gpui-pre's `LineWrapper`.**
+  gpui-base has its own break search (`measured_wrap_ranges` in
+  `editor/display_map/text_wrapper.rs`, with monospace and summed-width
+  shortcuts); `LineWrapper::wrap_line` runs only for lines carrying inline
+  elements. Both counted a break's trailing spaces toward the row, so a
+  space typed at a full row took the word down. CSS `pre-wrap` hangs them:
+  measure each candidate up to its trimmed end. Gate it per input
+  (`set_hanging_spaces`) and skip the whole-line shortcuts when it is on,
+  since they compare widths that include the spaces (`TXT-R1`).

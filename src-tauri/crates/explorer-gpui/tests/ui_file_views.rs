@@ -1636,6 +1636,74 @@ fn a_tiles_rename_centres_every_line_and_a_click_lands_on_its_glyph(cx: &mut Tes
     }
 }
 
+/// TXT-R1: the Tiles box is a `<textarea>` (`white-space: pre-wrap`), whose
+/// spaces at the end of a row hang past its edge: a space typed after a
+/// word that just fills the row neither wraps that word down nor starts
+/// the next row with spaces, and the next word starts the next row. The
+/// row stays centred by its glyphs (RN-R1), at both zooms.
+#[gpui_kit::test]
+fn a_space_typed_at_a_full_tiles_rename_row_hangs(cx: &mut TestAppContext) {
+    for zoom in [100f64, 150.] {
+        let fx = crest_fixture(cx, zoom);
+        run(cx, &fx, CommandId::ViewTiles);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "summer ");
+        // A word of narrow glyphs grows until it no longer fits beside
+        // "summer ", then gives one back: the row is full to within one
+        // glyph narrower than a space.
+        let mut full = String::from("summer ");
+        loop {
+            type_text(cx, &fx, "i");
+            full.push('i');
+            if edit_lines(cx, &p).len() > 1 {
+                break;
+            }
+            assert!(full.len() < 200, "{zoom}%: the word never wrapped");
+        }
+        keys(cx, &fx, "backspace");
+        full.pop();
+        assert_eq!(
+            edit_lines(cx, &p),
+            vec![full.clone()],
+            "{zoom}%: one full row"
+        );
+        let width = |cx: &mut TestAppContext, at: usize| {
+            p.read_with(cx, |p, cx| p.edit_range_bounds(at..at + 1, cx))
+                .expect("laid out")
+                .size
+                .width
+        };
+        let narrow = width(cx, full.len() - 1);
+        type_text(cx, &fx, " ");
+        assert!(
+            width(cx, full.len()) >= narrow,
+            "{zoom}%: the setup needs a space at least as wide as 'i'"
+        );
+        assert_eq!(
+            edit_lines(cx, &p),
+            vec![format!("{full} ")],
+            "{zoom}%: the space hangs; the word stays on its row"
+        );
+        type_text(cx, &fx, "  next");
+        assert_eq!(
+            edit_lines(cx, &p),
+            vec![format!("{full}   "), "next".to_string()],
+            "{zoom}%: the spaces hang; the next row starts with the word"
+        );
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        for (i, (l, r)) in drawn_line_spans(cx, &p).into_iter().enumerate() {
+            assert!(
+                near((l + r) / 2., box_.center().x, 1.0),
+                "{zoom}%, row {i}: {l:?}..{r:?} centred in {box_:?}"
+            );
+        }
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// TXT-R2: the Tiles box is the WebView's `<textarea>`, whose 1px edge and
 /// 2px 6px padding are its own: a press there places the caret at the
 /// nearest place in the text (the start of the row beside a left-padding

@@ -533,6 +533,8 @@ pub struct InputBaseState<M: InputModeKind> {
     // that cannot carry a per-field placeholder colour.
     pub(super) row_align: Option<TextAlign>,
     pub(super) placeholder_color: Option<Hsla>,
+    // explorer-gpui patch: spaces ending a wrapped row hang (`pre-wrap`).
+    pub(super) hang_spaces: bool,
     pub(super) masked: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
@@ -866,6 +868,8 @@ impl<M: InputModeKind> InputBaseState<M> {
             .on_layout_changed(self.soft_wrap.then_some(wrap_width), cx);
         self.display_map
             .set_wrapping_indent(self.wrapping_indent, cx);
+        // explorer-gpui patch: spaces ending a wrapped row hang.
+        self.display_map.set_hanging_spaces(self.hang_spaces, cx);
         self.sync_font_spans(cx);
         self.display_map.ensure_text_prepared(&self.text, cx);
     }
@@ -953,11 +957,39 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
+    /// explorer-gpui patch: spaces (and tabs) ending a wrapped row hang past
+    /// the wrap width, as CSS's `white-space: pre-wrap` (a `<textarea>`'s)
+    /// hangs them, instead of counting toward it: a space typed after a word
+    /// that fills its row neither takes the word down nor starts the next
+    /// row. Off by default: other text wraps as upstream. Lines carrying
+    /// inline elements keep upstream's wrapper.
+    pub fn set_hanging_spaces(&mut self, hang: bool, cx: &mut Context<Self>) {
+        if self.hang_spaces != hang {
+            self.hang_spaces = hang;
+            self.display_map.set_hanging_spaces(hang, cx);
+            cx.notify();
+        }
+    }
+
     /// explorer-gpui patch: the placeholder's colour, or `None` for the
     /// editor style's muted colour. Like [`Self::set_editor_style`], this
     /// does not notify, so it can be called while rendering.
     pub fn set_placeholder_color(&mut self, color: Option<Hsla>) {
         self.placeholder_color = color;
+    }
+
+    /// explorer-gpui patch: a press that a frame drawn around the editor
+    /// took (its padding or edge), handled exactly as a press on the text
+    /// at `event.position`: the caret goes to the nearest place, Shift
+    /// extends, a drag selects, more clicks select a word or line. The
+    /// caller moves the position into the editor's visible text area.
+    pub fn press(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.on_mouse_down(event, window, cx);
     }
 
     /// explorer-gpui patch: the colour the placeholder is painted in (as of
@@ -1096,6 +1128,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             text_align: TextAlign::Left,
             row_align: None,
             placeholder_color: None,
+            hang_spaces: false,
             masked: false,
             clean_on_escape: false,
             submit_on_enter: false,

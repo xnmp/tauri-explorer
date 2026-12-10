@@ -292,11 +292,15 @@ fn clipboard(cx: &mut TestAppContext) -> Option<Vec<PathBuf>> {
 }
 
 /// Rows inside `container` span it, and their control columns line up.
+/// Rows span `container` and their controls end at one right edge; with
+/// `same_width`, the controls also share a width (a column of their own).
+/// Settings rows do not: each control keeps its own width (KIT-B-R9).
 fn assert_rows_span_and_align(
     cx: &mut TestAppContext,
     fx: &Fixture,
     container: &str,
     rows: &[(String, String)],
+    same_width: bool,
 ) {
     let outer = bounds(cx, fx, container).expect("container rendered");
     let mut right_edges = Vec::new();
@@ -323,7 +327,7 @@ fn assert_rows_span_and_align(
         "control columns align: {right_edges:?}"
     );
     assert!(
-        widths.windows(2).all(|w| (w[0] - w[1]).abs() < px(1.)),
+        !same_width || widths.windows(2).all(|w| (w[0] - w[1]).abs() < px(1.)),
         "control columns share a width: {widths:?}"
     );
 }
@@ -900,7 +904,7 @@ fn settings_rows_span_the_dialog_and_controls_align(cx: &mut TestAppContext) {
     .iter()
     .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
     .collect();
-    assert_rows_span_and_align(cx, &fx, "settings-body", &rows);
+    assert_rows_span_and_align(cx, &fx, "settings-body", &rows, false);
     let card = bounds(cx, &fx, "settings").unwrap();
     let window = cx
         .update_window(fx.handle, |_, w, _| w.viewport_size())
@@ -983,6 +987,7 @@ fn a_dropdown_closes_on_escape_or_an_outside_click_without_choosing(cx: &mut Tes
             "setting-default-view".into(),
             "setting-control-default-view".into(),
         )],
+        false,
     );
 }
 
@@ -1206,6 +1211,7 @@ fn the_webview_only_rows_appear_and_store_their_settings(cx: &mut TestAppContext
         .iter()
         .map(|id| (format!("setting-{id}"), format!("setting-control-{id}")))
         .collect::<Vec<_>>(),
+        false,
     );
 }
 
@@ -1620,7 +1626,7 @@ fn settings_links_to_the_editor_and_editor_rows_align(cx: &mut TestAppContext) {
     .iter()
     .map(|k| (format!("kb-row-{k}"), format!("kb-controls-{k}")))
     .collect();
-    assert_rows_span_and_align(cx, &fx, "kb-list", &rows);
+    assert_rows_span_and_align(cx, &fx, "kb-list", &rows, true);
 }
 
 // ── Cheatsheet ────────────────────────────────────────────────────────────
@@ -2446,4 +2452,154 @@ fn the_line_editing_list_rows_span_it_and_their_recorders_line_up(cx: &mut TestA
         keys(cx, &fx, "escape escape");
         assert_eq!(overlay(cx, &fx), None);
     }
+}
+
+/// The widths of the texts painted inside `id` (window px).
+fn text_widths_in(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<(String, Pixels)> {
+    let want = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| (t.text().to_string(), t.bounds().size.width))
+            .collect()
+    })
+    .unwrap()
+}
+
+/// KIT-B-R9 (`SettingRow.svelte:38-56`): a row is a flex line, label and
+/// description on the left (`.setting-info`, `min-width: 0`, no width of
+/// its own), the control at its own width at the right end
+/// (`justify-content: space-between`, no gap): a switch 44px
+/// (`.toggle { flex: 0 0 44px }`), a range 140px (`.range-input`), a text
+/// field 160px (`.text-input`), a `<select>` as wide as its widest option
+/// plus its 12px/28px padding. So the description runs right up to the
+/// control and wraps there, not at a fixed control column; the rows hold
+/// the layout invariants at each window width and zoom.
+#[gpui_kit::test]
+fn settings_descriptions_run_to_their_controls_at_every_width_and_zoom(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    // (row, the control's own width in design px, if fixed by its CSS).
+    let rows: [(&str, Option<f32>); 8] = [
+        ("theme", None),
+        ("thumbnail-size", None),
+        ("show-sidebar", Some(44.)),
+        ("warm-window", Some(44.)),
+        ("default-pane-layout", None),
+        ("recent-items", None),
+        ("preview-font-size", Some(140.)),
+        ("ffmpeg-path", Some(160.)),
+    ];
+    for zoom in [100u32, 140] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        let z = zoom as f32 / 100.;
+        for width in [700f32, 1200., 1920.] {
+            VisualTestContext::from_window(fx.handle, cx)
+                .simulate_resize(size(px(width), px(900.)));
+            settle(cx, &fx);
+            let context = format!("{width}px at {zoom}%");
+            for (id, own) in rows {
+                let row = bounds(cx, &fx, &format!("setting-{id}")).expect(id);
+                let info = bounds(cx, &fx, &format!("setting-{id}-info")).expect(id);
+                let control = bounds(cx, &fx, &format!("setting-control-{id}")).expect(id);
+                assert!(
+                    (control.right() - row.right()).abs() < px(1.),
+                    "{context}: {id}'s control ends the row: {control:?} in {row:?}"
+                );
+                assert!(
+                    (info.left() - row.left()).abs() < px(1.)
+                        && (info.right() - control.left()).abs() < px(1.),
+                    "{context}: {id}'s description runs to its control: {info:?}, {control:?}"
+                );
+                if let Some(own) = own {
+                    assert!(
+                        (control.size.width - px(own * z)).abs() < px(1.),
+                        "{context}: {id}'s control is its own {own}px: {control:?}"
+                    );
+                }
+            }
+            let surface = cx
+                .update_window(fx.handle, |_, w, _| {
+                    let body = w.find("settings-body").bounds();
+                    layout::collect(
+                        w,
+                        "settings-body",
+                        &["settings-body"],
+                        Rect::of(body),
+                        Axis::Y,
+                        |el| {
+                            let row = |suffix: &str| {
+                                rows.iter()
+                                    .any(|(id, _)| el == format!("setting-{id}{suffix}"))
+                            };
+                            if row("") {
+                                Some(Role::Item)
+                            } else if row("-info")
+                                || rows
+                                    .iter()
+                                    .any(|(id, _)| el == format!("setting-control-{id}"))
+                            {
+                                Some(Role::Part)
+                            } else {
+                                None
+                            }
+                        },
+                    )
+                })
+                .unwrap();
+            layout::assert_clean(&surface, &context);
+        }
+    }
+    // A `<select>` is as wide as its widest option, whichever is chosen:
+    // Thumbnail Size shows "Medium" and fits "Extra Large".
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
+    settle(cx, &fx);
+    let trigger = bounds(cx, &fx, "setting-select-thumbnail-size").expect("the select");
+    click(cx, &fx, "setting-select-thumbnail-size");
+    let widest = text_widths_in(cx, &fx, "setting-options-thumbnail-size")
+        .into_iter()
+        .map(|(_, w)| w)
+        .fold(px(0.), |a, b| a.max(b));
+    assert!(widest > px(0.), "the options are listed");
+    assert!(
+        trigger.size.width + px(1.) >= widest + px(12. + 28. + 2.),
+        "the select fits its widest option ({widest:?}): {trigger:?}"
+    );
+    keys(cx, &fx, "escape");
+}
+
+/// KIT-B-R9 / RM-27: the WebView's Settings card has no footer: its
+/// `.dialog-content` scrolls to the card's bottom edge
+/// (`SettingsDialog.svelte`: `.dialog-content { flex: 1; overflow-y: auto }`),
+/// and it has no Reset All Settings control (its store's `reset()` has no
+/// caller). The shell's Reset All Settings stays, at the end of the
+/// scrolled rows rather than in a pinned footer, and like the rows it is
+/// not shown while the filter matches only some settings.
+#[gpui_kit::test]
+fn reset_all_settings_scrolls_with_the_rows_and_no_footer_is_pinned(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    let card = bounds(cx, &fx, "settings").expect("the card");
+    let body = bounds(cx, &fx, "settings-body").expect("the rows");
+    assert!(
+        card.bottom() - body.bottom() < px(2.),
+        "the rows run to the card's bottom edge: {body:?} in {card:?}"
+    );
+    let reset = bounds(cx, &fx, "settings-reset-all").expect("the reset");
+    let last = bounds(cx, &fx, "settings-open-keybindings").expect("the last section");
+    assert!(
+        reset.top() >= last.bottom(),
+        "after the last section: {reset:?} under {last:?}"
+    );
+    // Scrolled to, it confirms as before.
+    click(cx, &fx, "settings-reset-all");
+    assert!(exists(cx, &fx, "confirm-ok"), "asks first");
+    click(cx, &fx, "confirm-cancel");
+    filter_settings(cx, &fx, "theme");
+    assert!(
+        !exists(cx, &fx, "settings-reset-all"),
+        "a filtered list shows only what matches"
+    );
 }

@@ -1636,6 +1636,159 @@ fn a_tiles_rename_centres_every_line_and_a_click_lands_on_its_glyph(cx: &mut Tes
     }
 }
 
+/// TXT-R1: the Tiles box is a `<textarea>` (`white-space: pre-wrap`), whose
+/// spaces at the end of a row hang past its edge: a space typed after a
+/// word that just fills the row neither wraps that word down nor starts
+/// the next row with spaces, and the next word starts the next row. The
+/// row stays centred by its glyphs (RN-R1), at both zooms.
+#[gpui_kit::test]
+fn a_space_typed_at_a_full_tiles_rename_row_hangs(cx: &mut TestAppContext) {
+    for zoom in [100f64, 150.] {
+        let fx = crest_fixture(cx, zoom);
+        run(cx, &fx, CommandId::ViewTiles);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "summer ");
+        // A word of narrow glyphs grows until it no longer fits beside
+        // "summer ", then gives one back: the row is full to within one
+        // glyph narrower than a space.
+        let mut full = String::from("summer ");
+        loop {
+            type_text(cx, &fx, "i");
+            full.push('i');
+            if edit_lines(cx, &p).len() > 1 {
+                break;
+            }
+            assert!(full.len() < 200, "{zoom}%: the word never wrapped");
+        }
+        keys(cx, &fx, "backspace");
+        full.pop();
+        assert_eq!(
+            edit_lines(cx, &p),
+            vec![full.clone()],
+            "{zoom}%: one full row"
+        );
+        let width = |cx: &mut TestAppContext, at: usize| {
+            p.read_with(cx, |p, cx| p.edit_range_bounds(at..at + 1, cx))
+                .expect("laid out")
+                .size
+                .width
+        };
+        let narrow = width(cx, full.len() - 1);
+        type_text(cx, &fx, " ");
+        assert!(
+            width(cx, full.len()) >= narrow,
+            "{zoom}%: the setup needs a space at least as wide as 'i'"
+        );
+        assert_eq!(
+            edit_lines(cx, &p),
+            vec![format!("{full} ")],
+            "{zoom}%: the space hangs; the word stays on its row"
+        );
+        type_text(cx, &fx, "  next");
+        assert_eq!(
+            edit_lines(cx, &p),
+            vec![format!("{full}   "), "next".to_string()],
+            "{zoom}%: the spaces hang; the next row starts with the word"
+        );
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        for (i, (l, r)) in drawn_line_spans(cx, &p).into_iter().enumerate() {
+            assert!(
+                near((l + r) / 2., box_.center().x, 1.0),
+                "{zoom}%, row {i}: {l:?}..{r:?} centred in {box_:?}"
+            );
+        }
+        keys(cx, &fx, "escape");
+    }
+}
+
+/// TXT-R2: the Tiles box is the WebView's `<textarea>`, whose 1px edge and
+/// 2px 6px padding are its own: a press there places the caret at the
+/// nearest place in the text (the start of the row beside a left-padding
+/// press, the glyph under a top- or bottom-padding press, the end of the
+/// row beside a right-padding press), at both zooms. The Details and List
+/// box (`<input>`, the same padding) does the same.
+#[gpui_kit::test]
+fn a_press_in_the_rename_boxs_padding_places_the_caret(cx: &mut TestAppContext) {
+    for zoom in [100f64, 150.] {
+        let fx = crest_fixture(cx, zoom);
+        let z = zoom as f32 / 100.;
+        run(cx, &fx, CommandId::ViewTiles);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        keys(cx, &fx, "ctrl-a");
+        let text = "summer holiday photos from the old lake house.png";
+        type_text(cx, &fx, text);
+        let lines = edit_lines(cx, &p);
+        assert!(lines.len() >= 2, "it wraps: {lines:?}");
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        let glyph = |cx: &mut TestAppContext, at: usize| {
+            p.read_with(cx, |p, cx| p.edit_range_bounds(at..at + 1, cx))
+                .expect("laid out")
+        };
+        let caret = |cx: &mut TestAppContext| p.read_with(cx, |p, cx| p.edit_selection(cx));
+        let row2 = lines[0].len();
+        let (first_row, second_row) = (glyph(cx, 0).center().y, glyph(cx, row2).center().y);
+        // The left padding beside the second row: that row's start.
+        click(cx, &fx, point(box_.left() + px(4. * z), second_row));
+        assert_eq!(caret(cx), Some(row2..row2), "{zoom}%: left padding");
+        // The top padding over a glyph of the first row: before it.
+        let g = glyph(cx, 3);
+        click(
+            cx,
+            &fx,
+            point(g.left() + g.size.width / 4., box_.top() + px(2. * z)),
+        );
+        assert_eq!(caret(cx), Some(3..3), "{zoom}%: top padding");
+        // The right padding beside the last row: its end.
+        let last_row = glyph(cx, text.len() - 1).center().y;
+        click(cx, &fx, point(box_.right() - px(4. * z), last_row));
+        assert_eq!(
+            caret(cx),
+            Some(text.len()..text.len()),
+            "{zoom}%: right padding"
+        );
+        // The bottom padding under a glyph of the last row: before it.
+        let at = text.len() - 2;
+        let g = glyph(cx, at);
+        click(
+            cx,
+            &fx,
+            point(g.left() + g.size.width / 4., box_.bottom() - px(2. * z)),
+        );
+        assert_eq!(caret(cx), Some(at..at), "{zoom}%: bottom padding");
+        // The edge itself is the box's too.
+        click(cx, &fx, point(box_.left() + px(0.5 * z), first_row));
+        assert_eq!(caret(cx), Some(0..0), "{zoom}%: the edge");
+        assert_eq!(
+            draft(cx, &p).as_deref(),
+            Some(text),
+            "{zoom}%: still editing"
+        );
+        keys(cx, &fx, "escape");
+
+        // Details: the one-line box's padding is the field's too.
+        run(cx, &fx, CommandId::ViewDetails);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        click(cx, &fx, point(box_.left() + px(4. * z), box_.center().y));
+        assert_eq!(caret(cx), Some(0..0), "{zoom}%: Details, left padding");
+        let end = "hylian-crest.png".len();
+        click(cx, &fx, point(box_.right() - px(3. * z), box_.center().y));
+        assert_eq!(
+            p.read_with(cx, |p, cx| p.edit_selection(cx)),
+            Some(end..end),
+            "{zoom}%: Details, right padding"
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// A:181: a rename kept across a switch into Tiles changes to the wrapping
 /// box with its draft and the keyboard, and back again.
 #[gpui_kit::test]

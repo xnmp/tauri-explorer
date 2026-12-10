@@ -522,6 +522,14 @@ scene("rename-tiles-typed-zoomed", "Tiles rename mid-edit at 150%",
       steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
              ("type", "hylian-crest"), ("wait", 0.8)],
       notes="RN: as rename-tiles-typed, scaled: one line, a box about 36px tall, centred on the tile.")
+# TXT-R1: a run of spaces where the first row fills hangs past the box's
+# edge (`<textarea>` `white-space: pre-wrap`); 'from' starts the second row.
+scene("rename-tiles-hanging-spaces", "Tiles rename with spaces at a full row",
+      steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+             ("type", "summer holiday photos" + " " * 20 + "from the lake"), ("wait", 0.8)],
+      notes="TXT-R1: two rows, 'summer holiday photos' (the spaces hang past the right edge, "
+            "the row centred by its glyphs) and 'from the lake.md'; no row starts with spaces "
+            "and 'photos' is not taken down.")
 scene("rename-list-typed", "List rename mid-edit",
       steps=view("list") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
              ("type", "hylian-crest"), ("wait", 0.8)],
@@ -646,6 +654,14 @@ scene("settings-slider", "Settings: Preview font size slider",
       steps=[("key", "ctrl+comma"), ("wait", 1.5), ("type", "preview font"), ("wait", 1.5)],
       notes="KIT-8: the 140px .range-input as WebKitGTK draws it: 20px white thumb with a 1px ring, "
             "4px track, --accent fill to the thumb.")
+# TXT-R3: the empty prompt of each bare input in its CSS ::placeholder colour.
+for _cmd, _tag, _colour in (("Search in Files", "content-search", "--text-tertiary (query and result filter)"),
+                            ("Keyboard Shortcuts", "keybindings", "--text-tertiary"),
+                            ("Plugins", "plugins-dialog", "WebKit's darkGray #a9a9a9 (.plugins-search sets none)"),
+                            ("Switch Theme...", "theme-picker", "WebKit's darkGray #a9a9a9 (.search-input sets none)")):
+    scene(f"placeholder-{_tag}", f"{_cmd}: the empty prompt",
+          steps=palette(_cmd) + [("wait", 1.0)],
+          notes=f"TXT-R3: the empty field's placeholder in {_colour}.")
 scene("tooltip-hover", "Toolbar tooltip on the Up button", settings=KIT_B,
       steps=[("pointer", "move", "295", "21"), ("wait", 1.2)],
       notes="KIT-9: GTK 3 Adwaita tooltip (libgtk-3 3.24.32): rgba(0,0,0,.8) fill, 1px rgba(255,255,255,.1) "

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{h_resizable, resizable_panel, v_resizable, Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -36,6 +36,7 @@ use crate::ui::actions::{self, Run, WORKSPACE};
 use crate::ui::app_state::AppState;
 use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
+use crate::ui::field;
 use crate::ui::keybindings::KeybindingsView;
 use crate::ui::layout;
 use crate::ui::pane::{PaneEvent, PaneView};
@@ -3027,12 +3028,21 @@ impl WorkspaceView {
         let shown = AppState::get(cx).settings.nav_bar_buttons;
         let filter = self.filter.as_ref().filter(|_| active);
         let address = self.address.as_ref().filter(|_| active);
-        let center: AnyElement = if let Some((input, _)) = filter {
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .gap_2()
+        // `FilterBar.svelte`: a 220px pill after the address bar, which
+        // stays (`NavigationBar.svelte` renders both).
+        let primary = tk.c(|t| t.text_primary);
+        let filter_pill: Option<AnyElement> = filter.map(|(input, _)| {
+            let focused = input.read(cx).focus_handle(cx).is_focused(window);
+            let has_text = !input.read(cx).value().is_empty();
+            let chrome =
+                field::pill_chrome((tk.t.address_bar, tk.t.address_bar_stroke), focused, &tk.t);
+            // `flex-shrink: 0` in the CSS, which paints past a pane
+            // narrower than the pill; here it gives way instead, once the
+            // breadcrumbs are gone.
+            field::pill("filter-bar", field::FILTER_PILL, chrome, tk)
+                .flex_shrink(1.)
+                .w(tk.px(field::FILTER_WIDTH))
+                .gap(tk.px(field::FILTER_GAP))
                 .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
                     let m = &e.keystroke.modifiers;
                     if crate::domain::ai_filter::is_ai_filter_key(
@@ -3053,30 +3063,78 @@ impl WorkspaceView {
                         cx.stop_propagation();
                     }
                 }))
-                .child(Icon::new(IconName::Search).with_size(tk.px(14.)))
-                .child(Input::new(input).small().cleanable(true))
-                .children(self.ai_filter_line(cx).map(|line| {
-                    div()
-                        .id("filter-ai-status")
-                        .test_support()
-                        .flex_none()
-                        .max_w(tk.px(320.))
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .whitespace_nowrap()
-                        .text_size(tk.px(12.))
-                        .text_color(tk.c(|t| t.text_tertiary))
-                        .child(line.clone().test_text(line))
-                }))
+                .child(
+                    Icon::new(IconName::Search)
+                        .with_size(tk.px(14.))
+                        .text_color(tk.c(|t| t.text_tertiary)),
+                )
+                .child(div().flex_1().min_w_0().child(field::pill_input(input, tk)))
+                // `.filter-clear`, shown once there is text: closes the bar.
+                .when(has_text, |d| {
+                    d.child(
+                        div()
+                            .id("filter-clear")
+                            .test_support()
+                            .flex_none()
+                            .size(tk.px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(tk.px(8.))
+                            .text_color(tk.c(|t| t.text_tertiary))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover).text_color(primary))
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.close_filter(cx);
+                                this.focus_active(w, cx);
+                            }))
+                            .child(Icon::new(IconName::Close).with_size(tk.px(12.))),
+                    )
+                })
+                .test_support()
                 .into_any_element()
-        } else if let Some((input, _)) = address {
-            div()
+        });
+        // The AI filter's status line, beside the pill.
+        let filter_status = filter.and_then(|_| {
+            self.ai_filter_line(cx).map(|line| {
+                div()
+                    .id("filter-ai-status")
+                    .test_support()
+                    .flex_none()
+                    .max_w(tk.px(320.))
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .text_size(tk.px(12.))
+                    .text_color(tk.c(|t| t.text_tertiary))
+                    .child(line.clone().test_text(line))
+                    .into_any_element()
+            })
+        });
+        let center: AnyElement = if let Some((input, _)) = address {
+            // `.breadcrumbs-container.editing`: the address bar's own pill
+            // (the layout's height, radius and padding) around a
+            // transparent `.path-input`, accent-edged while focused.
+            let ab = &lt.address_bar;
+            let rest = (
+                ab.fill.unwrap_or(tk.t.address_bar),
+                ab.border.map_or(tk.t.address_bar_stroke, |b| b.color),
+            );
+            let focused = input.read(cx).focus_handle(cx).is_focused(window);
+            let chrome = field::pill_chrome(rest, focused, &tk.t);
+            let pill_box = field::PillBox {
+                height: ab.height,
+                radius: ab.radius,
+                pad_x: ab.pad_x,
+            };
+            field::pill("address-bar-edit", pill_box, chrome, tk)
                 .flex_1()
-                .relative()
+                .when(ab.mono, |d| d.font_family(theme::mono_font(cx)))
                 .key_context(tab_keys::FIELD)
                 .on_action(cx.listener(Self::address_tab))
                 .capture_key_down(cx.listener(Self::address_key))
-                .child(Input::new(input).small().cleanable(false))
+                .child(div().flex_1().min_w_0().child(field::pill_input(input, tk)))
                 .when(!self.suggestions.is_empty(), |d| {
                     d.child(deferred(
                         anchored().snap_to_window_with_margin(px(8.)).child(
@@ -3111,6 +3169,7 @@ impl WorkspaceView {
                         ),
                     ))
                 })
+                .test_support()
                 .into_any_element()
         } else {
             let (anchor, crumbs) = paths::breadcrumbs(&path, Some(&home));
@@ -3367,6 +3426,8 @@ impl WorkspaceView {
                 )
             })
             .child(center)
+            .children(filter_pill)
+            .children(filter_status)
             .into_any_element()
     }
 

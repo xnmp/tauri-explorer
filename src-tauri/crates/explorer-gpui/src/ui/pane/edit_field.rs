@@ -13,6 +13,8 @@ use gpui_kit::component::input::{
 use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
+use crate::ui::field::{Field, TextField};
+
 pub(super) enum EditField {
     Line(Entity<InputState>),
     Wrap(Entity<TextareaState>),
@@ -133,8 +135,14 @@ impl EditField {
     /// The field in `look`.
     pub fn element(&self, look: FieldLook) -> AnyElement {
         match (self, look) {
-            (EditField::Line(e), FieldLook::Framed) => {
-                Input::new(e).small().cleanable(false).into_any_element()
+            // `.new-folder-input` (`InlineNewFolder.svelte:253-276`): the
+            // shared field frame, accent-edged, red on an invalid name.
+            (EditField::Line(e), FieldLook::Framed { invalid, centred }) => {
+                TextField::new("new-folder-input", Field::NewFolder, e)
+                    .invalid(invalid)
+                    .centred(centred)
+                    .w_full()
+                    .into_any_element()
             }
             // One line `line` tall, whatever line the input's text asks
             // for (its own 1.25rem): the box is the WebView's height.
@@ -204,8 +212,9 @@ const WRAP_RESERVE: f32 = 10.0;
 /// How the field is drawn.
 #[derive(Clone, Copy)]
 pub(super) enum FieldLook {
-    /// The create row's input look.
-    Framed,
+    /// The create row's input (`.new-folder-input`): red-edged when
+    /// `invalid`, its text centred in Tiles (`.tile-new-folder-input`).
+    Framed { invalid: bool, centred: bool },
     /// Plain (`appearance(false)`) inside the rename box, which draws the
     /// edge: one line `line` tall in `text`-sized type.
     Plain { line: Pixels, text: Pixels },

@@ -1269,7 +1269,9 @@ pub(crate) fn dropdown<V: 'static>(
                     .border_1()
                     .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
                     .shadow_lg()
-                    .on_mouse_down_out(cx.listener(move |this, _, _, cx| close(this, cx)))
+                    .on_mouse_down_out(crate::ui::modal::outside_press(
+                        cx.listener(move |this, _, _, cx| close(this, cx)),
+                    ))
                     .children(options.into_iter().enumerate().map(
                         |(ix, (id, label, selected))| {
                             let pick = pick.clone();

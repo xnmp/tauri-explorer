@@ -1168,6 +1168,8 @@ impl Render for ReportView {
                 .overflow_hidden()
                 // `.modal-card.user-report-dialog`.
                 .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Modal, &tk))
+                // A release on the card is not a click on the backdrop.
+                .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()

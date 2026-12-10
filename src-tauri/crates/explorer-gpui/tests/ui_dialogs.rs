@@ -513,3 +513,209 @@ fn dialogs_keep_long_names_inside_the_card_at_every_width_and_zoom(cx: &mut Test
         }
     }
 }
+
+fn mouse(cx: &mut TestAppContext, fx: &Fixture, down: Point<Pixels>, up: Point<Pixels>) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: down,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: up,
+                pressed_button: Some(gpui_kit::MouseButton::Left),
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+        w.dispatch_event(
+            gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: up,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, fx);
+}
+
+fn palette_opens(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    keys(cx, fx, "ctrl-shift-p");
+    fx.ws.read_with(cx, |ws, _| ws.picker().is_some())
+}
+
+/// A focus handle the test owns, focused in the window: an opener the
+/// test can drop (a context menu that closed meanwhile).
+fn focus_opener(cx: &mut TestAppContext, fx: &Fixture) -> gpui_kit::FocusHandle {
+    let h = with_window(cx, fx, |w, cx| {
+        let h = cx.focus_handle();
+        w.focus(&h, cx);
+        h
+    });
+    settle(cx, fx);
+    h
+}
+
+/// `Modal.svelte`'s overlay covers the window: a press on it never reaches
+/// a context menu under it. And when the surface that had focus at open is
+/// gone by the time the dialog closes, focus does not fall to nothing
+/// (where no window binding runs) but to the active pane, so the palette's
+/// key still works.
+#[gpui_kit::test]
+fn the_backdrop_covers_a_menu_and_a_gone_opener_falls_back_to_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    with_window(cx, &fx, |w, cx| pane.update(cx, |p, cx| p.focus(w, cx)));
+    settle(cx, &fx);
+    let id = format!("entry-{}", s(&fx.root.join("notes.txt")));
+    with_window(cx, &fx, |w, cx| w.right_click(id, cx));
+    settle(cx, &fx);
+    assert!(shown(cx, &fx, "popup-menu"), "the context menu opened");
+    let answers = open_conflict(cx, &fx, 0);
+    press_at(cx, &fx, Point::new(px(5.), px(5.)));
+    assert!(
+        shown(cx, &fx, "popup-menu"),
+        "a press on the backdrop does not reach the menu under it"
+    );
+    keys(cx, &fx, "escape");
+    assert_eq!(*answers.borrow(), [Answer::Cancel]);
+    assert!(
+        with_window(cx, &fx, |w, cx| w.focused(cx).is_some()),
+        "focus came back somewhere"
+    );
+
+    let opener = focus_opener(cx, &fx);
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    drop(opener);
+    settle(cx, &fx);
+    keys(cx, &fx, "escape");
+    assert_eq!(*ran.borrow(), 0);
+    assert!(!is_open(cx, &fx));
+    assert!(
+        with_window(cx, &fx, |w, cx| pane.read(cx).holds_focus(w, cx)),
+        "the opener is gone: focus falls back to the active pane"
+    );
+    assert!(palette_opens(cx, &fx), "window bindings still run");
+}
+
+/// A lower confirmation closed while another sits above it (its transfer
+/// was cancelled): the one above was opened from it, so it inherits where
+/// focus goes back to.
+#[gpui_kit::test]
+fn closing_a_lower_confirmation_hands_its_opener_up(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let opener = focus_opener(cx, &fx);
+    let spec = dialogs::conflict_dialog(&conflict(0), 0, Rc::new(|_| {}));
+    let lower = with_window(cx, &fx, |w, cx| modal::open(spec, w, cx));
+    settle(cx, &fx);
+    open_delete(cx, &fx, &file("a.txt"), false);
+    with_window(cx, &fx, |w, cx| modal::close(lower, w, cx));
+    settle(cx, &fx);
+    assert!(is_open(cx, &fx), "the top one stays");
+    keys(cx, &fx, "escape");
+    assert!(!is_open(cx, &fx));
+    assert!(
+        with_window(cx, &fx, |w, _| opener.is_focused(w)),
+        "focus returns to where the lower one was opened from"
+    );
+}
+
+/// `Modal.svelte` dismisses on a click whose press and release are both on
+/// the backdrop: a drag from the backdrop onto the card, or from the card
+/// onto the backdrop, keeps the dialog.
+#[gpui_kit::test]
+fn a_drag_between_backdrop_and_card_does_not_dismiss(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    let card = with_window(cx, &fx, |w, _| w.find("delete-dialog").bounds());
+    let corner = Point::new(px(5.), px(5.));
+    mouse(cx, &fx, corner, card.center());
+    assert!(is_open(cx, &fx), "backdrop to card keeps it");
+    mouse(cx, &fx, card.center(), corner);
+    assert!(is_open(cx, &fx), "card to backdrop keeps it");
+    mouse(cx, &fx, corner, corner);
+    assert!(!is_open(cx, &fx), "a click on the backdrop closes");
+    assert_eq!(*ran.borrow(), 0);
+}
+
+fn named_conflict(name: &str) -> Conflict {
+    Conflict {
+        file_name: name.into(),
+        source_path: format!("/src/{name}"),
+        ..conflict(0)
+    }
+}
+
+/// `conflict-resolver.svelte.ts` queues prompts first in, first out: the
+/// first is shown, the next once it is answered.
+#[gpui_kit::test]
+fn concurrent_conflict_prompts_answer_in_arrival_order(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (tx1, mut rx1) = futures::channel::oneshot::channel();
+    let (tx2, mut rx2) = futures::channel::oneshot::channel();
+    with_window(cx, &fx, |w, cx| {
+        dialogs::ask_conflict(&named_conflict("first.pdf"), tx1, w, cx);
+        dialogs::ask_conflict(&named_conflict("second.pdf"), tx2, w, cx);
+    });
+    settle(cx, &fx);
+    assert_eq!(
+        texts_in(cx, &fx, "conflict-dialog")[1],
+        "first.pdf already exists in this folder."
+    );
+    with_window(cx, &fx, |w, cx| w.click("conflict-skip", cx));
+    settle(cx, &fx);
+    assert_eq!(rx1.try_recv().unwrap(), Some(Answer::Skip { all: false }));
+    assert_eq!(
+        texts_in(cx, &fx, "conflict-dialog")[1],
+        "second.pdf already exists in this folder."
+    );
+    keys(cx, &fx, "tab enter");
+    assert!(!is_open(cx, &fx));
+    assert!(rx2.try_recv().unwrap().is_some(), "the second was answered");
+}
+
+/// `focusOwnedSurface`: focus moved out of an open dialog by other code
+/// comes back to it, so Escape and Enter still reach it.
+#[gpui_kit::test]
+fn focus_moved_out_of_a_dialog_comes_back(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Focus and blur reach their listeners only in an active window.
+    with_window(cx, &fx, |w, _| w.activate_window());
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    with_window(cx, &fx, |w, cx| pane.update(cx, |p, cx| p.focus(w, cx)));
+    settle(cx, &fx);
+    keys(cx, &fx, "escape");
+    assert!(!is_open(cx, &fx), "Escape still dismisses");
+    assert_eq!(*ran.borrow(), 0);
+
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    with_window(cx, &fx, |w, cx| w.blur(cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "enter");
+    assert_eq!(*ran.borrow(), 1, "Enter still confirms");
+
+    // Moved while the window was in the background: taken back when it
+    // comes to the front.
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, cx| pane.update(cx, |p, cx| p.focus(w, cx)));
+    settle(cx, &fx);
+    with_window(cx, &fx, |w, _| w.activate_window());
+    settle(cx, &fx);
+    keys(cx, &fx, "escape");
+    assert!(!is_open(cx, &fx), "Escape dismisses after coming back");
+    assert_eq!(*ran.borrow(), 0);
+}

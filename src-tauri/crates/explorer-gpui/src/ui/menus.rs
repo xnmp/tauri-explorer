@@ -837,17 +837,19 @@ impl Render for FileMenu {
                     this.close_submenu(cx);
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, e: &MouseDownEvent, w, cx| {
-                // A press in the open submenu is inside the menu.
-                let in_submenu = this.sub_row.is_some()
-                    && this
-                        .submenu_bounds
-                        .get()
-                        .is_some_and(|b| b.contains(&e.position));
-                if !in_submenu {
-                    this.close(w, cx)
-                }
-            }))
+            .on_mouse_down_out(crate::ui::modal::outside_press(cx.listener(
+                |this, e: &MouseDownEvent, w, cx| {
+                    // A press in the open submenu is inside the menu.
+                    let in_submenu = this.sub_row.is_some()
+                        && this
+                            .submenu_bounds
+                            .get()
+                            .is_some_and(|b| b.contains(&e.position));
+                    if !in_submenu {
+                        this.close(w, cx)
+                    }
+                },
+            )))
             .occlude()
             .flex()
             .flex_col()

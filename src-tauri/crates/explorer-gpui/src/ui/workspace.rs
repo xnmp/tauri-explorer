@@ -300,6 +300,20 @@ impl WorkspaceView {
         // This window's file history and session lifetime end with it.
         let client = crate::ui::mutations::session(window, cx).client;
         let me = cx.entity().downgrade();
+        // A dialog whose opener is gone gives focus back to the active pane.
+        crate::ui::modal::set_default_focus(
+            window,
+            std::rc::Rc::new({
+                let me = me.clone();
+                move |window, cx| {
+                    me.update(cx, |ws, cx| {
+                        ws.focus_active_as(FocusReturn::Restore, window, cx)
+                    })
+                    .ok();
+                }
+            }),
+            cx,
+        );
         cx.global_mut::<AppState>().workspaces.insert(client, me);
         AppState::register_window(client, window.window_handle(), cx);
         // Whichever comes first: the window closing, or the view's release

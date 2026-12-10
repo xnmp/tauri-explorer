@@ -14,9 +14,11 @@
 //! - [`open`] / [`close`]: a confirmation built from a [`Dialog`] (data),
 //!   kept per window on a stack above everything else and drawn by the
 //!   workspace ([`top`]). Only the top one is drawn and owns input, as
-//!   `Modal.svelte` suspends the ones under it.
+//!   `Modal.svelte` suspends the ones under it. Conflict prompts
+//!   ([`open_queued`]) wait their turn instead, first in, first out
+//!   (`conflict-resolver.svelte.ts`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
 use gpui_kit::base::TestTextExt as _;
@@ -163,7 +165,10 @@ impl Card {
 }
 
 /// The dimmed full-window layer an overlay dialog sits on (`Modal.svelte`:
-/// black at 30%, 50% when dark, centred); a press on it closes.
+/// black at 30%, 50% when dark, centred); a click on it closes: press and
+/// release both on the backdrop (`event.target === event.currentTarget`),
+/// so a drag to or from the card keeps it. Its card must occlude
+/// ([`card`]) so a release on the card is not on the backdrop.
 pub(crate) fn backdrop<V: 'static>(
     id: &'static str,
     cx: &mut Context<V>,
@@ -177,10 +182,11 @@ pub(crate) fn backdrop<V: 'static>(
         .items_center()
         .bg(modal_backdrop(Tokens::get(cx).t.dark))
         .occlude()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| close(this, cx)),
-        )
+        .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
+            if !e.is_keyboard() {
+                close(this, cx)
+            }
+        }))
 }
 
 /// Paints `el` as a `look` card: radius, fill, 1px stroke and shadow.
@@ -195,8 +201,8 @@ pub(crate) fn paint<E: Styled>(el: E, look: Card, tk: &Tokens) -> E {
 }
 
 /// An overlay dialog's card, `width` wide (at most 90% of the window and
-/// 85% of its height), painted as `look`. Stops presses from reaching the
-/// backdrop.
+/// 85% of its height), painted as `look`. Occludes the backdrop, so a
+/// press or release on the card is not a click on it.
 pub(crate) fn card(id: &'static str, width: f32, look: Card, tk: &Tokens) -> Stateful<Div> {
     paint(
         div()
@@ -210,7 +216,23 @@ pub(crate) fn card(id: &'static str, width: f32, look: Card, tk: &Tokens) -> Sta
         tk,
     )
     .overflow_hidden()
+    .occlude()
     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+}
+
+/// Wraps an `on_mouse_down_out` listener of a surface that a confirmation
+/// can cover (a menu, a dropdown): `Modal.svelte`'s overlay covers the
+/// window, so a press on it is not a press outside the menu under it.
+/// GPUI runs every capture-phase listener from back to front, so the
+/// backdrop's `occlude` cannot stop it.
+pub(crate) fn outside_press(
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    move |e, window, cx| {
+        if !is_open(window, cx) {
+            listener(e, window, cx)
+        }
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -580,6 +602,9 @@ pub struct ModalView {
     focus: FocusHandle,
     /// One per button, Tab stops.
     buttons: Vec<FocusHandle>,
+    /// Take focus back when other code moves it out, or moved it while
+    /// the window was inactive ([`ModalView::reclaim`]).
+    _reclaim: Vec<Subscription>,
 }
 
 /// Names an open confirmation for [`close`].
@@ -590,13 +615,31 @@ struct Entry {
     view: Entity<ModalView>,
     /// Where focus was when it opened; it returns there on close.
     previous: Option<WeakFocusHandle>,
+    /// A conflict prompt: those after it wait in [`Stack::waiting`].
+    queued: bool,
 }
 
-/// Every window's open confirmations, bottom to top.
+/// One window's confirmations.
+#[derive(Default)]
+struct Stack {
+    /// Bottom to top; the top one is drawn.
+    shown: Vec<Entry>,
+    /// Conflict prompts waiting for the one shown to be answered, oldest
+    /// first (`conflict-resolver.svelte.ts`'s queue).
+    waiting: VecDeque<(ModalId, Entity<ModalView>)>,
+}
+
+/// Every window's open confirmations.
 #[derive(Default)]
 struct Stacks {
     next: ModalId,
-    by_window: HashMap<u64, Vec<Entry>>,
+    by_window: HashMap<u64, Stack>,
+    /// Per window, how focus goes back to where the window puts it by
+    /// default (the active pane) when the surface a dialog opened from is
+    /// gone. `Modal.svelte` blurs to the document there, where the window's
+    /// key handler still runs; GPUI's window bindings need a focused
+    /// element in the workspace.
+    default_focus: HashMap<u64, Callback>,
 }
 
 impl Global for Stacks {}
@@ -605,14 +648,17 @@ fn client(window: &Window) -> u64 {
     window.window_handle().window_id().as_u64()
 }
 
-/// Opens `spec` over `window`, above every other surface, and gives it
-/// the keyboard. Returns its id for [`close`].
-pub fn open(spec: Dialog, window: &mut Window, cx: &mut App) -> ModalId {
-    let previous = window.focused(cx).map(|h| h.downgrade());
+/// Sets how `window` gets its default focus back ([`Stacks::default_focus`]).
+pub fn set_default_focus(window: &Window, focus: Callback, cx: &mut App) {
+    cx.default_global::<Stacks>()
+        .default_focus
+        .insert(client(window), focus);
+}
+
+fn new_view(spec: Dialog, window: &mut Window, cx: &mut App) -> (ModalId, Entity<ModalView>) {
     let stacks = cx.default_global::<Stacks>();
     stacks.next += 1;
     let id = stacks.next;
-    let initial = spec.initial;
     let view = cx.new(|cx| ModalView {
         id,
         buttons: spec
@@ -621,47 +667,157 @@ pub fn open(spec: Dialog, window: &mut Window, cx: &mut App) -> ModalId {
             .collect(),
         focus: cx.focus_handle(),
         spec,
+        _reclaim: Vec::new(),
     });
-    let target = {
-        let v = view.read(cx);
-        initial
-            .and_then(|i| v.buttons.get(i))
-            .unwrap_or(&v.focus)
-            .clone()
-    };
+    view.update(cx, |v, cx| {
+        let focus = v.focus.clone();
+        v._reclaim = vec![
+            cx.on_focus_out(&focus, window, |this, e, window, cx| {
+                let target = e
+                    .blurred
+                    .upgrade()
+                    .filter(|h| this.handles().contains(h))
+                    .unwrap_or_else(|| this.initial_target());
+                this.reclaim(target, window, cx);
+            }),
+            // Focus moved while the window was inactive reports no focus
+            // out (GPUI's paths are empty then).
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    let target = this.initial_target();
+                    this.reclaim(target, window, cx);
+                }
+            }),
+        ];
+    });
+    (id, view)
+}
+
+/// Opens `spec` over `window`, above every other surface, and gives it
+/// the keyboard. Returns its id for [`close`].
+pub fn open(spec: Dialog, window: &mut Window, cx: &mut App) -> ModalId {
+    let (id, view) = new_view(spec, window, cx);
+    show(id, view, false, window, cx);
+    id
+}
+
+/// Opens a conflict prompt: shown at once unless another is, else after
+/// the ones before it are answered, in order (`conflict-resolver`'s
+/// first-in, first-out queue). Returns its id for [`close`].
+pub fn open_queued(spec: Dialog, window: &mut Window, cx: &mut App) -> ModalId {
+    let (id, view) = new_view(spec, window, cx);
+    let stack = cx
+        .default_global::<Stacks>()
+        .by_window
+        .entry(client(window))
+        .or_default();
+    if stack.shown.iter().any(|e| e.queued) {
+        stack.waiting.push_back((id, view));
+    } else {
+        show(id, view, true, window, cx);
+    }
+    id
+}
+
+/// Puts a dialog on top of the window's stack and focuses it.
+fn show(id: ModalId, view: Entity<ModalView>, queued: bool, window: &mut Window, cx: &mut App) {
+    let previous = window.focused(cx).map(|h| h.downgrade());
+    let target = view.read(cx).initial_target();
     // On the stack first, so a focus change sees a modal open.
     cx.default_global::<Stacks>()
         .by_window
         .entry(client(window))
         .or_default()
-        .push(Entry { id, view, previous });
+        .shown
+        .push(Entry {
+            id,
+            view,
+            previous,
+            queued,
+        });
     window.focus(&target, cx);
     window.refresh();
-    id
 }
 
-/// Closes confirmation `id` if it is still open; closing the top one gives
-/// focus back to where it was when that one opened. No callback runs.
+/// Closes confirmation `id` if it is open or waiting. Closing the top one
+/// gives focus back to where it was when that one opened, or, if that is
+/// gone, to the window's default focus; a lower one hands where it came
+/// from to the one opened from it. A conflict prompt's successor takes its
+/// place. No callback runs.
 pub fn close(id: ModalId, window: &mut Window, cx: &mut App) {
     if !cx.has_global::<Stacks>() {
         return;
     }
-    let removed = cx
-        .global_mut::<Stacks>()
-        .by_window
-        .get_mut(&client(window))
-        .and_then(|stack| {
-            let pos = stack.iter().position(|e| e.id == id)?;
-            let top = pos + 1 == stack.len();
-            Some((top, stack.remove(pos)))
-        });
-    let Some((top, entry)) = removed else {
+    let Some(stack) = cx.global_mut::<Stacks>().by_window.get_mut(&client(window)) else {
         return;
     };
-    if top {
-        if let Some(previous) = entry.previous.and_then(|h| h.upgrade()) {
-            window.focus(&previous, cx);
+    if let Some(i) = stack.waiting.iter().position(|(w, _)| *w == id) {
+        stack.waiting.remove(i);
+        return;
+    }
+    let Some(pos) = stack.shown.iter().position(|e| e.id == id) else {
+        return;
+    };
+    let top = pos + 1 == stack.shown.len();
+    let removed = stack.shown.remove(pos);
+    let next = if removed.queued {
+        stack.waiting.pop_front()
+    } else {
+        None
+    };
+    let target = if let Some((next_id, view)) = next {
+        // The same prompt with its next question, where the last one was
+        // (`ConflictDialog` stays mounted while the queue drains).
+        let target = top.then(|| view.read(cx).initial_target());
+        let stack = cx.global_mut::<Stacks>().by_window.get_mut(&client(window));
+        if let Some(stack) = stack {
+            stack.shown.insert(
+                pos,
+                Entry {
+                    id: next_id,
+                    view,
+                    previous: removed.previous,
+                    queued: true,
+                },
+            );
         }
+        target
+    } else if top {
+        removed.previous.and_then(|h| h.upgrade()).or_else(|| {
+            // The opener is gone: the dialog now on top, else the window's
+            // default focus.
+            self::top(client(window), cx).map(|v| v.read(cx).initial_target())
+        })
+    } else {
+        // Whatever was opened from this one returns to where it came from.
+        let owned = removed.view.read(cx).handles();
+        if let Some(stack) = cx.global_mut::<Stacks>().by_window.get_mut(&client(window)) {
+            for above in &mut stack.shown[pos..] {
+                if above
+                    .previous
+                    .as_ref()
+                    .is_some_and(|p| owned.iter().any(|h| p == h))
+                {
+                    above.previous = removed.previous.clone();
+                }
+            }
+        }
+        None
+    };
+    match target {
+        Some(target) => window.focus(&target, cx),
+        None if top => {
+            let fallback = cx
+                .try_global::<Stacks>()
+                .and_then(|s| s.default_focus.get(&client(window)))
+                .cloned();
+            if let Some(fallback) = fallback {
+                // After the caller's update: the workspace may be the one
+                // closing this dialog.
+                window.defer(cx, move |window, cx| fallback(window, cx));
+            }
+        }
+        None => {}
     }
     window.refresh();
 }
@@ -675,14 +831,14 @@ pub fn is_open(window: &Window, cx: &App) -> bool {
 pub fn is_open_in(client: u64, cx: &App) -> bool {
     cx.try_global::<Stacks>()
         .and_then(|s| s.by_window.get(&client))
-        .is_some_and(|s| !s.is_empty())
+        .is_some_and(|s| !s.shown.is_empty())
 }
 
 /// The confirmation drawn over window `client`: the top of its stack.
 pub fn top(client: u64, cx: &App) -> Option<Entity<ModalView>> {
     cx.try_global::<Stacks>()
         .and_then(|s| s.by_window.get(&client))
-        .and_then(|s| s.last())
+        .and_then(|s| s.shown.last())
         .map(|e| e.view.clone())
 }
 
@@ -690,11 +846,45 @@ pub fn top(client: u64, cx: &App) -> Option<Entity<ModalView>> {
 /// answer channel reads as Cancel).
 pub fn retire(client: u64, cx: &mut App) {
     if cx.has_global::<Stacks>() {
-        cx.global_mut::<Stacks>().by_window.remove(&client);
+        let stacks = cx.global_mut::<Stacks>();
+        stacks.by_window.remove(&client);
+        stacks.default_focus.remove(&client);
     }
 }
 
 impl ModalView {
+    /// The button focused at open, else the dialog itself.
+    fn initial_target(&self) -> FocusHandle {
+        self.spec
+            .initial
+            .and_then(|i| self.buttons.get(i))
+            .unwrap_or(&self.focus)
+            .clone()
+    }
+
+    /// Every focus handle inside this dialog.
+    fn handles(&self) -> Vec<FocusHandle> {
+        std::iter::once(&self.focus)
+            .chain(&self.buttons)
+            .cloned()
+            .collect()
+    }
+
+    /// `focusOwnedSurface`: focus is outside this dialog while it is the
+    /// top one (async code focused something else, or blurred): give it to
+    /// `target` (the element that had it, else the initial one). Closing or
+    /// covering the dialog moves focus out too, but then it is not the top
+    /// one.
+    fn reclaim(&mut self, target: FocusHandle, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity();
+        window.defer(cx, move |window, cx| {
+            let still_top = top(client(window), cx).is_some_and(|t| t == me);
+            if still_top && !me.read(cx).focus.contains_focused(window, cx) {
+                window.focus(&target, cx);
+            }
+        });
+    }
+
     /// Closes this dialog, then runs button `i`'s action
     /// (`DeleteDialog.svelte` closes before it confirms).
     fn press(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1061,6 +1251,8 @@ impl Render for ModalView {
             .border_1()
             .border_color(chrome.stroke)
             .shadow(chrome.shadow)
+            // A press or release on the card is not on the backdrop.
+            .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(header)
             .child(
@@ -1095,14 +1287,14 @@ impl Render for ModalView {
             .occlude()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    if this.spec.backdrop_closes {
-                        this.dismiss(window, cx);
-                    }
-                }),
-            )
+            // `handleBackdropClick`: a click, press and release both on
+            // the backdrop (the card occludes it). Not the keyboard's
+            // click: Enter on the focused dialog is its own key.
+            .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+                if this.spec.backdrop_closes && !e.is_keyboard() {
+                    this.dismiss(window, cx);
+                }
+            }))
             .child(card_el)
     }
 }

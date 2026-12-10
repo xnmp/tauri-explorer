@@ -187,7 +187,8 @@ pub fn conflict_dialog(
     }
 }
 
-/// Opens the conflict prompt; the chosen answer is sent once on `tx`. Every
+/// Opens the conflict prompt, after any already open have been answered
+/// (first in, first out); the chosen answer is sent once on `tx`. Every
 /// way of dismissing the dialog without a button answers `Cancel` (so does
 /// closing it with [`modal::close`]: the channel drops).
 pub fn ask_conflict(
@@ -205,7 +206,7 @@ pub fn ask_conflict(
             let _ = tx.send(answer);
         }
     });
-    modal::open(conflict_dialog(conflict, now_ms, answer), window, cx)
+    modal::open_queued(conflict_dialog(conflict, now_ms, answer), window, cx)
 }
 
 /// The conflict prompt's comparison lines, as `ConflictDialog.svelte`

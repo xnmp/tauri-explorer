@@ -190,13 +190,20 @@ class Targets:
         comp.capture(shot)
         img = load(shot)
         bar = locate.selection_bar(img, self.colours, 0, int(img.shape[1] * 0.6))
-        if bar is None:
+        if bar is not None:
+            x, y, h = bar
+            # Inside the row, on its name: past the bar, the icon and the gap.
+            at = (x + 80, y)
+            self.found.append({"target": "selected-row", "bar": [x, y, h], "click": list(at)})
+            return at
+        # Tiles: the selected tile's bottom bar; click its name, just above.
+        tile = locate.tile_bar(img, self.colours, 0, int(img.shape[1] * 0.6))
+        if tile is None:
             self.problems.append("no selected row to click (no selection bar in the probe capture)")
             return None
-        x, y, h = bar
-        # Inside the row, on its name: past the bar, the icon and the gap.
-        at = (x + 80, y)
-        self.found.append({"target": "selected-row", "bar": [x, y, h], "click": list(at)})
+        x, y, w = tile
+        at = (x, y - 16)
+        self.found.append({"target": "selected-row", "tile": [x, y, w], "click": list(at)})
         return at
 
     def preview_image(self, comp: Compositor, scratch: Path) -> tuple[int, int] | None:
@@ -220,6 +227,14 @@ class Targets:
         if before is None:
             return
         img = load(shot)
+        if "tile" in before:
+            tile = locate.tile_bar(img, self.colours, 0, int(img.shape[1] * 0.6))
+            moved = tile is None or abs(tile[0] - before["tile"][0]) > 3 or abs(tile[1] - before["tile"][1]) > 3
+            if moved:
+                self.problems.append(f"the click moved the selection: tile {before['tile']} -> {tile}")
+            else:
+                before["verified"] = True
+            return
         bar = locate.selection_bar(img, self.colours, 0, int(img.shape[1] * 0.6))
         if bar is None or abs(bar[1] - before["bar"][1]) > 3:
             self.problems.append(f"the click moved the selection: bar {before['bar']} -> {bar}")

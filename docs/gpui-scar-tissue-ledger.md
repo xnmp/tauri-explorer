@@ -2026,7 +2026,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `af04fc117` | fix: refresh closedTabStack from localStorage before restore | DUP | - | Duplicate of C:0746810fc |
 | `a2d7f5d3a` | dragging a selected row drags the whole selection. | RULE | HONOURED-UNTESTED | ui/pane.rs:1159 `if selected { self.selected_paths() }`; no GPUI drag test. |
 | `d68859846` | fix: support multi-file drag and drop | DUP | - | Duplicate of C:a2d7f5d3a |
-| `698b1f82b` | nav buttons yield to address bar when narrow. | RULE | UNCLEAR | GPUI truncates crumbs by measured width (workspace.rs:82) but nav-button hiding not seen; resolve by narrowing window. |
+| `698b1f82b` | nav buttons yield to address bar when narrow. | RULE | HONOURED-TESTED | batch NV: each navigation bar hides its buttons when its content box is 400px or less (paths::nav_controls_fit, a container query per bar); ui_chrome::a_narrow_navigation_bar_drops_its_buttons fails when nav_controls_fit always answers true |
 | `ac3f5effd` | fix: hide nav icons when address bar space is limited | DUP | - | Duplicate of C:698b1f82b |
 | `175b99bcb` | fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage) | RULE | HONOURED-TESTED | batch TM: chord keys never reach the PTY: `tests/ui_terminal.rs::alt_m_t_opens_a_live_shell_and_toggles_it_without_ending_it` (the next prompt line holds only what was typed), `domain::terminal_keys::tests::the_toggle_chord_escapes_and_other_alt_m_chords_do_not` (mutation-checked). |
 | `d9d58112f` | fix: change chord shortcuts from Alt+M to Ctrl+M prefix | DUP | - | Duplicate of C:1ac6b0172 (the change that was reverted) |

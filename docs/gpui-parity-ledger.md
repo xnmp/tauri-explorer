@@ -256,7 +256,7 @@ all: plugin file views in the View section and lineage options (ADR 0033,
 | `pane-dialogs.spec.ts` | N/A (WebView) | Window child dialog lifetime per pane |
 | `pane-focus-direction.spec.ts` | Ported | Alt+L/'/P/; directional focus, Cmd+Alt splits; dual_pane_split_focus_and_transfer |
 | `pane-materialization.spec.ts` | N/A (WebView) | DOM initial-paint bounding of 64 panes |
-| `pane-resize-lifetime.spec.ts` | Partial | Resizable splits exist; ratio persistence unverified |
+| `pane-resize-lifetime.spec.ts` | Ported | ui_chrome::dragging_a_split_divider_resizes_the_panes_and_saves_the_ratio, leaving_the_window_cancels_a_divider_drag, switching_tabs_cancels_a_divider_drag (batch NV) |
 | `pane-session-lifecycle.spec.ts` | Partial | Persisted session store (`domain::window_session`, `Store.session`), deferred loading of restored inactive/split tabs on first activation (`PaneView::new_deferred`), and split-pane close/reinsert into the same tab (#229) across Details, List and Tiles (`ui_windows::restored_inactive_tab_loads_on_first_activation_across_views`, `restored_split_tab_loads_both_panes_and_survives_tab_switch`, `pane_close_and_restore_rejoins_split_with_working_navigation`); real-compositor check pending (coordinator) |
 | `pane-tabs.spec.ts` | Ported | ui_tabs::a_split_tab_renames_and_reopens_as_a_workspace, only_a_split_tab_renames_and_escape_keeps_its_title, splits_add_panes_to_the_tab_not_tabs, a_split_tab_names_each_pane_and_follows_focus; Ctrl+W/Ctrl+Shift+T as before. Workspaces: Manage... and Save Current Layout are backlog NV-R1 |
 | `pane-viewport.spec.ts` | N/A (WebView) | CSS fractional-zoom scrollbar fit |

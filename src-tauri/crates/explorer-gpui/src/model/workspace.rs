@@ -613,17 +613,34 @@ impl Workspace {
     }
 
     pub fn set_ratio(&mut self, path: &[bool], ratio: f32) {
-        let mut node = &mut self.tabs[self.active].root;
+        let tab = self.tabs[self.active].id;
+        self.set_tab_ratio(tab, path, ratio);
+    }
+
+    /// Sets the ratio of the split at `path` (`true`: second child) in the
+    /// tab whose id is `tab`; whether that changed anything. A tab that has
+    /// since closed or reshaped is left alone.
+    pub fn set_tab_ratio(&mut self, tab: u64, path: &[bool], ratio: f32) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab) else {
+            return false;
+        };
+        let mut node = &mut tab.root;
         for &second in path {
             match node {
                 Node::Split {
                     first, second: s, ..
                 } => node = if second { s } else { first },
-                Node::Leaf(_) => return,
+                Node::Leaf(_) => return false,
             }
         }
-        if let Node::Split { ratio: r, .. } = node {
-            *r = ratio.clamp(MIN_RATIO, MAX_RATIO);
+        match node {
+            Node::Split { ratio: r, .. } if ratio.is_finite() => {
+                let next = ratio.clamp(MIN_RATIO, MAX_RATIO);
+                let changed = *r != next;
+                *r = next;
+                changed
+            }
+            _ => false,
         }
     }
 }

@@ -1355,7 +1355,7 @@ C:0746810fc	commit	fix: fix ctrl+shift+t for undoing window closes (#fix/undo-wi
 C:af04fc117	commit	fix: refresh closedTabStack from localStorage before restore	stack not reloaded before restore	reopen tab,stack	DUP	-	-	tabs-panes
 C:a2d7f5d3a	commit	fix: fix multi-file drag and drop (#fix/multi-file-drag-drop)	drag moved only the dragged row	multi-select,drag,drop,move	RULE	HONOURED-UNTESTED	-	dnd
 C:d68859846	commit	fix: support multi-file drag and drop	same as a2d7f5d3a	multi-select,drag,drop	DUP	-	-	dnd
-C:698b1f82b	commit	fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons)	nav buttons crowd the address bar	narrow window,nav icons,overflow	RULE	UNCLEAR	-	breadcrumbs-address
+C:698b1f82b	commit	fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons)	nav buttons crowd the address bar	narrow window,nav icons,overflow	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:ac3f5effd	commit	fix: hide nav icons when address bar space is limited	same as 698b1f82b	narrow window,nav icons	DUP	-	-	breadcrumbs-address
 C:175b99bcb	commit	fix: fix alt+m t terminal shortcut printing garbage (#fix/terminal-shortcut-garbage)	chord keys leaked into terminal pty	terminal,chord,garbage	RULE	HONOURED-TESTED	-	terminal
 C:d9d58112f	commit	fix: change chord shortcuts from Alt+M to Ctrl+M prefix	superseded chord prefix change	chord,Ctrl+M	DUP	-	-	keybindings

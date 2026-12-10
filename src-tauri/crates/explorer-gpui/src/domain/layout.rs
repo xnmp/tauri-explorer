@@ -528,6 +528,9 @@ pub struct LayoutTokens {
     /// Each pane of a split, and the focused one's border and glow.
     pub split_pane: Panel,
     pub split_active: Panel,
+    /// An inactive split pane under the pointer (`.explorer-pane.inactive:hover`):
+    /// its opacity and border.
+    pub split_hover: Panel,
     pub preview: Panel,
     pub miller: Panel,
     /// The Miller columns' own fill (`[data-region="miller"]`:
@@ -813,6 +816,16 @@ const COMPONENT: &[Component] = &[
         "[data-region=\"pane\"]:not([data-active])",
         "opacity",
         "0.7",
+    ),
+    c(
+        "[data-region=\"pane\"]:not([data-active]):hover",
+        "opacity",
+        "0.9",
+    ),
+    c(
+        "[data-region=\"pane\"]:not([data-active]):hover",
+        "border-color",
+        "var(--text-tertiary)",
     ),
     // +page.svelte: .preview-island; PreviewPane.svelte's body
     c(
@@ -1645,6 +1658,12 @@ impl LayoutTokens {
             "[data-region=\"panes\"][data-split] [data-region=\"pane\"][data-active]",
         ]);
         split_active.top_highlight = split_pane.top_highlight;
+        let split_hover = r.panel(&[
+            PANE,
+            "[data-region=\"pane\"]:not([data-active])",
+            SPLIT,
+            "[data-region=\"pane\"]:not([data-active]):hover",
+        ]);
         let mut preview = {
             let mut p = r.panel(&["[data-region=\"preview\"]"]);
             let body = r.fill(&[
@@ -2197,6 +2216,7 @@ impl LayoutTokens {
             panes,
             split_pane,
             split_active,
+            split_hover,
             preview,
             miller,
             miller_fill,

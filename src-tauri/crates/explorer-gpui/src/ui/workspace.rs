@@ -185,8 +185,19 @@ struct PaneHead {
     nav: Option<AnyElement>,
 }
 
+/// Whose split dividers a tree draws: the window (to commit a ratio), the
+/// tab, and the blur count that retires a drag in progress.
+struct SplitOwner {
+    this: WeakEntity<WorkspaceView>,
+    tab: u64,
+    epoch: u64,
+}
+
 pub struct WorkspaceView {
     model: Workspace,
+    /// Bumped when the window loses focus, dropping any split divider drag
+    /// (`PaneSplit.svelte` cancels on `blur`).
+    split_epoch: u64,
     panes: HashMap<PaneId, Entity<PaneView>>,
     _pane_subs: HashMap<PaneId, Subscription>,
     next_pane: PaneId,
@@ -340,6 +351,9 @@ impl WorkspaceView {
                     }
                     this.preview.update(cx, |p, cx| p.end_resize(cx));
                     this.end_terminal_resize(cx);
+                    // A split divider drag ends where it started.
+                    this.split_epoch += 1;
+                    cx.notify();
                     // `WindowTabMenu.svelte`: `onblur={onClose}`.
                     this.close_tab_menu(window, cx);
                     end_pending_chord(window, cx);
@@ -382,6 +396,7 @@ impl WorkspaceView {
             picker: None,
             nav_measures: HashMap::new(),
             nav_keys: ButtonKeys::default(),
+            split_epoch: 0,
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -2570,10 +2585,12 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_node(
         &self,
         node: &Node,
         key: String,
+        owner: &SplitOwner,
         tk: &Tokens,
         lt: &LayoutTokens,
         split: bool,
@@ -2600,8 +2617,23 @@ impl WorkspaceView {
                     } else {
                         &lt.split_pane
                     };
+                    // `.explorer-pane.inactive:hover` lifts the faded pane
+                    // and its edge while the pointer is over it.
+                    let hover = (!active).then(|| {
+                        let h = &lt.split_hover;
+                        (h.opacity, h.border.map(|b| theme::hsla(b.color)))
+                    });
                     layout::panel(frame, p, lt.app.color, tk)
                         .when(p.opacity < 1.0, |d| d.opacity(p.opacity))
+                        .when_some(hover, |d, (opacity, edge)| {
+                            d.hover(move |s| {
+                                let s = s.opacity(opacity);
+                                match edge {
+                                    Some(c) => s.border_color(c),
+                                    None => s,
+                                }
+                            })
+                        })
                 } else {
                     frame
                 };
@@ -2645,18 +2677,45 @@ impl WorkspaceView {
                     .size_full()
                     .when(row, |d| d.pr(half))
                     .when(!row, |d| d.pb(half))
-                    .child(self.render_node(first, format!("{key}a"), tk, lt, true, heads));
+                    .child(self.render_node(first, format!("{key}a"), owner, tk, lt, true, heads));
                 let second_el = div()
                     .size_full()
                     .when(row, |d| d.pl(half))
                     .when(!row, |d| d.pt(half))
-                    .child(self.render_node(second, format!("{key}b"), tk, lt, true, heads));
+                    .child(self.render_node(second, format!("{key}b"), owner, tk, lt, true, heads));
                 let total = 1000.0;
+                // The divider's drag state belongs to this split of this
+                // tab at this ratio: another tab's split, a restored or
+                // committed ratio, or a window blur (`epoch`) starts from
+                // the model again, so a gesture they interrupt is dropped
+                // (`PaneSplit.svelte`'s owner checks).
+                let id = SharedString::from(format!(
+                    "split-{}-{key}-{:08x}-{}",
+                    owner.tab,
+                    ratio.to_bits(),
+                    owner.epoch
+                ));
                 let group = match axis {
-                    Axis::Row => h_resizable(SharedString::from(format!("split-{key}"))),
-                    Axis::Column => v_resizable(SharedString::from(format!("split-{key}"))),
+                    Axis::Row => h_resizable(id),
+                    Axis::Column => v_resizable(id),
                 };
+                // Releasing the divider commits its ratio to the tab, which
+                // the session saves (`setSplitRatio`).
+                let at: Vec<bool> = key.chars().skip(1).map(|c| c == 'b').collect();
+                let (this, tab) = (owner.this.clone(), owner.tab);
                 group
+                    .on_resize(move |state, _, cx| {
+                        let sizes = state.read(cx).sizes();
+                        let (Some(a), Some(b)) = (sizes.first(), sizes.get(1)) else {
+                            return;
+                        };
+                        let whole = f32::from(*a) + f32::from(*b);
+                        if whole > 0.0 {
+                            let ratio = f32::from(*a) / whole;
+                            this.update(cx, |ws, cx| ws.set_split_ratio(tab, &at, ratio, cx))
+                                .ok();
+                        }
+                    })
                     .with_handle_appearance(layout::split_handle(&lt.split_divider, tk))
                     .child(resizable_panel().size(px(total * ratio)).child(first_el))
                     .child(
@@ -2666,6 +2725,13 @@ impl WorkspaceView {
                     )
                     .into_any_element()
             }
+        }
+    }
+
+    fn set_split_ratio(&mut self, tab: u64, at: &[bool], ratio: f32, cx: &mut Context<Self>) {
+        if self.model.set_tab_ratio(tab, at, ratio) {
+            self.persist_session(cx);
+            cx.notify();
         }
     }
 
@@ -3497,7 +3563,12 @@ impl Render for WorkspaceView {
         } else {
             HashMap::new()
         };
-        let tree = self.render_node(&tab.root, "r".into(), &tk, &lt, split, &mut heads);
+        let owner = SplitOwner {
+            this: cx.entity().downgrade(),
+            tab: tab.id,
+            epoch: self.split_epoch,
+        };
+        let tree = self.render_node(&tab.root, "r".into(), &owner, &tk, &lt, split, &mut heads);
         let sidebar_el = settings
             .show_sidebar
             .then(|| sidebar::render(self, &tk, window, cx));

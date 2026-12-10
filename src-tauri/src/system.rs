@@ -2,12 +2,7 @@
 //! Extracted from lib.rs so the entry point is pure wiring.
 #![allow(clippy::disallowed_methods)] // Retire-when: #1638 closed (non-UTF-8 names, ADR 0031)
 
-use std::ffi::OsString;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use std::path::PathBuf;
-
 use crate::error::AppError;
-use crate::files;
 
 /// Monotonic clock starting at app run(), before builder and window creation.
 /// Excludes OS process loading and main() argument parsing. `epoch_ms` pins the
@@ -18,275 +13,11 @@ pub struct StartupClock {
     pub epoch_ms: f64,
 }
 
-/// Reap a launcher child asynchronously so opening a native surface does not
-/// accumulate zombies on Unix.
-#[cfg(not(target_os = "linux"))]
-fn reap_in_background(child: std::process::Child) {
-    std::thread::spawn(move || {
-        let mut child = child;
-        let child_id = child.id();
-        match child.wait() {
-            Ok(status) if status.success() => {
-                log::debug!("Recycle Bin launcher process {child_id} exited successfully");
-            }
-            Ok(status) => {
-                log::warn!("Recycle Bin launcher process {child_id} exited with {status}");
-            }
-            Err(error) => {
-                log::warn!("Failed to reap Recycle Bin launcher process {child_id}: {error}");
-            }
-        }
-    });
-}
-
-/// Immutable, platform-specific command specification for the native recycle
-/// bin surface. Keeping this separate from spawning makes the platform
-/// contract testable without launching the host desktop during tests.
-#[cfg(not(target_os = "linux"))]
-#[derive(Debug, PartialEq, Eq)]
-pub struct RecycleBinLauncher {
-    pub program: &'static str,
-    pub arguments: Vec<OsString>,
-}
-
-#[cfg(not(target_os = "linux"))]
-fn recycle_bin_launcher() -> RecycleBinLauncher {
-    #[cfg(target_os = "windows")]
-    {
-        RecycleBinLauncher {
-            program: "explorer.exe",
-            arguments: vec![OsString::from("shell:RecycleBinFolder")],
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        RecycleBinLauncher {
-            program: "open",
-            arguments: vec![dirs::home_dir()
-                .unwrap_or_else(|| PathBuf::from("/"))
-                .join(".Trash")
-                .into_os_string()],
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn linux_trash_files_directory_from(
-    xdg_data_home: Option<OsString>,
-    home_directory: Option<PathBuf>,
-) -> Result<PathBuf, AppError> {
-    if let Some(xdg_data_home) = xdg_data_home {
-        let xdg_data_home = PathBuf::from(xdg_data_home);
-        if xdg_data_home.is_absolute() && !xdg_data_home.as_os_str().is_empty() {
-            return Ok(xdg_data_home.join("Trash/files"));
-        }
-    }
-
-    home_directory
-        .filter(|home| home.is_absolute())
-        .map(|home| home.join(".local/share/Trash/files"))
-        .ok_or_else(|| {
-            AppError::Other("Cannot locate the user's Freedesktop Trash directory".to_string())
-        })
-}
-
-#[cfg(target_os = "linux")]
-fn linux_trash_files_directory() -> Result<PathBuf, AppError> {
-    linux_trash_files_directory_from(std::env::var_os("XDG_DATA_HOME"), dirs::home_dir())
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Debug)]
-enum FileManager1Failure {
-    Unavailable(String),
-    Uncertain(String),
-}
-
-#[cfg(target_os = "linux")]
-fn file_manager1_service_unavailable(error: &zbus::Error) -> bool {
-    let name = match error {
-        zbus::Error::MethodError(name, _, _) => name.as_str(),
-        zbus::Error::FDO(error) => {
-            return matches!(
-                error.as_ref(),
-                zbus::fdo::Error::ServiceUnknown(_)
-                    | zbus::fdo::Error::UnknownMethod(_)
-                    | zbus::fdo::Error::UnknownObject(_)
-                    | zbus::fdo::Error::UnknownInterface(_)
-            );
-        }
-        _ => return false,
-    };
-    matches!(
-        name,
-        "org.freedesktop.DBus.Error.ServiceUnknown"
-            | "org.freedesktop.DBus.Error.UnknownMethod"
-            | "org.freedesktop.DBus.Error.UnknownObject"
-            | "org.freedesktop.DBus.Error.UnknownInterface"
-    )
-}
-
-/// FileManager1 addresses a file manager directly and can open its native
-/// Trash view. Generic URI or directory MIME dispatch can select a terminal.
-#[cfg(target_os = "linux")]
-async fn show_linux_trash_with_file_manager1() -> Result<(), FileManager1Failure> {
-    use std::time::Duration;
-
-    let connection = tokio::time::timeout(Duration::from_secs(2), zbus::Connection::session())
-        .await
-        .map_err(|_| FileManager1Failure::Unavailable("Session bus connection timed out".into()))?
-        .map_err(|error| FileManager1Failure::Unavailable(error.to_string()))?;
-
-    let folders = vec!["trash:///"];
-    let body = (folders, "");
-    let call = connection.call_method(
-        Some("org.freedesktop.FileManager1"),
-        "/org/freedesktop/FileManager1",
-        Some("org.freedesktop.FileManager1"),
-        "ShowFolders",
-        &body,
-    );
-    match tokio::time::timeout(Duration::from_secs(5), call).await {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(error)) if file_manager1_service_unavailable(&error) => {
-            Err(FileManager1Failure::Unavailable(error.to_string()))
-        }
-        Ok(Err(error)) => Err(FileManager1Failure::Uncertain(error.to_string())),
-        Err(_) => Err(FileManager1Failure::Uncertain(
-            "File manager activation timed out; the window may still open".into(),
-        )),
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn is_graphical_file_manager(categories: Option<&str>, terminal: bool) -> bool {
-    !terminal
-        && categories.is_some_and(|categories| {
-            categories
-                .split(';')
-                .any(|category| category == "FileManager")
-        })
-}
-
-/// Launch only a desktop entry explicitly categorized as a graphical file
-/// manager. Never fall back to generic xdg-open: it can select Kitty or Yazi.
-#[cfg(target_os = "linux")]
-fn launch_linux_trash_with_graphical_handler(directory: &std::path::Path) -> Result<(), AppError> {
-    use gio::prelude::*;
-    use std::collections::HashSet;
-
-    let uri = url::Url::from_file_path(directory)
-        .map_err(|_| AppError::Other("Trash path is not an absolute file URL".into()))?;
-    let applications = gio::AppInfo::default_for_type("inode/directory", false)
-        .into_iter()
-        .chain(gio::AppInfo::recommended_for_type("inode/directory"))
-        .chain(gio::AppInfo::all_for_type("inode/directory"));
-    // The file manager must not inherit renderer variables the app set for
-    // itself (#1079).
-    let context = gio::AppLaunchContext::new();
-    for name in crate::child_env::scrub_names() {
-        context.unsetenv(name);
-    }
-    let mut seen = HashSet::new();
-    let mut failures = Vec::new();
-    for application in applications {
-        let Some(id) = application.id() else {
-            continue;
-        };
-        if !seen.insert(id.to_string())
-            || !(application.supports_uris() || application.supports_files())
-        {
-            continue;
-        }
-        let Ok(desktop) = application.clone().downcast::<gio_unix::DesktopAppInfo>() else {
-            continue;
-        };
-        if desktop.is_hidden()
-            || !is_graphical_file_manager(
-                desktop.categories().as_deref(),
-                desktop.boolean("Terminal"),
-            )
-        {
-            continue;
-        }
-        let result = if application.supports_uris() {
-            application.launch_uris(&[uri.as_str()], Some(&context))
-        } else {
-            application.launch(&[gio::File::for_path(directory)], Some(&context))
-        };
-        match result {
-            Ok(()) => {
-                log::info!("Recycle Bin: opened with graphical file manager {id}");
-                return Ok(());
-            }
-            Err(error) => failures.push(format!("{id}: {error}")),
-        }
-    }
-    Err(AppError::Other(format!(
-        "No graphical file manager could open Recycle Bin{}",
-        if failures.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", failures.join("; "))
-        }
-    )))
-}
-
 /// Open the operating system's recycle-bin UI rather than treating the bin as
-/// an ordinary directory. Windows exposes it as a shell namespace, while
-/// Linux and macOS provide a desktop-visible trash location.
+/// an ordinary directory. The platform crate owns the per-OS launch (#2112).
 #[tauri::command]
 pub async fn open_recycle_bin() -> Result<(), AppError> {
-    #[cfg(target_os = "linux")]
-    {
-        let directory = linux_trash_files_directory()?;
-        match show_linux_trash_with_file_manager1().await {
-            Ok(()) => Ok(()),
-            Err(FileManager1Failure::Unavailable(reason)) => {
-                log::warn!(
-                    "Recycle Bin: FileManager1 unavailable ({reason}); trying graphical handler"
-                );
-                files::run_blocking(move || launch_linux_trash_with_graphical_handler(&directory))
-                    .await
-            }
-            Err(FileManager1Failure::Uncertain(reason)) => Err(AppError::Other(format!(
-                "Could not confirm whether Recycle Bin opened: {reason}"
-            ))),
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    {
-        files::run_blocking(|| {
-            let launcher = recycle_bin_launcher();
-            log::info!(
-                "Recycle Bin: launching native surface via {} {:?}",
-                launcher.program,
-                launcher.arguments
-            );
-            let mut command = std::process::Command::new(launcher.program);
-            command.args(&launcher.arguments);
-            crate::child_env::scrub_command(&mut command);
-            match command.spawn() {
-                Ok(child) => {
-                    let child_id = child.id();
-                    log::info!("Recycle Bin: native surface launch started as process {child_id}");
-                    reap_in_background(child);
-                    Ok(())
-                }
-                Err(error) => {
-                    log::error!(
-                        "Recycle Bin: failed to launch {} {:?}: {error}",
-                        launcher.program,
-                        launcher.arguments
-                    );
-                    Err(AppError::Io(error))
-                }
-            }
-        })
-        .await
-    }
+    explorer_platform::files::recycle_bin::open_recycle_bin().await
 }
 
 /// True when the launch cwd is a launcher artifact rather than a place the
@@ -490,8 +221,6 @@ pub async fn get_log_dir(app: tauri::AppHandle) -> Result<String, AppError> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(target_os = "linux")]
-    use super::linux_trash_files_directory;
     use super::{bound_startup_summary, STARTUP_SUMMARY_MAX_CHARS, STARTUP_SUMMARY_MAX_LINES};
 
     #[test]
@@ -506,12 +235,8 @@ mod tests {
         assert_eq!(bound_startup_summary("", 0).as_deref(), Some(""));
     }
 
-    #[cfg(not(target_os = "linux"))]
-    use super::recycle_bin_launcher;
     use super::startup_progress_line;
     use super::{is_inside_appimage_mount, is_launcher_artifact_cwd};
-    #[cfg(target_os = "windows")]
-    use std::ffi::OsString;
     use std::path::Path;
 
     #[test]
@@ -602,47 +327,4 @@ mod tests {
         assert!(!is_inside_appimage_mount(&home, Some(Path::new("/"))));
         assert!(!is_inside_appimage_mount(&home, Some(Path::new("usr"))));
     }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn recycle_bin_launcher_uses_the_freedesktop_deleted_files_directory() {
-        let directory = linux_trash_files_directory().unwrap();
-        assert!(Path::new(&directory).is_absolute());
-        assert!(Path::new(&directory).ends_with("Trash/files"));
-    }
-
-    #[cfg(target_os = "windows")]
-    #[test]
-    fn recycle_bin_launcher_uses_the_windows_shell_namespace() {
-        let launcher = recycle_bin_launcher();
-
-        assert_eq!(launcher.program, "explorer.exe");
-        assert_eq!(
-            launcher.arguments,
-            vec![OsString::from("shell:RecycleBinFolder")]
-        );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn recycle_bin_launcher_uses_the_macos_trash_directory() {
-        let launcher = recycle_bin_launcher();
-
-        assert_eq!(launcher.program, "open");
-        assert_eq!(
-            launcher.arguments,
-            vec![dirs::home_dir()
-                .unwrap_or_else(|| std::path::PathBuf::from("/"))
-                .join(".Trash")
-                .into_os_string()]
-        );
-    }
 }
-
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../test_support/issue_660_recycle_bin.rs"]
-mod issue_660_recycle_bin;
-
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../test_support/issue_660_primary_launcher.rs"]
-mod issue_660_primary_launcher;

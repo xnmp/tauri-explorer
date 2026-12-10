@@ -44,6 +44,9 @@ const keyProbe = process.platform === "win32"
       localStorage.setItem("explorer-keybindings", JSON.stringify({
         "navigation.goUp": "Ctrl+P",
         "view.focusFilesSidebar": "Alt+M T",
+        // Pin the pre-#2104 chords so the prefix/suffix collision stays real.
+        "general.openTerminal": "Alt+M T",
+        "view.toggleSidebar": "Alt+M B",
       }));
     }, refreshToken);
     await browser.refresh();

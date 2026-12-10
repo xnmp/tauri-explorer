@@ -777,6 +777,7 @@ pub fn run(launch: Launch) {
             state.report_clipboard = report::app_clipboard();
             state.wallpaper = file_actions::app_wallpaper();
             state.terminal = file_actions::app_terminal();
+            state.recycle_bin = file_actions::app_recycle_bin();
             state.manual_hidden_file = crate::model::store::Store::default_path()
                 .and_then(|p| p.parent().map(|d| d.join("manual-hidden.json")));
             state.manual_hidden = std::sync::Arc::new(

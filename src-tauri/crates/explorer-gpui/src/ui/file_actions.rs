@@ -95,15 +95,26 @@ pub fn open_terminal(folder: String, window: &Window, cx: &mut App) {
 /// the Trash view's "Open in System File Manager", KIT-B-R1).
 pub type RecycleBinOpener = Rc<dyn Fn() -> LocalBoxFuture<'static, Result<(), String>>>;
 
-/// The shell has no Recycle Bin launcher yet: the platform's is still the
-/// Tauri app's `system::open_recycle_bin` (`src-tauri/src/system.rs`:
-/// Windows `shell:RecycleBinFolder`, macOS `~/.Trash`, Linux FileManager1
-/// and then a registered graphical file manager, never `gio`/`xdg-open`,
-/// R:files-08/09). Until it moves to `explorer-platform` (#2023) the app
-/// installs this one too, and choosing the item says so; tests record.
+/// Outside the app no Recycle Bin view opens; choosing the item says so,
+/// and tests install a recording opener.
 pub fn refusing_recycle_bin() -> RecycleBinOpener {
     Rc::new(|| {
-        Box::pin(async { Err("the system Recycle Bin is not opened from this build yet".into()) })
+        Box::pin(async { Err("the system Recycle Bin is not opened from this build".into()) })
+    })
+}
+
+/// The app's wiring: the platform's launcher
+/// (`explorer_platform::files::recycle_bin::open_recycle_bin`, #2112):
+/// Windows `shell:RecycleBinFolder`, macOS `~/.Trash`, Linux FileManager1 and
+/// then a registered graphical file manager, never `gio`/`xdg-open`
+/// (R:files-08/09). It needs the platform's tokio runtime.
+pub fn app_recycle_bin() -> RecycleBinOpener {
+    Rc::new(|| {
+        Box::pin(async {
+            crate::model::platform::spawn(explorer_platform::files::recycle_bin::open_recycle_bin())
+                .await
+                .map_err(|e| e.to_string())
+        })
     })
 }
 

@@ -155,11 +155,11 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
   // ejected/unplugged. Set by ExplorerPane, which watches the drives store.
   let driveGone = $state(false);
 
-  // Filter query for filtering displayed entries (Ctrl+F)
+  // Filter query for filtering displayed entries (Ctrl+F), AI filter (#1506), and persistent mode filter (e.g. picker).
   let filterQuery = $state("");
   let showFilter = $state(false);
-  // An AI filter result (#1506) replaces the substring match; any filter reset clears it.
   let filterPredicate = $state.raw<((entry: FileEntry) => boolean) | null>(null);
+  let entryFilter = $state.raw<((entry: FileEntry) => boolean) | null>(null);
 
   // Per-pane miller columns layer count (#229). null = follow the global
   // setting, so panes without an explicit choice track Settings changes.
@@ -669,16 +669,14 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     if (first) coreState.cursorPath = first.path;
   }
 
-  /** Visible-entry filter matching `displayEntries` (hidden + manually-hidden
-   *  rules) for a peeked listing that isn't the current pane state. Used by the
-   *  auto-enter descent so its "single visible subfolder" test mirrors exactly
-   *  what the user would see. */
+  /** Visible-entry filter matching `displayEntries` (hidden + manually-hidden + entryFilter). */
   function visibleEntriesFor(entries: readonly FileEntry[], path: string): FileEntry[] {
     let filtered = filterHidden(entries, settingsStore.showHidden);
     const manualHiddenNames = manualHiddenStore.namesIn(path);
     if (manualHiddenNames.size > 0 && !settingsStore.showManuallyHidden) {
       filtered = filtered.filter((e) => !manualHiddenNames.has(e.name));
     }
+    if (entryFilter) filtered = filtered.filter(entryFilter);
     return filtered;
   }
 
@@ -1267,7 +1265,7 @@ function createExplorerState(seed?: ExplorerSeed, isFileListingSurface: () => bo
     closeFilter() { showFilter = false; filterQuery = ""; filterPredicate = null; },
     setFilter(query: string) { filterQuery = query; filterPredicate = null; selectFirstDisplayed(); },
     setFilterPredicate(predicate: ((entry: FileEntry) => boolean) | null, select = false) { filterPredicate = predicate; if (select) selectFirstDisplayed(); },
-    /** Hidden/manually-hidden rules applied, before any filter or sort. */
+    setEntryFilter(fn: ((entry: FileEntry) => boolean) | null) { entryFilter = fn; },
     visibleEntries: () => visibleEntriesFor(coreState.entries, coreState.currentPath),
     clearFilter() { filterQuery = ""; filterPredicate = null; },
     // Selection and independent keyboard cursor

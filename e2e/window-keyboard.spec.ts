@@ -6,7 +6,7 @@ for (const shortcut of ["Ctrl+P", "Alt+M T"]) {
     await page.addInitScript((shortcut) => {
       // Navigation commands precede dialog/terminal commands in the registry.
       // A user override makes the old broad second lookup select Go Up.
-      localStorage.setItem("explorer-keybindings", JSON.stringify({ "navigation.goUp": shortcut, "view.toggleTerminal": "Ctrl+Alt+T" }));
+      localStorage.setItem("explorer-keybindings", JSON.stringify({ "navigation.goUp": shortcut, "general.openTerminal": "Alt+M T", "view.toggleTerminal": "Ctrl+Alt+T" }));
     }, shortcut);
     await page.goto(HOME_URL);
     await waitForEntries(page);
@@ -31,6 +31,8 @@ for (const shortcut of ["Ctrl+P", "Alt+M T"]) {
 }
 
 test("window blur cancels a chord before the next focus session", async ({ page }) => {
+  // Pinned legacy chord: the default terminal toggle is no longer a chord.
+  await page.addInitScript(() => localStorage.setItem("explorer-keybindings", JSON.stringify({ "general.openTerminal": "Alt+M T" })));
   await page.goto(HOME_URL);
   await waitForEntries(page);
   await page.locator(".file-list").first().click();
@@ -41,6 +43,15 @@ test("window blur cancels a chord before the next focus session", async ({ page 
   // A new complete chord still works after the ownership boundary.
   await page.keyboard.press("Alt+m");
   await page.keyboard.press("t");
+  await expect(page.locator(".terminal-panel")).toBeVisible();
+});
+
+test("window blur leaves the default terminal shortcut working", async ({ page }) => {
+  await page.goto(HOME_URL);
+  await waitForEntries(page);
+  await page.locator(".file-list").first().click();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.keyboard.press("Control+Backquote");
   await expect(page.locator(".terminal-panel")).toBeVisible();
 });
 
@@ -70,7 +81,7 @@ test("deferred terminal layout preserves the newer dialog's input ownership", as
       return new Promise((resolve) => request(() => request(() => resolve())));
     };
   });
-  await page.keyboard.press("Alt+m"); await page.keyboard.press("t");
+  await page.keyboard.press("Control+Backquote");
   const terminal = page.locator(".terminal-panel textarea.xterm-helper-textarea");
   await terminal.waitFor({ state: "attached" });
   await terminal.focus();
@@ -99,7 +110,7 @@ for (const destination of ["dialog", "filter"] as const) {
     });
     await page.goto(HOME_URL);
     await waitForEntries(page);
-    await page.keyboard.press("Alt+m"); await page.keyboard.press("t");
+    await page.keyboard.press("Control+Backquote");
     await request;
     await page.keyboard.press(destination === "dialog" ? "Control+p" : "Control+f");
     const input = page.locator(destination === "dialog" ? ".quick-open-dialog input.search-input" : ".filter-input");
@@ -129,6 +140,7 @@ for (const sidebarShortcut of [undefined, "Ctrl+Alt+I"]) {
         ...(sidebarShortcut ? { "view.toggleSidebar": sidebarShortcut } : {}),
       }));
     }, sidebarShortcut);
+    // Seeded overrides make this an existing install: the pre-#2104 chord defaults stay pinned.
     await page.goto(HOME_URL); await waitForEntries(page);
     const sidebar = page.locator(".sidebar");
     await expect(sidebar).toBeVisible();

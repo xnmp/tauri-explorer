@@ -667,21 +667,40 @@ pub async fn submit_user_report(
         .map_err(|error| SubmitReportError::new("server_rejected", error.to_string()))?
 }
 
-/// A loopback TCP address that refuses connections for as long as the returned
-/// socket lives (#2067). The socket is bound but never listens: nothing accepts
-/// on the port, and nothing else (another test's stub server, or a client's
-/// source port) can take it. Binding a listener and dropping it would free the
-/// port for reuse under parallel test load, so the "refused" target could
-/// start accepting.
+/// Keeps a loopback port occupied while nothing listens on it; see
+/// [`refusing_loopback_addr`].
 #[cfg(test)]
-pub(crate) fn refusing_loopback_addr() -> (socket2::Socket, std::net::SocketAddr) {
-    use socket2::{Domain, Protocol, Socket, Type};
-    let socket = Socket::new(Domain::IPV4, Type::STREAM, Some(Protocol::TCP)).unwrap();
-    socket
-        .bind(&std::net::SocketAddr::from(([127, 0, 0, 1], 0)).into())
-        .unwrap();
-    let addr = socket.local_addr().unwrap().as_socket().unwrap();
-    (socket, addr)
+pub(crate) struct RefusingLoopbackGuard {
+    _accepted: std::net::TcpStream,
+    _client: std::net::TcpStream,
+}
+
+/// A loopback TCP address that refuses connections for as long as the returned
+/// guard lives (#2067, #2092). The port is held by an established connection
+/// whose listener was closed:
+///
+/// - No socket listens on it, so a new SYN draws an RST (ECONNREFUSED) on
+///   Linux, macOS and Windows alike. A merely bound socket does not: macOS
+///   drops the SYN silently and the client times out (#2092).
+/// - The live connection keeps the port in use, so another test's
+///   `bind("127.0.0.1:0")` is never handed it and an explicit bind fails with
+///   `AddrInUse`. Dropping a plain listener would free the port for reuse
+///   under parallel test load (#2067).
+#[cfg(test)]
+pub(crate) fn refusing_loopback_addr() -> (RefusingLoopbackGuard, std::net::SocketAddr) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    // The handshake completes in the kernel backlog, so one thread suffices.
+    let client = std::net::TcpStream::connect(addr).unwrap();
+    let (accepted, _) = listener.accept().unwrap();
+    drop(listener);
+    (
+        RefusingLoopbackGuard {
+            _accepted: accepted,
+            _client: client,
+        },
+        addr,
+    )
 }
 
 #[cfg(test)]
@@ -1157,20 +1176,36 @@ mod tests {
         // test's stub server. The held address must stay unclaimable and keep
         // refusing.
         let (_held, refused) = super::refusing_loopback_addr();
-        assert_eq!(
-            TcpListener::bind(refused).unwrap_err().kind(),
-            std::io::ErrorKind::AddrInUse
-        );
+        // Windows lets a fresh socket bind next to an established connection,
+        // so the explicit-rebind refusal is POSIX-only. What stubs actually do
+        // (`bind(:0)`) is checked on every OS below.
+        #[cfg(not(windows))]
+        {
+            let rebind = socket2::Socket::new(
+                socket2::Domain::IPV4,
+                socket2::Type::STREAM,
+                Some(socket2::Protocol::TCP),
+            )
+            .unwrap();
+            assert_eq!(
+                rebind.bind(&refused.into()).unwrap_err().kind(),
+                std::io::ErrorKind::AddrInUse
+            );
+        }
         let others: Vec<_> = (0..64)
             .map(|_| TcpListener::bind("127.0.0.1:0").unwrap())
             .collect();
         assert!(others
             .iter()
             .all(|listener| listener.local_addr().unwrap() != refused));
+        let started = std::time::Instant::now();
         assert_eq!(
-            std::net::TcpStream::connect(refused).unwrap_err().kind(),
+            std::net::TcpStream::connect_timeout(&refused, std::time::Duration::from_secs(10))
+                .unwrap_err()
+                .kind(),
             std::io::ErrorKind::ConnectionRefused
         );
+        assert!(started.elapsed() < std::time::Duration::from_secs(9));
     }
 
     #[test]

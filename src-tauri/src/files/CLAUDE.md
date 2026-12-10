@@ -4,7 +4,7 @@ Many modules named here now live in `src-tauri/crates/explorer-platform/src/file
 (#2024) and are re-exported at their old `crate::files::` paths; the rules
 apply to them there. `files/X.rs` below means whichever crate holds `X.rs`.
 
-`system::open_recycle_bin` (`src-tauri/src/system.rs`), `search_cache.rs` and
+`files::recycle_bin::open_recycle_bin` (`src-tauri/crates/explorer-platform/src/files/recycle_bin.rs`, forwarded by the `system::open_recycle_bin` command since #2112), `search_cache.rs` and
 `search.rs` (Quick Open, both in `src-tauri/crates/explorer-platform/src/`
 since #2025/#2027) sit outside this directory but their rules are here. `image_resolution.rs` (#994):
 see `src/lib/components/CLAUDE.md` § Details image metadata.
@@ -55,7 +55,7 @@ overlapping root is released while still reporting healthy; arm it with
 
 In-app `trash://` listing and restore: `src/lib/state/CLAUDE.md`.
 
-- The external Recycle Bin launch (Trash view → "Open in System File Manager") is platform-specific and belongs in `system::open_recycle_bin`: Windows uses `shell:RecycleBinFolder`, macOS opens `~/.Trash`, and Linux requests the native `trash:///` view through FileManager1. On definite service unavailability, launch a registered graphical file manager for the absolute Freedesktop `Trash/files` directory (#660, #672, #757).
+- The external Recycle Bin launch (Trash view → "Open in System File Manager") is platform-specific and belongs in the platform's `files::recycle_bin::open_recycle_bin` (the app's `system::open_recycle_bin` command forwards to it): Windows uses `shell:RecycleBinFolder`, macOS opens `~/.Trash`, and Linux requests the native `trash:///` view through FileManager1. On definite service unavailability, launch a registered graphical file manager for the absolute Freedesktop `Trash/files` directory (#660, #672, #757).
 - Do not use generic `gio open trash:///` or `xdg-open` on `Trash/files` as proof of a graphical Trash view: the former can dispatch to a handler that rejects the URI asynchronously, while the latter can open a terminal as the directory MIME default. Treat uncertain FileManager1 responses as errors rather than launching a second manager (#660, #672, #757).
 
 Windows Recycle Bin inventory must read `System.FileName` (`PKEY_FileName`)

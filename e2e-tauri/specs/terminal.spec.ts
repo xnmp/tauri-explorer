@@ -19,8 +19,8 @@ import { createNativeFixtureDirectory } from "../native-qualification";
  */
 
 async function toggleTerminal(): Promise<void> {
-  await browser.keys(["Alt", "m"]);
-  await browser.keys("t");
+  // Default shortcut for general.openTerminal (Ctrl+Backquote, #2104).
+  await browser.keys(["Control", "`"]);
 }
 
 async function terminalText(): Promise<string> {
@@ -45,7 +45,7 @@ async function sendTerminalCommand(
 
 describe("embedded terminal", () => {
   before(async () => { await resetNativeKeybindings(); });
-  it("opens with Alt+M T and shows a live shell", async () => {
+  it("opens with Ctrl+` and shows a live shell", async () => {
     await $(".file-list").waitForExist({ timeout: 15_000 });
     await toggleTerminal();
     await $(".terminal-panel .xterm").waitForDisplayed({ timeout: 10_000 });
@@ -148,7 +148,7 @@ describe("embedded terminal", () => {
     );
   });
 
-  it("Alt+M T from inside the terminal hides the panel and keeps the session", async () => {
+  it("Ctrl+` from inside the terminal hides the panel and keeps the session", async () => {
     await toggleTerminal();
     await browser.waitUntil(
       async () => !(await $(".terminal-panel").isDisplayed()),

@@ -38,6 +38,7 @@
           dbus
           openssl
           libsoup_3
+          libxkbcommon
           webkitgtk_4_1
           libayatana-appindicator # tray-icon support, harmless if unused
         ];
@@ -51,6 +52,7 @@
         nativeBuildTools = [
           pkgs.cmake
           pkgs.nasm
+          pkgs.perl # libaom (vendored, for AVIF) configures with Perl
           pkgs.patchelf
           pkgs.pkg-config
         ];
@@ -110,7 +112,7 @@
           '';
 
           outputHashMode = "recursive";
-          outputHash = "sha256-8idWpx8ZBNkR346Ga8YHjTy6/eQQD3q4uq3YQJbXdXY=";
+          outputHash = "sha256-jLXOYZwImCSYHP+6aaIF6FfkZUGjzxGEL3OOfxtML3s=";
         };
       in
       {

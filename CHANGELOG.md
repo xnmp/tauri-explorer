@@ -2,6 +2,20 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.37.6 — 2026-12-09
+
+### Fixed
+
+- Closing a view while a Git pull, fetch or remote-branch delete is still
+  running no longer leaves the operation registered forever; it can still be
+  cancelled, and its slot is released when it finishes (#2089).
+
+### Changed
+
+- GitHub pull-request services, the Git avatar cache and Git network task
+  ownership moved into the shared, Tauri-free crate, with no other change in
+  behaviour (#2089).
+
 ## v0.37.5 — 2026-12-07
 
 ### Fixed

@@ -3508,24 +3508,21 @@ impl Render for WorkspaceView {
                 )
                 .with_priority(1)
             }))
-            .children(
-                picker.map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
-            )
-            .children(
-                theme_picker
-                    .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
-            )
-            .children(
-                option_picker
-                    .map(|p| deferred(div().absolute().inset_0().child(p)).with_priority(1)),
-            )
-            .children(
-                overlay.map(|o| deferred(div().absolute().inset_0().child(o)).with_priority(2)),
-            )
+            // Every modal layer traps Tab (`Modal.svelte`'s `trapTab`).
+            .children(picker.map(|p| modal_layer("picker", p, 1)))
+            .children(theme_picker.map(|p| modal_layer("theme-picker", p, 1)))
+            .children(option_picker.map(|p| modal_layer("option-picker", p, 1)))
+            .children(overlay.map(|o| modal_layer("overlay", o, 2)))
             .children(notice.map(|n| deferred(n).with_priority(3)))
             .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))
     }
+}
+
+/// A modal over the window: drawn above it at `priority`, with Tab and
+/// Shift+Tab kept among its own controls (`tab_keys::modal`).
+fn modal_layer(layer: &'static str, view: impl IntoElement, priority: usize) -> Deferred {
+    deferred(tab_keys::modal(div().absolute().inset_0(), layer).child(view)).with_priority(priority)
 }
 
 /// What an open option picker's choice sets.

@@ -1769,7 +1769,10 @@ fn address_tab_applies_a_suggestion_and_keeps_the_field(cx: &mut TestAppContext)
     let listed = fx
         .ws
         .read_with(cx, |ws, _| ws.address_suggestions().to_vec());
-    assert_eq!(listed, [s(&fx.root.join("alpha")), s(&fx.root.join("alps"))]);
+    assert_eq!(
+        listed,
+        [s(&fx.root.join("alpha")), s(&fx.root.join("alps"))]
+    );
     keys(cx, &fx, "down");
     keys(cx, &fx, "down");
     keys(cx, &fx, "tab");
@@ -1782,9 +1785,107 @@ fn address_tab_applies_a_suggestion_and_keeps_the_field(cx: &mut TestAppContext)
     // Nothing listed (an empty folder): Tab leaves the field.
     cx.executor().advance_clock(Duration::from_millis(200));
     settle(cx, &fx);
-    assert!(fx.ws.read_with(cx, |ws, _| ws.address_suggestions().is_empty()));
+    assert!(fx
+        .ws
+        .read_with(cx, |ws, _| ws.address_suggestions().is_empty()));
     keys(cx, &fx, "tab");
     assert!(!focused(cx), "with nothing to apply, Tab moves on");
+}
+
+fn modal_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    fx.ws.read_with(cx, |ws, _| {
+        ws.picker().is_some()
+            || ws.theme_picker().is_some()
+            || ws.option_picker().is_some()
+            || ws.overlay().is_some()
+    })
+}
+
+/// `Modal.svelte`'s `trapTab`: Tab and Shift+Tab inside a modal cycle among
+/// its own controls and never leave it, so typing still reaches a picker's
+/// field and Escape still closes the modal. Every modal: Quick Open, the
+/// palette, the theme and option pickers and the dialogs.
+#[gpui_kit::test]
+fn tab_stays_inside_every_modal(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let p = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let pane_or_bar_focused = |cx: &mut TestAppContext| {
+        let (p, ws) = (p.clone(), fx.ws.clone());
+        with_window(cx, &fx, move |w, cx| {
+            p.read(cx).holds_focus(w, cx) || ws.read(cx).sidebar_handle().is_focused(w)
+        })
+    };
+    // (modal, how it opens, a query typed after the walk and a row it lists)
+    let modals: [(&str, &dyn Fn(&mut TestAppContext), Option<(&str, &str)>); 9] = [
+        (
+            "quick open",
+            &|cx| keys(cx, &fx, "ctrl-p"),
+            Some(("zeta", "zeta.md")),
+        ),
+        (
+            "palette",
+            &|cx| keys(cx, &fx, "ctrl-shift-p"),
+            Some(("about", "About")),
+        ),
+        (
+            "theme picker",
+            &|cx| run(cx, &fx, CommandId::SwitchTheme),
+            None,
+        ),
+        (
+            "option picker",
+            &|cx| run(cx, &fx, CommandId::SetTileSize),
+            None,
+        ),
+        (
+            "settings",
+            &|cx| run(cx, &fx, CommandId::OpenSettings),
+            None,
+        ),
+        (
+            "keybindings",
+            &|cx| run(cx, &fx, CommandId::OpenKeybindings),
+            None,
+        ),
+        (
+            "cheatsheet",
+            &|cx| run(cx, &fx, CommandId::ShortcutCheatsheet),
+            None,
+        ),
+        ("about", &|cx| run(cx, &fx, CommandId::About), None),
+        ("plugins", &|cx| run(cx, &fx, CommandId::OpenPlugins), None),
+    ];
+    for (name, open, query) in modals {
+        for key in ["tab", "shift-tab"] {
+            open(cx);
+            assert!(modal_open(cx, &fx), "{name} opened");
+            for step in 0..8 {
+                keys(cx, &fx, key);
+                assert!(modal_open(cx, &fx), "{name} {key} {step}: still open");
+                assert!(
+                    !pane_or_bar_focused(cx),
+                    "{name} {key} {step}: the keyboard left the modal"
+                );
+            }
+            if let Some((typed, row)) = query {
+                // Back on the field: the trap cycles through it.
+                let mut found = false;
+                for _ in 0..8 {
+                    type_text(cx, &fx, typed);
+                    cx.executor().advance_clock(Duration::from_millis(300));
+                    settle(cx, &fx);
+                    if quick_open_labels(cx, &fx).iter().any(|l| l.contains(row)) {
+                        found = true;
+                        break;
+                    }
+                    keys(cx, &fx, key);
+                }
+                assert!(found, "{name}: typing reached the field");
+            }
+            keys(cx, &fx, "escape");
+            assert!(!modal_open(cx, &fx), "{name} {key}: Escape closed it");
+        }
+    }
 }
 
 #[gpui_kit::test]

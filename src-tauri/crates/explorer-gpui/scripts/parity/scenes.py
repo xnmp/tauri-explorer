@@ -567,14 +567,14 @@ scene("context-menu-submenu-flip", "View submenu flipped left and up, 120%",
             "(1200 + menu + 200*1.2 passes 8*1.2 inside the right edge) and upward, its bottom "
             "6px below the row's (the menu's bottom + 280*1.2 passes the window).")
 
-# Batch NV2, PS-47: the row focus ring on Tab into the list (the cursor row
-# is the list's roving Tab stop, so the ring shows even after a click) and
+# Batch NV2/PX2, PS-47: the row focus ring on Tab into the list (none after a click's
+# Shift+Tab, WebKit's start point is the clicked node) and
 # after a keyboard pane switch (no row holds focus, so no ring in either pane).
 scene("focus-ring-tab-in", "Focus ring after Tab into the list",
       steps=select("notes") + [("click_selected", "left"), ("wait", 0.6), ("key", "shift+Tab"),
                                ("wait", 0.4), ("key", "Tab"), ("wait", 0.8)],
-      notes="PS-47: the 2px focus-stroke ring on notes.md, which the click had hidden; Shift+Tab "
-            "went to the last column separator and Tab came back to the row.")
+      notes="PS-47: after a click, Shift+Tab then Tab leaves notes.md selected with NO ring in the WebView "
+            "(WebKit starts from the clicked node, so Tab goes on past the list); GPUI matches.")
 scene("focus-ring-pane-switch", "Focus ring after a keyboard pane switch",
       steps=SPLIT + [("key", "Down"), ("wait", 0.4), ("key", "alt+l"), ("wait", 0.8)],
       notes="PS-47: after Down lit the right pane's row, Focus Pane Left (Alt+L) makes the left "

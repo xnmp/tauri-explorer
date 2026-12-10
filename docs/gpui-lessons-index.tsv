@@ -920,7 +920,7 @@ C:0feffaecc	commit	fix: Details view scroll jank — flex min-height:auto defeat
 C:079371db6	commit	fix: Details view virtualization defeated by missing flex min-height:0 (#469)	all rows rendered	virtualization,details,scroll	DUP	-	-	file-list-views
 C:97e3383cc	commit	fix(git-graph): un-defeatable in-flight commit guard + stale count on partial stage (#466)	single in-flight commit per pane	commit,double,escape,reopen,count	RULE	HONOURED-UNTESTED	-	scm
 C:ead24ecba	commit	fix(git): reject a nothing-staged commit instead of creating an empty one (#466)	guard empty commit	commit,empty,nothing staged	SHARED-BACKEND	SHARED	-	scm
-C:c2802e606	commit	fix: enable git-root tab decoration by default — git icon on repo tabs (#471)	default flip	tab,git icon,default	RULE	FEATURE-NOT-PORTED	-	tabs-panes
+C:c2802e606	commit	fix: enable git-root tab decoration by default — git icon on repo tabs (#471)	default flip	tab,git icon,default	RULE	HONOURED-TESTED	-	tabs-panes
 C:a9327bef4	commit	fix: default the git-repo tab-title decoration on (#471)	default flip	tab,git icon,default	DUP	-	-	tabs-panes
 C:3f6b61ed4	commit	fix: PR details dropdown shows body + comments; Open-on-GitHub beside title; branch row removed (#468)	GitHub PR details UI	PR,details,comments	RULE	HONOURED-TESTED	-	git-graph
 C:ad131aeb7	commit	fix: trim leading blank line from git graph commit messages (#464)	trim_start on summary	commit message,blank line,graph	SHARED-BACKEND	SHARED	-	git-graph

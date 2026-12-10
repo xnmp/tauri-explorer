@@ -468,6 +468,13 @@ impl WorkspaceView {
         })
     }
 
+    /// The filter bar's text while it is open.
+    pub fn filter_field(&self, cx: &App) -> Option<String> {
+        self.filter
+            .as_ref()
+            .map(|(input, _)| input.read(cx).value().to_string())
+    }
+
     /// Whether the address field has keyboard focus.
     pub fn address_focused(&self, window: &Window, cx: &App) -> bool {
         self.address

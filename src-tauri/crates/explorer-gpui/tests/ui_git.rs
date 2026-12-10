@@ -1163,3 +1163,73 @@ fn focus_in_a_panes_scm_panel_activates_the_pane(cx: &mut TestAppContext) {
         "the pane whose panel took the keyboard is active"
     );
 }
+
+/// Review round 5: a text field in the pane keeps its editing keys. The
+/// pane's commands bind in the pane's context with `!Input` for keys a
+/// field types (Delete, Backspace) and lose to the field's own deeper
+/// bindings for the rest (Ctrl+A), as `window-keys.ts` passes them to an
+/// `<input>` or `<textarea>`: in the SCM commit box and the SCM filter
+/// they edit the text, and the folder, the list's selection and the
+/// rename state stay as they were.
+#[gpui_kit::test]
+fn the_scm_fields_keep_delete_backspace_and_select_all(cx: &mut TestAppContext) {
+    for field in ["commit box", "filter"] {
+        let fx = fixture(cx);
+        open_scm(cx, &fx);
+        click(
+            cx,
+            &fx,
+            format!("entry-{}", s(&fx.root.join("tracked.txt"))),
+        );
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        let state = |cx: &mut TestAppContext| {
+            pane.read_with(cx, |p, _| {
+                (p.state.selected_entries().len(), p.state.edit.is_some())
+            })
+        };
+        assert_eq!(state(cx), (1, false), "{field}: one row selected");
+        let panel = pane.read_with(cx, |p, cx| p.scm_panel(cx)).expect("panel");
+        let value: Box<dyn Fn(&mut TestAppContext) -> String> = if field == "filter" {
+            let input = panel.read_with(cx, |scm, _| scm.filter_input().clone());
+            cx.update_window(fx.handle, {
+                let input = input.clone();
+                move |_, w, cx| input.update(cx, |f, cx| f.focus(w, cx))
+            })
+            .unwrap();
+            settle(cx, &fx);
+            Box::new(move |cx| input.read_with(cx, |f, _| f.value().to_string()))
+        } else {
+            let id = message_input_id(cx, &fx);
+            click(cx, &fx, id);
+            let input = panel.read_with(cx, |scm, _| scm.message_input().clone());
+            Box::new(move |cx| input.read_with(cx, |f, _| f.value().to_string()))
+        };
+        let typed = |cx: &mut TestAppContext, text: &str| {
+            cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+                .unwrap();
+            settle(cx, &fx);
+        };
+        typed(cx, "abcd");
+        keys(cx, &fx, "backspace");
+        assert_eq!(value(cx), "abc", "{field}: Backspace edits");
+        keys(cx, &fx, "left delete");
+        assert_eq!(value(cx), "ab", "{field}: Delete edits");
+        keys(cx, &fx, "ctrl-a");
+        typed(cx, "x");
+        assert_eq!(value(cx), "x", "{field}: Ctrl+A selected the text");
+        // Keys a field does not bind fall to nothing, not to the pane's
+        // Rename and Delete Permanently.
+        keys(cx, &fx, "f2 shift-delete");
+        assert_eq!(state(cx), (1, false), "{field}: the list is untouched");
+        assert!(
+            fx.root.join("tracked.txt").exists(),
+            "{field}: nothing deleted"
+        );
+        let dialog = cx
+            .update_window(fx.handle, |_, w, cx| {
+                gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+            })
+            .unwrap();
+        assert!(!dialog, "{field}: no delete prompt");
+    }
+}

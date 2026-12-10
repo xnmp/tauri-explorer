@@ -1708,6 +1708,56 @@ fn filter_bar_narrows_and_escape_restores(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx).len(), 4);
 }
 
+/// Review round 5: the filter bar and the address bar sit inside the
+/// pane's key context and keep their editing keys, as `window-keys.ts`
+/// passes them to an `<input>`: Delete and Backspace edit (the pane's
+/// commands bind with `!Input` for keys a field types) and Ctrl+A selects
+/// the text (the field's own, deeper binding wins); the folder, the
+/// list's selection and the rename state stay as they were.
+#[gpui_kit::test]
+fn the_filter_and_address_bars_keep_delete_backspace_and_select_all(cx: &mut TestAppContext) {
+    for (field, open) in [("filter", "ctrl-f"), ("address", "ctrl-l")] {
+        let fx = fixture(cx);
+        select(cx, &fx, "notes");
+        assert_eq!(selected(cx, &fx), ["notes.txt"]);
+        keys(cx, &fx, open);
+        let value = |cx: &mut TestAppContext| {
+            fx.ws.read_with(cx, |ws, cx| {
+                if field == "filter" {
+                    ws.filter_field(cx)
+                } else {
+                    ws.address_field(cx).map(|(text, _)| text)
+                }
+                .unwrap_or_else(|| panic!("{field}: the field is open"))
+            })
+        };
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "notesq");
+        keys(cx, &fx, "backspace");
+        assert_eq!(value(cx), "notes", "{field}: Backspace edits");
+        keys(cx, &fx, "left delete");
+        assert_eq!(value(cx), "note", "{field}: Delete edits");
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "notes");
+        assert_eq!(value(cx), "notes", "{field}: Ctrl+A selected the text");
+        // Keys a field does not bind fall to nothing, not to the pane's
+        // Rename and Delete Permanently.
+        keys(cx, &fx, "f2 shift-delete");
+        assert_eq!(selected(cx, &fx), ["notes.txt"], "{field}: the selection");
+        assert!(pane(cx, &fx, |st| st.edit.is_none()), "{field}: no rename");
+        assert!(
+            fx.root.join("notes.txt").exists(),
+            "{field}: nothing deleted"
+        );
+        assert!(
+            !with_window(cx, &fx, |w, cx| {
+                gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+            }),
+            "{field}: no delete prompt"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn address_bar_navigates_to_a_typed_path(cx: &mut TestAppContext) {
     let fx = fixture(cx);

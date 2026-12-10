@@ -1802,6 +1802,40 @@ impl WorkspaceView {
         self.theme_picker.as_ref().map(|(p, _)| p.clone())
     }
 
+    /// Runs the window's surface key for `key`, if it is one now
+    /// (`domain::window_keys`); true when the key goes no further. Text
+    /// fields (gpui-component's `Input` context) and the terminal keep their
+    /// keys. An open menu still gets the Escape that closed the filter, as
+    /// `ContextMenu.svelte`'s own window listener does; no command runs from
+    /// it there, since the menu's binding is the deeper one.
+    pub(crate) fn surface_key(
+        &mut self,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::domain::window_keys::{surface_key, KeyScope, SurfaceKey};
+        let stack = window.context_stack();
+        let within = |name: &str| stack.iter().any(|c| c.contains(name));
+        let scope = KeyScope {
+            input: within("Input"),
+            terminal: within("Terminal"),
+            modal: self.modal_open(),
+            chord_pending: window.has_pending_keystrokes(),
+            filter_open: self.filter.is_some(),
+        };
+        match surface_key(key, scope) {
+            // `explorer.closeFilter()`: the bar closes and the full listing
+            // returns; the keyboard stays where it was.
+            Some(SurfaceKey::CloseFilter) => {
+                self.close_filter(cx);
+                cx.notify();
+                !within(crate::ui::menus::MENU_CONTEXT)
+            }
+            None => false,
+        }
+    }
+
     /// Whether `id` may run now (`commands::available`).
     fn admits(&self, id: CommandId, cx: &App) -> bool {
         available(id, self.availability(cx))

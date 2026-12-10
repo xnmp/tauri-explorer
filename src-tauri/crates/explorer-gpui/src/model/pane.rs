@@ -686,8 +686,11 @@ impl PaneState {
         }
     }
 
+    /// The filter bar closed: the query, any AI filter and the peek filter's
+    /// deeper scan go, and the full listing returns.
     pub fn close_filter(&mut self) {
         self.filter_open = false;
+        self.peek.drop_filter_scan();
         let ai = self.ai.owns_listing();
         self.ai = Default::default();
         if !self.filter.is_empty() || ai {

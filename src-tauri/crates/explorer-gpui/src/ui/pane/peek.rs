@@ -324,13 +324,12 @@ impl PaneView {
         cx.notify();
     }
 
-    /// Escape: clears the selection first, then closes the peek holding the
-    /// cursor (two-step Escape).
+    /// Clear Selection (`escapeSelectionOrPeek`): clears the selection
+    /// first, then closes the peek holding the cursor (two-step Escape).
+    /// An open filter is not its business: Escape closes that as a window
+    /// surface key before any command (`domain::window_keys`).
     pub(super) fn escape(&mut self, cx: &mut Context<Self>) {
-        if self.state.filter_open {
-            self.state.close_filter();
-            self.state.peek.drop_filter_scan();
-        } else if !self.state.selection.is_empty() {
+        if !self.state.selection.is_empty() {
             self.state.selection.clear();
         } else if let Some(folder) = self.state.peek_escape_target() {
             self.toggle_peek(&folder, cx);

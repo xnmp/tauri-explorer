@@ -18,6 +18,7 @@ use gpui_kit::*;
 
 use crate::domain::content_search::{self as shaping, Results, Row};
 use crate::model::content_search::{self as stream, Options};
+use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::picker::kbd;
 use crate::ui::settings::DialogEvent;
 use crate::ui::theme::{hsla, Tokens};
@@ -66,6 +67,16 @@ impl EventEmitter<DialogEvent> for ContentSearchView {}
 impl EventEmitter<OpenMatch> for ContentSearchView {}
 
 impl ContentSearchView {
+    /// The field the user types the query in (tests read its placeholder).
+    pub fn prompt_input(&self) -> &Entity<InputState> {
+        &self.input
+    }
+
+    /// The result filter's field.
+    pub fn filter_input(&self) -> &Entity<InputState> {
+        &self.filter
+    }
+
     /// A dialog searching under `root` (the active pane's folder).
     pub fn new(root: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search in files..."));
@@ -608,6 +619,8 @@ fn option_button(
 impl Render for ContentSearchView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        prompt_placeholder(&self.input, Prompt::ContentSearch, &tk, cx);
+        prompt_placeholder(&self.filter, Prompt::ContentFilter, &tk, cx);
         let mono = crate::ui::theme::mono_font(cx);
         let has_query = !self.query(cx).trim().is_empty();
         let file_count = self.results.files.len();

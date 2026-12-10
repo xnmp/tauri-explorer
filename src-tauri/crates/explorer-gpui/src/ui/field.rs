@@ -323,6 +323,93 @@ impl Field {
     }
 }
 
+/// The inputs drawn bare, without a [`TextField`] frame (the kit's editor
+/// at `appearance(false)` inside each surface's own chrome), by the
+/// WebView class whose `::placeholder` colour each takes (`TXT-R3`). The
+/// tab search's (`WindowTabPicker.svelte:104`, `--text-secondary`) is the
+/// kit's muted colour already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prompt {
+    /// Quick Open's `.search-input` (`QuickOpen.svelte:425-427`).
+    QuickOpen,
+    /// The Command Palette's `.search-input` (`CommandPalette.svelte:290-292`).
+    Palette,
+    /// `.search-input` (`OptionPicker.svelte:180-182`).
+    OptionPicker,
+    /// `.settings-search` (`SettingsDialog.svelte:626-628`).
+    SettingsSearch,
+    /// `.search-input` (`KeybindingsSettings.svelte:375-377`).
+    KeybindingsSearch,
+    /// Search in Files' query, `.search-input` (`ContentSearchDialog.svelte:440-442`).
+    ContentSearch,
+    /// Search in Files' result filter, `.filter-input`
+    /// (`ContentSearchDialog.svelte:516-518`).
+    ContentFilter,
+    /// `.scm-filter-input` (`ScmSidebarView.svelte:483-485`).
+    ScmFilter,
+    /// `.commit-message` (`scm/ScmCommitPanel.svelte:172-174`).
+    CommitMessage,
+    /// `.plugins-search` (`PluginsDialog.svelte:49-50`): no rule of its own.
+    PluginsSearch,
+    /// The theme and layout pickers' `.search-input`
+    /// (`ThemePicker.svelte:264-272`): no rule of its own.
+    ThemePicker,
+    /// The filter and address pills: `.filter-input` (`FilterBar.svelte:218-220`)
+    /// and `.path-input` (`BreadcrumbAutocomplete.svelte:192-194`).
+    Pill,
+}
+
+impl Prompt {
+    pub const ALL: [Prompt; 12] = [
+        Prompt::QuickOpen,
+        Prompt::Palette,
+        Prompt::OptionPicker,
+        Prompt::SettingsSearch,
+        Prompt::KeybindingsSearch,
+        Prompt::ContentSearch,
+        Prompt::ContentFilter,
+        Prompt::ScmFilter,
+        Prompt::CommitMessage,
+        Prompt::PluginsSearch,
+        Prompt::ThemePicker,
+        Prompt::Pill,
+    ];
+
+    /// The placeholder's colour under theme `t`: the class's
+    /// `::placeholder` rule, else the engine's default ([`UA_PLACEHOLDER`]).
+    pub fn placeholder(self, t: &ThemeTokens) -> Rgba {
+        match self {
+            Prompt::PluginsSearch | Prompt::ThemePicker => UA_PLACEHOLDER,
+            _ => t.text_tertiary,
+        }
+    }
+}
+
+/// An editor whose placeholder takes a colour of its own (the vendored
+/// gpui-base's `set_placeholder_color`; the kit's `Input` would paint the
+/// theme's muted colour, `--text-secondary`).
+pub trait Placeholder {
+    fn paint_placeholder(&self, colour: Hsla, cx: &mut App);
+}
+
+impl Placeholder for Entity<InputState> {
+    fn paint_placeholder(&self, colour: Hsla, cx: &mut App) {
+        self.update(cx, |s, _| s.set_placeholder_color(Some(colour)));
+    }
+}
+
+impl Placeholder for Entity<TextareaState> {
+    fn paint_placeholder(&self, colour: Hsla, cx: &mut App) {
+        self.update(cx, |s, _| s.set_placeholder_color(Some(colour)));
+    }
+}
+
+/// Paints `editor`'s placeholder in `prompt`'s CSS colour under the active
+/// theme. Call it where the editor is drawn, so a theme change follows.
+pub fn prompt_placeholder(editor: &impl Placeholder, prompt: Prompt, tk: &Tokens, cx: &mut App) {
+    editor.paint_placeholder(hsla(prompt.placeholder(&tk.t)), cx);
+}
+
 /// The kit editor a [`TextField`] frames.
 enum Editor {
     Line(Entity<InputState>),
@@ -468,10 +555,10 @@ impl RenderOnce for TextField {
             invalid: self.invalid,
         };
         let chrome = self.field.chrome(status, &tk.t);
-        let placeholder = Some(hsla(self.field.placeholder(&tk.t)));
+        let placeholder = hsla(self.field.placeholder(&tk.t));
         match &self.editor {
-            Editor::Line(e) => e.update(cx, |s, _| s.set_placeholder_color(placeholder)),
-            Editor::Area(e, _) => e.update(cx, |s, _| s.set_placeholder_color(placeholder)),
+            Editor::Line(e) => e.paint_placeholder(placeholder, cx),
+            Editor::Area(e, _) => e.paint_placeholder(placeholder, cx),
         }
         let hover = self
             .field
@@ -758,11 +845,9 @@ pub fn top_highlight(colour: Rgba, radius: f32, tk: &Tokens) -> Div {
 
 /// The transparent, borderless input inside a [`pill`] (`.filter-input`,
 /// `.path-input`): the pill's full width, 13px on a CSS `normal` line, its
-/// placeholder `--text-tertiary` (`FilterBar.svelte:218-220`,
-/// `BreadcrumbAutocomplete.svelte:192-194`).
+/// placeholder [`Prompt::Pill`]'s.
 pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Input {
-    let placeholder = Some(tk.c(|t| t.text_tertiary));
-    state.update(cx, |s, _| s.set_placeholder_color(placeholder));
+    prompt_placeholder(state, Prompt::Pill, tk, cx);
     Styled::h(
         Input::new(state)
             .appearance(false)

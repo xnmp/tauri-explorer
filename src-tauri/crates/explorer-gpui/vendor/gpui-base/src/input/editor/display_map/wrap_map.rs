@@ -134,6 +134,11 @@ impl WrapMap {
         self.wrapper.set_wrap_width(wrap_width, cx);
     }
 
+    /// explorer-gpui patch: spaces ending a wrapped row hang (`pre-wrap`).
+    pub(super) fn set_hanging_spaces(&mut self, hang: bool, cx: &mut App) {
+        self.wrapper.set_hanging_spaces(hang, cx);
+    }
+
     /// Set the wrapping indent mode for continuation lines.
     pub(super) fn set_wrapping_indent(&mut self, wrapping_indent: WrappingIndent, cx: &mut App) {
         self.wrapper.set_wrapping_indent(wrapping_indent, cx);

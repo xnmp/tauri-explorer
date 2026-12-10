@@ -37,3 +37,19 @@ field its own placeholder colour (`::placeholder`, `KIT-A-R2`). Gotchas:
 - **Build the vendored copy unpatched first** (and run a suite against it),
   so a later failure is the patch's, not the vendoring's. The lockfile
   change is the crate's `source`/`checksum` lines only.
+- **The editor's hitbox is its content area only.** A frame the shell
+  draws around it (the rename box's edge and padding) swallows presses
+  that the WebView's `<textarea>` takes as its own. Clamping the press into
+  the content area and handing it to the editor (`InputBaseState::press`,
+  a public wrapper over the private mouse-down handler) keeps Shift, drag
+  and double-click as on the text; recomputing an offset in the shell
+  would not (`TXT-R2`).
+- **An input's plain text does not wrap through gpui-pre's `LineWrapper`.**
+  gpui-base has its own break search (`measured_wrap_ranges` in
+  `editor/display_map/text_wrapper.rs`, with monospace and summed-width
+  shortcuts); `LineWrapper::wrap_line` runs only for lines carrying inline
+  elements. Both counted a break's trailing spaces toward the row, so a
+  space typed at a full row took the word down. CSS `pre-wrap` hangs them:
+  measure each candidate up to its trimmed end. Gate it per input
+  (`set_hanging_spaces`) and skip the whole-line shortcuts when it is on,
+  since they compare widths that include the spaces (`TXT-R1`).

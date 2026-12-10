@@ -199,6 +199,22 @@ fn measured_wrap_ranges(
     width: Pixels,
     wrapping_indent: WrappingIndent,
     scratch: &mut WrapScratch,
+    measure: impl FnMut(Range<usize>) -> Pixels,
+) -> MeasuredWrap {
+    measured_wrap_ranges_hanging(text, width, wrapping_indent, scratch, false, measure)
+}
+
+/// explorer-gpui patch (README § Third-party code): [`measured_wrap_ranges`],
+/// where with `hang` the spaces (and tabs) before a break do not count toward
+/// the row's width, as CSS's `white-space: pre-wrap` hangs them: a space
+/// typed after a word that fills the row stays on that row instead of
+/// taking the word down, and the next row starts with the next word.
+fn measured_wrap_ranges_hanging(
+    text: &str,
+    width: Pixels,
+    wrapping_indent: WrappingIndent,
+    scratch: &mut WrapScratch,
+    hang: bool,
     mut measure: impl FnMut(Range<usize>) -> Pixels,
 ) -> MeasuredWrap {
     #[cfg(test)]
@@ -248,6 +264,12 @@ fn measured_wrap_ranges(
             if limit.is_some_and(|limit| end > limit) {
                 return None;
             }
+            // explorer-gpui patch: the spaces a break follows hang.
+            let end = if hang {
+                start + text[start..end].trim_end_matches([' ', '\t']).len()
+            } else {
+                end
+            };
             Some(valid_widths.fits(
                 measure(start..end),
                 available,
@@ -530,6 +552,10 @@ pub(crate) struct TextWrapper {
     /// If is none, it means the text is not wrapped
     wrap_width: Option<Pixels>,
     wrapping_indent: WrappingIndent,
+    /// explorer-gpui patch (README § Third-party code): spaces ending a
+    /// wrapped row hang past the wrap width (CSS `white-space: pre-wrap`)
+    /// instead of counting toward it.
+    hang_spaces: bool,
     /// Spaces per tab stop, so tabs are measured as they are drawn.
     tab_size: usize,
     /// The lines by split \n
@@ -561,6 +587,7 @@ impl TextWrapper {
             font_size,
             wrap_width,
             wrapping_indent: WrappingIndent::default(),
+            hang_spaces: false,
             tab_size: TabSize::default().tab_size,
             lines: SumTree::new(&()),
             inline_metrics: Rc::from([]),
@@ -742,6 +769,17 @@ impl TextWrapper {
         self.update_all(&self.text.clone(), cx);
     }
 
+    /// explorer-gpui patch: whether spaces ending a wrapped row hang
+    /// (`white-space: pre-wrap`) rather than count toward the wrap width.
+    pub(crate) fn set_hanging_spaces(&mut self, hang: bool, cx: &mut App) {
+        if hang == self.hang_spaces {
+            return;
+        }
+
+        self.hang_spaces = hang;
+        self.update_all(&self.text.clone(), cx);
+    }
+
     /// Returns whether the tab size changed, and so the wrapping.
     pub(crate) fn set_tab_size(&mut self, tab_size: usize, cx: &mut App) -> bool {
         if tab_size == self.tab_size {
@@ -837,6 +875,7 @@ impl TextWrapper {
         let font = self.font.clone();
         let font_size = self.font_size;
         let wrapping_indent = self.wrapping_indent;
+        let hang_spaces = self.hang_spaces;
         let tab_stop = tab_stop_width(&text_system, &font, font_size, self.tab_size);
         let layout = |text: &str| {
             text_system.layout_line(
@@ -941,11 +980,12 @@ impl TextWrapper {
                 let last = spans.partition_point(|span| span.range.start < line_end);
                 let line_spans = &spans[first..last.max(first)];
                 if !line_spans.is_empty() && !line_str.is_empty() {
-                    return measured_wrap_ranges(
+                    return measured_wrap_ranges_hanging(
                         line_str,
                         wrap_width,
                         wrapping_indent,
                         &mut scratch,
+                        hang_spaces,
                         |range| {
                             styled(
                                 &line_str[range.clone()],
@@ -953,6 +993,18 @@ impl TextWrapper {
                                 line_spans,
                             )
                         },
+                    );
+                }
+                // explorer-gpui patch: hanging spaces take the measured search;
+                // the shortcuts below compare widths that count them.
+                if hang_spaces {
+                    return measured_wrap_ranges_hanging(
+                        line_str,
+                        wrap_width,
+                        wrapping_indent,
+                        &mut scratch,
+                        true,
+                        |range| cached(&line_str[range]),
                     );
                 }
                 if let Some(monospace) = &monospace

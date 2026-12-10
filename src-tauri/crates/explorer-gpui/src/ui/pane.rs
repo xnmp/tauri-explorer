@@ -538,6 +538,10 @@ impl Focusable for PaneView {
 }
 
 /// The rename box's look (`.rename-input`), for whichever element draws it.
+/// `.rename-input`'s padding (across, down) and edge, design px.
+const RENAME_PAD: (f32, f32) = (6., 2.);
+const RENAME_EDGE: f32 = 1.;
+
 struct BoxLook {
     width: Pixels,
     pad: (Pixels, Pixels),
@@ -2396,6 +2400,15 @@ impl PaneView {
             .as_ref()
             .is_some_and(|e| e.error().is_some());
         let tiles_view = self.state.view == ViewMode::Tiles;
+        // The box's edge plus padding (`.rename-input`: 1px, 2px 6px) around
+        // the editor, for a rename's floating box; the create row's input
+        // draws its own frame.
+        let frame_inset = (!matches!(placement, EditPlacement::InFlow)).then(|| {
+            (
+                tk.px(RENAME_EDGE + RENAME_PAD.0),
+                tk.px(RENAME_EDGE + RENAME_PAD.1),
+            )
+        });
         let field_box = div()
             .id("rename-editor")
             .test_support()
@@ -2414,7 +2427,25 @@ impl PaneView {
             // A press inside the box is the field's (it places the caret),
             // never its row's: it neither selects, drags nor, by moving the
             // focus to the list, commits the edit (`rename-per-pane.spec`).
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            // The box's edge and padding are the `<input>`'s / `<textarea>`'s
+            // own in the WebView, so a press there places the caret too
+            // (TXT-R2): the editor inside sees only its content area.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    let (Some(inset), Some(b)) = (frame_inset, this.editor_bounds.get()) else {
+                        return;
+                    };
+                    let text = Bounds::from_corners(
+                        b.origin + point(inset.0, inset.1),
+                        b.bottom_right() - point(inset.0, inset.1),
+                    );
+                    if let Some((field, _)) = this.edit_input.as_ref() {
+                        field.press_frame(e, text, window, cx);
+                    }
+                }),
+            )
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_action(
                 cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
@@ -2508,8 +2539,8 @@ impl PaneView {
         };
         let look = BoxLook {
             width,
-            pad: (tk.px(6.), tk.px(2.)),
-            edge_width: tk.px(1.),
+            pad: (tk.px(RENAME_PAD.0), tk.px(RENAME_PAD.1)),
+            edge_width: tk.px(RENAME_EDGE),
             edge,
             radius: tk.px(4.),
             fill: tk.c(|t| {

@@ -547,6 +547,7 @@ fn choices(
             label,
             open,
             max_width: None,
+            fit_options: false,
         },
         tk,
         window,

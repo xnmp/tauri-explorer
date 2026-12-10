@@ -4341,6 +4341,40 @@ fn a_move_during_a_descent_supersedes_it(cx: &mut TestAppContext) {
     assert_eq!(path(cx, &fx), parent);
 }
 
+/// Back during a descent wins: the descent is dropped, never landing after
+/// the move (`trace !== activeLoad`).
+#[gpui_kit::test]
+fn back_during_a_descent_supersedes_it(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let chain = s(&fx.root.join("chain"));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.navigate_exact(&chain, cx));
+    settle(cx, &fx);
+    pane.update(cx, |p, cx| {
+        p.navigate(&s(&fx.root.join("chain/a")), cx);
+        p.back(cx);
+    });
+    settle(cx, &fx);
+    // The descent is dropped, so Back leaves `chain` for the entry before it.
+    assert_eq!(path(cx, &fx), s(&fx.root));
+}
+
+/// Jumping to a history entry during a descent wins the same way.
+#[gpui_kit::test]
+fn a_history_jump_during_a_descent_supersedes_it(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let chain = s(&fx.root.join("chain"));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| p.navigate_exact(&chain, cx));
+    settle(cx, &fx);
+    pane.update(cx, |p, cx| {
+        p.navigate(&s(&fx.root.join("chain/a")), cx);
+        p.go_to_history(0, cx);
+    });
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root));
+}
+
 /// Going to the folder already shown (the address bar, a bookmark) selects
 /// its first entry again, as a fresh listing does; a selection made while
 /// that listing loads is kept (`navigateInternal`'s `isSeeded`; polish #32).

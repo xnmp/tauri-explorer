@@ -1560,3 +1560,94 @@ fn splits_add_panes_to_the_tab_not_tabs(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::NewPane);
     assert_eq!((tab_ids(cx, &fx).len(), pane_count(cx, &fx)), (1, 4));
 }
+
+/// Layout invariants for the tab context menu: its rows stay inside it, do
+/// not overlap, and the menu stays inside the window at every width and zoom.
+#[gpui_kit::test]
+fn the_tab_menu_holds_its_layout_invariants(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    for zoom in [100., 150., 50.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        // 280px leaves the strip no tab to right-click.
+        for width in [360., 480., 640., 900., 1280., 1920.] {
+            cx.simulate_window_resize(fx.handle, size(px(width), px(720.)));
+            settle(cx, &fx);
+            cx.update_window(fx.handle, |_, w, cx| w.right_click(("tab", 2usize), cx))
+                .unwrap();
+            settle(cx, &fx);
+            let context = format!("tab menu, zoom {zoom}%, window {width}px");
+            assert!(find(cx, &fx, "tab-menu").is_some(), "{context}: opens");
+            let (surface, menu, window) = cx
+                .update_window(fx.handle, |_, w, _| {
+                    let menu = w.find("tab-menu").bounds();
+                    let surface = common::layout::collect(
+                        w,
+                        "tab menu",
+                        &["tab-menu"],
+                        common::layout::Rect::of(menu),
+                        common::layout::Axis::Y,
+                        |id| {
+                            id.starts_with("tab-menu-item")
+                                .then_some(common::layout::Role::Item)
+                        },
+                    );
+                    (surface, menu, w.viewport_size())
+                })
+                .unwrap();
+            assert!(
+                surface
+                    .nodes
+                    .iter()
+                    .filter(|n| n.role == common::layout::Role::Item)
+                    .count()
+                    >= 5,
+                "{context}: the menu rows"
+            );
+            common::layout::assert_clean(&surface, &context);
+            assert!(
+                menu.left() >= px(0.)
+                    && menu.top() >= px(0.)
+                    && menu.right() <= window.width
+                    && menu.bottom() <= window.height,
+                "{context}: {menu:?} inside {window:?}"
+            );
+            keys(cx, &fx, "escape");
+        }
+    }
+}
+
+/// Layout invariants for the split tab's rename field: it stays inside its
+/// tab, with its text, at every width and zoom.
+#[gpui_kit::test]
+fn the_tab_rename_input_holds_its_layout_invariants(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    split_pictures_documents(cx, &fx);
+    for zoom in [100., 150., 50.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom));
+        for width in [280., 360., 480., 640., 900., 1280., 1920.] {
+            cx.simulate_window_resize(fx.handle, size(px(width), px(720.)));
+            settle(cx, &fx);
+            cx.update_window(fx.handle, |_, w, cx| w.double_click(("tab", 0usize), cx))
+                .unwrap();
+            settle(cx, &fx);
+            let context = format!("tab rename, zoom {zoom}%, window {width}px");
+            let surface = cx
+                .update_window(fx.handle, |_, w, _| {
+                    let tab = w.find(("tab", 0usize)).bounds();
+                    common::layout::collect(
+                        w,
+                        "tab rename",
+                        &["tab-rename-input"],
+                        common::layout::Rect::of(tab),
+                        common::layout::Axis::X,
+                        |id| (id == "tab-rename-input").then_some(common::layout::Role::Item),
+                    )
+                })
+                .unwrap();
+            assert_eq!(surface.nodes.len(), 1, "{context}: the rename field");
+            common::layout::assert_clean(&surface, &context);
+            keys(cx, &fx, "escape");
+        }
+    }
+}

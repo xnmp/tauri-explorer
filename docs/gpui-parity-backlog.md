@@ -773,8 +773,8 @@ Scar rows (8):
 | `L:1703-pane-continuity` | UNCLEAR | tabs-panes | 1703: pane continuity requires stable DOM ancestry |
 | `A:077` | UNCLEAR | tabs-panes | fix/tab-flash-content: Tab Content Flash on New Tab |
 | `C:c2802e606` | HONOURED-TESTED (batch NV: a pre-#471 settings.json without settingsVersion reads tabTitleGitRoot as the default (on), a stamped false is honoured; `ui_git::a_legacy_settings_file_still_shows_the_git_tab_icon` (fails with the `settings_file` v1 migration removed)) | tabs-panes | fix: enable git-root tab decoration by default — git icon on repo tabs (#471) |
-| `C:ecf6c33c2` | FEATURE-NOT-PORTED | navigation-history | fix(explorer): up-one-level shouldn't auto-enter single subfolder |
-| `C:3527762c7` | FEATURE-NOT-PORTED | navigation-history | fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs |
+| `C:ecf6c33c2` | HONOURED-TESTED (batch NV: Auto-Enter Single Subfolder ported (domain::auto_enter, PaneView::navigate reads the descent on the blocking pool before it commits; one history entry, info toast). Up, Back and Forward never descend: ui_workspace::opening_a_lone_subfolder_chain_lands_at_its_end (fails with the manual-hidden filter dropped); ui_workspace::a_move_during_a_descent_supersedes_it (fails when Up keeps the pending descent)) | navigation-history | fix(explorer): up-one-level shouldn't auto-enter single subfolder |
+| `C:3527762c7` | HONOURED-TESTED (batch NV: breadcrumbs and the anchor go through navigate_exact; ui_workspace::a_breadcrumb_shows_its_folder_without_descending fails when they auto-enter. The drive-removed wording half is LB:windows-fixes (drive-gone state)) | navigation-history | fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs |
 | `C:4ae846196` | FEATURE-NOT-PORTED | breadcrumbs-address | fix: breadcrumb drop always moves, never copies |
 | `C:698b1f82b` | UNCLEAR | breadcrumbs-address | fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons) |
 

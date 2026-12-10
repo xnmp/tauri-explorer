@@ -4199,3 +4199,98 @@ fn a_command_kept_by_the_rename_box_is_not_recorded(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert!(explorer_platform::recent_actions::render().contains(key));
 }
+
+// ── Auto-enter single subfolder ────────────────────────────────────────────
+
+/// root/chain/{a/, .dot}, chain/a/{b/, ghost.txt (manually hidden)},
+/// chain/a/b/{x.txt, y.txt}: with Auto-Enter Single Subfolder on.
+fn auto_enter_fixture(cx: &mut TestAppContext) -> Fixture {
+    fixture_with(cx, |state| {
+        let root = std::path::PathBuf::from(&state.home);
+        let b = root.join("chain/a/b");
+        fs::create_dir_all(&b).unwrap();
+        fs::write(root.join("chain/.dot"), "").unwrap();
+        fs::write(root.join("chain/a/ghost.txt"), "").unwrap();
+        fs::write(b.join("x.txt"), "").unwrap();
+        fs::write(b.join("y.txt"), "").unwrap();
+        let mut hidden = explorer_gpui::domain::manual_hidden::ManualHidden::default();
+        hidden.hide(&s(&root.join("chain/a")), ["ghost.txt"]);
+        state.manual_hidden = Arc::new(hidden);
+        state.settings.auto_enter_single_subdir = true;
+    })
+}
+
+/// Opening a folder whose only visible entry is a folder lands at the end
+/// of that chain in one step, with an info toast; a dot-file or a manually
+/// hidden name does not count (`visibleEntriesFor`). Back undoes the whole
+/// jump, and Up does not descend straight back (C:ecf6c33c2).
+#[gpui_kit::test]
+fn opening_a_lone_subfolder_chain_lands_at_its_end(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let toasts = record_toasts(cx, &fx);
+    select(cx, &fx, "c");
+    keys(cx, &fx, "enter");
+    let b = fx.root.join("chain/a/b");
+    assert_eq!(path(cx, &fx), s(&b), "the view jumps past chain and a");
+    assert_eq!(names(cx, &fx), ["x.txt", "y.txt"]);
+    assert_eq!(
+        toasts.borrow().as_slice(),
+        [(
+            ToastKind::Info,
+            "Entered b (skipped 2 subfolders)".to_string()
+        )]
+    );
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(path(cx, &fx), s(&fx.root), "one Back undoes the jump");
+    keys(cx, &fx, "ctrl-alt-right");
+    assert_eq!(path(cx, &fx), s(&b), "Forward does not descend again");
+    keys(cx, &fx, "ctrl-alt-up");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("chain/a")),
+        "Up shows the parent, not its lone child again"
+    );
+    assert_eq!(toasts.borrow().len(), 1, "only the descent toasted");
+}
+
+/// A breadcrumb jumps to exactly the folder it names (C:3527762c7).
+#[gpui_kit::test]
+fn a_breadcrumb_shows_its_folder_without_descending(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    select(cx, &fx, "c");
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("chain/a/b")));
+    // The crumbs after the home anchor: chain, a, b.
+    cx.update_window(fx.handle, |_, w, cx| w.click("crumb-0", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root.join("chain")));
+    assert_eq!(names(cx, &fx), ["a"]);
+}
+
+/// With the setting off (the default) a lone subfolder is just shown.
+#[gpui_kit::test]
+fn auto_enter_is_off_by_default(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir_all(fx.root.join("solo/inner")).unwrap();
+    let solo = s(&fx.root.join("solo"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&solo, cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), solo);
+}
+
+/// A move made while a descent is still being read wins: the descent is
+/// dropped, never landing after it (`trace !== activeLoad`).
+#[gpui_kit::test]
+fn a_move_during_a_descent_supersedes_it(cx: &mut TestAppContext) {
+    let fx = auto_enter_fixture(cx);
+    let chain = s(&fx.root.join("chain"));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    pane.update(cx, |p, cx| {
+        p.navigate(&chain, cx);
+        p.up(cx);
+    });
+    settle(cx, &fx);
+    let parent = explorer_gpui::domain::paths::parent(&s(&fx.root)).unwrap();
+    assert_eq!(path(cx, &fx), parent);
+}

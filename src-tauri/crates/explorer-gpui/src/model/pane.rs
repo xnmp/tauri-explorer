@@ -94,6 +94,24 @@ impl InlineEdit {
     }
 }
 
+/// What a folder's listing shows of its entries: dot-files when hidden
+/// files are shown, and manually hidden names unless those are shown too
+/// (`visibleEntriesFor`). Cheap to clone onto the blocking pool.
+#[derive(Clone)]
+pub struct EntryVisibility {
+    pub show_hidden: bool,
+    manual: Option<Arc<ManualHidden>>,
+}
+
+impl EntryVisibility {
+    /// Whether `name` in `folder` survives the manual hide.
+    pub fn shows_name(&self, folder: &str, name: &str) -> bool {
+        self.manual
+            .as_ref()
+            .is_none_or(|m| !m.is_hidden(folder, name))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PaneState {
     history: NavHistory,
@@ -570,6 +588,13 @@ impl PaneState {
 
     pub fn show_hidden(&self) -> bool {
         self.show_hidden
+    }
+
+    pub fn entry_visibility(&self) -> EntryVisibility {
+        EntryVisibility {
+            show_hidden: self.show_hidden,
+            manual: (!self.show_manually_hidden).then(|| Arc::clone(&self.manual_hidden)),
+        }
     }
 
     pub fn set_show_hidden(&mut self, show: bool) {

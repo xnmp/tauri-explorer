@@ -2231,6 +2231,13 @@ impl WorkspaceView {
         pane.update(cx, |p, cx| p.navigate(path, cx));
     }
 
+    /// A breadcrumb or the anchor: an ancestor, shown as it is (no
+    /// auto-enter back down into the folder just left).
+    fn navigate_active_exact(&mut self, path: &str, cx: &mut Context<Self>) {
+        let pane = self.active_pane();
+        pane.update(cx, |p, cx| p.navigate_exact(path, cx));
+    }
+
     // ── Address bar ───────────────────────────────────────────────────────
 
     fn begin_address_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3025,7 +3032,7 @@ impl WorkspaceView {
                     .on_click(cx.listener(move |this, _, w, cx| {
                         cx.stop_propagation();
                         this.activate_pane(pane_id, w, cx);
-                        this.navigate_active(&target, cx);
+                        this.navigate_active_exact(&target, cx);
                         this.focus_active(w, cx);
                     }))
                     .child(label)
@@ -3110,7 +3117,7 @@ impl WorkspaceView {
                         .on_click(cx.listener(move |this, _, w, cx| {
                             cx.stop_propagation();
                             this.activate_pane(pane_id, w, cx);
-                            this.navigate_active(&anchor_target, cx);
+                            this.navigate_active_exact(&anchor_target, cx);
                             this.focus_active(w, cx);
                         }))
                         .child(crate::ui::icons::artwork_image(

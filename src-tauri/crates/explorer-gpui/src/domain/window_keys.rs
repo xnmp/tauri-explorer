@@ -17,6 +17,9 @@
 pub struct KeyScope {
     /// A text field holds the keyboard (`input`): it keeps Escape.
     pub input: bool,
+    /// That field is the rename box (`exclusiveField`): every key is its
+    /// own, a chord's included.
+    pub exclusive_field: bool,
     /// The terminal holds the keyboard: its keys are the shell's.
     pub terminal: bool,
     /// A dialog or picker is open (`modal`): Escape closes it instead.
@@ -47,6 +50,23 @@ pub fn surface_key(key: &str, scope: KeyScope) -> Option<SurfaceKey> {
         return None; // "command": the chord's next step.
     }
     (key == "escape" && !scope.input && scope.filter_open).then_some(SurfaceKey::CloseFilter)
+}
+
+/// Whether the key after a pending chord prefix is swallowed because it
+/// continues no binding (`window-keyboard.ts`: with a chord pending and no
+/// matching command the key is `preventDefault`ed; `resolveWindowKey`: a
+/// prefix a field yielded owns the field's next key, VSCode's behaviour).
+/// GPUI would otherwise replay the prefix and deliver the key, typing it
+/// or starting a type-ahead. The terminal routes its own keys, a dialog
+/// gets the key itself (the WebView cancels the chord there), the rename
+/// box keeps every key, and a bare modifier keeps the chord waiting.
+pub fn swallows_unmatched_suffix(scope: KeyScope, continues: bool, modifier: bool) -> bool {
+    scope.chord_pending
+        && !continues
+        && !modifier
+        && !scope.terminal
+        && !scope.modal
+        && !(scope.input && scope.exclusive_field)
 }
 
 #[cfg(test)]
@@ -95,6 +115,45 @@ mod tests {
             },
         ] {
             assert_eq!(surface_key("escape", scope), None, "{scope:?}");
+        }
+    }
+
+    #[test]
+    fn a_pending_chords_unmatched_key_is_swallowed_in_the_list_and_fields() {
+        let pending = KeyScope {
+            chord_pending: true,
+            ..KeyScope::default()
+        };
+        let field = KeyScope {
+            input: true,
+            ..pending
+        };
+        assert!(swallows_unmatched_suffix(pending, false, false));
+        assert!(swallows_unmatched_suffix(field, false, false));
+        // A key that continues a binding, a bare modifier, or no chord.
+        assert!(!swallows_unmatched_suffix(pending, true, false));
+        assert!(!swallows_unmatched_suffix(pending, false, true));
+        assert!(!swallows_unmatched_suffix(
+            KeyScope::default(),
+            false,
+            false
+        ));
+        // The rename box, the terminal and a dialog keep the key.
+        for scope in [
+            KeyScope {
+                exclusive_field: true,
+                ..field
+            },
+            KeyScope {
+                terminal: true,
+                ..pending
+            },
+            KeyScope {
+                modal: true,
+                ..pending
+            },
+        ] {
+            assert!(!swallows_unmatched_suffix(scope, false, false), "{scope:?}");
         }
     }
 

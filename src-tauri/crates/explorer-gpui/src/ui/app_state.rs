@@ -452,6 +452,8 @@ impl AppState {
         // this session keeps its state in memory (W-R1).
         let persist = opened.as_ref().is_none_or(|o| o.persist);
         let saved_to = store_path.clone().filter(|_| persist);
+        // An in-memory profile is a fresh one: the keybinding ledger pins
+        // nothing there.
         let mut store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;

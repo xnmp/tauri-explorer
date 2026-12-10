@@ -8,6 +8,10 @@
 //! two processes or two threads of one, rename each other's half-written
 //! file into place or fail the rename after the other took it (W-R1).
 //!
+//! The temp file is synced before the rename, and the folder after it where
+//! the platform can (Unix), so a power loss leaves the old contents or the
+//! new ones, never an empty file the rename already put in place.
+//!
 //! A corrupt file is never quietly replaced: [`set_aside`] moves it to
 //! `<name>.corrupt-<time>` so a reset loses nothing (W-R1).
 
@@ -44,13 +48,32 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             Err(e) => return Err(e),
         }
     };
-    let written = file.write_all(bytes).and_then(|()| file.flush());
+    let written = file
+        .write_all(bytes)
+        .and_then(|()| file.flush())
+        .and_then(|()| file.sync_all());
     drop(file);
     written
         .and_then(|()| std::fs::rename(&tmp, path))
         .inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);
-        })
+        })?;
+    sync_dir(dir);
+    Ok(())
+}
+
+/// Makes the rename in `dir` durable (Unix: `fsync` on the folder). Best
+/// effort once the rename is done: the new contents are already in place
+/// and synced, and some filesystems refuse a folder sync, so a failure is
+/// logged rather than reported as a failed write. Windows cannot open a
+/// folder as a file without backup semantics; NTFS journals the rename.
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
+        log::warn!("{} could not be synced: {e}", dir.display());
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
 }
 
 /// How old a temp file must be before [`sweep_stale_temps`] takes it for
@@ -106,6 +129,21 @@ pub fn set_aside(path: &Path, now_ms: i64) -> std::io::Result<PathBuf> {
     }
     std::fs::rename(path, &target)?;
     Ok(target)
+}
+
+/// Whether [`set_aside`] ever moved a file of `path`'s name aside: proof
+/// that the file existed, even while it is missing between another
+/// process's set-aside and its next write.
+pub fn was_set_aside(path: &Path) -> bool {
+    let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    let prefix = suffixed("", name, ".corrupt-");
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| starts_with(&entry.file_name(), &prefix))
+    })
 }
 
 /// `prefix` + `name` + `suffix`, without passing `name` through UTF-8.

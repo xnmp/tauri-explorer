@@ -26,7 +26,7 @@ impl WorkspaceView {
         self.terminal.visible && self.terminal.panel.is_some()
     }
 
-    /// "Terminal Here" (Alt+M T, `general.openTerminal`): with the
+    /// "Terminal Here" (Ctrl+`, `general.openTerminal`): with the
     /// integrated terminal on, toggles the panel (#250); with it off, opens
     /// the external terminal app (`terminalApp`) in the active pane's
     /// folder (#237, RM-3), a failure toasting in this window.

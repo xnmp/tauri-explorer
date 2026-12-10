@@ -110,7 +110,7 @@ pub fn init(store: AppState, cx: &mut App) {
         let Some(ws) = workspace_of(window.window_handle(), cx) else {
             return;
         };
-        if ws.update(cx, |ws, cx| ws.surface_key(&ev.keystroke.key, window, cx)) {
+        if ws.update(cx, |ws, cx| ws.surface_key(&ev.keystroke, window, cx)) {
             cx.stop_propagation();
         }
     })

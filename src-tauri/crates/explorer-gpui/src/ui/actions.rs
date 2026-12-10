@@ -30,6 +30,9 @@ pub const PANE: &str = "Pane";
 /// those keys are its own there (`isNativeControlActivation`, the
 /// WebView's custom controls), never a pane command's.
 pub const CONTROL: &str = "KeyedControl";
+/// Key context of the inline rename box, an exclusive field
+/// (`data-rename-field`): every key is its own, a chord's suffix included.
+pub const RENAME_FIELD: &str = "RenameField";
 /// Key context of a focused commit graph: its F5, Ctrl+Up/Down and Ctrl+Z
 /// shadow the window's bindings there.
 pub const GIT_GRAPH: &str = "GitGraph";

@@ -400,9 +400,6 @@ pub struct PaneView {
     /// AI Rename's suggestion for the open rename editor (#215): the
     /// editor it belongs to and the name. Tab or a click takes it.
     rename_hint: Option<(EntityId, String)>,
-    /// Takes Tab for the suggestion: bindings (focus traversal) run before
-    /// key listeners, so it is an interceptor, alive with the editor.
-    _hint_tab: Option<Subscription>,
     /// Where the editor's field was drawn; the hint sits under it.
     editor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Whether the open editor was drawn last frame by its row (`.0`) or by
@@ -569,7 +566,6 @@ impl PaneView {
             resize_origin: None,
             edit_input: None,
             rename_hint: None,
-            _hint_tab: None,
             editor_bounds: Default::default(),
             editor_drawn: Default::default(),
             pending_select: Vec::new(),
@@ -1714,27 +1710,6 @@ impl PaneView {
                 _ => {}
             },
         );
-        // Tab (not Shift+Tab) in this field takes AI Rename's suggestion.
-        let handle = window.window_handle();
-        let me = cx.entity().downgrade();
-        let field = input.read(cx).focus_handle(cx);
-        self._hint_tab = Some(cx.intercept_keystrokes(move |ev, window, cx| {
-            let m = &ev.keystroke.modifiers;
-            if window.window_handle() != handle
-                || ev.keystroke.key != "tab"
-                || m.shift
-                || m.control
-                || m.alt
-                || m.platform
-                || !field.is_focused(window)
-            {
-                return;
-            }
-            let Some(me) = me.upgrade() else { return };
-            if me.update(cx, |p, cx| p.accept_rename_hint(window, cx)) {
-                cx.stop_propagation();
-            }
-        }));
         self.edit_input = Some((input, sub));
         cx.notify();
     }
@@ -1963,6 +1938,16 @@ impl PaneView {
                 }),
             )
             .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
+            // Tab (not Shift+Tab) takes AI Rename's suggestion; otherwise it
+            // is the window's Tab (`tab_keys::FIELD`).
+            .key_context(crate::ui::tab_keys::FIELD)
+            .on_action(
+                cx.listener(|this, a: &crate::ui::tab_keys::FieldTab, window, cx| {
+                    if a.back || !this.accept_rename_hint(window, cx) {
+                        cx.propagate();
+                    }
+                }),
+            )
             // An exclusive field (#1960, `resolveWindowKey`'s
             // `exclusiveField`): while the box has focus every window
             // shortcut is the field's, so Ctrl+T / Ctrl+W / Ctrl+Tab never

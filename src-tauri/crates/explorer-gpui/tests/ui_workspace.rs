@@ -1747,6 +1747,46 @@ fn address_suggestions_are_debounced_and_include_symlinked_folders(cx: &mut Test
     );
 }
 
+/// `BreadcrumbAutocomplete.svelte`: with suggestions open, the arrows move
+/// the highlight and Tab applies it (the folder and a slash) and keeps the
+/// keyboard in the field; with none, Tab leaves the field as usual.
+#[gpui_kit::test]
+fn address_tab_applies_a_suggestion_and_keeps_the_field(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir(fx.root.join("alps")).unwrap();
+    let value = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, cx| ws.address_field(cx).map(|(v, _)| v))
+    };
+    let focused = |cx: &mut TestAppContext| {
+        let ws = fx.ws.clone();
+        with_window(cx, &fx, move |w, cx| ws.read(cx).address_focused(w, cx))
+    };
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &format!("{}/al", s(&fx.root)));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    let listed = fx
+        .ws
+        .read_with(cx, |ws, _| ws.address_suggestions().to_vec());
+    assert_eq!(listed, [s(&fx.root.join("alpha")), s(&fx.root.join("alps"))]);
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "down");
+    keys(cx, &fx, "tab");
+    assert!(focused(cx), "Tab kept the keyboard in the field");
+    assert_eq!(
+        value(cx),
+        Some(format!("{}/", s(&fx.root.join("alps")))),
+        "Tab applied the highlighted suggestion"
+    );
+    // Nothing listed (an empty folder): Tab leaves the field.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(fx.ws.read_with(cx, |ws, _| ws.address_suggestions().is_empty()));
+    keys(cx, &fx, "tab");
+    assert!(!focused(cx), "with nothing to apply, Tab moves on");
+}
+
 #[gpui_kit::test]
 fn sidebar_system_folders_and_bookmarks_navigate(cx: &mut TestAppContext) {
     let fx = fixture(cx);

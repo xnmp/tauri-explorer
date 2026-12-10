@@ -42,6 +42,7 @@ pub mod scm;
 pub mod scrollbar;
 pub mod settings;
 pub mod sidebar;
+pub mod tab_keys;
 pub mod tab_search;
 pub mod terminal;
 pub mod theme;
@@ -102,6 +103,7 @@ pub fn init(store: AppState, cx: &mut App) {
     theme::apply(tokens, &def.id, zoom, cx);
     // Ahead of the command bindings, where `actions::rebind` keeps it, so
     // a user's own binding on Tab still wins after a rebind as at startup.
+    tab_keys::bind(cx);
     pane::bind(cx);
     actions::bind(cx);
     open_with::bind(cx);

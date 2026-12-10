@@ -43,6 +43,7 @@ use crate::ui::picker::{Picker, PickerEvent, PickerKind};
 use crate::ui::preview::{self, PreviewEvent, PreviewView};
 use crate::ui::settings::{DialogEvent, SettingsView};
 use crate::ui::sidebar;
+use crate::ui::tab_keys;
 use crate::ui::theme::{self, Tokens};
 use crate::ui::theme_picker::Kind as ThemePickerKind;
 
@@ -2202,16 +2203,28 @@ impl WorkspaceView {
             "up" if n > 0 => {
                 self.suggestion = Some(self.suggestion.map_or(n - 1, |i| (i + n - 1) % n))
             }
-            "tab" if n > 0 => {
-                let pick = self.suggestions[self.suggestion.unwrap_or(0)].clone() + "/";
-                if let Some((input, _)) = &self.address {
-                    input.update(cx, |st, cx| st.set_value(pick.clone(), window, cx));
-                }
-                self.update_suggestions(&pick, false, cx);
-            }
             _ => return,
         }
         cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Tab or Shift+Tab in the address field (`BreadcrumbAutocomplete`'s
+    /// `event.key === "Tab"`): with suggestions open it applies the
+    /// highlighted one (else the first), a slash after it, and keeps the
+    /// keyboard; with none it is the window's Tab.
+    fn address_tab(&mut self, _: &tab_keys::FieldTab, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pick) = self
+            .suggestions
+            .get(self.suggestion.unwrap_or(0))
+            .map(|s| format!("{s}/"))
+        else {
+            return cx.propagate();
+        };
+        if let Some((input, _)) = &self.address {
+            input.update(cx, |st, cx| st.set_value(pick.clone(), window, cx));
+        }
+        self.update_suggestions(&pick, false, cx);
         cx.notify();
     }
 
@@ -2733,6 +2746,8 @@ impl WorkspaceView {
             div()
                 .flex_1()
                 .relative()
+                .key_context(tab_keys::FIELD)
+                .on_action(cx.listener(Self::address_tab))
                 .capture_key_down(cx.listener(Self::address_key))
                 .child(Input::new(input).small().cleanable(false))
                 .when(!self.suggestions.is_empty(), |d| {

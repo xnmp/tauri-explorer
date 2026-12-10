@@ -237,6 +237,30 @@ scene("context-menu", "File context menu",
       steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
       notes="Right-click on notes.md (selected by type-ahead) in Details.")
 
+# Confirmation dialogs (batch DLG; `Modal.svelte` + `modal.css`, GPUI
+# `ui::modal`). Each scene only opens its dialog: none is ever confirmed (the
+# fixture is a private copy, but a scene must not change it).
+scene("dialog-delete", "Delete confirmation",
+      steps=select("notes") + [("key", "Delete"), ("wait", 1.0)], final_wait=1.0,
+      notes="DeleteDialog.svelte for notes.md: centred warning circle, title and message with the "
+            "name in bold, centred Cancel and red Delete, no close button.")
+scene("dialog-delete-permanent", "Permanent delete confirmation",
+      steps=select("notes") + [("key", "shift+Delete"), ("wait", 1.0)], final_wait=1.0,
+      notes="Shift+Delete: \"Permanently delete file?\", \"permanently deleted\" in bold.")
+scene("dialog-delete-multi", "Multiple delete confirmation",
+      steps=select("notes") + [("key", "shift+Down"), ("key", "shift+Down"), ("wait", 0.6),
+                               ("key", "Delete"), ("wait", 1.0)], final_wait=1.0,
+      notes="Three files: the count in the title and on Delete (3), the entry list.")
+# Copy summary.md from one long-named folder and paste it into the other,
+# which has its own summary.md: the paste stops at the conflict prompt.
+scene("dialog-conflict", "Paste conflict prompt",
+      steps=select("An even") + [("key", "Return"), ("wait", 1.5)] + select("summary")
+      + [("key", "ctrl+c"), ("wait", 0.5), ("key", "ctrl+alt+Up"), ("wait", 1.5)]
+      + select("Quarterly") + [("key", "Return"), ("wait", 1.5), ("key", "ctrl+v"), ("wait", 2.0)],
+      final_wait=1.0,
+      notes="ConflictDialog.svelte: caution triangle beside the title, the name in bold, the "
+            "Source/Existing comparison, Replace and Skip, Cancel focused on its own row.")
+
 # The image editor (batch IE): Crop Image… on the selected landscape.jpg,
 # full width and in a narrow window (the footer wraps under 700px).
 CROP = select("landscape") + palette("Crop Image") + [("wait", 2.0)]

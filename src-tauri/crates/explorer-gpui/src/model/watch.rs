@@ -67,6 +67,74 @@ impl<W> PendingWatch<W> {
     }
 }
 
+/// One registration per target at a time ([`PendingWatch::key`]): a hung
+/// mount then holds one blocking thread however often its watch is asked
+/// for (`AppState::spawn_registration`).
+#[derive(Clone, Default)]
+pub struct RegistrationLocks(Arc<Mutex<InFlight>>);
+
+/// Registration work running per target, each resolving when it lets go.
+type InFlight = std::collections::HashMap<
+    String,
+    futures::future::Shared<futures::channel::oneshot::Receiver<()>>,
+>;
+
+impl RegistrationLocks {
+    fn map(&self) -> std::sync::MutexGuard<'_, InFlight> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Waits until no registration of `key` runs, then holds `key` until
+    /// the permit drops.
+    pub async fn acquire(&self, key: String) -> RegistrationPermit {
+        loop {
+            let running = {
+                let mut map = self.map();
+                match map.get(&key) {
+                    Some(running) => running.clone(),
+                    None => {
+                        let (done, rx) = futures::channel::oneshot::channel();
+                        map.insert(key.clone(), futures::FutureExt::shared(rx));
+                        return RegistrationPermit {
+                            locks: self.clone(),
+                            key,
+                            done: Some(done),
+                        };
+                    }
+                }
+            };
+            // Resolves when the holder lets go, however it does: the
+            // permit frees the key before it wakes anyone, so this loop
+            // never sees a released key still held.
+            let _ = running.await;
+        }
+    }
+
+    /// Whether a registration of `key` runs now.
+    pub fn held(&self, key: &str) -> bool {
+        self.map().contains_key(key)
+    }
+}
+
+/// Holds a target's registration ([`RegistrationLocks::acquire`]).
+/// Dropping it frees the target and wakes whoever waits for it, also when
+/// the work panicked or was dropped before it ran: otherwise every waiter
+/// would find the key still held by a holder that can never let go.
+pub struct RegistrationPermit {
+    locks: RegistrationLocks,
+    key: String,
+    done: Option<futures::channel::oneshot::Sender<()>>,
+}
+
+impl Drop for RegistrationPermit {
+    fn drop(&mut self) {
+        self.locks.map().remove(&self.key);
+        if let Some(done) = self.done.take() {
+            let _ = done.send(());
+        }
+    }
+}
+
 pub trait DirWatcher {
     /// Watches `dir` non-recursively. `None` when the platform refuses.
     /// Blocks while the registration does: call it off the UI thread, or
@@ -375,6 +443,8 @@ struct Manual {
     stalled: Vec<(PathBuf, Vec<futures::channel::oneshot::Sender<()>>)>,
     /// Folders the watcher refuses.
     refused: Vec<PathBuf>,
+    /// Registrations asked for, per folder.
+    asked: std::collections::HashMap<PathBuf, usize>,
 }
 
 impl ManualWatcher {
@@ -407,6 +477,13 @@ impl ManualWatcher {
     /// ([`DirWatcher::watch`]) would block it: that panics.
     pub fn stall(&self, dir: &Path) {
         self.inner().stalled.push((dir.to_path_buf(), Vec::new()));
+    }
+
+    /// How many registrations of `dir` were asked for
+    /// ([`DirWatcher::registration`], [`DirWatcher::repo_registration`]):
+    /// a watch set that churns asks again and again.
+    pub fn asked(&self, dir: &Path) -> usize {
+        self.inner().asked.get(dir).copied().unwrap_or(0)
     }
 
     /// Lets `dir`'s stalled registrations finish.
@@ -452,6 +529,7 @@ impl DirWatcher for ManualWatcher {
     }
 
     fn registration(&self, dir: &Path) -> PendingWatch {
+        *self.inner().asked.entry(dir.to_path_buf()).or_default() += 1;
         let gate = self.gate(dir);
         let (watcher, dir) = (self.clone(), dir.to_path_buf());
         PendingWatch {
@@ -490,7 +568,9 @@ impl ManualWatcher {
 
 #[cfg(test)]
 mod tests {
-    use super::{repo_change_is_relevant, DirWatcher, ManualWatcher, NotifyWatcher};
+    use super::{
+        repo_change_is_relevant, DirWatcher, ManualWatcher, NotifyWatcher, RegistrationLocks,
+    };
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
@@ -745,5 +825,56 @@ mod tests {
         assert_eq!(w.changed("/a".as_ref()), 1);
         assert_eq!(w.changed("/b".as_ref()), 0, "dropped receivers are pruned");
         assert!(a.try_recv().is_ok());
+    }
+
+    /// Work that panics while it holds its target lets go of it: the next
+    /// registration of that target runs its own work, and the waiters do
+    /// not spin on a key nobody can release.
+    #[test]
+    fn a_panicking_registration_lets_the_next_one_of_its_target_run() {
+        use futures::executor::block_on;
+        let locks = RegistrationLocks::default();
+        let permit = block_on(locks.acquire("dir:/x".into()));
+        // A waiter queues behind the holder.
+        let waiter = {
+            let locks = locks.clone();
+            std::thread::spawn(move || drop(block_on(locks.acquire("dir:/x".into()))))
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!waiter.is_finished(), "the waiter waits for the holder");
+        let panicked = std::thread::spawn(move || {
+            let _held = permit;
+            panic!("the registration work panicked");
+        })
+        .join();
+        assert!(panicked.is_err());
+        // Bounded: a waiter stuck on a key nobody releases fails here
+        // instead of hanging the suite.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !waiter.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "the waiter never got the target after its holder panicked"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        waiter.join().expect("the waiter ran");
+        assert!(!locks.held("dir:/x"), "nothing holds the target after");
+        // And a later registration takes the target at once.
+        drop(block_on(locks.acquire("dir:/x".into())));
+    }
+
+    /// A permit dropped before its work ran (the task cancelled while it
+    /// waited for the pool) frees its target too; other targets never wait.
+    #[test]
+    fn a_permit_dropped_unused_frees_its_target_and_others_never_wait() {
+        use futures::executor::block_on;
+        let locks = RegistrationLocks::default();
+        let held = block_on(locks.acquire("repo:/a".into()));
+        drop(block_on(locks.acquire("repo:/b".into())));
+        assert!(locks.held("repo:/a"));
+        drop(held);
+        assert!(!locks.held("repo:/a"));
+        drop(block_on(locks.acquire("repo:/a".into())));
     }
 }

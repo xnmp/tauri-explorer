@@ -6,7 +6,8 @@
 //! the window-wide cache's (`ui::thumbnails`), keyed by the file's content
 //! version, so a re-laid-out or re-created row finds it again.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use futures::StreamExt as _;
 use gpui_kit::*;
@@ -28,52 +29,149 @@ use crate::ui::watch_slot::WatchSlot;
 /// share one watcher; a folder past the cap refreshes with its listing.
 const MAX_PREVIEW_WATCHES: usize = 12;
 
+/// A folder's version as its parent lists it (modified seconds, nanos):
+/// part of its preview's cache key.
+type Listed = (Option<i64>, u32);
+
 /// Watches on folders whose tile previews are drawn
 /// (`FolderThumbnail.svelte` keeps one per visible folder tile): a photo
 /// rewritten in place, or a first image added, changes nothing the parent's
-/// listing shows, so the folder itself is watched. Bounded, oldest dropped,
-/// and only folders of the listed folder are kept.
+/// listing shows, so the folder itself is watched.
+///
+/// The set follows what each frame draws
+/// (`folder_preview::preview_watch_set`): a folder on screen keeps its
+/// watch, so a frame showing more previews than the cap leaves the extra
+/// ones unwatched rather than evicting one still on screen, which would
+/// register again at the next frame, land, repaint and never settle.
+/// Bounded, and only folders of the listed folder are kept.
 #[derive(Default)]
 pub(super) struct PreviewWatches {
-    entries: RefCell<Vec<(String, WatchSlot)>>,
+    /// Oldest first.
+    entries: Vec<PreviewWatch>,
+    /// Folders drawn since the set last followed the frames, in draw order.
+    drawn: RefCell<Vec<(String, Listed)>>,
+    /// The set follows the frame once it is drawn.
+    scheduled: Cell<bool>,
+}
+
+struct PreviewWatch {
+    folder: String,
+    /// The folder's listed version at its latest draw: its landing compares
+    /// the preview cached under it.
+    listed: Rc<Cell<Listed>>,
+    slot: WatchSlot,
 }
 
 impl PaneView {
-    /// Starts watching `folder` (a child of the listed folder) for its
-    /// preview, if not already.
-    fn watch_preview_folder(&self, folder: &str, cx: &mut Context<Self>) {
-        let listed = self.state.path().to_string();
-        let mut entries = self.preview_watches.entries.borrow_mut();
-        // A refused watch is asked for again at the folder's next draw.
-        entries.retain(|(p, slot)| {
-            crate::domain::paths::parent(p).as_deref() == Some(&listed) && !slot.refused()
-        });
-        if let Some(i) = entries.iter().position(|(p, _)| p == folder) {
-            let entry = entries.remove(i);
-            entries.push(entry);
-            return;
+    /// `folder` (a child of the listed folder) drew its preview at listed
+    /// version `listed`; once the frame is drawn the watches follow it.
+    fn saw_preview_folder(&self, folder: &str, listed: Listed, cx: &mut Context<Self>) {
+        let watches = &self.preview_watches;
+        watches
+            .drawn
+            .borrow_mut()
+            .push((folder.to_string(), listed));
+        if !watches.scheduled.replace(true) {
+            let pane = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = pane.update(cx, |pane, cx| pane.follow_preview_frame(cx));
+            });
         }
-        // Registered off the UI thread (PV-a2-W1): this runs while the
-        // tile draws, and a hung mount must not freeze it.
+    }
+
+    /// Keeps a watch on every folder the frame drew a preview for, up to
+    /// the cap, and lets go of the rest (`preview_watch_set`).
+    fn follow_preview_frame(&mut self, cx: &mut Context<Self>) {
+        self.preview_watches.scheduled.set(false);
+        let drawn = std::mem::take(&mut *self.preview_watches.drawn.borrow_mut());
+        let listed = self.state.path().to_string();
+        let child = |p: &str| crate::domain::paths::parent(p).as_deref() == Some(listed.as_str());
+        let mut old = std::mem::take(&mut self.preview_watches.entries);
+        // A refused watch is asked for again when its folder is drawn.
+        old.retain(|w| child(&w.folder) && !w.slot.refused());
+        let held: Vec<String> = old.iter().map(|w| w.folder.clone()).collect();
+        let on_screen: Vec<String> = drawn
+            .iter()
+            .filter(|(f, _)| child(f))
+            .map(|(f, _)| f.clone())
+            .collect();
+        let keep = folder_preview::preview_watch_set(&held, &on_screen, MAX_PREVIEW_WATCHES);
+        let latest = |folder: &str| {
+            drawn
+                .iter()
+                .rev()
+                .find(|(f, _)| f == folder)
+                .map(|(_, v)| *v)
+        };
+        let mut next = Vec::with_capacity(keep.len());
+        for folder in keep {
+            let version = latest(&folder);
+            match old.iter().position(|w| w.folder == folder) {
+                Some(i) => {
+                    let watch = old.swap_remove(i);
+                    if let Some(version) = version {
+                        watch.listed.set(version);
+                    }
+                    next.push(watch);
+                }
+                None => {
+                    let version = version.unwrap_or_default();
+                    next.push(self.watch_preview_folder(folder, version, cx));
+                }
+            }
+        }
+        // What `old` still holds is let go here, its guard with it.
+        self.preview_watches.entries = next;
+    }
+
+    /// Starts watching `folder` for its preview.
+    fn watch_preview_folder(
+        &self,
+        folder: String,
+        listed: Listed,
+        cx: &mut Context<Self>,
+    ) -> PreviewWatch {
+        // Registered off the UI thread (PV-a2-W1): a hung mount must not
+        // freeze the window.
         let pending = AppState::get(cx)
             .watcher
-            .registration(&crate::domain::wire::native(folder));
+            .registration(&crate::domain::wire::native(&folder));
         let registration = AppState::spawn_registration(cx, pending);
-        let path = folder.to_string();
+        let listed = Rc::new(Cell::new(listed));
+        let (path, drawn) = (folder.clone(), listed.clone());
         let slot = WatchSlot::new(registration, |reg| {
             cx.spawn(async move |_, cx| {
-                // Landed: a new epoch, so the preview is read again
-                // (`watch_slot::landed`).
-                let Some((_guard, mut changes, ())) = reg
+                // Landed (`watch_slot::landed`): a change before it went
+                // unheard, so the folder is read again. Only an answer
+                // that differs from the drawn one starts a new epoch, so an
+                // unchanged folder costs no repaint: its own modified time
+                // (an entry added or removed, and with it whether it is
+                // empty) and its preview (a photo rewritten in place).
+                let Some((_guard, mut changes, read)) = reg
                     .watch(|| {
                         cx.update(|cx| {
-                            crate::ui::resolutions::contents_changed([path.as_str()], cx)
+                            let native = crate::domain::wire::native(&path);
+                            let stat = AppState::spawn_blocking(cx, move || modified(&native));
+                            let preview = crate::ui::mutations::tracked(
+                                crate::model::thumbnails::folder_preview(path.clone()),
+                                cx,
+                            );
+                            async move { (stat.await, preview.await) }
                         })
                     })
                     .await
                 else {
                     return;
                 };
+                let (version, fresh) = read.await;
+                cx.update(|cx| {
+                    let listed = drawn.get();
+                    let key = crate::ui::resolutions::empty_key(path.clone(), false, listed, cx);
+                    let shown = crate::ui::resolutions::known_folder_preview(&key, cx);
+                    if version != Some(listed) || shown.as_deref() != Some(&*fresh) {
+                        crate::ui::resolutions::contents_changed([path.as_str()], cx);
+                    }
+                });
                 while changes.next().await.is_some() {
                     while changes.try_recv().is_ok() {}
                     // A new epoch for the folder: its preview is read again.
@@ -82,9 +180,10 @@ impl PaneView {
                 }
             })
         });
-        entries.push((folder.to_string(), slot));
-        if entries.len() > MAX_PREVIEW_WATCHES {
-            drop(entries.remove(0));
+        PreviewWatch {
+            folder,
+            listed,
+            slot,
         }
     }
 
@@ -166,15 +265,11 @@ impl PaneView {
             return None;
         }
         let row = self.state.row(pos)?;
-        self.watch_preview_folder(&texts.path, cx);
+        let listed = (row.mtime_secs(), row.mtime_subsec_nanos());
+        self.saw_preview_folder(&texts.path, listed, cx);
         // Read again when the folder's listed version changes, when this
         // app changes what is inside it, or when its watch reports a change.
-        let key = crate::ui::resolutions::empty_key(
-            texts.path.clone(),
-            false,
-            (row.mtime_secs(), row.mtime_subsec_nanos()),
-            cx,
-        );
+        let key = crate::ui::resolutions::empty_key(texts.path.clone(), false, listed, cx);
         let images = match crate::ui::resolutions::folder_preview(&key, cx.entity_id(), cx) {
             Lookup::Ready(images) if !images.is_empty() => images,
             _ => return None,
@@ -250,6 +345,18 @@ impl PaneView {
                 .into_any_element(),
         )
     }
+}
+
+/// `folder`'s modified time as a listing records it ([`Listed`]); `None`
+/// when it cannot be read.
+fn modified(folder: &std::path::Path) -> Option<Listed> {
+    let since = std::fs::metadata(folder)
+        .ok()?
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((Some(since.as_secs() as i64), since.subsec_nanos()))
 }
 
 /// `object-fit: cover` in an `overflow: hidden` square of `side` design

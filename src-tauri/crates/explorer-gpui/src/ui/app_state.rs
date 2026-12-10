@@ -77,7 +77,7 @@ pub struct AppState {
     pub repo_coverage: crate::model::git_graph::RepoCoverage,
     /// Registrations whose work is running, by target
     /// (`PendingWatch::key`), each resolving when its work returns.
-    registrations: Arc<std::sync::Mutex<InFlight>>,
+    registrations: crate::model::watch::RegistrationLocks,
     /// One repository watch per root `git_graph_cache` holds, so a change
     /// while no graph of it is shown still evicts its snapshots (the hidden
     /// graph's watch lease, #505; `ui::git_graph::lease_cached_repos`).
@@ -384,12 +384,6 @@ struct SoonWrite {
     /// Settings changed while it ran: write again when it lands.
     again: bool,
 }
-
-/// Registration work running per target (`AppState::spawn_registration`).
-type InFlight = std::collections::HashMap<
-    String,
-    futures::future::Shared<futures::channel::oneshot::Receiver<()>>,
->;
 
 /// Where [`AppState::spawn_blocking`] runs its job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -793,32 +787,14 @@ impl AppState {
             };
             // One registration of a target at a time: wait for the work in
             // flight (a hung mount's) to return before starting another.
-            let done = loop {
-                let running = {
-                    let mut map = in_flight.lock().unwrap_or_else(|e| e.into_inner());
-                    match map.get(&key) {
-                        Some(running) => running.clone(),
-                        None => {
-                            let (tx, rx) = futures::channel::oneshot::channel::<()>();
-                            map.insert(key.clone(), futures::FutureExt::shared(rx));
-                            break tx;
-                        }
-                    }
-                };
-                let _ = running.await;
-            };
-            let release = in_flight.clone();
+            let permit = in_flight.acquire(key).await;
             pool.spawn(&executor, move || {
-                let watched = work();
-                // The work returned: the next registration of this target
-                // may start (it may be waiting even if this one's owner
-                // dropped its task, whose thread ran on).
-                release
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(&key);
-                let _ = done.send(());
-                watched
+                // The permit goes when the work returns, panics, or never
+                // runs: the next registration of this target may start then
+                // (it may be waiting even if this one's owner dropped its
+                // task, whose thread ran on).
+                let _permit = permit;
+                work()
             })
             .await
         })

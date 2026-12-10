@@ -86,7 +86,7 @@ fn settle(cx: &mut TestAppContext, fx: &Fixture) {
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
-    cx.dispatch_action(fx.handle, Run(id));
+    cx.dispatch_action(fx.handle, Run::keys(id));
     settle(cx, fx);
 }
 
@@ -630,7 +630,7 @@ fn switching_tabs_cancels_a_divider_drag(cx: &mut TestAppContext) {
     let from = divider_between(cx, &fx, "pane-frame-1", "pane-frame-3");
     let to = point(from.x + px(200.), from.y);
     press_and_move(cx, &fx, from, to);
-    cx.dispatch_action(fx.handle, Run(CommandId::NextTab));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::NextTab));
     settle(cx, &fx);
     release(cx, &fx, to);
     settle(cx, &fx);
@@ -1990,10 +1990,10 @@ fn in_row(b: Bounds<Pixels>, dx: f32, dy: f32) -> Point<Pixels> {
 }
 
 /// PQO-R1 (`CommandPalette.svelte:52-86`, `commands.svelte.ts`
-/// `trackCommandUsage`/`getCommandsByFrecency`): every command run records
-/// its use, however it started; the empty palette then lists the commands
-/// by frecency, best first, before the rest in registry order, and the
-/// debug block shows `frec:`; a typed query adds the capped bonus.
+/// `trackCommandUsage`/`getCommandsByFrecency`): a command run by its key
+/// or from the palette records its use; the empty palette then lists the
+/// commands by frecency, best first, before the rest in registry order,
+/// and the debug block shows `frec:`; a typed query adds the capped bonus.
 #[gpui_kit::test]
 fn the_empty_palette_lists_used_commands_by_frecency(cx: &mut TestAppContext) {
     let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
@@ -2049,6 +2049,133 @@ fn the_empty_palette_lists_used_commands_by_frecency(cx: &mut TestAppContext) {
     assert_eq!(lines[2], "frec:20");
     let total: u32 = lines[0].parse().unwrap();
     assert_eq!(lines[1], format!("fuzzy:{}", total - 20));
+    press(cx, &fx, "escape");
+}
+
+/// The command uses recorded for `id` (its access count).
+fn uses(cx: &mut TestAppContext, id: CommandId) -> usize {
+    let key = explorer_gpui::domain::commands::spec(id).key;
+    cx.read(|cx| {
+        AppState::get(cx)
+            .store
+            .command_frecency
+            .iter()
+            .find(|e| e.id == key)
+            .map_or(0, |e| e.accesses.len())
+    })
+}
+
+/// `id`'s key, as the keymap has it now.
+fn key_of(cx: &mut TestAppContext, id: CommandId) -> String {
+    cx.read(|cx| {
+        explorer_gpui::domain::keybindings::effective(&AppState::get(cx).store.keybindings, id)
+            .expect("bound")
+    })
+}
+
+/// The open file menu's row `label`, clicked.
+fn menu_click(cx: &mut TestAppContext, fx: &Fixture, label: &str) {
+    let want = ElementId::from(SharedString::from("popup-menu"));
+    let ix = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.path().contains(&want) && t.text() == label)
+                .find_map(|t| {
+                    t.path().iter().rev().find_map(|id| match id {
+                        ElementId::NamedInteger(name, ix) if name.as_ref() == "menu-row" => {
+                            Some(*ix as usize)
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or_else(|| panic!("no {label:?} row"))
+        })
+        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.within("popup-menu").click(ix, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// PICK2 review: `executeCommand` (`commands.svelte.ts:173-194`) is the
+/// only place the WebView records a use, after the handler ran, and only
+/// the window's keys (`window-keyboard.ts:87`, `:129`) and the palette
+/// (`CommandPalette.svelte:141`) call it.
+/// - A context menu's Rename, ten times, is no use: Rename does not rise in
+///   the empty palette.
+/// - Its key and the palette's row each are one.
+/// - A refused run is none: a key whose command is unavailable (Go Back
+///   with no history), a key the rename box keeps (an exclusive field),
+///   and a window key while Quick Open is open (`admitsCommandDestination`
+///   refuses every command while a window modal is open).
+#[gpui_kit::test]
+fn only_a_key_or_the_palette_records_a_command_use(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |_| {});
+    let root = cx.read_entity(&fx.ws, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    let entry = SharedString::from(format!("entry-{root}/notes.md"));
+    for _ in 0..10 {
+        cx.update_window(fx.handle, |_, w, cx| w.right_click(entry.clone(), cx))
+            .unwrap();
+        settle(cx, &fx);
+        menu_click(cx, &fx, "Rename");
+        assert!(
+            cx.read_entity(&fx.ws, |ws, _| ws.active_pane().clone())
+                .read_with(cx, |p, _| p.state.edit.is_some()),
+            "the menu started a rename"
+        );
+        press(cx, &fx, "escape");
+    }
+    assert_eq!(uses(cx, CommandId::Rename), 0, "menu runs are no use");
+    let palette = key_of(cx, CommandId::CommandPalette);
+    cx.simulate_keystrokes(fx.handle, &palette);
+    settle(cx, &fx);
+    assert_eq!(uses(cx, CommandId::CommandPalette), 1, "its key is a use");
+    let labels = picker_labels(cx, &fx);
+    assert_eq!(labels[0], "Command Palette");
+    assert_ne!(labels[1], "Rename", "{labels:?}");
+    press(cx, &fx, "escape");
+
+    // Rename by its key, then from the palette: two uses.
+    let rename = key_of(cx, CommandId::Rename);
+    cx.simulate_keystrokes(fx.handle, &rename);
+    settle(cx, &fx);
+    assert_eq!(uses(cx, CommandId::Rename), 1, "its key is a use");
+    // The rename box keeps the palette's key: not run, no use.
+    cx.simulate_keystrokes(fx.handle, &palette);
+    settle(cx, &fx);
+    assert!(cx.read_entity(&fx.ws, |ws, _| ws.picker().is_none()));
+    assert_eq!(uses(cx, CommandId::CommandPalette), 1, "kept by the field");
+    press(cx, &fx, "escape");
+    cx.simulate_keystrokes(fx.handle, &palette);
+    settle(cx, &fx);
+    cx.simulate_input(fx.handle, "rename");
+    settle(cx, &fx);
+    assert_eq!(picker_labels(cx, &fx)[0], "Rename");
+    press(cx, &fx, "enter");
+    assert_eq!(uses(cx, CommandId::Rename), 2, "the palette's row is a use");
+    press(cx, &fx, "escape");
+
+    // Go Back with no history: unavailable, so no use.
+    let back = key_of(cx, CommandId::GoBack);
+    cx.simulate_keystrokes(fx.handle, &back);
+    settle(cx, &fx);
+    assert_eq!(uses(cx, CommandId::GoBack), 0, "refused: unavailable");
+
+    // A window key while Quick Open is open is refused.
+    let before = uses(cx, CommandId::CommandPalette);
+    let quick_open = key_of(cx, CommandId::QuickOpen);
+    cx.simulate_keystrokes(fx.handle, &quick_open);
+    settle(cx, &fx);
+    assert_eq!(uses(cx, CommandId::QuickOpen), 1);
+    cx.simulate_keystrokes(fx.handle, &palette);
+    settle(cx, &fx);
+    assert_eq!(
+        uses(cx, CommandId::CommandPalette),
+        before,
+        "refused: Quick Open is a window modal"
+    );
     press(cx, &fx, "escape");
 }
 
@@ -2276,8 +2403,14 @@ fn quick_open_recent_rows_show_the_recent_pill_in_debug(cx: &mut TestAppContext)
 /// drawn in `--text-tertiary`, and the command is no longer offered.
 #[gpui_kit::test]
 fn clear_recent_files_empties_quick_open_and_shows_the_hint(cx: &mut TestAppContext) {
-    use explorer_gpui::ui::picker::{empty_text, EmptyText, PickerKind};
     let fx = capture_fixture(cx, |_| {});
+    let empty_paint = |cx: &mut TestAppContext| {
+        cx.read_entity(&fx.ws, |ws, cx| {
+            ws.picker().expect("open").read(cx).empty_paint(cx)
+        })
+    };
+    let t = tokens(cx);
+    assert!(!same(c(t.text_tertiary), c(t.text_secondary)));
     let root = cx.read_entity(&fx.ws, |ws, cx| {
         ws.active_pane().read(cx).state.path().to_string()
     });
@@ -2297,16 +2430,19 @@ fn clear_recent_files_empties_quick_open_and_shows_the_hint(cx: &mut TestAppCont
     assert!(picker_labels(cx, &fx).is_empty());
     let hint = "Start typing to search files...";
     assert_eq!(texts_of(cx, &fx, "picker-empty"), [hint]);
-    assert_eq!(
-        empty_text(PickerKind::QuickOpen, false, false),
-        Some(EmptyText::Hint(hint))
-    );
+    let (text, colour) = empty_paint(cx).expect("drawn");
+    assert_eq!(text, hint);
+    assert!(same(colour, c(t.text_tertiary)), "the hint: {colour:?}");
     // A settled query with no match is a result, in the secondary colour.
-    assert_eq!(
-        empty_text(PickerKind::QuickOpen, true, false),
-        Some(EmptyText::Result("No matching files found"))
-    );
-    assert_eq!(empty_text(PickerKind::QuickOpen, true, true), None);
+    cx.simulate_input(fx.handle, "zqxjvk");
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, &fx);
+    let none = "No matching files found";
+    assert_eq!(texts_of(cx, &fx, "picker-empty"), [none]);
+    let (text, colour) = empty_paint(cx).expect("drawn");
+    assert_eq!(text, none);
+    assert!(same(colour, c(t.text_secondary)), "the result: {colour:?}");
     press(cx, &fx, "escape");
     // Nothing to clear: the palette does not offer it.
     run(cx, &fx, CommandId::CommandPalette);

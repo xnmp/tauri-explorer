@@ -6,14 +6,55 @@ use std::rc::Rc;
 
 use gpui_kit::{App, KeyBinding, KeyBindingContextPredicate};
 
-use crate::domain::commands::{is_git_graph_scoped, CommandId};
+use crate::domain::commands::{is_git_graph_scoped, spec, CommandId, Origin};
 use crate::domain::keybindings::{self, Overrides};
 use crate::ui::app_state::AppState;
 
-/// Runs a registry command. Dispatched by key bindings, menus and the palette.
+/// Runs a registry command. Dispatched by key bindings (and the terminal's
+/// key routing), menus and the palette; [`Origin`] says which.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
-pub struct Run(pub CommandId);
+pub struct Run(pub CommandId, pub Origin);
+
+impl Run {
+    /// A key binding's run.
+    pub const fn keys(id: CommandId) -> Self {
+        Run(id, Origin::Keys)
+    }
+
+    /// The palette's run.
+    pub const fn palette(id: CommandId) -> Self {
+        Run(id, Origin::Palette)
+    }
+
+    /// A menu's run.
+    pub const fn menu(id: CommandId) -> Self {
+        Run(id, Origin::Menu)
+    }
+
+    /// A handler took the command and runs it now: a use for the palette's
+    /// frecency if it came from one of `executeCommand`'s callers
+    /// (`trackCommandUsage`, PQO-R1). Success is reaching the handler: a run
+    /// refused on the way (unavailable, a window modal open, kept by an
+    /// exclusive field, a Space the type-ahead continues) never reaches one,
+    /// and the shell's handlers, unlike `await command.handler()`, cannot
+    /// fail after it (they report their own errors). Recorded before the
+    /// run, so a palette the command opens lists it already, as the
+    /// WebView's reactive list does once `trackCommandUsage` lands.
+    pub fn taken(&self, cx: &mut App) {
+        if self.1.records_use() {
+            record_use(spec(self.0).key, cx);
+        }
+    }
+}
+
+/// Records a use of the command (or plugin command) `key` now. Coalesced:
+/// a use changes nothing the window shows until the palette opens again,
+/// so it waits for the store's idle write ([`AppState::update_store_idle`]).
+pub fn record_use(key: &str, cx: &mut App) {
+    let now = AppState::now_ms();
+    AppState::update_store_idle(cx, |s| s.track_command(key, now));
+}
 
 /// Key context of the whole window.
 pub const WORKSPACE: &str = "Workspace";
@@ -80,7 +121,7 @@ pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
             let predicate = KeyBindingContextPredicate::parse(&scope).ok()?;
             KeyBinding::load(
                 &keys,
-                Box::new(Run(id)),
+                Box::new(Run::keys(id)),
                 Some(Rc::new(predicate)),
                 false,
                 None,

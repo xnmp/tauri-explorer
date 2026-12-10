@@ -15,11 +15,12 @@ pub const MAX_COMMAND_ENTRIES: usize = 100;
 pub const MAX_COMMAND_ACCESSES: usize = 10;
 
 /// `computeFrecencyScore`: Σ 1 / (hours since access + 1); an access in the
-/// future counts as now.
+/// future counts as now. Saturating, so a hand-edited timestamp far outside
+/// the clock's range scores as the nearest representable age.
 pub fn score(accesses: &[i64], now_ms: i64) -> f64 {
     accesses
         .iter()
-        .map(|&ts| 1.0 / (((now_ms - ts) as f64 / MS_PER_HOUR).max(0.0) + 1.0))
+        .map(|&ts| 1.0 / ((now_ms.saturating_sub(ts) as f64 / MS_PER_HOUR).max(0.0) + 1.0))
         .sum()
 }
 
@@ -32,52 +33,57 @@ pub struct CommandUse {
     pub accesses: Vec<i64>,
 }
 
-/// `trackCommandUsage`: `id` ran at `now_ms`. Its last ten accesses are
-/// kept; past a hundred commands only the hundred best-scored stay, best
-/// first.
+/// `trackCommandUsage`: `id` ran at `now_ms`. A new command joins the end
+/// of the history, a known one keeps its place; then [`capped`].
 pub fn track_command(history: &[CommandUse], id: &str, now_ms: i64) -> Vec<CommandUse> {
     let mut next: Vec<CommandUse> = history.to_vec();
     match next.iter_mut().find(|e| e.id == id) {
-        Some(entry) => {
-            let keep = MAX_COMMAND_ACCESSES - 1;
-            let skip = entry.accesses.len().saturating_sub(keep);
-            entry.accesses = entry.accesses[skip..]
-                .iter()
-                .copied()
-                .chain([now_ms])
-                .collect();
-        }
+        Some(entry) => entry.accesses.push(now_ms),
         None => next.push(CommandUse {
             id: id.to_string(),
             accesses: vec![now_ms],
         }),
     }
-    if next.len() > MAX_COMMAND_ENTRIES {
-        // A stable sort, as `Array.prototype.sort` is.
-        next.sort_by(|a, b| score(&b.accesses, now_ms).total_cmp(&score(&a.accesses, now_ms)));
-        next.truncate(MAX_COMMAND_ENTRIES);
-    }
-    next
+    capped(next, now_ms)
 }
 
-/// `getCommandFrecencyScore`: 0 for a command never run.
-pub fn command_score(history: &[CommandUse], id: &str, now_ms: i64) -> f64 {
+/// The WebView's caps on a history: each command keeps its last ten
+/// accesses, and past a hundred commands only the hundred best-scored at
+/// `now_ms` stay, best first (`trackCommandUsage`'s eviction, which reorders
+/// the history). A history within the caps is returned as it is. Applied on
+/// every use and to the history read from disk, so a hand-edited or foreign
+/// file cannot grow the scoring work without bound.
+pub fn capped(mut history: Vec<CommandUse>, now_ms: i64) -> Vec<CommandUse> {
+    for entry in &mut history {
+        let skip = entry.accesses.len().saturating_sub(MAX_COMMAND_ACCESSES);
+        entry.accesses.drain(..skip);
+    }
+    if history.len() > MAX_COMMAND_ENTRIES {
+        // A stable sort, as `Array.prototype.sort` is.
+        history.sort_by(|a, b| score(&b.accesses, now_ms).total_cmp(&score(&a.accesses, now_ms)));
+        history.truncate(MAX_COMMAND_ENTRIES);
+    }
+    history
+}
+
+/// A command's place in the palette's history: its score now
+/// (`getCommandFrecencyScore`) and its position in the history, which
+/// orders equal scores (`getCommandsByFrecency` sorts the history stably).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Standing {
+    pub score: f64,
+    pub place: usize,
+}
+
+/// `id`'s [`Standing`], `None` for a command never run.
+pub fn standing(history: &[CommandUse], id: &str, now_ms: i64) -> Option<Standing> {
     history
         .iter()
-        .find(|e| e.id == id)
-        .map_or(0.0, |e| score(&e.accesses, now_ms))
-}
-
-/// `getCommandsByFrecency` before its availability filter: the ids with a
-/// positive score, best first (ties keep the history's order).
-pub fn ranked_commands(history: &[CommandUse], now_ms: i64) -> Vec<(String, f64)> {
-    let mut ranked: Vec<(String, f64)> = history
-        .iter()
-        .map(|e| (e.id.clone(), score(&e.accesses, now_ms)))
-        .filter(|(_, s)| *s > 0.0)
-        .collect();
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-    ranked
+        .position(|e| e.id == id)
+        .map(|place| Standing {
+            score: score(&history[place].accesses, now_ms),
+            place,
+        })
 }
 
 /// `commandFrecencyPoints`: a typed query's frecency bonus, capped so it
@@ -180,32 +186,61 @@ mod tests {
         assert!(next.iter().any(|e| e.id == "fresh"));
     }
 
+    /// A command's standing is its score and its place in the history.
     #[test]
-    fn ranking_is_best_first_and_skips_nothing_scored() {
+    fn standing_is_the_score_and_the_history_place() {
         let h = vec![
             CommandUse {
                 id: "old".into(),
                 accesses: vec![NOW - 24 * HOUR],
             },
             CommandUse {
-                id: "never".into(),
-                accesses: vec![],
-            },
-            CommandUse {
                 id: "hot".into(),
                 accesses: vec![NOW, NOW - HOUR],
             },
-            CommandUse {
-                id: "warm".into(),
-                accesses: vec![NOW - HOUR],
-            },
         ];
-        let ids: Vec<String> = ranked_commands(&h, NOW)
-            .into_iter()
-            .map(|(id, _)| id)
+        let hot = standing(&h, "hot", NOW).expect("run");
+        assert!(close(hot.score, 1.5));
+        assert_eq!(hot.place, 1);
+        assert_eq!(standing(&h, "old", NOW).map(|s| s.place), Some(0));
+        assert_eq!(standing(&h, "missing", NOW), None);
+    }
+
+    /// PICK2 review: a hand-edited timestamp at the ends of `i64` scores
+    /// without overflowing (an access from the far past is worth ~0, one
+    /// from the far future counts as now).
+    #[test]
+    fn extreme_timestamps_do_not_overflow() {
+        assert!(score(&[i64::MIN], NOW) < 1e-9);
+        assert!(score(&[i64::MIN], i64::MAX) < 1e-9);
+        assert!(close(score(&[i64::MAX], NOW), 1.0));
+        assert!(close(score(&[i64::MAX], i64::MIN), 1.0));
+    }
+
+    /// PICK2 review: a history read from disk is held to the WebView's
+    /// caps: ten accesses a command, a hundred commands (the best-scored),
+    /// and a history within them is untouched.
+    #[test]
+    fn an_oversized_history_is_capped() {
+        let within = vec![CommandUse {
+            id: "a".into(),
+            accesses: vec![NOW - 2 * HOUR, NOW],
+        }];
+        assert_eq!(capped(within.clone(), NOW), within);
+        let big: Vec<CommandUse> = (0..150)
+            .map(|i| CommandUse {
+                id: format!("c{i}"),
+                // c149 is the freshest; each has 25 accesses.
+                accesses: (0..25).map(|k| NOW - (150 - i) * HOUR - k).collect(),
+            })
             .collect();
-        assert_eq!(ids, ["hot", "warm", "old"]);
-        assert!(close(command_score(&h, "hot", NOW), 1.5));
-        assert_eq!(command_score(&h, "missing", NOW), 0.0);
+        let out = capped(big, NOW);
+        assert_eq!(out.len(), MAX_COMMAND_ENTRIES);
+        assert!(out.iter().all(|e| e.accesses.len() == MAX_COMMAND_ACCESSES));
+        assert_eq!(out[0].id, "c149", "best first");
+        assert!(!out.iter().any(|e| e.id == "c0"), "the stalest went");
+        // The last ten accesses stay (the input's tail).
+        let tail: Vec<i64> = (15..25).map(|k| NOW - HOUR - k).collect();
+        assert_eq!(out[0].accesses, tail);
     }
 }

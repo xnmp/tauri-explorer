@@ -106,7 +106,7 @@ fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
 }
 
 fn open_picker(cx: &mut TestAppContext, fx: &Fixture) {
-    cx.dispatch_action(fx.handle, Run(CommandId::SwitchTheme));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::SwitchTheme));
     settle(cx, fx);
     assert!(picker_open(cx, fx), "the picker opened");
 }

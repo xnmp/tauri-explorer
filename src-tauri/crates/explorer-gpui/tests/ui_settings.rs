@@ -166,7 +166,7 @@ fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
-    cx.dispatch_action(fx.handle, Run(id));
+    cx.dispatch_action(fx.handle, Run::keys(id));
     settle(cx, fx);
 }
 
@@ -2400,6 +2400,81 @@ fn background_settings_writes_never_land_over_newer_ones(cx: &mut TestAppContext
         AppState::app_quitting(cx);
     });
     assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(25));
+}
+
+/// The command history in `gpui-state.json`: each command's WebView id
+/// and its number of recorded uses.
+fn command_history_on_disk(fx: &Fixture) -> Vec<(String, usize)> {
+    let json: Value =
+        serde_json::from_str(&fs::read_to_string(store_path(&fx.config)).unwrap_or_default())
+            .unwrap_or(Value::Null);
+    json["commandFrecency"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|e| {
+                    (
+                        e["id"].as_str().unwrap_or_default().to_string(),
+                        e["accesses"].as_array().map_or(0, Vec::len),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// PICK2 review: a use of a command (the palette's history, PQO-R1) is not
+/// worth a whole-store write and fsync each: a held key repeats its
+/// command ~30 times a second. Uses coalesce into one write once they stop
+/// for `IDLE_STORE_WRITE`; quitting writes what is still waiting, and the
+/// timer then writes nothing more.
+#[gpui_kit::test]
+fn command_uses_coalesce_into_one_store_write_and_quitting_flushes_them(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::spec;
+    use explorer_gpui::ui::app_state::IDLE_STORE_WRITE;
+    let fx = fixture(cx);
+    let writes = |cx: &mut TestAppContext| cx.read(AppState::store_writes);
+    let key = |cx: &mut TestAppContext, id| {
+        cx.read(|cx| {
+            explorer_gpui::domain::keybindings::effective(&AppState::get(cx).store.keybindings, id)
+                .expect("bound")
+        })
+    };
+    let zoom_in = key(cx, CommandId::ZoomIn);
+    let zoom_out = key(cx, CommandId::ZoomOut);
+    let before = writes(cx);
+    for i in 0..12 {
+        // Key repeat: 33ms apart.
+        cx.simulate_keystrokes(fx.handle, if i % 2 == 0 { &zoom_in } else { &zoom_out });
+        settle(cx, &fx);
+        cx.executor().advance_clock(Duration::from_millis(33));
+    }
+    settle(cx, &fx);
+    assert_eq!(writes(cx), before, "nothing written while the key repeats");
+    cx.executor().advance_clock(IDLE_STORE_WRITE);
+    settle(cx, &fx);
+    assert_eq!(writes(cx), before + 1, "one write once the uses stopped");
+    let on_disk = command_history_on_disk(&fx);
+    assert!(
+        on_disk.contains(&(spec(CommandId::ZoomIn).key.to_string(), 6))
+            && on_disk.contains(&(spec(CommandId::ZoomOut).key.to_string(), 6)),
+        "{on_disk:?}"
+    );
+
+    // A use still waiting is written when the app quits.
+    let hidden = key(cx, CommandId::ToggleHidden);
+    cx.simulate_keystrokes(fx.handle, &hidden);
+    settle(cx, &fx);
+    let before = writes(cx);
+    cx.update(AppState::app_quitting);
+    assert_eq!(writes(cx), before + 1);
+    assert!(
+        command_history_on_disk(&fx).contains(&(spec(CommandId::ToggleHidden).key.to_string(), 1)),
+        "the quit wrote it"
+    );
+    cx.executor().advance_clock(IDLE_STORE_WRITE * 2);
+    settle(cx, &fx);
+    assert_eq!(writes(cx), before + 1, "the timer found it written");
 }
 
 fn plugin_active(cx: &mut TestAppContext, id: &str) -> bool {

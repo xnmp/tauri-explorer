@@ -275,9 +275,9 @@ impl Picker {
                 let plugins = &self.plugin_commands;
                 // Git targets keep no history (`trackFrecency: false`).
                 let frecency = |hit: Hit| match hit {
-                    Hit::Command(id) => store.command_frecency_of(spec(id).key, now),
-                    Hit::Extra(i) if i < git => 0.0,
-                    Hit::Extra(i) => store.command_frecency_of(&plugins[i - git].0, now),
+                    Hit::Command(id) => store.command_standing(spec(id).key, now),
+                    Hit::Extra(i) if i < git => None,
+                    Hit::Extra(i) => store.command_standing(&plugins[i - git].0, now),
                 };
                 (self.items, self.scores) = commands::search_scored(
                     q,
@@ -545,6 +545,23 @@ impl Picker {
             self.selected = ix;
             cx.notify();
         }
+    }
+
+    /// What the empty list says, if it has no rows.
+    fn empty(&self, cx: &App) -> Option<EmptyText> {
+        let has_query = !self.input.read(cx).value().trim().is_empty();
+        if self.items.is_empty() {
+            empty_text(self.kind, has_query, self.searching)
+        } else {
+            None
+        }
+    }
+
+    /// The empty list's text and the colour it is painted in (as the
+    /// field's `placeholder_paint_color`), `None` while there are rows.
+    pub fn empty_paint(&self, cx: &App) -> Option<(&'static str, Hsla)> {
+        self.empty(cx)
+            .map(|e| (e.text(), e.color(&Tokens::get(cx))))
     }
 
     pub fn confirm(&mut self, cx: &mut Context<Self>) {
@@ -1143,7 +1160,7 @@ fn toggle_badge(ix: usize, on: bool, selected: bool, tk: &Tokens) -> impl IntoEl
 /// What the list shows when it has no rows (`.no-results`), if anything,
 /// and in which colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EmptyText {
+enum EmptyText {
     /// `.no-results`: an outcome, in `--text-secondary`.
     Result(&'static str),
     /// `.no-results.hint`: a prompt, in `--text-tertiary`
@@ -1152,9 +1169,16 @@ pub enum EmptyText {
 }
 
 impl EmptyText {
-    pub fn text(self) -> &'static str {
+    fn text(self) -> &'static str {
         match self {
             EmptyText::Result(t) | EmptyText::Hint(t) => t,
+        }
+    }
+
+    fn color(self, tk: &Tokens) -> Hsla {
+        match self {
+            EmptyText::Result(_) => tk.c(|t| t.text_secondary),
+            EmptyText::Hint(_) => tk.c(|t| t.text_tertiary),
         }
     }
 }
@@ -1163,7 +1187,7 @@ impl EmptyText {
 /// reports "no match" only once it settled; with nothing typed and no recent
 /// entries it prompts. The palette always lists commands for an empty
 /// query, so its own hint (`CommandPalette.svelte:239-241`) cannot show.
-pub fn empty_text(kind: PickerKind, has_query: bool, searching: bool) -> Option<EmptyText> {
+fn empty_text(kind: PickerKind, has_query: bool, searching: bool) -> Option<EmptyText> {
     match kind {
         PickerKind::Commands => Some(EmptyText::Result("No matching commands")),
         PickerKind::QuickOpen if !has_query => {
@@ -1188,12 +1212,7 @@ impl Render for Picker {
             &tk,
             cx,
         );
-        let has_query = !self.input.read(cx).value().trim().is_empty();
-        let empty = if self.items.is_empty() {
-            empty_text(self.kind, has_query, self.searching)
-        } else {
-            None
-        };
+        let empty = self.empty(cx);
         let status = (self.kind == PickerKind::QuickOpen && self.searching).then_some(self.scanned);
         let count = self.items.len();
         let recent = self.showing_recent(cx) && count > 0;
@@ -1377,10 +1396,7 @@ impl Render for Picker {
                             .flex()
                             .justify_center()
                             .text_size(tk.px(14.))
-                            .text_color(match e {
-                                EmptyText::Result(_) => tk.c(|t| t.text_secondary),
-                                EmptyText::Hint(_) => tk.c(|t| t.text_tertiary),
-                            })
+                            .text_color(e.color(&tk))
                             .child(e.text().test_text(e.text()))
                     }))
                     .when(count > 0, |d| {

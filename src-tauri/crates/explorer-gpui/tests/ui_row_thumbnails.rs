@@ -376,7 +376,7 @@ fn details_rows_show_thumbnails_at_58px_and_turning_it_off_restores_32px(cx: &mu
 #[gpui_kit::test]
 fn column_flow_list_shows_thumbnails_in_62px_slots(cx: &mut TestAppContext) {
     let fx = fixture(cx, |_| {});
-    cx.dispatch_action(fx.handle, Run(CommandId::ViewList));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ViewList));
     settle(cx, &fx);
     let names = ["notes.txt", "photo1.png", "photo2.png", "screenshot.png"];
     expect_pitch(cx, &fx, &names, 26., 30., 0.0);

@@ -625,7 +625,7 @@ fn the_feature_flag_hides_the_commands_and_ends_the_shell(cx: &mut TestAppContex
         std::thread::sleep(Duration::from_millis(20));
     }
     // Toggle Terminal now opens nothing.
-    cx.dispatch_action(fx.handle, Run(CommandId::ToggleTerminal));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ToggleTerminal));
     settle(cx, &fx);
     assert!(!visible(cx, &fx));
 }
@@ -1388,7 +1388,7 @@ fn terminal_here_with_the_panel_off_opens_the_terminal_app(cx: &mut TestAppConte
     );
     assert!(!visible(cx, &fx), "no integrated panel");
     assert!(terminal(cx, &fx).is_none(), "and no shell was spawned");
-    cx.dispatch_action(fx.handle, Run(CommandId::ToggleTerminal));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ToggleTerminal));
     settle(cx, &fx);
     assert_eq!(asked.borrow().len(), 1, "Toggle Terminal is unavailable");
     assert!(!visible(cx, &fx));
@@ -1631,7 +1631,7 @@ fn line_editing_shortcuts_record_clear_reset_and_reach_the_shell(cx: &mut TestAp
         .unwrap();
     open_terminal(cx, &fx);
     focus_files(cx, &fx);
-    cx.dispatch_action(fx.handle, Run(CommandId::OpenSettings));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::OpenSettings));
     settle(cx, &fx);
     cx.update_window(fx.handle, |_, w, cx| w.input("line editing", cx))
         .unwrap();

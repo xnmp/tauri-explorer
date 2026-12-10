@@ -108,7 +108,7 @@ fn open(cx: &mut TestAppContext, remotes: &[(&str, &str)], init: bool) -> Fixtur
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture) {
-    cx.dispatch_action(fx.handle, Run(CommandId::GitOpenIssues));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::GitOpenIssues));
     common::settle(cx, fx.handle, 4);
 }
 

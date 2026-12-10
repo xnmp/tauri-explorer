@@ -432,7 +432,7 @@ fn a_thumbnail_landing_during_a_press_keeps_the_selection_and_preview(cx: &mut T
     // Tiles draw once (asking for the thumbnail) and the press lands at
     // once, before the platform has made it.
     cx.update_window(fx.handle, |_, w, cx| {
-        w.dispatch_action(Box::new(Run(CommandId::ViewTiles)), cx)
+        w.dispatch_action(Box::new(Run::keys(CommandId::ViewTiles)), cx)
     })
     .unwrap();
     cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))

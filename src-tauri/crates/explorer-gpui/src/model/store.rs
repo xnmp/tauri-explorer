@@ -240,7 +240,7 @@ fn lenient_command_frecency<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Vec<crate::domain::frecency::CommandUse>, D::Error> {
     let value = serde_json::Value::deserialize(d)?;
-    Ok(value
+    let history = value
         .as_array()
         .map(|items| {
             items
@@ -248,7 +248,16 @@ fn lenient_command_frecency<'de, D: Deserializer<'de>>(
                 .filter_map(|v| serde_json::from_value(v.clone()).ok())
                 .collect()
         })
-        .unwrap_or_default())
+        .unwrap_or_default();
+    // Held to the WebView's caps, as its next use would.
+    Ok(crate::domain::frecency::capped(history, wall_clock_ms()))
+}
+
+/// Unix time in ms (`Date.now()`).
+fn wall_clock_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
 }
 
 fn lenient_workspaces<'de, D: Deserializer<'de>>(
@@ -545,9 +554,14 @@ impl Store {
             crate::domain::frecency::track_command(&self.command_frecency, id, now_ms);
     }
 
-    /// Command `id`'s frecency now (`getCommandFrecencyScore`).
-    pub fn command_frecency_of(&self, id: &str, now_ms: i64) -> f64 {
-        crate::domain::frecency::command_score(&self.command_frecency, id, now_ms)
+    /// Command `id`'s standing in the history now (its
+    /// `getCommandFrecencyScore` and place), `None` if it never ran.
+    pub fn command_standing(
+        &self,
+        id: &str,
+        now_ms: i64,
+    ) -> Option<crate::domain::frecency::Standing> {
+        crate::domain::frecency::standing(&self.command_frecency, id, now_ms)
     }
 
     /// Sidebar "Recent": frecency-ranked folders, excluding bookmarks, system
@@ -672,6 +686,8 @@ impl Opened {
 #[derive(Clone, Default)]
 pub struct Writer {
     written: std::sync::Arc<std::sync::Mutex<u64>>,
+    /// Files written, skipped ones not counted.
+    writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Writer {
@@ -683,7 +699,14 @@ impl Writer {
         }
         write_atomic(path, bytes)?;
         *written = generation;
+        self.writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
+    }
+
+    /// How many files this writer wrote.
+    pub fn writes(&self) -> usize {
+        self.writes.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
@@ -838,8 +861,9 @@ mod tests {
         );
         let back: Store = serde_json::from_value(json).unwrap();
         assert_eq!(back.command_frecency, s.command_frecency);
-        assert!((back.command_frecency_of("view.zoomIn", 2_000) - 2.0).abs() < 1e-3);
-        assert_eq!(back.command_frecency_of("file.rename", 2_000), 0.0);
+        let zoom = back.command_standing("view.zoomIn", 2_000).expect("ran");
+        assert!((zoom.score - 2.0).abs() < 1e-3);
+        assert_eq!(back.command_standing("file.rename", 2_000), None);
         let mixed: Store = serde_json::from_value(serde_json::json!({
             "bookmarks": ["/b"],
             "commandFrecency": [{ "id": "a", "accesses": [1] }, { "id": 3 }, "x"],
@@ -853,6 +877,17 @@ mod tests {
         .unwrap();
         assert!(broken.command_frecency.is_empty());
         assert_eq!(broken.bookmarks, ["/b"]);
+        // PICK2 review: an oversized file is held to the WebView's caps.
+        let now = wall_clock_ms();
+        let oversized: Vec<serde_json::Value> = (0..130)
+            .map(|i| serde_json::json!({ "id": format!("c{i}"), "accesses": vec![now - i; 40] }))
+            .collect();
+        let big: Store = serde_json::from_value(serde_json::json!({
+            "commandFrecency": oversized,
+        }))
+        .unwrap();
+        assert_eq!(big.command_frecency.len(), 100);
+        assert!(big.command_frecency.iter().all(|e| e.accesses.len() == 10));
     }
 
     #[test]

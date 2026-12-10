@@ -5411,6 +5411,7 @@ impl Render for PaneView {
                 // File-list keys are handled here; everything else bubbles
                 // to the workspace.
                 if crate::ui::actions::is_file_list_scoped(a.0) {
+                    a.taken(cx);
                     this.run(a.0, w, cx);
                 } else {
                     cx.propagate();

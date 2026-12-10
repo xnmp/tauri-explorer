@@ -423,10 +423,10 @@ fn a_pending_approval_survives_a_remount_and_reports_its_outcome(cx: &mut TestAp
     assert_eq!(texts_in(cx, fx, "graph-pr-submit"), ["Working\u{2026}"]);
 
     // Hide and show the graph while `gh` runs.
-    cx.dispatch_action(fx.handle, Run(CommandId::GitShowGraph));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::GitShowGraph));
     pump(cx, fx);
     assert!(!exists(cx, fx, "git-graph"));
-    cx.dispatch_action(fx.handle, Run(CommandId::GitShowGraph));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::GitShowGraph));
     pump(cx, fx);
     assert_eq!(status(cx, fx), ["GitHub PR action in progress\u{2026}"]);
 

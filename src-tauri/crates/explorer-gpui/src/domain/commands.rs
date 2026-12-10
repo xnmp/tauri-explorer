@@ -1278,6 +1278,26 @@ pub fn is_git_graph_scoped(id: CommandId) -> bool {
     )
 }
 
+/// What started a command. The WebView's `executeCommand`
+/// (`commands.svelte.ts:173-194`) records a use for the palette's
+/// frecency (PQO-R1) and has exactly two callers: the window's key routing
+/// (`window-keyboard.ts:87`, `:129`, the terminal's commands included) and
+/// the palette (`CommandPalette.svelte:141`). Its menus call a command's
+/// handler directly, so a menu's run is no use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Keys,
+    Palette,
+    Menu,
+}
+
+impl Origin {
+    /// Whether a run from here, once it ran, counts as a use.
+    pub fn records_use(self) -> bool {
+        matches!(self, Origin::Keys | Origin::Palette)
+    }
+}
+
 /// What command availability depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Availability {
@@ -1610,7 +1630,7 @@ pub fn search_all(
     shortcut: impl Fn(CommandId) -> Option<String>,
     extras: &[String],
 ) -> Vec<Hit> {
-    search_scored(query, available, shortcut, extras, |_| 0.0)
+    search_scored(query, available, shortcut, extras, |_| None)
         .into_iter()
         .map(|(hit, _)| hit)
         .collect()
@@ -1644,12 +1664,13 @@ impl Score {
 }
 
 /// [`search_all`] with each row's [`Score`], ranked with each row's
-/// command frecency (`frecency`, `getCommandFrecencyScore`; 0 for a row
-/// that keeps none, as the Git targets do).
+/// standing in the command history (`frecency`; `None` for a row never
+/// run, or one that keeps no history, as the Git targets).
 ///
 /// - An empty query (`CommandPalette.svelte:55-62`) lists the rows with a
-///   positive frecency first, best first (`getCommandsByFrecency`), then
-///   the rest in registry order, extras last.
+///   positive frecency first (`getCommandsByFrecency`): best first, equal
+///   scores in history order, as its stable sort of `frecencyData` leaves
+///   them. The rest follow in registry order, extras last.
 /// - A query (`:65-85`) scores each row by `scoreCommand` with its
 ///   frecency bonus; ties keep registry order.
 pub fn search_scored(
@@ -1657,7 +1678,7 @@ pub fn search_scored(
     available: impl Fn(CommandId) -> bool,
     shortcut: impl Fn(CommandId) -> Option<String>,
     extras: &[String],
-    frecency: impl Fn(Hit) -> f64,
+    frecency: impl Fn(Hit) -> Option<crate::domain::frecency::Standing>,
 ) -> Vec<(Hit, Score)> {
     use crate::domain::frecency::{command_points, empty_query_points};
     let q = query.trim().to_lowercase();
@@ -1688,16 +1709,18 @@ pub fn search_scored(
         }))
         .collect();
     if q.is_empty() {
-        let mut rows: Vec<(Hit, f64)> = candidates
+        let (mut ranked, mut rest) = (Vec::new(), Vec::new());
+        for (hit, ..) in candidates {
+            match frecency(hit) {
+                Some(st) if st.score > 0.0 => ranked.push((hit, st.score, st.place)),
+                _ => rest.push((hit, 0.0, 0)),
+            }
+        }
+        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.2.cmp(&b.2)));
+        ranked.append(&mut rest);
+        return ranked
             .into_iter()
-            .map(|c| (c.0, frecency(c.0)))
-            .collect();
-        // Stable: rows without history keep registry order after the
-        // ranked ones.
-        rows.sort_by(|a, b| b.1.max(0.0).total_cmp(&a.1.max(0.0)));
-        return rows
-            .into_iter()
-            .map(|(hit, f)| {
+            .map(|(hit, f, _)| {
                 let points = empty_query_points(f);
                 (
                     hit,
@@ -1714,7 +1737,7 @@ pub fn search_scored(
         .into_iter()
         .enumerate()
         .filter_map(|(order, (hit, label, category, shortcut, keywords))| {
-            let f = frecency(hit);
+            let f = frecency(hit).map_or(0.0, |st| st.score);
             let s = score_command(&label, &category.to_lowercase(), &shortcut, keywords, &q, f);
             (s > 0).then_some((s, order, hit, command_points(f)))
         })
@@ -2003,10 +2026,10 @@ mod tests {
     #[test]
     fn palette_scores_read_as_the_webviews_debug_breakdown() {
         let none = |_| None;
-        let empty = search_scored("", |_| true, none, &[], |_| 0.0);
+        let empty = search_scored("", |_| true, none, &[], |_| None);
         assert!(empty.iter().all(|(_, s)| *s == Score::default()));
         assert_eq!(Score::default().debug_lines(), ["0"]);
-        let hits = search_scored("rename", |_| true, none, &[], |_| 0.0);
+        let hits = search_scored("rename", |_| true, none, &[], |_| None);
         let (_, top) = hits.first().copied().expect("a match");
         assert!(top.total > 0 && top.fuzzy == top.total && top.frecency == 0);
         assert_eq!(
@@ -2028,13 +2051,17 @@ mod tests {
     /// at 30) to the match, which shows as `frec:` beside `fuzzy:`.
     #[test]
     fn command_frecency_orders_the_empty_palette_and_adds_to_a_query() {
+        use crate::domain::frecency::Standing;
         use CommandId::*;
         let none = |_| None;
-        let frecency = |hit: Hit| match hit {
-            Hit::Command(ZoomReset) => 1.5,
-            Hit::Command(Rename) => 0.5,
-            Hit::Command(ZoomOut) => 4.0,
-            _ => 0.0,
+        let frecency = |hit: Hit| {
+            let (score, place) = match hit {
+                Hit::Command(ZoomReset) => (1.5, 0),
+                Hit::Command(Rename) => (0.5, 1),
+                Hit::Command(ZoomOut) => (4.0, 2),
+                _ => return None,
+            };
+            Some(Standing { score, place })
         };
         let empty = search_scored("", |_| true, none, &[String::from("Git: x")], frecency);
         let head: Vec<(Hit, Score)> = empty.iter().take(3).copied().collect();
@@ -2102,6 +2129,31 @@ mod tests {
         assert_eq!(empty[0].0, Hit::Command(ZoomReset));
     }
 
+    /// PICK2 review: equal scores keep the history's order, not the
+    /// registry's (`getCommandsByFrecency` sorts `frecencyData` stably).
+    /// The exact tie: the clock went back, so every access is in the
+    /// future and scores 1 (`computeFrecencyScore`'s clamp).
+    #[test]
+    fn equal_frecency_keeps_the_history_order() {
+        use crate::domain::frecency::{standing, track_command};
+        use CommandId::*;
+        let at = |id: CommandId| COMMANDS.iter().position(|c| c.id == id).unwrap();
+        assert!(at(Rename) < at(ZoomIn), "registry: Rename first");
+        let later = 1_700_000_000_000;
+        // Zoom In was used first, then Rename, then the clock went back.
+        let history = track_command(&[], spec(ZoomIn).key, later);
+        let history = track_command(&history, spec(Rename).key, later + 1);
+        let now = later - 3_600_000;
+        let frecency = |hit: Hit| match hit {
+            Hit::Command(id) => standing(&history, spec(id).key, now),
+            Hit::Extra(_) => None,
+        };
+        let empty = search_scored("", |_| true, |_| None, &[], frecency);
+        let head: Vec<Hit> = empty.iter().take(2).map(|(h, _)| *h).collect();
+        assert_eq!(head, [Hit::Command(ZoomIn), Hit::Command(Rename)]);
+        assert_eq!(empty[0].1.total, empty[1].1.total, "an exact tie");
+    }
+
     /// PQO-R2, `CommandPalette.svelte:208-211`: commands with a
     /// `toggleState` badge ON or OFF from the setting they flip; others
     /// have none.
@@ -2130,10 +2182,13 @@ mod tests {
         s.preview_pane_position = "right".into();
         assert_eq!(toggle_state(ToggleFloatingIslands, &s), Some(false));
         assert_eq!(toggle_state(PreviewPanePositionAuto, &s), Some(false));
-        // Every generated setting toggle has a badge.
-        for (id, _) in SETTING_TOGGLES {
-            assert!(toggle_state(*id, &s).is_some(), "{id:?}");
-        }
+        // Generated setting toggles read their own setting.
+        s.show_status_bar = false;
+        s.show_git_status = true;
+        s.confirm_delete = false;
+        assert_eq!(toggle_state(ToggleStatusBar, &s), Some(false));
+        assert_eq!(toggle_state(ToggleGitStatus, &s), Some(true));
+        assert_eq!(toggle_state(ToggleConfirmDelete, &s), Some(false));
         // Plain commands and toggles of non-settings state do not.
         for id in [
             Rename,
@@ -2175,7 +2230,7 @@ mod tests {
         use CommandId::*;
         let none = |_| None;
         let ranked = |q: &str| -> Vec<(CommandId, u32)> {
-            search_scored(q, |_| true, none, &[], |_| 0.0)
+            search_scored(q, |_| true, none, &[], |_| None)
                 .into_iter()
                 .map(|(hit, s)| match hit {
                     Hit::Command(id) => (id, s.total),

@@ -2417,6 +2417,7 @@ impl WorkspaceView {
                 let frame = div()
                     .id(SharedString::from(format!("pane-frame-{id}")))
                     .test_support()
+                    .key_context(actions::PANE)
                     .size_full();
                 let frame = if split {
                     let p = if active {
@@ -2638,6 +2639,7 @@ impl WorkspaceView {
                 .id(id)
                 .test_support()
                 .track_focus(stop)
+                .key_context(actions::CONTROL)
                 .relative()
                 // A press keeps the keyboard where it was (the list): the
                 // page's pane click hands focus back to it.
@@ -3360,6 +3362,7 @@ impl Render for WorkspaceView {
         let pane = div()
             .id("explorer-pane")
             .test_support()
+            .when(!split, |d| d.key_context(actions::PANE))
             .relative()
             .flex()
             .flex_col()

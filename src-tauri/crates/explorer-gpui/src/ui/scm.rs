@@ -1756,7 +1756,13 @@ impl Render for ScmPanel {
             .flex()
             .flex_col()
             .text_color(tk.c(|t| t.text_primary))
-            .key_context("ScmPanel")
+            .key_context({
+                // Its rows open on Enter, which the pane's Open must not take.
+                let mut context = KeyContext::default();
+                context.add("ScmPanel");
+                context.add(crate::ui::actions::CONTROL);
+                context
+            })
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::row_key))
             .on_drag_move::<MessageGrip>(cx.listener(

@@ -2716,3 +2716,49 @@ fn a_wheel_inside_a_panel_or_card_releases_the_keyboard_reveal(cx: &mut TestAppC
         );
     }
 }
+
+/// `scope: "pane"` commands are the window's, acting on the active pane
+/// (`file-commands.ts`): Ctrl+A, F2 and Delete work with the keyboard on
+/// the pane's own stop or on a navigation button, not only on the list.
+#[gpui_kit::test]
+fn pane_commands_work_from_the_section_stop_and_a_nav_button(cx: &mut TestAppContext) {
+    // Tabs from the list: the sidebar's handle, the section, then Back.
+    for (place, tabs) in [("the section stop", 2), ("Back", 3)] {
+        for command in ["ctrl-a", "f2", "delete"] {
+            let fx = fixture(cx, 5, (1100., 700.), |s| s.confirm_delete = true);
+            let first = entry(cx, &fx, &name(0)).expect("drawn");
+            click(cx, &fx, first.center());
+            for _ in 0..tabs {
+                keys(cx, &fx, "tab");
+            }
+            let p = pane(cx, &fx);
+            let off_list = {
+                let p = p.clone();
+                with_window(cx, &fx, move |w, cx| {
+                    let p = p.read(cx);
+                    !p.focus_handle_ref().is_focused(w)
+                        && (p.section_stop().is_focused(w) || p.nav_focus(0).is_focused(w))
+                })
+            };
+            assert!(off_list, "{place}: the keyboard is there");
+            keys(cx, &fx, command);
+            match command {
+                "ctrl-a" => assert_eq!(
+                    p.read_with(cx, |p, _| p.state.selected_entries().len()),
+                    5,
+                    "{place}: Ctrl+A selected every entry"
+                ),
+                "f2" => assert!(
+                    p.read_with(cx, |p, _| p.state.edit.is_some()),
+                    "{place}: F2 opened the rename"
+                ),
+                _ => assert!(
+                    with_window(cx, &fx, |w, cx| {
+                        gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+                    }),
+                    "{place}: Delete asked to delete"
+                ),
+            }
+        }
+    }
+}

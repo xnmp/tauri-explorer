@@ -17,9 +17,19 @@ pub struct Run(pub CommandId);
 
 /// Key context of the whole window.
 pub const WORKSPACE: &str = "Workspace";
-/// Key context of a focused file list (not inputs): Enter, Delete, F2,
-/// clipboard and selection keys only act here.
+/// Key context of a focused file list (not inputs): its own keys (arrows,
+/// type-ahead, Space for the preview) act here.
 pub const FILE_LIST: &str = "FileList";
+/// Key context of a whole pane (its section stop, bar, separators and
+/// list): the `scope: "pane"` file commands (Enter, Delete, F2, clipboard
+/// and selection keys) act on the active pane from anywhere in it, as the
+/// WebView's window-level commands do (`file-commands.ts`).
+pub const PANE: &str = "Pane";
+/// Key context of a focused control that activates on Enter and Space
+/// itself (a keyed button, `domain::button_keys`; the SCM panel's rows):
+/// those keys are its own there (`isNativeControlActivation`, the
+/// WebView's custom controls), never a pane command's.
+pub const CONTROL: &str = "KeyedControl";
 /// Key context of a focused commit graph: its F5, Ctrl+Up/Down and Ctrl+Z
 /// shadow the window's bindings there.
 pub const GIT_GRAPH: &str = "GitGraph";
@@ -43,17 +53,15 @@ pub fn is_file_list_scoped(id: CommandId) -> bool {
     )
 }
 
-/// Keys bound only while the file list has focus. Space toggles the preview
-/// from the list (it types a space in inputs) but the command itself is
-/// window-level: the pane lets it bubble unless a type-ahead is running.
-fn file_list_key(id: CommandId) -> bool {
-    is_file_list_scoped(id) || id == CommandId::TogglePreviewPane
-}
-
-/// The key context `id`'s binding lives in.
+/// The key context `id`'s binding lives in. Space toggles the preview from
+/// the list only (it types a space in inputs and continues a type-ahead),
+/// though the command itself is window-level: the pane lets it bubble
+/// unless a type-ahead is running.
 pub fn context(id: CommandId) -> &'static str {
-    if file_list_key(id) {
+    if id == CommandId::TogglePreviewPane {
         FILE_LIST
+    } else if is_file_list_scoped(id) {
+        PANE
     } else if is_git_graph_scoped(id) {
         GIT_GRAPH
     } else {
@@ -66,13 +74,7 @@ pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
     keybindings::bindings(overrides)
         .into_iter()
         .filter_map(|(id, keys)| {
-            // Text fields keep plain, Shift- and Alt-only keys (`Input` is
-            // gpui-base's text field context); `!` checks the whole stack.
-            let scope = if keybindings::types_in_fields(&keys) {
-                format!("{} && !Input", context(id))
-            } else {
-                context(id).to_string()
-            };
+            let scope = scope(id, &keys);
             let predicate = KeyBindingContextPredicate::parse(&scope).ok()?;
             KeyBinding::load(
                 &keys,
@@ -86,6 +88,26 @@ pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
             .ok()
         })
         .collect()
+}
+
+/// The context predicate `id`'s binding on `keys` needs. Text fields keep
+/// plain, Shift- and Alt-only keys (`Input` is gpui-base's text field
+/// context; `!` checks the whole stack). A pane command never acts from
+/// the commit graph inside the pane, and a control keeps its activation
+/// keys.
+fn scope(id: CommandId, keys: &str) -> String {
+    let context = context(id);
+    let mut scope = context.to_string();
+    if keybindings::types_in_fields(keys) {
+        scope.push_str(" && !Input");
+    }
+    if context == PANE {
+        scope.push_str(&format!(" && !{GIT_GRAPH}"));
+        if matches!(keys.to_ascii_lowercase().as_str(), "enter" | "space") {
+            scope.push_str(&format!(" && !{CONTROL}"));
+        }
+    }
+    scope
 }
 
 /// Registers the command bindings for the current overrides.

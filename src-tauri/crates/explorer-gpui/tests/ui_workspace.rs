@@ -1816,7 +1816,12 @@ fn tab_stays_inside_every_modal(cx: &mut TestAppContext) {
         })
     };
     // (modal, how it opens, a query typed after the walk and a row it lists)
-    let modals: [(&str, &dyn Fn(&mut TestAppContext), Option<(&str, &str)>); 9] = [
+    type Modal<'a> = (
+        &'a str,
+        &'a dyn Fn(&mut TestAppContext),
+        Option<(&'a str, &'a str)>,
+    );
+    let modals: [Modal; 9] = [
         (
             "quick open",
             &|cx| keys(cx, &fx, "ctrl-p"),

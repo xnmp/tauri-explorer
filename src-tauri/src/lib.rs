@@ -9,6 +9,9 @@ pub(crate) mod ai;
 mod ai_organize;
 mod ai_rename;
 mod archive;
+// Only the Linux WebKit renderer marker reads it since #2112 moved the
+// Recycle Bin launcher to the platform crate.
+#[cfg(target_os = "linux")]
 pub(crate) use explorer_platform::child_env;
 mod clipboard;
 mod config;

@@ -6,7 +6,7 @@ in `src/`, so rules for some of them live with their feature:
 | Module | Rules |
 | --- | --- |
 | `git.rs`, `git_*.rs`, `github.rs` (here and in the platform crate) | `src/lib/components/git-graph/CLAUDE.md` |
-| `search_cache.rs`, `search.rs` (both in the platform crate), `files/fs_watcher.rs`, `system.rs` (`open_recycle_bin`) | `src-tauri/src/files/CLAUDE.md` |
+| `search_cache.rs`, `search.rs` (both in the platform crate), `files/fs_watcher.rs`, `files/recycle_bin.rs` (platform crate; `system::open_recycle_bin` forwards) | `src-tauri/src/files/CLAUDE.md` |
 | `renderer_owner.rs` | `src-tauri/src/renderer_owner/CLAUDE.md` |
 | `user_report.rs`, `user_report_github.rs` | `website/api/CLAUDE.md` |
 | `main.rs` (`processEntryMs`), startup logging | `e2e-tauri/CLAUDE.md` § Native qualification |
@@ -242,6 +242,13 @@ by any shell through `git_actions::cancel_git_network_operation` with a
 caller-chosen id; the blocking worker now owns that id's `TaskRegistration`,
 so a shell that drops the operation's future can still cancel the orphaned
 child, and the id is released when the work ends.
+
+The Recycle Bin launcher moved too (#2112): `files::recycle_bin::open_recycle_bin`
+(Linux FileManager1 `trash:///` with the definite-unavailability graphical
+file-manager fallback, the Windows/macOS shell launcher with scrubbed child
+env and background reaping) runs on the platform executor, and the app's
+`system::open_recycle_bin` command only forwards to it; the #660/#757 tests
+moved to the platform's `test_support/`.
 
 ## Crate and test layout
 

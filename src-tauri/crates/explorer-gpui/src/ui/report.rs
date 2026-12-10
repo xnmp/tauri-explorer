@@ -1245,13 +1245,15 @@ impl Render for ReportView {
                                 .id("report-close")
                                 .test_support()
                                 .cursor_pointer()
-                                // `.close`: 22px type in a button's 1px 6px.
-                                .px(tk.px(6.))
-                                .py(tk.px(1.))
+                                // `.close`: 22px type on a button's `normal`
+                                // line. No padding: the page's `* { padding:
+                                // 0 }` (`+page.svelte:346-350`) beats the
+                                // UA's `1px 6px`, so the glyph ends at the
+                                // card's padding edge (PX6-N4).
                                 .text_size(tk.px(22.))
                                 .line_height(tk.px(22. * 1.21))
                                 .text_color(tk.c(|t| t.text_primary))
-                                .child("\u{00D7}")
+                                .child("\u{00D7}".test_text("\u{00D7}"))
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
                         ),
                 )

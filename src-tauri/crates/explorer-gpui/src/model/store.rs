@@ -147,6 +147,15 @@ fn read_keybindings_version(path: &Path) -> u64 {
     keybinding_migration::stored_version(raw.as_ref())
 }
 
+/// Whether a parsed store file has a `keybindings` entry, of any value
+/// (`Store::open`'s existing-profile test).
+fn holds_keybindings(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|v| v.as_object().map(|o| o.contains_key("keybindings")))
+        .unwrap_or(true)
+}
+
 /// Persisted git-graph layout preferences and column widths.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -342,11 +351,16 @@ impl Store {
     /// Temp files a crashed write left behind are swept first.
     ///
     /// The keybinding ledger runs here, once per profile
-    /// (`domain::keybinding_migration`): any file at `path`, whatever it
-    /// holds, marks an existing profile, as the WebView counts any value
-    /// under its own keybinding keys; so does a copy of it set aside as
-    /// corrupt, which covers another process's set-aside in flight (macOS
-    /// and Windows run no single instance). The stamp is the higher of the
+    /// (`domain::keybinding_migration`): a file that holds a `keybindings`
+    /// entry, whatever its value, marks an existing profile, as the WebView
+    /// counts any value under its own keybinding keys and nothing else
+    /// (`keybindings.svelte.ts:60-74`: harnesses seed other state on fresh
+    /// installs, PX6-N2). Every build since the keybinding editor
+    /// (e9c38028a) writes the entry; a profile last written by an earlier
+    /// build (a day of unreleased branch builds) reads as fresh and takes
+    /// the new defaults. A file that cannot be read or parsed counts too, as does
+    /// a copy set aside as corrupt, which covers another process's
+    /// set-aside in flight (macOS and Windows run no single instance). The stamp is the higher of the
     /// stamp file ([`KEYBINDINGS_VERSION_FILE`]) and a `keybindingsVersion`
     /// field that bc1e7fcee builds wrote into `gpui-state.json` (either
     /// proves the profile was migrated that far; stamps are never lowered);
@@ -363,11 +377,12 @@ impl Store {
                 crate::model::atomic_file::was_set_aside(path),
             ),
             Err(e) => (Opened::unreadable(path, e), true),
-            Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => {
-                (Opened::fresh(Store::default()), true)
-            }
+            Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => (
+                Opened::fresh(Store::default()),
+                crate::model::atomic_file::was_set_aside(path),
+            ),
             Ok(bytes) => match serde_json::from_slice::<Store>(&bytes) {
-                Ok(store) => (Opened::fresh(store.capped()), true),
+                Ok(store) => (Opened::fresh(store.capped()), holds_keybindings(&bytes)),
                 Err(e) => (Opened::corrupt(path, now_ms, e.to_string()), true),
             },
         };
@@ -1311,6 +1326,40 @@ mod tests {
                 shortcut(&launch(&p), CommandId::ToggleSidebar).as_deref(),
                 Some("Ctrl+B")
             );
+        }
+
+        /// PX6-N2: only the store's own keybinding entry marks an existing
+        /// install. `loadUserShortcuts` (`keybindings.svelte.ts:60-74`)
+        /// counts only its own keys, because "test harnesses seed" other
+        /// state on a fresh install; the parity harness seeds
+        /// `gpui-state.json` with bookmarks alone, and pinning the old
+        /// defaults there drew "Alt+M E" where the WebView drew
+        /// "Ctrl+Shift+E". Every build since the keybinding editor writes
+        /// the entry, `{}` with no overrides.
+        #[test]
+        fn a_profile_without_a_keybinding_entry_is_a_fresh_install() {
+            for text in [r#"{"bookmarks":["/b"]}"#, "  \n"] {
+                let p = profile(Some(text));
+                let store = launch(&p);
+                assert_eq!(
+                    shortcut(&store, CommandId::ToggleSidebar).as_deref(),
+                    Some("Ctrl+B"),
+                    "{text:?}"
+                );
+                assert_eq!(
+                    shortcut(&store, CommandId::ToggleMillerColumns).as_deref(),
+                    Some("Ctrl+Shift+E")
+                );
+                assert_eq!(
+                    shortcut(&store, CommandId::ToggleScmPanel).as_deref(),
+                    Some("Ctrl+Shift+G")
+                );
+                assert_eq!(stamp(&p), Some(json!(1)), "stamped all the same");
+            }
+            let p = profile(Some(r#"{"bookmarks":["/b"]}"#));
+            launch(&p);
+            assert_eq!(file(&p)["bookmarks"], json!(["/b"]), "left as it was");
+            assert_eq!(file(&p).get("keybindings"), None, "nothing pinned");
         }
 
         #[test]

@@ -1638,7 +1638,9 @@ impl WorkspaceView {
             ToggleManuallyHidden => {
                 AppState::update_settings(cx, |s| s.show_manually_hidden = !s.show_manually_hidden)
             }
-            ToggleSidebar => AppState::update_settings(cx, |s| s.show_sidebar = !s.show_sidebar),
+            ToggleSidebar | FocusFilesSidebar => {
+                AppState::update_settings(cx, |s| s.show_sidebar = !s.show_sidebar)
+            }
             ToggleAddressBar => {
                 AppState::update_settings(cx, |s| s.show_address_bar = !s.show_address_bar)
             }

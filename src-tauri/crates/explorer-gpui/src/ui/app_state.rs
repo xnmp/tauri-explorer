@@ -97,6 +97,12 @@ pub struct AppState {
     pub listing_latency: std::time::Duration,
     /// History prunes: one existence probe in flight at a time.
     prune: Coalesce<futures::channel::oneshot::Sender<bool>>,
+    /// The shared recent-files and frecency history (`model::history`,
+    /// PICK2-R2): `None` keeps it in this process and `gpui-state.json`
+    /// (tests); the app installs the database both shells use (`ui::run`).
+    pub history: Option<crate::model::history::Access>,
+    /// Requests to `history`, in order, one at a time.
+    history_link: crate::model::history::Link,
     /// Where blocking filesystem work (listings, probes, transfers) runs.
     pub blocking: BlockingPool,
     /// The SVG rasteriser for previewed pictures: one child process at a
@@ -547,6 +553,8 @@ impl AppState {
             git_commit_files: Default::default(),
             listing_latency: std::time::Duration::ZERO,
             prune: Coalesce::default(),
+            history: None,
+            history_link: Default::default(),
             blocking: BlockingPool::Platform,
             svg: Arc::default(),
             pdf_reader: crate::model::pdf::platform_reader(),
@@ -1491,19 +1499,35 @@ impl AppState {
     }
 
     fn run_prune(cx: &mut App) {
-        let paths = AppState::get(cx).store.history_paths();
-        let check = Self::spawn_blocking(cx, move || {
-            paths
-                .into_iter()
-                .filter(|p| matches!(crate::domain::wire::native(p).try_exists(), Ok(false)))
-                .collect::<Vec<_>>()
-        });
+        // The shared history first, as the WebView's Quick Open refreshes
+        // it before pruning: what another shell recorded is probed too.
+        let refreshed = Self::refresh_history(cx);
         cx.spawn(async move |cx| {
+            let refreshed = refreshed.await;
+            let (seen, check) = cx.update(|cx| {
+                let store = &AppState::get(cx).store;
+                let (seen, paths) = (
+                    crate::model::history::Lists::of(store),
+                    store.history_paths(),
+                );
+                let probe = Self::spawn_blocking(cx, move || {
+                    paths
+                        .into_iter()
+                        .filter(|p| {
+                            matches!(crate::domain::wire::native(p).try_exists(), Ok(false))
+                        })
+                        .collect::<Vec<_>>()
+                });
+                (seen, probe)
+            });
             let missing = check.await;
             cx.update(|cx| {
-                let mut changed = false;
+                let mut changed = refreshed;
                 if !missing.is_empty() {
-                    AppState::update_store(cx, |s| changed = s.prune(&missing));
+                    changed |= Self::update_history(
+                        cx,
+                        [crate::model::history::Op::Prune { missing, seen }],
+                    );
                 }
                 let (served, again) = cx.global_mut::<AppState>().prune.finish();
                 for waiter in served {
@@ -1515,6 +1539,123 @@ impl AppState {
             });
         })
         .detach();
+    }
+
+    /// Changes the recent files and folder frecency (`model::history`): the
+    /// view changes now, and the shared history follows off the UI thread.
+    /// Until that history is reached, `gpui-state.json` keeps the view.
+    /// Returns whether any op made a change to send (a prune of paths the
+    /// history does not hold makes none).
+    pub fn update_history(
+        cx: &mut App,
+        ops: impl IntoIterator<Item = crate::model::history::Op>,
+    ) -> bool {
+        let now = Self::now_ms();
+        let state = cx.global_mut::<AppState>();
+        let shared = state.history.is_some();
+        let seed = (shared && !state.history_link.connected())
+            .then(|| crate::model::history::Lists::of(&state.store));
+        let mut sent = false;
+        let mut made = false;
+        for op in ops {
+            for mutation in crate::model::history::apply(&mut state.store, &op, now) {
+                made = true;
+                if shared {
+                    state.history_link.push(crate::model::history::Job {
+                        seed: seed.clone(),
+                        seed_at: now,
+                        mutation: Some(mutation),
+                        done: None,
+                    });
+                    sent = true;
+                }
+            }
+        }
+        if !state.history_link.connected() {
+            Self::schedule_session_write(cx);
+        }
+        if sent {
+            Self::run_history(cx);
+        }
+        made
+    }
+
+    /// Reads the shared history again (another shell may have changed it);
+    /// resolves to whether the view changed. Without a shared history it
+    /// resolves to `false` at once.
+    pub fn refresh_history(cx: &mut App) -> impl std::future::Future<Output = bool> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let state = cx.global_mut::<AppState>();
+        if state.history.is_some() {
+            let seed = (!state.history_link.connected())
+                .then(|| crate::model::history::Lists::of(&state.store));
+            state.history_link.push(crate::model::history::Job {
+                seed,
+                seed_at: Self::now_ms(),
+                mutation: None,
+                done: Some(tx),
+            });
+            Self::run_history(cx);
+        } else {
+            tx.send(false).ok();
+        }
+        async move { rx.await.unwrap_or(false) }
+    }
+
+    /// Runs the next queued history request, unless one is running.
+    fn run_history(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        let Some(access) = state.history.clone() else {
+            return;
+        };
+        let Some(job) = state.history_link.take_next() else {
+            return;
+        };
+        let crate::model::history::Job {
+            seed,
+            seed_at,
+            mutation,
+            done,
+        } = job;
+        let seed_sent = seed.as_ref().map(|lists| lists.seed(seed_at - 1));
+        let task = Self::spawn_blocking(cx, move || access(seed_sent, mutation));
+        cx.spawn(async move |cx| {
+            let reply = task.await;
+            cx.update(|cx| Self::history_landed(cx, reply, seed, done));
+        })
+        .detach();
+    }
+
+    fn history_landed(
+        cx: &mut App,
+        reply: Result<explorer_platform::shared_history::model::Snapshot, String>,
+        seed: Option<crate::model::history::Lists>,
+        done: Option<futures::channel::oneshot::Sender<bool>>,
+    ) {
+        use crate::model::history::{Landed, Lists};
+        let state = cx.global_mut::<AppState>();
+        let landed = state.history_link.landed(reply.is_ok(), seed);
+        let mut changed = false;
+        match (landed, reply) {
+            (Landed::Failed { report: true }, Err(e)) => {
+                log::warn!("shared history unavailable, recents stay in this session: {e}");
+            }
+            (Landed::Show { hand_over }, Ok(snapshot)) => {
+                state.store.handed_over = state.store.handed_over.take().or(hand_over);
+                changed = Lists::from_snapshot(snapshot).show_in(&mut state.store);
+            }
+            (Landed::Superseded { hand_over }, _) => {
+                state.store.handed_over = state.store.handed_over.take().or(hand_over);
+            }
+            _ => {}
+        }
+        if changed {
+            cx.refresh_windows();
+        }
+        if let Some(done) = done {
+            done.send(changed).ok();
+        }
+        Self::run_history(cx);
     }
 
     pub fn now_ms() -> i64 {

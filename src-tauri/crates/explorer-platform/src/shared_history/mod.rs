@@ -1,5 +1,5 @@
 //! Durable history shared by ordinary and portal processes (#2043): its model
-//! and the SQLite store. The app's commands choose the database path.
+//! and the SQLite store, which also owns the database path (`store::default_path`).
 pub mod model;
 pub mod store;
 

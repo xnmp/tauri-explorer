@@ -1,7 +1,32 @@
 //! One SQLite transaction owns read-modify-write across independent app processes.
 use super::model::{Document, Mutation, Seed, Snapshot};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
-use std::{path::Path, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// `<data dir>/tauri-explorer/history.sqlite`, creating the folder. Every shell
+/// (the WebView's commands, the native GPUI shell) opens this one file, so
+/// their recent files and folder frecency are the same rows.
+pub fn path_in(data_dir: Option<PathBuf>) -> Result<PathBuf, String> {
+    let directory = data_dir
+        .ok_or_else(|| "No history data directory".to_owned())?
+        .join("tauri-explorer");
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    Ok(directory.join("history.sqlite"))
+}
+
+/// The shared database under the platform's local data directory.
+pub fn default_path() -> Result<PathBuf, String> {
+    path_in(dirs::data_local_dir())
+}
+
+/// [`access`] on [`default_path`]: blocking, so callers run it off the UI thread.
+pub fn access_default(seed: Option<Seed>, mutation: Option<Mutation>) -> Result<Snapshot, String> {
+    access(&default_path()?, seed, mutation)
+}
+
 pub fn access(
     path: &Path,
     seed: Option<Seed>,

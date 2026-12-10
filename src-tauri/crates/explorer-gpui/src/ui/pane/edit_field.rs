@@ -7,7 +7,9 @@ use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{
+    DisplayPoint, Input, InputEvent, InputState, Textarea, TextareaState,
+};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
@@ -38,10 +40,16 @@ impl EditField {
     ) -> Self {
         let field = if wrap {
             EditField::Wrap(cx.new(|cx| {
-                TextareaState::new(window, cx)
-                    .auto_grow(1, 12)
+                let mut state = TextareaState::new(window, cx)
+                    .auto_grow(1, WRAP_MAX_ROWS)
                     .submit_on_enter(true)
-                    .default_value(value)
+                    .default_value(value);
+                // `overflow: hidden`: the box grows to its text and never
+                // scrolls, so it draws no scrollbar (the editor's own
+                // would flash a thumb whenever a wrap lands a frame before
+                // the box grows).
+                state.set_scrollbar_renderer(Some(Rc::new(|_, _, _| Empty.into_any_element())));
+                state
             }))
         } else {
             EditField::Line(cx.new(|cx| InputState::new(window, cx).default_value(value)))
@@ -76,6 +84,33 @@ impl EditField {
 
     pub fn set_value(&self, value: SharedString, window: &mut Window, cx: &mut App) {
         each!(self, e => e.update(cx, |st, cx| st.set_value(value, window, cx)))
+    }
+
+    /// The draft as last laid out, one string per drawn line: the wrapping
+    /// box's soft-wrapped rows, the one-line field's single line.
+    pub fn drawn_lines(&self, cx: &App) -> Vec<String> {
+        let value = self.value(cx).to_string();
+        let EditField::Wrap(e) = self else {
+            return vec![value];
+        };
+        let map = e.read(cx).display_map();
+        let mut starts: Vec<usize> = (0..map.wrap_row_count().max(1))
+            .map(|row| map.display_pos_to_buffer_pos(DisplayPoint::new(row, 0)).col)
+            .filter(|&col| col <= value.len() && value.is_char_boundary(col))
+            .collect();
+        starts.dedup();
+        starts
+            .iter()
+            .zip(starts.iter().skip(1).chain(std::iter::once(&value.len())))
+            .map(|(&a, &b)| value[a..b].to_string())
+            .collect()
+    }
+
+    /// Where the draft's first character was last drawn (window px), if
+    /// it was laid out.
+    pub fn text_start(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        let first = self.value(cx).chars().next()?.len_utf8();
+        each!(self, e => e.read(cx).range_to_bounds(&(0..first)))
     }
 
     /// Listens to the field's events.
@@ -120,10 +155,51 @@ impl EditField {
                         .text_size(text),
                 )
                 .into_any_element(),
+            // The Tiles box (`.tile-rename`): its text starts in the box's
+            // own padding and wraps at `wrap` across, whatever the box's
+            // width now. The kit's multi-line editor insets its text by its
+            // padding and wraps short of its right edge by a reserve, so it
+            // is laid out that much wider and pulled left by its inset; an
+            // editor as wide as the box wrapped ~30px before the box was
+            // full (RN: `h.pn` / `g`). A width that followed the box would
+            // change the wrap at every keystroke, and the kit takes a new
+            // wrap width's row count a frame late: the box would flash a
+            // line taller. Nothing paints past the box (no fill; the text
+            // wraps inside it).
+            (EditField::Wrap(e), FieldLook::Wrapped { line, text, wrap }) => div()
+                .id("rename-wrap")
+                .test_support()
+                .flex_none()
+                .w(wrap + px(WRAP_INSET * 2. + WRAP_RESERVE))
+                .ml(-px(WRAP_INSET))
+                .child(
+                    Textarea::new(e)
+                        .appearance(false)
+                        .xsmall()
+                        .text_size(text)
+                        .line_height(line),
+                )
+                .into_any_element(),
             (EditField::Wrap(e), _) => Textarea::new(e).appearance(false).into_any_element(),
+            (EditField::Line(e), FieldLook::Wrapped { line, text, .. }) => {
+                EditField::Line(e.clone()).element(FieldLook::Plain { line, text })
+            }
         }
     }
 }
+
+/// The Tiles box grows to every line of its draft (`autoSizeRename`'s
+/// `scrollHeight`, uncapped); a 255-byte name of the widest glyphs needs
+/// about 20 lines at the widest box, so only a draft far past any name
+/// the platform accepts meets this cap.
+const WRAP_MAX_ROWS: usize = 64;
+
+/// The multi-line editor's own inset across at `xsmall`
+/// (`gpui_component::Size::XSmall.input_px()`; 0 down).
+const WRAP_INSET: f32 = 4.0;
+/// How far short of its right edge the multi-line editor wraps
+/// (`gpui-base` `input::base::element::RIGHT_MARGIN`).
+const WRAP_RESERVE: f32 = 10.0;
 
 /// How the field is drawn.
 #[derive(Clone, Copy)]
@@ -133,6 +209,13 @@ pub(super) enum FieldLook {
     /// Plain (`appearance(false)`) inside the rename box, which draws the
     /// edge: one line `line` tall in `text`-sized type.
     Plain { line: Pixels, text: Pixels },
+    /// Plain inside the Tiles box: `line`-tall lines of `text`-sized type
+    /// wrapping at `wrap` across.
+    Wrapped {
+        line: Pixels,
+        text: Pixels,
+        wrap: Pixels,
+    },
 }
 
 /// `child` painted (and hit) only inside `mask`, the clip its anchor sat
@@ -146,6 +229,10 @@ pub(super) struct Clipped {
     pub child: AnyElement,
     pub mask: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub painted: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Moves the child across by this many px when it is placed: a Tiles
+    /// box's offset from its name, which its anchor works out from this
+    /// frame's layout before the deferred box is placed (`None`: none).
+    pub shift: Option<Rc<Cell<f32>>>,
 }
 
 impl Clipped {
@@ -189,7 +276,17 @@ impl Element for Clipped {
         cx: &mut App,
     ) {
         let mut child = std::mem::replace(&mut self.child, Empty.into_any_element());
-        self.masked(window, |window| child.prepaint(window, cx));
+        let shift = self
+            .shift
+            .as_ref()
+            .map(|s| s.get())
+            .filter(|s| s.is_finite())
+            .unwrap_or(0.0);
+        self.masked(window, |window| {
+            window.with_element_offset(point(px(shift), px(0.)), |window| {
+                child.prepaint(window, cx)
+            })
+        });
         self.child = child;
     }
 

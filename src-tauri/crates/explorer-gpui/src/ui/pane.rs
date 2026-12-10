@@ -1,7 +1,7 @@
 //! One explorer pane: loads and watches its directory off the UI thread and
 //! renders the Details, List and Tiles views over [`PaneState`].
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -425,8 +425,9 @@ pub struct PaneView {
     /// The open draft's width at the box's 13px, in design px
     /// (`autoSizeRename`'s measure).
     edit_text_width: f32,
-    /// Tiles: where the rename box starts within its label (logical px),
-    /// kept inside the pane from the label's last drawn place.
+    /// Tiles: where the rename box starts across its name's block (window
+    /// px), set by the block as this frame lays it out (`tile_rename_left`)
+    /// and read as the box is placed.
     tile_edit_left: Rc<Cell<f32>>,
     /// The scroll a Tiles rename box last asked for (`TileReveal`).
     tile_reveal_asked: Rc<Cell<Option<[Pixels; 2]>>>,
@@ -442,6 +443,10 @@ pub struct PaneView {
     rename_hint: Option<(EntityId, String)>,
     /// Where the editor's field was drawn; the hint sits under it.
     editor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The draft the box was first drawn holding, and where: a box that
+    /// puts itself right a frame after the text changed shows its first
+    /// place to the user (tests compare it with where it settles).
+    editor_first_drawn: Rc<RefCell<Option<FirstDrawn>>>,
     /// Whether the open editor was drawn last frame by its row (`.0`) or by
     /// the off-screen host (`.1`, [`PaneView::editor_host`]).
     editor_drawn: Rc<Cell<(bool, bool)>>,
@@ -536,6 +541,9 @@ impl BoxLook {
     }
 }
 
+/// A draft and where the rename box first drew it.
+type FirstDrawn = (SharedString, Bounds<Pixels>);
+
 /// Where the inline field is drawn ([`PaneView::editor`]).
 #[derive(Debug, Clone, Copy)]
 enum EditPlacement {
@@ -543,8 +551,8 @@ enum EditPlacement {
     InFlow,
     /// A Details or List rename: floating from the name's place.
     Row,
-    /// A Tiles rename: centred over a label `label_width` logical px wide.
-    Tile { label_width: f32 },
+    /// A Tiles rename: centred over the name's block.
+    Tile,
 }
 
 /// A validated inline-edit commit, run by the platform
@@ -678,6 +686,7 @@ impl PaneView {
             edit_painted_clip: Rc::default(),
             rename_hint: None,
             editor_bounds: Default::default(),
+            editor_first_drawn: Default::default(),
             editor_drawn: Default::default(),
             pending_select: Vec::new(),
             descent: None,
@@ -1965,7 +1974,8 @@ impl PaneView {
                         field.set_value(joined.into(), window, cx);
                     }
                 }
-                this.measure_draft(window, cx);
+                // The box is sized to the draft as the pane draws it.
+                cx.notify();
             }
             // Blur commits a changed, non-empty draft; otherwise cancels.
             // Switching to another app also blurs (Wayland) — the edit
@@ -1982,13 +1992,17 @@ impl PaneView {
         });
         self.edit_input = Some((field, sub));
         self.tile_edit_left.set(f32::NAN);
-        self.measure_draft(window, cx);
         cx.notify();
     }
 
     /// Measures the draft at the box's 13px in the UI font, in
-    /// design px (`autoSizeRename`'s `measureText`).
+    /// design px (`autoSizeRename`'s `measureText`). Run as the pane
+    /// draws, from the text the field holds then: a width cached from the
+    /// field's change event could be a keystroke behind the drawn text.
     fn measure_draft(&mut self, window: &mut Window, cx: &App) {
+        if self.edit_input.is_none() {
+            return;
+        }
         // A name may hold a line break (Linux allows one); the shaper takes
         // one line.
         let draft = self.draft(cx).replace(['\n', '\r'], " ");
@@ -2226,6 +2240,31 @@ impl PaneView {
         self.edit_painted_clip.get()
     }
 
+    /// The rename box's inner bounds on the first frame that drew its
+    /// current draft, with that draft, and on the last frame.
+    pub fn rename_box_first_drawn(&self) -> Option<(String, Bounds<Pixels>, Bounds<Pixels>)> {
+        let last = self.editor_bounds.get()?;
+        self.editor_first_drawn
+            .borrow()
+            .as_ref()
+            .map(|(t, b)| (t.to_string(), *b, last))
+    }
+
+    /// Where the open editor's first character was last drawn.
+    pub fn edit_text_start(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        self.edit_input
+            .as_ref()
+            .and_then(|(field, _)| field.text_start(cx))
+    }
+
+    /// The open inline editor's text as last drawn, one string per line
+    /// (a Tiles box wraps), if one is open.
+    pub fn edit_lines(&self, cx: &App) -> Option<Vec<String>> {
+        self.edit_input
+            .as_ref()
+            .map(|(field, _)| field.drawn_lines(cx))
+    }
+
     /// The open inline editor's text, if one is open.
     pub fn edit_draft(&self, cx: &App) -> Option<String> {
         self.edit_input
@@ -2260,8 +2299,8 @@ impl PaneView {
         let tk = Tokens::get(cx);
         let bounds = self.editor_bounds.clone();
         let drawn = self.editor_drawn.clone();
-        let floating = !matches!(placement, EditPlacement::InFlow);
-        let reveal = matches!(placement, EditPlacement::Tile { .. }).then(|| TileReveal {
+        let first = (self.editor_first_drawn.clone(), field.value(cx));
+        let reveal = matches!(placement, EditPlacement::Tile).then(|| TileReveal {
             clip: self.edit_clip.clone(),
             edge: tk.px(1.),
             scrolls: [
@@ -2275,6 +2314,11 @@ impl PaneView {
             .test_support()
             .on_prepaint(move |b, window, _| {
                 bounds.set(Some(b));
+                let (first, text) = first;
+                let mut first = first.borrow_mut();
+                if first.as_ref().is_none_or(|(t, _)| *t != text) {
+                    *first = Some((text, b));
+                }
                 drawn.set((true, drawn.get().1));
                 if let Some(reveal) = &reveal {
                     reveal.apply(b, window);
@@ -2306,13 +2350,17 @@ impl PaneView {
             // shortcut is the field's, so Ctrl+T / Ctrl+W / Ctrl+Tab never
             // abandon the typed name in a hidden or closed tab.
             .on_action(|_: &crate::ui::actions::Run, _, _| {})
-            .child(field.element(if floating {
-                FieldLook::Plain {
+            .child(field.element(match placement {
+                EditPlacement::InFlow => FieldLook::Framed,
+                EditPlacement::Row => FieldLook::Plain {
                     line: tk.px(naming::RENAME_LINE),
                     text: tk.px(13.),
-                }
-            } else {
-                FieldLook::Framed
+                },
+                EditPlacement::Tile => FieldLook::Wrapped {
+                    line: tk.px(naming::RENAME_TILE_LINE),
+                    text: tk.px(13.),
+                    wrap: tk.px(naming::RENAME_TILE_WRAP),
+                },
             }));
         let hint = hint.zip(self.editor_bounds.get()).map(|(name, at)| {
             let label = format!("\u{2726} {name}");
@@ -2351,7 +2399,7 @@ impl PaneView {
             )
             .with_priority(2)
         });
-        let tiles = matches!(placement, EditPlacement::Tile { .. });
+        let tiles = matches!(placement, EditPlacement::Tile);
         let width = tk.px(naming::rename_box_width(self.edit_text_width, tiles));
         let error = self
             .state
@@ -2402,10 +2450,11 @@ impl PaneView {
         let styled = move |d| look.apply(d);
         // Drawn after the list, clipped by the list's scroller (the
         // WebView lifts the name cell's overflow while renaming).
-        let clipped = |child: AnyElement| edit_field::Clipped {
+        let clipped = |child: AnyElement, shift| edit_field::Clipped {
             child,
             mask: self.edit_clip.clone(),
             painted: self.edit_painted_clip.clone(),
+            shift,
         };
         match placement {
             EditPlacement::InFlow => field_box.flex_1().children(hint).into_any_element(),
@@ -2425,6 +2474,7 @@ impl PaneView {
                             .flex_none()
                             .ml(-tk.px(naming::RENAME_BOX_LEAD))
                             .into_any_element(),
+                        None,
                     ))
                     .with_priority(1),
                 )
@@ -2432,32 +2482,30 @@ impl PaneView {
                 .into_any_element(),
             // `.tile-rename`: centred over the name, which keeps its place
             // (the tile keeps its height), 2px up, nudged inside the pane;
-            // it wraps and grows in height past 200px.
-            EditPlacement::Tile { label_width } => {
+            // it wraps and grows in height past 200px. Where it sits across
+            // is worked out from this frame's layout (the name's box and
+            // the list's) by the anchor, before the deferred box is placed:
+            // a box placed from the last frame's answer drew each keystroke
+            // at its old width's offset, jumping sideways (RN).
+            EditPlacement::Tile => {
                 let box_width = f32::from(width);
                 let at = self.tile_edit_left.clone();
                 let list = self.list_bounds.clone();
-
-                let left = match at.get() {
-                    v if v.is_finite() => v,
-                    _ => (label_width - box_width) / 2.0,
-                };
                 div()
                     .id("rename-anchor")
                     .test_support()
                     .relative()
                     .w_full()
                     .h(tk.px(crate::domain::thumbnails::TILE_NAME_BLOCK))
-                    .on_prepaint(move |b, window, _| {
-                        let list = list.get();
-                        let wanted = naming::tile_rename_left(
-                            (f32::from(b.left()), f32::from(b.right())),
-                            box_width,
-                            (f32::from(list.left()), f32::from(list.right())),
-                        );
-                        if (wanted - left).abs() > 0.5 {
-                            at.set(wanted);
-                            window.refresh();
+                    .on_prepaint({
+                        let at = at.clone();
+                        move |b, _, _| {
+                            let list = list.get();
+                            at.set(naming::tile_rename_left(
+                                (f32::from(b.left()), f32::from(b.right())),
+                                box_width,
+                                (f32::from(list.left()), f32::from(list.right())),
+                            ));
                         }
                     })
                     .child(
@@ -2465,9 +2513,9 @@ impl PaneView {
                             styled(field_box)
                                 .absolute()
                                 .top(-tk.px(2.))
-                                .left(px(left))
-                                .line_height(relative(1.4))
+                                .left_0()
                                 .into_any_element(),
+                            Some(at),
                         ))
                         .with_priority(1),
                     )
@@ -4969,6 +5017,7 @@ impl Render for PaneView {
         self.restore_graph_focus(window, cx);
         self.miller_focus_frame(window, cx);
         self.drop_orphaned_editor(window, cx);
+        self.measure_draft(window, cx);
         self.cancel_vanished_drag(window, cx);
         let tk = Tokens::get(cx);
         // `--layout-row-height` and Compact density set the rows' pitch

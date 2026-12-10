@@ -122,6 +122,16 @@ pub const RENAME_LINE: f32 = 15.75;
 /// border above and below.
 pub const RENAME_BOX_HEIGHT: f32 = RENAME_LINE + 2.0 * 2.0 + 2.0 * 1.0;
 
+/// The Tiles box's line: `.tile-rename`'s `line-height: 1.4` at 13px.
+pub const RENAME_TILE_LINE: f32 = 13.0 * 1.4;
+/// The Tiles box's width bounds (`autoSizeRename`'s `MIN`, `MAX`).
+pub const RENAME_TILE_MIN: f32 = 64.0;
+pub const RENAME_TILE_MAX: f32 = 200.0;
+/// Where a Tiles draft wraps: the widest box's inner width. A draft
+/// narrower than this has a box at least 8px wider than itself, so it
+/// wraps only once the box is at its widest.
+pub const RENAME_TILE_WRAP: f32 = RENAME_TILE_MAX - RENAME_BOX_CHROME;
+
 /// The rename box's width in design px for a draft `text_width` wide
 /// (`autoSizeRename`): Details and List hug the text (+1px for the caret),
 /// 32 to 340px, overflowing the neighbouring columns; Tiles grow to 200px
@@ -134,7 +144,9 @@ pub fn rename_box_width(text_width: f32, tiles: bool) -> f32 {
         0.0
     };
     if tiles {
-        (text + RENAME_BOX_CHROME + 8.0).ceil().clamp(64.0, 200.0)
+        (text + RENAME_BOX_CHROME + 8.0)
+            .ceil()
+            .clamp(RENAME_TILE_MIN, RENAME_TILE_MAX)
     } else {
         (text.ceil() + RENAME_BOX_CHROME + 1.0).clamp(32.0, 340.0)
     }

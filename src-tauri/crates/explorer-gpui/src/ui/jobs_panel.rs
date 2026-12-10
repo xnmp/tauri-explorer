@@ -387,7 +387,7 @@ impl Render for JobsView {
             this.close(cx)
         })
         .child(
-            card("background-jobs", 520., &tk)
+            card("background-jobs", 520., crate::ui::modal::Card::Panel, &tk)
                 .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))

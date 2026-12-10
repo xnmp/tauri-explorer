@@ -717,7 +717,7 @@ impl Render for KeybindingsView {
             })
             .collect();
         backdrop("keybindings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("keybindings", 680., &tk)
+            card("keybindings", 680., crate::ui::modal::Card::Panel, &tk)
             .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))

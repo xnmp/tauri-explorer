@@ -448,7 +448,7 @@ impl Render for ImageJobView {
             this.close(cx)
         })
         .child(
-            card("image-job", width, &tk)
+            card("image-job", width, crate::ui::modal::Card::Panel, &tk)
                 .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key_down))

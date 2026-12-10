@@ -1,0 +1,515 @@
+//! The shared modal (`Modal.svelte` + `modal.css`, `ui::modal`) and the
+//! confirmations built on it (`DeleteDialog.svelte`,
+//! `ConflictDialog.svelte`): initial focus, Enter against a focused button,
+//! Escape, the backdrop, focus coming back, window commands held while a
+//! dialog is open, the wording the user reads, and the card's layout at
+//! every width and zoom it can meet (`common/layout.rs`).
+
+mod common;
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use common::layout::{self, Axis, Rect, Role};
+use explorer_gpui::domain::commands::CommandId;
+use explorer_gpui::domain::dialog;
+use explorer_gpui::model::mutations::{Answer, Conflict};
+use explorer_gpui::model::watch::ManualWatcher;
+use explorer_gpui::ui;
+use explorer_gpui::ui::actions::Run;
+use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::dialogs;
+use explorer_gpui::ui::modal::{self, Callback};
+use explorer_gpui::ui::workspace::WorkspaceView;
+use gpui_kit::test::TestWindowExt;
+use gpui_kit::{
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, InputEvent as _, Modifiers, Pixels,
+    Point, TestAppContext, VisualTestContext, Window, WindowBounds, WindowOptions,
+};
+use tempfile::TempDir;
+
+struct Fixture {
+    _dir: TempDir,
+    root: PathBuf,
+    handle: AnyWindowHandle,
+    ws: Entity<WorkspaceView>,
+}
+
+fn s(p: &Path) -> String {
+    explorer_gpui::domain::wire::to_wire(p)
+}
+
+/// root/{alpha/, notes.txt, zeta.md}
+fn fixture(cx: &mut TestAppContext) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::create_dir(root.join("alpha")).unwrap();
+    fs::write(root.join("notes.txt"), "notes").unwrap();
+    fs::write(root.join("zeta.md"), "# zeta").unwrap();
+    let start = s(&root);
+    let (handle, ws) = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
+        state.home = start.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1200.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(start, w, cx))
+        })
+        .expect("window")
+    });
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+fn settle(cx: &mut TestAppContext, fx: &Fixture) {
+    common::settle(cx, fx.handle, 3);
+}
+
+fn with_window<R>(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    f: impl FnOnce(&mut Window, &mut gpui_kit::App) -> R,
+) -> R {
+    cx.update_window(fx.handle, |_, w, cx| f(w, cx)).unwrap()
+}
+
+fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
+    cx.simulate_keystrokes(fx.handle, keystrokes);
+    settle(cx, fx);
+}
+
+fn is_open(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    with_window(cx, fx, |w, cx| modal::is_open(w, cx))
+}
+
+fn shown(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> bool {
+    let id = id.to_string();
+    with_window(cx, fx, |w, _| w.try_find(id).is_some())
+}
+
+/// The texts painted inside an element whose id starts with `scope`, in
+/// paint order.
+fn texts_in(cx: &mut TestAppContext, fx: &Fixture, scope: &str) -> Vec<String> {
+    let scope = scope.to_string();
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().iter().any(|p| p.to_string().starts_with(&scope)))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+}
+
+/// A callback that counts its runs.
+fn counter() -> (Rc<RefCell<usize>>, Callback) {
+    let n = Rc::new(RefCell::new(0));
+    let m = n.clone();
+    (n, Rc::new(move |_, _| *m.borrow_mut() += 1))
+}
+
+/// Opens the delete dialog for `entries` with a counting confirm.
+fn open_delete(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    entries: &[(String, bool)],
+    permanent: bool,
+) -> Rc<RefCell<usize>> {
+    let (n, confirm) = counter();
+    let content = dialog::delete_dialog(entries, permanent, false);
+    with_window(cx, fx, |w, cx| {
+        modal::open(dialogs::delete_dialog(content, confirm), w, cx)
+    });
+    settle(cx, fx);
+    n
+}
+
+fn file(name: &str) -> Vec<(String, bool)> {
+    vec![(format!("/tmp/{name}"), false)]
+}
+
+fn press_at(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    with_window(cx, fx, |w, cx| {
+        for event in [
+            gpui_kit::MouseDownEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }
+            .to_platform_input(),
+            gpui_kit::MouseUpEvent {
+                button: gpui_kit::MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }
+            .to_platform_input(),
+        ] {
+            w.dispatch_event(event, cx);
+        }
+    });
+    settle(cx, fx);
+}
+
+/// `DeleteDialog.svelte`: the dialog itself takes focus, so Enter
+/// confirms; once Tab has moved focus to Cancel, Enter presses Cancel
+/// ("unless a button has focus"). Shift+Tab from the dialog reaches Delete,
+/// whose Enter confirms.
+#[gpui_kit::test]
+fn enter_confirms_the_delete_dialog_unless_a_button_has_focus(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    assert!(is_open(cx, &fx));
+    keys(cx, &fx, "enter");
+    assert_eq!(*ran.borrow(), 1, "Enter on the dialog confirms");
+    assert!(!is_open(cx, &fx), "and closes it");
+
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    keys(cx, &fx, "tab enter");
+    assert_eq!(*ran.borrow(), 0, "Enter on the focused Cancel cancels");
+    assert!(!is_open(cx, &fx));
+
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    keys(cx, &fx, "tab tab enter");
+    assert_eq!(*ran.borrow(), 1, "Tab wraps inside: Cancel, Delete");
+
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    keys(cx, &fx, "tab tab tab space");
+    assert_eq!(
+        *ran.borrow(),
+        0,
+        "the trap wraps back to Cancel; Space presses it"
+    );
+    assert!(!is_open(cx, &fx));
+
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    keys(cx, &fx, "tab shift-tab enter");
+    assert_eq!(
+        *ran.borrow(),
+        1,
+        "Shift+Tab from Cancel wraps back to Delete, not out of the dialog"
+    );
+}
+
+/// Escape and a press on the backdrop dismiss the delete dialog without
+/// deleting; a press on the card does not; focus returns to the file list
+/// it came from.
+#[gpui_kit::test]
+fn escape_and_the_backdrop_dismiss_and_focus_returns(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    with_window(cx, &fx, |w, cx| pane.update(cx, |p, cx| p.focus(w, cx)));
+    settle(cx, &fx);
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    assert!(
+        !with_window(cx, &fx, |w, cx| pane.read(cx).holds_focus(w, cx)),
+        "the dialog has the keyboard"
+    );
+    keys(cx, &fx, "escape");
+    assert!(!is_open(cx, &fx), "Escape closes");
+    assert_eq!(*ran.borrow(), 0, "without deleting");
+    assert!(
+        with_window(cx, &fx, |w, cx| pane.read(cx).holds_focus(w, cx)),
+        "focus is back on the list"
+    );
+
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    let card = with_window(cx, &fx, |w, _| w.find("delete-dialog").bounds());
+    press_at(cx, &fx, card.center());
+    assert!(is_open(cx, &fx), "a press on the card keeps it");
+    press_at(cx, &fx, Point::new(px(5.), px(5.)));
+    assert!(!is_open(cx, &fx), "a press on the backdrop closes");
+    assert_eq!(*ran.borrow(), 0);
+}
+
+/// An open dialog owns the keyboard: window commands (the palette's key)
+/// do not run under it (`admitsCommandDestination`), and the list's own
+/// keys do not reach the list.
+#[gpui_kit::test]
+fn window_commands_wait_while_a_dialog_is_open(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_delete(cx, &fx, &file("a.txt"), false);
+    cx.dispatch_action(fx.handle, Run(CommandId::CommandPalette));
+    settle(cx, &fx);
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),
+        "no palette over the dialog"
+    );
+    assert!(is_open(cx, &fx));
+}
+
+/// The real flow: Delete on a selected file asks first, in the WebView's
+/// words, with the name in the message and no close button.
+#[gpui_kit::test]
+fn the_delete_key_asks_in_the_webviews_words(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = fx.root.join("notes.txt");
+    let id = format!("entry-{}", s(&notes));
+    with_window(cx, &fx, |w, cx| w.click(id, cx));
+    settle(cx, &fx);
+    keys(cx, &fx, "delete");
+    assert!(is_open(cx, &fx));
+    assert_eq!(
+        texts_in(cx, &fx, "delete-dialog"),
+        [
+            "Delete file?",
+            "notes.txt will be moved to the Recycle Bin.",
+            "Cancel",
+            "Delete"
+        ]
+    );
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "shift-delete");
+    assert_eq!(
+        texts_in(cx, &fx, "delete-dialog")[..2],
+        [
+            "Permanently delete file?",
+            "notes.txt will be permanently deleted. This cannot be undone."
+        ]
+    );
+    keys(cx, &fx, "escape");
+    assert!(notes.exists());
+}
+
+/// Several items: the count in the title and the Delete button, five
+/// names listed, "and N more..." for the rest, and the folder note.
+#[gpui_kit::test]
+fn a_multiple_delete_counts_and_lists_its_items(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let entries: Vec<(String, bool)> = (1..=8)
+        .map(|i| (format!("/tmp/item-{i}"), i == 3))
+        .collect();
+    open_delete(cx, &fx, &entries, false);
+    let texts = texts_in(cx, &fx, "delete-dialog");
+    assert_eq!(texts[0], "Delete 8 items?");
+    assert_eq!(texts[1], "These 8 items will be moved to the Recycle Bin.");
+    assert_eq!(texts[2], "Folders and all their contents are included.");
+    assert_eq!(
+        texts_in(cx, &fx, "modal-entries"),
+        [
+            "item-1",
+            "item-2",
+            "item-3",
+            "item-4",
+            "item-5",
+            "and 3 more..."
+        ]
+    );
+    assert_eq!(texts.last().unwrap(), "Delete (8)");
+}
+
+fn conflict(remaining: usize) -> Conflict {
+    Conflict {
+        file_name: "report.pdf".into(),
+        source_path: "/src/report.pdf".into(),
+        remaining,
+        source_size: 2048,
+        source_modified: String::new(),
+        dest_size: 10,
+        dest_modified: String::new(),
+    }
+}
+
+fn open_conflict(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    remaining: usize,
+) -> Rc<RefCell<Vec<Answer>>> {
+    let answers: Rc<RefCell<Vec<Answer>>> = Rc::default();
+    let log = answers.clone();
+    let spec = dialogs::conflict_dialog(
+        &conflict(remaining),
+        0,
+        Rc::new(move |a| log.borrow_mut().push(a)),
+    );
+    with_window(cx, fx, |w, cx| modal::open(spec, w, cx));
+    settle(cx, fx);
+    answers
+}
+
+/// `ConflictDialog.svelte`: Cancel is focused at open (the safe default),
+/// so Enter cancels; Escape cancels; the backdrop does not close it
+/// (`closeOnBackdrop={false}`); a button answers with its choice.
+#[gpui_kit::test]
+fn the_conflict_prompt_defaults_to_cancel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let answers = open_conflict(cx, &fx, 0);
+    keys(cx, &fx, "enter");
+    assert_eq!(*answers.borrow(), [Answer::Cancel]);
+    assert!(!is_open(cx, &fx));
+
+    let answers = open_conflict(cx, &fx, 0);
+    press_at(cx, &fx, Point::new(px(5.), px(5.)));
+    assert!(is_open(cx, &fx), "the backdrop does not close it");
+    keys(cx, &fx, "escape");
+    assert_eq!(*answers.borrow(), [Answer::Cancel]);
+
+    let answers = open_conflict(cx, &fx, 0);
+    with_window(cx, &fx, |w, cx| w.click("conflict-replace", cx));
+    settle(cx, &fx);
+    assert_eq!(*answers.borrow(), [Answer::Replace { all: false }]);
+}
+
+/// The "All" pair shows as soon as another item follows this one, and
+/// counts this one too (`remaining + 1`); with nothing after it, none.
+#[gpui_kit::test]
+fn the_conflict_prompt_offers_all_when_another_item_follows(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_conflict(cx, &fx, 0);
+    assert!(!shown(cx, &fx, "conflict-replace-all"));
+    keys(cx, &fx, "escape");
+
+    let answers = open_conflict(cx, &fx, 1);
+    let texts = texts_in(cx, &fx, "modal-actions");
+    assert_eq!(
+        texts,
+        [
+            "Replace",
+            "Skip",
+            "Replace All (2)",
+            "Skip All (2)",
+            "Cancel"
+        ]
+    );
+    assert_eq!(
+        texts_in(cx, &fx, "conflict-dialog")[..2],
+        [
+            "File already exists",
+            "report.pdf already exists in this folder."
+        ]
+    );
+    let facts = texts_in(cx, &fx, "modal-facts");
+    for side in ["Source", "2 KB", "Existing", "10 bytes"] {
+        assert!(
+            facts.iter().any(|t| t.contains(side)),
+            "the comparison names {side}: {facts:?}"
+        );
+    }
+    with_window(cx, &fx, |w, cx| w.click("conflict-skip-all", cx));
+    settle(cx, &fx);
+    assert_eq!(*answers.borrow(), [Answer::Skip { all: true }]);
+}
+
+/// A confirmation over another (a refused trash re-asking while one is
+/// open): only the top one is drawn and takes keys; closing it brings the
+/// one under back with the keyboard.
+#[gpui_kit::test]
+fn stacked_confirmations_answer_top_first(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let first = open_delete(cx, &fx, &file("one.txt"), false);
+    let second = open_delete(cx, &fx, &file("two.txt"), true);
+    assert_eq!(
+        texts_in(cx, &fx, "delete-dialog")[0],
+        "Permanently delete file?"
+    );
+    keys(cx, &fx, "escape");
+    assert!(is_open(cx, &fx), "the first is still open");
+    assert_eq!(texts_in(cx, &fx, "delete-dialog")[0], "Delete file?");
+    keys(cx, &fx, "enter");
+    assert_eq!((*first.borrow(), *second.borrow()), (1, 0));
+    assert!(!is_open(cx, &fx));
+}
+
+/// The dialog as a layout surface: the card inside the window, its parts
+/// inside the card, its texts inside their parts, buttons apart.
+fn dialog_surface(window: &Window, card: &str) -> layout::Surface {
+    let vp = window.viewport_size();
+    let content = Rect::new(0., 0., f32::from(vp.width), f32::from(vp.height));
+    layout::collect(window, "dialog", &[card], content, Axis::Y, |id| {
+        if id == card
+            || id == "modal-body"
+            || id == "modal-actions"
+            || id.starts_with("modal-entries")
+        {
+            Some(Role::Container)
+        } else if id.starts_with("modal-")
+            || id.starts_with("confirm-")
+            || id.starts_with("conflict-")
+        {
+            Some(Role::Item)
+        } else {
+            None
+        }
+    })
+}
+
+/// Every confirmation keeps its card in the window and its text in the
+/// card at 360-1920px and 50-150% zoom, with a long unbroken file name and
+/// a 200-character one (`word-break: break-all`): the name wraps inside
+/// the card instead of running out of it.
+#[gpui_kit::test]
+fn dialogs_keep_long_names_inside_the_card_at_every_width_and_zoom(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let unbroken = "starry-sky-desert-rocks-3840x2160.png".to_string();
+    let long: String = "a".repeat(196) + ".txt";
+    let mut many: Vec<(String, bool)> = vec![
+        (format!("/tmp/{unbroken}"), false),
+        (format!("/tmp/{long}"), false),
+    ];
+    many.extend((0..6).map(|i| (format!("/tmp/f{i}"), i == 0)));
+    for zoom in [50u32, 100, 150] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        for width in [360.0f32, 480., 900., 1920.] {
+            VisualTestContext::from_window(fx.handle, cx)
+                .simulate_resize(size(px(width), px(900.)));
+            settle(cx, &fx);
+            for name in ["unbroken", "long", "many", "conflict"] {
+                match name {
+                    "unbroken" => drop(open_delete(cx, &fx, &file(&unbroken), true)),
+                    "long" => drop(open_delete(cx, &fx, &file(&long), false)),
+                    "many" => drop(open_delete(cx, &fx, &many, false)),
+                    _ => drop(open_conflict(cx, &fx, 3)),
+                }
+                let card = if name == "conflict" {
+                    "conflict-dialog"
+                } else {
+                    "delete-dialog"
+                };
+                let context = format!("{name} at {width}px, zoom {zoom}%");
+                let (surface, card_box, message) = with_window(cx, &fx, |w, _| {
+                    (
+                        dialog_surface(w, card),
+                        Rect::of(w.find(card).bounds()),
+                        Rect::of(w.find(("modal-message", 0usize)).bounds()),
+                    )
+                });
+                layout::assert_clean(&surface, &context);
+                assert!(
+                    card_box.x0 >= -0.5 && card_box.x1 <= width + 0.5,
+                    "{context}: card {card_box:?} in the window"
+                );
+                if name == "long" {
+                    // 200 characters cannot sit on one line of a card at
+                    // most 420 wide: the name wrapped.
+                    let line = 14. * 1.5 * zoom as f32 / 100.;
+                    assert!(
+                        message.height() > line * 1.5,
+                        "{context}: the long name wraps ({message:?})"
+                    );
+                }
+                keys(cx, &fx, "escape");
+                assert!(!is_open(cx, &fx), "{context}: closed");
+            }
+        }
+    }
+}

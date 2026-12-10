@@ -201,6 +201,15 @@ pub fn glyph(name: &'static str, color: Rgba) -> Artwork {
 /// boxes).
 pub fn glyph_svg(name: &str) -> Option<&'static str> {
     Some(match name {
+        // `DeleteDialog.svelte`'s `.dialog-icon` (32-unit box).
+        "dialog-critical" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="14" stroke="currentColor" stroke-width="2"/><path d="M16 9V18M16 23V21" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>"#
+        }
+        // `ConflictDialog.svelte`'s header (24-unit box, the caution
+        // colour as stroke and 15% fill).
+        "dialog-caution" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 2L22 20H2L12 2Z" stroke="currentColor" stroke-width="1.5" fill="currentColor" fill-opacity="0.15"/><path d="M12 10V14M12 17V16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#
+        }
         "download" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2V10M8 10L5 7M8 10L11 7M3 12H13" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
@@ -532,6 +541,8 @@ mod glyph_tests {
     #[test]
     fn every_ported_glyph_parses() {
         let names = [
+            "dialog-critical",
+            "dialog-caution",
             "google-drive",
             "tux",
             "menu-ai",

@@ -33,66 +33,7 @@ pub enum DialogEvent {
     OpenPlugins,
 }
 
-/// `--radius-sm` / `--radius-lg` (`+page.svelte`).
-pub(crate) const RADIUS_SM: f32 = 8.;
-pub(crate) const RADIUS_LG: f32 = 16.;
-
-/// The dimmed full-window layer every dialog sits on (`Modal.svelte`:
-/// `rgba(0,0,0,0.3)`, centred); a click on it closes.
-pub(crate) fn backdrop<V: 'static>(
-    id: &'static str,
-    cx: &mut Context<V>,
-    close: impl Fn(&mut V, &mut Context<V>) + 'static,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .size_full()
-        .flex()
-        .justify_center()
-        .items_center()
-        .bg(crate::ui::theme::modal_backdrop(Tokens::get(cx).t.dark))
-        .occlude()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, _, cx| close(this, cx)),
-        )
-}
-
-/// The dialog card (`.settings-dialog`, `.keybindings-dialog`,
-/// `.modal-card`): solid background, surface stroke, large radius and the
-/// dialog shadow. Stops clicks from reaching the backdrop.
-pub(crate) fn card(id: &'static str, width: f32, tk: &Tokens) -> Stateful<Div> {
-    let shadow_alpha = if tk.t.dark { 0.6 } else { 0.18 };
-    div()
-        .id(id)
-        .w(tk.px(width))
-        .max_w(relative(0.9))
-        .max_h(relative(0.85))
-        .flex()
-        .flex_col()
-        .rounded(tk.px(RADIUS_LG))
-        .bg(tk.c(|t| t.background))
-        .border_1()
-        .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-        .shadow(vec![
-            BoxShadow {
-                color: black().opacity(shadow_alpha),
-                offset: point(px(0.), tk.px(32.)),
-                blur_radius: tk.px(64.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-            BoxShadow {
-                color: black().opacity(shadow_alpha * 0.58),
-                offset: point(px(0.), tk.px(4.)),
-                blur_radius: tk.px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            },
-        ])
-        .overflow_hidden()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-}
+pub(crate) use crate::ui::modal::{backdrop, card, RADIUS_LG, RADIUS_SM};
 
 /// `.settings-button`: control fill, control stroke, small radius, 13px
 /// medium text; hover takes the secondary fill at once.
@@ -395,9 +336,13 @@ impl SettingsView {
     /// kept (the shortcut editor's Reset All restores those).
     fn confirm_reset_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
+        // No WebView counterpart (RM-27): the standard `.modal-card` look.
         crate::ui::dialogs::confirm_cancel_first(
+            crate::ui::modal::Card::Modal,
             "Reset all settings?".into(),
-            vec!["Every setting returns to its default. Keyboard shortcuts are kept.".into()],
+            vec![crate::domain::dialog::Span::plain(
+                "Every setting returns to its default. Keyboard shortcuts are kept.",
+            )],
             "Reset All Settings".into(),
             window,
             cx,
@@ -1430,7 +1375,7 @@ impl Render for SettingsView {
             .collect();
         let empty = body.is_empty();
         backdrop("settings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("settings", 600., &tk)
+            card("settings", 600., crate::ui::modal::Card::Settings, &tk)
                 .test_support()
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(Self::key))

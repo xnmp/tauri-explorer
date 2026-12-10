@@ -19,6 +19,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::dialog::Span;
 use crate::domain::git::{
     self as git, branch_label, can_commit, commit_request, diff_follow, discard_outcome,
     discard_prompt, folder_actions, item_count, op_abort, op_label, row_actions, section_actions,
@@ -449,8 +450,9 @@ impl ScmPanel {
         let prompt = discard_prompt(&paths, untracked);
         let this = cx.entity().downgrade();
         crate::ui::dialogs::confirm_cancel_first(
+            crate::ui::modal::Card::ScmConfirm,
             prompt.title,
-            vec![prompt.body],
+            prompt.body,
             prompt.ok.to_string(),
             window,
             cx,
@@ -531,7 +533,7 @@ impl ScmPanel {
         let ask = match op {
             DiffOp::DiscardHunk => Some((
                 "Discard hunk?".to_string(),
-                "Discard this hunk? This cannot be undone.".to_string(),
+                vec![Span::plain("Discard this hunk? This cannot be undone.")],
                 "Discard".to_string(),
             )),
             DiffOp::Discard if untracked => {
@@ -545,9 +547,13 @@ impl ScmPanel {
             return;
         };
         let this = cx.entity().downgrade();
+        // The WebView asks with the browser's own `confirm()`
+        // (`preview-diff-actions.ts`); the Source Control confirm's look is
+        // the nearest in-app one.
         crate::ui::dialogs::confirm_cancel_first(
+            crate::ui::modal::Card::ScmConfirm,
             title,
-            vec![body],
+            body,
             ok,
             window,
             cx,

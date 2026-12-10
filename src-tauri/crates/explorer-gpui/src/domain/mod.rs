@@ -12,6 +12,7 @@ pub mod commands;
 pub mod content_search;
 pub mod contributions;
 pub mod details_columns;
+pub mod dialog;
 pub mod diff;
 pub mod dock_resize;
 pub mod file_icons;

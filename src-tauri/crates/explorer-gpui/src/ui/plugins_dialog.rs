@@ -502,7 +502,7 @@ impl Render for PluginsView {
         let builtins = self.render_builtins(&tk, cx);
         let packages = self.render_packages(&tk, cx);
         backdrop("plugins-backdrop", cx, |this: &mut Self, cx| this.close(cx)).child(
-            card("plugins-dialog", WIDTH, &tk)
+            card("plugins-dialog", WIDTH, crate::ui::modal::Card::Panel, &tk)
                 .test_support()
                 .track_focus(&self.focus)
                 .on_action(|_: &crate::ui::actions::Run, _, _| {})

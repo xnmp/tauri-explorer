@@ -23,7 +23,7 @@ use crate::domain::toast::ToastKind;
 use crate::domain::user_report::{self as rules, DiagnosticKind, Kind};
 use crate::model::user_report::{Attachment, Submission};
 use crate::ui::app_state::AppState;
-use crate::ui::settings::{backdrop, text_button, DialogEvent, RADIUS_LG};
+use crate::ui::settings::{backdrop, text_button, DialogEvent};
 use crate::ui::theme::Tokens;
 
 use explorer_platform::user_report::{
@@ -1166,10 +1166,8 @@ impl Render for ReportView {
                 .flex_col()
                 .gap(tk.px(16.))
                 .overflow_hidden()
-                .rounded(tk.px(RADIUS_LG))
-                .bg(tk.c(|t| t.background))
-                .border_1()
-                .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
+                // `.modal-card.user-report-dialog`.
+                .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Modal, &tk))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
                     div()

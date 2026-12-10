@@ -293,6 +293,10 @@ GPUI note: `gpui_component::menu` exists (`src/menu`; `PopupMenu`); it is the na
 
 GPUI note: `gpui_component::notification::Notification` (`notification.rs:114-217`, `info/success/warning`) and `gpui_component::dialog` exist; override to the pill/16px-card styles above.
 
+**Card variants** (batch DLG, 2026-12-10): dialogs whose own CSS replaces `.modal-card`. Conflict (`ConflictDialog.svelte:104-110`): `--background-solid`, `1px solid --divider`, radius **8**, min 380 / max 480, shadow `0 8px 32px rgba(0,0,0,.3)`; 24px caution triangle left of the title; buttons min-width 80, radius 6 (`:184-197`); Cancel is quiet secondary text on its own row and takes initial focus; the backdrop does not dismiss. SCM confirm (`ScmSidebarView.svelte:623-628`): `min(420px, 90vw)`, `--background-solid`, `1px solid --surface-stroke`, radius `--radius-lg` (16), shadow `0 12px 40px rgba(0,0,0,.25)`; Cancel first and focused. Settings and Content Search (`ContentSearchDialog.svelte:406`): solid, surface stroke, radius 16, `0 25px 50px -12px rgba(0,0,0,.25)`. Progress (`ProgressDialog.svelte`): corner panel, radius 16, `0 8px 32px rgba(0,0,0,.15)`. Delete (`DeleteDialog.svelte`): `.modal-card` at most 420 wide; Enter on the dialog confirms, Enter on a focused button presses that button.
+
+GPUI implementation (batch DLG): every dialog draws through `ui::modal` (`Card` presets carry the fill, stroke, radius and shadow above; `--shadow-dialog` and `--surface-stroke-flyout` are read from the theme CSS into `ThemeTokens`). Confirmations (`modal::open`) stack per window and only the top one draws, as `Modal.svelte` suspends the layers under it; Escape dismisses, Tab and Shift+Tab wrap inside (`tab_keys::modal`), and closing restores the focus the dialog took. A card is `min(width, 90% of the window)` so it never overflows a narrow window. Residuals: no 250ms clip-path entrance, no `.98` press scale, no backdrop blur (`PS-15`).
+
 ---
 
 ## Punch list (GPUI vs WebView, ranked by visual impact)

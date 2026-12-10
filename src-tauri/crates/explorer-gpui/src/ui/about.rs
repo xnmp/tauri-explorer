@@ -100,7 +100,7 @@ impl Render for AboutView {
             })
             .collect();
         backdrop("about-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("about", WIDTH, &tk)
+            card("about", WIDTH, crate::ui::modal::Card::Modal, &tk)
                 .test_support()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::key))

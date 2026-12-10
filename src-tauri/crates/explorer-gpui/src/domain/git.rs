@@ -310,11 +310,13 @@ pub fn item_count(n: usize) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscardPrompt {
     pub title: String,
-    pub body: String,
+    /// `.scm-confirm-body`: the subject and the consequence are strong.
+    pub body: Vec<crate::domain::dialog::Span>,
     pub ok: &'static str,
 }
 
 pub fn discard_prompt(paths: &[String], untracked: bool) -> DiscardPrompt {
+    use crate::domain::dialog::Span;
     let n = paths.len();
     let subject = count_label(paths);
     if untracked {
@@ -324,9 +326,12 @@ pub fn discard_prompt(paths: &[String], untracked: bool) -> DiscardPrompt {
             } else {
                 format!("Remove {n} untracked files?")
             },
-            body: format!(
-                "{subject} will be permanently deleted from disk \u{2014} this is not just an unstage and cannot be undone."
-            ),
+            body: vec![
+                Span::strong(subject),
+                Span::plain(" will be "),
+                Span::strong("permanently deleted from disk"),
+                Span::plain(" \u{2014} this is not just an unstage and cannot be undone."),
+            ],
             ok: "Remove File",
         }
     } else {
@@ -336,9 +341,11 @@ pub fn discard_prompt(paths: &[String], untracked: bool) -> DiscardPrompt {
             } else {
                 format!("Discard {n} changes?")
             },
-            body: format!(
-                "Working-tree changes to {subject} will be reverted. This cannot be undone."
-            ),
+            body: vec![
+                Span::plain("Working-tree changes to "),
+                Span::strong(subject),
+                Span::plain(" will be reverted. This cannot be undone."),
+            ],
             ok: "Discard Changes",
         }
     }
@@ -908,14 +915,13 @@ mod tests {
         let two = ["a".to_string(), "b".to_string()];
         let p = discard_prompt(&one, true);
         assert_eq!(p.title, "Remove untracked file?");
-        assert!(p
-            .body
+        assert!(crate::domain::dialog::plain(&p.body)
             .starts_with("src/a.txt will be permanently deleted from disk"));
         assert_eq!(p.ok, "Remove File");
         let p = discard_prompt(&two, false);
         assert_eq!(p.title, "Discard 2 changes?");
         assert_eq!(
-            p.body,
+            crate::domain::dialog::plain(&p.body),
             "Working-tree changes to 2 files will be reverted. This cannot be undone."
         );
         assert_eq!(p.ok, "Discard Changes");

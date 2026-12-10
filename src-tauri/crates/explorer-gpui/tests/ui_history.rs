@@ -283,7 +283,7 @@ fn undo_restores_a_trashed_file_and_redo_trashes_it_again(cx: &mut TestAppContex
     keys(cx, &fx, "delete");
     if cx
         .update_window(fx.handle, |_, w, cx| {
-            gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+            explorer_gpui::ui::modal::is_open(w, cx)
         })
         .unwrap()
     {

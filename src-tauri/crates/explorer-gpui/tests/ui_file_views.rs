@@ -3393,7 +3393,7 @@ fn pane_commands_work_from_the_section_stop_and_a_nav_button(cx: &mut TestAppCon
                 ),
                 _ => assert!(
                     with_window(cx, &fx, |w, cx| {
-                        gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+                        explorer_gpui::ui::modal::is_open(w, cx)
                     }),
                     "{place}: Delete asked to delete"
                 ),

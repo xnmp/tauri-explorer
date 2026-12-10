@@ -15,8 +15,9 @@ use crate::ui::app_state::AppState;
 use crate::ui::settings::{backdrop, card, DialogEvent};
 use crate::ui::theme::Tokens;
 
-/// `.modal-card { max-width: 560px }` (`.recovery-dialog`).
-const WIDTH: f32 = 560.;
+/// `.recovery-dialog { width: min(620px, calc(100vw - 32px)) }` on the
+/// `.modal-card` (`FileRecoveryDialog.svelte`).
+const WIDTH: f32 = 620.;
 
 /// Subscribes to the runtime's records for the life of the app: the
 /// current list now, every change later. The notice and the dialog read it.
@@ -316,7 +317,7 @@ impl Render for RecoveryView {
             .map(|(ix, item)| self.render_item(ix, item, &tk, cx))
             .collect();
         backdrop("recovery-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("file-recovery", WIDTH, &tk)
+            card("file-recovery", WIDTH, crate::ui::modal::Card::Modal, &tk)
                 .test_support()
                 .track_focus(&self.focus)
                 .on_key_down(cx.listener(Self::key))

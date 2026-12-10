@@ -856,6 +856,74 @@ fn a_long_page_draws_the_tiles_near_the_view(cx: &mut TestAppContext) {
     );
 }
 
+/// A page's tiles leave GPUI's atlas, and the preview lets go of them, as
+/// soon as it is not shown: another file selected or the preview hidden
+/// (a hidden preview is not drawn, so its render cannot).
+#[gpui_kit::test]
+fn an_html_pages_tiles_leave_the_atlas_when_it_goes(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    for leave in ["another file", "the preview hidden"] {
+        show_preview(cx, &fx);
+        select(cx, &fx, "ta");
+        let tiles = preview(cx, &fx, |p| p.html_tile_images());
+        assert!(!tiles.is_empty(), "{leave}: the page is drawn");
+        let in_atlas = |cx: &mut TestAppContext| {
+            tiles
+                .iter()
+                .filter(|t| with_window(cx, &fx, |w, _| w.has_image_atlas_entry(t)))
+                .count()
+        };
+        assert_eq!(in_atlas(cx), tiles.len(), "{leave}: in the atlas");
+        if leave == "another file" {
+            select(cx, &fx, "so");
+            assert!(texts(cx, &fx).contains("Keep this as source"));
+        } else {
+            keys(cx, &fx, "space");
+            assert!(!shown(cx, &fx, "preview-pane"));
+        }
+        assert!(
+            preview(cx, &fx, |p| p.html_tile_images()).is_empty(),
+            "{leave}: none held"
+        );
+        assert_eq!(in_atlas(cx), 0, "{leave}: the tiles left the atlas");
+        assert!(preview(cx, &fx, |p| p.html_idle()));
+    }
+}
+
+/// A reload of the shown page (the file rewritten) keeps drawing the old
+/// tiles until the new page's land: no frame is blank in between.
+#[gpui_kit::test]
+fn reloading_a_page_keeps_its_tiles_until_the_new_ones_land(cx: &mut TestAppContext) {
+    let fx = page_fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "ta");
+    assert_eq!(preview(cx, &fx, |p| p.html_page()).engine, HtmlEngine::Page);
+    let red = |cx: &mut TestAppContext| {
+        preview(cx, &fx, |p| p.html_pixel(4., 4.)) == Some([255, 0, 0, 255])
+    };
+    assert!(!red(cx));
+    let lines: String = (0..300).map(|i| format!("<p>Line {i}</p>")).collect();
+    fs::write(
+        fx.root.join("tall.html"),
+        format!("<!doctype html><html><body style=\"background:#ff0000\">{lines}</body></html>"),
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    for frame in 0..3000 {
+        cx.executor().advance_clock(Duration::from_millis(20));
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        let held = preview(cx, &fx, |p| p.html_tile_images().len());
+        assert!(held > 0, "frame {frame} draws no tiles");
+        if red(cx) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the rewritten page never landed");
+}
+
 /// Without a helper (or when it fails), the reader shows the text.
 #[gpui_kit::test]
 fn without_the_helper_the_reader_shows_the_text(cx: &mut TestAppContext) {

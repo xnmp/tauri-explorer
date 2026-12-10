@@ -217,6 +217,7 @@ impl PreviewView {
             picture::released(owner, cx);
             let math = AppState::get(cx).math.clone();
             this.math.release(&math, cx);
+            this.release_html_page(cx);
         })
         .detach();
         Self {
@@ -409,6 +410,12 @@ impl PreviewView {
             // video stops and its decoders are killed now, not at the next
             // draw, which a hidden preview never gets.
             self.video = None;
+        }
+        let other_file = self.state.subject().map(|s| &s.path) != subject.as_ref().map(|s| &s.path);
+        if other_file || subject.is_none() {
+            // As the HTML page's tiles go (a rewrite of the same file keeps
+            // them under the new page until it lands).
+            self.release_html_page(cx);
         }
         if changed {
             // Each picture opens at fit.

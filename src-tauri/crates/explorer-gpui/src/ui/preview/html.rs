@@ -128,16 +128,42 @@ impl Page {
         }
     }
 
+    /// Draws `painted` under the next paint until that covers the view,
+    /// letting go of the stale paint it replaces; with no paint (none
+    /// drawn yet, a reload of the same file) the stale one stays.
+    fn keep_under(&mut self, painted: Option<Painted>) {
+        if painted.is_some() {
+            let stale = std::mem::replace(&mut self.stale, painted);
+            self.retire(stale);
+        }
+    }
+
+    /// Lets go of everything, its job (killing its child) and its tiles,
+    /// which it returns: the page is not shown any more.
+    fn release(&mut self) -> Vec<Arc<RenderImage>> {
+        let page = std::mem::take(self);
+        let mut images = page.retired;
+        images.extend(
+            page.current
+                .into_iter()
+                .chain(page.stale)
+                .flat_map(Painted::images),
+        );
+        images
+    }
+
     /// Lets go of everything for another document; `keep` keeps the
     /// current tiles as stale ones (a reload of the same file).
     fn reset(&mut self, generation: u64, source: Arc<str>, keep: bool) {
         let current = self.current.take();
-        let stale = self.stale.take();
-        self.retire(stale);
-        if keep {
-            self.stale = current;
-        } else {
+        if !keep {
+            let stale = self.stale.take();
+            self.retire(stale);
             self.retire(current);
+        } else if current.is_some() {
+            // What is drawn now stays under the new page; with nothing
+            // drawn yet, the last paint does.
+            self.keep_under(current);
         }
         self.generation = generation;
         self.source = Some(source);
@@ -265,6 +291,33 @@ impl PreviewView {
         cx.notify();
     }
 
+    /// The tiles held (the current paint's and the last one's), as GPUI
+    /// draws them: tests look them up in the window's atlas.
+    pub fn html_tile_images(&self) -> Vec<Arc<RenderImage>> {
+        let page = &self.html.page;
+        page.current
+            .iter()
+            .chain(&page.stale)
+            .flat_map(|p| p.tiles.values().cloned())
+            .collect()
+    }
+
+    /// The page is not shown any more (another file, the preview hidden or
+    /// released): its job stops and its tiles leave GPUI's atlas after
+    /// this update, as math's pictures do (PV-a-R2). A hidden preview is
+    /// not drawn, so `render_html` cannot.
+    pub(super) fn release_html_page(&mut self, cx: &mut App) {
+        let images = self.html.page.release();
+        if images.is_empty() {
+            return;
+        }
+        cx.defer(move |cx| {
+            for image in images {
+                cx.drop_image(image, None);
+            }
+        });
+    }
+
     /// Whether no page job runs.
     pub fn html_idle(&self) -> bool {
         self.html.page.task.is_none()
@@ -291,8 +344,7 @@ impl PreviewView {
         }
         if page.current.as_ref().is_none_or(|c| !c.paint.same(&paint)) {
             let current = page.current.take();
-            let stale = std::mem::replace(&mut page.stale, current);
-            page.retire(stale);
+            page.keep_under(current);
             page.current = Some(Painted::new(paint));
             page.asked.clear();
             page.task = None;

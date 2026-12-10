@@ -5003,6 +5003,140 @@ fn a_failed_listing_offers_the_go_up_pill(cx: &mut TestAppContext) {
     );
 }
 
+/// KIT-B-R5: the Go back pill is a `<button>`: a Tab stop in the pane's
+/// order where the rows would be (Shift+Tab from the list lands on it,
+/// again on the navigation bar's last button, Tab comes back), its
+/// `:focus-visible` ring only from the keyboard, Enter pressing it on its
+/// press and Space on its release, the keyboard back on the list after.
+#[gpui_kit::test]
+fn the_go_back_pill_takes_the_keyboard_as_a_button(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("empty");
+    fs::create_dir(&empty).unwrap();
+    let open_empty = |cx: &mut TestAppContext| {
+        fx.ws.update(cx, |ws, cx| {
+            ws.active_pane()
+                .update(cx, |p, cx| p.navigate(&s(&empty), cx))
+        });
+        settle(cx, &fx);
+        assert!(
+            found(cx, &fx, "go-back").is_some(),
+            "the empty folder's pill"
+        );
+    };
+    let ring = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| {
+            w.within("go-back")
+                .try_find("button-focus-ring")
+                .map(|e| e.bounds())
+        })
+        .unwrap()
+    };
+    open_empty(cx);
+    // A pointer press in the folder: the list has the keys, no ring.
+    cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(ring(cx).is_none());
+    keys(cx, &fx, "shift-tab");
+    let pill = found(cx, &fx, "go-back").unwrap();
+    let r = ring(cx).expect("Shift+Tab from the list focuses the pill, with its ring");
+    // The page's `:focus-visible`: 2px inset (offset -2px), so the ring is
+    // the pill's own box.
+    assert!(
+        (r.origin.x - pill.origin.x).abs() <= px(0.5)
+            && (r.size.width - pill.size.width).abs() <= px(0.5),
+        "{r:?} on {pill:?}"
+    );
+    keys(cx, &fx, "shift-tab");
+    assert!(ring(cx).is_none(), "Shift+Tab moves on");
+    assert!(
+        found(cx, &fx, "nav-focus-ring").is_some(),
+        "to the navigation bar's last button"
+    );
+    keys(cx, &fx, "tab");
+    assert!(ring(cx).is_some(), "Tab comes back to the pill");
+    // The empty state with the ringed pill holds the layout invariants.
+    for zoom in [100f32, 150.] {
+        cx.update(|cx| AppState::update_settings(cx, |st| st.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        assert!(ring(cx).is_some(), "{zoom}%: still ringed");
+        let surface = with_window(cx, &fx, |w, _| {
+            use common::layout::{self, Axis, Rect, Role};
+            let area = Rect::of(w.find("empty-state").bounds());
+            layout::collect(
+                w,
+                "empty state",
+                &["empty-state"],
+                area,
+                Axis::Y,
+                |id| match id {
+                    "go-back" | "empty-state-glyph" => Some(Role::Item),
+                    "button-focus-ring" => Some(Role::Part),
+                    _ => None,
+                },
+            )
+        });
+        assert_eq!(
+            surface
+                .nodes
+                .iter()
+                .filter(|n| n.role == common::layout::Role::Part)
+                .count(),
+            1,
+            "{zoom}%: the ring observed"
+        );
+        common::layout::assert_clean(&surface, &format!("empty state at {zoom}%"));
+    }
+    cx.update(|cx| AppState::update_settings(cx, |st| st.zoom_level = 100.));
+    settle(cx, &fx);
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root), "Enter goes back");
+    // Type-ahead is the list's own key handling: the keyboard is back on
+    // the list, not on the pill that left with the empty folder.
+    select(cx, &fx, "z");
+    assert_eq!(
+        selected(cx, &fx),
+        ["zeta.md"],
+        "the keyboard is back on the list"
+    );
+
+    // Space presses on its release, once; a Space armed before the pill
+    // lost focus presses nothing when it comes back (`button_keys`).
+    open_empty(cx);
+    cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
+        .unwrap();
+    settle(cx, &fx);
+    keys(cx, &fx, "shift-tab");
+    assert!(ring(cx).is_some());
+    let space = |cx: &mut TestAppContext, down: bool| {
+        let keystroke = gpui_kit::Keystroke::parse("space").unwrap();
+        with_window(cx, &fx, |w, cx| {
+            let event = if down {
+                gpui_kit::InputEvent::to_platform_input(gpui_kit::KeyDownEvent {
+                    keystroke,
+                    is_held: false,
+                    prefer_character_input: false,
+                })
+            } else {
+                gpui_kit::InputEvent::to_platform_input(gpui_kit::KeyUpEvent { keystroke })
+            };
+            w.dispatch_event(event, cx);
+        });
+        settle(cx, &fx);
+    };
+    space(cx, true);
+    keys(cx, &fx, "shift-tab");
+    keys(cx, &fx, "tab");
+    assert!(ring(cx).is_some(), "back on the pill");
+    space(cx, false);
+    assert_eq!(path(cx, &fx), s(&empty), "a Space armed before a blur");
+    space(cx, true);
+    assert_eq!(path(cx, &fx), s(&empty), "Space's press only arms it");
+    space(cx, false);
+    assert_eq!(path(cx, &fx), s(&fx.root), "its release goes back");
+}
+
 /// KIT-9: a toolbar button's tooltip is GTK's (the WebView's `title=`
 /// under WebKitGTK), not the kit's bubble: it shows after GTK's 500ms
 /// hover delay, not before; it reads the button's title on Adwaita's

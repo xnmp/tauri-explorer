@@ -418,6 +418,15 @@ pub struct PaneView {
     /// The separator drawing its keyboard ring (`:focus-visible`), set each
     /// frame.
     separator_ring: Option<usize>,
+    /// The Go back pill's Tab stop (`.go-up-button` is a `<button>`,
+    /// KIT-B-R5): in the pane's order where the rows would be, before the
+    /// list's own stop.
+    go_back_focus: FocusHandle,
+    /// The Space that armed the Go back pill (`domain::button_keys`).
+    go_back_keys: crate::domain::button_keys::ButtonKeys<()>,
+    /// Whether the Go back pill draws its `:focus-visible` ring, set each
+    /// frame.
+    go_back_ring: bool,
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
     resize_origin: Option<(usize, f32, f32)>,
@@ -689,6 +698,9 @@ impl PaneView {
             list_stop_listener: None,
             focus_watch: Vec::new(),
             separator_ring: None,
+            go_back_focus: cx.focus_handle().tab_stop(true),
+            go_back_keys: Default::default(),
+            go_back_ring: false,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
             edit_input: None,
@@ -4776,17 +4788,68 @@ impl PaneView {
     }
 
     /// `.go-up-button` (`ui::button::go_up`, `KIT-7`): back to the folder
-    /// the user came from, else up (`explorer.goBack()`, C:f08a28e79).
+    /// the user came from, else up (`explorer.goBack()`, C:f08a28e79). A
+    /// `<button>` (KIT-B-R5): a Tab stop, pressed by Enter (on its press)
+    /// and Space (on its release) as `domain::button_keys` has it, with the
+    /// page's `:focus-visible` ring.
     fn go_back_button(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::domain::button_keys::KeyOutcome;
+        let ring = self
+            .go_back_ring
+            .then(|| crate::ui::button::focus_ring(crate::ui::button::Family::GoUp, tk));
+        let key = |this: &mut Self, outcome: KeyOutcome, w: &mut Window, cx: &mut Context<Self>| {
+            match outcome {
+                KeyOutcome::Press => {
+                    cx.stop_propagation();
+                    this.press_go_back(w, cx);
+                }
+                KeyOutcome::Consume => cx.stop_propagation(),
+                KeyOutcome::Pass => {}
+            }
+        };
         crate::ui::button::go_up("go-back", tk)
             .test_support()
-            .on_click(cx.listener(|this, _, _, cx| {
-                if this.state.can_go_back() {
-                    this.back(cx)
-                } else {
-                    this.up(cx)
+            .track_focus(&self.go_back_focus)
+            .key_context(crate::ui::actions::CONTROL)
+            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                let k = &e.keystroke;
+                let (keys, outcome) = std::mem::take(&mut this.go_back_keys).key_down(
+                    (),
+                    &k.key,
+                    k.modifiers.modified(),
+                    e.is_held,
+                );
+                this.go_back_keys = keys;
+                key(this, outcome, w, cx);
+            }))
+            .on_key_up(cx.listener(move |this, e: &KeyUpEvent, w, cx| {
+                let (keys, outcome) =
+                    std::mem::take(&mut this.go_back_keys).key_up((), &e.keystroke.key);
+                this.go_back_keys = keys;
+                key(this, outcome, w, cx);
+            }))
+            .on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
+                // Its keys press it above; GPUI's own keyboard click would
+                // press it twice.
+                if crate::ui::pointer_click(e) {
+                    this.press_go_back(w, cx)
                 }
             }))
+            .children(ring)
+    }
+
+    /// The Go back pill pressed: the keyboard goes back to the list (the
+    /// pill leaves with the folder it stood in, and a focus left on it
+    /// would take no list keys), then back, else up.
+    fn press_go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.go_back_focus.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        if self.state.can_go_back() {
+            self.back(cx)
+        } else {
+            self.up(cx)
+        }
     }
 }
 
@@ -5146,6 +5209,13 @@ impl Render for PaneView {
             .column_focus
             .iter()
             .position(|h| FocusRing::focus_visible(h, window, cx));
+        // The Go back pill: an armed Space drops when it loses focus.
+        let pill_focused = self.go_back_focus.is_focused(window);
+        self.go_back_keys =
+            crate::ui::button_focus(std::mem::take(&mut self.go_back_keys), window, |_| {
+                pill_focused
+            });
+        self.go_back_ring = FocusRing::focus_visible(&self.go_back_focus, window, cx);
         // A folder's own Icon Size applies once the pane lists it.
         let tiles = self.wanted_tile_layout(cx);
         if tiles != self.state.tile_layout {

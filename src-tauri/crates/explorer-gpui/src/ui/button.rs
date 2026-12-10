@@ -283,17 +283,23 @@ pub fn sized_frame(
 }
 
 /// The `:focus-visible` outline of `family`'s button: 2px of
-/// `--focus-stroke-outer` at the family's offset, following its radius.
-pub fn focus_ring(family: Family, tk: &Tokens) -> Stateful<Div> {
+/// `--focus-stroke-outer` at the family's offset from the border box,
+/// following its radius. An absolute child is placed from the padding box,
+/// inside the frame's 1px border, so the ring reaches out by that border too
+/// (KIT-B-R5: the Go back pill's `-2px` outline covers its border box
+/// exactly).
+pub fn focus_ring(family: Family, tk: &Tokens) -> impl IntoElement {
     let m = metrics(family);
     let edge = m.ring_offset + 2.;
+    let out = tk.px(edge) + px(1.);
     div()
         .id("button-focus-ring")
+        .test_support()
         .absolute()
-        .top(-tk.px(edge))
-        .left(-tk.px(edge))
-        .right(-tk.px(edge))
-        .bottom(-tk.px(edge))
+        .top(-out)
+        .left(-out)
+        .right(-out)
+        .bottom(-out)
         .rounded(tk.px((m.radius + edge).max(0.)))
         .border(tk.px(2.))
         .border_color(tk.c(|t| t.focus_stroke))

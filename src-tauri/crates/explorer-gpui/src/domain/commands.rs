@@ -1389,6 +1389,13 @@ pub fn display_shortcut(keystrokes: &str) -> String {
                     .rsplit_once('-')
                     .map_or(("", stroke), |(m, k)| (m, k)),
             };
+            let shift = mods.split('-').any(|m| m == "shift");
+            // The WebView spells shifted punctuation as the typed
+            // character ("Shift+?"), from `event.key`.
+            let key = shift
+                .then(|| crate::domain::keybindings::us_shifted(key))
+                .flatten()
+                .unwrap_or(key);
             let mut parts: Vec<String> = mods
                 .split('-')
                 .filter(|m| !m.is_empty())

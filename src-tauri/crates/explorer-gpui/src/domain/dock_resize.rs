@@ -64,6 +64,8 @@ pub struct DockSpec {
     /// The handle grows the dock when moved in the negative direction
     /// (left for a right dock, up for a bottom dock).
     pub invert: bool,
+    /// Whole pixels, the draft included (`integer` in `boundSize`).
+    pub integer: bool,
 }
 
 /// `NUMERIC_SETTINGS.previewPaneWidth` with the 280px default.
@@ -83,6 +85,7 @@ pub const TERMINAL: DockSpec = DockSpec {
     max: TERMINAL_HEIGHT_RANGE.1,
     default: TERMINAL_HEIGHT_DEFAULT,
     invert: true,
+    integer: true,
 };
 
 /// The terminal's resize source as the settings read now.
@@ -106,6 +109,7 @@ pub fn spec(position: DockPosition) -> DockSpec {
         max,
         default,
         invert,
+        integer: false,
     }
 }
 
@@ -138,6 +142,7 @@ impl DockKey {
 
 impl DockSpec {
     fn bound(&self, value: f32) -> f32 {
+        let value = if self.integer { value.round() } else { value };
         value.clamp(self.min, self.max)
     }
 
@@ -358,6 +363,31 @@ mod tests {
             spec: spec(DockPosition::Bottom),
             stored,
         }
+    }
+
+    /// TM review L3: the terminal's draft is whole pixels while it is
+    /// dragged, not only once saved (`useControlledSize`'s `integer: true`,
+    /// `boundSize`); the preview's stays fractional (#975).
+    #[test]
+    fn the_terminal_draft_rounds_to_whole_pixels() {
+        let now = Source {
+            spec: TERMINAL,
+            stored: 240.0,
+        };
+        let mut r = DockResize::default();
+        r.start(500.0, 1.5, None, &now);
+        // Up 10 window px at 150%: 6.67 design px taller.
+        r.drag(490.0, &now);
+        assert_eq!(r.value(&now), 247.0);
+        r.drag(489.0, &now);
+        assert_eq!(r.value(&now), 247.0);
+        assert_eq!(r.end(&now).map(|c| c.value), Some(247.0));
+        assert_eq!(TERMINAL.resolve(240.4), 240.0);
+        let mut p = DockResize::default();
+        let preview = bottom(240.0);
+        p.start(500.0, 1.5, None, &preview);
+        p.drag(490.0, &preview);
+        assert!((p.value(&preview) - (240.0 + 10.0 / 1.5)).abs() < 1e-3);
     }
 
     #[test]

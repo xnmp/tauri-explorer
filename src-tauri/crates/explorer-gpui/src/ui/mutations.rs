@@ -104,6 +104,30 @@ pub fn pointer_released(cx: &mut App) {
     }
 }
 
+/// Keeps an OS file drag hit-testable after a key press. GPUI (gpui-fast
+/// 0.1.20, `Window::dispatch_event`) switches a window to mouse modality
+/// on mouse moves and presses but not on file-drop events, and in keyboard
+/// modality `HitboxId::is_hovered` is false, so every `on_drop` and
+/// `drag_over` ignores a drag that enters right after typing (TM review
+/// H2). Called each frame from a window-level listener: a mouse move that
+/// arrives while the window is still in keyboard modality can only be a
+/// file drop's (a real move switches it first), so the same move is
+/// dispatched again once this one is done, as an ordinary move, which
+/// restores mouse modality before the drop's release. Retire when GPUI
+/// treats `FileDrop` as mouse modality (upstream diff in the crate README).
+pub fn keep_os_drags_hoverable(window: &mut Window) {
+    window.on_mouse_event(
+        |e: &gpui_kit::MouseMoveEvent, phase, window: &mut Window, cx: &mut App| {
+            if phase == gpui_kit::DispatchPhase::Capture && window.last_input_was_keyboard() {
+                let event = e.clone();
+                window.defer(cx, move |window, cx| {
+                    window.dispatch_event(gpui_kit::PlatformInput::MouseMove(event), cx);
+                });
+            }
+        },
+    );
+}
+
 /// Whether OS-dropped `paths` are this app's own drag: the same paths as the
 /// drag in flight. Returns its origin window and ends the drag.
 pub fn claim_app_drag(paths: &[PathBuf], cx: &mut App) -> Option<ClientId> {

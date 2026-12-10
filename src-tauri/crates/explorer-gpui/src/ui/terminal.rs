@@ -22,6 +22,7 @@ use crate::domain::commands::CommandId;
 use crate::domain::dock_resize::{self, DockKey, DockResize};
 use crate::domain::keybindings::{self, Stroke};
 use crate::domain::terminal_keys::{self, KeyAction, KeyPress, KeyRouter, Route};
+use crate::domain::terminal_mouse::{self as mouse, MouseEvent as Reported, Tracking, Wheel};
 use crate::domain::terminal_shell::{self, CwdFollow, InjectedCds};
 use crate::domain::terminal_theme::{palette, TerminalPalette};
 use crate::model::terminal::{
@@ -98,6 +99,12 @@ pub struct TerminalPanel {
     origin: Rc<Cell<Point<Pixels>>>,
     /// A mouse selection is being dragged.
     selecting: bool,
+    /// The button whose press went to the application (mouse tracking):
+    /// its moves and release go there too.
+    reporting: Option<mouse::Button>,
+    /// The cell the application last heard of: moves report a new cell
+    /// only (xterm.js `CoreMouseService`'s `_lastEvent`).
+    reported_cell: Option<(usize, usize)>,
     /// The top edge's resize gesture (`domain::dock_resize`, the
     /// WebView's `useControlledSize`): a drag's draft, saved once it ends.
     resize: DockResize,
@@ -181,6 +188,8 @@ impl TerminalPanel {
             measured: Rc::new(Cell::new((0., 0.))),
             origin: Rc::new(Cell::new(Point::default())),
             selecting: false,
+            reporting: None,
+            reported_cell: None,
             resize: DockResize::default(),
             resize_viewport: None,
             separator: cx.focus_handle().tab_stop(true),
@@ -383,10 +392,11 @@ impl TerminalPanel {
                     KeyAction::Copy => {
                         // VS Code parity (#374): the user is copying
                         // terminal text, not interrupting the shell.
-                        if let Some(text) = self.session.selection_text() {
-                            self.session.clear_selection();
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        }
+                        // A selection of blank cells copies its empty
+                        // text (`getSelection`), as xterm.js does.
+                        let text = self.session.selection_text().unwrap_or_default();
+                        self.session.clear_selection();
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
                     }
                     KeyAction::Paste => {
                         if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
@@ -674,7 +684,67 @@ impl TerminalPanel {
         }
     }
 
+    /// The screen cell under `position` for a mouse report: 0-based and
+    /// clamped to the grid (xterm.js `getMouseReportCoords`).
+    fn report_cell(
+        &self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &App,
+    ) -> (usize, usize) {
+        let cell = self.cell_at(position, window, cx);
+        let size = self.session.size();
+        (
+            cell.col.min(usize::from(size.cols).saturating_sub(1)),
+            cell.row.min(usize::from(size.rows).saturating_sub(1)),
+        )
+    }
+
+    /// Sends `event` at `position` to the application, if its tracking mode
+    /// reports it.
+    fn report(
+        &mut self,
+        event: Reported,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (col, row) = self.report_cell(position, window, cx);
+        let modes = self.session.mouse_modes();
+        if let Some(bytes) = mouse::report(&modes, event, mouse_mods(modifiers), col, row) {
+            self.reported_cell = Some((col, row));
+            self.user_input(&bytes);
+            cx.notify();
+        }
+    }
+
+    /// A press the application takes (mouse tracking, Shift not held):
+    /// reported, no selection (xterm.js `bindMouse`'s `mousedown`).
+    fn app_press(
+        &mut self,
+        e: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(button) = mouse_button(e.button) else {
+            return false;
+        };
+        if !mouse::app_takes_pointer(&self.session.mouse_modes(), e.modifiers.shift) {
+            return false;
+        }
+        self.focus.focus(window, cx);
+        cx.stop_propagation();
+        self.selecting = false;
+        self.reporting = Some(button);
+        self.report(Reported::Press(button), e.position, e.modifiers, window, cx);
+        true
+    }
+
     fn press(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.app_press(e, window, cx) {
+            return;
+        }
         self.focus.focus(window, cx);
         cx.stop_propagation();
         let kind = match e.click_count {
@@ -689,6 +759,16 @@ impl TerminalPanel {
     }
 
     fn pointer_moved(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self
+            .reporting
+            .filter(|b| e.pressed_button.and_then(mouse_button) == Some(*b));
+        let tracking = self.session.mouse_modes().tracking;
+        if held.is_some() || (tracking == Tracking::Motion && !self.selecting) {
+            if self.reported_cell != Some(self.report_cell(e.position, window, cx)) {
+                self.report(Reported::Move(held), e.position, e.modifiers, window, cx);
+            }
+            return;
+        }
         if !self.selecting {
             return;
         }
@@ -702,8 +782,37 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    fn release(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        self.selecting = false;
+    fn release(&mut self, e: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let reported = mouse_button(e.button).filter(|b| self.reporting == Some(*b));
+        if let Some(button) = reported {
+            self.reporting = None;
+            self.report(
+                Reported::Release(button),
+                e.position,
+                e.modifiers,
+                window,
+                cx,
+            );
+            return;
+        }
+        if e.button == MouseButton::Left {
+            self.selecting = false;
+        }
+    }
+
+    /// One wheel event: reported, arrow keys in the alternate screen, or
+    /// the scrollback (`domain::terminal_mouse::wheel`).
+    fn wheel(&mut self, e: &ScrollEvent, line_h: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let dy = f32::from(e.delta.pixel_delta(px(line_h)).y);
+        let lines = (dy / line_h).round() as i32;
+        let (col, row) = self.report_cell(e.position, window, cx);
+        let modes = self.session.mouse_modes();
+        match mouse::wheel(&modes, lines, mouse_mods(e.modifiers), col, row) {
+            Wheel::Send(bytes) => self.user_input(&bytes),
+            Wheel::Scroll(lines) => self.session.scroll(lines),
+            Wheel::Nothing => return,
+        }
+        cx.notify();
     }
 
     /// The selected text, if any.
@@ -788,46 +897,93 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    fn render_line(spans: &[Span], palette: &TerminalPalette, family: &SharedString) -> StyledText {
-        let mut text = String::new();
-        let mut runs = Vec::with_capacity(spans.len());
+    /// One screen row: each span in a box as wide as the grid columns it
+    /// covers, so a wide character (CJK, emoji) takes exactly two cells
+    /// whatever its fallback glyph's advance, and every later column paints
+    /// where the pointer's cell arithmetic (`cell_at`) finds it.
+    fn render_line(
+        row: usize,
+        spans: &[Span],
+        palette: &TerminalPalette,
+        family: &SharedString,
+        cell_w: f32,
+    ) -> Div {
+        let mut col = 0u16;
+        let mut boxes = Vec::with_capacity(spans.len());
         for span in spans {
-            let (mut fg, mut bg) = (
-                span.fg.resolve(palette),
-                span.bg.map(|b| b.resolve(palette)),
+            let (text, bg) = Self::render_span(span, palette, family);
+            boxes.push(
+                div()
+                    .id(SharedString::from(format!("terminal-run-{row}-{col}")))
+                    .test_support()
+                    .flex_none()
+                    .w(px(cell_w * f32::from(span.cols)))
+                    .when(span.wide, |d| d.when_some(bg, |d, bg| d.bg(hsla(bg))))
+                    .child(text),
             );
-            if span.cursor {
-                bg = Some(palette.cursor);
-                fg = palette.background;
-            } else if span.selected {
-                // xterm.js paints its translucent selection over the cell.
-                bg = Some(palette.selection.over(bg.unwrap_or(palette.background)));
-            }
-            let mut f = font(family.clone());
-            if span.bold {
-                f.weight = FontWeight::BOLD;
-            }
-            if span.italic {
-                f.style = FontStyle::Italic;
-            }
-            text.push_str(&span.text);
-            runs.push(TextRun {
-                len: span.text.len(),
-                font: f,
-                color: hsla(fg),
-                background_color: bg.map(hsla),
-                underline: span.underline.then(|| UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(hsla(fg)),
-                    wavy: false,
-                }),
-                strikethrough: span.strikeout.then(|| StrikethroughStyle {
-                    thickness: px(1.),
-                    color: Some(hsla(fg)),
-                }),
-            });
+            col += span.cols;
         }
-        StyledText::new(text).with_runs(runs)
+        div().flex().children(boxes)
+    }
+
+    /// A span's text in its colours, and its background, if any.
+    fn render_span(
+        span: &Span,
+        palette: &TerminalPalette,
+        family: &SharedString,
+    ) -> (StyledText, Option<crate::domain::theme::Rgba>) {
+        let (mut fg, mut bg) = (
+            span.fg.resolve(palette),
+            span.bg.map(|b| b.resolve(palette)),
+        );
+        if span.cursor {
+            bg = Some(palette.cursor);
+            fg = palette.background;
+        } else if span.selected {
+            // xterm.js paints its translucent selection over the cell.
+            bg = Some(palette.selection.over(bg.unwrap_or(palette.background)));
+        }
+        let mut f = font(family.clone());
+        if span.bold {
+            f.weight = FontWeight::BOLD;
+        }
+        if span.italic {
+            f.style = FontStyle::Italic;
+        }
+        let run = TextRun {
+            len: span.text.len(),
+            font: f,
+            color: hsla(fg),
+            background_color: bg.map(hsla),
+            underline: span.underline.then(|| UnderlineStyle {
+                thickness: px(1.),
+                color: Some(hsla(fg)),
+                wavy: false,
+            }),
+            strikethrough: span.strikeout.then(|| StrikethroughStyle {
+                thickness: px(1.),
+                color: Some(hsla(fg)),
+            }),
+        };
+        (StyledText::new(span.text.clone()).with_runs(vec![run]), bg)
+    }
+}
+
+/// A button the terminal reports (xterm.js reports the first three).
+fn mouse_button(button: MouseButton) -> Option<mouse::Button> {
+    match button {
+        MouseButton::Left => Some(mouse::Button::Left),
+        MouseButton::Middle => Some(mouse::Button::Middle),
+        MouseButton::Right => Some(mouse::Button::Right),
+        _ => None,
+    }
+}
+
+fn mouse_mods(m: Modifiers) -> mouse::Mods {
+    mouse::Mods {
+        shift: m.shift,
+        alt: m.alt,
+        ctrl: m.control,
     }
 }
 
@@ -851,7 +1007,7 @@ impl Render for TerminalPanel {
         let tk = Tokens::get(cx);
         let palette = Self::palette(cx);
         let family = mono_font(cx);
-        let (_, line_h) = Self::cell_size(window, cx);
+        let (cell_w, line_h) = Self::cell_size(window, cx);
         let height = self.height(cx);
         let scale = tk.scale;
         // The layout's terminal box (`ui::layout`): the island's outline
@@ -884,16 +1040,27 @@ impl Render for TerminalPanel {
             .line_height(px(line_h))
             .text_color(hsla(palette.foreground))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, e, w, cx| {
+                    this.app_press(e, w, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, e, w, cx| {
+                    this.app_press(e, w, cx);
+                }),
+            )
             .on_mouse_move(cx.listener(Self::pointer_moved))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
-            .on_scroll(cx.listener(move |this, e: &ScrollEvent, _, cx| {
-                let dy = f32::from(e.delta.pixel_delta(px(line_h)).y);
-                let lines = (dy / line_h).round() as i32;
-                if lines != 0 {
-                    this.session.scroll(lines);
-                    cx.notify();
-                }
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::release))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::release))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::release))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::release))
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
+                this.wheel(e, line_h, w, cx);
             }))
             .child(
                 canvas(
@@ -919,7 +1086,7 @@ impl Render for TerminalPanel {
                     .test_support()
                     .h(px(line_h))
                     .whitespace_nowrap()
-                    .child(Self::render_line(spans, &palette, &family))
+                    .child(Self::render_line(i, spans, &palette, &family, cell_w))
                     .test_text(text.trim_end().to_string())
             }));
         let hide = div()

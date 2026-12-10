@@ -64,6 +64,37 @@ fn known_key(key: &str) -> bool {
     key.chars().count() == 1 || function || NAMED_KEYS.contains(&key)
 }
 
+/// US-layout punctuation keys and what they type with Shift
+/// (`US_KEY_BY_CODE`). The WebView records `event.key`, the typed
+/// character ("Shift+?"); GPUI reports the printed key ("/") with Shift.
+/// Digits keep their digit in both (`shortcutKeyIdentity`).
+const US_SHIFTED: &[(&str, &str)] = &[
+    ("`", "~"),
+    ("-", "_"),
+    ("=", "+"),
+    ("[", "{"),
+    ("]", "}"),
+    ("\\", "|"),
+    (";", ":"),
+    ("'", "\""),
+    (",", "<"),
+    (".", ">"),
+    ("/", "?"),
+];
+
+/// What `key` types with Shift on a US layout, for punctuation.
+pub fn us_shifted(key: &str) -> Option<&'static str> {
+    US_SHIFTED.iter().find(|(k, _)| *k == key).map(|(_, s)| *s)
+}
+
+/// The printed key a shifted punctuation character comes from.
+fn us_unshifted(typed: &str) -> Option<&'static str> {
+    US_SHIFTED
+        .iter()
+        .find(|(_, s)| *s == typed)
+        .map(|(k, _)| *k)
+}
+
 const MODIFIER_KEYS: &[&str] = &[
     "shift", "control", "ctrl", "alt", "platform", "cmd", "super", "function", "fn",
 ];
@@ -116,6 +147,10 @@ fn stroke_from(mods: &[&str], key: &str, webview: bool) -> Option<Stroke> {
             "esc" => "escape".to_string(),
             "del" => "delete".to_string(),
             "return" => "enter".to_string(),
+            // "Shift+?" is Shift on the "/" key, as GPUI reports it.
+            typed if s.shift => {
+                us_unshifted(typed).map_or_else(|| typed.to_string(), str::to_string)
+            }
             _ => lower,
         }
     } else {
@@ -749,6 +784,42 @@ mod tests {
         );
         assert_eq!(stroke_string(true, false, false, false, "control"), None);
         assert_eq!(stroke_string(false, false, true, false, "shift"), None);
+    }
+
+    /// TM review L2: the WebView records `event.key`, so Shift+/ persists
+    /// as "Shift+?" (shifted digits keep their digit). GPUI reports the
+    /// printed key ("/") with Shift, so the GPUI spelling keeps "shift-/",
+    /// which is what its keymap matches.
+    #[test]
+    fn shifted_punctuation_persists_as_the_typed_character() {
+        let keys = stroke_string(true, false, true, false, "/").unwrap();
+        assert_eq!(keys, "ctrl-shift-/");
+        assert_eq!(to_webview(&keys), "Ctrl+Shift+?");
+        assert_eq!(
+            from_webview("Ctrl+Shift+?").as_deref(),
+            Some("ctrl-shift-/")
+        );
+        for (gpui, webview) in [
+            ("shift-`", "Shift+~"),
+            ("shift--", "Shift+_"),
+            ("shift-=", "Shift++"),
+            ("shift-[", "Shift+{"),
+            ("shift-]", "Shift+}"),
+            ("shift-\\", "Shift+|"),
+            ("shift-;", "Shift+:"),
+            ("shift-'", "Shift+\""),
+            ("shift-,", "Shift+<"),
+            ("shift-.", "Shift+>"),
+            ("alt-shift-/ shift-/", "Alt+Shift+? Shift+?"),
+            ("shift-1", "Shift+1"),
+            ("ctrl-/", "Ctrl+/"),
+        ] {
+            assert_eq!(to_webview(gpui), webview, "{gpui}");
+            assert_eq!(from_webview(webview).as_deref(), Some(gpui), "{webview}");
+        }
+        // Overrides recorded in either app land on the same command.
+        let o = ov(&[("edit.copy", Some("Ctrl+Shift+?"))]);
+        assert_eq!(effective(&o, Copy).as_deref(), Some("ctrl-shift-/"));
     }
 
     #[test]

@@ -1328,11 +1328,6 @@ fn dropping_files_on_the_terminal_types_their_quoted_paths(cx: &mut TestAppConte
         grid,
         "drag-over keeps the grid"
     );
-    // The release lands after a press: the platform's bare Entered/Submit
-    // sequence loses its release in this harness whenever the terminal is
-    // open, for any drop target (residual TM-R1,
-    // `an_os_drop_reaches_the_pane_while_the_terminal_is_open`).
-    input(cx, &fx, mouse_down(over, 1));
     let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
     vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position: over });
     settle(cx, &fx);
@@ -1579,30 +1574,59 @@ fn line_editing_shortcuts_record_clear_reset_and_reach_the_shell(cx: &mut TestAp
     run_text(cx, &fx, "", "keep");
 }
 
-/// Residual TM-R1: the platform's own OS-drop sequence (Entered, then
-/// Submit) dropped on the files list copies in (`ui_workspace::
-/// a_drop_from_another_application_copies`), but once the terminal panel is
-/// open the Submit's release reaches no listener in this headless harness,
-/// for every target; already so at 8e473c688. Needs a check on a real
-/// compositor (coordinator) and, if it reproduces there, a gpui-fast fix
-/// (`fast::layers::input::before_dispatch` rebuilds stale layers on a
-/// release while the drag is held).
+/// TM review H2: an OS file drop right after a key press lands. GPUI
+/// leaves the window in keyboard modality for file-drop events, and hit
+/// tests then report nothing hovered, so the drop reached no target
+/// (`ui::os_drop`). The platform's own sequence (Entered, Pending,
+/// Submit) after typing, on every OS drop surface: the list background,
+/// a folder row and the terminal.
 #[gpui_kit::test]
-#[ignore = "TM-R1: OS drop releases are lost in the headless harness while the terminal is open"]
-fn an_os_drop_reaches_the_pane_while_the_terminal_is_open(cx: &mut TestAppContext) {
+fn an_os_drop_after_a_key_press_lands_on_every_drop_surface(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    open_terminal(cx, &fx);
-    let over = named_bounds(cx, &fx, "pane-1".into()).center();
     let outside = tempfile::tempdir().unwrap();
-    let ext = fs::canonicalize(outside.path()).unwrap().join("ext.txt");
-    fs::write(&ext, "x").unwrap();
-    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
-    vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
-        position: over,
-        paths: gpui_kit::ExternalPaths([ext.clone()].into_iter().collect()),
+    let outside = fs::canonicalize(outside.path()).unwrap();
+    let os_drop = |cx: &mut TestAppContext, at: Point<gpui_kit::Pixels>, file: &Path| {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        vcx.simulate_event(gpui_kit::FileDropEvent::Entered {
+            position: at,
+            paths: gpui_kit::ExternalPaths([file.to_path_buf()].into_iter().collect()),
+        });
+        vcx.simulate_event(gpui_kit::FileDropEvent::Pending { position: at });
+        vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position: at });
+        settle(cx, &fx);
+    };
+    // The list background, after typing in the files (type-ahead).
+    let a = outside.join("a.txt");
+    fs::write(&a, "a").unwrap();
+    focus_files(cx, &fx);
+    type_keys(cx, &fx, "s");
+    let pane = named_bounds(cx, &fx, "pane-1".into());
+    os_drop(cx, Point::new(pane.center().x, pane.bottom() - px(20.)), &a);
+    wait_until(cx, &fx, "the copy into the folder", |_| {
+        fx.root.join("a.txt").exists()
     });
-    vcx.simulate_event(gpui_kit::FileDropEvent::Submit { position: over });
-    wait_until(cx, &fx, "the copy", |_| fx.root.join("ext.txt").exists());
+    // A folder row.
+    let b = outside.join("b.txt");
+    fs::write(&b, "b").unwrap();
+    keys(cx, &fx, "escape");
+    let sub = named_bounds(cx, &fx, format!("entry-{}", s(&fx.root.join("sub")))).center();
+    os_drop(cx, sub, &b);
+    wait_until(cx, &fx, "the copy into sub", |_| {
+        fx.root.join("sub").join("b.txt").exists()
+    });
+    // The terminal, after typing in the shell.
+    open_terminal(cx, &fx);
+    type_keys(cx, &fx, "cat ");
+    let c = outside.join("c.txt");
+    fs::write(&c, "from-c\n").unwrap();
+    let grid = bounds(cx, &fx, "terminal-grid");
+    os_drop(cx, grid.center(), &c);
+    assert!(terminal_focused(cx, &fx));
+    run_text(cx, &fx, "", "from-c");
+    assert!(
+        !fx.root.join("c.txt").exists(),
+        "the terminal copies nothing"
+    );
 }
 
 /// Layout invariants for the panel this batch changed (selection runs, the
@@ -1653,4 +1677,187 @@ fn the_terminal_lines_stay_inside_the_grid(cx: &mut TestAppContext) {
             "{zoom}%: the drop outline covers the panel: {outline:?} in {panel:?}"
         );
     }
+}
+
+// ── Mouse reporting (TM review M2) ─────────────────────────────────────────
+
+/// Types `command` and waits until `marker` is painted on a row of its own.
+fn start_program(cx: &mut TestAppContext, fx: &Fixture, command: &str, marker: &str) {
+    let t = terminal(cx, fx).expect("terminal");
+    t.update(cx, |t, cx| t.type_text(&format!("{command}\r"), cx));
+    wait_until(cx, fx, marker, |cx| {
+        painted(cx, fx).iter().any(|l| l == marker)
+    });
+}
+
+fn shifted() -> gpui_kit::Modifiers {
+    gpui_kit::Modifiers {
+        shift: true,
+        ..Default::default()
+    }
+}
+
+/// xterm.js `CoreMouseService`: an application that enables mouse tracking
+/// (1000) with SGR reports (1006) hears a click as press and release at its
+/// 1-based cell, and no selection starts; Shift-drag still selects and
+/// sends nothing. The program reads the bytes raw from a real PTY.
+#[gpui_kit::test]
+fn an_application_tracking_the_mouse_hears_clicks_and_shift_drag_selects(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1000h\\033[?1006hARMED\\n'; \
+         x=$(dd bs=1 count=18 2>/dev/null | cat -v); \
+         printf '\\033[?1000l\\033[?1006l'; stty sane; echo \"got $x\"",
+        "ARMED",
+    );
+    let row = row_of(cx, &fx, "ARMED");
+    // Shift-drag over ARMED selects it, and the program hears nothing (its
+    // first bytes below are the click's).
+    let (from, to) = (cell(cx, &fx, row, 0, false), cell(cx, &fx, row, 4, true));
+    let shift_down = gpui_kit::MouseDownEvent {
+        button: gpui_kit::MouseButton::Left,
+        position: from,
+        modifiers: shifted(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    input(cx, &fx, shift_down.to_platform_input());
+    for _ in 0..2 {
+        let drag = gpui_kit::MouseMoveEvent {
+            position: to,
+            pressed_button: Some(gpui_kit::MouseButton::Left),
+            modifiers: shifted(),
+        };
+        input(cx, &fx, drag.to_platform_input());
+    }
+    input(cx, &fx, mouse_up(to, 1));
+    assert_eq!(selection(cx, &fx).as_deref(), Some("ARMED"));
+    // A click on row 0, column 2: SGR press and release at 3;1, and the
+    // click selects nothing.
+    let at = cell(cx, &fx, 0, 2, false);
+    input(cx, &fx, mouse_down(at, 1));
+    input(cx, &fx, mouse_up(at, 1));
+    assert_eq!(selection(cx, &fx), None, "the press went to the program");
+    wait_until(cx, &fx, "the reported click", |cx| {
+        painted(cx, &fx)
+            .iter()
+            .any(|l| l == "got ^[[<0;3;1M^[[<0;3;1m")
+    });
+}
+
+/// xterm.js's wheel in the alternate screen (vim, less, tmux without mouse
+/// tracking): one arrow key per wheel event, not the scrollback.
+#[gpui_kit::test]
+fn the_wheel_in_the_alternate_screen_sends_arrow_keys(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1049hALT\\n'; \
+         x=$(dd bs=1 count=6 2>/dev/null | cat -v); \
+         printf '\\033[?1049l'; stty sane; echo \"got $x\"",
+        "ALT",
+    );
+    let grid = bounds(cx, &fx, "terminal-grid");
+    for _ in 0..2 {
+        let up = gpui_kit::ScrollEvent {
+            position: grid.center(),
+            delta: gpui_kit::ScrollDelta::Lines(Point::new(0.0, 1.0)),
+            modifiers: Default::default(),
+            touch_phase: gpui_kit::TouchPhase::Moved,
+            source: Default::default(),
+        };
+        input(cx, &fx, up.to_platform_input());
+    }
+    wait_until(cx, &fx, "two arrow keys", |cx| {
+        painted(cx, &fx).iter().any(|l| l == "got ^[[A^[[A")
+    });
+}
+
+/// TM review L1: a wide character (CJK, emoji) paints across exactly two
+/// cells and the columns after it stay on the grid, so the pointer's cell
+/// is the painted one: a drag from 中 to b selects "中文b".
+#[gpui_kit::test]
+fn wide_characters_paint_two_cells_and_select_by_cell(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    // a=0, 中=1-2, 文=3-4, b=5, 😀=6-7, c=8
+    run_text(
+        cx,
+        &fx,
+        "printf 'a\\344\\270\\255\\346\\226\\207b\\360\\237\\230\\200c\\n'",
+        "a中文b😀c",
+    );
+    let row = row_of(cx, &fx, "a中文b😀c");
+    let line = cx
+        .update_window(fx.handle, |_, w, _| w.find(("terminal-line", row)).bounds())
+        .unwrap();
+    let (cw, _) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            ui::terminal::TerminalPanel::cell_size(w, cx)
+        })
+        .unwrap();
+    // "c" runs on with the row's trailing blanks, so only its start counts.
+    for (col, cols) in [
+        (0, Some(1)),
+        (1, Some(2)),
+        (3, Some(2)),
+        (5, Some(1)),
+        (6, Some(2)),
+        (8, None),
+    ] {
+        let id = format!("terminal-run-{row}-{col}");
+        let run = named_bounds(cx, &fx, id.clone());
+        let x = f32::from(run.origin.x - line.origin.x);
+        assert!(
+            (x - cw * col as f32).abs() < 0.5,
+            "{id} starts at {x}, not column {col}"
+        );
+        let width = f32::from(run.size.width);
+        if let Some(cols) = cols {
+            assert!(
+                (width - cw * cols as f32).abs() < 0.5,
+                "{id} is {width} wide, not {cols} cells"
+            );
+        }
+    }
+    let from = cell(cx, &fx, row, 1, false);
+    input(cx, &fx, mouse_down(from, 1));
+    let to = cell(cx, &fx, row, 5, true);
+    for _ in 0..2 {
+        input(cx, &fx, mouse_move(to));
+    }
+    input(cx, &fx, mouse_up(to, 1));
+    assert_eq!(selection(cx, &fx).as_deref(), Some("中文b"));
+}
+
+/// TM review L4 (xterm.js `hasSelection`): a drag over blank cells is a
+/// selection, so Ctrl+C copies it (empty text) and clears it rather than
+/// interrupting the line being typed.
+#[gpui_kit::test]
+fn ctrl_c_on_a_blank_selection_copies_it_and_keeps_the_line(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    let t = terminal(cx, &fx).expect("terminal");
+    t.update(cx, |t, cx| t.type_text("echo kept", cx));
+    wait_until(cx, &fx, "the typed line", |cx| {
+        painted(cx, &fx).iter().any(|l| l == "READY> echo kept")
+    });
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into())));
+    let last = t.read_with(cx, |t, _| t.grid_size().rows as usize) - 1;
+    let from = cell(cx, &fx, last, 2, false);
+    let to = cell(cx, &fx, last, 8, true);
+    input(cx, &fx, mouse_down(from, 1));
+    for _ in 0..2 {
+        input(cx, &fx, mouse_move(to));
+    }
+    input(cx, &fx, mouse_up(to, 1));
+    keys(cx, &fx, "ctrl-c");
+    assert_ne!(clipboard_text(cx).as_deref(), Some("before"), "copied");
+    assert_eq!(selection(cx, &fx), None, "cleared");
+    run_text(cx, &fx, "", "kept");
 }

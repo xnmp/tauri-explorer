@@ -330,9 +330,24 @@ pub fn line_editing(
                 .get(action.id)
                 .and_then(|b| keybindings::from_webview(b))
                 .and_then(|keys| keybindings::parse(&keys))
-                .is_some_and(|steps| steps.len() == 1 && steps[0] == stroke)
+                .is_some_and(|steps| steps.len() == 1 && webview_matches(&steps[0], &stroke))
         })
         .map(|action| action.sequence)
+}
+
+/// `matchesShortcut`: a "Ctrl" binding fires on exactly one of Ctrl or Cmd
+/// (the recorder writes Cmd as "Ctrl"); an explicit Meta/Cmd needs Cmd,
+/// with Ctrl exactly as written; neither refuses both. Shift, Alt and the
+/// key match exactly.
+fn webview_matches(binding: &Stroke, press: &Stroke) -> bool {
+    let primary = if binding.cmd {
+        press.cmd && press.ctrl == binding.ctrl
+    } else if binding.ctrl {
+        press.ctrl != press.cmd
+    } else {
+        !press.ctrl && !press.cmd
+    };
+    primary && binding.shift == press.shift && binding.alt == press.alt && binding.key == press.key
 }
 
 /// What a key pressed while recording a line-editing binding does
@@ -362,10 +377,39 @@ pub fn record_line_key(press: &KeyPress<'_>) -> LineRecord {
     if plain && matches!(press.key, "backspace" | "delete") {
         return LineRecord::Clear;
     }
-    match keybindings::stroke_string(press.ctrl, press.alt, press.shift, press.cmd, press.key) {
-        Some(keys) => LineRecord::Bind(keybindings::to_webview(&keys)),
+    match webview_press(press) {
+        Some(binding) => LineRecord::Bind(binding),
         None => LineRecord::Continue,
     }
+}
+
+/// `eventToShortcutString`: Cmd is "Ctrl", both are "Ctrl+Meta", in the
+/// order Ctrl, Meta, Shift, Alt, then the key as it persists.
+fn webview_press(press: &KeyPress<'_>) -> Option<String> {
+    // The key alone in GPUI spelling, with Shift for an upper-case letter,
+    // spelled as the WebView persists it ("Shift+?", "Left").
+    let key = keybindings::stroke_string(false, false, press.shift, false, press.key)?;
+    let shown = keybindings::to_webview(&key);
+    let shift = key.starts_with("shift-");
+    let key = if shift {
+        shown.strip_prefix("Shift+").unwrap_or(&shown)
+    } else {
+        &shown
+    };
+    let primary = press.ctrl || press.cmd;
+    let parts = [
+        (primary, "Ctrl"),
+        (press.ctrl && press.cmd, "Meta"),
+        (shift, "Shift"),
+        (press.alt, "Alt"),
+    ];
+    let mut out: Vec<&str> = parts
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, m)| *m)
+        .collect();
+    out.push(key);
+    Some(out.join("+"))
 }
 
 /// A stored binding as the recorder button shows it (`formatShortcut`).
@@ -755,6 +799,98 @@ mod tests {
         assert_eq!(line_editing(&ctrl_shift_k, &user), Some(&b"\x0b"[..]));
         assert_eq!(line_binding_label("Alt+Left"), "Alt+\u{2190}");
         assert_eq!(line_binding_label("Ctrl+Bogus"), "Ctrl+Bogus");
+    }
+
+    /// TM review M1: the WebView records Cmd as "Ctrl" (both as
+    /// "Ctrl+Meta"), in the order Ctrl, Meta, Shift, Alt, and a "Ctrl"
+    /// binding fires on exactly one of Ctrl or Cmd, so one settings.json
+    /// works in both apps.
+    #[test]
+    fn cmd_records_and_fires_as_the_webviews_ctrl() {
+        let cmd_left = KeyPress {
+            cmd: true,
+            ..press("left")
+        };
+        let ctrl_left = KeyPress {
+            ctrl: true,
+            ..press("left")
+        };
+        let both = KeyPress {
+            ctrl: true,
+            ..cmd_left
+        };
+        assert_eq!(
+            record_line_key(&cmd_left),
+            LineRecord::Bind("Ctrl+Left".into())
+        );
+        assert_eq!(
+            record_line_key(&both),
+            LineRecord::Bind("Ctrl+Meta+Left".into())
+        );
+        let all = KeyPress {
+            ctrl: true,
+            cmd: true,
+            shift: true,
+            alt: true,
+            ..press("k")
+        };
+        assert_eq!(
+            record_line_key(&all),
+            LineRecord::Bind("Ctrl+Meta+Shift+Alt+K".into())
+        );
+        let bound = |b: &str| -> BTreeMap<String, String> {
+            [("beginningOfLine".to_string(), b.to_string())].into()
+        };
+        let fires = |p: &KeyPress<'_>, b: &str| line_editing(p, &bound(b)).is_some();
+        // A macOS Cmd+Left fires a stored "Ctrl+Left", through the whole
+        // key path; so does Ctrl+Left, but not both held.
+        assert_eq!(
+            key_action(
+                &cmd_left,
+                Modes::default(),
+                true,
+                false,
+                &bound("Ctrl+Left")
+            ),
+            KeyAction::Write(b"\x01".to_vec())
+        );
+        assert!(fires(&ctrl_left, "Ctrl+Left"));
+        assert!(!fires(&both, "Ctrl+Left"));
+        assert!(!fires(&press("left"), "Ctrl+Left"));
+        // An explicit Meta needs Cmd, with Ctrl exactly as written.
+        assert!(fires(&both, "Ctrl+Meta+Left"));
+        assert!(!fires(&cmd_left, "Ctrl+Meta+Left"));
+        assert!(fires(&cmd_left, "Meta+Left"));
+        assert!(fires(&cmd_left, "Cmd+Left"));
+        assert!(!fires(&both, "Meta+Left"));
+        assert!(!fires(&ctrl_left, "Meta+Left"));
+        // A binding without Ctrl or Meta refuses either.
+        assert!(!fires(&cmd_left, "Left"));
+        assert!(fires(&press("left"), "Left"));
+    }
+
+    /// TM review L2: Shift+/ records as "Shift+?" like the WebView's
+    /// `event.key`, and that binding fires on Shift+/.
+    #[test]
+    fn shifted_punctuation_records_as_the_typed_character() {
+        let shift_slash = KeyPress {
+            shift: true,
+            ..press("/")
+        };
+        let LineRecord::Bind(b) = record_line_key(&shift_slash) else {
+            panic!("bound");
+        };
+        assert_eq!(b, "Shift+?");
+        let user: BTreeMap<String, String> = [("killLineForward".to_string(), b)].into();
+        assert_eq!(line_editing(&shift_slash, &user), Some(&b"\x0b"[..]));
+        let shift_one = KeyPress {
+            shift: true,
+            ..press("1")
+        };
+        assert_eq!(
+            record_line_key(&shift_one),
+            LineRecord::Bind("Shift+1".into())
+        );
     }
 
     /// #374, #403: the primary clipboard modifier + C copies only with a

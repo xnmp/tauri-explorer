@@ -267,8 +267,12 @@ scene("dialog-delete-multi", "Multiple delete confirmation",
 scene("dialog-conflict", "Paste conflict prompt",
       steps=select("An even") + [("key", "Return"), ("wait", 1.5)] + select("summary")
       + [("key", "ctrl+c"), ("wait", 0.5), ("key", "ctrl+alt+Up"), ("wait", 1.5)]
-      + select("Quarterly") + [("key", "Return"), ("wait", 1.5), ("key", "ctrl+v"), ("wait", 2.0)],
-      final_wait=1.0,
+      + select("Quarterly") + [("key", "Return"), ("wait", 1.5), ("key", "ctrl+v"), ("wait", 2.0),
+                               # The modal's entrance animation and any hover state under the
+                               # pointer must be over before the stability probe: park the
+                               # pointer on the empty top edge, then wait the animation out.
+                               ("pointer", "move", 5, 5), ("wait", 2.0)],
+      final_wait=3.0,
       notes="ConflictDialog.svelte: caution triangle beside the title, the name in bold, the "
             "Source/Existing comparison, Replace and Skip, Cancel focused on its own row.")
 
@@ -561,9 +565,9 @@ scene("context-menu-zoom-edge", "Menu clamped at the bottom-right edge, 120%",
       notes="The menu kept 12px inside the right and bottom edges of the window.")
 scene("context-menu-submenu-flip", "View submenu flipped left and up, 120%",
       settings=ZOOM120, steps=view("tiles") + [("pointer", "move", "1200", "520", "click", "right"),
-                                               ("wait", 1.0)] + [("key", "Down")] * 5
-      + [("key", "Right"), ("wait", 0.8)],
-      notes="The List submenu (five Downs from Paste reach List) opens left of its row "
+                                               ("wait", 1.0), ("pointer", "move", 1300, 804), ("wait", 1.0)],
+      notes="The List submenu (hover the List row, which the WebView's 2026-12-10-235159 capture "
+            "shows at (1300, 804); its submenus open on hover only, not on Right) opens left of its row "
             "(1200 + menu + 200*1.2 passes 8*1.2 inside the right edge) and upward, its bottom "
             "6px below the row's (the menu's bottom + 280*1.2 passes the window).")
 

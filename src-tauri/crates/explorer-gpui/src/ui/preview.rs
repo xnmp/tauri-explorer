@@ -213,8 +213,13 @@ impl PreviewView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         // A closed preview shows nothing: the SVG worker forgets it.
         let owner = cx.entity_id().as_u64();
-        cx.on_release(move |_, cx| picture::released(owner, cx))
-            .detach();
+        cx.on_release(move |this: &mut Self, cx| {
+            picture::released(owner, cx);
+            let math = AppState::get(cx).math.clone();
+            this.math.release(&math, cx);
+            this.release_html_page(cx);
+        })
+        .detach();
         Self {
             state: PreviewState::default(),
             load_task: None,
@@ -379,11 +384,15 @@ impl PreviewView {
         let shows = subject
             .as_ref()
             // The helper's documents: a picture, a PDF's pages, a Markdown
-            // file's formulas. Their jobs stop once it is not shown.
+            // file's formulas, an HTML page. Their jobs stop once it is
+            // not shown.
             .filter(|s| {
                 matches!(
                     s.kind(),
-                    PreviewKind::Image | PreviewKind::Pdf | PreviewKind::Markdown
+                    PreviewKind::Image
+                        | PreviewKind::Pdf
+                        | PreviewKind::Markdown
+                        | PreviewKind::Html
                 )
             })
             .map(|s| s.path.clone());
@@ -401,6 +410,12 @@ impl PreviewView {
             // video stops and its decoders are killed now, not at the next
             // draw, which a hidden preview never gets.
             self.video = None;
+        }
+        let other_file = self.state.subject().map(|s| &s.path) != subject.as_ref().map(|s| &s.path);
+        if other_file || subject.is_none() {
+            // As the HTML page's tiles go (a rewrite of the same file keeps
+            // them under the new page until it lands).
+            self.release_html_page(cx);
         }
         if changed {
             // Each picture opens at fit.
@@ -1735,6 +1750,9 @@ impl PreviewView {
         // New content drops the last one's math job, killing its child.
         let math_cache = AppState::get(cx).math.clone();
         self.math.sync(self.generation, &math_cache);
+        // What it let go of leaves the atlas now, whatever is shown next
+        // (PV-a-R2).
+        math_cache.drop_retired(window, cx);
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
@@ -1807,7 +1825,7 @@ impl PreviewView {
                     .selectable(true)
                     .into_any_element();
                 let path = self.subject().map(|s| s.path.clone());
-                self.render_html(path, view, tk, window, cx)
+                self.render_html(path, source, view, tk, window, cx)
             }
             PreviewContent::Pdf { path } => self.render_pdf(path, tk, window, cx),
             PreviewContent::Video { path } => self.render_video(path, tk, window, cx),

@@ -53,6 +53,21 @@ fn fixture_with(
     files: &[(String, String)],
     configure: impl FnOnce(&mut AppState),
 ) -> Fixture {
+    fixture_deadline(
+        cx,
+        files,
+        explorer_gpui::model::svg_worker::DEADLINE,
+        configure,
+    )
+}
+
+/// [`fixture_with`], the helper's children killed past `deadline`.
+fn fixture_deadline(
+    cx: &mut TestAppContext,
+    files: &[(String, String)],
+    deadline: Duration,
+    configure: impl FnOnce(&mut AppState),
+) -> Fixture {
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
@@ -72,7 +87,7 @@ fn fixture_with(
         state.home = start.clone();
         state.watcher = Rc::new(ManualWatcher::default());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
-        state.svg = Arc::new(SvgWorker::new(Some(helper)));
+        state.svg = Arc::new(SvgWorker::with_deadline(Some(helper), deadline));
         configure(&mut state);
         ui::init(state, cx);
         cx.set_reduce_motion(true);
@@ -731,4 +746,92 @@ fn one_formula_that_crashes_the_helper_fails_alone(cx: &mut TestAppContext) {
     assert_eq!(shown.len(), 3);
     assert!(drawn(&shown[0]) && drawn(&shown[1]), "{shown:?}");
     assert!(matches!(shown[2].state, State::Failed(_)), "{shown:?}");
+}
+
+/// PV-a-R3: hung formulas cost the Document lane a bounded number of
+/// deadlines. After the batch times out each formula is sent alone (no
+/// bisection: two hung formulas of eight cost five deadlines bisected),
+/// so the formulas that do typeset still draw and only the hung ones fail.
+#[gpui_kit::test]
+fn hung_formulas_cost_one_deadline_each_not_a_bisection(cx: &mut TestAppContext) {
+    use explorer_gpui::model::svg_worker::Outcome;
+    let mut document = counted("hung", 6);
+    for i in 6..8 {
+        document.push_str(&format!(
+            "Formula {i}: $y_{i} \\text{{te-fault:count:hung}}\\text{{te-fault:hang}}$.\n\n"
+        ));
+    }
+    let fx = fixture_deadline(
+        cx,
+        &[("m.md".into(), document)],
+        Duration::from_millis(800),
+        |_| {},
+    );
+    open(cx, &fx, "m");
+    let shown = math(cx, &fx);
+    assert_eq!(shown.len(), 8);
+    assert!(shown[..6].iter().all(drawn), "{shown:?}");
+    assert!(
+        shown[6..]
+            .iter()
+            .all(|s| matches!(s.state, State::Failed(_))),
+        "{shown:?}"
+    );
+    let timeouts = cx.read(|cx| {
+        AppState::get(cx)
+            .svg
+            .outcomes()
+            .iter()
+            .filter(|o| **o == Outcome::TimedOut)
+            .count()
+    });
+    assert_eq!(timeouts, 3, "the batch, then each hung formula once");
+    assert_eq!(started(&fx, "hung"), 9, "one batch, then eight alone");
+}
+
+/// PV-a-R2: the pictures a math document held that the shared cache does
+/// not (here it keeps one formula) leave GPUI's atlas as soon as another,
+/// non-math file shows, and when the preview itself is released.
+#[gpui_kit::test]
+fn a_math_documents_pictures_leave_the_atlas_when_it_goes(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::preview::math::MathCache;
+    let cache = Arc::new(MathCache::new(1, 1 << 30));
+    let fx = fixture_with(
+        cx,
+        &[
+            ("m-math.md".into(), counted("left", 3)),
+            ("n-next.txt".into(), "plain".into()),
+            ("o-more.md".into(), counted("released", 3)),
+        ],
+        {
+            let cache = cache.clone();
+            move |s| s.math = cache
+        },
+    );
+    open(cx, &fx, "m");
+    assert!(math(cx, &fx).iter().all(drawn));
+    assert_eq!(cache.dropped_count(), 0);
+    keys(cx, &fx, "down");
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), vec!["n-next.txt"]);
+    assert_eq!(cache.retired_count(), 0, "nothing waits for a math file");
+    let left = cache.dropped_count();
+    assert!(
+        left >= 2,
+        "the two uncached pictures left the atlas: {left}"
+    );
+    keys(cx, &fx, "down");
+    settle(cx, &fx);
+    assert!(math(cx, &fx).iter().all(drawn));
+    let Fixture { ws, handle, .. } = fx;
+    drop(ws);
+    cx.update_window(handle, |_, w, _| w.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cache.retired_count(), 0);
+    assert!(
+        cache.dropped_count() >= left + 2,
+        "a released preview's pictures left the atlas: {}",
+        cache.dropped_count()
+    );
 }

@@ -141,7 +141,9 @@ scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=sele
 scene("preview-markdown-math", "Preview pane: Markdown math", settings=PREVIEW, steps=select("math"), final_wait=3.0,
       notes="markdown-math.spec.ts: KaTeX inline and display formulas; prices and code stay text.")
 scene("preview-html", "Preview pane: HTML at Fit", settings=PREVIEW, steps=select("page"), final_wait=2.0,
-      notes="html-preview.spec.ts: the zoom bar over a white page laid out 1280px wide and scaled to fit.")
+      notes="html-preview.spec.ts: the zoom bar over the page laid out 1280px wide with its "
+            "stylesheet (slate body, white card, teal h1, three cards a row) and scaled to fit; "
+            "the script never turns it red (LB:html-preview-r1).")
 scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select("word_c"), final_wait=2.0)
 scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"), final_wait=2.0)
 
@@ -199,7 +201,8 @@ VIDEO = "Parity video clips"  # fixtures.VIDEO_NAME
 scene("preview-video", "Preview pane: video, paused on its first frame", path=VIDEO,
       settings=PREVIEW, steps=select("clip"), final_wait=3.0,
       notes="video-preview.spec.ts: the red first frame fitted in the stage, the badge, "
-            "the controls row (play, time, seek bar, speaker, fullscreen).")
+            "the controls row (play, time, seek bar, speaker, fullscreen); the seek bar's "
+            "20px white thumb on a 4px track (PV-b-P2).")
 scene("preview-video-fullscreen", "Video preview, fullscreen", path=VIDEO, settings=PREVIEW,
       steps=select("clip") + [("wait", 2.0), ("click_preview", "left"), ("wait", 2.0)],
       final_wait=3.0,
@@ -211,7 +214,8 @@ scene("preview-video-narrow", "Video preview at the 160px minimum, 150%", path=V
       notes="preview-containment.spec.ts (#972): the controls wrap; play and seek stay inside.")
 scene("preview-video-unsupported", "Video preview: a file it cannot play", path=VIDEO,
       settings=PREVIEW, steps=select("broken"), final_wait=3.0,
-      notes="The unsupported message with Download and Open externally, and the badge.")
+      notes="The unsupported message with borderless Download and Open externally, centred "
+            "in the full-height stage over the controls (PV-b-P1), and the badge.")
 scene("tiles-video", "Tiles over videos and audio", path=VIDEO, steps=view("tiles"), final_wait=4.0,
       notes="video-indicators.spec.ts (#823): the clip's frame with the video badge, the broken "
             "video's icon with the badge, the FLAC's cover art without one.")
@@ -421,6 +425,20 @@ for _mode in ("details", "list"):
               steps=view(_mode) + [("key", "ctrl+shift+n"), ("wait", 0.8)],
               notes="LB:inline-new-folder-row-layout: the editor row has a real row's height, 48px icon "
                     "box and name start; the typed text starts where a row's name does.")
+# A:181 (batch PV-a2): the rename box in every view, as F2 opens it on a
+# short name, then with a long draft typed over the selected stem.
+for _mode in ("details", "list", "tiles"):
+    scene(f"rename-{_mode}", f"Inline rename, {_mode.title()} view",
+          steps=view(_mode) + select("notes") + [("key", "F2"), ("wait", 0.8)],
+          notes="A:181: Details/List an opaque box hugging the name (32-340px), its text where the "
+                "name's was; Tiles a box centred 2px above the name, 64-200px.")
+    scene(f"rename-long-{_mode}", f"Inline rename with a long draft, {_mode.title()} view",
+          steps=view(_mode) + select("notes") + [("key", "F2"), ("wait", 0.6),
+                 ("type", "a renamed draft long enough to run past the name column and wrap"),
+                 ("wait", 0.8)],
+          notes="A:181: Details/List the box capped at 340px over the next columns, rows unmoved; "
+                "Tiles 200px wide, wrapped and grown in height over the tiles below, which keep "
+                "their places.")
 scene("new-folder-tiles", "Inline new folder, Tiles view",
       steps=view("tiles") + [("key", "ctrl+shift+n"), ("wait", 0.8)],
       notes="DV-TC-1: the create tile in the first cell, untinted (the tile surface's .tile-item "

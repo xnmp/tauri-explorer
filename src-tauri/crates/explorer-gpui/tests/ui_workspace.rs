@@ -294,6 +294,132 @@ fn a_busy_folder_is_rescanned_at_most_every_two_seconds(cx: &mut TestAppContext)
 /// A change during a rescan that is still listing is not lost: it leaves
 /// one pending rescan, which runs after the first lands and the minimum
 /// interval passes (`7abe389c5`; listings here take 1 s of fake time).
+/// A folder is watched before it is read, as the WebView's
+/// `resolve_observed_directory_for_pane` (`dir_listing.rs`; `pane-watch.ts`
+/// holds what arrives meanwhile): a file made after the read but before
+/// the listing lands is announced, and a rescan after it lists it (PV-a2
+/// review round 2).
+#[gpui_kit::test]
+fn a_change_while_a_folder_is_first_read_is_picked_up(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_millis(1000));
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    // alpha has been read and its listing is on its way.
+    fs::write(alpha.join("late.log"), "x").unwrap();
+    assert_eq!(
+        fx.watcher.changed(&alpha),
+        1,
+        "alpha is watched while it is read"
+    );
+    // The debounce lapses while the first read is still landing: it waits.
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(800));
+    settle(cx, &fx);
+    let first = names(cx, &fx);
+    assert!(
+        first.is_empty(),
+        "the first read landed with what it read: {first:?}"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    assert_eq!(names(cx, &fx), vec!["late.log".to_string()]);
+}
+
+/// A folder's watch registers on the blocking pool, never the UI thread
+/// (as the WebView awaits `observe_directory`): while it hangs (a hung
+/// NFS, sshfs or SMB mount) the window still answers, a navigation away
+/// works, and the late registration is dropped when it lands (PV-a2
+/// review round 3).
+#[gpui_kit::test]
+fn a_hung_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (alpha, beta) = (fx.root.join("alpha"), fx.root.join("beta"));
+    fs::write(beta.join("b.txt"), "b").unwrap();
+    fx.watcher.stall(&alpha);
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert_eq!(pane(cx, &fx, |st| st.path().to_string()), s(&alpha));
+    assert!(
+        pane(cx, &fx, |st| st.is_loading()),
+        "alpha waits for its watch"
+    );
+    // Back to the root, and into beta, while alpha's registration hangs.
+    keys(cx, &fx, "ctrl-alt-left");
+    assert_eq!(pane(cx, &fx, |st| st.path().to_string()), s(&fx.root));
+    select(cx, &fx, "b");
+    keys(cx, &fx, "enter");
+    assert_eq!(names(cx, &fx), vec!["b.txt".to_string()]);
+    assert_eq!(fx.watcher.live(&beta), 1, "beta is watched");
+    fx.watcher.release(&alpha);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(
+        fx.watcher.live(&alpha),
+        0,
+        "the late registration is dropped"
+    );
+    assert_eq!(fx.watcher.live(&beta), 1);
+    assert_eq!(names(cx, &fx), vec!["b.txt".to_string()]);
+}
+
+/// The folder is read once its watch has registered, so a file made while
+/// the registration runs is listed.
+#[gpui_kit::test]
+fn a_file_made_while_the_watch_registers_is_listed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fx.watcher.stall(&alpha);
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    fs::write(alpha.join("early.log"), "x").unwrap();
+    assert_eq!(fx.watcher.changed(&alpha), 0, "not registered yet");
+    fx.watcher.release(&alpha);
+    settle(cx, &fx);
+    assert_eq!(names(cx, &fx), vec!["early.log".to_string()]);
+    assert_eq!(fx.watcher.changed(&alpha), 1, "watched once registered");
+}
+
+/// A refused registration still lists the folder, and the next load of it
+/// tries again.
+#[gpui_kit::test]
+fn a_refused_watch_is_tried_again_on_the_next_load(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("a.txt"), "a").unwrap();
+    fx.watcher.refuse(&alpha, true);
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert_eq!(names(cx, &fx), vec!["a.txt".to_string()]);
+    assert_eq!(fx.watcher.live(&alpha), 0);
+    fx.watcher.refuse(&alpha, false);
+    keys(cx, &fx, "f5");
+    assert_eq!(fx.watcher.live(&alpha), 1, "F5 registered it");
+}
+
+/// A folder that stays quiet while it is first read is read once
+/// (`directory-listing-handoff.spec.ts`, "uses one foreground scan").
+#[gpui_kit::test]
+fn a_quiet_folder_is_read_once(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_millis(1000));
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert!(pane(cx, &fx, |st| st.is_loading()), "alpha is being read");
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    for _ in 0..3 {
+        assert!(
+            !pane(cx, &fx, |st| st.is_loading()),
+            "no second read follows"
+        );
+        cx.executor().advance_clock(Duration::from_millis(500));
+        settle(cx, &fx);
+    }
+}
+
 #[gpui_kit::test]
 fn a_change_during_a_slow_rescan_is_picked_up_after_it(cx: &mut TestAppContext) {
     let fx = fixture(cx);

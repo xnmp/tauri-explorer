@@ -58,3 +58,38 @@ Review follow-up (2026-12-06):
 Process note: revert checks must restore from a backup copy, never with
 `git checkout -- <file>`. Checkout throws away the uncommitted fix along
 with the temporary revert.
+
+## Watch before the first read (PV-a2 review round 2)
+
+The pane used to read a folder and register its watch only once the
+listing had landed. A file made between the read and the registration was
+in neither, and nothing ever listed it. The WebView observes first and
+scans second (`resolve_observed_directory_for_pane` in `dir_listing.rs`;
+`pane-watch.ts` holds changes that arrive meanwhile). The pane now does
+the same: `load` registers the watch (a no-op when that folder is already
+watched) before it spawns the scan. A change heard while any load runs
+waits for it, because a scheduled rescan does not start while the pane is
+loading. Once the listing lands, `serve_held_changes` rescans. A quiet
+folder is read once. The tests are in `tests/ui_workspace.rs`:
+`a_change_while_a_folder_is_first_read_is_picked_up` and
+`a_quiet_folder_is_read_once`.
+
+Round 3 moved the registration off the UI thread. A watch registration
+runs `stat`, then inotify or ReadDirectoryChangesW, and a hung NFS, sshfs,
+autofs or SMB mount blocks it. Registering inside `load` therefore froze
+the window, where before only the scan stalled. The WebView awaits
+`observe_directory` instead.
+
+- **The registration.** `DirWatcher::registration` returns the work for
+  the blocking pool. The load task awaits it, starts listening, then
+  starts the read.
+- **A newer load.** A later load replaces that task, so a registration
+  that lands late is dropped together with its guard.
+- **A refused registration.** The folder is still listed, and the next
+  load tries the registration again.
+- **The Recycle Bin.** It holds no watch (`load_bin`).
+
+Tests: `a_hung_watch_registration_leaves_the_window_working`,
+`a_file_made_while_the_watch_registers_is_listed`,
+`a_refused_watch_is_tried_again_on_the_next_load` (`tests/ui_workspace.rs`)
+and `the_bin_lets_go_of_the_folders_watch` (`tests/ui_trash.rs`).

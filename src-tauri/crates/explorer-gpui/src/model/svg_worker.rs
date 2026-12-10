@@ -35,7 +35,7 @@ use crate::model::picture::NoPicture;
 use crate::model::svg_raster::{self, Helper, Malformed};
 
 type Answer = Box<dyn Any + Send>;
-type Reply = oneshot::Sender<Result<Answer, NoPicture>>;
+type Reply = oneshot::Sender<Result<Answer, Outcome>>;
 
 /// The helper's queues: at most one child runs in each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +280,18 @@ impl SvgWorker {
         path: Option<String>,
         exchange: E,
     ) -> impl Future<Output = Result<E::Answer, NoPicture>> + Send + 'static {
+        let job = self.run_reporting(path, exchange);
+        async move { job.await.map_err(|_| NoPicture) }
+    }
+
+    /// [`run`](Self::run), telling how a job without an answer ended: a
+    /// caller that retries a batch treats a child killed at the deadline
+    /// differently from one that crashed (`ui::preview::math`).
+    pub fn run_reporting<E: Exchange>(
+        &self,
+        path: Option<String>,
+        exchange: E,
+    ) -> impl Future<Output = Result<E::Answer, Outcome>> + Send + 'static {
         let (reply, answer) = oneshot::channel();
         let lane = exchange.lane();
         let start = {
@@ -304,16 +316,16 @@ impl SvgWorker {
                 queue.driving = false;
                 for job in std::mem::take(&mut queue.jobs) {
                     state.settle(job.path, Outcome::NotStarted);
-                    let _ = job.reply.send(Err(NoPicture));
+                    let _ = job.reply.send(Err(Outcome::NotStarted));
                 }
             }
         }
         async move {
-            let answer = answer.await.unwrap_or(Err(NoPicture))?;
+            let answer = answer.await.unwrap_or(Err(Outcome::Superseded))?;
             answer
                 .downcast::<E::Answer>()
                 .map(|a| *a)
-                .map_err(|_| NoPicture)
+                .map_err(|_| Outcome::Failed)
         }
     }
 
@@ -393,7 +405,7 @@ fn drive(shared: &Shared, lane: Lane) {
         state.lanes[lane.index()].child = None;
         state.settle(path, outcome);
         drop(state);
-        let _ = reply.send(frame);
+        let _ = reply.send(frame.map_err(|_| outcome));
     }
 }
 
@@ -412,7 +424,7 @@ fn next(shared: &Shared, lane: Lane) -> Option<Job> {
         }
         if job.path.as_deref().is_some_and(|p| state.superseded(p)) {
             state.settle(job.path, Outcome::Superseded);
-            let _ = job.reply.send(Err(NoPicture));
+            let _ = job.reply.send(Err(Outcome::Superseded));
             continue;
         }
         return Some(job);

@@ -14,6 +14,8 @@ pub mod git_graph;
 pub mod git_graph_ops;
 pub mod git_network;
 pub mod github;
+pub mod html_parse;
+pub mod html_raster;
 pub mod image_crop;
 pub mod image_jobs;
 pub mod jobs;
@@ -38,6 +40,7 @@ pub mod plugins;
 pub mod preview;
 pub mod quick_open;
 pub mod recovery;
+pub mod save_dialog;
 pub mod settings_file;
 /// One shell per profile (W-R1); Linux only, like the Tauri shell's.
 #[cfg(target_os = "linux")]

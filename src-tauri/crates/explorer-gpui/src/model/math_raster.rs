@@ -33,6 +33,10 @@ pub const MAX_SIDE: u32 = 4096;
 pub const MAX_PX_PER_EM: f32 = 256.0;
 /// The longest error message kept.
 const MAX_MESSAGE: usize = 256;
+/// The child's answer for a formula drawn past the request's decode
+/// budget ([`render`]): not the formula's fault, so the shell shows it as
+/// too large to display, never as KaTeX's red error (PV-a-R1).
+pub const PAST_BUDGET: &str = "past the document's math budget";
 
 /// One formula to typeset.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -402,7 +406,7 @@ pub fn render(request: &Request) -> Vec<Typeset> {
             let (w, h) = drawn.frame.buffer().dimensions();
             budget = budget
                 .checked_sub(w as u64 * h as u64 * RGBA)
-                .ok_or("past the document's math budget")?;
+                .ok_or(PAST_BUDGET)?;
             Ok(drawn)
         })
         .collect()
@@ -574,6 +578,22 @@ mod tests {
             one.unwrap_err(),
             "KaTeX parse error: \\tag works only in display equations"
         );
+    }
+
+    /// PV-a-R1: formulas past the request's decode budget come back as
+    /// [`PAST_BUDGET`] (which the shell shows as too large to display), and
+    /// those before it still draw.
+    #[test]
+    fn formulas_past_the_requests_budget_are_marked_past_it() {
+        // 50em squares at 80px an em: 4000px a side, 64 MB each; the
+        // budget (256 MB) holds four.
+        let request = Request {
+            px_per_em: 80.0,
+            ..request(&[(r"\rule{50em}{50em}", false); 5])
+        };
+        let answers = render(&request);
+        assert!(answers[..4].iter().all(Result::is_ok));
+        assert_eq!(answers[4].as_ref().unwrap_err(), PAST_BUDGET);
     }
 
     #[test]

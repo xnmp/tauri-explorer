@@ -309,11 +309,11 @@ impl PaneView {
             .cursor_pointer()
             .hover(|d| d.bg(tk.c(|t| t.hover)))
             .child(icon)
-            .children(
-                self.edit_input
-                    .as_ref()
-                    .map(|(input, _)| div().w_full().child(self.editor(input, cx))),
-            )
+            .children(self.edit_input.as_ref().map(|(field, _)| {
+                div()
+                    .w_full()
+                    .child(self.editor(field, super::EditPlacement::InFlow, cx))
+            }))
             .children(error.map(|e| Self::create_error(e, tk)));
         div()
             .relative()
@@ -343,9 +343,15 @@ impl PaneView {
             .and_then(|sides| sides.get(&texts.path))
             .copied();
         let label: AnyElement = if editing {
+            // The name's own block stays (the tile keeps its height); the
+            // box floats over it (A:181).
+            let label_width =
+                tile_width * tk.scale - 2.0 * f32::from(tk.px(self.state.tile_layout.inset_x));
             self.edit_input
                 .as_ref()
-                .map(|(i, _)| self.editor(i, cx))
+                .map(|(field, _)| {
+                    self.editor(field, super::EditPlacement::Tile { label_width }, cx)
+                })
                 .unwrap_or_else(|| div().into_any_element())
         } else {
             // `.name-tiles`: two lines at most, broken as the WebView breaks
@@ -619,7 +625,14 @@ impl PaneView {
         let watch =
             crate::ui::scrollbar::gutter_watch(rows.is_scrollable(), move || rows.is_scrollable());
         crate::ui::scrollbar::with_vertical(
-            div().size_full().child(list).child(watch),
+            div()
+                .size_full()
+                .relative()
+                // The rows' viewport (the list clips its rows there too).
+                .overflow_hidden()
+                .child(self.scroller_probe())
+                .child(list)
+                .child(watch),
             "tiles-vbar",
             &self.rows_scroll,
             tk,
@@ -731,6 +744,7 @@ impl PaneView {
                     .relative()
                     .w_full()
                     .h(tk.px(total + 2.0 * GRID_TOP))
+                    .child(self.scroller_probe())
                     .children(children),
             );
         crate::ui::scrollbar::with_vertical(panels, "tiles-vbar", &self.peek.tiles_scroll, tk)

@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::video_player::{Probe, VideoStream};
+use explorer_gpui::model::save_dialog::{PortalAnswer, SaveDialog, SavePortal, SaveRequest};
 use explorer_gpui::model::video::testing::{FakeDecoder, FakeMedia, FakeSink, ManualClock};
 use explorer_gpui::model::video::ProbeError;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -137,8 +138,17 @@ fn fixture_with(
         clock,
         launched,
     };
-    settle(cx, &fx);
-    fx
+    // The start folder listed and watched: on the platform's blocking
+    // threads, its listing (and so its watch) lands in real time, and a
+    // change announced before it would go unheard.
+    for _ in 0..500 {
+        settle(cx, &fx);
+        if fx.watcher.live(&fx.root) > 0 {
+            return fx;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the start folder was never watched");
 }
 
 /// Runs the scheduler and draws until the preview and its player are idle
@@ -536,6 +546,114 @@ fn the_seek_bar_seeks_where_it_is_pressed(cx: &mut TestAppContext) {
     assert_eq!(focused(cx, &fx), Some(Control::Seek));
 }
 
+/// PV-b-P2: the seek thumb is the 20px circle WebKitGTK draws (the range
+/// box's height), whole inside the bar at both ends and centred on the
+/// position between them.
+#[gpui_kit::test]
+fn the_seek_thumb_is_a_20px_circle_at_the_position(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "cl");
+    let bar = bounds(cx, &fx, "video-seek");
+    let thumb = bounds(cx, &fx, "video-seek-thumb");
+    let side = bar.size.height;
+    assert!(
+        (thumb.size.width - side).abs() < px(0.5) && (thumb.size.height - side).abs() < px(0.5),
+        "a thumb as tall as the 20px range: {thumb:?} in {bar:?}"
+    );
+    assert!(
+        (thumb.left() - bar.left()).abs() < px(0.5),
+        "at 0:00 it starts the bar"
+    );
+    assert!((thumb.center().y - bar.center().y).abs() < px(0.5));
+    // Halfway: centred on the bar.
+    with_window(cx, &fx, |w, cx| {
+        w.click_at(
+            "video-seek",
+            point(bar.size.width / 2., bar.size.height / 2.),
+            cx,
+        )
+    });
+    settle(cx, &fx);
+    let at = video(cx, &fx, |v| v.position());
+    let thumb = bounds(cx, &fx, "video-seek-thumb");
+    let travel = f32::from(bar.size.width - side);
+    let expected = bar.left() + side / 2. + px(travel * (at / 6.0) as f32);
+    assert!(
+        (thumb.center().x - expected).abs() < px(1.),
+        "{thumb:?} at {at}s of 6 along {bar:?}"
+    );
+    // The end: whole inside the bar's right edge.
+    keys(cx, &fx, "end");
+    let thumb = bounds(cx, &fx, "video-seek-thumb");
+    assert!(
+        (thumb.right() - bar.right()).abs() < px(0.5),
+        "{thumb:?} ends {bar:?}"
+    );
+}
+
+/// PV-b-R2: the buttons' hover titles name their keys and follow the
+/// player (`title`); the tooltip itself is the coordinator's
+/// real-compositor check (GPUI's test platform shows none).
+#[gpui_kit::test]
+fn the_buttons_name_their_keys_in_hover_titles(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    let title = |cx: &mut TestAppContext, c| video(cx, &fx, |v| v.title(c));
+    assert_eq!(title(cx, Control::Play), Some("Play (Space)"));
+    assert_eq!(title(cx, Control::Speaker), Some("Mute (M)"));
+    assert_eq!(title(cx, Control::Fullscreen), Some("Fullscreen (F)"));
+    assert_eq!(title(cx, Control::Seek), None, "ranges have none");
+    click(cx, &fx, "video-play");
+    assert_eq!(title(cx, Control::Play), Some("Pause (Space)"));
+    click(cx, &fx, "video-speaker");
+    assert_eq!(title(cx, Control::Speaker), Some("Unmute (M)"));
+}
+
+/// PV-b-R2: the volume popup fades in and out over 120ms ease-out
+/// (`.volume-popup`'s opacity transition), and appears and goes at once
+/// under reduced motion.
+#[gpui_kit::test]
+fn the_volume_popup_fades_in_and_out_over_120ms(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    open(cx, &fx, "ta");
+    let opacity = |cx: &mut TestAppContext| video(cx, &fx, |v| v.volume_popup_opacity());
+    input(cx, &fx, moved(point(px(5.), px(5.))));
+    hover(cx, &fx, "video-speaker");
+    assert!(video(cx, &fx, |v| v.volume_open()));
+    assert_eq!(opacity(cx), 0.0, "it starts transparent");
+    assert!(exists(cx, &fx, "video-volume-popup"), "but there to hover");
+    fx.clock.advance(0.06);
+    settle(cx, &fx);
+    let half = opacity(cx);
+    assert!(
+        half > 0.5 && half < 1.0,
+        "ease-out, ahead of linear: {half}"
+    );
+    assert!(exists(cx, &fx, "video-volume-popup"));
+    fx.clock.advance(0.07);
+    settle(cx, &fx);
+    assert_eq!(opacity(cx), 1.0);
+    // Leaving fades it out; it stays drawn until it is gone.
+    input(cx, &fx, moved(point(px(5.), px(5.))));
+    assert!(!video(cx, &fx, |v| v.volume_open()));
+    assert!(exists(cx, &fx, "video-volume-popup"), "still fading");
+    fx.clock.advance(0.06);
+    settle(cx, &fx);
+    let out = opacity(cx);
+    assert!(out > 0.0 && out < 0.5, "{out}");
+    fx.clock.advance(0.07);
+    settle(cx, &fx);
+    assert_eq!(opacity(cx), 0.0);
+    assert!(!exists(cx, &fx, "video-volume-popup"));
+    // Reduced motion: no transition either way.
+    cx.update(|cx| cx.set_reduce_motion(true));
+    hover(cx, &fx, "video-speaker");
+    assert_eq!(opacity(cx), 1.0);
+    input(cx, &fx, moved(point(px(5.), px(5.))));
+    assert!(!exists(cx, &fx, "video-volume-popup"));
+}
+
 // ── Click and fullscreen (#1926, #2010) ──────────────────────────────────
 
 /// Docked, a click on the picture enters fullscreen without playing; in
@@ -679,8 +797,35 @@ fn leaving_a_video_stops_its_probe(cx: &mut TestAppContext) {
         "slow.webm",
         FakeMedia::colors(probe(320, 180, false)).slow_probe(),
     );
-    fx.watcher.changed(&fx.root);
+    assert_eq!(
+        fx.watcher.changed(&fx.root),
+        1,
+        "the folder's watch hears it"
+    );
+    // Its refresh runs on the platform's blocking threads too: typing
+    // before it lists the file would select another.
+    let row = format!(
+        "entry-{}",
+        explorer_gpui::domain::wire::to_wire(&fx.root.join("slow.webm"))
+    );
+    for _ in 0..500 {
+        settle(cx, &fx);
+        if exists(cx, &fx, row.clone()) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     select(cx, &fx, "sl");
+    let selected: Vec<String> = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .selected_entries()
+            .into_iter()
+            .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
+            .collect()
+    });
+    assert_eq!(selected, ["slow.webm"]);
     // Shown, without waiting for the probe.
     cx.simulate_keystrokes(fx.handle, "space");
     cx.run_until_parked();
@@ -822,11 +967,12 @@ fn the_speaker_and_its_slider_set_the_sound(cx: &mut TestAppContext) {
     );
     assert!((f32::from(popup.center().x - speaker.center().x)).abs() < 1.);
     let slider = bounds(cx, &fx, "video-volume");
-    // Press near the slider's bottom: almost silent.
+    // Press near the slider's bottom, just above where the 20px thumb's
+    // centre stops: almost silent.
     with_window(cx, &fx, |w, cx| {
         w.click_at(
             "video-volume",
-            point(slider.size.width / 2., slider.size.height - px(8.)),
+            point(slider.size.width / 2., slider.size.height - px(14.)),
             cx,
         )
     });
@@ -959,6 +1105,125 @@ fn unplayable_videos_explain_and_offer_download_and_open(cx: &mut TestAppContext
     );
     assert!(!exists(cx, &fx, "video-download"), "nothing to download");
     assert!(exists(cx, &fx, "video-open"));
+}
+
+/// A titled save dialog that answers from a queue, recording what it was
+/// asked.
+#[derive(Default)]
+struct FakePortal {
+    answers: Mutex<std::collections::VecDeque<anyhow::Result<PortalAnswer>>>,
+    asked: Mutex<Vec<SaveRequest>>,
+}
+
+impl SavePortal for FakePortal {
+    fn ask(
+        &self,
+        request: &SaveRequest,
+        _: &gpui_kit::Window,
+    ) -> futures::future::LocalBoxFuture<'static, anyhow::Result<PortalAnswer>> {
+        self.asked.lock().unwrap().push(request.clone());
+        let answer = self.answers.lock().unwrap().pop_front().expect("an answer");
+        Box::pin(async move { answer })
+    }
+}
+
+/// PV-b-R3: the titled dialog asks "Save a copy of video"; dismissing it
+/// cancels, a failure of the dialog itself (the portal's "other"
+/// response, no portal) falls back to GPUI's prompt, and a chosen
+/// `file://` location is saved to.
+#[gpui_kit::test]
+fn the_titled_save_dialog_cancels_falls_back_and_saves(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "br");
+    let portal = Arc::new(FakePortal::default());
+    cx.update(|cx| {
+        cx.global_mut::<AppState>().save_dialog = SaveDialog::Titled(portal.clone());
+    });
+    let answer = |a: anyhow::Result<PortalAnswer>| portal.answers.lock().unwrap().push_back(a);
+    let saved = |cx: &mut TestAppContext, target: &Path| {
+        for _ in 0..200 {
+            settle(cx, &fx);
+            if target.exists() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    };
+
+    answer(Ok(PortalAnswer::Cancelled));
+    click(cx, &fx, "video-download");
+    settle(cx, &fx);
+    assert!(
+        !cx.did_prompt_for_new_path(),
+        "dismissed: nothing else asks"
+    );
+    assert_eq!(video(cx, &fx, |v| v.save_error().map(String::from)), None);
+    {
+        let asked = portal.asked.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].title, "Save a copy of video");
+        assert_eq!(asked[0].name, "broken.webm");
+        assert_eq!(asked[0].directory, fx.root);
+    }
+
+    answer(Err(anyhow::anyhow!("the portal answered: other")));
+    click(cx, &fx, "video-download");
+    settle(cx, &fx);
+    assert!(cx.did_prompt_for_new_path(), "a failed dialog falls back");
+    let fallback = fx.root.join("fallback-copy.webm");
+    let chosen = fallback.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    assert!(saved(cx, &fallback), "saved where GPUI's prompt chose");
+    assert_eq!(fs::read(&fallback).unwrap(), CLIP);
+
+    let target = fx.root.join("titled copy.webm");
+    answer(Ok(PortalAnswer::Chosen(
+        url::Url::from_file_path(&target).unwrap().to_string(),
+    )));
+    click(cx, &fx, "video-download");
+    assert!(saved(cx, &target), "saved where the portal chose");
+    assert_eq!(fs::read(&target).unwrap(), CLIP);
+    assert!(!cx.did_prompt_for_new_path());
+
+    answer(Ok(PortalAnswer::Chosen(
+        "https://example.invalid/x.webm".into(),
+    )));
+    click(cx, &fx, "video-download");
+    settle(cx, &fx);
+    let error = video(cx, &fx, |v| v.save_error().map(String::from)).unwrap();
+    assert!(error.contains("not a local file"), "{error}");
+    assert_eq!(portal.asked.lock().unwrap().len(), 4);
+}
+
+/// PV-b-P1: an unsupported video keeps the stage's full height above the
+/// controls (`.video-stage { flex: 1 }`), its message and buttons centred
+/// in it (`.video-message`), and the buttons are the player's borderless
+/// ones (the pixel check holds their look).
+#[gpui_kit::test]
+fn an_unsupported_video_centres_its_message_in_a_full_height_stage(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx, "br");
+    let pane = bounds(cx, &fx, "preview-pane");
+    let stage = bounds(cx, &fx, "video-stage");
+    let controls = bounds(cx, &fx, "video-controls");
+    assert!(
+        (stage.bottom() - controls.top()).abs() < px(1.),
+        "the controls sit under the stage: {stage:?} {controls:?}"
+    );
+    assert!(
+        stage.size.height > pane.size.height * 0.4,
+        "the stage keeps the player's height, not its message's: {stage:?} in {pane:?}"
+    );
+    let text = bounds(cx, &fx, "video-message-text");
+    let last = bounds(cx, &fx, "video-open");
+    let above = text.top() - stage.top();
+    let below = stage.bottom() - last.bottom();
+    assert!(
+        (above - below).abs() < px(2.),
+        "centred: {above:?} above, {below:?} below in {stage:?}"
+    );
+    assert!(above > px(40.), "not at the top: {above:?}");
 }
 
 /// Without a decoder (no ffmpeg), every video is unsupported.

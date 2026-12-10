@@ -1651,3 +1651,42 @@ fn the_tab_rename_input_holds_its_layout_invariants(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// `WindowTabMenu.svelte` closes on `blur` and `resize`, never when the
+/// window takes the keyboard. GPUI runs its bounds observers on every
+/// activation change too, and on Wayland a right press on a window without
+/// the keyboard is followed by `wl_keyboard.enter`: the menu that press
+/// opened must survive it. A real resize and a blur still close it.
+#[gpui_kit::test]
+fn the_tab_menu_survives_the_window_taking_focus(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let active = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| w.is_window_active())
+            .unwrap()
+    };
+    assert!(!active(cx), "a headless window starts without the keyboard");
+    let at = tab(cx, &fx, 0).center();
+    right_click_at(cx, &fx, at);
+    assert!(find(cx, &fx, "tab-menu").is_some(), "the tab menu");
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    settle(cx, &fx);
+    assert!(active(cx));
+    assert!(
+        find(cx, &fx, "tab-menu").is_some(),
+        "the window taking the keyboard is not a resize"
+    );
+
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1100.), px(720.)));
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-menu").is_none(), "a resize closes it");
+
+    let at = tab(cx, &fx, 0).center();
+    right_click_at(cx, &fx, at);
+    assert!(find(cx, &fx, "tab-menu").is_some());
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-menu").is_none(), "a blur closes it");
+}

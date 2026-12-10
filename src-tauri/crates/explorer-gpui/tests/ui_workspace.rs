@@ -4420,6 +4420,32 @@ fn list_and_tiles_always_sort_by_name(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx), ["beta", "alpha", "zeta.md", "notes.txt"]);
 }
 
+/// The history popup closes on a resize, not when the window takes the
+/// keyboard: GPUI runs its bounds observers on every activation change,
+/// and on Wayland the right press that opened it can bring the keyboard in.
+#[gpui_kit::test]
+fn the_history_menu_survives_the_window_taking_focus(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = s(&fx.root.join("alpha"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&alpha, cx));
+    settle(cx, &fx);
+    assert!(!with_window(cx, &fx, |w, _| w.is_window_active()));
+    with_window(cx, &fx, |w, cx| w.right_click("back", cx));
+    settle(cx, &fx);
+    assert!(fx.ws.read_with(cx, |ws, _| ws.history_menu_open()));
+    with_window(cx, &fx, |w, _| w.activate_window());
+    settle(cx, &fx);
+    assert!(with_window(cx, &fx, |w, _| w.is_window_active()));
+    assert!(
+        fx.ws.read_with(cx, |ws, _| ws.history_menu_open()),
+        "the window taking the keyboard is not a resize"
+    );
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(900.), px(600.)));
+    settle(cx, &fx);
+    assert!(!fx.ws.read_with(cx, |ws, _| ws.history_menu_open()));
+}
+
 /// `windows-fixes.spec.ts`: right-clicking Back lists the pane's whole
 /// history newest first with the current slot checked; a row jumps there
 /// and the history keeps its slots (`NavigationHistoryMenu.svelte`).

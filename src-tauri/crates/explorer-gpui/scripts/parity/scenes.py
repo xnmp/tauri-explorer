@@ -661,7 +661,14 @@ scene("sidebar-row-menu", "Sidebar: a Bookmarks row's menu", settings=KIT_B,
 # The Recycle Bin rows' menu has no scene: the private trash is empty and a
 # scene must not change the fixture (`tests/ui_trash.rs` covers it). The
 # empty bin's background menu needs no entries (KIT-B-R1).
+# Disabled (HARNESS-T1): the apps list every mount's topdir trash
+# (/tmp/.Trash-$UID, a cloud mount's), not only the sandbox's, so this scene
+# showed the user's real trashed files and a misplaced click could restore or
+# delete them. Re-enable once the apps run in a mount namespace that hides them.
 scene("bin-background-menu", "Recycle Bin: background menu", settings=KIT_B,
+      webview=None, gpui=None,
+      why_webview="Disabled until the harness isolates the trash (HARNESS-T1).",
+      why_gpui="Disabled until the harness isolates the trash (HARNESS-T1).",
       steps=palette("Open Recycle Bin") + [("wait", 1.0),
                                            ("pointer", "move", "1000", "600", "click", "right"),
                                            ("wait", 1.0)],

@@ -14,7 +14,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -29,32 +29,6 @@ use gpui_kit::{
     WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
-
-/// The private XDG homes every test in this binary shares (see
-/// `tests/ui_trash.rs`), set before any test touches the platform.
-fn data_home() -> &'static Path {
-    static HOME: OnceLock<PathBuf> = OnceLock::new();
-    HOME.get_or_init(|| {
-        let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-history");
-        for stale in fs::read_dir(&base).into_iter().flatten().flatten() {
-            if !Path::new("/proc").join(stale.file_name()).exists() {
-                let _ = fs::remove_dir_all(stale.path());
-            }
-        }
-        let dir = base.join(std::process::id().to_string());
-        let _ = fs::remove_dir_all(&dir);
-        for (var, sub) in [
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_CACHE_HOME", "cache"),
-        ] {
-            let path = dir.join(sub);
-            fs::create_dir_all(&path).unwrap();
-            std::env::set_var(var, &path);
-        }
-        fs::canonicalize(dir.join("data")).unwrap()
-    })
-}
 
 struct Fixture {
     _dir: TempDir,
@@ -87,14 +61,11 @@ fn open_workspace(
     })
 }
 
-/// root/{alpha/, beta/, a.md, notes.txt, zeta.md}, on the data home's
-/// filesystem so its trash is the home trash.
+/// root/{alpha/, beta/, a.md, notes.txt, zeta.md}. The shared sandbox
+/// (`tests/common/sandbox.rs`) keeps it on the private data home's
+/// filesystem, so its trash is the private home trash.
 fn fixture(cx: &mut TestAppContext) -> Fixture {
-    let home = data_home();
-    let dir = tempfile::Builder::new()
-        .prefix("files")
-        .tempdir_in(home.parent().unwrap())
-        .unwrap();
+    let dir = tempfile::Builder::new().prefix("files").tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
     fs::create_dir(root.join("beta")).unwrap();

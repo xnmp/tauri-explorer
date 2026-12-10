@@ -1362,45 +1362,18 @@ fn the_action_surfaces_lay_out_cleanly(cx: &mut TestAppContext) {
 #[cfg(target_os = "linux")]
 mod trash {
     use super::*;
-    use std::sync::OnceLock;
-
-    /// A private data home under Cargo's scratch dir, set before anything
-    /// touches the platform trash (as `tests/ui_trash.rs`).
-    fn data_home() -> &'static Path {
-        static HOME: OnceLock<PathBuf> = OnceLock::new();
-        HOME.get_or_init(|| {
-            let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ui-scm-trash");
-            for stale in fs::read_dir(&base).into_iter().flatten().flatten() {
-                if !Path::new("/proc").join(stale.file_name()).exists() {
-                    let _ = fs::remove_dir_all(stale.path());
-                }
-            }
-            let dir = base.join(std::process::id().to_string());
-            let _ = fs::remove_dir_all(&dir);
-            for (var, sub) in [
-                ("XDG_DATA_HOME", "data"),
-                ("XDG_CONFIG_HOME", "config"),
-                ("XDG_CACHE_HOME", "cache"),
-            ] {
-                let path = dir.join(sub);
-                fs::create_dir_all(&path).unwrap();
-                std::env::set_var(var, &path);
-            }
-            fs::canonicalize(dir.join("data")).unwrap()
-        })
-    }
 
     /// "Move to Trash" sends an untracked file to the trash, not the void.
     #[gpui_kit::test]
     fn trash_moves_an_untracked_file_to_the_trash(cx: &mut TestAppContext) {
-        let home = data_home();
-        // The repository on the trash's filesystem, so the home trash takes it.
-        let (dir, root) = repo_in(tempfile::tempdir_in(home.parent().unwrap()).unwrap());
+        // The shared sandbox keeps the repository on the private data home's
+        // filesystem, so the private home trash takes it.
+        let (dir, root) = repo_in(tempfile::tempdir().unwrap());
         let fx = open(cx, dir, root, |_| {});
         click(cx, &fx, "scm-trash-untracked-notes.txt");
         // The platform names trashed files `<name>.tauri-<id>`.
         let trashed = || {
-            fs::read_dir(home.join("Trash/files"))
+            fs::read_dir(common::sandbox::home_trash().join("files"))
                 .into_iter()
                 .flatten()
                 .flatten()
@@ -1421,6 +1394,7 @@ mod trash {
         let trashed = trashed().expect("notes.txt in the trash");
         assert_eq!(fs::read_to_string(&trashed).unwrap(), "notes\n");
         assert!(!fx.root.join("notes.txt").exists());
+        common::sandbox::assert_trashed_privately(&fx.root);
         settle(cx, &fx);
         assert!(!has_row(cx, &fx, "untracked", "notes.txt"));
         assert_eq!(

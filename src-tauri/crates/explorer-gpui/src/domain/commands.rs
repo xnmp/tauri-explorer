@@ -1286,6 +1286,8 @@ pub struct Availability {
     /// The `folderPeek` setting: its column flow sizes itself, so the
     /// classic List's column count is not offered.
     pub folder_peek: bool,
+    /// The active pane's folder is a bookmark (`bookmarksStore.hasBookmark`).
+    pub bookmarked: bool,
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
@@ -1357,6 +1359,11 @@ pub fn available(id: CommandId, ctx: Availability) -> bool {
         ctx.peek_enabled
     } else if id == CommandId::CropImage {
         ctx.crop_target
+    } else if id == CommandId::BookmarkCurrent {
+        // `bookmarks.addCurrent`: only a folder that is not one yet.
+        !ctx.bookmarked
+    } else if id == CommandId::RemoveCurrentBookmark {
+        ctx.bookmarked
     } else {
         true
     }
@@ -1783,6 +1790,19 @@ mod tests {
 
     /// `view.setListColumns` `when: !settingsStore.folderPeek`; the tile
     /// size picker is always offered.
+    #[test]
+    fn the_bookmark_commands_follow_whether_the_folder_is_one() {
+        let plain = Availability::default();
+        let marked = Availability {
+            bookmarked: true,
+            ..plain
+        };
+        assert!(available(CommandId::BookmarkCurrent, plain));
+        assert!(!available(CommandId::RemoveCurrentBookmark, plain));
+        assert!(!available(CommandId::BookmarkCurrent, marked));
+        assert!(available(CommandId::RemoveCurrentBookmark, marked));
+    }
+
     #[test]
     fn the_list_column_count_is_offered_only_without_folder_peek() {
         let classic = Availability::default();

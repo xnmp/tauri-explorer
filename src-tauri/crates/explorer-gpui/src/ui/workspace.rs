@@ -1867,6 +1867,7 @@ impl WorkspaceView {
             crop_target: self.crop_target(cx).is_some(),
             translucency_available: AppState::get(cx).platform_material.is_some(),
             folder_peek: AppState::get(cx).settings.folder_peek,
+            bookmarked: AppState::get(cx).store.is_bookmarked(pane.state.path()),
         }
     }
 

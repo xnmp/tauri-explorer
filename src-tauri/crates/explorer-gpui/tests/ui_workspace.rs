@@ -2052,6 +2052,30 @@ fn tab_leaves_the_theme_and_option_pickers(cx: &mut TestAppContext) {
     }
 }
 
+/// FP review round 2, finding 3 (the `when` audit): "Bookmark Current
+/// Folder" is offered only while the folder is not bookmarked and "Remove
+/// Current Bookmark" only while it is (`general-commands.ts`
+/// `bookmarks.addCurrent` / `bookmarks.removeCurrent`).
+#[gpui_kit::test]
+fn the_bookmark_commands_follow_whether_the_folder_is_bookmarked(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let offered = |cx: &mut TestAppContext| {
+        keys(cx, &fx, "ctrl-shift-p");
+        type_text(cx, &fx, "bookmark");
+        let rows = quick_open_labels(cx, &fx);
+        keys(cx, &fx, "escape");
+        (
+            rows.iter().any(|r| r == "Bookmark Current Folder"),
+            rows.iter().any(|r| r == "Remove Current Bookmark"),
+        )
+    };
+    assert_eq!(offered(cx), (true, false), "not bookmarked");
+    run(cx, &fx, CommandId::BookmarkCurrent);
+    assert_eq!(offered(cx), (false, true), "bookmarked");
+    run(cx, &fx, CommandId::RemoveCurrentBookmark);
+    assert_eq!(offered(cx), (true, false), "removed again");
+}
+
 #[gpui_kit::test]
 fn sidebar_system_folders_and_bookmarks_navigate(cx: &mut TestAppContext) {
     let fx = fixture(cx);

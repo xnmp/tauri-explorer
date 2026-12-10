@@ -249,7 +249,7 @@ fn escape_and_the_backdrop_dismiss_and_focus_returns(cx: &mut TestAppContext) {
 fn window_commands_wait_while_a_dialog_is_open(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open_delete(cx, &fx, &file("a.txt"), false);
-    cx.dispatch_action(fx.handle, Run(CommandId::CommandPalette));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::CommandPalette));
     settle(cx, &fx);
     assert!(
         fx.ws.read_with(cx, |ws, _| ws.picker().is_none()),

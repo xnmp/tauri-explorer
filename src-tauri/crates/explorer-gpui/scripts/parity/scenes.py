@@ -291,6 +291,17 @@ scene("quick-open-empty", "Quick Open, empty prompt", steps=[("key", "ctrl+p"), 
       notes="PX2-N19 / TXT-R3: nothing typed: the 'Search files...' placeholder in --text-tertiary, "
             "the magnifier, the 51.375px header, and the RECENT rows or the "
             "'Start typing to search files...' hint (.no-results.hint, --text-tertiary).")
+# Batch PICK2: the recent list cleared through the palette's "Clear Recent
+# Files" (KEYS-R2) so the empty prompt's hint shows (PQO-R3), and the
+# palette's ON/OFF toggle badges (PQO-R2).
+scene("quick-open-no-recents", "Quick Open, no recent entries",
+      steps=palette("Clear Recent Files") + [("key", "ctrl+p"), ("wait", 1.5)],
+      notes="PQO-R3: nothing typed and no recents: the 'Start typing to search files...' hint "
+            "(.no-results.hint) in --text-tertiary, not --text-secondary.")
+scene("palette-toggles", "Command palette, toggle commands",
+      steps=[("key", "ctrl+shift+p"), ("wait", 0.8), ("type", "toggle"), ("wait", 1.0)],
+      notes="PQO-R2: each toggle's ON/OFF pill after its label (10px bold, pill radius; ON accent-tinted, "
+            "OFF on --subtle-fill-tertiary with a --control-stroke edge; translucent white on the selected row).")
 scene("settings", "Settings dialog", steps=[("key", "ctrl+comma"), ("wait", 1.5)])
 scene("cheatsheet", "Shortcut cheatsheet", steps=[("key", "ctrl+slash"), ("wait", 1.0)])
 scene("scm", "Source Control panel", path="explorer-demo-repo",

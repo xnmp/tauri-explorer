@@ -379,7 +379,7 @@ impl TerminalPanel {
                 .any(|steps| steps.len() == 1 && steps[0] == *stroke)
         };
         match self.router.route(&press, core_bound, &toggles) {
-            Route::Command(id) => window.dispatch_action(Box::new(Run(id)), cx),
+            Route::Command(id) => window.dispatch_action(Box::new(Run::keys(id)), cx),
             Route::Swallow => {}
             Route::Terminal => {
                 let mac = cfg!(target_os = "macos");

@@ -1157,7 +1157,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:069 | tab strip stays mounted while hosting controls. | RULE | HONOURED-TESTED | Show Window Controls setting (2026-12-07); `domain::titlebar::show_tab_strip(count, renameable, row_held_open)`; `tests/ui_chrome.rs` `the_title_row_shows_only_when_the_strip_has_something_to_show`. |
 | A:070 | bare drive letter normalizes to root. | RULE | FEATURE-NOT-PORTED | domain/paths.rs is Unix-only; no Windows path handling. |
 | A:071 | feat/sidebar-removable-drives: Platform-specific volume enumeration | RULE | HONOURED-UNTESTED | Fixed (#2022, 2026-12-06): enumeration is explorer-platform `files::drives` (Linux mountinfo, macOS /Volumes, Windows drives; platform-tested). Shell renders removable and cloud groups (ui/sidebar.rs drive_rows_follow_the_platform_list_and_offer_to_mount_unmounted_volumes). |
-| A:072 | stationary pointer does not change selection. | RULE | HONOURED-UNTESTED | picker.rs:~310 rows use on_click only, no hover-select, so cannot occur. |
+| A:072 | stationary pointer does not change selection. | RULE | HONOURED-TESTED | batch PICK2: hover selects only past `domain::pointer_intent`'s grace and dead zone (`Picker::hover_row`); ui_chrome::palette_hover_selects_only_after_a_deliberate_move, ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only |
 | A:073 | chore/drop-macos-intel-build: Dropped macos-13 Release Matrix Cell | N/A-INFRA | - | GitHub Actions release matrix. |
 | A:074 | fix/ci-rollup-optional-deps: CI Rollup Optional Deps Fail on Non-Linux Runners | N/A-INFRA | - | bun/rollup JS CI plumbing. |
 | A:075 | fix/test-setup-stub-node25: Node 25 Native localStorage Breaks Test Stub | N/A-INFRA | - | vitest harness. |
@@ -1784,7 +1784,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `fe0b0db92` | fix(release): unbreak macOS + Linux release builds | N/A-INFRA | - | Release pipeline. |
 | `d86ee831c` | fix(ci): satisfy clippy 1.96 unnecessary_sort_by in search.rs | N/A-INFRA | - | Lint-only change. |
 | `a8fea62a9` | fix(tiles): comfortable floating rename box instead of cramped two-line scroll | N/A-WEBVIEW | - | CSS layout of rename input. |
-| `b3d087495` | re-render under stationary cursor must not steal selection. | RULE | HONOURED-UNTESTED | picker.rs rows only on_click (picker.rs:324), no hover-select; new query resets selected=0 (picker.rs:124). |
+| `b3d087495` | re-render under stationary cursor must not steal selection. | RULE | HONOURED-TESTED | batch PICK2: typing and each backend snapshot reset the pointer intent; keyboard-scrolled rows under a still pointer do not select; ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only, ui_chrome::palette_hover_selects_only_after_a_deliberate_move |
 | `09f5cf017` | fix(build): align tauri crate (2.11.0) with @tauri-apps/api 2.11 | N/A-INFRA | - | Dependency alignment. |
 | `8575bd8ad` | settings Esc clears filter then closes; each pane owns its menu (pane.rs:1753). | RULE | HONOURED-TESTED | tests/ui_settings.rs:257 the_palette_command_opens_settings_and_escape_clears_the_filter_then_closes |
 | `a185f4ef8` | dismissing conflict dialog = Cancel, never silent overwrite. | RULE | HONOURED-TESTED | tests/ui_workspace.rs:455 a_cut_keeps_only_unmoved_items_and_dismissing_the_prompt_cancels |
@@ -1822,7 +1822,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `53a7fe301` | fix: use global esbuild override instead of invalid $esbuild syntax | N/A-INFRA | - | Dependency config. |
 | `324611c8c` | fix: resolve esbuild version mismatch between vite and tsx | N/A-INFRA | - | Dependency config. |
 | `b9d580ede` | fix: improve active tab prominence with accent border and dimmed inactive tabs | N/A-WEBVIEW | - | CSS visual styling. |
-| `9482140ed` | opening picker must not move selection from pointer. | RULE | HONOURED-UNTESTED | picker.rs has no hover handlers (click only, picker.rs:324); selected starts 0 (picker.rs:124). |
+| `9482140ed` | opening picker must not move selection from pointer. | RULE | HONOURED-TESTED | batch PICK2: the intent is armed at open with the 150ms grace; ui_chrome::palette_hover_selects_only_after_a_deliberate_move |
 | `d4ec62d0a` | fix: shift large folder icon back panel left for better proportions | N/A-WEBVIEW | - | SVG/CSS icon styling. |
 | `db9a30d6b` | fix: SCM panel appears to the left of miller columns island | N/A-WEBVIEW | - | CSS/Svelte layout of WebView chrome |
 | `98d3b7c76` | fix: improve inactive tab visibility and active tab contrast | N/A-WEBVIEW | - | CSS/Svelte layout of WebView chrome |
@@ -1917,7 +1917,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `ef6adef7d` | fix: correct marquee selection hit-test at non-100% zoom | N/A-WEBVIEW | - | CSS zoom coordinate math |
 | `fdb3c7d82` | fix: correct marquee hit-test coordinate math at non-100% zoom | N/A-WEBVIEW | - | CSS zoom coordinate math |
 | `bdf660cc0` | fix: scope activity-bar tab queries to the sidebar tablist (#59) | N/A-INFRA | - | No product behaviour |
-| `55913e428` | picker selection must not follow stationary pointer. | RULE | HONOURED-UNTESTED | picker.rs:324 rows only have on_click, no hover-select, so cannot jump. |
+| `55913e428` | picker selection must not follow stationary pointer. | RULE | HONOURED-TESTED | batch PICK2: 6px dead zone, re-anchored by the keys; ui_chrome::palette_hover_selects_only_after_a_deliberate_move, ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only |
 | `83d78344c` | fix: global preventDefault on dragover/drop blocks webview navigation | N/A-WEBVIEW | - | Browser default file-drop navigation; no native equivalent. |
 | `4abef46bc` | fix: re-enable native drag-drop handler so external drops don't hijack the webview | N/A-WEBVIEW | - | Tauri webview drop config only. |
 | `afee8eb26` | fix: defer dragState.clear in recent-item dragend for Tauri/WebKitGTK (#36) | N/A-WEBVIEW | - | WebKitGTK dragend ordering workaround. |

@@ -39,6 +39,11 @@ pub struct AppState {
     /// `store.session` changed since the file last got it: a deferred write
     /// is scheduled ([`AppState::record_window_session`]).
     session_dirty: bool,
+    /// When the store's idle write is due ([`AppState::update_store_idle`]);
+    /// `None` once a write carried the change.
+    idle_write_due: Option<std::time::Instant>,
+    /// The idle write's timer is running.
+    idle_write_waiting: bool,
     /// The app is quitting (`App::shutdown` ran the quit observers): the
     /// windows it now releases are not closed by the user, so they stay in
     /// the session and none enters the closed-window stack.
@@ -519,6 +524,8 @@ impl AppState {
             store_writer: Default::default(),
             store_generation: 0,
             session_dirty: false,
+            idle_write_due: None,
+            idle_write_waiting: false,
             quitting: false,
             home,
             clipboard: Default::default(),
@@ -902,6 +909,52 @@ impl AppState {
         Self::schedule_session_write(cx);
     }
 
+    /// As [`AppState::update_store_soon`] for changes that may come many
+    /// times a second and need not reach the disk at once: the palette's
+    /// command history records each command run, and a held key repeats
+    /// one ~30 times a second. The file is written once the changes stop
+    /// for [`IDLE_STORE_WRITE`] (a trailing debounce), or sooner by any
+    /// other write of the store, quitting's included. A crash can lose the
+    /// last [`IDLE_STORE_WRITE`] of such changes; nothing else waits.
+    pub fn update_store_idle(cx: &mut App, f: impl FnOnce(&mut Store)) {
+        let due = cx.background_executor().now() + IDLE_STORE_WRITE;
+        let state = cx.global_mut::<AppState>();
+        f(&mut state.store);
+        if state.store_path.is_none() {
+            return;
+        }
+        state.idle_write_due = Some(due);
+        if std::mem::replace(&mut state.idle_write_waiting, true) {
+            return;
+        }
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            // Sleep until the latest change has been quiet long enough.
+            while let Some(due) = cx.update(|cx| cx.global::<AppState>().idle_write_due) {
+                let now = executor.now();
+                if now >= due {
+                    break;
+                }
+                executor.timer(due - now).await;
+            }
+            cx.update(|cx| {
+                let state = cx.global_mut::<AppState>();
+                state.idle_write_waiting = false;
+                if state.idle_write_due.take().is_some() {
+                    Self::schedule_session_write(cx);
+                }
+            })
+        })
+        .detach();
+    }
+
+    /// How many times the store file was written (a write skipped as older
+    /// than one already on disk does not count). For tests of the write
+    /// coalescing.
+    pub fn store_writes(cx: &App) -> usize {
+        AppState::get(cx).store_writer.writes()
+    }
+
     /// Writes the whole store now, on this thread. It carries the latest
     /// session too, so a deferred session write is no longer needed.
     fn save_store_now(&mut self) {
@@ -909,6 +962,7 @@ impl AppState {
             return;
         };
         self.session_dirty = false;
+        self.idle_write_due = None;
         self.store_generation += 1;
         let written = self.store.to_bytes().and_then(|bytes| {
             self.store_writer
@@ -939,6 +993,8 @@ impl AppState {
             let Some(path) = state.store_path.clone() else {
                 return;
             };
+            // This snapshot carries any change waiting for the idle write.
+            state.idle_write_due = None;
             let bytes = match state.store.to_bytes() {
                 Ok(bytes) => bytes,
                 Err(e) => {
@@ -1490,6 +1546,10 @@ fn read_user_themes(dir: &Path) -> Vec<(String, String)> {
 
 /// The per-folder overrides file (`folder-views.svelte.ts`).
 pub const FOLDER_VIEWS_FILE: &str = "folder-views.json";
+
+/// How long [`AppState::update_store_idle`]'s changes wait for quiet before
+/// the store is written.
+pub const IDLE_STORE_WRITE: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// `folder-views.json` as this shell reads it: a missing or malformed file
 /// is no overrides.

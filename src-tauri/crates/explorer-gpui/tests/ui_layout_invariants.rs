@@ -365,7 +365,7 @@ fn fixture(cx: &mut TestAppContext, dual: bool, preview: bool) -> Fixture {
     };
     settle(cx, &fx);
     if dual {
-        cx.dispatch_action(fx.handle, Run(CommandId::ToggleDualPane));
+        cx.dispatch_action(fx.handle, Run::keys(CommandId::ToggleDualPane));
         settle(cx, &fx);
     }
     // Panes start in the view the settings name.

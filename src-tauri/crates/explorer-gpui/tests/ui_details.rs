@@ -702,7 +702,9 @@ fn rows_stop_short_of_the_scrollbar(cx: &mut TestAppContext) {
     // Tiles reserve the gutter inside their list too.
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::ViewTiles),
+        explorer_gpui::ui::actions::Run::keys(
+            explorer_gpui::domain::commands::CommandId::ViewTiles,
+        ),
     );
     settle(cx, &fx);
     let bar = find(cx, &fx, "tiles-vbar").expect("the bar");
@@ -910,7 +912,7 @@ fn leaving_details_retires_the_drag_and_its_widths(cx: &mut TestAppContext) {
     let at = begin_drag(cx, &fx, 0, 30.);
     assert_eq!(width_of(cx, &fx, 0), 330.);
     let view = |cx: &mut TestAppContext, id| {
-        cx.dispatch_action(fx.handle, explorer_gpui::ui::actions::Run(id));
+        cx.dispatch_action(fx.handle, explorer_gpui::ui::actions::Run::keys(id));
         settle(cx, &fx);
     };
     view(cx, explorer_gpui::domain::commands::CommandId::ViewList);

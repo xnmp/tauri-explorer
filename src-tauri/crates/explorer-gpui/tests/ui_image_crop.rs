@@ -262,7 +262,7 @@ fn edges(cx: &mut TestAppContext, fx: &Fixture) -> [u32; 4] {
 /// Selects screenshot.png and runs Crop Image….
 fn open(cx: &mut TestAppContext, fx: &Fixture) {
     select(cx, fx, "sc");
-    cx.dispatch_action(fx.handle, Run(CommandId::CropImage));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::CropImage));
     settle(cx, fx);
 }
 
@@ -766,7 +766,7 @@ fn the_keyboard_reaches_every_control_and_stays_inside(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn replacing_asks_first_and_refreshes_what_shows_the_image(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    cx.dispatch_action(fx.handle, Run(CommandId::ViewTiles));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ViewTiles));
     settle(cx, &fx);
     let source = path(&fx, "screenshot.png");
     let thumb =
@@ -862,7 +862,7 @@ fn a_replaced_image_is_not_served_from_the_opening_picture(cx: &mut TestAppConte
     let source = path(&fx, "screenshot.png");
     let release = fx.crop.hold_capture();
     select(cx, &fx, "sc");
-    cx.dispatch_action(fx.handle, Run(CommandId::CropImage));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::CropImage));
     pump(cx, &fx);
     assert!(bounds(cx, &fx, name("crop-provisional")).is_some());
     release.send(Ok(())).unwrap();
@@ -971,7 +971,7 @@ fn a_pending_capture_shows_loading_and_can_be_cancelled(cx: &mut TestAppContext)
     let fx = fixture(cx);
     let release = fx.crop.hold_capture();
     select(cx, &fx, "sc");
-    cx.dispatch_action(fx.handle, Run(CommandId::CropImage));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::CropImage));
     pump(cx, &fx);
     assert_eq!(read(cx, &fx, |v| v.phase()), Phase::Loading);
     assert_eq!(

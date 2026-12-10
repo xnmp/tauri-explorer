@@ -180,7 +180,7 @@ impl Which {
 impl MenuCommand {
     fn action(&self) -> Box<dyn Action> {
         match self {
-            MenuCommand::Run(id) => Box::new(Run(*id)),
+            MenuCommand::Run(id) => Box::new(Run::menu(*id)),
             MenuCommand::CopyPath => Box::new(CopyPath),
             MenuCommand::ToggleBookmark(p) => Box::new(ToggleBookmark(p.clone())),
             MenuCommand::ToggleColumn(c) => Box::new(ToggleColumn(*c)),
@@ -193,7 +193,7 @@ impl MenuCommand {
             MenuCommand::OpenTerminal => Box::new(OpenInTerminal),
             MenuCommand::Plugin(key) => Box::new(RunPlugin(key.clone())),
             MenuCommand::Submenu(_) => Box::new(NoAction),
-            MenuCommand::RunWithSubmenu(id, _) => Box::new(Run(*id)),
+            MenuCommand::RunWithSubmenu(id, _) => Box::new(Run::menu(*id)),
             MenuCommand::SetListColumns(n) => Box::new(SetListColumns(*n)),
             MenuCommand::SetTileSize(size) => Box::new(SetFolderTileSize(*size)),
             MenuCommand::Dispatch(d) => d.0.boxed_clone(),

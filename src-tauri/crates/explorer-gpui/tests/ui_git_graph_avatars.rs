@@ -366,7 +366,7 @@ fn lookups_are_bounded_and_cancelled_with_their_view(cx: &mut TestAppContext) {
     });
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(CommandId::GitShowGraph),
+        explorer_gpui::ui::actions::Run::keys(CommandId::GitShowGraph),
     );
     pump_until(cx, &fx, "four lookups running", |_| fake.running() == 4);
     pump(cx, &fx);
@@ -378,7 +378,7 @@ fn lookups_are_bounded_and_cancelled_with_their_view(cx: &mut TestAppContext) {
     // Close the graph while they wait.
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(CommandId::GitShowGraph),
+        explorer_gpui::ui::actions::Run::keys(CommandId::GitShowGraph),
     );
     pump(cx, &fx);
     assert!(!exists(cx, &fx, "git-graph"));

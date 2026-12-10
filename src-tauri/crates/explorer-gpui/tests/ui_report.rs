@@ -700,12 +700,14 @@ fn recent_actions_record_commands_and_navigations_by_kind(cx: &mut TestAppContex
     // Nothing to go forward to: `executeCommand` refuses it unrecorded.
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::GoForward),
+        explorer_gpui::ui::actions::Run::keys(
+            explorer_gpui::domain::commands::CommandId::GoForward,
+        ),
     );
     settle(cx, &fx);
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::ViewList),
+        explorer_gpui::ui::actions::Run::keys(explorer_gpui::domain::commands::CommandId::ViewList),
     );
     settle(cx, &fx);
     let sub = explorer_gpui::domain::wire::to_wire(&fx.root.join("sub"));
@@ -714,7 +716,7 @@ fn recent_actions_record_commands_and_navigations_by_kind(cx: &mut TestAppContex
     settle(cx, &fx);
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::GoBack),
+        explorer_gpui::ui::actions::Run::keys(explorer_gpui::domain::commands::CommandId::GoBack),
     );
     settle(cx, &fx);
     open(cx, &fx);
@@ -1038,7 +1040,7 @@ fn a_command_refused_by_an_open_dialog_is_not_recorded(cx: &mut TestAppContext) 
     keys(cx, &fx, "ctrl-,");
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(CommandId::ToggleStatusBar),
+        explorer_gpui::ui::actions::Run::keys(CommandId::ToggleStatusBar),
     );
     settle(cx, &fx);
     assert!(
@@ -1049,7 +1051,7 @@ fn a_command_refused_by_an_open_dialog_is_not_recorded(cx: &mut TestAppContext) 
     keys(cx, &fx, "escape");
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(CommandId::ToggleStatusBar),
+        explorer_gpui::ui::actions::Run::keys(CommandId::ToggleStatusBar),
     );
     settle(cx, &fx);
     assert!(explorer_platform::recent_actions::render().contains(key));

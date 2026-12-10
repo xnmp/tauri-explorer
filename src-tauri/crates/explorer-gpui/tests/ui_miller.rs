@@ -110,7 +110,7 @@ fn settle(cx: &mut TestAppContext, fx: &Fixture) {
 }
 
 fn run(cx: &mut TestAppContext, fx: &Fixture, id: CommandId) {
-    cx.dispatch_action(fx.handle, Run(id));
+    cx.dispatch_action(fx.handle, Run::keys(id));
     settle(cx, fx);
 }
 

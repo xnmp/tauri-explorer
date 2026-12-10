@@ -112,7 +112,7 @@ fn press(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
 }
 
 fn run(cx: &mut TestAppContext, handle: AnyWindowHandle, id: CommandId) {
-    cx.dispatch_action(handle, Run(id));
+    cx.dispatch_action(handle, Run::keys(id));
     settle(cx, handle);
 }
 
@@ -264,7 +264,7 @@ fn typing_over_the_selection_navigates_only_the_new_window(cx: &mut TestAppConte
 fn a_late_first_listing_keeps_what_was_typed(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_secs(2));
-    cx.dispatch_action(fx.handle, Run(CommandId::NewWindow));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::NewWindow));
     let (child, child_ws) = new_window(cx, &[fx.handle]);
     assert!(names_in(cx, &child_ws).is_empty(), "still listing");
     let beta = s(&fx.root.join("beta"));

@@ -485,7 +485,7 @@ A:068	archive	feat/remove-recent-paths: Hover-reveal remove on recent entries	fr
 A:069	archive	fix/tab-bar-window-controls: Tab bar hosts the window controls	tab strip mounted when hosting controls	tab bar,window controls,layout jump	RULE	HONOURED-TESTED	-	window-chrome
 A:070	archive	fix/normalize-bare-drive-letter: Drive root must carry a separator	bare E: normalized to E:/ at address bar	drive letter,up one level,windows path	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 A:071	archive	feat/sidebar-removable-drives: Platform-specific volume enumeration	scan /run/media and /media; macOS /Volumes; Windows drives	usb drive,removable,sidebar,mount	RULE	HONOURED-UNTESTED	-	linux-desktop-integration
-A:072	archive	fix/quickopen-hover-selection: Don't let initial hover override keyboard selection	hover only wins after real pointer movement	quick open,hover,enter,wrong result	RULE	HONOURED-UNTESTED	-	quick-open
+A:072	archive	fix/quickopen-hover-selection: Don't let initial hover override keyboard selection	hover only wins after real pointer movement	quick open,hover,enter,wrong result	RULE	HONOURED-TESTED	ui_chrome::palette_hover_selects_only_after_a_deliberate_move, ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only	quick-open
 A:073	archive	chore/drop-macos-intel-build: Dropped macos-13 Release Matrix Cell	CI runner queue	release,macos intel,ci	N/A-INFRA	-	-	other
 A:074	archive	fix/ci-rollup-optional-deps: CI Rollup Optional Deps Fail on Non-Linux Runners	lockfile platform optional deps	ci,rollup,lockfile	N/A-INFRA	-	-	other
 A:075	archive	fix/test-setup-stub-node25: Node 25 Native localStorage Breaks Test Stub	vitest setup stub	vitest,localStorage,node 25	N/A-INFRA	-	-	other
@@ -1107,7 +1107,7 @@ C:25d5bb845	commit	fix(archive): show created/extracted archive without a manual
 C:fe0b0db92	commit	fix(release): unbreak macOS + Linux release builds	CI/release workflow and Cargo fixes	release, macOS, linux, build	N/A-INFRA	-	-	other
 C:d86ee831c	commit	fix(ci): satisfy clippy 1.96 unnecessary_sort_by in search.rs	lint fix	clippy, sort_by, ci	N/A-INFRA	-	-	other
 C:a8fea62a9	commit	fix(tiles): comfortable floating rename box instead of cramped two-line scroll	CSS rename box in tiles	tiles rename, cramped, scroll	N/A-WEBVIEW	-	-	file-list-views
-C:b3d087495	commit	fix(quick-open): stop selection jumping to the cursor on results re-render	hover-select only on real pointer movement	quick open, selection jump, hover, rerender	RULE	HONOURED-UNTESTED	-	quick-open
+C:b3d087495	commit	fix(quick-open): stop selection jumping to the cursor on results re-render	hover-select only on real pointer movement	quick open, selection jump, hover, rerender	RULE	HONOURED-TESTED	ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only, ui_chrome::palette_hover_selects_only_after_a_deliberate_move	quick-open
 C:09f5cf017	commit	fix(build): align tauri crate (2.11.0) with @tauri-apps/api 2.11	Cargo.lock version bump	tauri version, lockfile, mismatch	N/A-INFRA	-	-	other
 C:8575bd8ad	commit	fix(ui): wrong-pane context menus in dual-pane mode; settings Escape	per-owner context menu; staged Escape in settings	context menu, dual pane, wrong pane, escape	RULE	HONOURED-TESTED	-	keyboard-focus
 C:a185f4ef8	commit	fix(dialogs): listener races, stale guards, lifecycle and a11y fixes	dialog Escape cancels safely; stale guards	conflict dialog, escape, stale, focus	RULE	HONOURED-TESTED	-	file-ops
@@ -1145,7 +1145,7 @@ C:820757a29	commit	fix: rate-limit watcher-triggered refreshes to prevent storms
 C:53a7fe301	commit	fix: use global esbuild override instead of invalid $esbuild syntax	package.json override	esbuild, override, bun	N/A-INFRA	-	-	other
 C:324611c8c	commit	fix: resolve esbuild version mismatch between vite and tsx	package.json override	esbuild, vite, tsx	N/A-INFRA	-	-	other
 C:b9d580ede	commit	fix: improve active tab prominence with accent border and dimmed inactive tabs	CSS styling of tab bar	tab, accent, dimmed	N/A-WEBVIEW	-	-	tabs-panes
-C:9482140ed	commit	fix: prevent spurious selection jump in QuickOpen/CommandPalette on open	ignore synthetic mousemove during open animation	quick open, selection jump, palette, open	RULE	HONOURED-UNTESTED	-	palette-commands
+C:9482140ed	commit	fix: prevent spurious selection jump in QuickOpen/CommandPalette on open	ignore synthetic mousemove during open animation	quick open, selection jump, palette, open	RULE	HONOURED-TESTED	ui_chrome::palette_hover_selects_only_after_a_deliberate_move	palette-commands
 C:d4ec62d0a	commit	fix: shift large folder icon back panel left for better proportions	SVG icon geometry	folder icon, proportions	N/A-WEBVIEW	-	-	file-list-views
 C:db9a30d6b	commit	fix: SCM panel appears to the left of miller columns island	vibrancy island CSS styling	visual,styling,layout	N/A-WEBVIEW	-	-	window-chrome
 C:98d3b7c76	commit	fix: improve inactive tab visibility and active tab contrast	vibrancy island CSS styling	visual,styling,layout	N/A-WEBVIEW	-	-	window-chrome
@@ -1240,7 +1240,7 @@ C:58d449a61	commit	fix: correct marquee selection hit-test at non-100% zoom	CSS 
 C:ef6adef7d	commit	fix: correct marquee selection hit-test at non-100% zoom	CSS zoom coordinate math	visual,coordinates,webview	N/A-WEBVIEW	-	-	marquee
 C:fdb3c7d82	commit	fix: correct marquee hit-test coordinate math at non-100% zoom	CSS zoom coordinate math	visual,coordinates,webview	N/A-WEBVIEW	-	-	marquee
 C:bdf660cc0	commit	fix: scope activity-bar tab queries to the sidebar tablist (#59)	CI/packaging/test plumbing	build,test,packaging	N/A-INFRA	-	-	sidebar-bookmarks
-C:55913e428	commit	fix: QuickOpen/CommandPalette mouseMoved guard fails on macOS	hover must not steal selection until pointer moves	hover,selection jump,popup,mouse	RULE	HONOURED-UNTESTED	-	quick-open
+C:55913e428	commit	fix: QuickOpen/CommandPalette mouseMoved guard fails on macOS	hover must not steal selection until pointer moves	hover,selection jump,popup,mouse	RULE	HONOURED-TESTED	ui_chrome::palette_hover_selects_only_after_a_deliberate_move, ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only	quick-open
 C:83d78344c	commit	fix: global preventDefault on dragover/drop blocks webview navigation	webview default drop navigation	drop,navigate,webview	N/A-WEBVIEW	-	-	dnd
 C:4abef46bc	commit	fix: re-enable native drag-drop handler so external drops don't hijack the webview	Tauri dragDropEnabled/webview drop handling	external drop,webview,hijack	N/A-WEBVIEW	-	-	dnd
 C:afee8eb26	commit	fix: defer dragState.clear in recent-item dragend for Tauri/WebKitGTK (#36)	dragend fires before drop in WebKitGTK	drag,recent,dragend,drop	N/A-WEBVIEW	-	-	dnd

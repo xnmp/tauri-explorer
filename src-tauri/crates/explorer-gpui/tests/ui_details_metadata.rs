@@ -467,7 +467,9 @@ fn sort_by_length_works_with_the_column_hidden(cx: &mut TestAppContext) {
     keys(cx, &fx, "f5");
     cx.dispatch_action(
         fx.handle,
-        explorer_gpui::ui::actions::Run(explorer_gpui::domain::commands::CommandId::SortByLength),
+        explorer_gpui::ui::actions::Run::keys(
+            explorer_gpui::domain::commands::CommandId::SortByLength,
+        ),
     );
     await_names(
         cx,

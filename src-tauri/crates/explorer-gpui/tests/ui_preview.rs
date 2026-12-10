@@ -3365,12 +3365,6 @@ fn a_restored_tall_vertical_dock_leaves_a_usable_file_list_at_150_percent(cx: &m
                     "{case}: in the window: {b:?}"
                 );
             }
-            if view == CommandId::ViewList {
-                // List's column flow keeps a 4-row floor; in a pane this
-                // short it overflows downward with no vertical scroller
-                // (backlog DV, `DV-PR1-1`), so its rows are not checked here.
-                continue;
-            }
             let ws = fx.ws.clone();
             let surface = with_window(cx, &fx, move |w, cx| {
                 common::layout::pane_surface(w, ws.read(cx).active_pane().read(cx), cx)
@@ -3384,16 +3378,36 @@ fn a_restored_tall_vertical_dock_leaves_a_usable_file_list_at_150_percent(cx: &m
                     c.y > list.top() && c.y < list.bottom()
                 })
             };
-            input(cx, &fx, scroll(list.center(), 4000., Default::default()));
-            assert!(
-                !shown_in_list(cx, &last),
-                "{case}: at the top the last entry is out of view"
-            );
-            input(cx, &fx, scroll(list.center(), -4000., Default::default()));
-            assert!(
-                shown_in_list(cx, &last),
-                "{case}: scrolling reaches the last entry"
-            );
+            if view == CommandId::ViewList {
+                // List's column flow keeps its 4-row floor; a pane this
+                // short scrolls down to it (`.list-scroller.short`,
+                // DV-PR1-1): End reveals the last entry's slot, and a
+                // vertical wheel scrolls the rows, not the columns.
+                lapse(cx, &fx);
+                keys(cx, &fx, "home");
+                assert!(
+                    shown_in_list(cx, &fx.root.join("docs")),
+                    "{case}: Home shows the first entry"
+                );
+                keys(cx, &fx, "end");
+                assert!(
+                    shown_in_list(cx, &last),
+                    "{case}: End reveals the last entry inside the pane"
+                );
+                let shown = with_window(cx, &fx, |w, _| w.find("list-vbar").bounds());
+                assert!(shown.size.height > px(0.), "{case}: a vertical scroller");
+            } else {
+                input(cx, &fx, scroll(list.center(), 4000., Default::default()));
+                assert!(
+                    !shown_in_list(cx, &last),
+                    "{case}: at the top the last entry is out of view"
+                );
+                input(cx, &fx, scroll(list.center(), -4000., Default::default()));
+                assert!(
+                    shown_in_list(cx, &last),
+                    "{case}: scrolling reaches the last entry"
+                );
+            }
             // A real click on a file selects it and previews it.
             let at = entry_bounds(cx, &fx, &last)
                 .expect("readme.md in view")

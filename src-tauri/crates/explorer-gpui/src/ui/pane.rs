@@ -19,7 +19,7 @@ use gpui_kit::*;
 
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
-use crate::domain::details_columns::OptionalColumn;
+use crate::domain::details_columns::{width_from_key, OptionalColumn, COLUMN_MAX_WIDTH};
 use crate::domain::focus_ring::RowFocusRing;
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow};
 use crate::domain::format::{compact_relative_time, format_size};
@@ -183,6 +183,27 @@ impl Column {
 pub const DETAILS_INSET: f32 = 16.0;
 pub const SELECTION_BAR: f32 = 3.0;
 
+/// The navigation bar's buttons that take the keyboard: Back, Forward, Up
+/// and Refresh (`NavigationBar.svelte`'s `.nav-btn`s).
+pub const NAV_BUTTONS: usize = 4;
+
+/// Tab or Shift+Tab with the list itself focused: the keyboard moves on
+/// from where the page has the rows, after the Details separators.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct TabFromList {
+    pub back: bool,
+}
+
+/// Binds Tab and Shift+Tab on the list. A separator or an editor in the
+/// pane lets them through to the window's own Tab order.
+pub fn bind(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", TabFromList { back: false }, Some(FILE_LIST)),
+        KeyBinding::new("shift-tab", TabFromList { back: true }, Some(FILE_LIST)),
+    ]);
+}
+
 /// Whether a focused pane's cursor row shows the keyboard focus ring
 /// (`:focus-visible`, `row-focus-ring.ts`, #1729, #1351): the window-wide
 /// [`RowFocusRing`] state, fed by the workspace's capture listeners (any
@@ -208,6 +229,15 @@ impl FocusRing {
         Self::get(client, cx).shown()
     }
 
+    /// Whether `handle` matches `:focus-visible`: it holds focus and the
+    /// window's last key press came after its last pointer press. The one
+    /// rule for every keyboard ring outside the rows (navigation buttons,
+    /// separators).
+    pub fn focus_visible(handle: &FocusHandle, window: &Window, cx: &App) -> bool {
+        let client = window.window_handle().window_id().as_u64();
+        handle.is_focused(window) && Self::get(client, cx).keyboard_modality()
+    }
+
     /// Applies `event` to `client`'s window; redraws only when what the
     /// ring shows changes.
     pub fn apply(
@@ -219,7 +249,9 @@ impl FocusRing {
         let after = event(before);
         if after != before {
             cx.default_global::<FocusRing>().0.insert(client, after);
-            if after.shown() != before.shown() {
+            if after.shown() != before.shown()
+                || after.keyboard_modality() != before.keyboard_modality()
+            {
                 cx.refresh_windows();
             }
         }
@@ -318,6 +350,13 @@ pub struct PaneView {
     /// The list's size as last painted, in window pixels. Layout math is
     /// in design pixels: read it through `design_viewport`.
     viewport: Rc<Cell<Size<Pixels>>>,
+    /// The viewport size the last render saw, and the folder in which a
+    /// keyboard reveal still owns the scroll position: while it does, a
+    /// resize (a dock opening, the window shrinking) reveals the cursor
+    /// again; manual wheel or pointer input, a view change and leaving the
+    /// folder release it (`L:trace-virtual-viewport`).
+    seen_viewport: Size<Pixels>,
+    reveal_owner: Option<String>,
     /// The zoom (`Tokens::scale`) and the scrollbar gutter in design
     /// pixels, as of the last render.
     zoom: f32,
@@ -328,6 +367,32 @@ pub struct PaneView {
     /// (set each frame by `hoisted_miller`).
     miller_hoisted: bool,
     column_widths: [f32; COLUMN_COUNT],
+    /// Each column separator's Tab stop (`.column-resize-handle`
+    /// `tabindex=0`), where the arrows, Home and End resize it.
+    column_focus: Vec<FocusHandle>,
+    /// The list's place in the window's Tab order: after the separators,
+    /// where the page has its rows (`file-rows`' fallback tab stop). GPUI
+    /// orders a container ahead of its children, so the pane's own handle
+    /// cannot be that stop; this one is painted last and hands its focus
+    /// to the list.
+    list_stop: FocusHandle,
+    /// The pane's own Tab stop, ahead of its bar
+    /// (`<section class="explorer-pane" tabindex="0">`): focus there
+    /// activates the pane and keeps no key context of the list's. The
+    /// workspace draws it.
+    section_stop: FocusHandle,
+    /// The navigation bar's buttons' Tab stops (Back, Forward, Up,
+    /// Refresh), owned here because the page's bar is part of its pane:
+    /// focus arriving on one activates this pane. The workspace draws them.
+    nav_focus: [FocusHandle; NAV_BUTTONS],
+    /// The list stop's focus listener, registered on the first frame (it
+    /// needs the window).
+    list_stop_listener: Option<Subscription>,
+    /// The focus regions watched for focus arriving (`focus_regions`).
+    focus_watch: Vec<(FocusHandle, Subscription)>,
+    /// The separator drawing its keyboard ring (`:focus-visible`), set each
+    /// frame.
+    separator_ring: Option<usize>,
     /// Horizontal scroll of the Details grid when it is wider than the pane.
     details_hscroll: ScrollHandle,
     resize_origin: Option<(usize, f32, f32)>,
@@ -335,11 +400,11 @@ pub struct PaneView {
     /// AI Rename's suggestion for the open rename editor (#215): the
     /// editor it belongs to and the name. Tab or a click takes it.
     rename_hint: Option<(EntityId, String)>,
-    /// Takes Tab for the suggestion: bindings (focus traversal) run before
-    /// key listeners, so it is an interceptor, alive with the editor.
-    _hint_tab: Option<Subscription>,
     /// Where the editor's field was drawn; the hint sits under it.
     editor_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Whether the open editor was drawn last frame by its row (`.0`) or by
+    /// the off-screen host (`.1`, [`PaneView::editor_host`]).
+    editor_drawn: Rc<Cell<(bool, bool)>>,
     pending_select: Vec<String>,
     /// The row drawing the keyboard focus ring this frame: the cursor's,
     /// while this pane has focus and the ring shows ([`FocusRing`]).
@@ -481,17 +546,28 @@ impl PaneView {
             details_header_h: Rc::new(Cell::new(px(0.))),
             flow_scroll: ScrollHandle::new(),
             viewport: Rc::new(Cell::new(size(px(800.), px(600.)))),
+            seen_viewport: size(px(800.), px(600.)),
+            reveal_owner: None,
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).t.scrollbar().gutter,
             layout: None,
             miller_hoisted: false,
             column_widths: Column::ALL.map(Column::default_width),
+            column_focus: (0..COLUMN_COUNT)
+                .map(|_| cx.focus_handle().tab_stop(true))
+                .collect(),
+            list_stop: cx.focus_handle().tab_stop(true),
+            section_stop: cx.focus_handle().tab_stop(true),
+            nav_focus: std::array::from_fn(|_| cx.focus_handle().tab_stop(true)),
+            list_stop_listener: None,
+            focus_watch: Vec::new(),
+            separator_ring: None,
             details_hscroll: ScrollHandle::new(),
             resize_origin: None,
             edit_input: None,
             rename_hint: None,
-            _hint_tab: None,
             editor_bounds: Default::default(),
+            editor_drawn: Default::default(),
             pending_select: Vec::new(),
             ring_row: None,
             load_task: None,
@@ -516,8 +592,24 @@ impl PaneView {
         };
         view.state.set_capability(view.wanted_capability(cx));
         view.state.row_metrics = AppState::get(cx).settings.row_metrics();
-        view.state.tile_layout = AppState::get(cx).settings.tile_layout();
+        view.state.tile_layout = view.wanted_tile_layout(cx);
         view
+    }
+
+    /// The Tiles geometry for the listed folder: its Icon Size override
+    /// (`folder-views.json`, `folderTileSize`), else the global size.
+    pub(crate) fn wanted_tile_layout(&self, cx: &App) -> crate::domain::thumbnails::TileLayout {
+        AppState::get(cx)
+            .settings
+            .tile_layout_at(self.wanted_tile_size(cx))
+    }
+
+    /// The size the listed folder's tiles show at (`folderTileSize`).
+    pub fn wanted_tile_size(&self, cx: &App) -> crate::domain::thumbnails::ThumbnailSize {
+        let state = AppState::get(cx);
+        state
+            .folder_views
+            .tile_size(self.state.path(), state.settings.thumbnail_size())
     }
 
     /// Loads a deferred pane on first activation; a no-op once loaded.
@@ -528,7 +620,7 @@ impl PaneView {
         self.loaded = true;
         self.state.set_capability(self.wanted_capability(cx));
         self.state.row_metrics = AppState::get(cx).settings.row_metrics();
-        self.state.tile_layout = AppState::get(cx).settings.tile_layout();
+        self.state.tile_layout = self.wanted_tile_layout(cx);
         let request = self.state.reload();
         self.start_load(request, cx);
     }
@@ -554,6 +646,8 @@ impl PaneView {
     /// or its graph).
     pub fn holds_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.contains_focused(window, cx)
+            || self.section_stop.is_focused(window)
+            || self.nav_focus.iter().any(|h| h.is_focused(window))
             || self
                 .graph()
                 .is_some_and(|g| g.read(cx).focus_handle(cx).contains_focused(window, cx))
@@ -886,9 +980,17 @@ impl PaneView {
         cx.notify();
     }
 
-    fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
+    pub(crate) fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
+        self.release_reveal();
         if view != self.state.view {
             FocusRing::apply(self.client, RowFocusRing::view_switched, cx);
+        }
+        if self.state.view == ViewMode::Details && view != ViewMode::Details {
+            // Leaving Details retires a column drag, and its widths are the
+            // mounted view's own (`useColumnResize` state,
+            // `details-resize-contract.spec` "unmounting Details").
+            self.resize_origin = None;
+            self.column_widths = Column::ALL.map(Column::default_width);
         }
         self.state.view = view;
         AppState::update_settings(cx, |s| s.set_view_mode(view));
@@ -930,18 +1032,33 @@ impl PaneView {
             .collect()
     }
 
+    /// A keyboard move revealed the cursor: it keeps it revealed through
+    /// resizes until manual input takes the scroll over.
+    fn reveal_cursor_by_keyboard(&mut self) {
+        self.reveal_owner = Some(self.state.path().to_string());
+        self.reveal_cursor();
+    }
+
+    /// Manual scrolling or pointer input takes the scroll position over.
+    pub(super) fn release_reveal(&mut self) {
+        self.reveal_owner = None;
+    }
+
     fn reveal_cursor(&mut self) {
+        // While a new entry is being named, its row is the one to show.
+        if self.is_creating() {
+            return self.reveal_create_slot();
+        }
         if let Some(c) = self.state.cursor() {
             let row = self
                 .state
                 .tree()
                 .and_then(|t| t.rows.entry_rows.get(c).copied())
                 .unwrap_or(c);
-            let creating = usize::from(matches!(self.state.edit, Some(InlineEdit::Create { .. })));
             match self.state.view {
                 ViewMode::Details => self
                     .rows_scroll
-                    .scroll_to_item(row + creating, ScrollStrategy::Nearest),
+                    .scroll_to_item(row, ScrollStrategy::Nearest),
                 ViewMode::Tiles => self.reveal_tile(c),
                 ViewMode::List => match self.peek.classic_columns {
                     Some(columns) => self
@@ -1377,6 +1494,23 @@ impl PaneView {
             .into_iter()
             .next();
         let Some(path) = first else { return };
+        self.rename(path, true, window, cx);
+    }
+
+    /// Opens a rename of `path` whose box does not take the keyboard, as
+    /// the WebView spec's `startRename` on a hidden tab's store does
+    /// (DV-RPP-1). No shell gesture leaves a rename unfocused; this seam
+    /// lets a test check that such a rename blocks nothing.
+    pub fn start_unfocused_rename(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.rename(path.to_string(), false, window, cx);
+    }
+
+    fn rename(&mut self, path: String, focus: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self
             .state
             .position_of(&path)
@@ -1394,7 +1528,7 @@ impl PaneView {
             is_dir,
             error: None,
         });
-        self.open_editor(name, range, window, cx);
+        self.open_editor(name, range, focus, window, cx);
         self.reveal_cursor();
         if let Some((path, name)) = suggest_for {
             self.fetch_rename_hint(path, name, window, cx);
@@ -1525,20 +1659,36 @@ impl PaneView {
             is_dir,
             error: None,
         });
-        self.open_editor(name, 0..len, window, cx);
-        self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
+        self.open_editor(name, 0..len, true, window, cx);
+        // The create row is what the keyboard reveals now, through resizes
+        // too, until manual input takes the scroll over.
+        self.reveal_cursor_by_keyboard();
+    }
+
+    /// The create row is the first slot: scroll back to it, sideways in
+    /// List's column flow ("creation reveals slot zero").
+    fn reveal_create_slot(&mut self) {
+        if self.state.view == ViewMode::List && self.peek.classic_columns.is_none() {
+            self.reveal_flow_slot(0, 0);
+        } else {
+            self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.peek.tiles_scroll.set_offset(point(px(0.), px(0.)));
+        }
     }
 
     fn open_editor(
         &mut self,
         value: String,
         select: std::ops::Range<usize>,
+        focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         input.update(cx, |st, cx| {
-            st.focus(window, cx);
+            if focus {
+                st.focus(window, cx);
+            }
             st.set_selected_range(select, cx);
         });
         let sub = cx.subscribe_in(
@@ -1549,33 +1699,17 @@ impl PaneView {
                 // Blur commits a changed, non-empty draft; otherwise cancels.
                 // Switching to another app also blurs (Wayland) — the edit
                 // stays open for when the user comes back.
-                InputEvent::Blur if window.is_window_active() => {
+                // A row scrolled out of the drawn window leaves its box
+                // unpainted for a frame, which GPUI reports as a blur
+                // though the box keeps the focus: not the user's blur.
+                InputEvent::Blur
+                    if window.is_window_active() && !this.editor_keeps_focus(window, cx) =>
+                {
                     this.commit_edit_on_blur(window, cx)
                 }
                 _ => {}
             },
         );
-        // Tab (not Shift+Tab) in this field takes AI Rename's suggestion.
-        let handle = window.window_handle();
-        let me = cx.entity().downgrade();
-        let field = input.read(cx).focus_handle(cx);
-        self._hint_tab = Some(cx.intercept_keystrokes(move |ev, window, cx| {
-            let m = &ev.keystroke.modifiers;
-            if window.window_handle() != handle
-                || ev.keystroke.key != "tab"
-                || m.shift
-                || m.control
-                || m.alt
-                || m.platform
-                || !field.is_focused(window)
-            {
-                return;
-            }
-            let Some(me) = me.upgrade() else { return };
-            if me.update(cx, |p, cx| p.accept_rename_hint(window, cx)) {
-                cx.stop_propagation();
-            }
-        }));
         self.edit_input = Some((input, sub));
         cx.notify();
     }
@@ -1592,6 +1726,53 @@ impl PaneView {
         self.edit_input
             .as_ref()
             .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// Whether the window's focus is still the editor's (it went unpainted,
+    /// not elsewhere).
+    fn editor_keeps_focus(&self, window: &Window, cx: &App) -> bool {
+        self.edit_input
+            .as_ref()
+            .is_some_and(|(input, _)| input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
+    /// The open editor drawn off-screen while its row is outside the drawn
+    /// window (a virtual list scrolled away, #1960 "scrolling the renaming
+    /// row far away and back keeps the edit"): it keeps the keyboard, the
+    /// typed text and the field's own Enter/Escape. Placed before the list,
+    /// so the frame its row returns, the row's box (painted later) takes
+    /// the focus and the text input.
+    fn editor_host(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (row, _) = self.editor_drawn.replace((false, false));
+        if row {
+            return None;
+        }
+        let (input, _) = self.edit_input.as_ref()?;
+        let drawn = self.editor_drawn.clone();
+        Some(
+            div()
+                .id("rename-editor-host")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_0()
+                .overflow_hidden()
+                .opacity(0.)
+                .on_prepaint(move |_, _, _| drawn.set((drawn.get().0, true)))
+                .on_action(cx.listener(
+                    |this, _: &gpui_kit::component::input::Escape, window, cx| {
+                        this.cancel_edit_and_refocus(window, cx);
+                    },
+                ))
+                .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
+                .on_action(|_: &crate::ui::actions::Run, _, _| {})
+                .child(
+                    div()
+                        .w(px(200.))
+                        .child(Input::new(input).small().cleanable(false)),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Identifies the open editor: a commit result applies only to the
@@ -1622,6 +1803,105 @@ impl PaneView {
         cx.notify();
     }
 
+    /// Tab from the list steps from its stop (painted after the separators),
+    /// so it goes on past the pane and Shift+Tab goes back to the last
+    /// separator, as from the page's rows.
+    fn tab_from_list(&mut self, a: &TabFromList, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) {
+            return cx.propagate();
+        }
+        self.list_stop.focus(window, cx);
+        if a.back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        // No other stop: the keyboard stays on the list, and since focus
+        // did not move, nothing is revealed. Restored before the frame, so
+        // the list stop's listener never sees it.
+        if self.list_stop.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+    }
+
+    /// Registers the focus listeners once a window is at hand.
+    fn listen_for_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.list_stop_listener.is_none() {
+            // Only Tab reaches the list's stop (it has no area to press).
+            // The list takes the keys and shows the cursor, as the page's
+            // grid stop does (`handleFocusIn`: `scrollToSelected`,
+            // DV-LCF-1). Other focus hand-backs (a press, a tab switch, a
+            // closed dialog) leave the scroll where it is: the page focuses
+            // rows and panes there with `preventScroll`
+            // (`L:trace-virtual-viewport`).
+            self.list_stop_listener = Some(cx.on_focus(&self.list_stop, window, |this, w, cx| {
+                this.focus.focus(w, cx);
+                this.reveal_cursor_by_keyboard();
+                cx.notify();
+            }));
+        }
+        // Focus arriving anywhere in the pane makes it the active one
+        // (`ExplorerPane.svelte`'s `onfocusincapture`: `setActivePane`).
+        // The regions come and go with the panel and the graph, so the
+        // watch follows them every frame.
+        let regions = self.focus_regions(cx);
+        self.focus_watch.retain(|(h, _)| regions.contains(h));
+        for region in regions {
+            if !self.focus_watch.iter().any(|(h, _)| *h == region) {
+                let sub = cx.on_focus_in(&region, window, |_, _, cx| cx.emit(PaneEvent::Activated));
+                self.focus_watch.push((region, sub));
+            }
+        }
+    }
+
+    /// Every focus subtree the pane owns: its list (with its separators,
+    /// list stop and editors), its section stop and its bar's buttons
+    /// (drawn by the workspace),
+    /// its SCM panel and its commit graph (drawn beside or in place of the
+    /// list, outside its key context).
+    fn focus_regions(&self, cx: &App) -> Vec<FocusHandle> {
+        let mut regions = vec![self.focus.clone(), self.section_stop.clone()];
+        regions.extend(self.nav_focus.iter().cloned());
+        regions.extend(self.scm_panel(cx).map(|p| p.read(cx).focus_handle(cx)));
+        regions.extend(self.graph().map(|g| g.read(cx).focus_handle(cx)));
+        regions
+    }
+
+    /// The pane's own Tab stop (`section.explorer-pane`), ahead of its bar.
+    pub fn section_stop(&self) -> &FocusHandle {
+        &self.section_stop
+    }
+
+    /// The Tab stop of the navigation bar's button `i` (see [`NAV_BUTTONS`]).
+    pub fn nav_focus(&self, i: usize) -> &FocusHandle {
+        &self.nav_focus[i]
+    }
+
+    /// Gives the keyboard to column `i`'s separator (its Tab stop), where
+    /// the arrows, Home and End resize the column.
+    pub fn focus_column_separator(&self, i: usize, window: &mut Window, cx: &mut App) {
+        if let Some(h) = self.column_focus.get(i) {
+            h.focus(window, cx);
+        }
+    }
+
+    /// Retires a column drag (the window lost focus: `blur`).
+    pub fn cancel_column_resize(&mut self) {
+        self.resize_origin = None;
+    }
+
+    /// Column `i`'s width in design pixels.
+    pub fn column_width(&self, i: usize) -> f32 {
+        self.column_widths[i]
+    }
+
+    /// The open inline editor's text, if one is open.
+    pub fn edit_draft(&self, cx: &App) -> Option<String> {
+        self.edit_input
+            .as_ref()
+            .map(|(i, _)| i.read(cx).value().to_string())
+    }
+
     fn draft(&self, cx: &App) -> String {
         self.edit_input
             .as_ref()
@@ -1638,16 +1918,36 @@ impl PaneView {
         let hint = self.rename_hint(cx);
         let tk = Tokens::get(cx);
         let bounds = self.editor_bounds.clone();
+        let drawn = self.editor_drawn.clone();
         div()
             .id("rename-editor")
+            .test_support()
             .flex_1()
-            .on_prepaint(move |b, _, _| bounds.set(Some(b)))
+            .on_prepaint(move |b, _, _| {
+                bounds.set(Some(b));
+                drawn.set((true, drawn.get().1));
+            })
+            // A press inside the box is the field's (it places the caret),
+            // never its row's: it neither selects, drags nor, by moving the
+            // focus to the list, commits the edit (`rename-per-pane.spec`).
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_action(
                 cx.listener(|this, _: &gpui_kit::component::input::Escape, window, cx| {
                     this.cancel_edit_and_refocus(window, cx);
                 }),
             )
             .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
+            // Tab (not Shift+Tab) takes AI Rename's suggestion; otherwise it
+            // is the window's Tab (`tab_keys::FIELD`).
+            .key_context(crate::ui::tab_keys::FIELD)
+            .on_action(
+                cx.listener(|this, a: &crate::ui::tab_keys::FieldTab, window, cx| {
+                    if a.back || !this.accept_rename_hint(window, cx) {
+                        cx.propagate();
+                    }
+                }),
+            )
             // An exclusive field (#1960, `resolveWindowKey`'s
             // `exclusiveField`): while the box has focus every window
             // shortcut is the field's, so Ctrl+T / Ctrl+W / Ctrl+Tab never
@@ -2167,7 +2467,7 @@ impl PaneView {
                 .is_some()
             {
                 FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
-                self.reveal_cursor();
+                self.reveal_cursor_by_keyboard();
                 cx.notify();
             }
             cx.stop_propagation();
@@ -2257,7 +2557,7 @@ impl PaneView {
                 let mut sel = self.state.selection.clone();
                 sel.move_to(&rows, m.index, m.change);
                 self.state.selection = sel;
-                self.reveal_cursor();
+                self.reveal_cursor_by_keyboard();
                 cx.notify();
                 true
             }
@@ -2303,20 +2603,37 @@ impl PaneView {
         rows_for_height(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
     }
 
-    fn reveal_flow_column(&mut self, col: usize) {
-        let x = col as f32 * (LIST_COLUMN + LIST_GAP);
-        let width = self.design_viewport().0;
+    /// Whether the column flow is shorter than its 4-row floor, so it also
+    /// scrolls vertically (DV-PR1-1, `.list-scroller.short`).
+    fn flow_short(&self) -> bool {
+        use crate::domain::list_flow::{is_short, PADDING_Y};
+        let height = self.design_viewport().1;
+        is_short(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
+    }
+
+    /// Scrolls the column flow to show slot (`col`, `row`): sideways to its
+    /// column and, in a short pane, down to its row.
+    fn reveal_flow_slot(&mut self, col: usize, row: usize) {
+        let (width, height) = self.design_viewport();
         let zoom = self.zoom.max(0.01);
-        let current = -(self.flow_scroll.offset().x.to_f64() as f32) / zoom;
-        let target = if x < current {
-            x
-        } else if x + LIST_COLUMN > current + width {
-            x + LIST_COLUMN - width + LIST_GAP
+        let offset = self.flow_scroll.offset();
+        let current = -(offset.x.to_f64() as f32) / zoom;
+        let target_x = crate::domain::list_flow::column_reveal_left(col, width, current);
+        let target_y = if self.flow_short() {
+            let current_y = -(offset.y.to_f64() as f32) / zoom;
+            crate::domain::list_flow::short_reveal_top(
+                row,
+                height,
+                current_y,
+                self.state.row_metrics.list_slot,
+            )
         } else {
-            return;
+            0.0
         };
-        self.flow_scroll
-            .set_offset(point(px(-target.max(0.0) * zoom), px(0.)));
+        self.flow_scroll.set_offset(point(
+            px(-target_x.max(0.0) * zoom),
+            px(-target_y.max(0.0) * zoom),
+        ));
     }
 
     // ── Rendering ─────────────────────────────────────────────────────────
@@ -2819,6 +3136,9 @@ impl PaneView {
                     }])
                 })
         };
+        if AppState::get(cx).clipboard.is_copied(&path) {
+            el = el.child(self.copied_mark(&path, row_radius, tk));
+        }
         if ring {
             el = el.child(self.focus_ring(selected, tk));
         }
@@ -2833,6 +3153,27 @@ impl PaneView {
             el = el.on_prepaint(move |bounds, _, _| slot.set(Some(bounds)));
         }
         el
+    }
+
+    /// A copied entry's mark (`.in-clipboard:where(:not(.cut))`): in
+    /// Details a faint blue wash under a 20% blue border
+    /// (`FileItem.svelte`), in List and Tiles a 1px dashed accent outline
+    /// inside the box (`ListView`/`ListColumnsView`/`TileSurface`).
+    fn copied_mark(&self, path: &str, radius: f32, tk: &Tokens) -> AnyElement {
+        let mark = div()
+            .id(SharedString::from(format!("copied-{path}")))
+            .test_support()
+            .absolute()
+            .inset_0()
+            .border(px(1.))
+            .rounded(tk.px(radius));
+        match self.state.view {
+            ViewMode::Details => mark
+                .bg(Hsla::from(rgba(0x0078d40a)))
+                .border_color(Hsla::from(rgba(0x0078d433))),
+            _ => mark.border_dashed().border_color(tk.c(|t| t.accent)),
+        }
+        .into_any_element()
     }
 
     /// The keyboard focus ring (`.entry-item:focus-visible`: a 2px
@@ -2959,7 +3300,7 @@ impl PaneView {
     ) -> Vec<AnyElement> {
         let tk = Tokens::get(cx);
         let now_ms = AppState::now_ms();
-        let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
+        let creating = self.is_creating();
         let widths = self.column_widths;
         let shown = self.shown_columns(cx);
         let peek = self.state.capability() != PeekCapability::None;
@@ -3139,44 +3480,167 @@ impl PaneView {
         }))
     }
 
-    fn render_create_row(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    /// A new folder or file is being named in the list (`isCreatingFolder`).
+    pub(super) fn is_creating(&self) -> bool {
+        matches!(self.state.edit, Some(InlineEdit::Create { .. }))
+    }
+
+    /// The create row's icon at `size` and the error its last submit met.
+    pub(super) fn create_parts(&self, size: f32, tk: &Tokens) -> (AnyElement, Option<String>) {
         let is_dir = matches!(
             self.state.edit,
             Some(InlineEdit::Create { is_dir: true, .. })
         );
+        let icon = entry_icon(
+            tk,
+            if is_dir { "folder" } else { "file" },
+            is_dir,
+            false,
+            false,
+            size,
+        )
+        .into_any_element();
         let error = self
             .state
             .edit
             .as_ref()
             .and_then(|e| e.error())
             .map(str::to_string);
+        (icon, error)
+    }
+
+    pub(super) fn create_error(error: String, tk: &Tokens) -> Div {
+        div()
+            .text_size(tk.px(11.))
+            .text_color(tk.c(|t| t.critical))
+            .whitespace_nowrap()
+            .child(error)
+    }
+
+    /// The create row's box (`.inline-new-folder`): a real row's box, its
+    /// transparent selection edge included, tinted with the accent (15%).
+    fn create_shell(&self, tk: &Tokens) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+        let radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         div()
             .id("create-row")
             .test_support()
-            .h(tk.px(self.state.row_metrics.details_row))
+            .relative()
+            .w_full()
+            .flex()
+            .items_center()
+            .border_l(tk.px(SELECTION_BAR))
+            .border_color(transparent_black())
+            .rounded(tk.px(radius))
+            .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
+    }
+
+    /// The create row's name cell, laid out as a real row's
+    /// (`name_cell_with`, #2054): the caret gutter while carets show, the
+    /// same icon box (48px with row thumbnails), and the editor where the
+    /// name starts. In the List flow the error overlays the slot below.
+    fn create_cell(
+        &self,
+        geometry: peek::CaretGeometry,
+        error_below: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let metrics = self.state.row_metrics;
+        let (icon, error) = self.create_parts(metrics.icon_glyph, tk);
+        let carets = self.state.capability() != PeekCapability::None && self.carets_shown(cx);
+        let editor = self
+            .edit_input
+            .as_ref()
+            .map(|(input, _)| self.editor(input, cx));
+        let error = error.map(|e| Self::create_error(e, tk));
+        let (inline, below) = if error_below {
+            (None, error)
+        } else {
+            (error, None)
+        };
+        div()
             .flex()
             .items_center()
             .gap(tk.px(10.))
-            .pl(tk.px(16.))
-            .child(entry_icon(
-                tk,
-                if is_dir { "folder" } else { "file" },
-                is_dir,
-                false,
-                false,
-                16.,
-            ))
-            .children(
-                self.edit_input
-                    .as_ref()
-                    .map(|(input, _)| div().w(tk.px(260.)).child(self.editor(input, cx))),
-            )
-            .children(error.map(|e| {
+            .w_full()
+            .min_w_0()
+            .when(carets, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .w(tk.px(geometry.slot.0))
+                        .mr(tk.px(geometry.slot.1)),
+                )
+            })
+            .child(
                 div()
-                    .text_size(tk.px(11.))
-                    .text_color(tk.c(|t| t.critical))
-                    .child(e)
+                    .id("create-icon")
+                    .test_support()
+                    .flex_none()
+                    .size(tk.px(metrics.icon_box))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(icon),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(editor)
+                    .children(inline),
+            )
+            .children(below.map(|e| {
+                e.absolute()
+                    .top_full()
+                    .left(tk.px(8.))
+                    .bg(tk.c(|t| t.control_fill.over(t.background)))
             }))
+    }
+
+    /// Details' create row (`variant="details"`): `.file-item`'s height and
+    /// insets, the editor inside the Name column.
+    fn render_create_row(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let name_size = self
+            .layout
+            .as_ref()
+            .map_or(13.0, |lt| lt.row_style.details_font_size);
+        let cell = self.create_cell(peek::CaretGeometry::DETAILS, false, tk, cx);
+        self.create_shell(tk)
+            .h(tk.px(self.state.row_metrics.details_row))
+            .pl(tk.px(DETAILS_INSET))
+            .pr(tk.px(DETAILS_INSET))
+            .child(
+                div()
+                    .w(tk.px(self.column_widths[0]))
+                    .flex_none()
+                    .overflow_hidden()
+                    .text_size(tk.px(name_size))
+                    .child(cell),
+            )
+            .into_any_element()
+    }
+
+    /// `InlineNewFolder variant="list"`: List's create row in the first
+    /// slot, `.list-entry`'s box (26px in the 30px slot), the error
+    /// overlaid below in the column flow instead of widening the slot.
+    pub(super) fn render_list_create_row(
+        &self,
+        flow: bool,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let metrics = self.state.row_metrics;
+        let cell = self.create_cell(peek::CaretGeometry::LIST, flow, tk, cx);
+        self.create_shell(tk)
+            .h(tk.px(metrics.list_entry))
+            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+            .px(tk.px(8.))
+            .text_size(tk.px(13.))
+            .child(cell)
             .into_any_element()
     }
 
@@ -3343,6 +3807,38 @@ impl PaneView {
                                     .w(px(1.))
                                     .bg(hsla(header_separator(&tk.t))),
                             )
+                            .track_focus(&self.column_focus[i])
+                            .when(self.separator_ring == Some(i), |el| {
+                                el.child(
+                                    div()
+                                        .id(("col-sep-ring", i))
+                                        .test_support()
+                                        .absolute()
+                                        .inset_0()
+                                        .border(tk.px(2.))
+                                        .border_color(tk.c(|t| t.focus_stroke)),
+                                )
+                            })
+                            .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                                let m = &e.keystroke.modifiers;
+                                if m.alt || m.control || m.platform {
+                                    return;
+                                }
+                                let Some(width) = width_from_key(
+                                    this.column_widths[i],
+                                    &e.keystroke.key,
+                                    Column::ALL[i].min_width(),
+                                    COLUMN_MAX_WIDTH,
+                                ) else {
+                                    return;
+                                };
+                                // A key retires any drag first, so its
+                                // samples cannot move this column.
+                                this.resize_origin = None;
+                                this.column_widths[i] = width;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
@@ -3379,7 +3875,7 @@ impl PaneView {
     }
 
     fn render_details(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let creating = matches!(self.state.edit, Some(InlineEdit::Create { .. }));
+        let creating = self.is_creating();
         let count = self.details_row_count() + usize::from(creating);
         // Rows and header share one horizontal scroller: a pane narrower
         // than the grid scrolls sideways instead of clipping the last
@@ -3480,10 +3976,16 @@ impl PaneView {
             .on_drag_move::<ColumnResize>(cx.listener(
                 |this, e: &DragMoveEvent<ColumnResize>, _, cx| {
                     if let Some((i, start_x, start_w)) = this.resize_origin {
+                        // Hiding the dragged column retires its drag; the
+                        // width it reached stays (`useColumnResize`).
+                        if !this.shown_columns(cx).iter().any(|&(c, _)| c == i) {
+                            this.resize_origin = None;
+                            return;
+                        }
                         let delta = f32::from(e.event.position.x) - start_x;
                         let scale = Tokens::get(cx).scale;
-                        this.column_widths[i] =
-                            (start_w + delta / scale).clamp(Column::ALL[i].min_width(), 4096.0);
+                        this.column_widths[i] = (start_w + delta / scale)
+                            .clamp(Column::ALL[i].min_width(), COLUMN_MAX_WIDTH);
                         cx.notify();
                     }
                 },
@@ -3857,12 +4359,29 @@ impl Render for PaneView {
         }
         self.zoom = tk.scale;
         self.gutter = tk.t.scrollbar().gutter;
+        if self.viewport.get() != self.seen_viewport {
+            self.seen_viewport = self.viewport.get();
+            if self.reveal_owner.as_deref() == Some(self.state.path()) {
+                self.reveal_cursor();
+            }
+        }
         let viewport = self.viewport.clone();
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
         // out of view leaves none. Likewise every painted entry and the
         // Details header, for the marquee.
         self.cursor_row.set(None);
+        self.listen_for_focus(window, cx);
+        self.separator_ring = self
+            .column_focus
+            .iter()
+            .position(|h| FocusRing::focus_visible(h, window, cx));
+        // A folder's own Icon Size applies once the pane lists it.
+        let tiles = self.wanted_tile_layout(cx);
+        if tiles != self.state.tile_layout {
+            self.state.tile_layout = tiles;
+            self.reveal_cursor();
+        }
         self.ring_row = (self.focus.is_focused(window) && FocusRing::shown(self.client, cx))
             .then(|| self.state.selection.cursor().map(str::to_string))
             .flatten();
@@ -3891,6 +4410,12 @@ impl Render for PaneView {
             .size_full()
             .relative()
             .on_key_down(cx.listener(Self::key_down))
+            // Pointer and wheel input take the scroll position over from a
+            // keyboard reveal (`L:trace-virtual-viewport`).
+            .capture_any_mouse_down(
+                cx.listener(|this, _: &MouseDownEvent, _, _| this.release_reveal()),
+            )
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, _| this.release_reveal()))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::background_mouse_down))
             // The menu opens after the row or background has settled the
             // selection, and keeps the focus it takes: without
@@ -3907,6 +4432,7 @@ impl Render for PaneView {
             .on_action(cx.listener(|this, _: &ShowContextMenu, w, cx| {
                 this.open_file_menu_from_keyboard(w, cx)
             }))
+            .on_action(cx.listener(Self::tab_from_list))
             .on_action(cx.listener(|this, a: &Run, w, cx| {
                 // Space continues a type-ahead ("my file") instead of
                 // toggling the preview.
@@ -4024,6 +4550,18 @@ impl Render for PaneView {
                     cx.notify();
                 }
             }))
+            .on_action(
+                cx.listener(|_, a: &crate::ui::menus::SetListColumns, _, cx| {
+                    let n = a.0;
+                    AppState::update_settings(cx, |s| s.list_view_columns = n);
+                }),
+            )
+            .on_action(
+                cx.listener(|this, a: &crate::ui::menus::SetFolderTileSize, _, cx| {
+                    let folder = this.state.path().to_string();
+                    AppState::set_folder_tile_size(cx, &folder, a.0);
+                }),
+            )
             .on_action(cx.listener(|_, a: &ToggleColumn, _, cx| {
                 let column = a.0;
                 AppState::update_settings(cx, |s| {
@@ -4064,8 +4602,33 @@ impl Render for PaneView {
                 .absolute()
                 .size_full(),
             )
+            .children(self.editor_host(cx))
             .child(body)
-            .child(band);
+            .child(band)
+            .child({
+                // A frame that drew the open editor nowhere (its row just
+                // left the drawn window) draws again, so the host takes it.
+                let drawn = self.editor_drawn.clone();
+                let editing = self.edit_input.is_some();
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        if editing && drawn.get() == (false, false) {
+                            window.refresh();
+                        }
+                    },
+                )
+                .absolute()
+                .size_0()
+            })
+            // Painted last, so its Tab stop follows the separators.
+            .child(
+                div()
+                    .id("list-stop")
+                    .absolute()
+                    .size_0()
+                    .track_focus(&self.list_stop),
+            );
         // The commit graph replaces the file list while it is shown
         // (`git.showGraph`); the SCM panel stays beside it (#333).
         let main = match self.graph() {

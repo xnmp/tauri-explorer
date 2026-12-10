@@ -294,7 +294,7 @@ L:666-csv-preview-table	lesson	CSV preview tables	Parse CSV records before row l
 L:672-linux-trash-uri-dispatch	lesson	Linux trash URI dispatch is not handler success	Launcher exit != handler success	trash:///,xdg-open,FileManager1	DUP	-	-	trash
 L:675-bookmark-file-drop-destination	lesson	Bookmark file-drop destinations	Resolve bookmark row before section; dirs pin	drop on bookmark,pin folder,move	RULE	FEATURE-NOT-PORTED	-	dnd
 L:677-linux-unmounted-volumes	lesson	Linux removable volumes before mounting (#677)	UDisks2 enumerate unmounted volumes	usb drive,unmounted,mount click	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
-L:678-empty-folder-marker-invalidation	lesson	Empty-folder marker invalidation	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	FEATURE-NOT-PORTED	-	file-list-views
+L:678-empty-folder-marker-invalidation	lesson	Empty-folder marker invalidation	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	HONOURED-TESTED	-	file-list-views
 L:680-native-mutation-authority	lesson	Native mutation authority must match its evidence	Batch admission via SQLite coordinator	batch reservation,replacement,admission	SHARED-BACKEND	SHARED	-	file-ops
 L:680-startup-boundaries	lesson	#680 — Startup boundaries and repository cleanup	Vite entry bundle budget, lazy imports	startup bundle,gzip budget,lazy import	N/A-WEBVIEW	-	-	startup-session
 L:681-format-preserving-crop	lesson	#681: format-preserving crop codecs	PNG metadata preserved on crop save	crop,png gamma,icc	RULE	HONOURED-TESTED	-	image-editor
@@ -398,7 +398,7 @@ L:982-crop-editor-ux	lesson	#982: crop editor controls and opening responsivenes
 L:988-arch-installer-sudo-authentication	lesson	Arch installer authenticates before building	sudo -v before makepkg with refresher	password prompt at end,sudo expiry	N/A-INFRA	-	-	other
 L:989-arch-installer-unnecessary-release-relink	lesson	Arch installer rebuilt unchanged embedded frontend assets	SvelteKit Date.now() dirtied embed crate	slow install,relink,368s	N/A-INFRA	-	-	other
 L:993-details-column-menu-zoom	lesson	Details column menu under interface zoom	fixed overlay coords need zoom conversion	menu misplaced,zoom,header menu	N/A-WEBVIEW	-	-	themes-zoom
-L:994-details-image-resolution	lesson	Details image resolution	lazy header read for dimensions column	resolution column,stale dims,context menu	RULE	FEATURE-NOT-PORTED	-	file-list-views
+L:994-details-image-resolution	lesson	Details image resolution	lazy header read for dimensions column	resolution column,stale dims,context menu	RULE	HONOURED-TESTED	-	file-list-views
 L:995-details-length-column	lesson	#995 — Details Length column	lazy per-row duration metadata	length column,video duration,empty cell	RULE	HONOURED-TESTED	-	file-list-views
 L:README	lesson	Lessons — one file per issue	per-issue files avoid append conflicts	merge conflict,lessons file	N/A-INFRA	-	-	other
 L:TraceExplorer-61-marquee-anchor	lesson	TraceExplorer #61: marquee selection and range anchors	plugin setSelection reset anchor	marquee anchor,plugin selection,range select	RULE	HONOURED-TESTED	-	marquee
@@ -410,9 +410,9 @@ L:ai-ops-durable-completion-ordering	lesson	AI success commits through the seale
 L:ai-ops-legacy-ledger-test-contention	lesson	Legacy ledger convergence must exclude unrelated test contention	shared action mutex consumed test deadline	flaky test,ledger,timeout	N/A-INFRA	-	-	ai
 L:ai-ops-released-preparation-settlement	lesson	Released preparation custody does not settle presentation	job stuck Accepting after never-forwarded release	busy forever,crash before forward	RULE	FEATURE-NOT-PORTED	-	ai
 L:fullscreen-preview-pane-width	lesson	Fullscreen preview must not resize the workspace	dock slot keeps size, pane lifted out	panes reflow,fullscreen,hidden title bar	RULE	HONOURED-TESTED	-	preview
-L:trace-31-cross-pane-selection	lesson	TraceExplorer #31: cross-pane selection without focus transfer	additive click in other pane stole shortcut focus	ctrl-click other pane,focus steals,split panes	RULE	UNCLEAR	-	selection
+L:trace-31-cross-pane-selection	lesson	TraceExplorer #31: cross-pane selection without focus transfer	additive click in other pane stole shortcut focus	ctrl-click other pane,focus steals,split panes	RULE	FEATURE-NOT-PORTED	-	selection
 L:trace-32-image-estimates	lesson	TraceExplorer #32: image timing cohorts	estimator from settled job history	job estimate,overdue,cohort	RULE	FEATURE-NOT-PORTED	-	plugins
-L:trace-virtual-viewport	lesson	Trace inspector and virtual viewport geometry	cursor reveal after viewport shrink	cursor offscreen,inspector resize,scroll jump	RULE	UNCLEAR	-	file-list-views
+L:trace-virtual-viewport	lesson	Trace inspector and virtual viewport geometry	cursor reveal after viewport shrink	cursor offscreen,inspector resize,scroll jump	RULE	HONOURED-TESTED	-	file-list-views
 L:view-eligibility-barrier-lifetimes	lesson	File-view eligibility barrier lifetimes	first-paint hold tied to pane not explorer	spinner flash,tab switch,plugin view owner	RULE	FEATURE-NOT-PORTED	-	plugins
 A:001	archive	2026-07-18 fix/touro-usb-hdd-removable: external USB hard drives report DriveType 3 (fixed), not 2 (#430)	USB HDD DriveType 3; classify via disk bus type	usb,drive,removable,windows,sidebar	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 A:002	archive	2026-07-18 fix/wsl-git-badge-delegation: delegate ALL git over `\\wsl.localhost` to native git; never open lib	WSL UNC git over 9P slow; delegate to wsl.exe git	wsl,git,slow,badges,unc	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
@@ -594,7 +594,7 @@ A:177	archive	2026-06-12 structural refactors (Modal primitive, store decomposit
 A:178	archive	2026-06-14 Windows compatibility pass (deferred issues + marquee zoom)	CSS zoom coordinate regime splits by webview engine	marquee,zoom,drift,windows	N/A-WEBVIEW	-	-	marquee
 A:179	archive	2026-06-15 Windows feature batch (filter, preview, drives, paste, thumbnails)	CSS specificity; Svelte microtask lag; Windows features	hidden,filter,specificity,screenshot	N/A-WEBVIEW	-	-	settings
 A:180	archive	2026-06-16 Windows fixes batch (context menu, history, drives, preview, sort)	Double zoom division on fixed overlays per engine	context menu,zoom,offset,windows	N/A-WEBVIEW	-	-	themes-zoom
-A:181	archive	2026-06-23 UI batch (rename box, auto-enter, SVG preview, frecency, history menu)	Fixed-width rename input; measure text to size	rename,box,width,long name	RULE	UNCLEAR	-	file-list-views
+A:181	archive	2026-06-23 UI batch (rename box, auto-enter, SVG preview, frecency, history menu)	Fixed-width rename input; measure text to size	rename,box,width,long name	RULE	FEATURE-NOT-PORTED	-	file-list-views
 A:182	archive	2026-07-03 perf/warm-window-pool: adversarial re-verification of the warm-window pool	Label prefix used for lifecycle; closing original killed app	ctrl+n,close window,app exits,warm	RULE	HONOURED-TESTED	ui_windows::closing_the_original_window_keeps_the_child_window_alive_and_functional	multi-window
 A:183	archive	2026-07-04 feat/plugin-api-foundation: plugin system (#142)	Disposer removing by object identity fails on proxy	plugin toggle,menu item remains	N/A-WEBVIEW	-	-	plugins
 A:184	archive	fix/git-panel-issues (#156): stage-from-diff was lost because the diff moved surfaces	Orphaned component; diff actions not in new surface	diff,stage,unstage,discard	RULE	HONOURED-TESTED	-	scm
@@ -816,7 +816,7 @@ C:7d079a119	commit	fix: downvote dismissed Recent locations without erasing hist
 C:19d77d85e	commit	fix: record and execute complete custom shortcut chords (#759) (#955)	Chord publishes after second step; modifiers ignored	chord, recording, modifier, conflict	RULE	HONOURED-TESTED	-	keybindings
 C:d9a05427a	commit	fix: omit Google Drive sidebar shortcut without changing mount navigation (#952)	omit Google Drive sidebar shortcut without breaking mount nav	google drive,sidebar,mount	RULE	HONOURED-TESTED	-	gdrive
 C:e72dcecb7	commit	fix: replace HTML shields with web-document icons (#950)	HTML preview icon swap from shields to document icons	icon,html,focus	N/A-WEBVIEW	-	-	preview
-C:b9b1da095	commit	fix: clear stale empty-folder markers after moves (#678)	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	FEATURE-NOT-PORTED	-	file-list-views
+C:b9b1da095	commit	fix: clear stale empty-folder markers after moves (#678)	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	HONOURED-TESTED	-	file-list-views
 C:78f11845c	commit	fix: use current atomic update API for latest stable Clippy (#949) (#951)	fetch_update deprecated, clippy -D warnings	clippy failure,rust 1.99	N/A-INFRA	-	-	other
 C:0b4391a3b	commit	fix: reload a terminated macOS WebContent and gate qualification on recovery (#942) (#944)	reload WKWebView after WebContent termination	blank window,renderer crash,macOS	N/A-WEBVIEW	-	-	macos
 C:5f67c3bbd	commit	fix: native Windows file-clipboard I/O so Paste never queues behind PowerShell (#912) (#945)	avoid serial PowerShell spawns on clipboard worker	paste hang,windows clipboard,slow paste	SHARED-BACKEND	SHARED	-	clipboard
@@ -1526,7 +1526,7 @@ R:comp-09	rule	File-list views and panes: - The marquee band is five container-s
 R:comp-10	rule	File-list views and panes: - Repository-folder Git badges read `--icon-git-badge` from each active theme; keep	--icon-git-badge distinct from folder icon	git badge,folder icon,theme colour	RULE	HONOURED-TESTED	-	git-status
 R:comp-11	rule	File-list views and panes: - Repository-folder Git badges are rendered directly by `FileIcon.svelte` in every 	compact corner SVG with theme overrides	git badge,svg geometry,icon	RULE	HONOURED-TESTED	-	git-status
 R:comp-12	rule	Details view: - Details header column menus use `fixedMenuPosition` to convert pointer, viewport and rendered 	WebKit double-scaled offsets; stop contextmenu bubbling	column menu,zoom,context menu covers	N/A-WEBVIEW	-	-	file-list-views
-R:comp-13	rule	Details image metadata (#994): Resolution uses `files::image_resolution::get_image_resolution`, a header-only 	bounded header read, cancellable lazy requests	resolution column,image metadata,tab reveal	RULE	FEATURE-NOT-PORTED	-	file-list-views
+R:comp-13	rule	Details image metadata (#994): Resolution uses `files::image_resolution::get_image_resolution`, a header-only 	bounded header read, cancellable lazy requests	resolution column,image metadata,tab reveal	RULE	HONOURED-TESTED	-	file-list-views
 R:comp-14	rule	Details image metadata (#994): A virtual cursor jump can unmount the old focused row before FileList focuses i	null relatedTarget not external keyboard entry	focus ring,ctrl+end,tab reveal	N/A-WEBVIEW	-	-	keyboard-focus
 R:comp-15	rule	Details image metadata (#994): Details Length and Resolution are independent keyed columns. Keep header, row, 	keyed columns, ordered defaults	column order,hide column,defaults	RULE	HONOURED-TESTED	-	file-list-views
 R:comp-16	rule	Overlays, menus and dialogs: - A full-window overlay mounted under `.main-content` (a dialog, or a menu's dism	use:windowOverlay z-order; avoid :has()	overlay,title bar clicks,stacking	N/A-WEBVIEW	-	-	window-chrome

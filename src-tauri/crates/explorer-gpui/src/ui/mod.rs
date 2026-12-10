@@ -28,6 +28,7 @@ pub mod menus;
 pub mod mutations;
 pub mod open_with;
 pub mod opened;
+pub mod option_picker;
 pub mod pane;
 pub mod picker;
 pub mod plugin_keys;
@@ -41,6 +42,7 @@ pub mod scm;
 pub mod scrollbar;
 pub mod settings;
 pub mod sidebar;
+pub mod tab_keys;
 pub mod tab_search;
 pub mod terminal;
 pub mod theme;
@@ -59,6 +61,18 @@ use crate::ui::workspace::WorkspaceView;
 /// opening a window (tests call it too).
 pub fn init(store: AppState, cx: &mut App) {
     gpui_kit::init(cx);
+    // The page's text fields never keep Tab: a `<textarea>` (the commit
+    // box, the report body) lets Tab and Shift+Tab move focus on, as a
+    // single-line field already does here. Unbinding the kit's indent keys
+    // leaves Tab to the window's order (`Root`).
+    cx.bind_keys([
+        KeyBinding::new("tab", Unbind("input::IndentInline".into()), Some("Input")),
+        KeyBinding::new(
+            "shift-tab",
+            Unbind("input::OutdentInline".into()),
+            Some("Input"),
+        ),
+    ]);
     // `:focus-visible` modality (`domain::focus_ring`): every key press,
     // shortcuts included. An interceptor runs before any handler can
     // consume the key; `capture_key_down` never sees a key a binding took.
@@ -87,6 +101,10 @@ pub fn init(store: AppState, cx: &mut App) {
     cx.set_global(store);
     cx.set_global(layout::ActiveLayout::default());
     theme::apply(tokens, &def.id, zoom, cx);
+    // Ahead of the command bindings, where `actions::rebind` keeps it, so
+    // a user's own binding on Tab still wins after a rebind as at startup.
+    tab_keys::bind(cx);
+    pane::bind(cx);
     actions::bind(cx);
     open_with::bind(cx);
     image_editor::bind(cx);
@@ -174,6 +192,9 @@ fn watch_settings(cx: &mut App) {
             if kinds.contains(&Reload::Layouts) {
                 cx.update(AppState::reload_user_layouts);
             }
+            if kinds.contains(&Reload::FolderViews) {
+                cx.update(AppState::reload_folder_views);
+            }
         }
     })
     .detach();
@@ -194,6 +215,26 @@ fn watch_settings(cx: &mut App) {
 /// (`titleBarStyle: "overlay"`, `hiddenTitle`, the lights where macOS puts
 /// them, as Tauri leaves them).
 ///
+/// Whether a click came from the pointer (or a tap). GPUI also clicks a
+/// focused element on an Enter or Space release; a button that takes its
+/// keys through `domain::button_keys`, as a `<button>` does, ignores those,
+/// or Enter would press it twice and Space before its release.
+pub fn pointer_click(e: &ClickEvent) -> bool {
+    !matches!(e, ClickEvent::Keyboard(_))
+}
+
+/// Each frame's focus for a keyed button set (`ButtonKeys::focus`), called
+/// from its owner's render: an armed Space is dropped when its button lost
+/// focus or the window went inactive (the release goes elsewhere; GPUI
+/// redraws on either). `focused` says whether a button holds focus.
+pub fn button_focus<T: PartialEq>(
+    keys: crate::domain::button_keys::ButtonKeys<T>,
+    window: &Window,
+    focused: impl FnOnce(&T) -> bool,
+) -> crate::domain::button_keys::ButtonKeys<T> {
+    keys.activation(window.is_window_active()).focus(focused)
+}
+
 /// The window's material is fixed here, from the platform's material and
 /// the setting now (#1757): a window keeps the material it was built with.
 pub fn window_options(cx: &App) -> WindowOptions {

@@ -1038,3 +1038,198 @@ fn the_git_root_tab_title_setting_turns_it_off(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_eq!(texts_in(cx, &fx, "tab-strip"), [repo, "sub".to_string()]);
 }
+
+/// Where the window's keyboard focus is, as a comparable handle.
+fn focused(cx: &mut TestAppContext, fx: &Fixture) -> Option<gpui_kit::FocusHandle> {
+    cx.update_window(fx.handle, |_, w, cx| w.focused(cx))
+        .unwrap()
+}
+
+/// Whether the keyboard is inside any pane's SCM panel.
+fn in_scm(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    let ws = fx.ws.clone();
+    cx.update_window(fx.handle, move |_, w, cx| {
+        let ws = ws.read(cx);
+        ws.workspace().active_tab().panes().iter().any(|id| {
+            ws.pane(*id)
+                .and_then(|p| p.read(cx).scm_panel(cx))
+                .is_some_and(|scm| {
+                    use gpui_kit::Focusable as _;
+                    scm.read(cx).focus_handle(cx).contains_focused(w, cx)
+                })
+        })
+    })
+    .unwrap()
+}
+
+fn on_list(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    pane: &Entity<explorer_gpui::ui::pane::PaneView>,
+) -> bool {
+    let pane = pane.clone();
+    cx.update_window(fx.handle, move |_, w, cx| {
+        pane.read(cx).focus_handle_ref().is_focused(w)
+    })
+    .unwrap()
+}
+
+/// The page's commit box and filter never keep Tab (a `<textarea>` and an
+/// `<input>` let it move focus on): with the SCM panel open, Tab and
+/// Shift+Tab walk the whole window's order, every press moving the
+/// keyboard, and come back round to the list. From either split pane.
+#[gpui_kit::test]
+fn tab_walks_through_the_scm_panel_and_back_to_the_list(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    let fx = open_with(cx, dir, root, |s| {
+        s.show_git_status = true;
+        s.show_scm_panel = true;
+    });
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    assert!(exists(cx, &fx, "scm-panel"));
+    for split in [false, true] {
+        if split {
+            keys(cx, &fx, "ctrl-shift-d");
+        }
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        assert!(
+            on_list(cx, &fx, &pane),
+            "split {split}: the list has the keys"
+        );
+        for key in ["tab", "shift-tab"] {
+            let mut seen_scm = false;
+            let mut back = false;
+            for step in 0..60 {
+                let before = focused(cx, &fx);
+                keys(cx, &fx, key);
+                let now = focused(cx, &fx);
+                assert_ne!(
+                    now, before,
+                    "split {split} {key} {step}: the keyboard moved on"
+                );
+                let in_scm = in_scm(cx, &fx);
+                seen_scm |= in_scm;
+                if on_list(cx, &fx, &pane) {
+                    back = true;
+                    break;
+                }
+            }
+            assert!(back, "split {split} {key}: back round to the list");
+            assert!(seen_scm, "split {split} {key}: through the SCM panel");
+        }
+    }
+}
+
+/// Focus arriving in a pane's SCM panel makes that pane the active one
+/// (`ExplorerPane.svelte`'s `<section onfocusincapture>` holds the panel).
+#[gpui_kit::test]
+fn focus_in_a_panes_scm_panel_activates_the_pane(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    let fx = open_with(cx, dir, root, |s| {
+        s.show_git_status = true;
+        s.show_scm_panel = true;
+    });
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "ctrl-shift-d");
+    let panes: Vec<_> = fx.ws.read_with(cx, |ws, _| {
+        ws.workspace()
+            .active_tab()
+            .panes()
+            .iter()
+            .map(|id| ws.pane(*id).unwrap().clone())
+            .collect()
+    });
+    let (left, right) = (panes[0].clone(), panes[1].clone());
+    let active = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, _| ws.active_pane())
+            .read_with(cx, |p, _| p.id)
+    };
+    assert_eq!(active(cx), right.read_with(cx, |p, _| p.id));
+    let filter = left
+        .read_with(cx, |p, cx| p.scm_panel(cx))
+        .expect("the left pane's panel")
+        .read_with(cx, |scm, _| scm.filter_input().clone());
+    cx.update_window(fx.handle, |_, w, cx| {
+        filter.update(cx, |f, cx| f.focus(w, cx))
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        active(cx),
+        left.read_with(cx, |p, _| p.id),
+        "the pane whose panel took the keyboard is active"
+    );
+}
+
+/// Review round 5: a text field in the pane keeps its editing keys. The
+/// pane's commands bind in the pane's context with `!Input` for keys a
+/// field types (Delete, Backspace) and lose to the field's own deeper
+/// bindings for the rest (Ctrl+A), as `window-keys.ts` passes them to an
+/// `<input>` or `<textarea>`: in the SCM commit box and the SCM filter
+/// they edit the text, and the folder, the list's selection and the
+/// rename state stay as they were.
+#[gpui_kit::test]
+fn the_scm_fields_keep_delete_backspace_and_select_all(cx: &mut TestAppContext) {
+    for field in ["commit box", "filter"] {
+        let fx = fixture(cx);
+        open_scm(cx, &fx);
+        click(
+            cx,
+            &fx,
+            format!("entry-{}", s(&fx.root.join("tracked.txt"))),
+        );
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        let state = |cx: &mut TestAppContext| {
+            pane.read_with(cx, |p, _| {
+                (p.state.selected_entries().len(), p.state.edit.is_some())
+            })
+        };
+        assert_eq!(state(cx), (1, false), "{field}: one row selected");
+        let panel = pane.read_with(cx, |p, cx| p.scm_panel(cx)).expect("panel");
+        let value: Box<dyn Fn(&mut TestAppContext) -> String> = if field == "filter" {
+            let input = panel.read_with(cx, |scm, _| scm.filter_input().clone());
+            cx.update_window(fx.handle, {
+                let input = input.clone();
+                move |_, w, cx| input.update(cx, |f, cx| f.focus(w, cx))
+            })
+            .unwrap();
+            settle(cx, &fx);
+            Box::new(move |cx| input.read_with(cx, |f, _| f.value().to_string()))
+        } else {
+            let id = message_input_id(cx, &fx);
+            click(cx, &fx, id);
+            let input = panel.read_with(cx, |scm, _| scm.message_input().clone());
+            Box::new(move |cx| input.read_with(cx, |f, _| f.value().to_string()))
+        };
+        let typed = |cx: &mut TestAppContext, text: &str| {
+            cx.update_window(fx.handle, |_, w, cx| w.input(text, cx))
+                .unwrap();
+            settle(cx, &fx);
+        };
+        typed(cx, "abcd");
+        keys(cx, &fx, "backspace");
+        assert_eq!(value(cx), "abc", "{field}: Backspace edits");
+        keys(cx, &fx, "left delete");
+        assert_eq!(value(cx), "ab", "{field}: Delete edits");
+        keys(cx, &fx, "ctrl-a");
+        typed(cx, "x");
+        assert_eq!(value(cx), "x", "{field}: Ctrl+A selected the text");
+        // Keys a field does not bind fall to nothing, not to the pane's
+        // Rename and Delete Permanently.
+        keys(cx, &fx, "f2 shift-delete");
+        assert_eq!(state(cx), (1, false), "{field}: the list is untouched");
+        assert!(
+            fx.root.join("tracked.txt").exists(),
+            "{field}: nothing deleted"
+        );
+        let dialog = cx
+            .update_window(fx.handle, |_, w, cx| {
+                gpui_kit::component::WindowExt::has_active_dialog(w, cx)
+            })
+            .unwrap();
+        assert!(!dialog, "{field}: no delete prompt");
+    }
+}

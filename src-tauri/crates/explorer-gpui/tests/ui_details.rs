@@ -526,6 +526,65 @@ fn resolution_shows_the_image_header_size(cx: &mut TestAppContext) {
     await_resolution(cx, &fx, "a-pic.png", "9 \u{d7} 2 px");
 }
 
+/// `details-resolution-scroll` and `details-resolution-virtual-scroll`:
+/// real 1920×1080 images show "1920 × 1080 px" while the grid is scrolled
+/// sideways, and a click, an arrow, Ctrl+End across the virtual list and
+/// Ctrl+Home keep the offset with each cursor row's Resolution text inside
+/// the pane.
+#[gpui_kit::test]
+fn the_scrolled_resolution_column_stays_in_view_through_keyboard_jumps(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let fx = fixture(cx, |s| s.zoom_level = 130.);
+    for name in ["a-wide.png", "b-wide.png", "zz-last.png"] {
+        image::RgbaImage::new(1920, 1080)
+            .save(fx.root.join(name))
+            .unwrap();
+    }
+    keys(cx, &fx, "f5");
+    let hd = "1920 \u{d7} 1080 px";
+    let offset = scroll_right(cx, &fx);
+    assert!(offset > 0.0, "the grid is wider than the pane");
+    let list = list_bounds(cx, &fx);
+    let in_view = |cx: &mut TestAppContext, name: &str| {
+        let column = header(cx, &fx, "Resolution").expect("Resolution shown");
+        assert!(
+            column.left() >= list.left() - px(1.) && column.right() <= list.right() + px(1.),
+            "Resolution inside the pane: {column:?} {list:?}"
+        );
+        let row = find(cx, &fx, entry(&fx, name)).expect("row drawn");
+        assert!(row.top() >= list.top() - px(1.) && row.bottom() <= list.bottom() + px(1.));
+        await_resolution(cx, &fx, name, hd);
+    };
+    in_view(cx, "a-wide.png");
+    let first = find(cx, &fx, entry(&fx, "a-wide.png")).unwrap();
+    let column = header(cx, &fx, "Resolution").unwrap();
+    press(
+        cx,
+        &fx,
+        point(column.center().x, first.center().y),
+        MouseButton::Left,
+    );
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("a-wide.png"))));
+    assert_eq!(h_offset(cx, &fx), offset, "a click keeps the offset");
+    in_view(cx, "a-wide.png");
+    keys(cx, &fx, "down");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("b-wide.png"))));
+    assert_eq!(h_offset(cx, &fx), offset, "an arrow keeps it");
+    in_view(cx, "b-wide.png");
+    keys(cx, &fx, "ctrl-end");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("zz-last.png"))));
+    assert!(
+        find(cx, &fx, entry(&fx, "a-wide.png")).is_none(),
+        "the first row left the virtual window"
+    );
+    assert_eq!(h_offset(cx, &fx), offset, "a jump to the end keeps it");
+    in_view(cx, "zz-last.png");
+    keys(cx, &fx, "ctrl-home");
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("docs"))));
+    assert_eq!(h_offset(cx, &fx), offset, "and back to the top");
+    in_view(cx, "a-wide.png");
+}
+
 /// `EntryNameLabel.svelte` `.name-details`: names are 13px on the body's
 /// 1.5 line height (a 19.5px line), not GPUI's 14px-ish default at 1.618;
 /// and glyphs are greyscale-antialiased (`-webkit-font-smoothing:
@@ -578,6 +637,37 @@ fn header_separators_draw_a_hairline_at_each_column_edge(cx: &mut TestAppContext
     }
 }
 
+/// Polish #35: with the grid wider than the pane, the horizontal bar takes
+/// its own gutter, so the last row, scrolled fully into view, ends above
+/// the bar instead of half under it, at each zoom.
+#[gpui_kit::test]
+fn the_last_row_ends_above_the_horizontal_scrollbar(cx: &mut TestAppContext) {
+    for zoom in [100., 130., 150.] {
+        let fx = fixture(cx, |s| s.zoom_level = zoom);
+        assert!(
+            scroll_right(cx, &fx) > 0.0,
+            "{zoom}%: the grid is wider than the pane"
+        );
+        keys(cx, &fx, "ctrl-end");
+        let bar = with_window(cx, &fx, |w, _| {
+            w.within("details-hbar")
+                .try_find("scrollbar-strip")
+                .map(|e| e.bounds())
+        })
+        .expect("the horizontal bar's strip");
+        let last = find(cx, &fx, entry(&fx, "z299.txt")).expect("the last row drawn");
+        assert!(
+            last.bottom() <= bar.top() + px(0.5),
+            "{zoom}%: the last row {last:?} ends above the bar {bar:?}"
+        );
+        let port = find(cx, &fx, "details-rows-port").unwrap();
+        assert!(
+            port.bottom() <= bar.top() + px(0.5),
+            "{zoom}%: rows clip above the bar"
+        );
+    }
+}
+
 /// `::-webkit-scrollbar` reserves its gutter: with the list overflowing,
 /// rows stop short of the vertical bar, so a press at a row's right end
 /// selects it instead of landing on the bar.
@@ -618,4 +708,403 @@ fn rows_stop_short_of_the_scrollbar(cx: &mut TestAppContext) {
     let bar = find(cx, &fx, "tiles-vbar").expect("the bar");
     let tile = find(cx, &fx, entry(&fx, "notes.txt")).expect("tile");
     assert!(tile.right() <= bar.right() - px(8.), "{tile:?} / {bar:?}");
+}
+
+// ── Column resize contract (`details-resize-contract.spec`) ────────────────
+
+fn width_of(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> f32 {
+    fx.ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).column_width(i))
+}
+
+fn mouse(cx: &mut TestAppContext, fx: &Fixture, event: gpui_kit::PlatformInput) {
+    with_window(cx, fx, |w, cx| {
+        w.dispatch_event(event, cx);
+    });
+    settle(cx, fx);
+}
+
+fn down_at(at: Point<Pixels>) -> gpui_kit::PlatformInput {
+    MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    }
+    .to_platform_input()
+}
+
+fn move_to(at: Point<Pixels>) -> gpui_kit::PlatformInput {
+    gpui_kit::MouseMoveEvent {
+        position: at,
+        pressed_button: Some(MouseButton::Left),
+        modifiers: Modifiers::default(),
+    }
+    .to_platform_input()
+}
+
+fn up_at(at: Point<Pixels>) -> gpui_kit::PlatformInput {
+    MouseUpEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    }
+    .to_platform_input()
+}
+
+/// Presses separator `i` and drags it `dx` pixels, leaving the button down.
+fn begin_drag(cx: &mut TestAppContext, fx: &Fixture, i: usize, dx: f32) -> Point<Pixels> {
+    // GPUI starts a drag on the first pressed move and reports
+    // `DragMoveEvent`s from the moves after it, so the drag takes steps.
+    let at = find(cx, fx, id(format!("resize-{i}"))).unwrap().center();
+    let hover = gpui_kit::MouseMoveEvent {
+        position: at,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    };
+    mouse(cx, fx, hover.to_platform_input());
+    mouse(cx, fx, down_at(at));
+    for step in 1..=4 {
+        mouse(
+            cx,
+            fx,
+            move_to(point(at.x + px(dx * step as f32 / 4.), at.y)),
+        );
+    }
+    at
+}
+
+fn focus_separator(cx: &mut TestAppContext, fx: &Fixture, i: usize) {
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    with_window(cx, fx, |w, cx| {
+        pane.update(cx, |p, cx| p.focus_column_separator(i, w, cx))
+    });
+    settle(cx, fx);
+}
+
+/// "column separators resize through keyboard without sorting or changing
+/// selection": Right adds 10px, Home goes to the minimum, End to 4096; the
+/// sort and the selection stay.
+#[gpui_kit::test]
+fn column_separators_resize_from_the_keyboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    keys(cx, &fx, "down");
+    let selected = cursor(cx, &fx);
+    let order = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            let p = ws.active_pane().read(cx);
+            (0..5).map(|i| p.state.path_at(i)).collect::<Vec<_>>()
+        })
+    };
+    let before = order(cx);
+    let name_w = header(cx, &fx, "Name").unwrap().size.width;
+    focus_separator(cx, &fx, 0);
+    // `:focus-visible`: the keyed separator draws the 2px focus ring.
+    let ring = find(cx, &fx, ("col-sep-ring", 0usize)).expect("keyboard ring");
+    let strip = find(cx, &fx, id("resize-0")).unwrap();
+    assert_eq!(ring, strip, "the ring is the strip's own outline");
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 0), 310.);
+    let cell = find(cx, &fx, "col-cell-0").unwrap();
+    assert!(
+        near(cell.size.width, px(310.), 0.5),
+        "drawn: {cell:?} (was {name_w:?})"
+    );
+    assert_eq!(order(cx), before, "no sort");
+    assert_eq!(cursor(cx, &fx), selected, "the selection stays");
+    keys(cx, &fx, "left");
+    assert_eq!(width_of(cx, &fx, 0), 300.);
+    keys(cx, &fx, "home");
+    assert_eq!(width_of(cx, &fx, 0), 150., "Name's minimum");
+    focus_separator(cx, &fx, 1);
+    assert!(
+        find(cx, &fx, ("col-sep-ring", 0usize)).is_none(),
+        "one ring"
+    );
+    assert!(find(cx, &fx, ("col-sep-ring", 1usize)).is_some());
+    keys(cx, &fx, "end");
+    assert_eq!(width_of(cx, &fx, 1), 4096.);
+    keys(cx, &fx, "home");
+    assert_eq!(width_of(cx, &fx, 1), 80.);
+    assert_eq!(
+        width_of(cx, &fx, 0),
+        150.,
+        "the other column kept its width"
+    );
+}
+
+/// "blur retires the column drag before subsequent pointer input": once
+/// the window loses focus, later pointer moves no longer resize.
+#[gpui_kit::test]
+fn a_lost_window_focus_retires_the_column_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let at = begin_drag(cx, &fx, 0, 30.);
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+    assert!(
+        find(cx, &fx, ("col-sep-ring", 0usize)).is_none(),
+        "a pressed separator shows no keyboard ring"
+    );
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    settle(cx, &fx);
+    mouse(cx, &fx, move_to(point(at.x + px(80.), at.y)));
+    mouse(cx, &fx, up_at(point(at.x + px(80.), at.y)));
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+}
+
+/// "hiding the dragged column retains only published work and retires
+/// input": the width reached before hiding stays; moves after it do not
+/// apply, and the other columns keep their widths.
+#[gpui_kit::test]
+fn hiding_the_dragged_column_keeps_what_it_reached(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let at = begin_drag(cx, &fx, 1, 30.);
+    assert_eq!(width_of(cx, &fx, 1), 210.);
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::menus::ToggleColumn(
+            explorer_gpui::domain::details_columns::OptionalColumn::Date,
+        ),
+    );
+    settle(cx, &fx);
+    assert!(header(cx, &fx, "Date modified").is_none());
+    mouse(cx, &fx, move_to(point(at.x + px(90.), at.y)));
+    mouse(cx, &fx, up_at(point(at.x + px(90.), at.y)));
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::menus::ToggleColumn(
+            explorer_gpui::domain::details_columns::OptionalColumn::Date,
+        ),
+    );
+    settle(cx, &fx);
+    assert_eq!(width_of(cx, &fx, 1), 210.);
+    assert_eq!(width_of(cx, &fx, 2), 140.);
+}
+
+/// "keying another column retires the old draft before changing the key":
+/// a key on Date's separator mid-drag of Name ends Name's drag.
+#[gpui_kit::test]
+fn keying_another_separator_retires_the_drag(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let at = begin_drag(cx, &fx, 0, 30.);
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+    focus_separator(cx, &fx, 1);
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 1), 190.);
+    mouse(cx, &fx, move_to(point(at.x + px(90.), at.y)));
+    mouse(cx, &fx, up_at(point(at.x + px(90.), at.y)));
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+    assert_eq!(width_of(cx, &fx, 1), 190.);
+}
+
+/// "unmounting Details retires a drag before a new view handles input":
+/// switching to List mid-drag ends it, List takes clicks, and Details comes
+/// back at its default widths (they are the mounted view's own) with its
+/// separators still answering the keyboard.
+#[gpui_kit::test]
+fn leaving_details_retires_the_drag_and_its_widths(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    let at = begin_drag(cx, &fx, 0, 30.);
+    assert_eq!(width_of(cx, &fx, 0), 330.);
+    let view = |cx: &mut TestAppContext, id| {
+        cx.dispatch_action(fx.handle, explorer_gpui::ui::actions::Run(id));
+        settle(cx, &fx);
+    };
+    view(cx, explorer_gpui::domain::commands::CommandId::ViewList);
+    mouse(cx, &fx, move_to(point(at.x + px(90.), at.y)));
+    mouse(cx, &fx, up_at(point(at.x + px(90.), at.y)));
+    let notes = find(cx, &fx, entry(&fx, "notes.txt")).unwrap();
+    press(cx, &fx, notes.center(), MouseButton::Left);
+    assert_eq!(cursor(cx, &fx), Some(s(&fx.root.join("notes.txt"))));
+    view(cx, explorer_gpui::domain::commands::CommandId::ViewDetails);
+    assert_eq!(width_of(cx, &fx, 0), 300.);
+    focus_separator(cx, &fx, 0);
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 0), 310.);
+}
+
+/// Where the keyboard is: the separator whose ring is drawn (a keyboard
+/// focused separator draws one), the list itself, or neither.
+#[derive(Debug, Clone, PartialEq)]
+enum Stop {
+    Sidebar,
+    Section,
+    Nav(usize),
+    Separator(usize),
+    List,
+    Elsewhere,
+}
+
+fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    if with_window(cx, fx, |w, cx| {
+        pane.read(cx).focus_handle_ref().is_focused(w)
+    }) {
+        return Stop::List;
+    }
+    if with_window(cx, fx, |w, cx| pane.read(cx).section_stop().is_focused(w)) {
+        return Stop::Section;
+    }
+    let sidebar = fx.ws.read_with(cx, |ws, _| ws.sidebar_handle().clone());
+    if with_window(cx, fx, |w, _| sidebar.is_focused(w)) {
+        return Stop::Sidebar;
+    }
+    let nav = (0..explorer_gpui::ui::pane::NAV_BUTTONS)
+        .find(|i| with_window(cx, fx, |w, cx| pane.read(cx).nav_focus(*i).is_focused(w)));
+    if let Some(i) = nav {
+        return Stop::Nav(i);
+    }
+    (0..8)
+        .find(|i| find(cx, fx, ("col-sep-ring", *i)).is_some())
+        .map_or(Stop::Elsewhere, Stop::Separator)
+}
+
+/// The page's Tab order in a Details pane: the navigation bar's buttons,
+/// the header's separators, then the rows (`NavigationBar.svelte`'s
+/// `.nav-btn`s; `DetailsView.svelte`: `role="separator" tabindex="0"`,
+/// then the grid or its focused row). Tab walks through them to the list
+/// and Shift+Tab back, so the keyboard never stays among the separators,
+/// and on the list the arrows move the cursor instead of resizing Name.
+#[gpui_kit::test]
+fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    // Focus events reach an active window only, as a user's keys do.
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "down");
+    assert_eq!(stop(cx, &fx), Stop::List);
+    let separators = (0..8)
+        .take_while(|i| find(cx, &fx, id(format!("resize-{i}"))).is_some())
+        .count();
+    assert!(separators >= 2, "the header draws separators");
+    let buttons: Vec<usize> = ["back", "forward", "up", "refresh"]
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| find(cx, &fx, id(**b)).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    assert!(!buttons.is_empty(), "the bar draws its buttons");
+    // The sidebar's resize handle and the pane's section come first.
+    let stops = 2 + buttons.len() + separators;
+    let mut forward = Vec::new();
+    for _ in 0..=stops {
+        keys(cx, &fx, "tab");
+        forward.push(stop(cx, &fx));
+    }
+    let mut want = vec![Stop::Sidebar, Stop::Section];
+    want.extend(buttons.iter().map(|i| Stop::Nav(*i)));
+    want.extend((0..separators).map(Stop::Separator));
+    want.push(Stop::List);
+    assert_eq!(forward, want, "Tab: the bar, the separators, then the rows");
+
+    let name_w = width_of(cx, &fx, 0);
+    let at = cursor(cx, &fx);
+    keys(cx, &fx, "down");
+    assert_ne!(cursor(cx, &fx), at, "the list has the arrows");
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 0), name_w, "Name was not resized");
+
+    let mut back = Vec::new();
+    for _ in 0..=stops {
+        keys(cx, &fx, "shift-tab");
+        back.push(stop(cx, &fx));
+    }
+    let mut want: Vec<Stop> = (0..separators).rev().map(Stop::Separator).collect();
+    want.extend(buttons.iter().rev().map(|i| Stop::Nav(*i)));
+    want.extend([Stop::Section, Stop::Sidebar, Stop::List]);
+    assert_eq!(back, want, "Shift+Tab: back through them to the rows");
+}
+
+/// A separator's ring is `:focus-visible`: Tab shows it, a pointer move
+/// keeps it, and a pointer press hides it even when the separator keeps
+/// focus; the next key brings it back.
+#[gpui_kit::test]
+fn the_separator_ring_follows_the_keyboard_not_the_pointer(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "down");
+    for _ in 0..8 {
+        keys(cx, &fx, "tab");
+        if stop(cx, &fx) == Stop::Separator(0) {
+            break;
+        }
+    }
+    assert_eq!(stop(cx, &fx), Stop::Separator(0));
+    let ring = |cx: &mut TestAppContext| find(cx, &fx, ("col-sep-ring", 0usize)).is_some();
+    let at = find(cx, &fx, id("resize-0")).unwrap().center();
+    let list = list_bounds(cx, &fx).center();
+    let hover = gpui_kit::MouseMoveEvent {
+        position: list,
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    };
+    mouse(cx, &fx, hover.to_platform_input());
+    assert!(ring(cx), "a pointer move keeps the ring");
+    mouse(cx, &fx, down_at(at));
+    mouse(cx, &fx, up_at(at));
+    assert!(!ring(cx), "a pointer press hides it");
+    let w = width_of(cx, &fx, 0);
+    keys(cx, &fx, "right");
+    assert_eq!(width_of(cx, &fx, 0), w + 10., "the separator kept focus");
+    assert!(ring(cx), "a key brings the ring back");
+}
+
+/// The page's Tab order before a pane's bar (`+page.svelte`): the
+/// sidebar's resize handle (`ResizeHandle.svelte`, after the sidebar's
+/// views), then the pane's own `<section class="explorer-pane"
+/// tabindex="0">`, which draws the keyboard ring and activates the pane,
+/// then its buttons, separators and rows.
+#[gpui_kit::test]
+fn tab_reaches_the_sidebar_handle_and_the_pane_before_its_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "down");
+    assert_eq!(stop(cx, &fx), Stop::List);
+    let mut cycle = Vec::new();
+    for _ in 0..40 {
+        keys(cx, &fx, "tab");
+        let at = stop(cx, &fx);
+        if at == Stop::Section {
+            assert!(
+                find(cx, &fx, "pane-section-ring").is_some(),
+                "the section's keyboard ring"
+            );
+        }
+        let done = at == Stop::List;
+        cycle.push(at);
+        if done {
+            break;
+        }
+    }
+    assert_eq!(cycle.last(), Some(&Stop::List), "Tab came back: {cycle:?}");
+    let sidebar = cycle.iter().position(|s| *s == Stop::Sidebar);
+    let section = cycle.iter().position(|s| *s == Stop::Section);
+    let first_nav = cycle.iter().position(|s| matches!(s, Stop::Nav(_)));
+    assert!(
+        sidebar.is_some() && sidebar < section && section < first_nav,
+        "the sidebar handle, the pane, then its bar: {cycle:?}"
+    );
+    assert_eq!(
+        section.map(|s| s + 1),
+        first_nav,
+        "the bar follows the pane: {cycle:?}"
+    );
+    assert!(
+        !cycle.contains(&Stop::Elsewhere),
+        "no stop outside these: {cycle:?}"
+    );
+    // Shift+Tab walks back through them.
+    let mut back = Vec::new();
+    for _ in 0..cycle.len() {
+        keys(cx, &fx, "shift-tab");
+        back.push(stop(cx, &fx));
+    }
+    let mut want: Vec<Stop> = cycle.iter().rev().skip(1).cloned().collect();
+    want.push(Stop::List);
+    assert_eq!(back, want, "Shift+Tab: the same stops backwards");
 }

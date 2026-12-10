@@ -40,6 +40,8 @@ pub(super) struct PanePeek {
     pub grip: Option<Grip>,
     /// The classic List's column count as last drawn (Folder Peek off).
     pub classic_columns: Option<usize>,
+    /// The column flow's sub-pixel wheel remainder (`listWheelStep`).
+    pub wheel_carry: f32,
     /// Tiles with panels: the grid's own scroll and each panel's offset.
     pub tiles_scroll: ScrollHandle,
     pub panel_scroll: HashMap<String, f32>,

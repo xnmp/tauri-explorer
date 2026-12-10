@@ -27,6 +27,9 @@ use gpui_kit::component::Icon;
 
 /// The grid's side padding and top padding.
 const GRID_X: f32 = 8.0;
+/// The create tile's place in the panels model's top-level order: no entry
+/// has this index.
+const CREATE_TILE: usize = usize::MAX;
 const GRID_TOP: f32 = 6.0;
 
 /// Payload while dragging a Tiles panel's grip: the panel whose grip it is.
@@ -43,7 +46,12 @@ impl PaneView {
         }
         let tree = self.state.tree()?;
         let rows = &tree.rows.rows;
-        let mut top = Vec::new();
+        // The create tile leads the grid (`NEW_FOLDER_SENTINEL`).
+        let mut top = if self.is_creating() {
+            vec![CREATE_TILE]
+        } else {
+            Vec::new()
+        };
         let mut index_of: HashMap<&str, usize> = HashMap::new();
         for row in rows {
             if let PeekRow::Entry {
@@ -221,6 +229,86 @@ impl PaneView {
         tile_grid::track(row, self.tile_columns(), self.state.tile_layout.gap)
     }
 
+    /// Whether tiles draw the selection underline (`.tile-item`), which
+    /// takes its height on every tile, selected or not.
+    fn tile_bar(&self) -> bool {
+        self.layout
+            .as_ref()
+            .is_none_or(|lt| lt.row_style.other_selected.bar)
+    }
+
+    /// A `.tile-item`'s box, shared by the real tiles and the create tile:
+    /// a centred column, the size's paddings and side inset, the
+    /// icon-to-name gap and the underline's room.
+    fn tile_frame<E: Styled>(&self, el: E, tk: &Tokens) -> E {
+        let layout = self.state.tile_layout;
+        el.flex()
+            .flex_col()
+            .items_center()
+            .pt(tk.px(layout.pad_top))
+            .pb(tk.px(layout.pad_bottom))
+            .px(tk.px(layout.inset_x))
+            .gap(tk.px(thumbnails::TILE_ICON_GAP))
+            .border_b(if self.tile_bar() {
+                tk.px(thumbnails::TILE_SELECTION_BAR)
+            } else {
+                px(0.)
+            })
+    }
+
+    /// `InlineNewFolder variant="tiles"`: the create tile in the first cell,
+    /// the editor under the tile-sized icon. Its box is `height:
+    /// fit-content`, ending under the editor (or the error), while its cell
+    /// keeps a real tile's height, as the WebView's grid cell does in a row
+    /// of real tiles: an invisible tile frame of the same parts holds it, so
+    /// in one column the grid's measured row pitch (from row 0) is a real
+    /// row's at every zoom.
+    ///
+    /// The box is a `.tile-item` inside the tile surface, whose
+    /// `.tile-surface :global(.tile-item)` (0,3,0) outranks
+    /// `.tile-inline-new-folder` (0,2,0): `background: transparent` hides
+    /// the latter's accent tint, the border is 1px transparent with the
+    /// 3px `--selection-indicator-width` bottom in every layout (Soft
+    /// Cards' row rules match `[data-region="row"]`, which it is not; the
+    /// side borders are in `inset_x`), the radius `--radius-md`, and the
+    /// surface's `:hover` fill applies.
+    fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let icon_size = self.state.tile_layout.icon();
+        let (icon, error) = self.create_parts(icon_size, tk);
+        let (spacer_icon, _) = self.create_parts(icon_size, tk);
+        let spacer = self
+            .tile_frame(div(), tk)
+            .border_color(transparent_black())
+            .invisible()
+            .child(spacer_icon)
+            .child(div().h(tk.px(thumbnails::TILE_NAME_BLOCK)));
+        let tile = self
+            .tile_frame(div().id("create-row").test_support(), tk)
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .border_t(tk.px(1.))
+            .border_b(tk.px(thumbnails::TILE_SELECTION_BAR))
+            .border_color(transparent_black())
+            .rounded(tk.px(12.))
+            .cursor_pointer()
+            .hover(|d| d.bg(tk.c(|t| t.hover)))
+            .child(icon)
+            .children(
+                self.edit_input
+                    .as_ref()
+                    .map(|(input, _)| div().w_full().child(self.editor(input, cx))),
+            )
+            .children(error.map(|e| Self::create_error(e, tk)));
+        div()
+            .relative()
+            .w_full()
+            .child(spacer)
+            .child(tile)
+            .into_any_element()
+    }
+
     /// One tile: icon, two-line name and Git chip, with its row gestures.
     fn tile(
         &self,
@@ -279,30 +367,15 @@ impl PaneView {
                 .into_any_element()
         };
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
-        let draw_bar = self
-            .layout
-            .as_ref()
-            .is_none_or(|lt| lt.row_style.other_selected.bar);
+        let draw_bar = self.tile_bar();
         let tile_radius = if draw_bar { 12.0 } else { row_radius };
         Some(
-            self.row_shell(pos, selected, tk, cx)
-                .flex()
-                .flex_col()
-                .items_center()
-                .pt(tk.px(self.state.tile_layout.pad_top))
-                .pb(tk.px(self.state.tile_layout.pad_bottom))
-                .px(tk.px(self.state.tile_layout.inset_x))
-                .gap(tk.px(4.))
-                // `.tile-item`: the selected edge is an underline, with the
-                // bottom corners nearly square; a tab is square and open on
-                // its panel's side, with no underline there. Soft Cards and
-                // Hairline Ledger clear the bar and use their own ring/radius.
+            // `.tile-item`: the selected edge is an underline, with the
+            // bottom corners nearly square; a tab is square and open on
+            // its panel's side, with no underline there. Soft Cards and
+            // Hairline Ledger clear the bar and use their own ring/radius.
+            self.tile_frame(self.row_shell(pos, selected, tk, cx), tk)
                 .border_l(px(0.))
-                .border_b(if draw_bar {
-                    tk.px(thumbnails::TILE_SELECTION_BAR)
-                } else {
-                    px(0.)
-                })
                 .rounded(tk.px(tile_radius))
                 .when(selected && draw_bar, |d| d.rounded_b(tk.px(2.)))
                 .map(|d| match tab {
@@ -471,7 +544,8 @@ impl PaneView {
             return self.render_tile_panels(&model, tk, cx);
         }
         let columns = self.tile_columns();
-        let rows = self.state.len().div_ceil(columns);
+        let creating = usize::from(self.is_creating());
+        let rows = (self.state.len() + creating).div_ceil(columns);
         let list = uniform_list(
             "tile-rows",
             rows,
@@ -481,7 +555,7 @@ impl PaneView {
                 range
                     .map(|r| {
                         let start = r * columns;
-                        let end = (start + columns).min(this.state.len());
+                        let end = (start + columns).min(this.state.len() + creating);
                         div()
                             .w_full()
                             .flex()
@@ -491,14 +565,16 @@ impl PaneView {
                             // `repeat(columns, minmax(0, 1fr))`: tracks
                             // share the row, and a short last row keeps
                             // the same tracks.
-                            .children((start..start + columns).map(|pos| {
+                            .children((start..start + columns).map(|at| {
                                 let cell = div().flex_1().min_w_0();
-                                match (pos < end)
-                                    .then(|| {
+                                let tile = match at.checked_sub(creating) {
+                                    _ if at >= end => None,
+                                    Some(pos) => {
                                         this.tile(pos, now, this.classic_tile_width(), &tk, cx)
-                                    })
-                                    .flatten()
-                                {
+                                    }
+                                    None => Some(this.render_tile_create(&tk, cx)),
+                                };
+                                match tile {
                                     Some(tile) => cell.child(tile),
                                     None => cell,
                                 }
@@ -584,7 +660,12 @@ impl PaneView {
             }
             for (i, &entry) in model.top.iter().enumerate().skip(g * c).take(c) {
                 let (x0, x1) = tile_panels::cell_x(i % c, &model.metrics);
-                if let Some(tile) = self.tile(entry, now, x1 - x0, tk, cx) {
+                let tile = if entry == CREATE_TILE {
+                    Some(self.render_tile_create(tk, cx))
+                } else {
+                    self.tile(entry, now, x1 - x0, tk, cx)
+                };
+                if let Some(tile) = tile {
                     children.push(
                         div()
                             .absolute()
@@ -703,6 +784,9 @@ impl PaneView {
             })
             .overflow_hidden()
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
+                // This wheel stops the event, so it releases a keyboard
+                // reveal's hold on the scroll here.
+                this.release_reveal();
                 let scale = Tokens::get(cx).scale;
                 let dy = -f32::from(e.delta.pixel_delta(w.line_height()).y) / scale;
                 let current = this.panel_top(&scroll_path).clamp(0.0, max);

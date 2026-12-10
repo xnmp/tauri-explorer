@@ -107,7 +107,7 @@ impl PaneView {
             .settings
             .row_metrics_for(self.layout_row_height());
         // So does the Tiles size.
-        let tiles = AppState::get(cx).settings.tile_layout();
+        let tiles = self.wanted_tile_layout(cx);
         if metrics != self.state.row_metrics || tiles != self.state.tile_layout {
             self.state.row_metrics = metrics;
             self.state.tile_layout = tiles;

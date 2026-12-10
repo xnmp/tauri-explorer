@@ -20,6 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{fit, pdf::ring, PreviewView};
+use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::html_zoom::{self, Zoom};
 use crate::ui::theme::Tokens;
 
@@ -45,6 +46,8 @@ pub struct HtmlState {
     pane: Rc<Cell<f32>>,
     /// The bar's buttons' Tab stops, in [`CONTROLS`] order.
     controls: Vec<FocusHandle>,
+    /// The buttons' Enter and Space, by [`CONTROLS`] index.
+    keys: ButtonKeys<usize>,
 }
 
 /// A button of the HTML zoom bar.
@@ -107,6 +110,12 @@ impl PreviewView {
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect();
         }
+        // A bar button that lost focus drops its armed Space.
+        let controls = &self.html.controls;
+        self.html.keys =
+            crate::ui::button_focus(std::mem::take(&mut self.html.keys), window, |&i| {
+                controls.get(i).is_some_and(|h| h.is_focused(window))
+            });
         let zoom = self.html.zoom;
         let pane = self.html.pane.get();
         let unit = tk.scale;
@@ -284,9 +293,11 @@ impl PreviewView {
                 .when(focused, |d| {
                     d.child(ring(tk.px(2.), tk.px(4.), tk.c(|t| t.focus_stroke)))
                 })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.press_html(control, window, cx);
+                .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                    if crate::ui::pointer_click(e) {
+                        cx.stop_propagation();
+                        this.press_html(control, window, cx);
+                    }
                 }))
                 .child(glyph.to_string())
         };
@@ -331,20 +342,52 @@ impl PreviewView {
             )
             .child(button(HtmlControl::Fullscreen, cx))
             .on_key_down(cx.listener(Self::html_controls_key))
+            .on_key_up(cx.listener(Self::html_controls_key_up))
             .into_any_element()
     }
 
-    /// A focused bar button presses on Enter or Space, as a `<button>`
-    /// does; nothing else sees the key.
+    /// A focused bar button takes Enter and Space as a `<button>` does
+    /// (`domain::button_keys`); nothing else sees them.
     fn html_controls_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.html.controls.iter().position(|h| h.is_focused(window)) else {
             return;
         };
         let k = &e.keystroke;
-        let plain = !(k.modifiers.control || k.modifiers.alt || k.modifiers.platform);
-        if plain && matches!(k.key.as_str(), "enter" | "space") {
-            cx.stop_propagation();
-            self.press_html(CONTROLS[i], window, cx);
+        let modified = k.modifiers.modified();
+        let (keys, outcome) =
+            std::mem::take(&mut self.html.keys).key_down(i, &k.key, modified, e.is_held);
+        self.html.keys = keys;
+        self.html_control_outcome(i, outcome, window, cx);
+    }
+
+    fn html_controls_key_up(
+        &mut self,
+        e: &KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(i) = self.html.controls.iter().position(|h| h.is_focused(window)) else {
+            return;
+        };
+        let (keys, outcome) = std::mem::take(&mut self.html.keys).key_up(i, &e.keystroke.key);
+        self.html.keys = keys;
+        self.html_control_outcome(i, outcome, window, cx);
+    }
+
+    fn html_control_outcome(
+        &mut self,
+        i: usize,
+        outcome: KeyOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            KeyOutcome::Press => {
+                cx.stop_propagation();
+                self.press_html(CONTROLS[i], window, cx);
+            }
+            KeyOutcome::Consume => cx.stop_propagation(),
+            KeyOutcome::Pass => {}
         }
     }
 

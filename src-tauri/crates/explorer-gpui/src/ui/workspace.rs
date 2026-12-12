@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{h_resizable, resizable_panel, v_resizable, Icon, Sizable as _};
@@ -49,6 +50,7 @@ use crate::ui::theme::{self, Tokens};
 use crate::ui::theme_picker::Kind as ThemePickerKind;
 
 mod ai_filter;
+mod caret_picker;
 mod history_menu;
 mod notices;
 mod tabs;
@@ -251,6 +253,8 @@ pub struct WorkspaceView {
     tabs: tabs::TabStrip,
     /// The Back/Forward history popup, while open.
     history_menu: Option<history_menu::HistoryMenu>,
+    /// The breadcrumb caret picker.
+    caret: caret_picker::CaretPicker,
     /// The window's content size when its bounds observer last ran: the
     /// menus close when it changes, not on every bounds notification.
     viewport: Size<Pixels>,
@@ -442,6 +446,7 @@ impl WorkspaceView {
             tabs: Default::default(),
             toasts: Default::default(),
             history_menu: None,
+            caret: caret_picker::CaretPicker::new(cx),
             viewport: window.viewport_size(),
             notice: None,
             integrated_title_bar,
@@ -3321,6 +3326,13 @@ impl WorkspaceView {
                 .crumb_separator
                 .map(theme::hsla)
                 .unwrap_or_else(|| tk.c(|t| t.text_tertiary));
+            // `.caret-btn:hover` / `.caret-active`: `--subtle-fill-secondary`
+            // / `-tertiary` behind the chevron in `--text-primary`.
+            let (hover_fill, caret_active, caret_text) = (
+                tk.c(|t| t.hover),
+                tk.c(|t| t.pressed),
+                tk.c(|t| t.text_primary),
+            );
             // `.crumb`: 13px medium, 3px/8px, `--breadcrumb-radius` (8px,
             // 12px pills with Premium Theme Effects, 4px Soft Cards, 0px
             // Hairline Ledger); the current folder semibold in the accent.
@@ -3478,13 +3490,46 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .gap(tk.px(ab.crumb_gap))
-                            .child(
-                                div().px(tk.px(2.)).py(tk.px(4.)).child(
-                                    Icon::new(IconName::ChevronRight)
-                                        .with_size(tk.px(12.))
-                                        .text_color(crumb_sep),
-                                ),
-                            )
+                            .child({
+                                // `.caret-btn`: lists the folder before this
+                                // crumb (the anchor's before the first).
+                                let parent = match i {
+                                    0 => anchor.path.clone(),
+                                    _ => crumbs[i - 1].path.clone(),
+                                };
+                                let open = self.caret_open(pane_id, &parent, cx);
+                                let bounds = std::rc::Rc::new(std::cell::Cell::new(None));
+                                let drawn = bounds.clone();
+                                div()
+                                    .id(("crumb-caret", i))
+                                    .test_support()
+                                    .on_prepaint(move |b, _, _| drawn.set(Some(b)))
+                                    .px(tk.px(2.))
+                                    .py(tk.px(4.))
+                                    .rounded(tk.px(3.))
+                                    .cursor_pointer()
+                                    .text_color(crumb_sep)
+                                    .hover(move |s| s.bg(hover_fill).text_color(caret_text))
+                                    .when(open, |d| d.bg(caret_active).text_color(caret_text))
+                                    .capture_any_mouse_down(cx.listener(|this, _, w, cx| {
+                                        if this.close_caret_picker(w, cx) {
+                                            cx.stop_propagation();
+                                        }
+                                    }))
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(at) = bounds.get() {
+                                            this.open_caret_picker(
+                                                pane_id,
+                                                parent.clone(),
+                                                at,
+                                                w,
+                                                cx,
+                                            );
+                                        }
+                                    }))
+                                    .child(Icon::new(IconName::ChevronRight).with_size(tk.px(12.)))
+                            })
                             .child(crumb(
                                 format!("crumb-{i}"),
                                 wire::display(&crumbs[i].label),
@@ -4071,6 +4116,10 @@ impl Render for WorkspaceView {
                 this.navigate_active(&a.0, cx);
                 this.focus_active(w, cx);
             }))
+            .on_action(cx.listener(|this, a: &caret_picker::NavigateExact, w, cx| {
+                this.navigate_active_exact(&a.0, cx);
+                this.focus_active(w, cx);
+            }))
             .children(tabs)
             // `.main-content`: the sidebar beside the panes; the terminal
             // runs the window's full width under both, as in the WebView
@@ -4140,6 +4189,7 @@ impl Render for WorkspaceView {
             .children(jobs.map(|j| deferred(j).with_priority(3)))
             .children(toasts.map(|t| deferred(t).with_priority(4)))
             .children(history_menu)
+            .child(self.caret.host())
     }
 }
 

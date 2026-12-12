@@ -393,6 +393,11 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "anchor-root" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 3.5C3 2.67 3.67 2 4.5 2H7L8.5 3.5H12.5C13.33 3.5 14 4.17 14 5V12C14 12.83 13.33 13.5 12.5 13.5H4.5C3.67 13.5 3 12.83 3 12V3.5Z" stroke="currentColor" stroke-width="1.2" fill="none"/></svg>"#
         }
+        // `CaretPicker.svelte`'s `.caret-picker-item` folder (`--icon-folder`
+        // at 0.8).
+        "caret-folder" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 3.5C3 2.67 3.67 2 4.5 2H7L8.5 3.5H12.5C13.33 3.5 14 4.17 14 5V12C14 12.83 13.33 13.5 12.5 13.5H4.5C3.67 13.5 3 12.83 3 12V3.5Z" fill="currentColor" opacity="0.8"/></svg>"#
+        }
         // `MillerColumns.svelte`'s `.col-chevron` (a 7-unit box).
         "miller-chevron" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7" viewBox="0 0 7 7" fill="none"><path d="M2 1L5 3.5L2 6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
@@ -603,6 +608,7 @@ mod glyph_tests {
             "nav-refresh",
             "anchor-home",
             "anchor-root",
+            "caret-folder",
             "miller-chevron",
             "check",
             "submenu-arrow",

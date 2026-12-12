@@ -679,7 +679,7 @@ mod tests {
             t0 + Duration::from_millis(150),
         );
         assert_eq!(paths(&late)[2], "[Loading\u{2026}]");
-        assert!(!s.apply_load(loads[0].ticket + 7, "/r/b", Ok(scan(&v, "/r/b"))));
+        assert!(!s.apply_load(loads[0].ticket - 1, "/r/b", Ok(scan(&v, "/r/b"))));
         assert!(s.apply_load(loads[0].ticket, "/r/b", Ok(scan(&v, "/r/b"))));
         let done = build_tree(
             &root,

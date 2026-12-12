@@ -326,28 +326,6 @@ fn folder_change_timing_table(cx: &mut TestAppContext) {
     }
 }
 
-/// Click to the first frame of a revisited 10,000-entry folder, in each
-/// view, stays within a budget generous enough for a loaded CI runner in
-/// the dev profile (measured: about 20 ms there, 15 ms in release; notes
-/// in `docs/handoffs/gpui-2026-12-13/user6-notes.md`). The best of three
-/// revisits counts, so one descheduled run does not fail it.
-#[gpui_kit::test]
-fn revisit_draws_within_budget(cx: &mut TestAppContext) {
-    const BUDGET: Duration = Duration::from_millis(300);
-    let fx = fixture(cx, &[("big".to_string(), 10_000)]);
-    let dir = fx.root.join("big");
-    for mode in MODES {
-        let best = (0..3)
-            .map(|_| visit_and_revisit(cx, &fx, mode, &dir).1.total)
-            .min()
-            .unwrap();
-        assert!(
-            best < BUDGET,
-            "{mode:?}: a revisit took {best:?} from the click to its frame"
-        );
-    }
-}
-
 fn names(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
     let pane = pane(cx, fx);
     pane.read_with(cx, |p, _| {
@@ -444,11 +422,10 @@ fn a_folder_changed_by_the_app_while_away_is_not_drawn_stale(cx: &mut TestAppCon
     assert!(names(cx, &fx).is_empty());
 }
 
-/// Holding the pointer on a folder row for the peek dwell reads it ahead,
-/// so opening it draws at once (before its own read lands); a row only
-/// passed over is not read.
+/// The first press on a folder row reads it ahead, so opening it draws at
+/// once (before its own read lands); a row never pressed is not read.
 #[gpui_kit::test]
-fn a_folder_hovered_for_the_dwell_opens_at_once(cx: &mut TestAppContext) {
+fn a_pressed_folder_opens_at_once(cx: &mut TestAppContext) {
     let fx = fixture(cx, &[]);
     let start = fx.root.join("start");
     let (alpha, beta) = (start.join("alpha"), start.join("beta"));
@@ -458,29 +435,15 @@ fn a_folder_hovered_for_the_dwell_opens_at_once(cx: &mut TestAppContext) {
     }
     pane(cx, &fx).update(cx, |p, cx| p.refresh(cx));
     common::settle(cx, fx.handle, 3);
-    let center = |cx: &mut TestAppContext, dir: &Path| {
-        let id = gpui_kit::SharedString::from(format!("entry-{}", s(dir)));
-        cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
-            .unwrap()
-            .expect("row drawn")
-            .center()
-    };
-    let hover = |cx: &mut TestAppContext, at| {
-        gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_mouse_move(
-            at,
-            None,
-            gpui_kit::Modifiers::none(),
-        );
-        frame(cx, &fx);
-    };
-    // Beta is only passed over; alpha is held for the dwell.
-    let (at_beta, at_alpha) = (center(cx, &beta), center(cx, &alpha));
-    hover(cx, at_beta);
-    cx.executor()
-        .advance_clock(explorer_gpui::domain::spring_load::SPRING_LOAD_DELAY / 2);
-    hover(cx, at_alpha);
-    cx.executor()
-        .advance_clock(explorer_gpui::domain::spring_load::SPRING_LOAD_DELAY);
+    let id = gpui_kit::SharedString::from(format!("entry-{}", s(&alpha)));
+    let at = cx
+        .update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+        .expect("row drawn")
+        .center();
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_mouse_down(at, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+    vcx.simulate_mouse_up(at, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
     common::settle(cx, fx.handle, 3);
     for (dir, drawn) in [(&alpha, true), (&beta, false)] {
         fx.watcher.stall(dir);
@@ -521,4 +484,116 @@ fn up_into_a_cached_folder_selects_the_folder_left(cx: &mut TestAppContext) {
     common::settle(cx, fx.handle, 3);
     let selected = pane(cx, &fx).read_with(cx, |p, _| p.state.selected_paths());
     assert_eq!(selected, [s(&alpha)]);
+}
+
+fn texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn shows_loading(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    texts(cx, fx).iter().any(|t| t.starts_with("Loading"))
+}
+
+/// Back into a folder seen before draws its last listing in the very first
+/// frame while its read is held, in every view (USER-6): an outcome a
+/// reverted cache fails however fast the disk is.
+#[gpui_kit::test]
+fn back_draws_the_cached_listing_in_its_first_frame(cx: &mut TestAppContext) {
+    let (fx, _alpha) = visited_alpha(cx);
+    let start = fx.root.join("start");
+    for mode in MODES {
+        run(cx, &fx, view_command(mode));
+        common::settle(cx, fx.handle, 3);
+        run(cx, &fx, CommandId::GoForward);
+        common::settle(cx, fx.handle, 3);
+        fx.watcher.stall(&start);
+        pane(cx, &fx).update(cx, |p, cx| p.back(cx));
+        frame(cx, &fx);
+        let drawn = texts(cx, &fx);
+        assert!(
+            drawn.iter().any(|t| t == "a.txt") && drawn.iter().any(|t| t == "alpha"),
+            "{mode:?}: {drawn:?}"
+        );
+        fx.watcher.release(&start);
+        common::settle(cx, fx.handle, 3);
+    }
+}
+
+/// A cached draw whose read hangs (a dead mount) shows the loading message
+/// after the same delay as a folder never seen, rather than passing the
+/// old listing off as current.
+#[gpui_kit::test]
+fn a_cached_draw_whose_read_hangs_shows_loading(cx: &mut TestAppContext) {
+    let (fx, alpha) = visited_alpha(cx);
+    forward_with_read_held(cx, &fx, &alpha);
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    frame(cx, &fx);
+    assert!(shows_loading(cx, &fx), "cached draw, read hung");
+    fx.watcher.release(&alpha);
+    common::settle(cx, fx.handle, 3);
+    assert!(!shows_loading(cx, &fx));
+    assert_eq!(names(cx, &fx), ["inside.txt"]);
+    // The same as a folder never seen.
+    run(cx, &fx, CommandId::GoBack);
+    common::settle(cx, fx.handle, 3);
+    let beta = fx.root.join("start").join("beta");
+    fs::create_dir(&beta).unwrap();
+    fx.watcher.stall(&beta);
+    let b = s(&beta);
+    pane(cx, &fx).update(cx, |p, cx| p.navigate_exact(&b, cx));
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    frame(cx, &fx);
+    assert!(shows_loading(cx, &fx), "never seen, read hung");
+    fx.watcher.release(&beta);
+    common::settle(cx, fx.handle, 3);
+}
+
+/// A first visit left before its read lands blocks no later read of that
+/// folder: its peek lists it (the pane's cancelled read once held the
+/// folder "Loading" forever).
+#[gpui_kit::test]
+fn a_peek_of_a_folder_left_mid_read_lists_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, &[]);
+    let alpha = fx.root.join("start").join("alpha");
+    fs::create_dir(&alpha).unwrap();
+    fs::write(alpha.join("inside.txt"), "x").unwrap();
+    pane(cx, &fx).update(cx, |p, cx| p.refresh(cx));
+    common::settle(cx, fx.handle, 3);
+    fx.watcher.stall(&alpha);
+    let target = s(&alpha);
+    pane(cx, &fx).update(cx, |p, cx| p.navigate_exact(&target, cx));
+    cx.run_until_parked();
+    run(cx, &fx, CommandId::GoBack);
+    common::settle(cx, fx.handle, 3);
+    fx.watcher.release(&alpha);
+    common::settle(cx, fx.handle, 3);
+    pane(cx, &fx).update(cx, |p, cx| p.toggle_peek(&target, cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    common::settle(cx, fx.handle, 3);
+    let listed = names(cx, &fx);
+    assert!(listed.iter().any(|n| n == "inside.txt"), "{listed:?}");
+}
+
+/// A folder renamed (or moved, or trashed) by this app while the pane was
+/// away is not drawn from its old listing: the app reports the parent
+/// changed, which takes the folders inside it from the cache.
+#[gpui_kit::test]
+fn a_folder_renamed_by_the_app_while_away_is_not_drawn(cx: &mut TestAppContext) {
+    let (fx, alpha) = visited_alpha(cx);
+    fs::rename(&alpha, fx.root.join("start").join("alpha2")).unwrap();
+    let parent = s(&fx.root.join("start"));
+    cx.update(|cx| AppState::dirs_changed(cx, [parent]));
+    common::settle(cx, fx.handle, 3);
+    forward_with_read_held(cx, &fx, &alpha);
+    assert!(!shows(cx, &fx, &s(&alpha)), "drawn at a path that is gone");
+    fx.watcher.release(&alpha);
+    common::settle(cx, fx.handle, 3);
 }

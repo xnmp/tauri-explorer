@@ -260,6 +260,9 @@ impl PaneView {
         if fresh.contains(&here) {
             self.refresh(cx);
         }
+        for dir in &fresh {
+            self.release_within(dir);
+        }
         // Open Folder Peeks below it rescan the same way.
         for dir in fresh
             .iter()

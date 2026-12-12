@@ -37,8 +37,6 @@ pub(super) struct PanePeek {
     tick: Option<(std::time::Instant, Task<()>)>,
     /// The row under the pointer (caret-less rows show Open on hover).
     pub hovered: Option<String>,
-    /// The dwell before the hovered folder is read ahead (USER-6).
-    prefetch: Option<Task<()>>,
     /// The stacked Tiles panel whose ribbon is under the pointer: its
     /// outline is emphasized (`TilePanelOutlines.svelte`'s ribbon hit).
     pub ribbon_hot: Option<String>,
@@ -210,39 +208,21 @@ impl PaneView {
         .detach();
     }
 
-    /// A folder row held under the pointer for the spring-load dwell (the
-    /// WebView's peek dwell, `SPRING_LOAD_DELAY`) is read into the folder
-    /// cache, so opening it draws at once (USER-6); its own read then
-    /// reconciles it. Moving off the row first cancels the read.
-    pub(super) fn prefetch_on_dwell(&mut self, cx: &mut Context<Self>) {
-        self.peek.prefetch = None;
-        let Some(path) = self.peek.hovered.clone() else {
+    /// The first press on a folder row reads it into the folder cache: a
+    /// double-click's second press follows 100-200 ms later, far longer
+    /// than a read, so the folder it opens draws at once (USER-6).
+    pub(super) fn prefetch_folder(&mut self, pos: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.state.row(pos).filter(|r| r.is_dir()) else {
             return;
         };
-        let is_dir = self
-            .state
-            .position_of(&path)
-            .and_then(|pos| self.state.row(pos))
-            .is_some_and(|r| r.is_dir());
-        if !is_dir || trash::is_location(&path) {
+        let path = row.path_wire();
+        if trash::is_location(&path) {
             return;
         }
-        let timer = cx
-            .background_executor()
-            .timer(crate::domain::spring_load::SPRING_LOAD_DELAY);
-        self.peek.prefetch = Some(cx.spawn(async move |this, cx| {
-            timer.await;
-            this.update(cx, |this, cx| {
-                if this.peek.hovered.as_deref() != Some(path.as_str()) {
-                    return;
-                }
-                let now = cx.background_executor().now();
-                if let Some(load) = this.state.folders.want(&path, now) {
-                    this.spawn_folder_read(load, cx);
-                }
-            })
-            .ok();
-        }));
+        let now = cx.background_executor().now();
+        if let Some(load) = self.state.folders.want(&path, now) {
+            self.spawn_folder_read(load, cx);
+        }
     }
 
     /// Forgets `path`'s cached listing (a change heard for it) unless a view
@@ -255,6 +235,16 @@ impl PaneView {
         if !in_view {
             self.state.folders.forget(path);
         }
+    }
+
+    /// This app changed `dir`: a rename, move or trash in it takes the
+    /// folders below, so their cached listings out of view go too.
+    pub(super) fn release_within(&mut self, dir: &str) {
+        let here = self.state.path().to_string();
+        let (peek, columns) = (&self.state.peek, self.miller.listings.shown());
+        self.state.folders.forget_within(dir, |p| {
+            p == here || peek.is_open(p) || columns.iter().any(|c| c == p)
+        });
     }
 
     /// Bounds the pane's folder cache, keeping every folder in view.

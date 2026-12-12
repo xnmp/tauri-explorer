@@ -883,6 +883,9 @@ impl PaneView {
             let saved = AppState::get(cx).store.sort_prefs.get(&path);
             self.state.adopt_sort(saved);
         }
+        // Another folder's listing, or this one's drawn from the cache
+        // below, stays until the loading message replaces it.
+        let leaving = self.state.listing().is_some_and(|l| l.path_wire() != path);
         // A folder seen before draws its last listing now (Back, Forward, a
         // recent folder: USER-6), and the read below reconciles it.
         if path == self.state.path() && self.state.show_cached() {
@@ -901,7 +904,6 @@ impl PaneView {
             }
             self.sync_peek(cx);
         }
-        let leaving = self.state.listing().is_some_and(|l| l.path_wire() != path);
         let reveal = leaving.then(|| {
             let timer = cx.background_executor().timer(folder_peek::LOADING_DELAY);
             cx.spawn(async move |this, cx| {
@@ -920,10 +922,7 @@ impl PaneView {
         // The read takes its place in the folder cache's order, so a peek
         // or column read of this folder started earlier cannot land after
         // it.
-        let cached = self
-            .state
-            .folders
-            .begin(&path, cx.background_executor().now());
+        let cached = self.state.folders.begin(&path);
         if self.cadence.0 != path {
             self.cadence = (path.clone(), Cadence::default());
         }
@@ -3007,6 +3006,9 @@ impl PaneView {
         let Some(pos) = self.state.position_of(path) else {
             return cx.notify();
         };
+        if e.button == MouseButton::Left && e.click_count == 1 {
+            self.prefetch_folder(pos, cx);
+        }
         let path = path.to_string();
         let rows = self.state.rows();
         let mut sel = self.state.selection.clone();
@@ -3867,7 +3869,6 @@ impl PaneView {
                     this.peek.hovered = None;
                 }
                 if was != this.peek.hovered {
-                    this.prefetch_on_dwell(cx);
                     cx.notify();
                 }
             }))

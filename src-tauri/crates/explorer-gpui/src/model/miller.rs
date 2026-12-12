@@ -143,7 +143,7 @@ impl MillerListings {
         self.shown
             .iter()
             .any(|p| p == path)
-            .then(|| folders.begin(path, now))
+            .then(|| folders.read(path, now))
     }
 
     /// The folders a column lists, sorted by name; `None` until read.

@@ -79,6 +79,10 @@ def source_files():
         if p.startswith(SOURCE_ROOTS) and p.endswith(SOURCE_EXTS)
         # Vendored third-party crates (explorer-gpui's `vendor/`) are not ours to map.
         and "/vendor/" not in p
+        # The native GPUI shell lives only on feat/gpui-migration; its README,
+        # CLAUDE.md and docs/gpui-parity-backlog.md are its map. Map it in one
+        # pass when (if) it lands on dev.
+        and not p.startswith("src-tauri/crates/explorer-gpui/")
     )
 
 

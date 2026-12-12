@@ -143,30 +143,6 @@ pub fn fade_in_after<E: Styled + IntoElement + 'static>(
     }
 }
 
-/// `ThumbnailImage.svelte`'s `.thumbnail-full { transition: opacity 150ms
-/// ease }`.
-pub const THUMB_FADE: Duration = Duration::from_millis(150);
-
-/// A thumbnail that landed `landed_ago`: one that has just loaded fades in
-/// on CSS `ease`; one drawn again later (a cache hit, a tab shown again, a
-/// row scrolled back) is whole at once, as the WebView skips the fade for
-/// a cached thumbnail (#259).
-pub fn thumbnail_in<E: Styled + IntoElement + 'static>(
-    el: E,
-    id: impl Into<ElementId>,
-    landed_ago: Duration,
-) -> AnyElement {
-    if landed_ago >= THUMB_FADE {
-        return el.into_any_element();
-    }
-    el.with_animation(
-        id,
-        Animation::new(THUMB_FADE).with_easing(crate::domain::easing::ease),
-        |el, t| el.opacity(t),
-    )
-    .into_any_element()
-}
-
 /// A repeating keyframe pulse on opacity: `rest` at 0% and 100%, `peak` at
 /// 50%, each half on CSS `ease-in-out`, every `period`. It starts after
 /// `delay`, drawn whole until then (`animation-delay` without a fill

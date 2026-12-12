@@ -28,11 +28,6 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     bezier(y1, y2, (lo + hi) / 2.0)
 }
 
-/// CSS `ease` (`cubic-bezier(0.25, 0.1, 0.25, 1)`).
-pub fn ease(t: f32) -> f32 {
-    cubic_bezier(0.25, 0.1, 0.25, 1.0, t)
-}
-
 /// CSS `ease-in-out` (`cubic-bezier(0.42, 0, 0.58, 1)`).
 pub fn ease_in_out(t: f32) -> f32 {
     cubic_bezier(0.42, 0.0, 0.58, 1.0, t)
@@ -49,7 +44,7 @@ mod tests {
 
     #[test]
     fn the_keywords_follow_their_css_curves() {
-        for f in [ease, ease_in_out, ease_out] {
+        for f in [ease_in_out, ease_out] {
             assert_eq!(f(0.0), 0.0);
             assert!((f(1.0) - 1.0).abs() < 1e-5);
             assert_eq!(f(f32::NAN), 1.0);
@@ -62,9 +57,8 @@ mod tests {
             }
         }
         // Reference values (WebKit's UnitBezier): ease-out at 0.5 is about
-        // 0.69, ease at 0.5 about 0.80, ease-in-out symmetric about 0.5.
+        // 0.69, ease-in-out symmetric about 0.5.
         assert!((ease_out(0.5) - 0.69).abs() < 0.02, "{}", ease_out(0.5));
-        assert!((ease(0.5) - 0.80).abs() < 0.02, "{}", ease(0.5));
         assert!((ease_in_out(0.5) - 0.5).abs() < 1e-3);
         assert!((ease_in_out(0.25) + ease_in_out(0.75) - 1.0).abs() < 1e-3);
     }

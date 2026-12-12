@@ -997,7 +997,7 @@ C:1f266798c	commit	fix: git graph context menu opaque + one-click reopen on othe
 C:c2c582d3d	commit	fix: app-bound Ctrl shortcuts win over the shell in the terminal (#260)	terminal key ownership	terminal,Ctrl+P,shortcut,focus	RULE	HONOURED-TESTED	-	terminal
 C:48ea0feac	commit	fix: inline new-folder editor renders inside the virtual list (#257)	inline create row in all views	new folder,inline,hidden,layout	RULE	HONOURED-UNTESTED	-	file-ops
 C:4c20710e3	commit	fix: hairline border traces the active tab's fillet curves (#262)	CSS hairline geometry	tab,hairline,fillet	N/A-WEBVIEW	-	-	window-chrome
-C:8ace34fc8	commit	fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259)	img element fade on remount	thumbnail,pixelated,flash	RULE	HONOURED-TESTED	-	thumbnails
+C:8ace34fc8	commit	fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259)	img element fade on remount	thumbnail,pixelated,flash	N/A-WEBVIEW	-	-	thumbnails
 C:4775306ed	commit	fix: recover multi-file drops from WebKitGTK's flattened uri-list (#253)	parse flattened text/uri-list	drop,multi-file,uri-list,WebKitGTK	N/A-WEBVIEW	-	-	dnd
 C:d0ae8be76	commit	fix: website file-table column priorities and popup-safe downloads (#254)	website JS/CSS	website,download	N/A-INFRA	-	-	other
 C:d66fce459	commit	fix: loaded thumbnails survive layout shifts; remounts hydrate from cache (#247, #248)	thumbnail component remount cache	thumbnail,blank,remount	RULE	HONOURED-UNTESTED	-	thumbnails

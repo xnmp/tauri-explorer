@@ -14,22 +14,14 @@ use crate::model::thumbnails::Bitmap;
 
 #[derive(Default)]
 pub struct Thumbnails {
-    cache: ThumbCache<Thumb, EntityId>,
-}
-
-/// A ready bitmap and when its load landed (the executor's clock): a tile
-/// drawn just after fades it in (`ui::motion::thumbnail_in`).
-#[derive(Clone)]
-pub struct Thumb {
-    pub image: Arc<RenderImage>,
-    pub landed: Instant,
+    cache: ThumbCache<Arc<RenderImage>, EntityId>,
 }
 
 impl Global for Thumbnails {}
 
 /// The bitmap for `key`, or `None` while it loads (or cannot be made), in
 /// which case `viewer` is notified when it lands.
-pub fn request(key: &ThumbKey, viewer: EntityId, cx: &mut App) -> Option<Thumb> {
+pub fn request(key: &ThumbKey, viewer: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
     let thumbs = cx.default_global::<Thumbnails>();
     if let Some(image) = thumbs.cache.request(key, viewer, Instant::now()) {
         return Some(image);
@@ -45,7 +37,7 @@ pub fn ready_for_path(path: &str, cx: &App) -> Vec<Arc<RenderImage>> {
             t.cache
                 .ready_for_path(path)
                 .into_iter()
-                .map(|(_, thumb)| thumb.image.clone())
+                .map(|(_, image)| image.clone())
                 .collect()
         })
         .unwrap_or_default()
@@ -64,13 +56,11 @@ fn pump(cx: &mut App) {
         cx.spawn(async move |cx| {
             let image = load.await.and_then(render_image);
             cx.update(|cx| {
-                let landed = cx.background_executor().now();
-                let image = image.map(|image| Thumb { image, landed });
                 let finished =
                     cx.default_global::<Thumbnails>()
                         .cache
                         .finish(key, image, Instant::now());
-                for Thumb { image, .. } in finished.evicted {
+                for image in finished.evicted {
                     for window in cx.windows() {
                         let image = image.clone();
                         window

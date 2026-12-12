@@ -2740,12 +2740,6 @@ impl WorkspaceView {
             Node::Leaf(id) => {
                 let active = *id == self.model.active_pane();
                 let pane = self.panes[id].clone();
-                // `.explorer-pane`: a 1px border that only a split colours
-                // (the layout's split pane box: Default's accent or divider
-                // edge, Floating Islands' island). A lone pane's border is
-                // transparent and frames the navigation bar too, so the
-                // pane column draws it (see `render`) and the frame itself
-                // paints nothing.
                 // A split pane's section stop and navigation bar head its
                 // box (`ExplorerPane.svelte`); a lone pane's head the pane
                 // column (see `render`).
@@ -2783,11 +2777,12 @@ impl WorkspaceView {
                     // the inactive and active boxes over `--transition-fast`.
                     let (inactive, lit) = (lt.split_pane.clone(), lt.split_active.clone());
                     // `.explorer-pane.inactive:hover` lifts the faded pane
-                    // and its edge while the pointer is over it.
-                    let hover = (!active).then(|| {
-                        let h = &lt.split_hover;
-                        (h.opacity, h.border.map(|b| theme::hsla(b.color)))
-                    });
+                    // and its edge while the pointer is over it. A click
+                    // makes the pane active under the pointer, and the
+                    // transition starts from the hovered value, so the lift
+                    // holds until the pane is lit rather than dipping first.
+                    let h = &lt.split_hover;
+                    let (lift, edge) = (h.opacity, h.border.map(|b| theme::hsla(b.color)));
                     let (under, tk) = (lt.app.color, *tk);
                     crate::ui::motion::transition(
                         frame,
@@ -2797,10 +2792,10 @@ impl WorkspaceView {
                             let p = inactive.mix(&lit, t);
                             layout::panel(frame, &p, under, &tk)
                                 .when(p.opacity < 1.0, |d| d.opacity(p.opacity))
-                                .when_some(hover, |d, (opacity, edge)| {
+                                .when(!active || t < 1.0, |d| {
                                     d.hover(move |s| {
-                                        let s = s.opacity(opacity);
-                                        match edge {
+                                        let s = s.opacity(lift.max(p.opacity));
+                                        match edge.filter(|_| !active) {
                                             Some(c) => s.border_color(c),
                                             None => s,
                                         }

@@ -155,8 +155,8 @@ struct RevealKey {
 struct Geometry {
     layout: StripLayout,
     search: bool,
-    /// The tab viewport's width.
-    view: f32,
+    /// The tab viewport's widest: the strip's room after the buttons.
+    room: f32,
     /// Padding after the last tab inside the scroller.
     trail: f32,
     arrows: bool,
@@ -169,8 +169,13 @@ impl Geometry {
         self.lead + self.layout.total_width + self.trail
     }
 
+    /// The tab viewport's width.
+    fn view(&self) -> f32 {
+        self.content().min(self.room)
+    }
+
     fn max_scroll(&self) -> f32 {
-        (self.content() - self.view).max(0.)
+        (self.content() - self.view()).max(0.)
     }
 
     /// How far the scroller overhangs the buttons after it, unseen by the
@@ -393,11 +398,10 @@ impl WorkspaceView {
         };
         let layout = tab_strip::layout(count, space, minimum);
         let trail = if layout.overflowing { TAB_BLEED } else { 0. };
-        let room = (room - if search { SEARCH_WIDTH } else { 0. }).max(0.);
         Geometry {
             layout,
             search,
-            view: (lead + layout.total_width + trail).min(room),
+            room: (room - if search { SEARCH_WIDTH } else { 0. }).max(0.),
             trail,
             arrows: layout.overflowing && space >= 240.,
             lead,
@@ -425,7 +429,7 @@ impl WorkspaceView {
                 geometry.layout.inactive_width.round() as i32,
                 geometry.layout.total_width.round() as i32,
             ),
-            view: geometry.view.round() as i32,
+            view: geometry.view().round() as i32,
         };
         if self.tabs.revealed.replace(Some(key)) == Some(key) {
             return;
@@ -434,7 +438,7 @@ impl WorkspaceView {
             &geometry.layout,
             active,
             self.strip_scroll(scale),
-            geometry.view,
+            geometry.view(),
             geometry.reveal_room(),
             geometry.lead,
             geometry.trail,
@@ -461,7 +465,7 @@ impl WorkspaceView {
     fn scroll_tabs(&mut self, direction: f32, cx: &mut Context<Self>) {
         let scale = Tokens::get(cx).scale;
         let g = self.strip_geometry(scale);
-        let step = (g.view * 0.8).max(120.);
+        let step = (g.view() * 0.8).max(120.);
         self.set_strip_scroll(self.strip_scroll(scale) + direction * step, &g, scale);
         cx.notify();
     }
@@ -700,7 +704,7 @@ impl WorkspaceView {
             return false;
         }
         let speed =
-            tab_strip::edge_scroll_speed(f32::from(pointer.x - view.left()) / scale, g.view);
+            tab_strip::edge_scroll_speed(f32::from(pointer.x - view.left()) / scale, g.view());
         if speed == 0. {
             return false;
         }
@@ -1338,19 +1342,11 @@ impl WorkspaceView {
                 if is_dragged {
                     ghost = Some((tab_icon(&label, selected, tk), label.text()));
                 }
-                div()
-                    .id(("tab", i))
-                    .test_support()
+                tab_face(("tab", i), tab_h, mono_font.clone(), tk)
                     .group("tab")
                     .relative()
                     .left(tk.px(shifts.get(i).copied().unwrap_or(0.)))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(tk.px(8.))
                     .w(tk.px(width))
-                    .h(tk.px(tab_h))
-                    .when_some(mono_font.clone(), |d, f| d.font_family(f))
                     // An icon-only tab keeps its icon where it was, and
                     // centres it only once too narrow for the padding.
                     .map(|d| {
@@ -1367,11 +1363,6 @@ impl WorkspaceView {
                         d.rounded_b(tk.px(bottom_radius.min(width / 2.)))
                     })
                     .when(active_accent_bar, |d| d.border_t(px(2.)))
-                    .text_size(tk.text_px(12.))
-                    // `.window-tab { font-size: 12px; letter-spacing:
-                    // -0.01em }` (`window-tab-bar.css`): -0.12px, not the
-                    // body's -0.14.
-                    .letter_spacing(tk.tracking(-0.01, 12.))
                     .map(|d| {
                         if selected {
                             // Under the raster seam the tab is a hole in
@@ -1482,12 +1473,7 @@ impl WorkspaceView {
                         MouseButton::Middle,
                         cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .opacity(if selected { 1.0 } else { 0.85 })
-                            .child(tab_icon(&label, selected, tk)),
-                    )
+                    .child(tab_icon_slot(&label, selected, tk))
                     .when(!icon_only, |d| {
                         let close = div()
                             .id(("tab-close", i))
@@ -1625,7 +1611,9 @@ impl WorkspaceView {
         // strip ride in behind them.
         let now = cx.background_executor().now();
         let mut excess = 0.;
-        for c in &self.tabs.closing {
+        // Inserted last first, so ghosts sharing a place (Close Others)
+        // keep their order.
+        for c in self.tabs.closing.iter().rev() {
             let t = tab_slide::shrink(now.saturating_duration_since(c.at));
             // Its width and the strip's 1px gap before it (held until it
             // leaves, as the WebView's outro element keeps it), in design
@@ -1720,12 +1708,9 @@ impl WorkspaceView {
                 )
             })
             // A strip that fits is exactly its tabs: sliding ones narrow it
-            // and closing ones widen it past its settled width.
-            .w(tk.px(if g.layout.overflowing {
-                g.view.min(g.content() - deficit)
-            } else {
-                g.content() - deficit
-            } + g.overhang()))
+            // and closing ones widen it past its settled width, never past
+            // its room (a closing tab that made it overflow still clips).
+            .w(tk.px((g.content() - deficit).min(g.room) + g.overhang()))
             .mr(-tk.px(g.overhang()))
             .h_full()
             .child(
@@ -2042,31 +2027,15 @@ fn closing_tab(
     mono: Option<SharedString>,
     tk: &Tokens,
 ) -> AnyElement {
-    div()
-        .id(("tab-closing", c.id as usize))
-        .test_support()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(tk.px(8.))
+    tab_face(("tab-closing", c.id as usize), tab_h, mono, tk)
         .w(tk.px(c.width * t))
-        // The strip's 1px gap before it shrinks away with it.
-        .h(tk.px(tab_h))
         .pl(tk.px(12. * t))
         .pr(tk.px(5. * t))
         .overflow_hidden()
         .opacity(tab_slide::content_alpha(t))
-        .when_some(mono, |d, f| d.font_family(f))
-        .text_size(tk.text_px(12.))
-        .letter_spacing(tk.tracking(-0.01, 12.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(text)
-        .child(
-            div()
-                .flex_none()
-                .opacity(0.85)
-                .child(tab_icon(&c.label, false, tk)),
-        )
+        .child(tab_icon_slot(&c.label, false, tk))
         .child(
             div()
                 .min_w_0()
@@ -2075,6 +2044,35 @@ fn closing_tab(
                 .child(c.label.text()),
         )
         .into_any_element()
+}
+
+/// A tab's box and type, shared by the tabs and the closing ghosts:
+/// `.window-tab { font-size: 12px; letter-spacing: -0.01em }`
+/// (`window-tab-bar.css`): -0.12px, not the body's -0.14.
+fn tab_face(
+    id: impl Into<ElementId>,
+    tab_h: f32,
+    mono: Option<SharedString>,
+    tk: &Tokens,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(tk.px(8.))
+        .h(tk.px(tab_h))
+        .when_some(mono, |d, f| d.font_family(f))
+        .text_size(tk.text_px(12.))
+        .letter_spacing(tk.tracking(-0.01, 12.))
+}
+
+fn tab_icon_slot(label: &TabLabel, selected: bool, tk: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .opacity(if selected { 1.0 } else { 0.85 })
+        .child(tab_icon(label, selected, tk))
 }
 
 fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens) -> AnyElement {

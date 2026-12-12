@@ -236,11 +236,9 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let key = self.thumb_key(pos, texts, size)?;
-        let thumb = crate::ui::thumbnails::request(&key, cx.entity_id(), cx)?;
-        let landed_ago = cx.background_executor().now() - thumb.landed;
+        let image = crate::ui::thumbnails::request(&key, cx.entity_id(), cx)?;
         Some(thumbnail_box(
-            thumb.image,
-            landed_ago,
+            image,
             size,
             (id, pos),
             ("thumb-img", pos),
@@ -336,7 +334,6 @@ impl PaneView {
                     logical,
                 ))
         };
-        let now = cx.background_executor().now();
         let photos: Vec<AnyElement> = folder_preview::photo_boxes(side, images.len())
             .into_iter()
             .map(|(i, b)| {
@@ -352,10 +349,9 @@ impl PaneView {
                     .rounded(tk.px(2.))
                     .bg(tk.c(|t| t.hover.over(t.card)))
                     .shadow_sm()
-                    .children(image.map(|thumb| {
+                    .children(image.map(|image| {
                         cover_image(
-                            thumb.image,
-                            now - thumb.landed,
+                            image,
                             b.side,
                             2.,
                             SharedString::from(format!("thumb-img-folder-{path}-{i}")),
@@ -394,11 +390,9 @@ impl PaneView {
 /// `.thumbnail-container`: the bitmap `size.display` px square on the
 /// subtle fill, with the small radius (`border-radius: var(--radius-sm)`).
 /// A div's content mask is rectangular, so the image rounds its own
-/// corners. A bitmap that landed `landed_ago` fades in if that was just
-/// now (`motion::thumbnail_in`).
+/// corners.
 pub(super) fn thumbnail_box(
     image: std::sync::Arc<gpui_kit::RenderImage>,
-    landed_ago: std::time::Duration,
     size: TileSize,
     id: impl Into<ElementId>,
     img_id: impl Into<ElementId>,
@@ -413,7 +407,6 @@ pub(super) fn thumbnail_box(
         .bg(tk.c(|t| t.hover.over(t.card)))
         .child(cover_image(
             image,
-            landed_ago,
             size.display as f32,
             crate::ui::settings::RADIUS_SM,
             img_id,
@@ -424,13 +417,12 @@ pub(super) fn thumbnail_box(
 
 fn cover_image(
     image: std::sync::Arc<gpui_kit::RenderImage>,
-    landed_ago: std::time::Duration,
     side: f32,
     radius: f32,
     id: impl Into<gpui_kit::ElementId>,
     tk: &Tokens,
 ) -> AnyElement {
-    let frame = div()
+    div()
         .size(tk.px(side))
         .flex_none()
         .overflow_hidden()
@@ -443,6 +435,6 @@ fn cover_image(
                 .object_fit(ObjectFit::Cover)
                 .id(id)
                 .test_support(),
-        );
-    crate::ui::motion::thumbnail_in(frame, "thumb-in", landed_ago)
+        )
+        .into_any_element()
 }

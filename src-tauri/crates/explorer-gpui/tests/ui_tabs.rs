@@ -2104,3 +2104,41 @@ fn the_tab_menu_survives_the_window_taking_focus(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert!(find(cx, &fx, "tab-menu").is_none(), "a blur closes it");
 }
+
+/// `WindowTabBar.svelte`: closing the tab that made the strip overflow
+/// keeps the strip clipped while it shrinks out (the outro tab still
+/// overflows), so New tab and tab search only ride in from where they
+/// stood; they never jump right first.
+#[gpui_kit::test]
+fn closing_the_overflowing_tab_keeps_the_controls_in_place(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 3);
+    let mut n = 3;
+    while find(cx, &fx, "tab-fade-start").is_none() {
+        run(cx, &fx, CommandId::NewTab);
+        n += 1;
+        assert!(n < 60, "never overflowed");
+    }
+    let controls = |cx: &mut TestAppContext| {
+        (
+            find(cx, &fx, "new-tab").expect("new tab").left(),
+            find(cx, &fx, "tab-search-button").map(|b| b.left()),
+        )
+    };
+    let before = controls(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    run(cx, &fx, CommandId::CloseTab);
+    assert!(
+        find(cx, &fx, "tab-fade-start").is_none(),
+        "the strip now fits"
+    );
+    for ms in [0u64, 16, 16, 16, 16, 16, 16, 100] {
+        frame(cx, &fx, ms);
+        let now = controls(cx);
+        assert!(
+            now.0 <= before.0 + px(0.5)
+                && now.1.zip(before.1).is_none_or(|(a, b)| a <= b + px(0.5)),
+            "after {ms}ms the controls moved right: {now:?} from {before:?}"
+        );
+    }
+}

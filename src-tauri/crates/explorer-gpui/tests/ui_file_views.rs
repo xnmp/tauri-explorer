@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::settings::Settings;
+use explorer_gpui::domain::thumbnails::ThumbnailSize;
 use explorer_gpui::model::config_watch::ManualConfigWatcher;
 use explorer_gpui::model::watch::ManualWatcher;
 use explorer_gpui::ui;
@@ -5457,14 +5458,20 @@ fn a_new_tabs_first_frame_lays_its_entries_out_as_it_settles(cx: &mut TestAppCon
 }
 
 /// One frame of a folder change, as drawn: the boxes of the new folder's
-/// entries, whether any of the old folder's entries or the loading message
-/// showed, and how long after the change it was drawn.
+/// entries and of the old one's, whether the loading message showed, and
+/// how long after the change it was drawn.
 #[derive(Debug, Clone, PartialEq)]
 struct NavFrame {
     new: Vec<Option<Bounds<Pixels>>>,
-    old: bool,
+    old: Vec<Option<Bounds<Pixels>>>,
     loading: bool,
     ms: u128,
+}
+
+impl NavFrame {
+    fn shows_old(&self) -> bool {
+        self.old.iter().any(Option::is_some)
+    }
 }
 
 fn nav_frame(
@@ -5479,7 +5486,10 @@ fn nav_frame(
             .iter()
             .map(|n| w.try_find(id(to, n)).map(|e| e.bounds()))
             .collect(),
-        old: from_names.iter().any(|n| w.try_find(id(from, n)).is_some()),
+        old: from_names
+            .iter()
+            .map(|n| w.try_find(id(from, n)).map(|e| e.bounds()))
+            .collect(),
         loading: gpui_kit::base::test_support::texts(w)
             .iter()
             .any(|t| t.text() == "Loading..."),
@@ -5490,18 +5500,19 @@ fn nav_frame(
 /// Runs `act` (a folder change from `from` to `to`) and returns every
 /// distinct frame drawn while the app works through it one task at a
 /// time, as the platform would show them (a frame is drawn only when
-/// something asked for one), then the frame it settles on. The clock moves
-/// 10 ms at a time while nothing else can run.
+/// something asked for one), then the frame it settles on, and the frame
+/// before it. The clock moves 10 ms at a time while nothing else can run.
 fn nav_frames(
     cx: &mut TestAppContext,
     fx: &Fixture,
     to: (&Path, &[String]),
     from: (&Path, &[String]),
     act: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App, &Entity<PaneView>),
-) -> (Vec<NavFrame>, NavFrame) {
+) -> (NavFrame, Vec<NavFrame>, NavFrame) {
     let p = pane(cx, fx);
     let start = cx.executor().now();
     let elapsed = |cx: &mut TestAppContext| (cx.executor().now() - start).as_millis();
+    let before = with_window(cx, fx, |w, _| nav_frame(w, to, from, 0));
     with_window(cx, fx, |w, cx| {
         act(w, cx, &p);
         // The pointer leaves the list: a hover change under it would
@@ -5522,7 +5533,7 @@ fn nav_frames(
         let f = with_window(cx, fx, |w, _| nav_frame(w, to, from, ms));
         if frames
             .last()
-            .is_none_or(|l| (&l.new, l.old, l.loading) != (&f.new, f.old, f.loading))
+            .is_none_or(|l| (&l.new, &l.old, l.loading) != (&f.new, &f.old, f.loading))
         {
             frames.push(f);
         }
@@ -5546,7 +5557,7 @@ fn nav_frames(
     settle(cx, fx);
     let ms = elapsed(cx);
     let settled = with_window(cx, fx, |w, _| nav_frame(w, to, from, ms));
-    (frames, settled)
+    (before, frames, settled)
 }
 
 /// USER-5 (the user's recording, Wallpaper → Pictures, Tiles, Small,
@@ -5597,11 +5608,15 @@ fn a_folder_change_draws_the_new_folder_settled_in_its_first_frame(cx: &mut Test
                         s.folder_peek = peek;
                     },
                 );
-                run(cx, &fx, view);
+                // The long folder keeps its own Icon Size (the user's
+                // Wallpaper), so a change between them changes the tiles.
+                let wire = s(&fx.root);
                 cx.update(|cx| {
+                    AppState::set_folder_tile_size(cx, &wire, ThumbnailSize::Medium);
                     cx.global_mut::<AppState>().listing_latency =
                         std::time::Duration::from_millis(latency)
                 });
+                run(cx, &fx, view);
                 let root = fx.root.clone();
                 let sub = root.join("a-short");
                 let (r, sb) = ((root.as_path(), &long[..]), (sub.as_path(), &short[..]));
@@ -5654,10 +5669,10 @@ fn a_folder_change_draws_the_new_folder_settled_in_its_first_frame(cx: &mut Test
                     ),
                 ];
                 for (kind, to, from, act) in steps {
-                    let (frames, settled) = nav_frames(cx, &fx, to, from, act);
+                    let (before, frames, settled) = nav_frames(cx, &fx, to, from, act);
                     let tag = format!("{view:?} (peek {peek}) {zoom}% {latency}ms {kind}");
                     assert!(
-                        settled.new.iter().any(Option::is_some) && !settled.old,
+                        settled.new.iter().any(Option::is_some) && !settled.shows_old(),
                         "{tag}: the new folder settled: {settled:?}"
                     );
                     // Each frame shows until the next one is drawn.
@@ -5673,22 +5688,105 @@ fn a_folder_change_draws_the_new_folder_settled_in_its_first_frame(cx: &mut Test
                                     at.and_then(|i| settled.new[i]),
                                 ));
                             }
-                        } else if f.loading == f.old {
+                        } else if f.loading == f.shows_old() {
                             bad.push(format!(
                                 "{tag}: frame at {} ms is empty or mixed: {f:?}",
                                 f.ms
                             ));
-                        } else if f.old && until > 150 || f.loading && f.ms < 150 {
+                        } else if f.shows_old() && f.old != before.old {
+                            bad.push(format!(
+                                "{tag}: frame at {} ms redrew the old folder differently",
+                                f.ms
+                            ));
+                        } else if f.shows_old() && until > 150 || f.loading && f.ms < 150 {
                             bad.push(format!(
                                 "{tag}: from {} to {until} ms the frame showed {}",
                                 f.ms,
-                                if f.old {
+                                if f.shows_old() {
                                     "the old folder"
                                 } else {
                                     "the loading message"
                                 }
                             ));
                         }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} bad frames:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+}
+
+/// USER-5b: a resize lays the list out at its new size in the first frame
+/// that shows the new size, in every view and zoom, growing and shrinking.
+/// The list's size was read at render from the last paint, so the frame a
+/// resize drew laid the grid out for the old size (Tiles' columns, List's
+/// rows per column, the gutters), until something else redrew.
+#[gpui_kit::test]
+fn a_resized_list_draws_its_settled_layout_in_its_first_frame(cx: &mut TestAppContext) {
+    let names: Vec<String> = (0..150).map(name).collect();
+    let mut bad = Vec::new();
+    let views = [
+        (CommandId::ViewTiles, true),
+        (CommandId::ViewList, true),
+        (CommandId::ViewList, false),
+        (CommandId::ViewDetails, true),
+    ];
+    for (view, peek) in views {
+        for zoom in [100., 140.] {
+            let fx = fixture(cx, 150, (1600., 900.), |s| {
+                s.zoom_level = zoom;
+                s.thumbnail_size = "small".into();
+                s.folder_peek = peek;
+            });
+            run(cx, &fx, view);
+            let root = fx.root.clone();
+            let shot = |w: &gpui_kit::Window| -> Vec<Option<Bounds<Pixels>>> {
+                names
+                    .iter()
+                    .map(|n| {
+                        let id = SharedString::from(format!("entry-{}", s(&root.join(n))));
+                        w.try_find(id).map(|e| e.bounds())
+                    })
+                    .collect()
+            };
+            for (w, h) in [(1100., 600.), (1600., 900.), (900., 900.)] {
+                // The pointer stays off the list: a hover change under it
+                // would redraw the first frame before it showed.
+                with_window(cx, &fx, |win, cx| {
+                    win.dispatch_event(
+                        gpui_kit::MouseMoveEvent {
+                            position: point(px(-50.), px(-50.)),
+                            pressed_button: None,
+                            modifiers: Modifiers::default(),
+                        }
+                        .to_platform_input(),
+                        cx,
+                    )
+                });
+                cx.simulate_window_resize(fx.handle, size(px(w), px(h)));
+                let mut frames = vec![with_window(cx, &fx, |win, _| shot(win))];
+                while cx.executor().tick() {
+                    let f = with_window(cx, &fx, |win, _| shot(win));
+                    if frames.last() != Some(&f) {
+                        frames.push(f);
+                    }
+                }
+                settle(cx, &fx);
+                let settled = with_window(cx, &fx, |win, _| shot(win));
+                for (i, f) in frames.iter().enumerate() {
+                    if *f != settled {
+                        let at = f.iter().zip(&settled).position(|(a, b)| a != b);
+                        bad.push(format!(
+                            "{view:?} (peek {peek}) {zoom}% to {w}x{h}: frame {i} drew entry {at:?} at {:?}, settled {:?}",
+                            at.and_then(|i| f[i]),
+                            at.and_then(|i| settled[i]),
+                        ));
                     }
                 }
             }

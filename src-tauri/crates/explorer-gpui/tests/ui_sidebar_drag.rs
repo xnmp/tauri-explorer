@@ -606,3 +606,153 @@ fn an_os_drag_of_our_folder_pins_and_another_apps_goes_into_a_bookmark(cx: &mut 
     assert!(ext.is_dir(), "the original stays");
     assert_eq!(bookmarks(cx).len(), 4);
 }
+
+fn pointer(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    send(cx, fx, moved(at, false));
+    settle(cx, fx);
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, at: Point<Pixels>) {
+    pointer(cx, fx, at);
+    let down = MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    send(cx, fx, down.to_platform_input());
+    release(cx, fx, at);
+}
+
+/// The hover remove button of the row `id` (`side-<section>-<i>`), and
+/// whether it is drawn.
+fn remove_button(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> (Bounds<Pixels>, bool) {
+    let btn = ElementId::from(SharedString::from(
+        id.replacen("side-", "side-row-", 1) + "-x-btn",
+    ));
+    cx.update_window(fx.handle, move |_, w, _| {
+        let e = w.try_find(btn).expect("the remove button exists");
+        (e.bounds(), e.visible())
+    })
+    .unwrap()
+}
+
+fn active_path(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    })
+}
+
+/// `.remove-bookmark` (`FilesSidebarView.svelte`): hovering a Bookmarks,
+/// system-folder or Recent row draws an 18px cross 8px inside its right
+/// edge, centred on it, over the row without moving the row or its name;
+/// no cross is drawn at rest. Checked at three widths and zooms.
+#[gpui_kit::test]
+fn a_hovered_sidebar_row_draws_an_18px_remove_cross_over_its_right_edge(cx: &mut TestAppContext) {
+    for (width, zoom) in [(180., 100.), (240., 100.), (320., 150.)] {
+        let fx = fixture(cx, width, zoom);
+        let s = zoom as f32 / 100.;
+        let alpha = row(cx, &fx, "alpha");
+        // At 150% the Recent row is below the window's bottom edge.
+        let rows: &[&str] = if zoom > 100. { &[] } else { &["side-Recent-0"] };
+        for id in [alpha.as_str(), "side-Bookmarks-0"]
+            .into_iter()
+            .chain(rows.iter().copied())
+        {
+            let rest = at(cx, &fx, id);
+            assert!(!remove_button(cx, &fx, id).1, "{id}: no cross at rest");
+            pointer(
+                cx,
+                &fx,
+                gpui_kit::point(rest.left() + px(40.), rest.center().y),
+            );
+            let (b, shown) = remove_button(cx, &fx, id);
+            assert!(shown, "{id} @{width}/{zoom}: the cross shows on hover");
+            let eq = |a: Pixels, e: f32| (f32::from(a) - e).abs() <= 1.0;
+            assert!(
+                eq(b.size.width, 18. * s) && eq(b.size.height, 18. * s),
+                "{id}: 18px square: {b:?}"
+            );
+            assert!(
+                eq(b.right(), f32::from(rest.right()) - 8. * s),
+                "{id}: 8px from the edge: {b:?} in {rest:?}"
+            );
+            assert!(
+                eq(b.center().y, f32::from(rest.center().y)),
+                "{id}: centred: {b:?} in {rest:?}"
+            );
+            assert_eq!(at(cx, &fx, id), rest, "{id}: the row keeps its box");
+            let label = {
+                let want = ElementId::from(SharedString::from(id.to_string()));
+                cx.update_window(fx.handle, move |_, w, _| {
+                    gpui_kit::base::test_support::texts(w)
+                        .into_iter()
+                        .find(|t| t.path().contains(&want) && t.visible())
+                        .map(|t| t.bounds())
+                })
+                .unwrap()
+                .expect("the name is drawn")
+            };
+            assert!(
+                label.size.height < px(24. * s),
+                "{id}: the name stays on one line: {label:?}"
+            );
+            pointer(cx, &fx, gpui_kit::point(px(900.), px(600.)));
+            assert!(
+                !remove_button(cx, &fx, id).1,
+                "{id}: gone when the pointer leaves"
+            );
+        }
+    }
+}
+
+/// Clicking a bookmark's cross removes that bookmark and saves it, and the
+/// click is not a click on the row (nothing is opened).
+#[gpui_kit::test]
+fn the_bookmark_cross_removes_the_bookmark_and_saves_without_opening_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    let id = row(cx, &fx, "beta");
+    let rest = at(cx, &fx, &id);
+    pointer(
+        cx,
+        &fx,
+        gpui_kit::point(rest.left() + px(40.), rest.center().y),
+    );
+    let (cross, _) = remove_button(cx, &fx, &id);
+    let from = active_path(cx, &fx);
+    click(cx, &fx, cross.center());
+    assert_eq!(bookmarks(cx), names(&fx, &["alpha", "gamma"]));
+    assert_eq!(active_path(cx, &fx), from, "the folder was not opened");
+    let saved = fs::read_to_string(&fx.store).unwrap_or_default();
+    assert!(
+        !saved.contains(&wire(&fx.root.join("beta")))
+            && saved.contains(&wire(&fx.root.join("alpha"))),
+        "the store on disk drops beta and keeps alpha: {saved}"
+    );
+}
+
+/// Clicking a Recent row's cross dismisses that folder from Recent and
+/// does not open it; the context menu's removal is the same action.
+#[gpui_kit::test]
+fn the_recent_cross_dismisses_the_folder_without_opening_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    let rest = at(cx, &fx, "side-Recent-0");
+    pointer(
+        cx,
+        &fx,
+        gpui_kit::point(rest.left() + px(40.), rest.center().y),
+    );
+    let (cross, _) = remove_button(cx, &fx, "side-Recent-0");
+    let from = active_path(cx, &fx);
+    click(cx, &fx, cross.center());
+    let recent: Vec<String> = cx.update(|cx| {
+        ui::sidebar::sections(AppState::get(cx), AppState::now_ms())
+            .into_iter()
+            .filter(|s| s.title == "Recent")
+            .flat_map(|s| s.rows.into_iter().map(|r| r.label))
+            .collect()
+    });
+    assert!(recent.is_empty(), "recent is gone from Recent: {recent:?}");
+    assert_eq!(active_path(cx, &fx), from, "the folder was not opened");
+}

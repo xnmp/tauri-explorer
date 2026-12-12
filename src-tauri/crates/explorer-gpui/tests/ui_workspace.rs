@@ -4706,9 +4706,8 @@ fn breadcrumbs_pack_tight_behind_an_icon_root(cx: &mut TestAppContext) {
 /// A:031 (`fix/recent-folders-hover-height`: the row's remove button must
 /// not push a long name onto two lines): a Recent row whose folder has a
 /// very long name keeps the one-line height of a short one, truncating the
-/// name inside the row, and pointing at it changes neither. (The shell has
-/// no hover button: removal is the row's menu, so there is nothing to wrap
-/// the text; see `AUD-9b`.)
+/// name inside the row, and pointing at it (which draws the overlaid remove
+/// cross) changes neither.
 #[gpui_kit::test]
 fn a_long_recent_name_stays_on_one_line_hovered_or_not(cx: &mut TestAppContext) {
     let fx = fixture(cx);

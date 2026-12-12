@@ -1485,13 +1485,8 @@ fn only_the_picture_enters_fullscreen(cx: &mut TestAppContext) {
 /// `300b5abc2` (#1039, `e2e/text-preview-fullscreen.spec.ts`): fullscreen
 /// text, markdown and code zoom with the plain mouse wheel (up grows the
 /// text, with a percentage pill like the image's), and the docked size is
-/// kept (the app zoom is compensated). NOT HONOURED (AUD-9b): the shell
-/// keeps the docked size (`fullscreen_text` in `ui/preview.rs`) but only the
-/// image area listens to the wheel (Ctrl+wheel, `PreviewView::zoom`), so the
-/// text never changes size and shows no readout. Remove `#[ignore]` when the
-/// text preview gains a wheel zoom.
+/// kept (the app zoom is compensated).
 #[gpui_kit::test]
-#[ignore = "AUD-9b: fullscreen text has no wheel zoom"]
 fn a_fullscreen_text_preview_zooms_with_the_wheel(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     show_preview(cx, &fx);
@@ -1530,6 +1525,131 @@ fn a_fullscreen_text_preview_zooms_with_the_wheel(cx: &mut TestAppContext) {
     assert!(
         line(cx).size.height < zoomed.size.height,
         "wheel down shrinks it"
+    );
+}
+
+/// Enters fullscreen on the file named `prefix`.
+fn fullscreen_on(cx: &mut TestAppContext, fx: &Fixture, prefix: &str) {
+    show_preview(cx, fx);
+    select(cx, fx, prefix);
+    with_window(cx, fx, |w, cx| {
+        fx.ws
+            .read(cx)
+            .preview()
+            .clone()
+            .update(cx, |p, cx| p.set_fullscreen(true, w, cx));
+    });
+    settle(cx, fx);
+    assert!(preview(cx, fx, |p| p.is_fullscreen()));
+}
+
+/// The visible text equal to `want`, if drawn.
+fn text_box(cx: &mut TestAppContext, fx: &Fixture, want: &str) -> Option<Bounds<gpui_kit::Pixels>> {
+    with_window(cx, fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == want)
+            .map(|t| t.bounds())
+    })
+}
+
+fn pill(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    texts(cx, fx).into_iter().find(|t| t.ends_with('%'))
+}
+
+fn wheel(cx: &mut TestAppContext, fx: &Fixture, dy: f32) {
+    let at = point(px(600.), px(400.));
+    input(cx, fx, scroll(at, dy, gpui_kit::Modifiers::default()));
+}
+
+/// Text, Markdown and code each zoom by one 15% notch and read it in the
+/// pill, which says 100% before any wheel.
+#[gpui_kit::test]
+fn every_fullscreen_text_kind_zooms_and_reads_its_percentage(cx: &mut TestAppContext) {
+    for (file, line) in [
+        ("notes", "hello"),
+        ("long", "fn x() {}"),
+        ("readme", "Title"),
+    ] {
+        let fx = fixture(cx);
+        fullscreen_on(cx, &fx, file);
+        assert_eq!(pill(cx, &fx).as_deref(), Some("100%"), "{file}");
+        let docked = text_box(cx, &fx, line).unwrap_or_else(|| panic!("{file}: {line} drawn"));
+        wheel(cx, &fx, 30.0);
+        assert_eq!(pill(cx, &fx).as_deref(), Some("115%"), "{file}");
+        let zoomed = text_box(cx, &fx, line).expect(line);
+        assert!(
+            zoomed.size.height > docked.size.height * 1.05,
+            "{file}: {docked:?} -> {zoomed:?}"
+        );
+        wheel(cx, &fx, -30.0);
+        assert_eq!(pill(cx, &fx).as_deref(), Some("100%"), "{file}: wheel down");
+        wheel(cx, &fx, -30.0);
+        assert_eq!(
+            pill(cx, &fx).as_deref(),
+            Some("100%"),
+            "{file}: never below 100%"
+        );
+        assert_eq!(
+            text_box(cx, &fx, line),
+            Some(docked),
+            "{file}: the wheel zooms and does not scroll"
+        );
+    }
+}
+
+/// CSV and folders are excluded (`textZoomable`): no pill, and the wheel
+/// changes nothing.
+#[gpui_kit::test]
+fn fullscreen_csv_and_folders_do_not_zoom_with_the_wheel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fullscreen_on(cx, &fx, "data.csv");
+    let row =
+        |cx: &mut TestAppContext| with_window(cx, &fx, |w, _| w.find(("csv-row", 0usize)).bounds());
+    let before = row(cx);
+    wheel(cx, &fx, 30.0);
+    assert_eq!(pill(cx, &fx), None, "csv shows no zoom pill");
+    assert_eq!(row(cx), before, "csv rows keep their size");
+    let fx = fixture(cx);
+    fullscreen_on(cx, &fx, "docs");
+    wheel(cx, &fx, 30.0);
+    assert_eq!(pill(cx, &fx), None, "a folder shows no zoom pill");
+}
+
+/// Zoomed text keeps Left/Right stepping between files (they do not pan),
+/// Down scrolls it, and the next file opens at 100% again.
+#[gpui_kit::test]
+fn zoomed_fullscreen_text_steps_with_arrows_scrolls_with_down_and_resets(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fullscreen_on(cx, &fx, "long");
+    wheel(cx, &fx, 30.0);
+    let top = text_box(cx, &fx, "fn x() {}").expect("first line").origin.y;
+    keys(cx, &fx, "down");
+    let after = text_box(cx, &fx, "fn x() {}").map(|b| b.origin.y);
+    assert!(
+        after.is_none_or(|y| y < top),
+        "Down scrolls the text: {top:?} -> {after:?}"
+    );
+    assert_ne!(after, Some(top), "Down moved the text");
+    assert_eq!(
+        pill(cx, &fx).as_deref(),
+        Some("115%"),
+        "scrolling keeps the zoom"
+    );
+    let from = selected_name(cx, &fx);
+    keys(cx, &fx, "right");
+    assert_ne!(selected_name(cx, &fx), from, "Right steps to another file");
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()), "still fullscreen");
+    assert_eq!(
+        pill(cx, &fx).as_deref(),
+        Some("100%"),
+        "the next file opens at 100%"
+    );
+    keys(cx, &fx, "=");
+    assert_eq!(
+        pill(cx, &fx).as_deref(),
+        Some("125%"),
+        "+ zooms text by a key step"
     );
 }
 

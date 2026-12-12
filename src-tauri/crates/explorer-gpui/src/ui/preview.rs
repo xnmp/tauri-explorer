@@ -733,14 +733,20 @@ impl PreviewView {
                 return;
             }
         }
-        if kind == PreviewKind::Image {
+        if kind == PreviewKind::Image || kind.is_text() {
             // `+` arrives as `=` with Shift; its character names it.
             let key = ks
                 .key_char
                 .as_deref()
                 .filter(|c| matches!(*c, "+" | "-" | "_" | "=" | "0"))
                 .unwrap_or(&ks.key);
-            if let Some(action) = image_zoom::zoom_key(key, self.zoom) {
+            // Zoomed text never pans: Left/Right keep stepping (#1039).
+            let panning = if kind.is_text() {
+                ZoomView::default()
+            } else {
+                self.zoom
+            };
+            if let Some(action) = image_zoom::zoom_key(key, panning) {
                 self.zoom = image_zoom::apply_key(self.zoom, action);
                 cx.stop_propagation();
                 cx.notify();
@@ -1031,6 +1037,16 @@ impl PreviewView {
     /// instead of running past it. Plain text is `--text-secondary`; code
     /// is the highlighter's base colour with its token runs on top
     /// (`themes/syntax.css`, GitHub Dark or Light by the theme's scheme).
+    /// Fullscreen text zooms with the wheel, so the wheel must not also
+    /// scroll it (Up/Down and the scroll handle do, #1039).
+    fn text_overflow<E: StatefulInteractiveElement + Styled>(&self, d: E) -> E {
+        if self.fullscreen {
+            d.overflow_hidden()
+        } else {
+            d.overflow_y_scroll()
+        }
+    }
+
     fn render_text(
         &self,
         text: &str,
@@ -1051,7 +1067,7 @@ impl PreviewView {
             .id(if code { "preview-code" } else { "preview-text" })
             .test_support()
             .size_full()
-            .overflow_y_scroll()
+            .map(|d| self.text_overflow(d))
             .track_scroll(&self.text_scroll)
             .p(tk.px(16.))
             .font_family(crate::ui::theme::mono_font(cx))
@@ -1176,7 +1192,7 @@ impl PreviewView {
             .id("preview-document")
             .test_support()
             .size_full()
-            .overflow_y_scroll()
+            .map(|d| self.text_overflow(d))
             .track_scroll(&self.text_scroll)
             .p(tk.px(16.))
             .text_size(tk.text_px(font))
@@ -1196,7 +1212,7 @@ impl PreviewView {
             .id("preview-document")
             .test_support()
             .size_full()
-            .overflow_y_scroll()
+            .map(|d| self.text_overflow(d))
             .track_scroll(&self.text_scroll)
             .p(tk.px(16.))
             .text_size(tk.text_px(font))
@@ -1522,32 +1538,7 @@ impl PreviewView {
                     )
                     .child(picture),
             )
-            .when(fullscreen, |d| {
-                // `.fs-zoom-indicator`: a pill 16px above the bottom edge, at
-                // 100% whatever the app zoom (the fullscreen pane cancels it).
-                d.child(
-                    div()
-                        .absolute()
-                        .bottom(px(16.))
-                        .left_0()
-                        .right_0()
-                        .flex()
-                        .justify_center()
-                        .child(
-                            div()
-                                .id("preview-zoom-indicator")
-                                .test_support()
-                                .px(px(12.))
-                                .py(px(4.))
-                                .rounded_full()
-                                .bg(hsla(0., 0., 0., 0.55))
-                                .text_color(gpui_kit::white())
-                                .text_size(px(12.))
-                                .test_text(image_zoom::zoom_label(view.zoom))
-                                .child(image_zoom::zoom_label(view.zoom)),
-                        ),
-                )
-            })
+            .when(fullscreen, |d| d.child(zoom_pill(view.zoom)))
             // A slow next image: the previous one stays, with the spinner
             // over it (`.preview-loading-over-image`).
             .when(busy, |d| {
@@ -1728,7 +1719,7 @@ impl PreviewView {
                             .id("csv-rows")
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
+                            .map(|d| self.text_overflow(d))
                             .track_scroll(&self.text_scroll)
                             .children(table.rows.iter().enumerate().map(|(i, cells)| {
                                 row(cells, preview::csv_row_height(cells), false)
@@ -1749,6 +1740,14 @@ impl PreviewView {
     ) -> AnyElement {
         let font = settings.preview_font_size;
         let kind = self.subject().map(|s| s.kind());
+        let fullscreen_text = self.fullscreen && kind.is_some_and(|k| k.is_text());
+        // Fullscreen text zooms by the wheel on top of the app zoom (#1039):
+        // `zoom` on the content scales its padding and reflow with it.
+        let text_zoom = if fullscreen_text { self.zoom.zoom } else { 1.0 };
+        let tk = &Tokens {
+            scale: tk.scale * text_zoom,
+            ..*tk
+        };
         let content = self.content().clone();
         let id = ElementId::from(SharedString::from(format!(
             "preview-doc-{}",
@@ -1822,7 +1821,8 @@ impl PreviewView {
             } => {
                 let view = match math {
                     Some(document) => {
-                        let view = markdown::view(id, document.source.clone(), font, cx);
+                        let view =
+                            markdown::view(id, document.source.clone(), font * text_zoom, cx);
                         let body = math::Params::new(
                             tk.px(font),
                             window.scale_factor(),
@@ -1830,7 +1830,7 @@ impl PreviewView {
                         );
                         self.with_math(view, document, body, window, cx)
                     }
-                    None => markdown::view(id, source.clone(), font, cx),
+                    None => markdown::view(id, source.clone(), font * text_zoom, cx),
                 };
                 self.render_markdown(properties, view, font, tk)
             }
@@ -1851,7 +1851,6 @@ impl PreviewView {
             }
         };
         let truncated = content.truncated().map(|t| t.note());
-        let fullscreen_text = self.fullscreen && kind.is_some_and(|k| k.is_text());
         let is_video = kind == Some(PreviewKind::Video);
         let region = self.subject().map(|s| {
             format!(
@@ -1913,9 +1912,48 @@ impl PreviewView {
                         .child(note),
                 )
             })
-            .when(fullscreen_text, |d| d.text_size(tk.text_px(font)))
+            .when(fullscreen_text, |d| {
+                d.text_size(tk.text_px(font))
+                    .on_scroll(cx.listener(|this, e: &ScrollEvent, _, cx| {
+                        // The plain wheel zooms the text; Up/Down scroll it.
+                        let dy = f32::from(e.delta.pixel_delta(px(20.)).y);
+                        if dy != 0.0 {
+                            let zoom = image_zoom::wheel_zoom(this.zoom.zoom, dy);
+                            this.zoom = image_zoom::with_zoom(this.zoom, zoom);
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }))
+                    .child(zoom_pill(text_zoom))
+            })
             .into_any_element()
     }
+}
+
+/// `.fs-zoom-indicator` / `.fs-text-zoom-indicator`: a pill 16px above the
+/// bottom edge, at 100% whatever the app zoom (the fullscreen pane cancels
+/// it).
+fn zoom_pill(zoom: f32) -> Div {
+    div()
+        .absolute()
+        .bottom(px(16.))
+        .left_0()
+        .right_0()
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .id("preview-zoom-indicator")
+                .test_support()
+                .px(px(12.))
+                .py(px(4.))
+                .rounded_full()
+                .bg(hsla(0., 0., 0., 0.55))
+                .text_color(gpui_kit::white())
+                .text_size(px(12.))
+                .test_text(image_zoom::zoom_label(zoom))
+                .child(image_zoom::zoom_label(zoom)),
+        )
 }
 
 impl Render for PreviewView {

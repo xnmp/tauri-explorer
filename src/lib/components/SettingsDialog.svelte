@@ -420,13 +420,11 @@
             <SettingToggle checked={settingsStore.quickOpenDebug} onchange={() => settingsStore.toggleQuickOpenDebug()} />
           </SettingRow>
 
-          <div class="setting-item" class:hidden={!matchesSearch(...rows.confirmDelete)}>
-            <div class="setting-label">
-              <span>Confirm before deleting</span>
-              <span class="setting-description">Show confirmation dialog when moving files to trash</span>
-            </div>
+          <SettingRow label="Confirm before deleting"
+            description="Show confirmation dialog when moving files to trash"
+            hidden={!matchesSearch(...rows.confirmDelete)}>
             <SettingToggle checked={settingsStore.confirmDelete} onchange={() => settingsStore.toggleConfirmDelete()} />
-          </div>
+          </SettingRow>
 
           <SettingRow label="Background Opacity"
             description="Window background transparency ({settingsStore.backgroundOpacity}%)"
@@ -765,18 +763,5 @@
     width: 140px;
     accent-color: var(--accent);
     cursor: pointer;
-  }
-
-  /* The confirm-delete row keeps its original `.setting-item` markup;
-     SettingRow owns the equivalent rules for converted rows. */
-  .setting-label {
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--text-primary);
-  }
-
-  .setting-description {
-    font-size: 12px;
-    color: var(--text-tertiary);
   }
 </style>

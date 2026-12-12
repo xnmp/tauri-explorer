@@ -107,7 +107,7 @@ for (const width of [1800, 800]) {
 test('title-generator settings notify subscribers after persisting reactive section values',async({page})=>{
   await page.goto(HOME_URL);await waitForEntries(page);
   await page.evaluate(async()=>{
-    const {createPluginStorage}=await import('/src/lib/plugins/api.ts');
+    const {createPluginStorage}=await import('/src/lib/plugins/plugin-storage.ts');
     const {pluginSettingsSections}=await import('/src/lib/plugins/settings-registry.svelte.ts');
     const storage=createPluginStorage('title-generator-contract');
     const notifications: unknown[]=[];

@@ -15,19 +15,26 @@
  * browser E2E here would only prove the mock agrees with itself.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { applyConfigChanges, type ConfigChanges } from "$lib/domain/config-changes";
 
 const readConfigFileMock = vi.fn();
-const writeConfigFileMock = vi.fn();
+// Settings saves are per-key merges (#2093). The merge leaf is faked over an
+// in-memory file so the queue's pending/last-written bookkeeping stays real.
+let disk: Record<string, unknown> = {};
+const mergeConfigFileMock = vi.fn(async (_filename: string, changes: ConfigChanges) => {
+  disk = applyConfigChanges(disk, changes);
+  return { ok: true, data: JSON.stringify(disk, null, 2) };
+});
 
 vi.mock("$lib/api/config", async (importOriginal) => {
   const original = await importOriginal<Record<string, unknown>>();
   return {
     ...original,
     readConfigFile: (...args: unknown[]) => readConfigFileMock(...args),
-    // persisted.writeConfigQueued is exercised for real so its
+    // persisted.mergeConfigQueued is exercised for real so its
     // pending/last-written bookkeeping is under test too; only the IPC leaf
     // is faked.
-    writeConfigFile: (...args: unknown[]) => writeConfigFileMock(...args),
+    mergeConfigFile: (filename: string, changes: ConfigChanges) => mergeConfigFileMock(filename, changes),
   };
 });
 
@@ -55,7 +62,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   readConfigFileMock.mockResolvedValue({ ok: false, error: "not found" });
-  writeConfigFileMock.mockResolvedValue({ ok: true, data: undefined });
+  disk = {};
 });
 
 describe("settingsStore.reloadFromDisk", () => {
@@ -99,7 +106,7 @@ describe("settingsStore.reloadFromDisk", () => {
     settingsStore.setTheme("nord");
     // Let the queued write land so it is recorded as ours.
     await settleWrites();
-    const written = writeConfigFileMock.mock.calls.at(-1)![1] as string;
+    const written = (await mergeConfigFileMock.mock.results.at(-1)!.value).data as string;
 
     readConfigFileMock.mockResolvedValue({ ok: true, data: written });
     expect(await settingsStore.reloadFromDisk()).toBe("own-write-echo");
@@ -113,9 +120,12 @@ describe("settingsStore.reloadFromDisk", () => {
     await settingsStore.init();
 
     let releaseWrite: () => void = () => {};
-    writeConfigFileMock.mockImplementation(
-      () => new Promise((resolve) => {
-        releaseWrite = () => resolve({ ok: true, data: undefined });
+    mergeConfigFileMock.mockImplementationOnce(
+      (_filename, changes) => new Promise((resolve) => {
+        releaseWrite = () => {
+          disk = applyConfigChanges(disk, changes);
+          resolve({ ok: true, data: JSON.stringify(disk, null, 2) });
+        };
       }),
     );
     settingsStore.setTheme("nord");
@@ -152,12 +162,12 @@ describe("settingsStore.reloadFromDisk", () => {
   });
 
   it("keeps the current settings when the file is unreadable or corrupt", async () => {
-    const { settingsStore } = await freshSettings();
+    const { settingsStore, settleWrites } = await freshSettings();
     await settingsStore.init();
     settingsStore.setTheme("nord");
 
     // Let the setTheme write settle so it cannot be mistaken for a race.
-    await vi.waitFor(() => expect(writeConfigFileMock).toHaveBeenCalled());
+    await settleWrites();
 
     readConfigFileMock.mockResolvedValue({ ok: false, error: "EACCES" });
     expect(await settingsStore.reloadFromDisk()).toBe("unusable");

@@ -24,6 +24,16 @@ pub async fn write_config_file(filename: String, data: String) -> Result<(), App
     platform::write_config_file(filename, data).await
 }
 
+/// Apply only the keys a window changed to a JSON config object, re-reading
+/// the file first, and return the file's resulting text (#2093).
+#[tauri::command]
+pub async fn merge_config_file(
+    filename: String,
+    changes: explorer_platform::config_merge::ConfigChanges,
+) -> Result<String, AppError> {
+    platform::merge_config_file(filename, changes).await
+}
+
 /// List user layout CSS files from `<config>/layouts/` (#1306). Returns an
 /// empty list when the folder does not exist.
 #[tauri::command]

@@ -20,7 +20,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-pub use storage::{migrate_summary, write_trace_config};
+pub use storage::{migrate_summary, update_trace_config, write_trace_config};
 
 /// Reports that the caller is gone (a closed window, a retired plugin).
 pub type OwnerCheck = Arc<dyn Fn() -> bool + Send + Sync>;

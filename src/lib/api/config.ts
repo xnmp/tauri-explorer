@@ -4,6 +4,7 @@
  */
 
 import { invoke, extractError, type ApiResult } from "./common";
+import type { ConfigChanges } from "$lib/domain/config-changes";
 
 /**
  * Read a JSON config file from the app config directory.
@@ -25,6 +26,22 @@ export async function writeConfigFile(filename: string, data: string): Promise<A
   try {
     await invoke("write_config_file", { filename, data });
     return { ok: true, data: undefined };
+  } catch (err) {
+    return { ok: false, error: extractError(err) };
+  }
+}
+
+/**
+ * Apply one writer's key changes to a JSON config object file (#2093): the
+ * backend re-reads the file, applies only these keys, and renames the result
+ * into place, retrying if another writer changed the file meanwhile. Resolves
+ * with the file's resulting text. A file that is not a JSON object is
+ * refused, never replaced.
+ */
+export async function mergeConfigFile(filename: string, changes: ConfigChanges): Promise<ApiResult<string>> {
+  try {
+    const data = await invoke<string>("merge_config_file", { filename, changes });
+    return { ok: true, data };
   } catch (err) {
     return { ok: false, error: extractError(err) };
   }

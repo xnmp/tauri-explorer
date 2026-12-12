@@ -664,8 +664,8 @@ fn an_open_peek_whose_first_registration_is_stuck_lists_after_f5(cx: &mut TestAp
     );
 }
 
-/// WATCH-1: F5 registers every watch the pane holds anew, its folder's
-/// and an open peek's included, so a watch whose path now leads elsewhere (a
+/// WATCH-1: F5, and not a mutation's reload, registers every watch the pane
+/// holds anew, its folder's and an open peek's included, so a watch whose path now leads elsewhere (a
 /// retargeted symlink, a mount replaced there) follows the path rather than
 /// keeping the directory it registered on.
 #[gpui_kit::test]
@@ -685,7 +685,15 @@ fn f5_registers_the_folders_and_open_peeks_watches_anew(cx: &mut TestAppContext)
         before.0 > 0 && before.1 > 0,
         "both watched first: {before:?}"
     );
+    // A mutation's reload keeps the registrations it has.
     pane(cx, &fx).update(cx, |p, cx| p.refresh(cx));
+    common::settle(cx, fx.handle, 3);
+    assert_eq!(
+        asked(&fx),
+        before,
+        "a mutation's reload re-registers nothing"
+    );
+    run(cx, &fx, CommandId::Refresh);
     common::settle(cx, fx.handle, 3);
     let after = asked(&fx);
     assert!(

@@ -102,7 +102,7 @@ pub fn repo_change_is_relevant(root: &Path, paths: &[PathBuf]) -> bool {
 /// (a symlink and its target) registered apart would share one watch that
 /// only the last spelling hears and either's removal ends. The key is taken
 /// at registration: a symlink retargeted later keeps its old target's watch
-/// (a known limit, WATCH-1).
+/// until the pane's F5 registers it anew (WATCH-1).
 ///
 /// Folder watches are the platform's direct [`Observation`], the one the
 /// WebView's `fs_watcher` uses, one per filesystem: one native watcher for
@@ -379,13 +379,18 @@ impl Shared {
 
     /// The listeners of folder `path`, which filesystem `old` no longer
     /// watches (a mount came or went at or above it): registered again where
-    /// the path leads now, then told it changed.
-    fn rejoin(&self, path: PathBuf, old: DeviceId, senders: Vec<UnboundedSender<()>>) {
-        let (path, id) = resolve(&path).unwrap_or((path, old));
-        self.attach(Kind::Folder, path, id, &senders);
-        for tx in senders {
+    /// the path leads now, then told it changed. A folder that is gone is
+    /// only told: its view re-reads it and finds it missing.
+    fn rejoin(&self, path: PathBuf, senders: Vec<UnboundedSender<()>>) {
+        if let Some((path, id)) = resolve(&path) {
+            self.attach(Kind::Folder, path, id, &senders);
+        }
+        for tx in &senders {
             let _ = tx.unbounded_send(());
         }
+        // A view closed since `settle` took its sender woke only the devices
+        // that existed then: its new one prunes it now.
+        self.wake_all();
     }
 }
 
@@ -497,7 +502,7 @@ impl Device {
             let key = (Kind::Folder, id, dir.clone());
             let senders = lock(listeners).remove(&key).unwrap_or_default();
             drop(crate::model::platform::spawn_blocking(move || {
-                shared().rejoin(dir, id, senders);
+                shared().rejoin(dir, senders);
             }));
         }
         // This filesystem's listeners come only under `native`, so none
@@ -969,6 +974,41 @@ mod tests {
             outcome.is_ok(),
             "a healthy folder's watch did not land while another filesystem's was stuck"
         );
+    }
+
+    /// A view closed while its folder moves to the filesystem mounted over
+    /// it: `settle` took its sender, the view's drop closed it and woke only
+    /// the devices that existed, then `rejoin` made the new one. That device
+    /// must still drop the folder and retire. Mounts, so run alone in a
+    /// private namespace: `unshare -Urm <lib test binary> --ignored --exact
+    /// model::watch::tests::a_closed_sender_rejoined_leaves_no_registration`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "mounts: run inside unshare -Urm"]
+    fn a_closed_sender_rejoined_leaves_no_registration() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("moved");
+        std::fs::create_dir(&dir).unwrap();
+        let mounted = std::process::Command::new("mount")
+            .args(["-t", "tmpfs", "watch", dir.to_str().unwrap()])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !mounted {
+            return; // needs a private mount namespace
+        }
+        let (dir, id) = super::resolve(&dir).unwrap();
+        let (tx, _rx) = futures::channel::mpsc::unbounded();
+        tx.close_channel();
+        super::shared().rejoin(dir.clone(), vec![tx]);
+        std::thread::sleep(Duration::from_millis(500));
+        let left = super::shared()
+            .devices
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|d| super::lock(&d.native).watched.len());
+        let _ = std::process::Command::new("umount").arg(&dir).status();
+        assert_eq!(left, None, "a closed view's folder is still registered");
     }
 
     /// Only mount points that came or went count, stacked ones by number,

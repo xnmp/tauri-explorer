@@ -253,32 +253,6 @@ fn a_filesystems_worker_ends_once_it_watches_nothing() {
     heard(&mut rx, dir.path(), "a view on the filesystem watched anew");
 }
 
-/// Known limit (WATCH-1 row): a directory is keyed by its canonical path
-/// when registered, so a watch on a symlink that is then retargeted
-/// (`ln -sfn b link`) keeps watching the old target; the shell registers
-/// anew on F5 or a revisit (`ui_folder_changes::f5_registers_the_folders_and_open_peeks_watches_anew`).
-#[cfg(unix)]
-#[test]
-#[ignore = "known limit: a retargeted symlink keeps its old target's watch"]
-fn a_view_on_a_retargeted_symlink_hears_its_new_target() {
-    let _serial = serial();
-    let base = tempfile::tempdir().unwrap();
-    let (a, b) = (base.path().join("a"), base.path().join("b"));
-    std::fs::create_dir(&a).unwrap();
-    std::fs::create_dir(&b).unwrap();
-    let link = base.path().join("link");
-    std::os::unix::fs::symlink(&a, &link).unwrap();
-    let (_view, mut rx) = NotifyWatcher.watch(&link).expect("link");
-    heard(&mut rx, &link, "the view through the link");
-
-    let next = base.path().join("link.next");
-    std::os::unix::fs::symlink(&b, &next).unwrap();
-    std::fs::rename(&next, &link).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    while rx.try_recv().is_ok() {}
-    heard(&mut rx, &b, "the view, in the link's new target");
-}
-
 /// Mounts tmpfs over `dir`, or unmounts it: only inside a private user and
 /// mount namespace (see [`a_view_hears_a_filesystem_mounted_over_its_folder`]).
 #[cfg(target_os = "linux")]
@@ -435,4 +409,81 @@ fn an_unrelated_mount_wakes_no_view() {
         heard.iter().all(|&n| n == 0),
         "messages per unrelated view: {heard:?}"
     );
+}
+
+/// A filesystem mounted over an ancestor of a watched folder, which exists
+/// on it too: the view follows the folder there. Run as
+/// [`a_view_hears_a_filesystem_mounted_over_its_folder`] says.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts: run inside `unshare -Urm`"]
+fn a_mount_over_an_ancestor_moves_the_folder() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let top = base.path().join("top");
+    let sub = top.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let (view, mut rx) = NotifyWatcher.watch(&sub).expect("sub");
+    mount(&["mount", "-t", "tmpfs", "watch-test"], &top);
+    std::fs::create_dir(&sub).unwrap();
+    std::thread::sleep(Duration::from_millis(800));
+    while rx.try_recv().is_ok() {}
+    heard(
+        &mut rx,
+        &sub,
+        "the view, on the filesystem mounted over its ancestor",
+    );
+    drop((view, rx));
+    mount(&["umount"], &top);
+}
+
+/// A filesystem mounted over an ancestor of a watched folder that does not
+/// exist on it: the view is told (it re-reads and finds the folder gone),
+/// and no filesystem keeps watching the path. Run as
+/// [`a_view_hears_a_filesystem_mounted_over_its_folder`] says.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts: run inside `unshare -Urm`"]
+fn a_mount_hiding_a_watched_folder_tells_its_view_and_unwatches_it() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let top = base.path().join("top");
+    let sub = top.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let (view, mut rx) = NotifyWatcher.watch(&sub).expect("sub");
+    heard(&mut rx, &sub, "the view before the mount");
+    mount(&["mount", "-t", "tmpfs", "watch-test"], &top);
+    eventually("the view told its folder changed", || rx.try_recv().is_ok());
+    eventually("no native watcher left", || {
+        inotify().0 == 0 && threads("dir-watch") == 0
+    });
+    drop((view, rx));
+    mount(&["umount"], &top);
+}
+
+/// Nested mount points: tmpfs at `top`, then at `top/inner`; a view on
+/// `top/inner` follows the second mount and, after it goes, the first. Run
+/// as [`a_view_hears_a_filesystem_mounted_over_its_folder`] says.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts: run inside `unshare -Urm`"]
+fn nested_mount_points_are_followed_both_ways() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let top = base.path().join("top");
+    std::fs::create_dir(&top).unwrap();
+    mount(&["mount", "-t", "tmpfs", "watch-test"], &top);
+    let inner = top.join("inner");
+    std::fs::create_dir(&inner).unwrap();
+    let (view, mut rx) = NotifyWatcher.watch(&inner).expect("inner");
+    mount(&["mount", "-t", "tmpfs", "watch-test"], &inner);
+    std::thread::sleep(Duration::from_millis(800));
+    while rx.try_recv().is_ok() {}
+    heard(&mut rx, &inner, "the view, on the inner mount");
+    mount(&["umount"], &inner);
+    std::thread::sleep(Duration::from_millis(800));
+    while rx.try_recv().is_ok() {}
+    heard(&mut rx, &inner, "the view, back on the outer mount");
+    drop((view, rx));
+    mount(&["umount"], &top);
 }

@@ -1134,13 +1134,11 @@ impl PaneView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        // Open peeks are re-read with the folder (F5, a mutation), and every
-        // watch the pane holds (its folder's, columns', peeks') is registered
-        // anew, so one whose path now leads elsewhere follows it: a hung
-        // mount replaced there (DV2-R2), a retargeted symlink (WATCH-1).
+        // Open peeks are re-read with the folder (F5, a mutation), and a
+        // peek's or column's watch still registering is asked for again with
+        // the pane's (a hung mount replaced at that path, DV2-R2).
         self.state.mark_peeks_stale();
-        self.peek.watches.clear();
-        self._watch = None;
+        self.peek.watches.retain(|_, slot| slot.listening());
         let request = self.state.reload();
         self.load(request, LoadOrigin::Reload, cx);
     }
@@ -1309,7 +1307,14 @@ impl PaneView {
             GoBack => self.back(cx),
             GoForward => self.forward(cx),
             GoUp => self.up(cx),
-            Refresh => self.refresh(cx),
+            Refresh => {
+                // F5 alone registers every watch the pane holds anew, so one
+                // whose path now leads elsewhere (a retargeted symlink, a
+                // mount, WATCH-1) follows it; mutations keep the cheap reload.
+                self.peek.watches.clear();
+                self._watch = None;
+                self.refresh(cx)
+            }
             OpenSelected => self.open_selected(cx),
             SelectAll => self.state.select_all(),
             ClearSelection => self.escape(cx),

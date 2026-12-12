@@ -34,11 +34,11 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 420 | 81 | 89 | 3 | 29 | 138 | 37 | 0 | 36 | 7 |
+| Lessons (`docs/lessons/`) | 420 | 81 | 89 | 3 | 29 | 139 | 37 | 0 | 35 | 7 |
 | Archive (`lessons_learnt.md`) | 222 | 57 | 19 | 3 | 7 | 90 | 40 | 0 | 6 | 0 |
-| Fix commits on `dev` | 878 | 262 | 148 | 48 | 40 | 226 | 90 | 0 | 61 | 3 |
+| Fix commits on `dev` | 878 | 262 | 148 | 48 | 40 | 227 | 90 | 0 | 60 | 3 |
 | Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 33 | 8 | 0 | 10 | 0 |
-| **Total** | 1710 | 419 | 369 | 57 | 80 | 487 | 175 | 0 | 113 | 10 |
+| **Total** | 1710 | 419 | 369 | 57 | 80 | 489 | 175 | 0 | 111 | 10 |
 
 Batch GG2 (2026-12-10: git graph network operations with Cancel, pull, remote branch delete, GitHub PR badges/dropdown/mutations, resolved author avatars with Gravatar consent, shared status scans, cache watch leases) moved 11 rows to HONOURED-TESTED: `L:1082-pr-action-verification`, `L:505-git-graph-tab-cache-capacity`, `L:514-git-avatar-image-validation`, `f6691c7bf`, `3f6b61ed4`, R:gg-04, R:gg-08, R:gg-09, R:gg-10 and R:gg-12 from FEATURE-NOT-PORTED, and A:203 from VIOLATED (the last VIOLATED row). Counts recomputed from the TSV.
 
@@ -673,7 +673,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | [L:1022-slow-load-diagnostics](lessons/1022-slow-load-diagnostics.md) | Slow folder loads: capture while stuck (#1022) | N/A-INFRA | - | Diagnostic instrumentation of Tauri IPC/watch-lock path; no GPUI equivalent behaviour. |
 | [L:1028-recursive-watch-navigation-isolation](lessons/1028-recursive-watch-navigation-isolation.md) | recursive native registration never blocks navigation. | RULE | HONOURED-UNTESTED | GPUI model/watch.rs:64 runs recursive registration on its own thread; no shared lease mutex. |
 | [L:1037-plugin-profile-lock-release](lessons/1037-plugin-profile-lock-release.md) | explicit unlock for plugin profile lock across fork. | RULE | HONOURED-UNTESTED | 2026-12-07: shared backend; ui::run initializes the host and calls installed_plugins::shutdown on quit, which releases the profile. No GPUI test starts the host. |
-| [L:1039-fullscreen-text-zoom](lessons/1039-fullscreen-text-zoom.md) | Fullscreen text preview size and wheel zoom (#1039) | RULE | FEATURE-NOT-PORTED | CSS zoom compensation for root UI zoom; mechanism meaningless natively. AUD-9: no wheel zoom for fullscreen text (AUD-9b); `ui_preview::a_fullscreen_text_preview_zooms_with_the_wheel` is `#[ignore]`d. |
+| [L:1039-fullscreen-text-zoom](lessons/1039-fullscreen-text-zoom.md) | Fullscreen text preview size and wheel zoom (#1039) | RULE | HONOURED-TESTED | AUD-9b: the plain wheel zooms fullscreen text, Markdown and code by the app zoom times the wheel zoom (`image_zoom::wheel_zoom`), with the percentage pill; CSV, folders, PDF, video excluded; Left/Right keep stepping, Up/Down scroll, the zoom resets on the next file. `ui_preview::a_fullscreen_text_preview_zooms_with_the_wheel`, `every_fullscreen_text_kind_zooms_and_reads_its_percentage`, `fullscreen_csv_and_folders_do_not_zoom_with_the_wheel`, `zoomed_fullscreen_text_steps_with_arrows_scrolls_with_down_and_resets`. |
 | [L:1040-preview-large-folder-lag](lessons/1040-preview-large-folder-lag.md) | folder preview children list virtualized. | RULE | HONOURED-UNTESTED | GPUI ui/preview.rs:483 uniform_list("preview-folder-rows"). No large-folder test. |
 | [L:1044-linked-folder-tile-icon-size](lessons/1044-linked-folder-tile-icon-size.md) | #1044 - symlinked folder tile icon larger than a real folder's | N/A-WEBVIEW | - | CSS flex-shrink/transform scale bug. |
 | [L:1051-marquee-compositor-only-band](lessons/1051-marquee-compositor-only-band.md) | #1051: Marquee band must be transform-only, not a resized element | N/A-WEBVIEW | - | WebKitGTK compositor cost of resized layer; GPUI has no marquee. |
@@ -1119,7 +1119,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:028 | fix/git-scm-layout-shift-hover (#94): SCM row hover shift | N/A-WEBVIEW | - | CSS grid display toggle |
 | A:029 | Enter/Ctrl+Enter commit, no bubbling to list. | RULE | HONOURED-TESTED | tests/ui_git.rs:350 enter_commits_the_staged_changes_with_the_message; scm.rs keeps input outside FILE_LIST. |
 | A:030 | SCM gated by git setting. | RULE | HONOURED-UNTESTED | GPUI opens panel by turning indicators on (ui_git.rs:300 opening_the_panel_turns_the_indicators_on); no SCM-visible-while-off state. |
-| A:031 | fix/recent-folders-hover-height (#91): X button overlay on long names | RULE | HONOURED-TESTED | CSS positioning AUD-9: `ui_workspace::a_long_recent_name_stays_on_one_line_hovered_or_not` (the outcome that applies: the row keeps its one-line height, hovered or not; with wrapping on it fails). The shell has no hover X button at all (removal is the row menu, KIT-B): AUD-9b. |
+| A:031 | fix/recent-folders-hover-height (#91): X button overlay on long names | RULE | HONOURED-TESTED | `ui_workspace::a_long_recent_name_stays_on_one_line_hovered_or_not` (one-line height, hovered or not), now with the hover X button itself (AUD-9b): `ui_sidebar_drag::a_hovered_sidebar_row_draws_an_18px_remove_cross_over_its_right_edge` (18px, 8px inside the edge, centred, row box and one-line name unchanged; absent at rest). |
 | A:032 | each toggle setting has a command. | RULE | HONOURED-TESTED | batch ST: `domain::commands::tests::every_settings_switch_has_a_palette_toggle` (every switch row has a palette toggle except the WebView's own exemptions), `ui_settings::palette_toggles_flip_every_generated_setting` |
 | A:033 | fix/rename-layout-shift (#86): Inline rename input shifts layout | N/A-WEBVIEW | - | CSS padding/border |
 | A:034 | drop non-existent recents after mutations. | RULE | HONOURED-TESTED | Fixed in `ff0a983d5` (2026-12-06). Guarded by `tests/ui_workspace.rs::recent_follows_file_opens_and_drops_vanished_folders`, `model::store::tests::prune_drops_missing_paths_from_both_histories`; each fails with the fix reverted. Pruned off the UI thread on Quick Open, window activation, startup and after delete/move. Review follow-up `634a45828`: one prune in flight; requests meanwhile share one follow-up run (`domain::coalesce`). |
@@ -1459,7 +1459,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `4b29c3ae5` | fix: renderer-env-leak — app-set WebKitGTK renderer variables leak into launched apps and the terminal (#1141) | N/A-WEBVIEW | - | GPUI sets no WebKitGTK renderer vars |
 | `1b66e8852` | fix: size panes in CSS so leaving fullscreen Preview never paints a stale frame (#1061) (#1125) | N/A-WEBVIEW | - | Same fix as L:1061-tile-layout-delivery. |
 | `0a9d79785` | fix(linux): disable JSC DFG on WebKitGTK 2.52 to stop renderer GC aborts (smoke flake, #1026) (#1136) | N/A-WEBVIEW | - | WebKitGTK JSC engine bug |
-| `300b5abc2` | fix: keep fullscreen text at its docked size and zoom it with the wheel (#1039) (#1127) | RULE | FEATURE-NOT-PORTED | Same fix as L:1039-fullscreen-text-zoom. AUD-9: the docked size is kept (`fullscreen_text`), but the wheel zoom and its percentage pill are not ported (AUD-9b); `ui_preview::a_fullscreen_text_preview_zooms_with_the_wheel` is `#[ignore]`d and fails today. |
+| `300b5abc2` | fix: keep fullscreen text at its docked size and zoom it with the wheel (#1039) (#1127) | RULE | HONOURED-TESTED | Same fix as L:1039-fullscreen-text-zoom (AUD-9b, ported with the pill and the exclusions). |
 | `a0061d800` | fix: keep the docked Preview image box independent of Preview info height (#1121) | N/A-WEBVIEW | - | CSS layout |
 | `3d7a9db1c` | About command shows running version. | RULE | HONOURED-TESTED | batch ST: `ui_workspace::about_shows_the_running_version_and_environment_and_dismisses` (the palette's About shows the running build's version) |
 | `d2258202c` | fix: position Details column menu correctly under zoom (#1084) | N/A-WEBVIEW | - | CSS zoom coordinate mismatch |

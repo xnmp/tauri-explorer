@@ -599,6 +599,7 @@ fn render_row(
     let mount = row.mount.clone();
     let color = row.color.unwrap_or(tk.t.folder);
     let id = SharedString::from(format!("side-{section}-{i}"));
+    let row_group = SharedString::from(format!("side-row-{section}-{i}"));
     let tip: SharedString = match &row.mount {
         Some(_) => format!("Mount {}", row.label).into(),
         None => wire::display(&row.path).into(),
@@ -620,6 +621,7 @@ fn render_row(
         .id(id)
         .test_support()
         .relative()
+        .group(row_group.clone())
         .flex()
         .items_center()
         .gap(tk.px(10.))
@@ -666,6 +668,7 @@ fn render_row(
     let row_el = drag_row(row_el, i, dragged, radius, hover, seen, feedback, tk, cx);
     match row.removable {
         Some(action) => row_el
+            .child(remove_button(&row_group, action.clone(), tk, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 on_menu_press(menu_host, MenuStyle::Context, move || {
@@ -675,6 +678,58 @@ fn render_row(
             .into_any_element(),
         None => row_el.into_any_element(),
     }
+}
+
+/// `.remove-bookmark`: an 18px cross over the row's right edge, drawn
+/// only while the row is hovered (it overlays, so the name never reflows).
+/// Its click runs the row menu's removal and nothing else.
+fn remove_button(
+    row_group: &SharedString,
+    action: SidebarAction,
+    tk: &Tokens,
+    cx: &mut Context<WorkspaceView>,
+) -> AnyElement {
+    let group = SharedString::from(format!("{row_group}-x"));
+    let hover = tk.c(|t| t.hover);
+    div()
+        .id(group.clone())
+        .test_support()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(tk.px(8.))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .id(SharedString::from(format!("{group}-btn")))
+                .test_support()
+                .size(tk.px(18.))
+                .relative()
+                .group(group.clone())
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(tk.px(4.))
+                .bg(tk.c(|t| t.card_secondary))
+                .hover(move |s| s.bg(hover))
+                .cursor_pointer()
+                .invisible()
+                .group_hover(row_group.clone(), |s| s.visible())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    handle(&action, cx);
+                    cx.notify();
+                }))
+                .children(crate::ui::icons::hover_swap(
+                    group,
+                    glyph("remove-x", tk.t.text_tertiary),
+                    glyph("remove-x", tk.t.critical),
+                    f32::from(tk.px(12.)),
+                )),
+        )
+        .into_any_element()
 }
 
 /// The Bookmarks `.drop-hint`: overlaid on the header's right edge, so

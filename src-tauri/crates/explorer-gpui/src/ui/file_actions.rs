@@ -315,7 +315,6 @@ pub fn run_archive(op: ArchiveOp, window: &Window, cx: &mut App) {
     let panel = crate::ui::jobs::start(
         kind,
         label,
-        None,
         Some(Box::new(move || canceller.cancel(job_id))),
         cx,
     );

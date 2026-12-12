@@ -46,8 +46,6 @@ pub struct Job {
     pub kind: JobKind,
     /// The item, or "N items".
     pub label: String,
-    /// The destination folder's name, when there is one.
-    pub destination: Option<String>,
     /// 0-100, or `None` while nothing is measured (a delete).
     pub percent: Option<f32>,
     pub status: JobStatus,
@@ -70,7 +68,6 @@ impl Jobs {
         &mut self,
         kind: JobKind,
         label: String,
-        destination: Option<String>,
         now: Instant,
     ) -> u64 {
         self.next += 1;
@@ -78,7 +75,6 @@ impl Jobs {
             id: self.next,
             kind,
             label,
-            destination,
             percent: (kind != JobKind::Delete).then_some(0.),
             status: JobStatus::Running,
             cancellable: kind != JobKind::Delete,
@@ -167,6 +163,12 @@ impl Jobs {
         &self.jobs
     }
 
+    /// Clears one finished job (its row's Dismiss, `clearOperation`).
+    pub fn clear(&mut self, id: u64) {
+        self.jobs
+            .retain(|j| j.id != id || j.status == JobStatus::Running);
+    }
+
     /// Hides the panel (its close button) without touching running jobs.
     pub fn dismiss(&mut self) {
         self.shown = false;
@@ -186,10 +188,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn clearing_removes_a_finished_job_and_never_a_running_one() {
+        let t0 = Instant::now();
+        let mut jobs = Jobs::default();
+        let done = jobs.start(JobKind::Copy, "a".into(), t0);
+        let running = jobs.start(JobKind::Copy, "b".into(), t0);
+        jobs.finish(done, Ok(()), false, t0);
+        jobs.clear(running);
+        jobs.clear(done);
+        jobs.clear(999);
+        let left: Vec<u64> = jobs.all().iter().map(|j| j.id).collect();
+        assert_eq!(left, [running]);
+    }
+
+    #[test]
     fn a_quick_job_never_shows_the_panel() {
         let t0 = Instant::now();
         let mut jobs = Jobs::default();
-        let id = jobs.start(JobKind::Copy, "a.txt".into(), None, t0);
+        let id = jobs.start(JobKind::Copy, "a.txt".into(), t0);
         jobs.tick(t0 + Duration::from_millis(500));
         jobs.finish(id, Ok(()), false, t0 + Duration::from_millis(600));
         jobs.tick(t0 + Duration::from_millis(700));
@@ -202,7 +218,7 @@ mod tests {
     fn a_slow_job_shows_progress_then_complete_then_leaves() {
         let t0 = Instant::now();
         let mut jobs = Jobs::default();
-        let id = jobs.start(JobKind::Copy, "3 items".into(), Some("Pictures".into()), t0);
+        let id = jobs.start(JobKind::Copy, "3 items".into(), t0);
         jobs.item_done(id, 0, 3);
         jobs.bytes(id, 1, 3, 50, 100);
         assert!(jobs.tick(t0 + GATE));
@@ -220,7 +236,7 @@ mod tests {
     fn a_cancelled_job_leaves_at_once_and_reports_nothing() {
         let t0 = Instant::now();
         let mut jobs = Jobs::default();
-        let id = jobs.start(JobKind::Move, "a".into(), None, t0);
+        let id = jobs.start(JobKind::Move, "a".into(), t0);
         jobs.tick(t0 + GATE);
         jobs.finish(id, Ok(()), true, t0 + GATE);
         jobs.tick(t0 + GATE);
@@ -232,7 +248,7 @@ mod tests {
         assert_eq!(percent(5., 2), 100.);
         assert_eq!(percent(0., 0), 100.);
         let mut jobs = Jobs::default();
-        let id = jobs.start(JobKind::Copy, "a".into(), None, Instant::now());
+        let id = jobs.start(JobKind::Copy, "a".into(), Instant::now());
         jobs.bytes(id, 0, 1, 10, 0);
         jobs.tick(Instant::now() + GATE);
         assert_eq!(jobs.visible()[0].percent, Some(0.));

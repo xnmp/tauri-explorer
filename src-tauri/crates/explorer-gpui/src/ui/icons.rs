@@ -270,6 +270,17 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "tab-folder" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 3.5C2 2.67 2.67 2 3.5 2H6.17L8 3.83H12.5C13.33 3.83 14 4.5 14 5.33V12.5C14 13.33 13.33 14 12.5 14H3.5C2.67 14 2 13.33 2 12.5V3.5Z" fill="currentColor"/></svg>"#
         }
+        // `ProgressDialog.svelte`'s `.operation-icon` marks (14px) and its
+        // `.action-btn` cross (12px).
+        "operation-complete" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 8L6.5 11.5L13 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+        }
+        "operation-error" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M8 5V8.5M8 11V11.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#
+        }
+        "operation-cross" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>"#
+        }
         // The context menu's check mark (`ContextMenu.svelte`).
         "check" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 6L5 8.5L9.5 3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
@@ -612,6 +623,9 @@ mod glyph_tests {
             "miller-chevron",
             "check",
             "submenu-arrow",
+            "operation-complete",
+            "operation-error",
+            "operation-cross",
             "win-minimize",
             "win-maximize",
             "win-restore",

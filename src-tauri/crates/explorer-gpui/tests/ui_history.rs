@@ -483,6 +483,59 @@ fn a_long_copy_shows_in_the_jobs_panel_and_completes(cx: &mut TestAppContext) {
     assert!(!shown(cx, &fx, "jobs-panel"), "a finished job leaves");
 }
 
+fn bounds_of(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: impl Into<gpui_kit::ElementId>,
+) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+/// AUD-8b (`ProgressDialog.svelte:117-215`): a file operation's row leads
+/// with its 24px status column, the 14px `.spinner-small` while it runs
+/// and the check once it completes; its Cancel and Dismiss are 20px icon
+/// buttons, not text. "Copying" then the file name, which Dismiss clears.
+#[gpui_kit::test]
+fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    paused_copy(cx, &fx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    settle(cx, &fx);
+    let status = bounds_of(cx, &fx, ("job-status", 1usize)).expect("status column");
+    assert_eq!(status.size.width, px(24.));
+    let spinner = bounds_of(cx, &fx, ("job-spinner", 1usize)).expect("spinner while running");
+    assert_eq!(spinner.size.width, px(14.));
+    assert!(status.contains(&spinner.center()), "{status:?} {spinner:?}");
+    let cancel = bounds_of(cx, &fx, ("job-cancel", 1usize)).expect("cancel button");
+    assert_eq!((cancel.size.width, cancel.size.height), (px(20.), px(20.)));
+    let panel = gpui_kit::ElementId::from(gpui_kit::SharedString::from("jobs-panel"));
+    let listed: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.path().contains(&panel))
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(listed, ["File Operations", "Copying", "notes.txt", "0%"]);
+    cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(bounds_of(cx, &fx, ("job-spinner", 1usize)), None);
+    assert!(bounds_of(cx, &fx, ("job-complete", 1usize)).is_some(), "the check");
+    assert_eq!(bounds_of(cx, &fx, ("job-cancel", 1usize)), None);
+    let dismiss = bounds_of(cx, &fx, ("job-dismiss", 1usize)).expect("dismiss button");
+    assert_eq!((dismiss.size.width, dismiss.size.height), (px(20.), px(20.)));
+    cx.update_window(fx.handle, |_, w, cx| w.click(("job-dismiss", 1usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "jobs-panel"), "dismissed");
+}
+
 /// `jobs-panel.spec.ts`: Cancel stops a running copy before it lands; the
 /// job leaves without "Complete", and nothing was replaced.
 #[gpui_kit::test]

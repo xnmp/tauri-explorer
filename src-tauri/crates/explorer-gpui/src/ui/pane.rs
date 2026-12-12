@@ -1809,7 +1809,6 @@ impl PaneView {
             crate::model::jobs::JobKind::Delete,
             label.clone(),
             None,
-            None,
             cx,
         );
         let work = crate::ui::mutations::in_turn(work, cx);

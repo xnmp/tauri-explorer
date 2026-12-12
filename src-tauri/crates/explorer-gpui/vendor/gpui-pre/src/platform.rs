@@ -3194,6 +3194,19 @@ pub enum CursorStyle {
     /// A cursor indicating that the operation will result in a context menu
     /// corresponds to the CSS cursor value `context-menu`
     ContextualMenu,
+
+    // explorer-gpui patch: the CSS cursors the WebView uses that GPUI lacked.
+    /// A cursor indicating that something can be zoomed in
+    /// corresponds to the CSS cursor value `zoom-in`
+    ZoomIn,
+
+    /// A cursor indicating that something can be zoomed out
+    /// corresponds to the CSS cursor value `zoom-out`
+    ZoomOut,
+
+    /// A cursor indicating that something can be moved
+    /// corresponds to the CSS cursor value `move`
+    Move,
 }
 
 /// A clipboard item that should be copied to the clipboard

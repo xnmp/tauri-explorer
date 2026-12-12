@@ -1137,8 +1137,10 @@ impl ImageEditorView {
                     .absolute()
                     .size_full()
                     .when(handle_focus(Target::Move), |d| focus_outline(d, tk))
+                    // `.crop-move { cursor: move }`: GPUI's `cursor_move` is
+                    // the grabbing hand.
                     .when(editable, |d| {
-                        d.cursor_move().on_mouse_down(
+                        d.cursor(CursorStyle::Move).on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, e: &MouseDownEvent, w, cx| {
                                 this.start_gesture(Grip::Move, e, w, cx)

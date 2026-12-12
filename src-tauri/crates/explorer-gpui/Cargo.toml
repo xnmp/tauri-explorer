@@ -15,11 +15,17 @@ exclude = ["vendor"]
 # events set mouse input modality, tests can read the painted shadows, and a
 # uniform list can place its items on an unrounded pitch (README § Third-party
 # code).
+# Its CursorStyle gains zoom-in, zoom-out and move, so the platform crates
+# that map it (gpui-pre-linux, -macos, -windows 0.3.15) are vendored with
+# those arms.
 # gpui-base 0.12.0 (gpui-kit's input element) with one patch: a text area's
 # rows can be centred and take a set pitch, and its placeholder can take its
 # own colour (README § Third-party code).
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 gpui-base = { path = "vendor/gpui-base" }
 
 [[bin]]

@@ -6300,6 +6300,53 @@ fn the_address_fields_selection_is_its_13px_normal_line(cx: &mut TestAppContext)
     );
 }
 
+/// AUD-6b (`CaretPicker.svelte`: the backdrop renders while open, the card
+/// only `{#if dirs.length > 0}`): a caret over a folder with no subfolders
+/// opens with no card, and like any open picker its backdrop takes the next
+/// press, so a press on another separator only closes it; Escape closes it.
+#[gpui_kit::test]
+fn a_caret_over_a_folder_without_subfolders_opens_with_no_card(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    let inner = alpha.join("inner");
+    fs::create_dir(&inner).unwrap();
+    fs::write(alpha.join("file.txt"), "").unwrap();
+    fx.ws
+        .update(cx, |ws, cx| ws.navigate_active(&s(&inner), cx));
+    settle(cx, &fx);
+    // A crumb's parent holds it, so the case is a folder whose subfolders
+    // went after the bar was drawn (or one that cannot be read).
+    fs::remove_dir(&inner).unwrap();
+    let caret = |i: usize| ElementId::from(("crumb-caret", i));
+    let click = |cx: &mut TestAppContext, id: ElementId| {
+        with_window(cx, &fx, |w, cx| w.click(id, cx));
+        settle(cx, &fx);
+    };
+    let card = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| w.try_find("popup-menu").map(|m| m.bounds()))
+    };
+
+    // Crumbs alpha (0) and inner (1): the caret before `inner` lists alpha.
+    click(cx, caret(1));
+    let open = card(cx).expect("the picker opens");
+    assert_eq!(open.size, size(px(0.), px(0.)), "no card: {open:?}");
+    assert!(texts_in(cx, &fx, "popup-menu").is_empty());
+    click(cx, caret(0));
+    assert_eq!(
+        card(cx),
+        None,
+        "a press on another separator only closes it"
+    );
+
+    click(cx, caret(1));
+    assert!(card(cx).is_some());
+    press(cx, &fx, "escape");
+    assert_eq!(card(cx), None, "Escape closes it");
+    // A folder with subfolders still shows its card.
+    click(cx, caret(0));
+    assert_eq!(texts_in(cx, &fx, "popup-menu"), ["alpha", "beta"]);
+}
+
 /// AUD-4 (`CaretPicker.svelte`, `NavigationBar.svelte` `.caret-btn`): a
 /// breadcrumb separator lists exactly the child folders of the folder
 /// before it, by name, 4px under the separator; a row opens that folder;

@@ -350,22 +350,10 @@ pub fn run_transfer(
                             nonce,
                             conflict,
                         } => (item, nonce, conflict),
-                        mutations::Event::Progress { item, progress } => {
+                        event @ (mutations::Event::Progress { .. }
+                        | mutations::Event::Completed { .. }) => {
                             cx.update(|_, cx| {
-                                cx.global_mut::<AppState>().jobs.bytes(
-                                    job,
-                                    item,
-                                    total,
-                                    progress.bytes_done,
-                                    progress.bytes_total,
-                                )
-                            })
-                            .ok();
-                            continue;
-                        }
-                        mutations::Event::Completed { item, total, .. } => {
-                            cx.update(|_, cx| {
-                                cx.global_mut::<AppState>().jobs.item_done(job, item, total)
+                                cx.global_mut::<AppState>().jobs.apply(job, total, &event)
                             })
                             .ok();
                             continue;

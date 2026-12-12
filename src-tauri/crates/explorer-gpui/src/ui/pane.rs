@@ -3577,6 +3577,12 @@ impl PaneView {
             is_git: row.is_git_repo(),
             is_symlink: row.is_symlink(),
             symlink_target: row.symlink_target().map(wire::display),
+            icon_name: crate::domain::symlink::icon_name(
+                &name,
+                is_dir,
+                row.symlink_target().map(wire::display).as_deref(),
+            )
+            .to_string(),
             name,
             git,
         })
@@ -3727,7 +3733,7 @@ impl PaneView {
         let picture = self.row_thumbnail(pos, texts, tk, cx).unwrap_or_else(|| {
             entry_icon(
                 tk,
-                &texts.name,
+                &texts.icon_name,
                 texts.is_dir,
                 texts.is_git,
                 texts.is_symlink,
@@ -3833,22 +3839,8 @@ impl PaneView {
                     .child(chip)
             }))
             .children(trailing);
-        if texts.is_symlink && !texts.is_dir {
-            let tip: SharedString = texts
-                .symlink_target
-                .as_ref()
-                .map_or("Symbolic link".into(), |t| format!("Link to {t}").into());
-            cell = cell.child(
-                div()
-                    .id(SharedString::from(format!("link-{}", texts.path)))
-                    .flex_none()
-                    .gtk_tooltip(tip.clone())
-                    .child(
-                        Icon::new(IconName::Link)
-                            .with_size(tk.px(10.))
-                            .text_color(tk.c(|t| t.text_secondary)),
-                    ),
-            );
+        if texts.is_symlink {
+            cell = cell.child(link_badge(texts, tk));
         }
         // `.clipboard-badge` (DV-P2): Details only (`FileItem.svelte` is
         // DetailsView's row; List and Tiles mark the entry without it).
@@ -3892,7 +3884,7 @@ impl PaneView {
             (m.icon_box, m.icon_glyph, thumb)
         };
         drag_ghost::GhostPicture {
-            name: texts.name.clone(),
+            name: texts.icon_name.clone(),
             is_dir: texts.is_dir,
             is_git: texts.is_git,
             is_symlink: texts.is_symlink,
@@ -5376,6 +5368,25 @@ struct NameDeco {
     chip_at_end: bool,
 }
 
+/// `EntrySymlinkBadge.svelte`: the link mark, for files and folders alike
+/// (#2127). Its id is `link-<path>`; its tooltip names the target.
+pub fn link_badge(texts: &RowTexts, tk: &Tokens) -> impl IntoElement {
+    let tip: SharedString = texts
+        .symlink_target
+        .as_ref()
+        .map_or("Symbolic link".into(), |t| format!("Link to {t}").into());
+    div()
+        .id(SharedString::from(format!("link-{}", texts.path)))
+        .test_support()
+        .flex_none()
+        .gtk_tooltip(tip)
+        .child(
+            Icon::new(IconName::Link)
+                .with_size(tk.px(10.))
+                .text_color(tk.c(|t| t.text_secondary)),
+        )
+}
+
 pub struct RowTexts {
     pub path: String,
     pub name: String,
@@ -5391,6 +5402,8 @@ pub struct RowTexts {
     pub is_git: bool,
     pub is_symlink: bool,
     pub symlink_target: Option<String>,
+    /// The name that picks the icon: a file link's target (#2127).
+    pub icon_name: String,
     /// Git status chip and name tint, when indicators are on.
     pub git: Option<Presentation>,
 }
@@ -5801,10 +5814,10 @@ impl Render for PaneView {
                 }
             }))
             .on_action(cx.listener(|this, _: &CreateSymlink, w, cx| {
-                if let [(target, _)] = this.state.selected_entries().as_slice() {
+                if let [(target, is_dir)] = this.state.selected_entries().as_slice() {
                     record_actioned(std::slice::from_ref(target), cx);
                     let folder = this.state.path().to_string();
-                    crate::ui::file_actions::create_symlink(target.clone(), folder, w, cx);
+                    crate::ui::file_actions::create_symlink(target.clone(), *is_dir, folder, w, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenInTerminal, w, cx| {

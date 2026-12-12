@@ -1285,7 +1285,7 @@ fn a_cancelled_compression_leaves_nothing_and_says_so(cx: &mut TestAppContext) {
     assert!(cx.read(|cx| AppState::get(cx).jobs.is_empty()));
 }
 
-/// Create Symlink links the entry as "<name> - Link" in the listed folder,
+/// Create Symlink links the entry as "<name> - Link.<ext>" (#2128, the extension kept) in the listed folder,
 /// through the platform's entry plan, and the listing shows it.
 #[cfg(unix)]
 #[gpui_kit::test]
@@ -1294,9 +1294,9 @@ fn create_symlink_links_the_entry_beside_it(cx: &mut TestAppContext) {
     // … ─, Compress to ZIP, Create Symlink.
     menu_item(cx, &fx, "notes.txt", 12);
     wait_for(cx, &fx, "the link", |cx, fx| {
-        names(cx, fx).contains(&"notes.txt - Link".to_string())
+        names(cx, fx).contains(&"notes - Link.txt".to_string())
     });
-    let link = fx.root.join("notes.txt - Link");
+    let link = fx.root.join("notes - Link.txt");
     assert!(fs::symlink_metadata(&link)
         .unwrap()
         .file_type()

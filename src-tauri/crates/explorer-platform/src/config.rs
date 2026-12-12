@@ -58,55 +58,131 @@ fn resolve_config_path(filename: &str) -> Result<PathBuf, AppError> {
     Ok(path)
 }
 
-/// Write `data` atomically through any config-file symlink: resolve the final
-/// target once, write a temp file beside it, then rename over that target.
-fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
+/// Write `data` atomically and durably through any config-file symlink:
+/// resolve the final target once, stage the bytes in a temp file beside it,
+/// then rename over that target (#2093). Shared by every shell for config
+/// files written whole; per-key settings writes go through
+/// [`crate::config_merge::merge_write_at`], which uses the same staging.
+pub fn write_atomic_at(path: &Path, data: &[u8]) -> std::io::Result<()> {
     // Resolving once is the operation's linearization point: a concurrent
     // retarget of the config symlink affects the next write, not this one.
-    let path = resolve_write_target(path)?;
-    let parent = path
-        .parent()
-        .ok_or_else(|| std::io::Error::other("Config path has no parent directory"))?;
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("Config path has no file name"))?
-        .to_string_lossy()
-        .into_owned();
-    let (tmp, mut file) = loop {
-        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(
-            ".{}.tmp-{}-{}",
-            file_name,
-            std::process::id(),
-            sequence
-        ));
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
+    let target = resolve_write_target(path)?;
+    StagedWrite::stage(&target, data)?.commit()
+}
+
+fn write_atomic(path: &Path, data: &str) -> std::io::Result<()> {
+    write_atomic_at(path, data.as_bytes())
+}
+
+/// Bytes written and flushed to an owner-only temp file in the target's
+/// directory, not yet visible at the target. Dropping it uncommitted removes
+/// the temp file.
+pub(crate) struct StagedWrite {
+    tmp: PathBuf,
+    target: PathBuf,
+    committed: bool,
+}
+
+impl StagedWrite {
+    /// `target` must already be resolved ([`resolve_write_target`]): the temp
+    /// file sits beside the final target so the rename stays on one
+    /// filesystem and replaces the target, not a symlink to it.
+    pub(crate) fn stage(target: &Path, data: &[u8]) -> std::io::Result<Self> {
+        let parent = target
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Config path has no parent directory"))?;
+        let file_name = target
+            .file_name()
+            .ok_or_else(|| std::io::Error::other("Config path has no file name"))?
+            .to_string_lossy()
+            .into_owned();
+        let (tmp, mut file) = loop {
+            let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let candidate = parent.join(format!(
+                ".{}.tmp-{}-{}",
+                file_name,
+                std::process::id(),
+                sequence
+            ));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(file) => break (candidate, file),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        };
+        let staged = Self {
+            tmp,
+            target: target.to_path_buf(),
+            committed: false,
+        };
+        // Config files can hold secrets (plugin API keys) — owner-only on Unix.
+        #[cfg(unix)]
         {
-            Ok(file) => break (candidate, file),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error),
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
         }
-    };
-    // Config files can hold secrets (plugin API keys) — owner-only on Unix.
-    #[cfg(unix)]
+        file.write_all(data)?;
+        file.sync_all()?;
+        Ok(staged)
+    }
+
+    /// Rename the temp file over the target, then flush the directory entry.
+    /// The rename is the commit: a failed directory flush after it is logged,
+    /// not returned, because the new content is already the file's content
+    /// and a caller retrying would only write it again.
+    pub(crate) fn commit(mut self) -> std::io::Result<()> {
+        rename_replacing(&self.tmp, &self.target)?;
+        self.committed = true;
+        if let Some(parent) = self.target.parent() {
+            if let Err(error) = crate::durable_dir::sync(parent) {
+                log::debug!(
+                    "Config directory flush after writing {} failed: {error}",
+                    self.target.display()
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `fs::rename` over an existing file. On Windows a reader (an editor, an
+/// antivirus or indexer scan) holding the target without delete sharing makes
+/// the replace fail with a sharing violation or access denied until it lets
+/// go, so the rename is retried briefly there.
+fn rename_replacing(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if let Err(e) = file.set_permissions(fs::Permissions::from_mode(0o600)) {
-            let _ = fs::remove_file(&tmp);
-            return Err(e);
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        let mut delay = std::time::Duration::from_millis(10);
+        for _ in 0..5 {
+            match fs::rename(from, to) {
+                Err(e)
+                    if matches!(
+                        e.raw_os_error(),
+                        Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+                    ) =>
+                {
+                    std::thread::sleep(delay);
+                    delay *= 2;
+                }
+                other => return other,
+            }
         }
     }
-    if let Err(e) = file.write_all(data.as_bytes()).and_then(|_| file.flush()) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
+    fs::rename(from, to)
+}
+
+impl Drop for StagedWrite {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.tmp);
+        }
     }
-    drop(file);
-    fs::rename(&tmp, &path).inspect_err(|_| {
-        let _ = fs::remove_file(&tmp);
-    })
 }
 
 /// Read a JSON config file. Returns the raw JSON string.
@@ -171,19 +247,8 @@ pub async fn write_config_file(filename: String, data: String) -> Result<(), App
     let _guard = write_lock().lock().await;
     crate::executor::spawn_blocking(move || {
         log::debug!("Writing config file: {}", filename);
-        if filename == "plugin.trace.json" {
-            return crate::ai::write_trace_config(path.parent().expect("config parent"), &data)
-                .map_err(|error| AppError::Other(error.message));
-        }
-        if filename == "plugin.openai-image.json" {
-            return crate::ai::image_migration::write_source(
-                path.parent().expect("config parent"),
-                &data,
-            )
-            .map_err(|error| AppError::Service {
-                code: error.code.into(),
-                message: error.message,
-            });
+        if is_policy_file(&filename) {
+            return write_policy_file(&path, &filename, &data);
         }
         write_atomic(&path, &data).map_err(|e| {
             AppError::Other(format!("Failed to write config file '{}': {}", filename, e))
@@ -191,6 +256,89 @@ pub async fn write_config_file(filename: String, data: String) -> Result<(), App
     })
     .await
     .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+}
+
+/// Apply one writer's key changes to a JSON config object file and return
+/// the file's resulting text (#2093). Settings and plugin storage go through
+/// this rather than [`write_config_file`], so a save never reverts a key
+/// another writer (shell, window, editor) changed since this one last read
+/// the file. See [`crate::config_merge`].
+pub async fn merge_config_file(
+    filename: String,
+    changes: crate::config_merge::ConfigChanges,
+) -> Result<String, AppError> {
+    let path = resolve_config_path(&filename)?;
+    // One writer at a time within the process; other processes and editors
+    // are caught by the merge's compare-and-retry.
+    let _guard = write_lock().lock().await;
+    crate::executor::spawn_blocking(move || {
+        log::debug!("Merging config file: {}", filename);
+        if is_policy_file(&filename) {
+            return merge_policy_file(&path, &filename, &changes);
+        }
+        crate::config_merge::merge_write_at(&path, &changes)
+            .map_err(|e| AppError::Other(format!("Failed to write config file '{filename}': {e}")))
+    })
+    .await
+    .map_err(|e| AppError::Other(format!("Task join error: {}", e)))?
+}
+
+/// Plugin documents whose writes pass through their owner's policy (the AI
+/// store's lock, migration and validation) rather than a plain rename.
+fn is_policy_file(filename: &str) -> bool {
+    matches!(filename, "plugin.trace.json" | "plugin.openai-image.json")
+}
+
+/// A policy file's merge: the owner's writer reads the document and applies
+/// the keys inside its own cross-process lock, so another shell's merge
+/// cannot interleave. A document that is not a JSON object is refused, never
+/// replaced. Returns the text the file holds afterwards.
+fn merge_policy_file(
+    path: &Path,
+    filename: &str,
+    changes: &crate::config_merge::ConfigChanges,
+) -> Result<String, AppError> {
+    let root = path.parent().expect("config parent");
+    // `Some(None)`: the file is missing, so it starts from the seed.
+    let merge = |current: Option<Option<&serde_json::Value>>| {
+        let mut map = match current {
+            Some(Some(serde_json::Value::Object(map))) => map.clone(),
+            Some(None) => changes.seed.clone().unwrap_or_default(),
+            _ => {
+                return Err(crate::ai::ServiceError::invalid(
+                    "the file is not a JSON object; not overwriting it",
+                ))
+            }
+        };
+        changes.apply_to(&mut map);
+        Ok(serde_json::Value::Object(map))
+    };
+    let written = if filename == "plugin.trace.json" {
+        crate::ai::update_trace_config(root, |current| merge(current.as_ref().map(Option::as_ref)))
+    } else {
+        crate::ai::image_migration::update_source(root, |current| merge(Some(current)))
+    };
+    written.map_err(|error| AppError::Service {
+        code: error.code.into(),
+        message: format!(
+            "Failed to write config file '{filename}': {}",
+            error.message
+        ),
+    })?;
+    fs::read_to_string(path)
+        .map_err(|e| AppError::Other(format!("Failed to read config file '{filename}': {e}")))
+}
+
+fn write_policy_file(path: &Path, filename: &str, data: &str) -> Result<(), AppError> {
+    let root = path.parent().expect("config parent");
+    if filename == "plugin.trace.json" {
+        return crate::ai::write_trace_config(root, data)
+            .map_err(|error| AppError::Other(error.message));
+    }
+    crate::ai::image_migration::write_source(root, data).map_err(|error| AppError::Service {
+        code: error.code.into(),
+        message: error.message,
+    })
 }
 
 /// Lists `<config>/themes/*.css` with the same per-file rules as layouts: a

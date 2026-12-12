@@ -17,6 +17,20 @@ Rules for state modules that live elsewhere:
 - Miller columns cache ancestor listings independently of the active pane. Publish the affected parent directory after local mutations so their visible source column refreshes immediately (#598).
 - The sidebar Recycle Bin opens the in-app `trash://` location (#863), served by the built-in fs provider `state/trash-provider.ts`, which lazily loads `state/trash-location.ts` (listing, restore, menu actions) to keep the startup bundle under its cap. Restore sends only opaque entry IDs; the native registry maps them to artifacts captured by that listing, so the renderer can never name a trash payload (ADR 0019). A trash view has no watcher: anything that changes the trash publishes `trash://` through `broadcastFileChange`, and a failed trash listing is not a history entry.
 
+## Config writes (#2093)
+
+Settings and plugin storage saves are per-key merges through the platform
+writer: `persisted.mergeConfigQueued` → `merge_config_file` →
+`explorer_platform::config_merge`. Send only the keys this window changed
+(`config-merge-sync.ts` tracks them as dirty until a write confirms them), never
+a whole document through `writeConfigQueued`, which would revert another
+writer's keys. Every merge carries the whole document as `seed`, which only a
+missing or blank file takes, so a fresh install keeps its migration stamp.
+Re-reads keep dirty keys (`settings-input.keepLocal`), a merge's returned text is adopted
+(its echo is skipped as our own write), and a failed write is retried with
+backoff and after every readable reload. Details:
+`docs/lessons/2093-settings-merge-writes.md`.
+
 ## Quick Open (#600, #651, #1007)
 
 Quick Open keeps local active-pane/recent/frecency matches immediate and caps the merged rendered list at 20 rows; rendering thousands of active-directory matches blocks the input even when matching itself is cheap. Its recursive backend walk goes through `state/quick-open-session.svelte.ts` (ranking in `domain/quick-open-ranking.ts`); retain its trailing debounce and invalidate an active stream on new input so large deferred trees do not compete with typing. Detach the captured stream listener before awaiting cancellation IPC, or a late cancellation can remove its replacement (#600, #651). The backend half (search cache coverage, epochs, recursive watch admission and cancellation) is in `src-tauri/src/files/CLAUDE.md`.

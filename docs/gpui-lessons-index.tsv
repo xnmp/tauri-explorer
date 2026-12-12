@@ -293,7 +293,7 @@ L:661-user-report-draft-persistence	lesson	Keep unsent report text outside the d
 L:664-video-preview-resolution	lesson	664 — Video preview resolution	Preview requests 1024px ffmpeg frame	video thumbnail,128px,blurry preview	RULE	HONOURED-TESTED	-	preview
 L:666-csv-preview-table	lesson	CSV preview tables	Parse CSV records before row limit	quoted newline,csv,corrupt fields	RULE	HONOURED-TESTED	-	preview
 L:672-linux-trash-uri-dispatch	lesson	Linux trash URI dispatch is not handler success	Launcher exit != handler success	trash:///,xdg-open,FileManager1	DUP	-	-	trash
-L:675-bookmark-file-drop-destination	lesson	Bookmark file-drop destinations	Resolve bookmark row before section; dirs pin	drop on bookmark,pin folder,move	RULE	FEATURE-NOT-PORTED	-	dnd
+L:675-bookmark-file-drop-destination	lesson	Bookmark file-drop destinations	Resolve bookmark row before section; dirs pin	drop on bookmark,pin folder,move	RULE	HONOURED-TESTED	-	dnd
 L:677-linux-unmounted-volumes	lesson	Linux removable volumes before mounting (#677)	UDisks2 enumerate unmounted volumes	usb drive,unmounted,mount click	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 L:678-empty-folder-marker-invalidation	lesson	Empty-folder marker invalidation	Invalidate lazy empty-folder probe on changes	empty folder cue,stale,move	RULE	HONOURED-TESTED	-	file-list-views
 L:680-native-mutation-authority	lesson	Native mutation authority must match its evidence	Batch admission via SQLite coordinator	batch reservation,replacement,admission	SHARED-BACKEND	SHARED	-	file-ops
@@ -481,7 +481,7 @@ A:063	archive	design/saturate-app-icon-colours: Bump chroma from the rendered PN
 A:064	archive	feat/switch-theme-command: Preview vs. commit on the theme store	arrow-key live theme preview, Escape reverts	theme picker,preview,revert	RULE	HONOURED-TESTED	-	themes-zoom
 A:065	archive	fix/spurious-text-highlighting: Default `user-select: none` on UI chrome	CSS user-select on body	text selection,shift-click,highlight	N/A-WEBVIEW	-	-	file-list-views
 A:066	archive	feat/allow-hiding-address-bar: New setting + command	showAddressBar setting + palette command	address bar,setting,command	RULE	HONOURED-UNTESTED	-	settings
-A:067	archive	feat/drag-recent-bookmarks: Reuse existing Quick-Access drop target	recent entries draggable into bookmarks; dragend ordering	drag recent,bookmark,drop	RULE	FEATURE-NOT-PORTED	-	dnd
+A:067	archive	feat/drag-recent-bookmarks: Reuse existing Quick-Access drop target	recent entries draggable into bookmarks; dragend ordering	drag recent,bookmark,drop	RULE	HONOURED-TESTED	-	dnd
 A:068	archive	feat/remove-recent-paths: Hover-reveal remove on recent entries	frecency remove via sidebar row button	recent,remove,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:069	archive	fix/tab-bar-window-controls: Tab bar hosts the window controls	tab strip mounted when hosting controls	tab bar,window controls,layout jump	RULE	HONOURED-TESTED	-	window-chrome
 A:070	archive	fix/normalize-bare-drive-letter: Drive root must carry a separator	bare E: normalized to E:/ at address bar	drive letter,up one level,windows path	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
@@ -1212,7 +1212,7 @@ C:3c3860740	commit	fix: refresh inactive-tab explorers on directory-changed	inac
 C:c87163757	commit	fix: invalidate preview cache on mtime/size change	preview reloads when file changes	preview,stale,edit,cache	RULE	HONOURED-TESTED	-	preview
 C:d628da500	commit	fix: lazily prune non-existent recent folders in sidebar	recent list drops missing paths	recent,missing,sidebar,stale	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 C:a44bdfc30	commit	fix: refresh drives sidebar on mount-base fs events	drives list refreshes on mount change	drives,eject,mount,stale	RULE	HONOURED-UNTESTED	-	sidebar-bookmarks
-C:503ba7e55	commit	fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms	drop into bookmarks	bookmark,drag,drop	RULE	FEATURE-NOT-PORTED	-	dnd
+C:503ba7e55	commit	fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms	drop into bookmarks	bookmark,drag,drop	RULE	HONOURED-TESTED	-	dnd
 C:1a6f7ee27	commit	fix: match rename input font-size to file row label	CSS font-size	visual,coordinates,webview	N/A-WEBVIEW	-	-	file-ops
 C:a191fe490	commit	fix: drag and drop into bookmarks from all sources on all platforms	drop into bookmarks	bookmark,drag,drop	RULE	FEATURE-NOT-PORTED	-	dnd
 C:1dafd3dd6	commit	fix: dismiss progress dialog on cancel	cancel closes progress UI	cancel,progress,dialog,persist	RULE	HONOURED-TESTED	-	file-ops
@@ -1317,7 +1317,7 @@ C:1e4fe6791	commit	fix: Ctrl+F in settings focuses search (#fix/settings-ctrlf)	
 C:58ad6e33c	commit	fix: Ctrl+F focuses settings search input	duplicate of 1e4fe6791	ctrl+f,settings	DUP	-	-	settings
 C:a905953c2	commit	fix: recent folders sorted by frecency, excludes bookmarks (#fix/recent-frecency-sort)	recent sort by score	recent,frecency,bookmarks	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 C:b5972ecf2	commit	fix: sort recent folders by frecency score, exclude bookmarks	duplicate of a905953c2	recent,frecency	DUP	-	-	sidebar-bookmarks
-C:f1576f961	commit	fix: drag folders to bookmarks works again (#fix/drag-to-bookmarks)	dragState cleared before drop	drag,bookmarks,sidebar,drop	RULE	FEATURE-NOT-PORTED	-	dnd
+C:f1576f961	commit	fix: drag folders to bookmarks works again (#fix/drag-to-bookmarks)	dragState cleared before drop	drag,bookmarks,sidebar,drop	RULE	HONOURED-TESTED	-	dnd
 C:30470ac12	commit	fix: defer dragState.clear() so sidebar bookmark drop works	duplicate of f1576f961	drag,bookmarks	DUP	-	-	dnd
 C:f11b66ba8	commit	fix: tune fuzzy score multiplier (#fix/quickopen-debug-fuzzy)	recents fuzzy weight 10x to 5x	fuzzy,score,quick open,ranking	DUP	-	-	quick-open
 C:c137c8809	commit	fix: reduce fuzzy score multiplier from 10x to 5x	recents fuzzy weight	fuzzy,score,ranking	DUP	-	-	quick-open
@@ -1489,7 +1489,7 @@ C:7933ab6de	commit	fix: use relative path for $lib alias in vitest config	test c
 C:afeaa70f3	commit	fix: correct marquee selection box offset with CSS zoom	CSS zoom coordinate offset	marquee,zoom,offset	N/A-WEBVIEW	-	-	marquee
 C:ecfd2673b	commit	fix: prevent browser context menu on double right-click	native browser menu	context menu,double right-click	N/A-WEBVIEW	-	-	file-list-views
 C:c00b8fe66	commit	fix: navigate to parent when current directory is deleted	file deletion of open dir falls back	delete,current dir,parent	RULE	HONOURED-TESTED	-	navigation-history
-C:441c1658d	commit	fix: add native drop handler for drag-to-quick-access bookmarking	drop folder on sidebar adds bookmark	drag,bookmark,sidebar,drop	RULE	FEATURE-NOT-PORTED	-	sidebar-bookmarks
+C:441c1658d	commit	fix: add native drop handler for drag-to-quick-access bookmarking	drop folder on sidebar adds bookmark	drag,bookmark,sidebar,drop	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 C:0687569f4	commit	fix: make clipboard app-global via Tauri inter-window events	clipboard shared across windows	clipboard,windows,paste	RULE	HONOURED-TESTED	ui_windows::cross_window_overlapping_copy_publishes_latest_to_both_windows	multi-window
 C:55ef1a533	commit	fix: prevent tiles view from freezing by progressive rendering	DOM node count in tiles	tiles,freeze,large folder	N/A-WEBVIEW	-	-	file-list-views
 C:efe4dbeff	commit	fix: use correct terminal-specific args for open in terminal	per-terminal cwd flags	terminal,working directory,open in terminal	RULE	HONOURED-UNTESTED	-	terminal
@@ -1539,7 +1539,7 @@ R:comp-21	rule	Overlays, menus and dialogs: - Progress toasts must bypass the ge
 R:comp-22	rule	Overlays, menus and dialogs: - The floating update notice uses the shared `modal-card` and `btn` control chrom	globally scoped dialog styles	update notice,styles,missing css	N/A-WEBVIEW	-	-	updater
 R:comp-23	rule	About command (#755): The About surface uses the existing `AppInfo` contract and `getAppInfo()` bridge (`get_a	get_app_info, overlay registry	about,version,dialog	RULE	FEATURE-NOT-PORTED	-	other
 R:comp-24	rule	SCM: - SCM archive actions preserve each repo-relative path under `.archive/` and add `.archive` to `.gitignor	archive path, add .archive to .gitignore	archive,untracked,gitignore	RULE	HONOURED-TESTED	-	scm
-R:comp-25	rule	Drag and drop: - Bookmarks have two drop surfaces: a specific `.bookmark-drop-target[data-path]` preserves boo	specific row preserves identity; files transfer folders pin	bookmark drop,dnd,pin folder	RULE	FEATURE-NOT-PORTED	-	dnd
+R:comp-25	rule	Drag and drop: - Bookmarks have two drop surfaces: a specific `.bookmark-drop-target[data-path]` preserves boo	specific row preserves identity; files transfer folders pin	bookmark drop,dnd,pin folder	RULE	HONOURED-TESTED	-	dnd
 R:comp-26	rule	Previews: Preview content loading and video frames: `src/lib/state/CLAUDE.md`. Markdown frontmatter: `src/lib/	pointer	pointer,index	N/A-INFRA	-	-	preview
 R:comp-27	rule	Previews: - Zoomed image previews update their `transform` for every pointer move. Keep the compositor hint sc	will-change only on .zoomed	image pan,smoothness,layers	N/A-WEBVIEW	-	-	preview
 R:comp-28	rule	Previews: - Vertical preview docks retain the persisted preferred height, but their rendered wrapper caps it t	cap persisted height by centre-stack minus file region	preview dock,resize window,file list squeezed	RULE	HONOURED-TESTED	-	preview
@@ -1582,7 +1582,7 @@ R:domain-03	rule	Domain-layer rules: - `git-graph*.ts` (lineage from `assignLayo
 R:domain-04	rule	Domain-layer rules: - `quick-open-ranking.ts` → `src/lib/state/CLAUDE.md` § Quick Open	pointer	pointer	N/A-INFRA	-	-	quick-open
 R:domain-05	rule	Terminal key ownership: Terminal focus gives terminal-hosted applications ownership of every key except the sm	terminal owns keys except core allowlist	terminal,keys,chord,focus	RULE	HONOURED-TESTED	-	terminal
 R:domain-06	rule	List peek stages (#1365): List peek stages never move a folder's header (#1365): every open header uses the `S	SPRING_CARD_FIT, +N more spill	list peek,folder header,more rows	RULE	HONOURED-TESTED	-	folder-peek
-R:domain-07	rule	Bookmark drop feedback (#675): Bookmark feedback must state the action for the source kind: directory drags al	dirs say Drop to pin, files Move to bookmark	drop feedback,pin,bookmark	RULE	FEATURE-NOT-PORTED	-	dnd
+R:domain-07	rule	Bookmark drop feedback (#675): Bookmark feedback must state the action for the source kind: directory drags al	dirs say Drop to pin, files Move to bookmark	drop feedback,pin,bookmark	RULE	HONOURED-TESTED	-	dnd
 R:domain-08	rule	Markdown frontmatter (ADR 0007): Markdown frontmatter is parsed in `domain/markdown.ts` before Marked renders 	only non-empty scalar YAML maps shown	frontmatter,yaml,markdown preview	RULE	HONOURED-TESTED	-	preview
 R:domain-09	rule	Launch parameters: Read every one-shot launch query parameter through `launchRequest` in `domain/window-launch	one-shot params so recovered doc restores session	launch param,renderer recovery,replay	N/A-WEBVIEW	-	-	startup-session
 R:themes-01	rule	Theme rules: - Repository-folder Git badges read `--icon-git-badge` from each active theme; keep it distinct f	--icon-git-badge per theme	git badge,theme,folder colour	DUP	-	-	git-status

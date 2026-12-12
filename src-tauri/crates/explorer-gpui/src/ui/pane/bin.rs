@@ -749,7 +749,7 @@ pub struct TrashDrag(pub Vec<TrashEntry>);
 
 impl PaneView {
     /// Restores dragged bin entries into `destination` (a wire folder).
-    pub(super) fn restore_dropped(
+    pub(crate) fn restore_dropped(
         &mut self,
         drag: &TrashDrag,
         destination: String,

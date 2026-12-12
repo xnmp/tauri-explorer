@@ -3301,6 +3301,13 @@ impl Window {
         self.rendered_frame.scene.shadows.clone()
     }
 
+    /// explorer-gpui patch: returns the images in the most recently
+    /// rendered frame's scene, with the opacity each was painted at.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_images(&self) -> Vec<PolychromeSprite> {
+        self.rendered_frame.scene.polychrome_sprites.clone()
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);

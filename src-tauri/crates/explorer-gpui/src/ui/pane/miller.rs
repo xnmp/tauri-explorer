@@ -599,6 +599,7 @@ impl PaneView {
             .on_drag(
                 EntryDrag::new(
                     vec![native(&entry.path)],
+                    true,
                     self.client,
                     super::DragSource {
                         pane: cx.entity_id(),

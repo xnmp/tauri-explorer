@@ -19,6 +19,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::auto_enter;
+use crate::domain::bookmark_drop::Source;
 use crate::domain::clipboard::{self, Op as ClipOp, PasteSource};
 use crate::domain::commands::CommandId;
 use crate::domain::details_columns::{width_from_key, OptionalColumn, COLUMN_MAX_WIDTH};
@@ -52,7 +53,7 @@ use gpui_kit::base::TestTextExt as _;
 
 mod bin;
 mod columns;
-mod drag_ghost;
+pub(crate) mod drag_ghost;
 mod edit_field;
 mod git;
 mod list;
@@ -65,6 +66,7 @@ mod tile_motion;
 mod tiles;
 
 pub use bin::BinAction;
+pub(crate) use bin::TrashDrag;
 
 /// Details row height without row thumbnails (the Recycle Bin's rows);
 /// file lists read [`PaneState::row_metrics`].
@@ -317,10 +319,13 @@ impl Render for EmptyDrag {
 /// (window) it started in: a drop in another window is a cross-window drag,
 /// undoable from both (`62370dd2b`). `source` is the gesture's pane and
 /// listing, which must keep listing the dragged entries
-/// (`use-pointer-drag.svelte.ts` `sourceGone`).
+/// (`use-pointer-drag.svelte.ts` `sourceGone`). `folder`: the pressed
+/// entry, which the drag is judged by (`dragState.current.kind`), is a
+/// folder.
 #[derive(Clone, Debug)]
 pub struct EntryDrag {
     pub paths: Vec<PathBuf>,
+    pub folder: bool,
     pub client: mutations::ClientId,
     pub source: DragSource,
 }
@@ -335,13 +340,69 @@ pub struct DragSource {
 }
 
 impl EntryDrag {
-    pub fn new(paths: Vec<PathBuf>, client: mutations::ClientId, source: DragSource) -> Self {
+    pub fn new(
+        paths: Vec<PathBuf>,
+        folder: bool,
+        client: mutations::ClientId,
+        source: DragSource,
+    ) -> Self {
         Self {
             paths,
+            folder,
             client,
             source,
         }
     }
+
+    /// What the drag carries, as a folder drop decides by it.
+    pub(crate) fn kind(&self) -> Source {
+        if self.folder {
+            Source::Folders
+        } else {
+            Source::Files
+        }
+    }
+}
+
+/// Where a drop on a folder lands: the pane that runs the transfer (its
+/// listing refreshes, its toast reports it) and the folder.
+pub(crate) type FolderDest = (Entity<PaneView>, String);
+
+/// Makes `el` take this app's entries, Recycle Bin entries and OS files
+/// into the folder `dest` names for the drag's kind and paths at the drop
+/// (`None`: nothing is transferred, and the drag ends). Entries move (copy
+/// with the copy modifier) through [`PaneView::drop_entries`], bin entries
+/// are restored, OS files copied ([`PaneView::drop_external`]).
+pub(crate) fn folder_drop<E: InteractiveElement>(
+    el: E,
+    skip_resident: bool,
+    dest: impl Fn(Source, &[PathBuf], &Window, &mut App) -> Option<FolderDest> + 'static,
+) -> E {
+    let dest = Rc::new(dest);
+    let (bin, os) = (dest.clone(), dest.clone());
+    el.on_drop(
+        move |d: &EntryDrag, w, cx| match dest(d.kind(), &d.paths, w, cx) {
+            Some((pane, to)) => pane.update(cx, |p, cx| {
+                p.drop_entries(d, native(&to), drop_mode(w), skip_resident, w, cx)
+            }),
+            None => crate::ui::mutations::drag_ended(cx),
+        },
+    )
+    .on_drop(move |d: &bin::TrashDrag, w, cx| {
+        if let Some((pane, to)) = bin(Source::Trash, &[], w, cx) {
+            pane.update(cx, |p, cx| p.restore_dropped(d, to, w, cx));
+        }
+    })
+    .on_drop(move |p: &ExternalPaths, w, cx| {
+        let paths = p.paths().to_vec();
+        let kind = crate::ui::mutations::os_drag_kind(&paths, cx);
+        match os(kind, &paths, w, cx) {
+            Some((pane, to)) => pane.update(cx, |p, cx| p.drop_external(paths, native(&to), w, cx)),
+            None => {
+                crate::ui::mutations::claim_app_drag(&paths, cx);
+            }
+        }
+    })
 }
 
 pub struct PaneView {
@@ -1675,7 +1736,7 @@ impl PaneView {
     /// of ours that ended on the desktop leaves no trace), and the WebView
     /// grants no move by path set either (#1283). An item already in
     /// `dest` or containing it is left out.
-    fn drop_external(
+    pub(crate) fn drop_external(
         &mut self,
         sources: Vec<PathBuf>,
         dest: PathBuf,
@@ -1686,10 +1747,7 @@ impl PaneView {
         let origin = claimed.and_then(|origin| self.foreign_origin(origin));
         // Our own drag dropped back into its folder (out of the window and
         // in again) changes nothing, as an in-window drop there does.
-        let sources: Vec<PathBuf> = mutations::drop_sources(&sources, &dest)
-            .into_iter()
-            .filter(|p| claimed.is_none() || p.parent() != Some(dest.as_path()))
-            .collect();
+        let sources = mutations::drop_sources(&sources, &dest, claimed.is_some());
         if !sources.is_empty() {
             let mode = mutations::TransferMode::Copy;
             self.transfer_from(sources, dest, mode, origin, window, cx);
@@ -1707,15 +1765,35 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.drop_entries(
+            drag,
+            native(dest),
+            mutations::TransferMode::Move,
+            false,
+            window,
+            cx,
+        );
+    }
+
+    /// Transfers a drop's entries into `dest`: never a folder into itself
+    /// or below itself, and with `skip_resident` none already in `dest`
+    /// (a drop on the listed folder, a window tab or a bookmark row, which
+    /// never duplicates an entry there).
+    fn drop_entries(
+        &mut self,
+        drag: &EntryDrag,
+        dest: PathBuf,
+        mode: mutations::TransferMode,
+        skip_resident: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         crate::ui::mutations::drag_ended(cx);
-        let dest = native(dest);
-        let sources = mutations::drop_sources(&drag.paths, &dest);
-        if sources.is_empty() {
-            return;
+        let sources = mutations::drop_sources(&drag.paths, &dest, skip_resident);
+        if !sources.is_empty() {
+            let origin = self.foreign_origin(drag.client);
+            self.transfer_from(sources, dest, mode, origin, window, cx);
         }
-        let origin = self.foreign_origin(drag.client);
-        let mode = mutations::TransferMode::Move;
-        self.transfer_from(sources, dest, mode, origin, window, cx);
     }
 
     /// The drag's origin window when it is not this pane's: a cross-window
@@ -3881,6 +3959,7 @@ impl PaneView {
             .on_drag(
                 EntryDrag::new(
                     drag_paths,
+                    is_dir,
                     self.client,
                     DragSource {
                         pane: cx.entity_id(),
@@ -4288,39 +4367,20 @@ impl PaneView {
         target: String,
         cx: &mut Context<Self>,
     ) -> E {
-        let restore_target = target.clone();
-        let external_target = target.clone();
         // While a drag runs, every drop target is a spring anchor for the
         // folder it drops into (lesson 1242: identity, not geometry).
         let el = self.spring_anchor(el, target.clone(), cx);
-        el.drag_over::<EntryDrag>(|s, _, _, cx| {
+        let tint = |s: StyleRefinement, cx: &App| {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
+        };
+        let el = el
+            .drag_over::<EntryDrag>(move |s, _, _, cx| tint(s, cx))
+            .drag_over::<bin::TrashDrag>(move |s, _, _, cx| tint(s, cx))
+            .drag_over::<ExternalPaths>(move |s, _, _, cx| tint(s, cx));
+        let pane = cx.weak_entity();
+        folder_drop(el, false, move |_, _, _, _| {
+            Some((pane.upgrade()?, target.clone()))
         })
-        .drag_over::<bin::TrashDrag>(|s, _, _, cx| {
-            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
-        })
-        .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
-            let dest = native(&target);
-            let sources = mutations::drop_sources(&d.paths, &dest);
-            cx.stop_propagation();
-            crate::ui::mutations::drag_ended(cx);
-            if !sources.is_empty() {
-                let origin = this.foreign_origin(d.client);
-                this.transfer_from(sources, dest, drop_mode(w), origin, w, cx);
-            }
-        }))
-        .on_drop(cx.listener(move |this, d: &bin::TrashDrag, w, cx| {
-            cx.stop_propagation();
-            this.restore_dropped(d, restore_target.clone(), w, cx);
-        }))
-        .drag_over::<ExternalPaths>(|s, _, _, cx| {
-            s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
-        })
-        .on_drop(cx.listener(move |this, p: &ExternalPaths, w, cx| {
-            // An OS drop on a folder goes into it, as an in-window drop does.
-            cx.stop_propagation();
-            this.drop_external(p.paths().to_vec(), native(&external_target), w, cx);
-        }))
     }
 
     /// A new folder or file is being named in the list (`isCreatingFolder`).
@@ -5686,18 +5746,10 @@ impl Render for PaneView {
                 // The listed folder: skip what is already in it, and an
                 // ancestor (a Miller column's entry) that contains it. A
                 // spring bridge drops into its temporary peek's folder.
-                crate::ui::mutations::drag_ended(cx);
                 let bridged = this.spring_drop_at(w.mouse_position());
                 let listed = bridged.is_none();
                 let dest = native(bridged.as_deref().unwrap_or(this.state.path()));
-                let sources: Vec<PathBuf> = mutations::drop_sources(&d.paths, &dest)
-                    .into_iter()
-                    .filter(|p| !listed || p.parent() != Some(dest.as_path()))
-                    .collect();
-                if !sources.is_empty() {
-                    let origin = this.foreign_origin(d.client);
-                    this.transfer_from(sources, dest, drop_mode(w), origin, w, cx);
-                }
+                this.drop_entries(d, dest, drop_mode(w), listed, w, cx);
             }))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
                 let text = this

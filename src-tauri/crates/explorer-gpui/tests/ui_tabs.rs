@@ -1022,6 +1022,157 @@ fn tab_search_keys_pointer_dismissal_and_placement(cx: &mut TestAppContext) {
 
 // ── Drag-reorder ───────────────────────────────────────────────────────────
 
+/// AUD-3, `WindowTabBar.svelte`'s file drops: an entry dragged onto
+/// another window tab lights it (`.tab.file-drop-target`: an accent ring
+/// with a glow over a 15% accent fill, lifted 1px) and dropped there moves
+/// into that tab's folder; with the copy modifier it copies, and dropped on
+/// its own folder's tab it stays put, never duplicated (`dropIntoDirectory`
+/// skips entries already in the folder).
+#[gpui_kit::test]
+fn files_dropped_on_a_tab_go_into_its_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000.);
+    fs::write(fx.root.join("memo.txt"), "memo").unwrap();
+    fs::write(fx.root.join("plan.txt"), "plan").unwrap();
+    open_tabs(cx, &fx, 2);
+    // Tab 1 lists Documents; tab 0, the root, is the one shown.
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 0usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(active_path(cx, &fx), wire(&fx.root));
+    run(cx, &fx, CommandId::Refresh);
+    let row = |cx: &mut TestAppContext, name: &str| {
+        let id = SharedString::from(format!("entry-{}", wire(&fx.root.join(name))));
+        let b = find(cx, &fx, id).unwrap_or_else(|| panic!("{name} listed"));
+        point(b.left() + px(120.), b.center().y)
+    };
+    let rest = tab(cx, &fx, 1);
+    let from = row(cx, "memo.txt");
+    down(cx, &fx, from);
+    drag_to(cx, &fx, from, rest.center());
+    let lit = tab(cx, &fx, 1);
+    assert!(
+        (f32::from(rest.top()) - f32::from(lit.top()) - 1.).abs() < 0.01,
+        "lifted 1px: {rest:?} -> {lit:?}"
+    );
+    let (accent, fill) = cx.update(|cx| {
+        let tk = Tokens::get(cx);
+        (
+            tk.c(|t| t.accent),
+            tk.c(|t| t.accent.mix(t.card.over(t.background), 15.0)),
+        )
+    });
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let inside = point(f32::from(lit.left()) + 3., f32::from(lit.center().y));
+    assert!(
+        matches!(top_paint(&quads, scale, inside), Some(Paint::Solid(c)) if same(c, fill)),
+        "the 15% accent fill: {:?}",
+        top_paint(&quads, scale, inside)
+    );
+    let shadows = cx
+        .update_window(fx.handle, |_, w, _| w.painted_shadows())
+        .unwrap();
+    let outer: Vec<_> = shadows
+        .iter()
+        .filter(|sh| {
+            !sh.inset.as_bool()
+                && (sh.shape_bounds.origin.y.0 / scale - f32::from(lit.top())).abs() < 1.5
+                && (sh.shape_bounds.size.width.0 / scale - f32::from(lit.size.width)).abs() < 2.5
+        })
+        .collect();
+    assert!(
+        outer
+            .iter()
+            .any(|sh| sh.blur_radius.0 == 0. && same(sh.color, accent)),
+        "the 1px accent ring: {outer:?}"
+    );
+    assert!(
+        outer
+            .iter()
+            .any(|sh| sh.blur_radius.0 > 0. && (sh.color.a - 0.4).abs() < 0.01),
+        "the 40% accent glow: {outer:?}"
+    );
+    up(cx, &fx, lit.center());
+    settle(cx, &fx);
+    assert!(fx.root.join("Documents/memo.txt").is_file(), "moved in");
+    assert!(!fx.root.join("memo.txt").exists(), "a plain drop moves");
+    assert_eq!(tab(cx, &fx, 1), rest, "the tab settles when the drag ends");
+    // `refreshHover`'s `isNoOpDropPath`: the tab of the folder the file
+    // is already in does not light.
+    let own = tab(cx, &fx, 0);
+    let from = row(cx, "plan.txt");
+    down(cx, &fx, from);
+    drag_to(cx, &fx, from, own.center());
+    drag_to(cx, &fx, own.center(), own.center());
+    assert_eq!(tab(cx, &fx, 0), own, "its own folder's tab does not lift");
+    up(cx, &fx, own.center());
+    settle(cx, &fx);
+
+    let copy = if cfg!(target_os = "macos") {
+        Modifiers::alt()
+    } else {
+        Modifiers::control()
+    };
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(copy);
+    // `TestWindowExt::drag` keeps the held modifiers through the release.
+    let own = tab(cx, &fx, 0).center();
+    let from = row(cx, "plan.txt");
+    cx.update_window(fx.handle, |_, w, cx| w.drag(from, own, cx))
+        .unwrap();
+    settle(cx, &fx);
+    let names: Vec<String> = fs::read_dir(&fx.root)
+        .unwrap()
+        .map(|e| explorer_gpui::domain::wire::name_to_wire(&e.unwrap().file_name()))
+        .filter(|n| n.starts_with("plan"))
+        .collect();
+    assert_eq!(names, ["plan.txt"], "its own folder's tab leaves it be");
+    let from = row(cx, "plan.txt");
+    let target = tab(cx, &fx, 1).center();
+    cx.update_window(fx.handle, |_, w, cx| w.drag(from, target, cx))
+        .unwrap();
+    settle(cx, &fx);
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(Modifiers::none());
+    assert!(fx.root.join("Documents/plan.txt").is_file(), "copied in");
+    assert!(
+        fx.root.join("plan.txt").is_file(),
+        "the copy modifier keeps it"
+    );
+}
+
+/// A drag lit over a tab's bottom pixel drops into that tab: the drop is
+/// judged from the same unlifted box as the highlight, not from the lifted
+/// tab's hitbox, which no longer covers that band.
+#[gpui_kit::test]
+fn a_lit_tab_takes_the_drop_at_its_bottom_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000.);
+    fs::write(fx.root.join("memo.txt"), "memo").unwrap();
+    open_tabs(cx, &fx, 2);
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 0usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::Refresh);
+    let id = SharedString::from(format!("entry-{}", wire(&fx.root.join("memo.txt"))));
+    let b = find(cx, &fx, id).expect("memo listed");
+    let from = point(b.left() + px(120.), b.center().y);
+    let rest = tab(cx, &fx, 1);
+    let edge = point(rest.center().x, rest.bottom() - px(0.5));
+    down(cx, &fx, from);
+    drag_to(cx, &fx, from, edge);
+    drag_to(cx, &fx, edge, edge);
+    let lit = tab(cx, &fx, 1);
+    assert!(
+        lit.top() < rest.top(),
+        "lit at its bottom edge: {rest:?} -> {lit:?}"
+    );
+    up(cx, &fx, edge);
+    settle(cx, &fx);
+    assert!(
+        fx.root.join("Documents/memo.txt").is_file(),
+        "the lit tab took the drop"
+    );
+}
+
 /// `window-tab-drag-polish.spec.ts` "dragging a tab moves the others aside
 /// live, then drops it at the shown position".
 #[gpui_kit::test]

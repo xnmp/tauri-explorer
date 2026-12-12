@@ -582,6 +582,33 @@ fn a_peek_of_a_folder_left_mid_read_lists_it(cx: &mut TestAppContext) {
     assert!(listed.iter().any(|n| n == "inside.txt"), "{listed:?}");
 }
 
+/// DV2-R2: a folder whose first watch registration is stuck in the kernel
+/// (a hard mount that never answers, since replaced at that path) lists
+/// when the pane comes back to it: a stuck registration holds only its own
+/// thread, never a later registration of the same path.
+#[gpui_kit::test]
+fn a_folder_whose_first_registration_is_stuck_lists_when_revisited(cx: &mut TestAppContext) {
+    let fx = fixture(cx, &[]);
+    let alpha = fx.root.join("start").join("alpha");
+    fs::create_dir(&alpha).unwrap();
+    fs::write(alpha.join("inside.txt"), "x").unwrap();
+    pane(cx, &fx).update(cx, |p, cx| p.refresh(cx));
+    common::settle(cx, fx.handle, 3);
+    fx.watcher.hang(&alpha);
+    let target = s(&alpha);
+    pane(cx, &fx).update(cx, |p, cx| p.navigate_exact(&target, cx));
+    common::settle(cx, fx.handle, 3);
+    assert!(!shows(cx, &fx, &target), "its registration is stuck");
+    run(cx, &fx, CommandId::GoBack);
+    common::settle(cx, fx.handle, 3);
+    pane(cx, &fx).update(cx, |p, cx| p.navigate_exact(&target, cx));
+    common::settle(cx, fx.handle, 3);
+    let listed = shows(cx, &fx, &target);
+    fx.watcher.release(&alpha);
+    assert!(listed, "the revisit lists the folder");
+    assert_eq!(names(cx, &fx), ["inside.txt"]);
+}
+
 /// A folder renamed (or moved, or trashed) by this app while the pane was
 /// away is not drawn from its old listing: the app reports the parent
 /// changed, which takes the folders inside it from the cache.

@@ -7,13 +7,88 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui_kit::{App, Context};
+use gpui_kit::base::TestTextExt as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
 
 use super::WorkspaceView;
 use crate::domain::ai_filter::{self, Outcome, Target};
 use crate::domain::toast::ToastKind;
 use crate::model::ai::{self, TextRequest, WindowOwner};
 use crate::ui::app_state::AppState;
+use crate::ui::spinner;
+use crate::ui::theme::{hsla, Tokens};
+
+/// The filter bar's `.ai-chip` (`FilterBar.svelte:80-84,172-198`), shown
+/// in place of the search icon while the AI filter is not idle: "AI" on an
+/// accent pill, after a spinner while the request runs and before the
+/// match count once it is applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Chip {
+    Loading,
+    Applied(usize),
+    Error,
+}
+
+impl Chip {
+    pub(super) fn of(state: &ai_filter::State) -> Option<Self> {
+        match state {
+            ai_filter::State::Idle => None,
+            ai_filter::State::Loading(_) => Some(Chip::Loading),
+            ai_filter::State::Applied { names, .. } => Some(Chip::Applied(names.len())),
+            ai_filter::State::Error { .. } => Some(Chip::Error),
+        }
+    }
+
+    /// 20px tall, 0 7px, `--radius-pill`, `--accent` under
+    /// `--text-on-accent` 11px semibold at 0.02em, its parts 4px apart; the
+    /// count is set off by a 4px inset and a 40% `currentColor` rule.
+    pub(super) fn render(self, tk: &Tokens) -> AnyElement {
+        let on_accent = tk.t.text_on_accent;
+        let label = "AI";
+        div()
+            .id("filter-ai-chip")
+            .test_support()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(tk.px(4.))
+            .h(tk.px(20.))
+            .px(tk.px(7.))
+            .rounded_full()
+            .bg(tk.c(|t| t.accent))
+            .text_color(hsla(on_accent))
+            .text_size(tk.text_px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .letter_spacing(tk.tracking(0.02, 11.))
+            .when(self == Chip::Loading, |d| {
+                d.child(spinner::spinner(
+                    "filter-ai-spinner",
+                    spinner::Size::AiChip,
+                    tk,
+                ))
+            })
+            .child(label.test_text(label))
+            .when_some(
+                match self {
+                    Chip::Applied(n) => Some(n.to_string()),
+                    _ => None,
+                },
+                |d, count| {
+                    d.child(
+                        div()
+                            .id("filter-ai-count")
+                            .test_support()
+                            .pl(tk.px(4.))
+                            .border_l_1()
+                            .border_color(hsla(on_accent.mix_transparent(40.)))
+                            .child(count.clone().test_text(count)),
+                    )
+                },
+            )
+            .into_any_element()
+    }
+}
 
 /// One window's AI identity: its caller name and lifetime.
 pub(crate) struct WindowAi {

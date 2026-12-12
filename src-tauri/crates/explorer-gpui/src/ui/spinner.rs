@@ -1,10 +1,12 @@
-//! The WebView's loading spinner (`.spinner`, backlog `KIT-6`): a ring
-//! drawn as a CSS circle border in `--divider` with its top border in
-//! `--accent`, turning once every 600ms, linearly (`@keyframes spin`).
-//! The kit's `Spinner` turned a `Loader` glyph with no track every 0.8s,
-//! eased; it appears nowhere. Sources: `QuickOpen.svelte:441-449`,
-//! `ContentSearchDialog.svelte:541-549` (16px, 2px border) and
-//! `PreviewPane.svelte:762-769` (20px, 1.5px border).
+//! The WebView's loading spinners (`.spinner`, backlog `KIT-6`, `AUD-8`):
+//! a ring drawn as a CSS circle border, its top border in another colour,
+//! turning linearly (`@keyframes spin`). Most are `--divider` under
+//! `--accent` every 600ms. The kit's `Spinner` turned a `Loader` glyph
+//! with no track every 0.8s, eased; it appears nowhere. Sources:
+//! `QuickOpen.svelte:441-449`, `ContentSearchDialog.svelte:541-549` (16px,
+//! 2px border), `PreviewPane.svelte:762-769` (20px, 1.5px border),
+//! `GitGraphView.svelte:821-829`, `JobsPanel.svelte:261-268`,
+//! `ProgressDialog.svelte:410-417` and `FilterBar.svelte:191-198`.
 
 use std::time::Duration;
 
@@ -20,6 +22,16 @@ pub enum Size {
     Search,
     /// The preview pane's 20px ring with a 1.5px border.
     Preview,
+    /// The git graph's "Loading more…" row: 13px, 2px.
+    GraphMore,
+    /// A running Background Jobs row: 16px, 2px, on a `--text-tertiary`
+    /// track, once a second.
+    Job,
+    /// A running progress-panel row (`.spinner-small`): 14px, 2px.
+    ProgressRow,
+    /// The AI filter chip's: 9px, 1.5px, the chip's text colour over a 35%
+    /// track of it, every 700ms.
+    AiChip,
 }
 
 /// A spinner's measured look (CSS px).
@@ -33,6 +45,8 @@ pub struct Look {
     pub track: Rgba,
     /// `border-top-color: var(--accent)`: the arc.
     pub arc: Rgba,
+    /// One revolution (`animation: spin <period> linear infinite`).
+    pub period: Duration,
 }
 
 /// `animation: spin 600ms linear infinite`.
@@ -40,14 +54,29 @@ pub const PERIOD: Duration = Duration::from_millis(600);
 
 pub fn look(size: Size, t: &ThemeTokens) -> Look {
     let (side, stroke) = match size {
-        Size::Search => (16., 2.),
+        Size::Search | Size::Job => (16., 2.),
         Size::Preview => (20., 1.5),
+        Size::GraphMore => (13., 2.),
+        Size::ProgressRow => (14., 2.),
+        Size::AiChip => (9., 1.5),
+    };
+    let (track, arc, period) = match size {
+        Size::Job => (t.text_tertiary, t.accent, Duration::from_secs(1)),
+        // `color-mix(in srgb, currentColor 35%, transparent)` under
+        // `currentColor`, the chip's `--text-on-accent`.
+        Size::AiChip => (
+            t.text_on_accent.mix_transparent(35.),
+            t.text_on_accent,
+            Duration::from_millis(700),
+        ),
+        _ => (t.divider, t.accent, PERIOD),
     };
     Look {
         side,
         stroke,
-        track: t.divider,
-        arc: t.accent,
+        track,
+        arc,
+        period,
     }
 }
 
@@ -109,7 +138,7 @@ pub fn spinner(id: impl Into<ElementId>, size: Size, tk: &Tokens) -> impl IntoEl
         .test_support()
         .flex_none()
         .size(tk.px(l.side))
-        .with_animation(id, Animation::new(PERIOD).repeat(), move |d, turn| {
+        .with_animation(id, Animation::new(l.period).repeat(), move |d, turn| {
             d.child(
                 canvas(
                     |_, _, _| {},
@@ -123,7 +152,7 @@ pub fn spinner(id: impl Into<ElementId>, size: Size, tk: &Tokens) -> impl IntoEl
 #[cfg(test)]
 mod tests {
     use super::{arc_degrees, look, Size, PERIOD};
-    use crate::domain::theme::{DARK, LIGHT};
+    use crate::domain::theme::{Rgba, DARK, LIGHT};
     use std::time::Duration;
 
     #[test]
@@ -135,8 +164,25 @@ mod tests {
             let p = look(Size::Preview, &t);
             assert_eq!((p.side, p.stroke), (20., 1.5));
             assert_eq!((p.track, p.arc), (t.divider, t.accent));
+            for (size, side) in [(Size::GraphMore, 13.), (Size::ProgressRow, 14.)] {
+                let l = look(size, &t);
+                assert_eq!((l.side, l.stroke), (side, 2.), "{size:?}");
+                assert_eq!((l.track, l.arc, l.period), (t.divider, t.accent, PERIOD));
+            }
+            let j = look(Size::Job, &t);
+            assert_eq!((j.side, j.stroke), (16., 2.));
+            assert_eq!((j.track, j.arc), (t.text_tertiary, t.accent));
+            assert_eq!(j.period, Duration::from_secs(1));
+            let a = look(Size::AiChip, &t);
+            assert_eq!((a.side, a.stroke), (9., 1.5));
+            assert_eq!(a.arc, t.text_on_accent);
+            let Rgba(r, g, b, alpha) = a.track;
+            assert_eq!((r, g, b), (a.arc.0, a.arc.1, a.arc.2), "the chip's colour");
+            assert_eq!(alpha, 89, "at 35%");
+            assert_eq!(a.period, Duration::from_millis(700));
         }
         assert_eq!(PERIOD, Duration::from_millis(600));
+        assert_eq!(look(Size::Search, &LIGHT).period, PERIOD);
     }
 
     #[test]

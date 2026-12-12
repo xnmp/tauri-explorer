@@ -703,7 +703,13 @@ impl GitGraphView {
     }
 
     pub(super) fn sync_list_reset(&mut self) {
-        self.list.reset(self.graph.rows().len());
+        self.list.reset(self.list_len());
+    }
+
+    /// The list's items: the rows, then the "Loading more…" row while the
+    /// next page loads.
+    fn list_len(&self) -> usize {
+        self.graph.rows().len() + usize::from(self.graph.loading_more())
     }
 
     pub(super) fn invalidate_row_height(&mut self, row: usize) {
@@ -976,6 +982,9 @@ impl GitGraphView {
         let Some((ticket, cursor)) = self.graph.request_more() else {
             return;
         };
+        let rows = self.graph.rows().len();
+        self.list.splice(rows..rows, 1);
+        cx.notify();
         let root = self.graph.root().to_string();
         let filter = self.graph.filter.clone();
         let refs = self.graph.refs().cloned().unwrap_or_default();
@@ -986,14 +995,14 @@ impl GitGraphView {
             let result = job.await;
             this.update(cx, |this, cx| {
                 let prev_len = this.graph.rows().len();
-                match this.graph.apply_more(ticket, result) {
-                    MoreOutcome::Appended => {
-                        let new_len = this.graph.rows().len();
-                        if new_len > prev_len {
-                            this.list.splice(prev_len..prev_len, new_len - prev_len);
-                        }
-                        cx.emit(GraphEvent::TargetsChanged);
-                    }
+                let before = this.list.item_count();
+                let outcome = this.graph.apply_more(ticket, result);
+                // From the old end on: the new page, without the "Loading
+                // more…" row.
+                let from = prev_len.min(before);
+                this.list.splice(from..before, this.list_len() - from);
+                match outcome {
+                    MoreOutcome::Appended => cx.emit(GraphEvent::TargetsChanged),
                     MoreOutcome::ReloadNeeded => this.reload(cx),
                     MoreOutcome::Ignored | MoreOutcome::Failed => {}
                 }
@@ -3057,6 +3066,35 @@ impl ChipStyle {
     }
 }
 
+/// `.graph-load-more` (`GitGraphView.svelte:714-721,811-819`, #433): the
+/// item after the last row while the next page loads, 28px, a 13px spinner
+/// and "Loading more…" centred 8px apart in `--text-secondary`. Nothing
+/// once the page has landed (the list drops the item on that frame).
+fn load_more_row(loading: bool, tk: &Tokens) -> AnyElement {
+    if !loading {
+        return div().into_any_element();
+    }
+    let label = "Loading more\u{2026}";
+    div()
+        .id("git-graph-loading-more")
+        .test_support()
+        .h(tk.px(28.))
+        .w_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(tk.px(8.))
+        .text_size(tk.text_px(crate::ui::theme::BODY_FONT_SIZE))
+        .text_color(tk.c(|t| t.text_secondary))
+        .child(crate::ui::spinner::spinner(
+            "git-graph-loading-more-spinner",
+            crate::ui::spinner::Size::GraphMore,
+            tk,
+        ))
+        .child(label.test_text(label))
+        .into_any_element()
+}
+
 fn chip_div(
     id: String,
     text: String,
@@ -3416,8 +3454,14 @@ impl Render for GitGraphView {
             let list_el = list(
                 self.list.clone(),
                 cx.processor(move |this, ix: usize, window, cx| {
+                    if ix >= this.graph.rows().len() {
+                        return load_more_row(this.graph.loading_more(), &tk2);
+                    }
                     if ix + PREFETCH_ROWS >= this.graph.rows().len() && this.graph.has_more() {
-                        this.load_more(cx);
+                        // After the list's layout: it adds the "Loading
+                        // more…" item, and the list is borrowed while it
+                        // lays out.
+                        cx.defer_in(window, |this, _, cx| this.load_more(cx));
                     }
                     this.render_row(ix, &tk2, window, cx)
                 }),

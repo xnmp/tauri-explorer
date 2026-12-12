@@ -79,12 +79,23 @@ fn action_button(
 pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyElement {
     let secondary = tk.c(|t| t.text_secondary);
     let critical = tk.c(|t| t.critical);
+    // A running row turns a spinner: the dialog's `.spinner`
+    // (`JobsPanel.svelte:90`), the progress panel's `.spinner-small`
+    // (`ProgressDialog.svelte:226`), each centred in its status column.
     let (icon, icon_color) = match r.icon {
-        RowIcon::Running => ("…", tk.c(|t| t.accent)),
-        RowIcon::Complete => ("✓", tk.c(|t| t.success)),
-        RowIcon::Failed => ("!", critical),
-        RowIcon::Waiting => ("○", secondary),
-        RowIcon::Settled => ("−", secondary),
+        RowIcon::Running => {
+            let size = if dialog {
+                crate::ui::spinner::Size::Job
+            } else {
+                crate::ui::spinner::Size::ProgressRow
+            };
+            let spinner = crate::ui::spinner::spinner(("job-row-spinner", ix), size, tk);
+            (spinner.into_any_element(), secondary)
+        }
+        RowIcon::Complete => ("✓".into_any_element(), tk.c(|t| t.success)),
+        RowIcon::Failed => ("!".into_any_element(), critical),
+        RowIcon::Waiting => ("○".into_any_element(), secondary),
+        RowIcon::Settled => ("−".into_any_element(), secondary),
     };
     let status_color = if r.icon == RowIcon::Failed && r.error.is_none() {
         critical
@@ -143,7 +154,10 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
         .child(
             div()
                 .flex_none()
-                .w(tk.px(14.))
+                // `.job-status` is 20px wide, `.operation-icon` 24px.
+                .w(tk.px(if dialog { 20. } else { 24. }))
+                .flex()
+                .justify_center()
                 .text_color(icon_color)
                 .child(icon),
         )

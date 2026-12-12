@@ -40,6 +40,9 @@ pub struct PendingWatch<W = Watched> {
     /// Opens when the work may start: a test source's stalled
     /// registration ([`ManualWatcher::stall`]). `None` starts it at once.
     pub gate: Option<futures::channel::oneshot::Receiver<()>>,
+    /// The work blocks until the test lets it go ([`ManualWatcher::hang`]):
+    /// like a stalled one, it does not keep a headless test from settling.
+    pub waits_on_test: bool,
 }
 
 impl<W> PendingWatch<W> {
@@ -48,6 +51,7 @@ impl<W> PendingWatch<W> {
         Self {
             work: Box::new(work),
             gate: None,
+            waits_on_test: false,
         }
     }
 }
@@ -469,6 +473,7 @@ impl DirWatcher for ManualWatcher {
         };
         let (watcher, dir) = (self.clone(), dir.to_path_buf());
         PendingWatch {
+            waits_on_test: hung.is_some(),
             work: Box::new(move || {
                 if let Some(hung) = hung {
                     let _ = hung.recv();

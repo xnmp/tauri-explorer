@@ -188,6 +188,7 @@ impl ConfigWatcher for ManualConfigWatcher {
                 watcher.watch(&dir)
             }),
             gate,
+            waits_on_test: false,
         }
     }
 }

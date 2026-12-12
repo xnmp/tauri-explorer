@@ -195,9 +195,9 @@ pub struct AppState {
     pub(crate) app_drag: Option<crate::ui::mutations::AppDrag>,
     /// Window id -> the lifetime that window's sessions follow.
     pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
-    /// Platform mutations in flight from this process, and how many of
-    /// them wait on the user (a conflict prompt). Tests settle until they
-    /// are equal (`ui::mutations::settled`).
+    /// Platform mutations and blocking jobs in flight from this process,
+    /// and how many of them wait on the user (a conflict prompt). Tests
+    /// settle until they are equal (`ui::mutations::settled`).
     pub(crate) platform_work: Rc<std::cell::Cell<usize>>,
     pub(crate) platform_prompts: Rc<std::cell::Cell<usize>>,
     /// Listings the recovery runtime changed, from its workers; `ui::init`
@@ -782,13 +782,20 @@ impl AppState {
     }
 
     /// Runs blocking filesystem work off the UI thread, on the pool
-    /// [`AppState::blocking`] names.
+    /// [`AppState::blocking`] names; in flight until it returns
+    /// (`ui::mutations::settled`).
     pub fn spawn_blocking<R, F>(cx: &App, work: F) -> Task<R>
     where
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
-        Self::get(cx).blocking.spawn(cx.background_executor(), work)
+        let busy = crate::ui::mutations::Counted::new(&Self::get(cx).platform_work);
+        let task = Self::get(cx).blocking.spawn(cx.background_executor(), work);
+        cx.spawn(async move |_| {
+            let output = task.await;
+            drop(busy);
+            output
+        })
     }
 
     /// Runs a watch registration ([`crate::model::watch::PendingWatch`])
@@ -804,12 +811,19 @@ impl AppState {
         cx: &App,
         pending: crate::model::watch::PendingWatch<W>,
     ) -> Task<W> {
-        let crate::model::watch::PendingWatch { work, gate } = pending;
+        let crate::model::watch::PendingWatch {
+            work,
+            gate,
+            waits_on_test,
+        } = pending;
         let (pool, executor) = (Self::get(cx).blocking, cx.background_executor().clone());
-        cx.background_executor().spawn(async move {
+        let counter = Self::get(cx).platform_work.clone();
+        cx.spawn(async move |_| {
             if let Some(gate) = gate {
                 let _ = gate.await;
             }
+            // In flight from the gate (a test's stall) to its return.
+            let _busy = (!waits_on_test).then(|| crate::ui::mutations::Counted::new(&counter));
             pool.spawn(&executor, work).await
         })
     }

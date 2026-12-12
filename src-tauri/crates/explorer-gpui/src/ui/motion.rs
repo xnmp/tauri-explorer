@@ -10,14 +10,10 @@ use std::time::Duration;
 
 use gpui_kit::*;
 
-/// `cubic-bezier(0, 0, 0, 1)`, the WebView's entrance curve (`toastIn`,
-/// `menuReveal`, `slideUp`, `fadeIn`, `filterIn`): a quint ease-out.
-pub fn entrance() -> impl Fn(f32) -> f32 {
-    ease_out_quint()
-}
-
-/// Runs `animate` once over `duration` on the entrance curve, `id` unique
-/// among its siblings; the element starts again when it is drawn anew.
+/// Runs `animate` once over `duration` on the WebView's entrance curve
+/// (`toastIn`, `menuReveal`, `slideUp`, `fadeIn`, `filterIn`:
+/// `cubic-bezier(0, 0, 0, 1)`, a quint ease-out), `id` unique among its
+/// siblings; the element starts again when it is drawn anew.
 pub fn enter<E: IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
@@ -26,7 +22,7 @@ pub fn enter<E: IntoElement + 'static>(
 ) -> AnimationElement<E> {
     el.with_animation(
         id,
-        Animation::new(duration).with_easing(entrance()),
+        Animation::new(duration).with_easing(ease_out_quint()),
         animate,
     )
 }
@@ -56,27 +52,30 @@ pub fn reveal_mask(bounds: Bounds<Pixels>, t: f32) -> Option<Bounds<Pixels>> {
     })
 }
 
+/// How far above its place the revealed box sits at `t`: `menuReveal`'s
+/// `margin-top` from `-drop` to 0.
+pub fn reveal_lift(t: f32, drop: Pixels) -> Pixels {
+    if t.is_finite() {
+        drop * -(1. - t.clamp(0., 1.))
+    } else {
+        px(0.)
+    }
+}
+
 /// The context menu (or its submenu) entering: the box opens downward
 /// from its top edge ([`reveal_mask`]) while it drops `drop` (6px at the
-/// window's zoom) into place. `key` tells one opening from the next.
-pub fn reveal<E: Styled + IntoElement + 'static>(
-    menu: E,
-    key: impl Into<ElementId>,
-    drop: Pixels,
-) -> AnyElement {
-    // Inside the reveal's own element, so its id need not differ.
-    let dropping = enter(menu, "menu-drop", MENU_REVEAL, move |d, t| {
-        d.mt(drop * -(1. - t))
-    });
+/// window's zoom) into place ([`reveal_lift`]). `key` tells one opening
+/// from the next.
+pub fn reveal(menu: impl IntoElement, key: impl Into<ElementId>, drop: Pixels) -> AnyElement {
     let clipped = crate::ui::clip::Clipped {
-        child: dropping.into_any_element(),
+        child: menu.into_any_element(),
         mask: Default::default(),
         painted: Default::default(),
         shift: None,
-        reveal: Some(0.),
+        reveal: Some((0., drop)),
     };
-    enter(clipped, key, MENU_REVEAL, |mut c, t| {
-        c.reveal = Some(t);
+    enter(clipped, key, MENU_REVEAL, move |mut c, t| {
+        c.reveal = Some((t, drop));
         c
     })
     .into_any_element()
@@ -99,13 +98,15 @@ pub fn shake_offset(t: f32) -> f32 {
     STOPS[step] + (STOPS[step + 1] - STOPS[step]) * local
 }
 
-/// An error message's shake as it appears (`.modal-card .error-message`).
+/// An error message's shake as it appears (`.modal-card .error-message`),
+/// `unit` the window's zoomed pixel (`Tokens::px(1.)`).
 pub fn shake<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
+    unit: Pixels,
 ) -> AnimationElement<E> {
-    el.with_animation(id, Animation::new(SHAKE), |el, t| {
-        el.relative().left(px(shake_offset(t)))
+    el.with_animation(id, Animation::new(SHAKE), move |el, t| {
+        el.relative().left(unit * shake_offset(t))
     })
 }
 
@@ -127,9 +128,24 @@ pub fn fade_in<E: Styled + IntoElement + 'static>(
     enter(el, id, duration, |el, t| el.opacity(t))
 }
 
+/// [`fade_in`] for a state that has been shown `elapsed` already: drawn
+/// anew after its fade (a tab shown again), it is whole at once.
+pub fn fade_in_after<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    duration: Duration,
+    elapsed: Duration,
+) -> AnyElement {
+    if elapsed >= duration {
+        el.into_any_element()
+    } else {
+        fade_in(el, id, duration).into_any_element()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{reveal_mask, shake_offset};
+    use super::{reveal_lift, reveal_mask, shake_offset};
     use gpui_kit::{point, px, size, Bounds};
 
     #[test]
@@ -151,6 +167,10 @@ mod tests {
         assert_eq!(reveal_mask(b, 1.), None);
         assert_eq!(reveal_mask(b, f32::NAN), None);
         assert_eq!(reveal_mask(b, -1.), reveal_mask(b, 0.));
+        assert_eq!(reveal_lift(0., px(6.)), px(-6.));
+        assert_eq!(reveal_lift(0.5, px(6.)), px(-3.));
+        assert_eq!(reveal_lift(1., px(6.)), px(0.));
+        assert_eq!(reveal_lift(f32::NAN, px(6.)), px(0.));
     }
 
     #[test]

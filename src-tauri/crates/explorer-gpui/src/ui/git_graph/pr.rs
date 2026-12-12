@@ -1227,6 +1227,7 @@ impl GitGraphView {
                         .text_color(tk.c(|t| t.status_text.critical))
                         .child(error.clone().test_text(error)),
                     "graph-pr-error-shake",
+                    tk.px(1.),
                 )
                 .into_any_element(),
             );

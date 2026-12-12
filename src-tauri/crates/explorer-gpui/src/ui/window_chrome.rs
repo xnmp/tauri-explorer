@@ -106,7 +106,6 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
             tk.c(|t| t.control_fill_secondary)
         };
         let size = f32::from(tk.px(10.));
-        let hover_glyph = icons::glyph(glyph, hover);
         div()
             .id(control.id())
             .test_support()
@@ -147,22 +146,12 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
                     }
                 })
             })
-            .child(
-                div()
-                    .group_hover(control.id(), |s| s.invisible())
-                    .child(icons::artwork_image(icons::glyph(glyph, rest), size)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .invisible()
-                    .group_hover(control.id(), |s| s.visible())
-                    .child(icons::artwork_image(hover_glyph, size)),
-            )
+            .children(icons::hover_swap(
+                control.id(),
+                icons::glyph(glyph, rest),
+                icons::glyph(glyph, hover),
+                size,
+            ))
     };
     Some(
         div()

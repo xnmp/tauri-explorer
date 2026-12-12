@@ -497,6 +497,7 @@ fn bounds_of(
 /// with its 24px status column, the 14px `.spinner-small` while it runs
 /// and the check once it completes; its Cancel and Dismiss are 20px icon
 /// buttons, not text. "Copying" then the file name, which Dismiss clears.
+/// The image rows share this row (`ui::jobs_panel::row`).
 #[gpui_kit::test]
 fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -504,12 +505,12 @@ fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
     settle(cx, &fx);
-    let status = bounds_of(cx, &fx, ("job-status", 1usize)).expect("status column");
+    let status = bounds_of(cx, &fx, ("job-row-mark", 0usize)).expect("status column");
     assert_eq!(status.size.width, px(24.));
-    let spinner = bounds_of(cx, &fx, ("job-spinner", 1usize)).expect("spinner while running");
+    let spinner = bounds_of(cx, &fx, ("job-row-spinner", 0usize)).expect("spinner while running");
     assert_eq!(spinner.size.width, px(14.));
     assert!(status.contains(&spinner.center()), "{status:?} {spinner:?}");
-    let cancel = bounds_of(cx, &fx, ("job-cancel", 1usize)).expect("cancel button");
+    let cancel = bounds_of(cx, &fx, ("job-row-cancel", 0usize)).expect("cancel button");
     assert_eq!((cancel.size.width, cancel.size.height), (px(20.), px(20.)));
     let panel = gpui_kit::ElementId::from(gpui_kit::SharedString::from("jobs-panel"));
     let listed: Vec<String> = cx
@@ -525,19 +526,21 @@ fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext
     cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
         .unwrap();
     settle(cx, &fx);
-    assert_eq!(bounds_of(cx, &fx, ("job-spinner", 1usize)), None);
+    assert_eq!(bounds_of(cx, &fx, ("job-row-spinner", 0usize)), None);
     assert!(
-        bounds_of(cx, &fx, ("job-complete", 1usize)).is_some(),
-        "the check"
+        texts(cx, &fx).iter().any(|t| t == "Complete"),
+        "the outcome line"
     );
-    assert_eq!(bounds_of(cx, &fx, ("job-cancel", 1usize)), None);
-    let dismiss = bounds_of(cx, &fx, ("job-dismiss", 1usize)).expect("dismiss button");
+    assert_eq!(bounds_of(cx, &fx, ("job-row-cancel", 0usize)), None);
+    let dismiss = bounds_of(cx, &fx, ("job-row-dismiss", 0usize)).expect("dismiss button");
     assert_eq!(
         (dismiss.size.width, dismiss.size.height),
         (px(20.), px(20.))
     );
-    cx.update_window(fx.handle, |_, w, cx| w.click(("job-dismiss", 1usize), cx))
-        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(("job-row-dismiss", 0usize), cx)
+    })
+    .unwrap();
     settle(cx, &fx);
     assert!(!shown(cx, &fx, "jobs-panel"), "dismissed");
 }
@@ -551,9 +554,11 @@ fn cancelling_a_job_stops_the_copy(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
     settle(cx, &fx);
-    assert!(shown(cx, &fx, ("job-cancel", 1usize)));
-    cx.update_window(fx.handle, |_, w, cx| w.click(("job-cancel", 1usize), cx))
-        .unwrap();
+    assert!(shown(cx, &fx, ("job-row-cancel", 0usize)));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(("job-row-cancel", 0usize), cx)
+    })
+    .unwrap();
     settle(cx, &fx);
     assert!(!shown(cx, &fx, "jobs-panel"), "the cancelled job left");
     assert!(!texts(cx, &fx).iter().any(|t| t == "Complete"));

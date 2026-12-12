@@ -55,6 +55,44 @@ pub struct Job {
     finished: Option<Instant>,
 }
 
+impl Job {
+    /// The job as the progress panel draws every row
+    /// (`ProgressDialog.svelte`'s `.operation-item`): its percentage while
+    /// it runs, then "Complete" or the error; Cancel while a cancellable
+    /// job runs, the × once it ends.
+    pub fn row(&self) -> crate::model::background_jobs::Row {
+        use crate::model::background_jobs::{JobRef, Row, RowIcon};
+        let running = self.status == JobStatus::Running;
+        let (icon, status, error) = match &self.status {
+            JobStatus::Running => (RowIcon::Running, String::new(), None),
+            JobStatus::Complete => (RowIcon::Complete, "Complete".to_string(), None),
+            JobStatus::Failed(e) => (RowIcon::Failed, String::new(), Some(e.clone())),
+        };
+        Row {
+            job: JobRef::File(self.id),
+            job_id: self.id,
+            verb: Some(self.kind.running_label()),
+            label: self.label.clone(),
+            detail: String::new(),
+            icon,
+            progress: self
+                .percent
+                .filter(|_| running)
+                .map(|p| (p.round() as u8, format!("{}%", p.round()))),
+            status,
+            error,
+            control_error: None,
+            timing: None,
+            output: None,
+            cancel: (running && self.cancellable).then_some(true),
+            cancel_requested: false,
+            retry: None,
+            dismiss: (!running).then_some(true),
+            active: running,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Jobs {
     jobs: Vec<Job>,

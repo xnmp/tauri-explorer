@@ -6511,3 +6511,31 @@ fn the_filter_bar_fades_in(cx: &mut TestAppContext) {
     assert!(first < whole * 0.05, "it starts unseen: {first} of {whole}");
     assert!(mid > first && mid < whole, "{first} {mid} {whole}");
 }
+
+/// The WebView keeps a hidden tab mounted (`.pane-tree.retained`,
+/// `visibility: hidden`), so returning to a tab whose folder is empty
+/// shows the empty state at once; its `fadeIn` ran when it first appeared
+/// and does not replay.
+#[gpui_kit::test]
+fn returning_to_a_tab_does_not_refade_the_empty_state(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("beta").join("void");
+    fs::create_dir(&empty).unwrap();
+    let typed = s(&empty);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&typed, cx))
+    });
+    settle(cx, &fx);
+    let whole = fill_alpha(cx, &fx, "go-back", 400);
+    assert!(whole > 0.1, "{whole}");
+    run(cx, &fx, CommandId::NewTab);
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::PrevTab);
+    settle(cx, &fx);
+    let back = fill_alpha(cx, &fx, "go-back", 0);
+    assert_eq!(
+        back, whole,
+        "tab switch replayed the fade: {back} of {whole}"
+    );
+}

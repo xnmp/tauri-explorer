@@ -454,6 +454,11 @@ pub struct PaneView {
     /// `LOADING_DELAY` the loading message replaces it (`.1`, set by the
     /// wake-up `.0`), as `FileList.svelte`'s `showLoadingSpinner`.
     loading_reveal: (Option<Task<()>>, bool),
+    /// The status state drawn last (its fade id and path) and when it
+    /// first showed: a tab drawn again after a hidden spell keeps its
+    /// state whole, as the WebView's retained tabs do, instead of fading
+    /// it in again.
+    status_shown: Cell<Option<(&'static str, String, std::time::Instant)>>,
     /// An auto-enter descent being read before its navigation commits
     /// (`domain::auto_enter`); any later move replaces or drops it.
     descent: Option<Task<()>>,
@@ -721,6 +726,7 @@ impl PaneView {
             ring_row: None,
             load_task: None,
             loading_reveal: (None, false),
+            status_shown: Cell::new(None),
             cadence: (String::new(), Cadence::default()),
             refresh_timer: None,
             committing: None,
@@ -4910,14 +4916,23 @@ impl PaneView {
         };
         // The drive-gone state wins over a listing error or a load still
         // pending on the vanished drive (`FileList.svelte`'s first branch).
-        // `fadeIn` (AUD-7) on the drive-gone, error and empty states.
+        // `fadeIn` (AUD-7) on the drive-gone, error and empty states, once
+        // per state and path: any other draw ends the state.
+        let now = cx.background_executor().now();
+        let previous = self.status_shown.take();
         let fade = |el: AnyElement, id: &'static str| {
-            crate::ui::motion::fade_in(
+            let path = self.state.path();
+            let since = match &previous {
+                Some((was, at, since)) if *was == id && at == path => *since,
+                _ => now,
+            };
+            self.status_shown.set(Some((id, path.to_string(), since)));
+            crate::ui::motion::fade_in_after(
                 div().size_full().child(el),
                 id,
                 crate::ui::motion::STATUS_FADE,
+                now - since,
             )
-            .into_any_element()
         };
         if self.drive_gone {
             return Some(fade(self.drive_gone_state(tk, cx), "drive-gone-in"));

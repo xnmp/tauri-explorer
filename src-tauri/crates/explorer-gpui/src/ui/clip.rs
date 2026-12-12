@@ -22,9 +22,10 @@ pub struct Clipped {
     /// box's offset from its name, which its anchor works out from this
     /// frame's layout before the deferred box is placed (`None`: none).
     pub shift: Option<Rc<Cell<f32>>>,
-    /// How far the context menu's reveal has run (`ui::motion::reveal_mask`):
-    /// the mask follows the child's own box instead of `mask`'s value.
-    pub reveal: Option<f32>,
+    /// How far the context menu's reveal has run and how far it drops
+    /// (`ui::motion::reveal`): the child is lifted by `reveal_lift` and
+    /// the mask follows its lifted box instead of `mask`'s value.
+    pub reveal: Option<(f32, Pixels)>,
 }
 
 impl Clipped {
@@ -67,9 +68,15 @@ impl Element for Clipped {
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(t) = self.reveal {
-            self.mask.set(crate::ui::motion::reveal_mask(bounds, t));
-        }
+        let lift = self.reveal.map_or(px(0.), |(t, drop)| {
+            let lift = crate::ui::motion::reveal_lift(t, drop);
+            let lifted = Bounds {
+                origin: point(bounds.origin.x, bounds.origin.y + lift),
+                size: bounds.size,
+            };
+            self.mask.set(crate::ui::motion::reveal_mask(lifted, t));
+            lift
+        });
         let mut child = std::mem::replace(&mut self.child, Empty.into_any_element());
         let shift = self
             .shift
@@ -78,9 +85,7 @@ impl Element for Clipped {
             .filter(|s| s.is_finite())
             .unwrap_or(0.0);
         let mut place = |window: &mut Window| {
-            window.with_element_offset(point(px(shift), px(0.)), |window| {
-                child.prepaint(window, cx)
-            })
+            window.with_element_offset(point(px(shift), lift), |window| child.prepaint(window, cx))
         };
         // A reveal clips what is painted only: the WebView's clip-path
         // also takes the pointer, but GPUI hit-tests the last frame, so a

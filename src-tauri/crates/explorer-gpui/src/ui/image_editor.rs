@@ -1739,6 +1739,7 @@ impl Render for ImageEditorView {
                     .text_color(tk.c(|t| t.critical))
                     .child(error.clone().test_text(error.clone())),
                 "crop-error-shake",
+                tk.px(1.),
             ));
         }
         card = card.child(

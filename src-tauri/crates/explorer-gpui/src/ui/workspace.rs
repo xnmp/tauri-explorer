@@ -3208,26 +3208,12 @@ impl WorkspaceView {
                             }))
                             // The WebView's own 12px cross in
                             // `--text-tertiary`, `--text-primary` hovered.
-                            .child(div().group_hover("filter-clear", |s| s.invisible()).child(
-                                crate::ui::icons::artwork_image(
-                                    crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
-                                    f32::from(tk.px(12.)),
-                                ),
-                            ))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .invisible()
-                                    .group_hover("filter-clear", |s| s.visible())
-                                    .child(crate::ui::icons::artwork_image(
-                                        crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
-                                        f32::from(tk.px(12.)),
-                                    )),
-                            ),
+                            .children(crate::ui::icons::hover_swap(
+                                "filter-clear",
+                                crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
+                                crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
+                                f32::from(tk.px(12.)),
+                            )),
                     )
                 })
                 .test_support();

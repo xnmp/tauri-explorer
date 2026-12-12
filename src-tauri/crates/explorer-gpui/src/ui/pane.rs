@@ -871,9 +871,6 @@ impl PaneView {
             let saved = AppState::get(cx).store.sort_prefs.get(&path);
             self.state.adopt_sort(saved);
         }
-        // Another folder's listing, or this one's drawn from the cache
-        // below, stays until the loading message replaces it.
-        let leaving = self.state.listing().is_some_and(|l| l.path_wire() != path);
         // A folder seen before draws its last listing now (Back, Forward, a
         // recent folder: USER-6), and the read below reconciles it.
         if path == self.state.path() && self.state.show_cached() {
@@ -892,8 +889,18 @@ impl PaneView {
             }
             self.sync_peek(cx);
         }
-        let reveal = leaving.then(|| {
-            let timer = cx.background_executor().timer(folder_peek::LOADING_DELAY);
+        // Until the read lands, another folder's listing stays drawn (a
+        // pane's first folder draws nothing) and the loading message
+        // replaces it after `LOADING_DELAY`; a listing drawn from the cache
+        // stays unless the read is stuck. A reload keeps its listing.
+        let delay = match self.state.listing() {
+            Some(l) if l.path_wire() != path => Some(folder_peek::LOADING_DELAY),
+            Some(_) if self.state.drawn_from_cache() => Some(folder_peek::STUCK_LOAD),
+            Some(_) => None,
+            None => Some(folder_peek::LOADING_DELAY),
+        };
+        let reveal = delay.map(|delay| {
+            let timer = cx.background_executor().timer(delay);
             cx.spawn(async move |this, cx| {
                 timer.await;
                 this.update(cx, |this, cx| {
@@ -4920,8 +4927,12 @@ impl PaneView {
             };
             return Some(msg(err.title(), Some(body), true, cx));
         }
-        if self.state.listing().is_none() || self.loading_reveal.1 {
-            return Some(msg("Loading...", None, false, cx));
+        if self.loading_reveal.1 {
+            return Some(self.loading_state(tk));
+        }
+        // `FileList.svelte` draws nothing until `showLoadingSpinner`.
+        if self.state.listing().is_none() {
+            return Some(div().size_full().into_any_element());
         }
         if self.state.is_empty() && self.state.edit.is_none() {
             if !self.state.filter().is_empty() {
@@ -4930,6 +4941,27 @@ impl PaneView {
             return Some(self.empty_state(tk, cx));
         }
         None
+    }
+
+    /// `FileList.svelte`'s loading `.status` (AUD-8b): the 24px ring over
+    /// "Loading..." at the body size in the secondary colour, 12px apart.
+    fn loading_state(&self, tk: &Tokens) -> AnyElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(tk.px(12.))
+            .text_size(tk.text_px(14.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(crate::ui::spinner::spinner(
+                "folder-loading-spinner",
+                crate::ui::spinner::Size::Folder,
+                tk,
+            ))
+            .child("Loading...".test_text("Loading..."))
+            .into_any_element()
     }
 
     /// `FileList.svelte`'s `.status.drive-gone-state` (`windows-fixes.spec.ts`):

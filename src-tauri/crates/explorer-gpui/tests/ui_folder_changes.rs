@@ -487,7 +487,11 @@ fn up_into_a_cached_folder_selects_the_folder_left(cx: &mut TestAppContext) {
 }
 
 fn texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
-    cx.update_window(fx.handle, |_, w, _| {
+    window_texts(cx, fx.handle)
+}
+
+fn window_texts(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Vec<String> {
+    cx.update_window(handle, |_, w, _| {
         gpui_kit::base::test_support::texts(w)
             .into_iter()
             .map(|t| t.text().to_string())
@@ -526,8 +530,9 @@ fn back_draws_the_cached_listing_in_its_first_frame(cx: &mut TestAppContext) {
 }
 
 /// A cached draw whose read hangs (a dead mount) shows the loading message
-/// after the same delay as a folder never seen, rather than passing the
-/// old listing off as current.
+/// once the read counts as stuck (`folder_peek::STUCK_LOAD`, the WebView's
+/// slow-load threshold), rather than passing the old listing off as
+/// current; a folder never seen shows it after 150 ms.
 #[gpui_kit::test]
 fn a_cached_draw_whose_read_hangs_shows_loading(cx: &mut TestAppContext) {
     let (fx, alpha) = visited_alpha(cx);
@@ -596,4 +601,92 @@ fn a_folder_renamed_by_the_app_while_away_is_not_drawn(cx: &mut TestAppContext) 
     assert!(!shows(cx, &fx, &s(&alpha)), "drawn at a path that is gone");
     fx.watcher.release(&alpha);
     common::settle(cx, fx.handle, 3);
+}
+
+/// The folder-load spinner's box (`FileList.svelte`'s `.status .spinner`),
+/// when one is drawn.
+fn folder_spinner(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<Bounds<gpui_kit::Pixels>> {
+    let id = gpui_kit::SharedString::from("folder-loading-spinner");
+    cx.update_window(handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+fn advance(cx: &mut TestAppContext, ms: u64) {
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.run_until_parked();
+}
+
+/// AUD-8b (`FileList.svelte:84-90,513-518`): a folder never seen draws
+/// nothing for its first 150 ms (a first window's pane is blank, a pane
+/// leaving a folder keeps it), then the 24px spinner over "Loading...";
+/// a revisit drawn from the folder cache keeps its listing while a slow
+/// read reconciles it, never flashing the spinner.
+#[gpui_kit::test]
+fn the_folder_spinner_turns_only_for_a_slow_first_visit(cx: &mut TestAppContext) {
+    let (fx, alpha) = visited_alpha(cx);
+    // A revisit whose read takes a second: the cached listing throughout.
+    forward_with_read_held(cx, &fx, &alpha);
+    for _ in 0..10 {
+        advance(cx, 100);
+        frame(cx, &fx);
+        let drawn = texts(cx, &fx);
+        assert!(drawn.iter().any(|t| t == "inside.txt"), "{drawn:?}");
+        assert!(!shows_loading(cx, &fx), "a revisit flashed Loading: {drawn:?}");
+        assert_eq!(folder_spinner(cx, fx.handle), None);
+    }
+    fx.watcher.release(&alpha);
+    common::settle(cx, fx.handle, 3);
+    run(cx, &fx, CommandId::GoBack);
+    common::settle(cx, fx.handle, 3);
+    // A folder never seen: the old folder for 150 ms, then the spinner.
+    let beta = fx.root.join("start").join("beta");
+    fs::create_dir(&beta).unwrap();
+    fs::write(beta.join("b.txt"), "x").unwrap();
+    fx.watcher.stall(&beta);
+    let b = s(&beta);
+    pane(cx, &fx).update(cx, |p, cx| p.navigate_exact(&b, cx));
+    advance(cx, 100);
+    frame(cx, &fx);
+    assert!(!shows_loading(cx, &fx));
+    assert_eq!(folder_spinner(cx, fx.handle), None);
+    advance(cx, 100);
+    frame(cx, &fx);
+    assert!(shows_loading(cx, &fx), "{:?}", texts(cx, &fx));
+    let spinner = folder_spinner(cx, fx.handle).expect("the spinner turns");
+    assert_eq!((spinner.size.width, spinner.size.height), (px(24.), px(24.)));
+    fx.watcher.release(&beta);
+    common::settle(cx, fx.handle, 3);
+    assert!(!shows_loading(cx, &fx));
+    assert_eq!(folder_spinner(cx, fx.handle), None);
+    assert_eq!(names(cx, &fx), ["b.txt"]);
+    // A new window's first folder: blank, then the spinner.
+    let gamma = fx.root.join("gamma");
+    fs::create_dir(&gamma).unwrap();
+    fx.watcher.stall(&gamma);
+    let g = s(&gamma);
+    let (second, _) = cx.update(|cx| {
+        let opts = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(1280.), px(800.)),
+            })),
+            ..Default::default()
+        };
+        gpui_kit::open_window(opts, cx, move |w, cx| {
+            cx.new(|cx| WorkspaceView::new(g, w, cx))
+        })
+        .expect("window")
+    });
+    advance(cx, 100);
+    cx.update_window(second, |_, w, cx| w.render_frame(cx)).unwrap();
+    let drawn = window_texts(cx, second);
+    assert!(!drawn.iter().any(|t| t == "Loading..."), "{drawn:?}");
+    assert_eq!(folder_spinner(cx, second), None);
+    advance(cx, 100);
+    cx.update_window(second, |_, w, cx| w.render_frame(cx)).unwrap();
+    let drawn = window_texts(cx, second);
+    assert!(drawn.iter().any(|t| t == "Loading..."), "{drawn:?}");
+    assert!(folder_spinner(cx, second).is_some());
+    fx.watcher.release(&gamma);
+    common::settle(cx, second, 3);
 }

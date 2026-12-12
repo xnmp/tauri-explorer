@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod config_watch;
 pub mod content_search;
 pub mod crash;
+pub mod folders;
 pub mod git;
 pub mod git_graph;
 pub mod git_graph_ops;

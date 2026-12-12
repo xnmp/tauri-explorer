@@ -862,10 +862,36 @@ impl PaneView {
             self.load_bin(request.ticket, request.path, cx);
             return;
         }
-        let leaving = self
-            .state
-            .listing()
-            .is_some_and(|l| l.path_wire() != request.path);
+        let LoadRequest { ticket, path } = request;
+        // The folder's remembered sort orders the listing as it lands
+        // (`getSortPref` on each load), so another pane's or window's
+        // choice is adopted at the next read (RM-21); a folder without one
+        // keeps the pane's sort (DV2-R1).
+        if path == self.state.path() {
+            let saved = AppState::get(cx).store.sort_prefs.get(&path);
+            self.state.adopt_sort(saved);
+        }
+        // Another folder's listing, or this one's drawn from the cache
+        // below, stays until the loading message replaces it.
+        let leaving = self.state.listing().is_some_and(|l| l.path_wire() != path);
+        // A folder seen before draws its last listing now (Back, Forward, a
+        // recent folder: USER-6), and the read below reconciles it.
+        if path == self.state.path() && self.state.show_cached() {
+            self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            // Up selects the folder it came from as soon as it is drawn;
+            // the read still resolves one the cached listing lacks.
+            let listed: Vec<String> = self
+                .pending_select
+                .iter()
+                .filter(|p| self.state.position_of(p).is_some())
+                .cloned()
+                .collect();
+            if !listed.is_empty() {
+                self.state.selection.select_paths(listed);
+                self.reveal_cursor();
+            }
+            self.sync_peek(cx);
+        }
         let reveal = leaving.then(|| {
             let timer = cx.background_executor().timer(folder_peek::LOADING_DELAY);
             cx.spawn(async move |this, cx| {
@@ -881,15 +907,10 @@ impl PaneView {
         // Badges load alongside the listing (every reload, watcher-driven ones
         // included, re-reads them).
         self.refresh_git(cx);
-        let LoadRequest { ticket, path } = request;
-        // The folder's remembered sort orders the listing as it lands
-        // (`getSortPref` on each load), so another pane's or window's
-        // choice is adopted at the next read (RM-21); a folder without one
-        // keeps the pane's sort (DV2-R1).
-        if path == self.state.path() {
-            let saved = AppState::get(cx).store.sort_prefs.get(&path);
-            self.state.adopt_sort(saved);
-        }
+        // The read takes its place in the folder cache's order, so a peek
+        // or column read of this folder started earlier cannot land after
+        // it.
+        let cached = self.state.folders.begin(&path);
         if self.cadence.0 != path {
             self.cadence = (path.clone(), Cadence::default());
         }
@@ -926,7 +947,7 @@ impl PaneView {
             };
             let listing = OsVfs
                 .scan_dir(&scan_path, &options)
-                .map(|(arena, _)| arena)
+                .map(|(arena, _)| std::sync::Arc::new(arena))
                 .map_err(load_error);
             // A refresh or history step to a folder that is gone moves to
             // its nearest existing ancestor (A:153); a typed path does not.
@@ -958,6 +979,15 @@ impl PaneView {
                 if let Some(delay) = this.cadence.1.finish(ticket, now) {
                     this.schedule_refresh(delay, cx);
                 }
+                let published = result
+                    .as_ref()
+                    .map(std::sync::Arc::clone)
+                    .map_err(|e| match e {
+                        LoadError::NotFound => "Folder not found".to_string(),
+                        LoadError::Other(m) => m.clone(),
+                    });
+                this.state.folders.apply(&cached, published);
+                this.trim_folders();
                 if let Some(request) = ancestor.and_then(|a| this.state.fall_back(ticket, &a)) {
                     explorer_platform::recent_actions::record("nav:parent-fallback");
                     FocusRing::apply(this.client, RowFocusRing::row_refocused, cx);
@@ -965,8 +995,10 @@ impl PaneView {
                     this.load(request, LoadOrigin::Navigate, cx);
                     return;
                 }
-                let entered =
-                    this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
+                // Shown already: a reload, or drawn from the folder cache.
+                let shown =
+                    this.state.listing().map(|l| l.path_wire().to_string()) == Some(path.clone());
+                let confirmed = shown && !this.state.drawn_from_cache();
                 if this.state.apply_load(ticket, result) {
                     this.loading_reveal = (None, false);
                     if let Some((_, text)) = this.entered_toast.take_if(|(t, _)| *t == ticket) {
@@ -980,8 +1012,11 @@ impl PaneView {
                     this.sync_peek(cx);
                     this.resolve_pending_select();
                     this.serve_held_changes(cx);
-                    if entered {
+                    if !shown {
                         this.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
+                    }
+                    // A visit counts once its folder's read lands.
+                    if !confirmed {
                         if let Some(listed) =
                             this.state.listing().map(|l| l.path_wire().to_string())
                         {
@@ -1087,7 +1122,7 @@ impl PaneView {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         // Open peeks are re-read with the folder (F5, a mutation).
-        self.state.peek.mark_all_stale();
+        self.state.mark_peeks_stale();
         let request = self.state.reload();
         self.load(request, LoadOrigin::Reload, cx);
     }
@@ -2959,6 +2994,9 @@ impl PaneView {
         let Some(pos) = self.state.position_of(path) else {
             return cx.notify();
         };
+        if e.button == MouseButton::Left && e.click_count == 1 {
+            self.prefetch_folder(pos, cx);
+        }
         let path = path.to_string();
         let rows = self.state.rows();
         let mut sel = self.state.selection.clone();

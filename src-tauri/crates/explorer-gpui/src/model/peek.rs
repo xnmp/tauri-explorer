@@ -1,9 +1,10 @@
-//! A pane's Folder Peek session: the expanded set, the open folders'
-//! listings (ticketed, so a stale scan never lands), their List and Tiles
-//! presentation memory, and the bounded listing walk the filter searches
-//! (#1510). [`build_tree`] projects the pane's listing plus every reachable
-//! open folder into the flat row model the views render (`domain::folder_peek`).
-//! GPUI-free; the view layer runs the scans and reports back.
+//! A pane's Folder Peek session: the expanded set, which open folders are
+//! in view, their List and Tiles presentation memory, and the bounded
+//! listing walk the filter searches (#1510). The open folders' listings are
+//! the pane's folder cache's (`model::folders`). [`build_tree`] projects the
+//! pane's listing plus every reachable open folder into the flat row model
+//! the views render (`domain::folder_peek`). GPUI-free; the view layer runs
+//! the scans and reports back.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -18,27 +19,13 @@ use crate::domain::folder_peek::{
 use crate::domain::list_flow::ListPeekMemory;
 use crate::domain::spring_load::SpringState;
 use crate::domain::tile_panels::BandSide;
+use crate::model::folders::{self, FolderListings, FolderLoad};
 
-/// Remembered listings of closed peeks kept for an instant reopen (#1509).
-const LISTING_CACHE: usize = 64;
-
-/// A peek folder scan the view must run and report back.
+/// The filter's walk the view must run and report back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeekLoad {
     pub ticket: u64,
     pub path: String,
-}
-
-#[derive(Debug, Clone, Default)]
-struct PeekListing {
-    arena: Option<Arc<DirArena>>,
-    error: Option<String>,
-    /// The scan in flight and when it started.
-    pending: Option<(u64, Instant)>,
-    /// Needs a rescan (reopened, refreshed or changed on disk).
-    stale: bool,
-    /// Last touched (for cache eviction).
-    used: u64,
 }
 
 /// The filter's listing walk beneath one folder.
@@ -52,9 +39,7 @@ struct FilterScan {
 #[derive(Debug, Clone, Default)]
 pub struct PeekSession {
     pub expanded: ExpandedPaths,
-    listings: HashMap<String, PeekListing>,
     next_ticket: u64,
-    clock: u64,
     /// List stages and card heights (#1240, #1365).
     pub list: ListPeekMemory,
     /// Tiles panel sides kept while their folder stays open (§9.1).
@@ -81,12 +66,10 @@ impl PeekSession {
 
     /// Opens or closes `path`. Opening a folder with a remembered listing
     /// shows it at once and revalidates it; closing forgets its List stage.
-    pub fn toggle(&mut self, path: &str) -> bool {
+    pub fn toggle(&mut self, folders: &mut FolderListings, path: &str) -> bool {
         let open = self.expanded.toggle(path);
         if open {
-            if let Some(l) = self.listings.get_mut(path) {
-                l.stale = true;
-            }
+            folders.mark_stale(path);
         } else {
             self.list.forget(path);
             self.tile_sides.remove(path);
@@ -105,83 +88,43 @@ impl PeekSession {
         self.tile_sides.clear();
     }
 
-    /// Every open folder's listing needs a rescan (F5, a mutation).
-    pub fn mark_all_stale(&mut self) {
-        for l in self.listings.values_mut() {
-            l.stale = true;
-        }
-    }
-
-    /// `path` changed on disk.
-    pub fn mark_stale(&mut self, path: &str) {
-        if let Some(l) = self.listings.get_mut(path) {
-            l.stale = true;
+    /// Every open folder's listing needs a rescan (F5, a mutation, a
+    /// return to the folder).
+    pub fn mark_open_stale(&self, folders: &mut FolderListings) {
+        for path in self.open_folders().paths() {
+            folders.mark_stale(&path);
         }
     }
 
     /// Scans to start for the `reachable` open folders: those never listed
     /// or stale, and not already scanning.
-    pub fn loads(&mut self, reachable: &[String], now: Instant) -> Vec<PeekLoad> {
-        let mut out = Vec::new();
+    pub fn loads(
+        &mut self,
+        folders: &mut FolderListings,
+        reachable: &[String],
+        now: Instant,
+    ) -> Vec<FolderLoad> {
         let previous = std::mem::take(&mut self.reachable);
+        let mut out = Vec::new();
         for path in reachable {
-            self.clock += 1;
-            let clock = self.clock;
-            let listing = self.listings.entry(path.clone()).or_default();
-            listing.used = clock;
             // A cached level that comes back into view (its parent reopened,
             // the view or setting changed back) went unwatched meanwhile:
             // paint it and revalidate.
-            if !previous.contains(path) && listing.arena.is_some() {
-                listing.stale = true;
+            if !previous.contains(path) && folders.listed(path).is_some() {
+                folders.mark_stale(path);
             }
-            let wanted = listing.arena.is_none() && listing.error.is_none() || listing.stale;
-            if !wanted || listing.pending.is_some() {
-                continue;
-            }
-            self.next_ticket += 1;
-            listing.pending = Some((self.next_ticket, now));
-            listing.stale = false;
-            out.push(PeekLoad {
-                ticket: self.next_ticket,
-                path: path.clone(),
-            });
+            out.extend(folders.want(path, now));
         }
         self.reachable = reachable.iter().cloned().collect();
-        self.evict();
         out
     }
 
-    /// Applies a finished peek scan. Returns false for a superseded ticket.
-    /// A listing proves which subfolders exist, so it prunes the open set.
-    pub fn apply_load(
-        &mut self,
-        ticket: u64,
-        path: &str,
-        result: Result<DirArena, String>,
-    ) -> bool {
-        let Some(listing) = self.listings.get_mut(path) else {
-            return false;
-        };
-        if listing.pending.map(|(t, _)| t) != Some(ticket) {
-            return false;
-        }
-        listing.pending = None;
-        match result {
-            Ok(arena) => {
-                let dirs = listed_dirs(&arena);
-                listing.arena = Some(Arc::new(arena));
-                listing.error = None;
-                self.expanded.prune(path, &dirs);
-            }
-            Err(e) => {
-                listing.arena = None;
-                listing.error = Some(e);
-            }
-        }
+    /// A listing of `path` landed (whichever view read it): it proves which
+    /// subfolders exist, so it prunes the open set.
+    pub fn landed(&mut self, path: &str, arena: &DirArena) {
+        self.expanded.prune(path, &listed_dirs(arena));
         let expanded = &self.expanded;
         self.list.retain_open(|p| expanded.contains(p));
-        true
     }
 
     /// The pane's own listing arrived: it prunes open folders that left it.
@@ -192,67 +135,22 @@ impl PeekSession {
         self.tile_sides.retain(|p, _| expanded.contains(p));
     }
 
-    fn evict(&mut self) {
-        // Spring-loaded peeks are open too: their listings stay while shown.
-        let (expanded, spring) = (&self.expanded, &self.spring);
-        let is_open = |p: &str| expanded.contains(p) || spring.is_open(p);
-        let open = expanded.len() + spring.open.iter().filter(|p| !expanded.contains(p)).count();
-        if self.listings.len() <= LISTING_CACHE + open {
-            return;
-        }
-        let mut closed: Vec<(u64, String)> = self
-            .listings
+    /// Whether `path` is an open folder (the user's or spring-loaded).
+    pub fn is_open(&self, path: &str) -> bool {
+        self.expanded.contains(path) || self.spring.is_open(path)
+    }
+
+    /// When the next quiet "Loading…" row is due: the earliest scan of a
+    /// folder in view without a listing whose delay has not passed by `now`.
+    pub fn next_loading_reveal(&self, folders: &FolderListings, now: Instant) -> Option<Instant> {
+        self.reachable
             .iter()
-            .filter(|(p, l)| !is_open(p) && l.pending.is_none())
-            .map(|(p, l)| (l.used, p.clone()))
-            .collect();
-        closed.sort();
-        let excess = self.listings.len() - (LISTING_CACHE + open);
-        for (_, path) in closed.into_iter().take(excess) {
-            self.listings.remove(&path);
-        }
-    }
-
-    /// Whether any listing is scanning without one to show (it shows
-    /// "Loading…" once [`LOADING_DELAY`] passes).
-    pub fn loading_without_listing(&self) -> bool {
-        self.listings
-            .values()
-            .any(|l| l.pending.is_some() && l.arena.is_none() && l.error.is_none())
-    }
-
-    /// Whether `path` is scanning without a listing to show (`peekStatus`
-    /// "loading"): a reopened folder revalidating its remembered listing is
-    /// not.
-    pub fn is_loading(&self, path: &str) -> bool {
-        self.listings
-            .get(path)
-            .is_some_and(|l| l.pending.is_some() && l.arena.is_none() && l.error.is_none())
-    }
-
-    /// When the next quiet "Loading…" row is due: the earliest pending scan
-    /// without a listing whose delay has not passed by `now`.
-    pub fn next_loading_reveal(&self, now: Instant) -> Option<Instant> {
-        self.listings
-            .values()
-            .filter(|l| l.arena.is_none() && l.error.is_none())
-            .filter_map(|l| l.pending.map(|(_, since)| since + LOADING_DELAY))
+            .filter_map(|p| match folders.level(p)? {
+                folders::Level::Loading(since) => Some(since + LOADING_DELAY),
+                _ => None,
+            })
             .filter(|due| *due > now)
             .min()
-    }
-
-    fn level(&self, path: &str, now: Instant) -> Option<LevelSource<'_>> {
-        let l = self.listings.get(path)?;
-        if let Some(arena) = &l.arena {
-            return Some(LevelSource::Loaded(arena));
-        }
-        if let Some(e) = &l.error {
-            return Some(LevelSource::Error(e.clone()));
-        }
-        let (_, since) = l.pending?;
-        Some(LevelSource::Loading {
-            show: now.saturating_duration_since(since) >= LOADING_DELAY,
-        })
     }
 
     // ── Filter scan (#1510) ──────────────────────────────────────────────
@@ -299,12 +197,6 @@ impl PeekSession {
             .filter(|s| s.root == root)
             .and_then(|s| s.listings.clone())
     }
-}
-
-enum LevelSource<'a> {
-    Loaded(&'a Arc<DirArena>),
-    Loading { show: bool },
-    Error(String),
 }
 
 fn listed_dirs(arena: &DirArena) -> HashSet<String> {
@@ -417,6 +309,7 @@ fn children(arena: &DirArena, level: u32, order: &[u32]) -> Vec<Child<Slot>> {
 pub fn build_tree(
     root: &PaneModel,
     session: &PeekSession,
+    folders: &FolderListings,
     capability: PeekCapability,
     sort: SortSpec,
     show_hidden: bool,
@@ -427,6 +320,7 @@ pub fn build_tree(
         root,
         None,
         session,
+        folders,
         capability,
         sort,
         show_hidden,
@@ -445,6 +339,7 @@ pub fn build_tree_in(
     root: &PaneModel,
     root_order: Option<&[u32]>,
     session: &PeekSession,
+    folders: &FolderListings,
     capability: PeekCapability,
     sort: SortSpec,
     show_hidden: bool,
@@ -515,8 +410,8 @@ pub fn build_tree_in(
         capability,
         filtered,
         |path| {
-            Some(match session.level(path, now)? {
-                LevelSource::Loaded(arena) => {
+            Some(match folders.level(path)? {
+                folders::Level::Loaded(arena) => {
                     let id = *level_ids.entry(path.to_string()).or_insert_with(|| {
                         arenas.push(Arc::clone(arena));
                         (arenas.len() - 1) as u32
@@ -524,8 +419,10 @@ pub fn build_tree_in(
                     let order = project(arena, path, sort, show_hidden, filter, &keeps, hidden);
                     Level::Loaded(children(arena, id, &order))
                 }
-                LevelSource::Loading { show } => Level::Loading { show },
-                LevelSource::Error(e) => Level::Error(e),
+                folders::Level::Loading(since) => Level::Loading {
+                    show: now.saturating_duration_since(since) >= LOADING_DELAY,
+                },
+                folders::Level::Error(e) => Level::Error(e.to_string()),
             })
         },
     );
@@ -592,6 +489,62 @@ mod tests {
     use explorer_core::MemoryVfs;
     use std::time::Duration;
 
+    /// A session with the pane's folder cache beside it.
+    #[derive(Default)]
+    struct S {
+        s: PeekSession,
+        f: FolderListings,
+    }
+
+    impl std::ops::Deref for S {
+        type Target = PeekSession;
+        fn deref(&self) -> &PeekSession {
+            &self.s
+        }
+    }
+
+    impl std::ops::DerefMut for S {
+        fn deref_mut(&mut self) -> &mut PeekSession {
+            &mut self.s
+        }
+    }
+
+    impl S {
+        fn toggle(&mut self, path: &str) -> bool {
+            self.s.toggle(&mut self.f, path)
+        }
+
+        fn loads(&mut self, reachable: &[String], now: Instant) -> Vec<FolderLoad> {
+            self.s.loads(&mut self.f, reachable, now)
+        }
+
+        /// As the pane applies a read (`PaneState::folder_landed`).
+        fn apply_load(
+            &mut self,
+            ticket: u64,
+            path: &str,
+            result: Result<DirArena, String>,
+        ) -> bool {
+            let load = FolderLoad {
+                ticket,
+                path: path.to_string(),
+            };
+            let result = result.map(Arc::new);
+            let arena = result.as_ref().ok().cloned();
+            if !self.f.apply(&load, result) {
+                return false;
+            }
+            if let Some(arena) = arena {
+                self.s.landed(path, &arena);
+            }
+            true
+        }
+
+        fn next_loading_reveal(&self, now: Instant) -> Option<Instant> {
+            self.s.next_loading_reveal(&self.f, now)
+        }
+    }
+
     fn vfs() -> MemoryVfs {
         let v = MemoryVfs::new();
         v.create_dir("/r");
@@ -633,7 +586,7 @@ mod tests {
             .collect()
     }
 
-    fn open_and_load(s: &mut PeekSession, v: &MemoryVfs, path: &str, now: Instant) {
+    fn open_and_load(s: &mut S, v: &MemoryVfs, path: &str, now: Instant) {
         s.toggle(path);
         for load in s.loads(&[path.to_string()], now) {
             assert!(s.apply_load(load.ticket, &load.path, Ok(scan(v, &load.path))));
@@ -644,12 +597,13 @@ mod tests {
     fn tree_nests_loaded_levels_sorted_and_hidden_like_the_pane() {
         let v = vfs();
         let root = model(&v);
-        let mut s = PeekSession::default();
+        let mut s = S::default();
         let now = Instant::now();
         open_and_load(&mut s, &v, "/r/a", now);
         let t = build_tree(
             &root,
-            &s,
+            &s.s,
+            &s.f,
             PeekCapability::Tree,
             SortSpec::default(),
             false,
@@ -674,7 +628,16 @@ mod tests {
             field: explorer_core::SortField::Size,
             direction: explorer_core::SortDirection::Desc,
         };
-        let t = build_tree(&root, &s, PeekCapability::Tree, by_size, true, "", now);
+        let t = build_tree(
+            &root,
+            &s.s,
+            &s.f,
+            PeekCapability::Tree,
+            by_size,
+            true,
+            "",
+            now,
+        );
         assert_eq!(
             paths(&t)[1..5],
             ["/r/a/n", "/r/a/big.txt", "/r/a/small.txt", "/r/a/.dot"]
@@ -685,7 +648,7 @@ mod tests {
     fn loading_is_quiet_then_shown_and_stale_tickets_are_refused() {
         let v = vfs();
         let root = model(&v);
-        let mut s = PeekSession::default();
+        let mut s = S::default();
         let t0 = Instant::now();
         s.toggle("/r/b");
         let loads = s.loads(&["/r/b".into()], t0);
@@ -696,7 +659,8 @@ mod tests {
         );
         let quiet = build_tree(
             &root,
-            &s,
+            &s.s,
+            &s.f,
             PeekCapability::Tree,
             SortSpec::default(),
             false,
@@ -706,7 +670,8 @@ mod tests {
         assert_eq!(paths(&quiet), ["/r/a", "/r/b", "/r/z.txt"]);
         let late = build_tree(
             &root,
-            &s,
+            &s.s,
+            &s.f,
             PeekCapability::Tree,
             SortSpec::default(),
             false,
@@ -714,11 +679,12 @@ mod tests {
             t0 + Duration::from_millis(150),
         );
         assert_eq!(paths(&late)[2], "[Loading\u{2026}]");
-        assert!(!s.apply_load(loads[0].ticket + 7, "/r/b", Ok(scan(&v, "/r/b"))));
+        assert!(!s.apply_load(loads[0].ticket - 1, "/r/b", Ok(scan(&v, "/r/b"))));
         assert!(s.apply_load(loads[0].ticket, "/r/b", Ok(scan(&v, "/r/b"))));
         let done = build_tree(
             &root,
-            &s,
+            &s.s,
+            &s.f,
             PeekCapability::Tree,
             SortSpec::default(),
             false,
@@ -726,14 +692,14 @@ mod tests {
             t0,
         );
         assert_eq!(paths(&done)[2], "[Empty folder]");
-        assert!(!s.loading_without_listing());
+        assert!(!s.f.is_loading("/r/b"));
     }
 
     #[test]
     fn reopening_shows_the_remembered_listing_while_it_revalidates() {
         let v = vfs();
         let root = model(&v);
-        let mut s = PeekSession::default();
+        let mut s = S::default();
         let now = Instant::now();
         open_and_load(&mut s, &v, "/r/a", now);
         s.toggle("/r/a");
@@ -742,7 +708,8 @@ mod tests {
         assert_eq!(loads.len(), 1, "a reopen revalidates");
         let t = build_tree(
             &root,
-            &s,
+            &s.s,
+            &s.f,
             PeekCapability::Tree,
             SortSpec::default(),
             false,
@@ -755,7 +722,7 @@ mod tests {
     #[test]
     fn a_renamed_open_folder_is_pruned_by_its_parents_listing() {
         let v = vfs();
-        let mut s = PeekSession::default();
+        let mut s = S::default();
         let now = Instant::now();
         open_and_load(&mut s, &v, "/r/a", now);
         open_and_load(&mut s, &v, "/r/a/n", now);
@@ -770,7 +737,7 @@ mod tests {
         let v = vfs();
         let mut root = model(&v);
         root.update_view(SortSpec::default(), false, "modal".into());
-        let mut s = PeekSession::default();
+        let mut s = S::default();
         let now = Instant::now();
         let request = s.filter_scan_request("/r").expect("first walk");
         assert!(s.filter_scan_request("/r").is_none(), "one walk per folder");
@@ -779,7 +746,8 @@ mod tests {
         assert!(s.apply_filter_scan(request.ticket, walked));
         let t = build_tree(
             &root,
-            &s,
+            &s.s,
+            &s.f,
             PeekCapability::Tree,
             SortSpec::default(),
             false,
@@ -791,7 +759,8 @@ mod tests {
         open_and_load(&mut s, &v, "/r/b", now);
         let t = build_tree(
             &root,
-            &s,
+            &s.s,
+            &s.f,
             PeekCapability::Tree,
             SortSpec::default(),
             false,
@@ -805,7 +774,8 @@ mod tests {
         }
         let t = build_tree(
             &root,
-            &s,
+            &s.s,
+            &s.f,
             PeekCapability::Tree,
             SortSpec::default(),
             false,
@@ -817,7 +787,7 @@ mod tests {
 
     #[test]
     fn closing_forgets_the_list_stage_and_collapse_all_empties() {
-        let mut s = PeekSession::default();
+        let mut s = S::default();
         s.toggle("/r/a");
         s.list
             .set_stage("/r/a", Some(crate::domain::list_flow::ListStage::Full));
@@ -832,7 +802,7 @@ mod tests {
     #[test]
     fn a_nested_level_that_comes_back_into_view_is_revalidated() {
         let v = vfs();
-        let mut s = PeekSession::default();
+        let mut s = S::default();
         let now = Instant::now();
         open_and_load(&mut s, &v, "/r/a", now);
         s.toggle("/r/a/n");
@@ -854,7 +824,7 @@ mod tests {
 
     #[test]
     fn every_quiet_scan_gets_its_own_loading_reveal() {
-        let mut s = PeekSession::default();
+        let mut s = S::default();
         let t0 = Instant::now();
         s.toggle("/r/a");
         s.loads(&["/r/a".to_string()], t0);

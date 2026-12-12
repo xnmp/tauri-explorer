@@ -356,9 +356,6 @@ pub struct PaneView {
     /// below it.
     details_header_h: Rc<Cell<Pixels>>,
     flow_scroll: ScrollHandle,
-    /// The list's size as last painted, in window pixels. Layout math is
-    /// in design pixels: read it through `design_viewport`.
-    viewport: Rc<Cell<Size<Pixels>>>,
     /// The viewport size the last render saw, and the folder in which a
     /// keyboard reveal still owns the scroll position: while it does, a
     /// resize (a dock opening, the window shrinking) reveals the cursor
@@ -453,6 +450,10 @@ pub struct PaneView {
     /// while this pane has focus and the ring shows ([`FocusRing`]).
     ring_row: Option<String>,
     load_task: Option<Task<()>>,
+    /// While another folder is read, the old one stays drawn; after
+    /// `LOADING_DELAY` the loading message replaces it (`.1`, set by the
+    /// wake-up `.0`), as `FileList.svelte`'s `showLoadingSpinner`.
+    loading_reveal: (Option<Task<()>>, bool),
     /// An auto-enter descent being read before its navigation commits
     /// (`domain::auto_enter`); any later move replaces or drops it.
     descent: Option<Task<()>>,
@@ -481,7 +482,9 @@ pub struct PaneView {
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
     /// The keyboard cursor's row as last painted, for Shift+F10.
     cursor_row: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The list's bounds as last painted.
+    /// The list's bounds as last painted, in window pixels (a placeholder
+    /// 800x600 before the first paint). Layout math is in design pixels:
+    /// read its size through `design_viewport`.
     list_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The Recycle Bin's list box (`bin-body`), as last laid out.
     bin_list: Rc<Cell<Bounds<Pixels>>>,
@@ -554,19 +557,16 @@ impl BoxLook {
     }
 }
 
-/// What a pane measured as it last painted: its list's size (window px)
-/// and its rows' list's extent (`PaneView::measures`).
+/// Where a pane's list was as it last painted (window px,
+/// `PaneView::measures`).
 #[derive(Clone, Copy)]
-pub(crate) struct Measures {
-    viewport: Size<Pixels>,
-    rows: Option<gpui_kit::ItemSize>,
-}
+pub(crate) struct Measures(Bounds<Pixels>);
 
 impl Measures {
     /// The same, `by` less tall: a list whose pane lost that much height
     /// above it.
     pub(crate) fn shorten(&mut self, by: Pixels) {
-        self.viewport.height = (self.viewport.height - by).max(px(0.));
+        self.0.size.height = (self.0.size.height - by).max(px(0.));
     }
 }
 
@@ -695,7 +695,6 @@ impl PaneView {
             rows_scroll: UniformListScrollHandle::new(),
             details_header_h: Rc::new(Cell::new(px(0.))),
             flow_scroll: ScrollHandle::new(),
-            viewport: Rc::new(Cell::new(size(px(800.), px(600.)))),
             seen_viewport: size(px(800.), px(600.)),
             reveal_owner: None,
             zoom: Tokens::get(cx).scale,
@@ -734,6 +733,7 @@ impl PaneView {
             entered_toast: None,
             ring_row: None,
             load_task: None,
+            loading_reveal: (None, false),
             cadence: (String::new(), Cadence::default()),
             refresh_timer: None,
             committing: None,
@@ -743,7 +743,10 @@ impl PaneView {
             marquee: marquee::PaneMarquee::default(),
             file_menu: None,
             cursor_row: Rc::default(),
-            list_bounds: Rc::default(),
+            list_bounds: Rc::new(Cell::new(Bounds {
+                origin: Point::default(),
+                size: size(px(800.), px(600.)),
+            })),
             bin_list: Rc::default(),
             repo_root: None,
             bin: RecycleBin::default(),
@@ -871,6 +874,22 @@ impl PaneView {
             self.load_bin(request.ticket, request.path, cx);
             return;
         }
+        let leaving = self
+            .state
+            .listing()
+            .is_some_and(|l| l.path_wire() != request.path);
+        let reveal = leaving.then(|| {
+            let timer = cx.background_executor().timer(folder_peek::LOADING_DELAY);
+            cx.spawn(async move |this, cx| {
+                timer.await;
+                this.update(cx, |this, cx| {
+                    this.loading_reveal.1 = true;
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+        self.loading_reveal = (reveal, false);
         // Badges load alongside the listing (every reload, watcher-driven ones
         // included, re-reads them).
         self.refresh_git(cx);
@@ -961,6 +980,7 @@ impl PaneView {
                 let entered =
                     this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
                 if this.state.apply_load(ticket, result) {
+                    this.loading_reveal = (None, false);
                     if let Some((_, text)) = this.entered_toast.take_if(|(t, _)| *t == ticket) {
                         cx.emit(PaneEvent::Toast(ToastKind::Info, text));
                     }
@@ -3237,7 +3257,7 @@ impl PaneView {
             }
             ViewMode::List => {
                 let rows = self.flow_rows();
-                let page = (self.viewport.get().width.to_f64() as f32
+                let page = (self.list_bounds.get().size.width.to_f64() as f32
                     / Tokens::get(cx).px(LIST_COLUMN + LIST_GAP).to_f64() as f32)
                     .floor()
                     .max(1.0) as usize;
@@ -3306,34 +3326,26 @@ impl PaneView {
             })
     }
 
-    /// What this pane measured as it last painted (`assume_measures`).
+    /// Where this pane's list was as it last painted (`assume_measures`).
     pub(crate) fn measures(&self) -> Measures {
-        Measures {
-            viewport: self.viewport.get(),
-            rows: self.rows_scroll.0.borrow().last_item_size,
-        }
+        Measures(self.list_bounds.get())
     }
 
     /// What this pane's first frame lays out from, before it has painted
     /// and measured its own: a new tab's pane takes the place of the pane
-    /// it opened from, so it starts from the list size that pane measured,
-    /// and, showing the same rows (`same_rows`, a seeded tab), from
-    /// whether its list scrolled (the Tiles grid leaves the scrollbar's
-    /// gutter). The build's placeholder size drew one frame of the Tiles
-    /// grid with fewer, wider columns (USER-2). Its first paint measures
-    /// its own, as every frame does.
-    pub(crate) fn assume_measures(&mut self, source: Measures, same_rows: bool) {
-        self.viewport.set(source.viewport);
-        self.seen_viewport = source.viewport;
-        if same_rows {
-            self.rows_scroll.0.borrow_mut().last_item_size = source.rows;
-        }
+    /// it opened from, so it starts from the list that pane measured. The
+    /// build's placeholder size drew one frame of the Tiles grid with
+    /// fewer, wider columns (USER-2). Its first paint measures its own, as
+    /// every frame does.
+    pub(crate) fn assume_measures(&mut self, source: Measures) {
+        self.list_bounds.set(source.0);
+        self.seen_viewport = source.0.size;
     }
 
     /// The list's last painted size in design pixels (zoom divided out),
     /// the unit every layout model here works in.
     fn design_viewport(&self) -> (f32, f32) {
-        let size = self.viewport.get();
+        let size = self.list_bounds.get().size;
         let zoom = self.zoom.max(0.01);
         (
             size.width.to_f64() as f32 / zoom,
@@ -4876,7 +4888,7 @@ impl PaneView {
             };
             return Some(msg(err.title(), Some(body), true, cx));
         }
-        if self.state.listing().is_none() {
+        if self.state.listing().is_none() || self.loading_reveal.1 {
             return Some(msg("Loading...", None, false, cx));
         }
         if self.state.is_empty() && self.state.edit.is_none() {
@@ -5408,13 +5420,13 @@ impl Render for PaneView {
         }
         self.zoom = tk.scale;
         self.gutter = tk.t.scrollbar().gutter;
-        if self.viewport.get() != self.seen_viewport {
-            self.seen_viewport = self.viewport.get();
+        let viewport = self.list_bounds.get().size;
+        if viewport != self.seen_viewport {
+            self.seen_viewport = viewport;
             if self.reveal_owner.as_deref() == Some(self.state.path()) {
                 self.reveal_cursor();
             }
         }
-        let viewport = self.viewport.clone();
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
         // out of view leaves none. Likewise every painted entry and the
@@ -5711,18 +5723,9 @@ impl Render for PaneView {
                 .with_priority(1)
             }))
             .child(
-                canvas(
-                    // Layout depends on this size; redraw when it changes.
-                    move |bounds, window, _| {
-                        list_bounds.set(bounds);
-                        if viewport.replace(bounds.size) != bounds.size {
-                            window.refresh();
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
+                canvas(move |bounds, _, _| list_bounds.set(bounds), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
             )
             .children(self.editor_host(cx))
             .child(body)

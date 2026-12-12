@@ -399,6 +399,23 @@ struct SoonWrite {
     in_flight: bool,
     /// Settings changed while it ran: write again when it lands.
     again: bool,
+    /// Failed saves since the last one that landed: the retry's backoff.
+    failures: u32,
+    /// A retry of a failed save is waiting for its backoff.
+    retry_scheduled: bool,
+}
+
+/// First retry of a failed settings save (`config-merge-sync.ts`'s
+/// `RETRY_BASE_MS`); it doubles up to [`SETTINGS_RETRY_MAX`].
+const SETTINGS_RETRY_BASE: std::time::Duration = std::time::Duration::from_secs(1);
+const SETTINGS_RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The wait before retrying a settings save that failed `failures` times
+/// before: 1 s, 2 s, 4 s, … capped at 30 s.
+fn settings_retry_delay(failures: u32) -> std::time::Duration {
+    SETTINGS_RETRY_BASE
+        .saturating_mul(1u32 << failures.min(5))
+        .min(SETTINGS_RETRY_MAX)
 }
 
 /// Where [`AppState::spawn_blocking`] runs its job.
@@ -468,15 +485,29 @@ impl AppState {
         let mut store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;
+        let mut settings_error = None;
         if let Some(store_path) = &store_path {
             let path = store_path.with_file_name(settings_file::FILE_NAME);
-            let (mut file, loaded, legacy) =
+            let (mut file, mut loaded, legacy) =
                 SettingsFile::load(path, store.legacy_settings.as_ref());
             // The old settings move to settings.json once; keep them while
-            // that write fails or the file is unusable.
+            // that write fails or the file is unusable. A file another writer
+            // created meanwhile keeps its keys, and they are adopted.
             let migrated = match legacy {
                 Legacy::Obsolete => true,
-                Legacy::Pending => file.save(&loaded).is_ok(),
+                Legacy::Pending => match file.promote(&loaded) {
+                    Ok(promoted) => {
+                        loaded = promoted;
+                        true
+                    }
+                    Err(e) => {
+                        // Pending, fill-only, for the next save or retry
+                        // (armed by the first reload of the config watch).
+                        eprintln!("explorer-gpui: settings not moved: {e}");
+                        settings_error = Some(e);
+                        false
+                    }
+                },
                 Legacy::Keep => false,
             };
             if let (true, Some(saved_to)) = (migrated, &saved_to) {
@@ -523,7 +554,7 @@ impl AppState {
             settings_file,
             settings_generation: 0,
             settings_write: SoonWrite::default(),
-            settings_error: None,
+            settings_error,
             store,
             store_path: saved_to,
             store_notice,
@@ -832,15 +863,17 @@ impl AppState {
         cx: &mut App,
         f: impl FnOnce(&mut crate::domain::manual_hidden::ManualHidden) -> bool,
     ) {
+        use crate::domain::manual_hidden::ManualHidden;
         let state = cx.global_mut::<AppState>();
         // The WebView writes the same file: start from what is on disk, so
-        // a change it made since this shell read the file is kept.
-        let on_disk = state
-            .manual_hidden_file
+        // a change it made since this shell read the file shows, and send
+        // only the folders `f` changed (#2093).
+        let (raw, keys) = read_object_text(state.manual_hidden_file.as_deref());
+        let before = raw
             .as_deref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .map(|json| crate::domain::manual_hidden::ManualHidden::parse(&json));
-        let mut next = on_disk.unwrap_or_else(|| (*state.manual_hidden).clone());
+            .map(ManualHidden::parse)
+            .unwrap_or_else(|| (*state.manual_hidden).clone());
+        let mut next = before.clone();
         if !f(&mut next) {
             if *state.manual_hidden != next {
                 state.manual_hidden = Arc::new(next);
@@ -848,14 +881,20 @@ impl AppState {
             }
             return;
         }
-        let json = next.to_json();
-        state.manual_hidden = Arc::new(next);
-        // Written in place, in order, like the store: a few hundred bytes.
-        if let Some(path) = &state.manual_hidden_file {
-            if let Err(e) = crate::model::user_report::write(path, &json) {
-                log::warn!("manual-hidden.json not saved: {e}");
-            }
-        }
+        // Merged on this thread, in order, like the store: a few hundred
+        // bytes. The merged file holds every writer's folders.
+        let changes = next.changes_from(&before, keys.iter().map(String::as_str));
+        let adopted = match &state.manual_hidden_file {
+            Some(path) => match crate::model::shared_config::merge_at(path, &changes) {
+                Ok(text) => ManualHidden::parse(&text),
+                Err(e) => {
+                    log::warn!("manual-hidden.json not saved: {e}");
+                    next
+                }
+            },
+            None => next,
+        };
+        state.manual_hidden = Arc::new(adopted);
         cx.refresh_windows();
     }
 
@@ -872,21 +911,29 @@ impl AppState {
         folder: &str,
         size: crate::domain::thumbnails::ThumbnailSize,
     ) {
+        use crate::domain::folder_views::FolderViews;
         let path = AppState::get(cx).folder_views_path();
         let state = cx.global_mut::<AppState>();
         // The WebView writes the same file: start from what is on disk, so
-        // a folder it set since this shell read the file is kept.
-        let mut next = match path.as_deref() {
-            Some(p) if p.exists() => read_folder_views(Some(p)),
-            _ => (*state.folder_views).clone(),
+        // the folder's fields it set since this shell read the file are kept,
+        // and send only this folder (#2093).
+        let mut next = match read_object_text(path.as_deref()).0 {
+            Some(raw) => FolderViews::parse(&raw),
+            None => (*state.folder_views).clone(),
         };
         next.set_tile_size(folder, size);
-        if let Some(path) = &path {
-            if let Err(e) = crate::model::user_report::write(path, &next.to_json()) {
-                log::warn!("folder-views.json not saved: {e}");
-            }
-        }
-        state.folder_views = Arc::new(next);
+        let changes = next.changes_for(folder);
+        let adopted = match &path {
+            Some(path) => match crate::model::shared_config::merge_at(path, &changes) {
+                Ok(text) => FolderViews::parse(&text),
+                Err(e) => {
+                    log::warn!("folder-views.json not saved: {e}");
+                    next
+                }
+            },
+            None => next,
+        };
+        state.folder_views = Arc::new(adopted);
         cx.refresh_windows();
     }
 
@@ -1034,7 +1081,7 @@ impl AppState {
         state.quitting = true;
         state.save_store_now();
         // A slider step still waiting for its background write.
-        state.save_settings();
+        Self::save_settings(cx);
     }
 
     /// Allocates the next monotonic close sequence across panes, tabs and
@@ -1339,7 +1386,7 @@ impl AppState {
         }
         state.settings = next;
         state.settings_generation += 1;
-        state.save_settings();
+        Self::save_settings(cx);
     }
 
     /// As [`AppState::update_settings`] for a change made many times a
@@ -1382,14 +1429,12 @@ impl AppState {
             cx.update(|cx| {
                 let state = cx.global_mut::<AppState>();
                 state.settings_write.in_flight = false;
+                let again = std::mem::take(&mut state.settings_write.again);
                 // A newer change reports its own outcome.
                 if generation == state.settings_generation {
-                    state.settings_error = result.err();
-                    if let Some(e) = &state.settings_error {
-                        eprintln!("explorer-gpui: settings not saved: {e}");
-                    }
+                    Self::settings_saved(cx, result);
                 }
-                if std::mem::take(&mut state.settings_write.again) {
+                if again {
                     Self::write_settings_soon(cx);
                 }
             })
@@ -1408,26 +1453,78 @@ impl AppState {
         match state.settings_file.as_ref().map(|f| f.reset(generation)) {
             Some(Ok(from_file)) => {
                 state.settings = from_file;
-                state.settings_error = None;
+                Self::settings_saved(cx, Ok(()));
             }
             Some(Err(e)) => {
-                eprintln!("explorer-gpui: settings not reset on disk: {e}");
+                // Pending until the file is usable: the retry writes the
+                // keys that differ from what the file last held.
                 state.settings = reset;
-                state.settings_error = Some(e);
+                Self::settings_saved(cx, Err(e));
             }
             None => state.settings = reset,
         }
         crate::ui::plugins::apply_enabled(cx);
     }
 
-    fn save_settings(&mut self) {
-        let Some(file) = &self.settings_file else {
+    /// Saves the live settings on this thread (a discrete change, so the
+    /// next action sees the file written; slider steps use the background
+    /// write). The platform's merge holds the config folder's lock only for
+    /// one read, flush and rename.
+    fn save_settings(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        let Some(file) = &state.settings_file else {
             return;
         };
-        self.settings_error = file.save(&self.settings, self.settings_generation).err();
-        if let Some(e) = &self.settings_error {
-            eprintln!("explorer-gpui: settings not saved: {e}");
+        let result = file.save(&state.settings, state.settings_generation);
+        Self::settings_saved(cx, result);
+    }
+
+    /// Records a settings save's outcome. A failure shows in the Settings
+    /// dialog and its keys stay pending; they are retried with backoff (1 s
+    /// doubling to 30 s), as the WebView's `config-merge-sync.ts` retries a
+    /// refused merge, and sooner by the next change or the next reload of a
+    /// usable file. A corrupt file is never overwritten meanwhile: the
+    /// platform refuses it again.
+    fn settings_saved(cx: &mut App, result: Result<(), String>) {
+        let state = cx.global_mut::<AppState>();
+        match result {
+            Ok(()) => {
+                state.settings_error = None;
+                state.settings_write.failures = 0;
+            }
+            Err(e) => {
+                eprintln!("explorer-gpui: settings not saved: {e}");
+                state.settings_error = Some(e);
+                Self::schedule_settings_retry(cx);
+            }
         }
+    }
+
+    /// Starts the backoff timer of [`AppState::settings_saved`], unless one
+    /// is running or the app is quitting.
+    fn schedule_settings_retry(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        if state.quitting || std::mem::replace(&mut state.settings_write.retry_scheduled, true) {
+            return;
+        }
+        let delay = settings_retry_delay(state.settings_write.failures);
+        state.settings_write.failures = state.settings_write.failures.saturating_add(1);
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |cx| {
+            executor.timer(delay).await;
+            cx.update(|cx| {
+                let state = cx.global_mut::<AppState>();
+                state.settings_write.retry_scheduled = false;
+                let pending = state
+                    .settings_file
+                    .as_ref()
+                    .is_some_and(|f| f.pending(&state.settings));
+                if pending && !std::mem::replace(&mut state.settings_write.scheduled, true) {
+                    Self::write_settings_soon(cx);
+                }
+            })
+        })
+        .detach();
     }
 
     /// Re-reads `settings.json` after it changed on disk (the other shell or
@@ -1439,13 +1536,21 @@ impl AppState {
         };
         // An adopted edit is the next generation; the file already counts it
         // (`SharedSettingsFile::reload`).
-        if let Some(settings) = file.reload(&state.settings, state.settings_generation) {
+        let reloaded = file.reload(&state.settings, state.settings_generation);
+        if let Some(settings) = reloaded.adopt {
             state.settings = settings;
             state.settings_generation += 1;
         }
-        // Changes a failed save left pending go out now, if the file is
-        // usable again; with none pending this clears the error.
-        state.save_settings();
+        // Changes a failed save left pending go out now that the file is
+        // usable again (the WebView's flush after a readable reload); with
+        // none pending this clears the error. A blank or broken file is
+        // left alone: the retry, or the reload of its fix, writes them.
+        if reloaded.usable {
+            Self::save_settings(cx);
+        } else if state.settings_error.is_some() && file.pending(&state.settings) {
+            // A failure recorded without a retry (the legacy move at start).
+            Self::schedule_settings_retry(cx);
+        }
         // A plugin switched in the file starts or stops here too.
         crate::ui::plugins::apply_enabled(cx);
     }
@@ -1694,6 +1799,19 @@ pub const IDLE_STORE_WRITE: std::time::Duration = std::time::Duration::from_mill
 
 /// `folder-views.json` as this shell reads it: a missing or malformed file
 /// is no overrides.
+/// A shared config file's text and keys when it holds a JSON object; `None`
+/// when it is missing, unreadable or anything else (the caller starts from
+/// what it holds in memory, and the merge refuses a broken file).
+fn read_object_text(path: Option<&Path>) -> (Option<String>, Vec<String>) {
+    let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return (None, Vec::new());
+    };
+    match serde_json::from_str::<serde_json::Value>(crate::model::shared_config::strip_bom(&text)) {
+        Ok(serde_json::Value::Object(map)) => (Some(text), map.keys().cloned().collect()),
+        _ => (None, Vec::new()),
+    }
+}
+
 fn read_folder_views(path: Option<&Path>) -> crate::domain::folder_views::FolderViews {
     path.and_then(|p| std::fs::read_to_string(p).ok())
         .map(|json| crate::domain::folder_views::FolderViews::parse(&json))

@@ -509,8 +509,13 @@ fn start_theme_from_image(image_path: String, owner: String, window: &mut Window
         };
         if let Some(dir) = themes_dir {
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            std::fs::write(dir.join(format!("{}.css", theme.id)), &theme.css)
-                .map_err(|e| e.to_string())?;
+            // The platform's whole-file writer, as the WebView's
+            // `write_theme_file`: a theme watcher never reads half a file.
+            explorer_platform::config::write_atomic_at(
+                &dir.join(format!("{}.css", theme.id)),
+                theme.css.as_bytes(),
+            )
+            .map_err(|e| e.to_string())?;
         }
         Ok::<_, String>(Some(theme))
     });

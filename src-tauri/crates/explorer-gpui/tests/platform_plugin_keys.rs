@@ -77,4 +77,45 @@ fn gemini_keys_land_in_their_plugin_storage_files() {
     assert_eq!(read(KeyedPlugin::AiOrganize), None);
     block_on(PlatformKeys.seed_ai_organize_key()).unwrap();
     assert_eq!(on_disk("plugin.ai-organize.json"), json!({"apiKey": ""}));
+
+    // #2093: a key save is a per-key merge, so a key the WebView's plugin
+    // storage merged in since (here a direct platform merge, as its
+    // `merge_config_file` does) survives the shell's next save.
+    use explorer_platform::config_merge::{merge_write_at, ConfigChanges};
+    merge_write_at(
+        &dir.join("plugin.ai-rename.json"),
+        &ConfigChanges {
+            set: json!({"count": 4, "model": "flash"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..ConfigChanges::default()
+        },
+    )
+    .unwrap();
+    block_on(PlatformKeys.set_key(KeyedPlugin::AiRename, Secret::new("rename-second".into())))
+        .unwrap();
+    assert_eq!(
+        on_disk("plugin.ai-rename.json"),
+        json!({"count": 4, "model": "flash", "apiKey": "rename-second"})
+    );
+
+    // A corrupt storage document is refused, never replaced, and the save
+    // reports it; once fixed, the next save lands beside what the fix holds.
+    std::fs::write(dir.join("plugin.ai-rename.json"), "{oops").unwrap();
+    assert!(block_on(
+        PlatformKeys.set_key(KeyedPlugin::AiRename, Secret::new("rename-third".into()),)
+    )
+    .is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("plugin.ai-rename.json")).unwrap(),
+        "{oops"
+    );
+    std::fs::write(dir.join("plugin.ai-rename.json"), r#"{"count": 5}"#).unwrap();
+    block_on(PlatformKeys.set_key(KeyedPlugin::AiRename, Secret::new("rename-third".into())))
+        .unwrap();
+    assert_eq!(
+        on_disk("plugin.ai-rename.json"),
+        json!({"count": 5, "apiKey": "rename-third"})
+    );
 }

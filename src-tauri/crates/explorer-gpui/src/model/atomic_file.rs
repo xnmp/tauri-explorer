@@ -1,25 +1,19 @@
-//! Whole-file writes that a reader, a crash or a second writer never sees
-//! half done: the bytes go to a temp file beside the target, then a rename
-//! replaces it.
-//!
-//! Every write takes its own temp name (`.<name>.tmp-<pid>-<seq>`, created
-//! with `create_new`), as the platform's config writes do
-//! (`explorer_platform::config`). A fixed `<name>.tmp` let two writers, in
-//! two processes or two threads of one, rename each other's half-written
-//! file into place or fail the rename after the other took it (W-R1).
-//!
-//! The temp file is synced before the rename, and the folder after it where
-//! the platform can (Unix), so a power loss leaves the old contents or the
-//! new ones, never an empty file the rename already put in place.
+//! Whole-file writes of this shell's own files (`gpui-state.json`, the
+//! report drafts) that a reader, a crash or a second writer never sees half
+//! done: the platform's writer, `explorer_platform::config::write_atomic_at`
+//! (#2093), stages the bytes in a flushed owner-only temp file of this
+//! write's own beside the target (`.<name>.tmp-<pid>-<seq>`, created with
+//! `create_new`), renames it over the target (through a symlink, to its
+//! final target) and flushes the folder. A fixed `<name>.tmp` let two
+//! writers, in two processes or two threads of one, rename each other's
+//! half-written file into place or fail the rename after the other took it
+//! (W-R1). Files the WebView also writes go through per-key merges instead
+//! (`model::shared_config`).
 //!
 //! A corrupt file is never quietly replaced: [`set_aside`] moves it to
 //! `<name>.corrupt-<time>` so a reset loses nothing (W-R1).
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 /// Writes `bytes` to `path` through a temp file of this write's own and a
 /// rename, creating the parent folder. The temp file goes away on failure.
@@ -28,52 +22,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .parent()
         .ok_or_else(|| std::io::Error::other("the file has no parent folder"))?;
     std::fs::create_dir_all(dir)?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("the path has no file name"))?;
-    let (tmp, mut file) = loop {
-        let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let candidate = dir.join(suffixed(
-            ".",
-            name,
-            &format!(".tmp-{}-{seq}", std::process::id()),
-        ));
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => break (candidate, file),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    };
-    let written = file
-        .write_all(bytes)
-        .and_then(|()| file.flush())
-        .and_then(|()| file.sync_all());
-    drop(file);
-    written
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })?;
-    sync_dir(dir);
-    Ok(())
-}
-
-/// Makes the rename in `dir` durable (Unix: `fsync` on the folder). Best
-/// effort once the rename is done: the new contents are already in place
-/// and synced, and some filesystems refuse a folder sync, so a failure is
-/// logged rather than reported as a failed write. Windows cannot open a
-/// folder as a file without backup semantics; NTFS journals the rename.
-fn sync_dir(dir: &Path) {
-    #[cfg(unix)]
-    if let Err(e) = std::fs::File::open(dir).and_then(|d| d.sync_all()) {
-        log::warn!("{} could not be synced: {e}", dir.display());
-    }
-    #[cfg(not(unix))]
-    let _ = dir;
+    explorer_platform::config::write_atomic_at(path, bytes)
 }
 
 /// How old a temp file must be before [`sweep_stale_temps`] takes it for

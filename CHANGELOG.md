@@ -2,7 +2,7 @@
 
 All notable changes to Tauri Explorer.
 
-## v0.38.0 — 2026-12-10
+## v0.38.0 — 2026-12-12
 
 v0.37.6 was prepared but never published; its changes ship in this release.
 
@@ -37,12 +37,17 @@ v0.37.6 was prepared but never published; its changes ship in this release.
 - Closing a view while a Git pull, fetch or remote-branch delete is still
   running no longer leaves the operation registered forever; it can still be
   cancelled, and its slot is released when it finishes (#2089).
+- Saving a setting, plugin storage, a folder's view settings or the
+  manually hidden items no longer overwrites a change another window, the
+  user or a sync tool made to the same file in the meantime: each save
+  merges only the keys or folders it changed (#2093, #2130).
 
 ### Changed
 
 - GitHub pull-request services, the Git avatar cache, Git network task
-  ownership and the Recycle Bin launcher moved into the shared, Tauri-free
-  crate, with no other change in behaviour (#2089, #2112).
+  ownership, the Recycle Bin launcher and the shared history database path
+  moved into the shared, Tauri-free crate, with no other change in behaviour
+  (#2089, #2112, #2123).
 
 ## v0.37.5 — 2026-12-07
 

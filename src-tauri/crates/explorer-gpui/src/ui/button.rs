@@ -284,6 +284,24 @@ pub fn sized_frame(
         .when_some(p.active, |d, a| d.active(move |s| s.bg(a)))
 }
 
+/// A `<button>` whose stylesheet declares `:disabled { opacity: <o>;
+/// cursor: not-allowed }` (`modal.css` `.btn`, `.settings-button`,
+/// `plugin-dialog.css` `.btn`, `.nav-btn`, `.search-btn`,
+/// `.op-banner-btn`, `.commit-btn`, AI Rename's `.suggestion`), drawn
+/// disabled when `disabled`. Buttons whose stylesheet keeps `cursor:
+/// default` (the preview toolbars, `.settings-switch`, `.clear-btn`) only
+/// fade.
+pub trait Unavailable: Styled + Sized {
+    fn unavailable(mut self, disabled: bool, opacity: f32) -> Self {
+        if disabled {
+            self = self.opacity(opacity).cursor_not_allowed();
+        }
+        self
+    }
+}
+
+impl<E: Styled> Unavailable for E {}
+
 /// The `:focus-visible` outline of `family`'s button: 2px of
 /// `--focus-stroke-outer` at the family's offset from the border box,
 /// following its radius. An absolute child is placed from the padding box,
@@ -325,4 +343,25 @@ pub fn go_up(id: impl Into<ElementId>, tk: &Tokens) -> Stateful<Div> {
             (14. * tk.scale).round(),
         ))
         .child(gpui_kit::base::TestTextExt::test_text("Go back", "Go back"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Unavailable as _;
+    use gpui_kit::{div, CursorStyle, Styled as _};
+
+    /// A disabled button fades and shows `not-allowed`; an enabled one
+    /// keeps the cursor and opacity it had.
+    #[test]
+    fn a_disabled_button_fades_and_shows_not_allowed() {
+        let mut off = div().cursor_pointer().unavailable(true, 0.4);
+        assert_eq!(
+            off.style().mouse_cursor,
+            Some(CursorStyle::OperationNotAllowed)
+        );
+        assert_eq!(off.style().opacity, Some(0.4));
+        let mut on = div().cursor_pointer().unavailable(false, 0.4);
+        assert_eq!(on.style().mouse_cursor, Some(CursorStyle::PointingHand));
+        assert_eq!(on.style().opacity, None);
+    }
 }

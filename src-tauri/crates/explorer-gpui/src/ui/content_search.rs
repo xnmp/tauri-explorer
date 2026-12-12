@@ -16,6 +16,8 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::ui::button::Unavailable as _;
+
 use crate::domain::content_search::{self as shaping, Results, Row};
 use crate::model::content_search::{self as stream, Options};
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
@@ -800,8 +802,8 @@ impl Render for ContentSearchView {
                                                         crate::ui::theme::FORM_CONTROL_TRACKING,
                                                     )
                                                     .font_weight(FontWeight::MEDIUM)
-                                                    .when(!enabled, |d| d.opacity(0.5))
                                                     .when(enabled, |d| d.cursor_pointer())
+                                                    .unavailable(!enabled, 0.5)
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         if enabled {
                                                             this.start_search(cx)

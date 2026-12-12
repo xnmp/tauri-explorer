@@ -6299,3 +6299,97 @@ fn the_address_fields_selection_is_its_13px_normal_line(cx: &mut TestAppContext)
         "the path's advance grows {ratio} from 100% to 140%: {advance:?}"
     );
 }
+
+/// AUD-4 (`CaretPicker.svelte`, `NavigationBar.svelte` `.caret-btn`): a
+/// breadcrumb separator lists exactly the child folders of the folder
+/// before it, by name, 4px under the separator; a row opens that folder;
+/// Escape and a press outside close it, and a press on a separator while
+/// one is open only closes it (the WebView's backdrop takes that press).
+#[gpui_kit::test]
+fn a_breadcrumb_caret_lists_the_child_folders_and_a_row_opens_one(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    for d in ["inner", "Zed", "b10", "b9"] {
+        fs::create_dir(alpha.join(d)).unwrap();
+    }
+    fs::write(alpha.join("file.txt"), "").unwrap();
+    let inner = s(&alpha.join("inner"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&inner, cx));
+    settle(cx, &fx);
+    let menu_open =
+        |cx: &mut TestAppContext| with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some());
+    let caret = |i: usize| ElementId::from(("crumb-caret", i));
+    let click = |cx: &mut TestAppContext, id: ElementId| {
+        with_window(cx, &fx, |w, cx| w.click(id, cx));
+        settle(cx, &fx);
+    };
+
+    // Home is the root: crumbs alpha (0) and inner (1). The caret before
+    // `inner` lists alpha's folders, not its file, in `list_directory`'s
+    // `Intl.Collator` order (not numeric: b10 before b9).
+    click(cx, caret(1));
+    assert_eq!(
+        texts_in(cx, &fx, "popup-menu"),
+        ["b10", "b9", "inner", "Zed"]
+    );
+    let (sep, menu) = (
+        find_bounds(cx, &fx, caret(1)),
+        find_bounds(cx, &fx, "popup-menu"),
+    );
+    assert!(near(menu.left(), sep.left(), 0.5), "{menu:?} under {sep:?}");
+    assert!(
+        near(menu.top(), sep.bottom() + px(4.), 0.5),
+        "{menu:?} under {sep:?}"
+    );
+    for i in 0..4usize {
+        let row = with_window(cx, &fx, |w, _| w.within("popup-menu").find(i).bounds());
+        assert!(
+            near(row.size.width, menu.size.width - px(10.), 1.0),
+            "row {i} spans the menu: {row:?} in {menu:?}"
+        );
+    }
+    press(cx, &fx, "escape");
+    assert!(!menu_open(cx), "Escape closes it");
+
+    // The first caret lists the anchor's (home's) folders.
+    click(cx, caret(0));
+    assert_eq!(texts_in(cx, &fx, "popup-menu"), ["alpha", "beta"]);
+    // A press on a separator while it is open only closes it.
+    click(cx, caret(0));
+    assert!(!menu_open(cx), "a press on its separator closes it");
+    click(cx, caret(0));
+    click(cx, caret(1));
+    assert!(
+        !menu_open(cx),
+        "a press on another separator only closes it"
+    );
+    click(cx, caret(0));
+    click(cx, ElementId::from("status-bar"));
+    assert!(!menu_open(cx), "a press outside closes it");
+
+    click(cx, caret(1));
+    with_window(cx, &fx, |w, cx| w.within("popup-menu").click(3usize, cx));
+    settle(cx, &fx);
+    assert!(!menu_open(cx));
+    assert_eq!(
+        pane(cx, &fx, |p| p.path().to_string()),
+        s(&alpha.join("Zed"))
+    );
+
+    // Under zoom the card and its 4px gap scale with the UI.
+    cx.update(|cx| AppState::update_settings(cx, |st| st.zoom_level = 140.));
+    settle(cx, &fx);
+    click(cx, caret(0));
+    let (sep, menu) = (
+        find_bounds(cx, &fx, caret(0)),
+        find_bounds(cx, &fx, "popup-menu"),
+    );
+    assert!(
+        near(menu.top(), sep.bottom() + px(4. * 1.4), 0.5),
+        "{menu:?} under {sep:?}"
+    );
+    assert!(
+        menu.size.width >= px(180. * 1.4 - 0.5),
+        "min-width scales: {menu:?}"
+    );
+}

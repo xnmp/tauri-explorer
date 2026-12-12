@@ -145,14 +145,6 @@ impl WorkspaceView {
                     )
                 })
         });
-        let flyout = |y: f32, blur: f32, alpha: f32| BoxShadow {
-            color: gpui_kit::hsla(0., 0., 0., alpha),
-            offset: point(px(0.), tk.px(y)),
-            blur_radius: tk.px(blur),
-            spread_radius: px(0.),
-            inset: false,
-        };
-        let dark = tk.t.dark;
         Some(
             deferred(
                 anchored().position(point(px(left), top)).child(
@@ -181,11 +173,7 @@ impl WorkspaceView {
                         .bg(tk.c(|t| t.background))
                         .border_1()
                         .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                        .shadow(if dark {
-                            vec![flyout(8., 24., 0.5), flyout(2., 8., 0.3)]
-                        } else {
-                            vec![flyout(8., 24., 0.12), flyout(2., 8., 0.06)]
-                        })
+                        .shadow(crate::ui::menus::flyout_shadow(tk))
                         .font_family(crate::ui::theme::UI_FONT)
                         // `.history-label`: 10px semibold tertiary capitals.
                         .child(

@@ -19,6 +19,8 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::ui::button::Unavailable as _;
+
 use crate::domain::dialog::{Span, NORMAL_LINE};
 use crate::domain::git::{
     self as git, branch_label, can_commit, commit_request, diff_follow, discard_outcome,
@@ -1508,6 +1510,8 @@ impl ScmPanel {
                 let height = self.message_height.unwrap_or(MESSAGE_MIN_HEIGHT);
                 div()
                     .id("scm-message")
+                    // A `<textarea>`'s I-beam over its padding too (AUD-6).
+                    .cursor_text()
                     .test_support()
                     .relative()
                     .w_full()
@@ -1619,6 +1623,7 @@ impl ScmPanel {
                                     let (fill, label) = tk.t.disabled_commit_button();
                                     d.bg(crate::ui::theme::hsla(fill))
                                         .text_color(crate::ui::theme::hsla(label))
+                                        .cursor_not_allowed()
                                 }
                             })
                             .child(Icon::new(IconName::Check).with_size(tk.px(12.)))
@@ -1780,7 +1785,7 @@ impl ScmPanel {
             )
             .map(|d| {
                 if blocked {
-                    d.opacity(0.4)
+                    d.unavailable(true, 0.4)
                 } else {
                     d.cursor_pointer()
                         .hover(move |s| s.bg(hover_fill))

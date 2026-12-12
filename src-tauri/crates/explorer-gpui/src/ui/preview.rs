@@ -775,7 +775,7 @@ impl PreviewView {
             .items_center()
             .justify_center()
             .gap(tk.px(8.))
-            .text_size(tk.px(13.))
+            .text_size(tk.text_px(13.))
             .text_color(tk.c(|t| t.text_tertiary))
             .child(
                 Icon::new(IconName::File)
@@ -830,7 +830,7 @@ impl PreviewView {
                         .whitespace_nowrap()
                         .text_ellipsis()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(tk.px(14.))
+                        .text_size(tk.text_px(14.))
                         .text_color(tk.c(|t| t.text_primary))
                         .gtk_tooltip(path.clone())
                         .child(name),
@@ -844,7 +844,9 @@ impl PreviewView {
                         .px(tk.px(8.))
                         .py(tk.px(3.))
                         .rounded_full()
-                        .text_size(tk.px(10.))
+                        .text_size(tk.text_px(10.))
+                        // `.preview-type-badge { letter-spacing: 0.03em }`.
+                        .letter_spacing(tk.tracking(0.03, 10.))
                         .line_height(relative(1.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(crate::ui::theme::hsla(accent))
@@ -879,7 +881,7 @@ impl PreviewView {
             .when(!vertical, |d| {
                 d.border_t_1().border_color(tk.c(|t| t.divider))
             })
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
             .line_height(relative(1.5))
             .whitespace_nowrap()
             .children(rows.into_iter().enumerate().map(|(i, row)| {
@@ -973,14 +975,14 @@ impl PreviewView {
                             .flex_col()
                             .py(tk.px(10.))
                             .px(inset)
-                            .text_size(tk.px(12.))
+                            .text_size(tk.text_px(12.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .child(
                                 div()
                                     .id(id("-heading".into()))
                                     .test_support()
                                     .mb(tk.px(6.))
-                                    .text_size(tk.px(13.))
+                                    .text_size(tk.text_px(13.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(tk.c(|t| t.text_primary))
                                     .child(section.heading),
@@ -1053,7 +1055,7 @@ impl PreviewView {
             .track_scroll(&self.text_scroll)
             .p(tk.px(16.))
             .font_family(crate::ui::theme::mono_font(cx))
-            .text_size(tk.px(font))
+            .text_size(tk.text_px(font))
             .line_height(line_h)
             .text_color(color)
             .children(text.split('\n').enumerate().map(|(i, line)| {
@@ -1177,7 +1179,7 @@ impl PreviewView {
             .overflow_y_scroll()
             .track_scroll(&self.text_scroll)
             .p(tk.px(16.))
-            .text_size(tk.px(font))
+            .text_size(tk.text_px(font))
             .on_prepaint(move |bounds, window, _| {
                 let now = f32::from(bounds.size.width) / scale - padding;
                 if frontmatter::stacks(now) != frontmatter::stacks(width.replace(now)) {
@@ -1197,7 +1199,7 @@ impl PreviewView {
             .overflow_y_scroll()
             .track_scroll(&self.text_scroll)
             .p(tk.px(16.))
-            .text_size(tk.px(font))
+            .text_size(tk.text_px(font))
             .child(view)
             .into_any_element()
     }
@@ -1245,7 +1247,7 @@ impl PreviewView {
                         .border_1()
                         .border_color(tk.c(|t| t.divider))
                         .bg(tk.c(|t| t.hover))
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .text_color(tk.c(|t| t.text_secondary))
                         .child(
                             Icon::new(IconName::Folder)
@@ -1273,7 +1275,7 @@ impl PreviewView {
                                 .items_center()
                                 .gap(tk_rows.px(6.))
                                 .px(tk_rows.px(12.))
-                                .text_size(tk_rows.px(12.))
+                                .text_size(tk_rows.text_px(12.))
                                 .child(entry_icon(&tk_rows, name, *is_dir, false, false, 16.))
                                 .child(
                                     div()
@@ -1318,7 +1320,7 @@ impl PreviewView {
         // natural size, its pans and the checkerboard are unscaled.
         let scale = if fullscreen { 1.0 } else { tk.scale };
         let natural = pixels.map(|(pw, ph)| (pw as f32 * scale, ph as f32 * scale));
-        let failed = (tk.c(|t| t.text_tertiary), tk.px(13.));
+        let failed = (tk.c(|t| t.text_tertiary), tk.text_px(13.));
         let picture = img(picture::source(path))
             .object_fit(ObjectFit::Contain)
             // The header passed but the decode did not (a broken body, a
@@ -1694,7 +1696,7 @@ impl PreviewView {
             .size_full()
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
-            .text_size(tk.px(font))
+            .text_size(tk.text_px(font))
             .line_height(tk.px(16.))
             .text_color(tk.c(|t| t.text_secondary))
             .child(
@@ -1776,7 +1778,7 @@ impl PreviewView {
                 .items_center()
                 .justify_center()
                 .p(tk.px(16.))
-                .text_size(tk.px(13.))
+                .text_size(tk.text_px(13.))
                 .text_color(tk.c(|t| t.critical))
                 .child(message.clone())
                 .into_any_element(),
@@ -1888,14 +1890,14 @@ impl PreviewView {
                         .flex_none()
                         .px(tk.px(12.))
                         .py(tk.px(6.))
-                        .text_size(tk.px(11.))
+                        .text_size(tk.text_px(11.))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .border_t_1()
                         .border_color(tk.c(|t| t.divider))
                         .child(note),
                 )
             })
-            .when(fullscreen_text, |d| d.text_size(tk.px(font)))
+            .when(fullscreen_text, |d| d.text_size(tk.text_px(font)))
             .into_any_element()
     }
 }

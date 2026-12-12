@@ -58,7 +58,8 @@ pub(crate) fn text_button(
         .border_1()
         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
         .bg(tk.c(|t| t.control_fill.over(t.background)))
-        .text_size(tk.px(13.))
+        .text_size(tk.text_px(13.))
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .line_height(tk.px(18.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(tk.c(|t| t.text_primary))
@@ -95,7 +96,7 @@ pub(crate) fn close_button(
 pub(crate) fn dialog_title(title: &'static str, tk: &Tokens) -> Div {
     div()
         .flex_none()
-        .text_size(tk.px(18.))
+        .text_size(tk.text_px(18.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tk.c(|t| t.text_primary))
         .child(title.test_text(title))
@@ -438,7 +439,7 @@ impl SettingsView {
                     .appearance(false)
                     .px(px(0.))
                     .py(px(0.))
-                    .text_size(tk.px(if wallpaper { 12. } else { 13. })),
+                    .text_size(tk.text_px(if wallpaper { 12. } else { 13. })),
                 tk.px(13. * crate::ui::field::NORMAL_LINE),
             ));
         // `.clear-btn`: clears the wallpaper and its blur.
@@ -456,7 +457,7 @@ impl SettingsView {
                 .border_1()
                 .border_color(tk.c(|t| t.control_stroke.over(t.background)))
                 .bg(tk.c(|t| t.control_fill.over(t.background)))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .cursor_pointer()
                 .hover(move |s| s.bg(critical).text_color(white()).border_color(critical))
@@ -658,7 +659,7 @@ impl SettingsView {
                 .rounded(tk.px(RADIUS_SM))
                 .bg(tk.c(|t| t.control_fill.over(t.background)))
                 .text_color(color)
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .font_family(crate::ui::theme::mono_font(cx))
                 .text_center()
                 .cursor_pointer()
@@ -681,7 +682,7 @@ impl SettingsView {
                     .px(tk.px(4.))
                     .py(tk.px(2.))
                     .rounded(tk.px(RADIUS_SM))
-                    .text_size(tk.px(13.))
+                    .text_size(tk.text_px(13.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -703,7 +704,7 @@ impl SettingsView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .text_color(tk.c(|t| t.text_secondary))
                         .child(action.label.test_text(action.label)),
                 )
@@ -827,7 +828,7 @@ impl SettingsView {
                             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
                             .bg(tk.c(|t| t.control_fill.over(t.background)))
                             .text_center()
-                            .text_size(tk.px(13.))
+                            .text_size(tk.text_px(13.))
                             .text_color(tk.c(|t| t.text_primary))
                             .child(shown.clone().test_text(shown)),
                     )
@@ -967,7 +968,7 @@ impl SettingsView {
                 div()
                     .px(tk.px(12.))
                     .pt(tk.px(4.))
-                    .text_size(tk.px(15.))
+                    .text_size(tk.text_px(15.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk.c(|t| t.text_primary))
                     .child("Language models".test_text("Language models"))
@@ -975,7 +976,7 @@ impl SettingsView {
                 div()
                     .px(tk.px(12.))
                     .pt(tk.px(4.))
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child(help.test_text(help))
                     .into_any_element(),
@@ -1031,7 +1032,7 @@ pub(crate) fn section_title(title: &'static str, tk: &Tokens) -> Div {
         .pb(tk.px(8.))
         .border_b_1()
         .border_color(tk.c(|t| t.divider.over(t.background)))
-        .text_size(tk.px(14.))
+        .text_size(tk.text_px(14.))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tk.c(|t| t.text_primary))
         .child(title.test_text(title))
@@ -1084,14 +1085,14 @@ pub(crate) fn setting_row_with(
                 .gap(tk.px(2.))
                 .child(
                     div()
-                        .text_size(tk.px(14.))
+                        .text_size(tk.text_px(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(tk.c(|t| t.text_primary))
                         .child(label.test_text(label)),
                 )
                 .child(
                     div()
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .child({
                             let description = SharedString::from(description);
@@ -1193,8 +1194,10 @@ pub(crate) fn dropdown<V: 'static>(
             tk.c(|t| t.control_stroke.over(t.background))
         })
         .bg(tk.c(|t| t.control_fill.over(t.background)))
-        .text_size(tk.px(13.))
+        .text_size(tk.text_px(13.))
         .line_height(tk.px(16.))
+        // A `<select>`: `letter-spacing: normal` (UA stylesheet).
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .text_color(tk.c(|t| t.text_primary))
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
@@ -1236,6 +1239,7 @@ pub(crate) fn dropdown<V: 'static>(
                 div()
                     .id(list_id)
                     .test_support()
+                    .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                     .occlude()
                     .mt(tk.px(4.))
                     .min_w(tk.px(160.))
@@ -1262,7 +1266,7 @@ pub(crate) fn dropdown<V: 'static>(
                                 .px(tk.px(10.))
                                 .py(tk.px(5.))
                                 .rounded(tk.px(4.))
-                                .text_size(tk.px(13.))
+                                .text_size(tk.text_px(13.))
                                 .text_color(tk.c(|t| t.text_primary))
                                 .whitespace_nowrap()
                                 .cursor_pointer()
@@ -1400,7 +1404,7 @@ impl Render for SettingsView {
                         .test_support()
                         .px(tk.px(20.))
                         .py(tk.px(8.))
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .text_color(tk.c(|t| t.critical))
                         .child(text.clone().test_text(text))
                 }))
@@ -1452,7 +1456,7 @@ impl Render for SettingsView {
                                 .when(empty, |d| {
                                     d.child(
                                         div()
-                                            .text_size(tk.px(13.))
+                                            .text_size(tk.text_px(13.))
                                             .text_color(tk.c(|t| t.text_secondary))
                                             .child(
                                                 "No settings match".test_text("No settings match"),

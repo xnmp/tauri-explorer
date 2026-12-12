@@ -271,7 +271,9 @@ pub fn sized_frame(
         .border_1()
         .border_color(p.stroke)
         .bg(p.fill)
-        .text_size(tk.px(m.size))
+        .text_size(tk.text_px(m.size))
+        // A `<button>`: `letter-spacing: normal` (UA stylesheet).
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .line_height(tk.px(m.size * LINE))
         .font_weight(m.weight)
         .text_color(p.text)

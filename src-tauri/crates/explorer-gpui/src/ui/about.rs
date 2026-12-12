@@ -82,7 +82,7 @@ impl Render for AboutView {
                 div()
                     .flex()
                     .gap(tk.px(12.))
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .child(
                         div()
                             .flex_none()
@@ -115,13 +115,13 @@ impl Render for AboutView {
                         .gap(tk.px(4.))
                         .child(
                             div()
-                                .text_size(tk.px(18.))
+                                .text_size(tk.text_px(18.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("Tauri Explorer".test_text("Tauri Explorer")),
                         )
                         .child(
                             div()
-                                .text_size(tk.px(13.))
+                                .text_size(tk.text_px(13.))
                                 .text_color(tk.c(|t| t.text_secondary))
                                 .child("A minimalistic, high-performance file explorer"),
                         ),

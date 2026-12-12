@@ -150,7 +150,8 @@ impl RecoveryView {
             .rounded(tk.px(4.))
             .border_1()
             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-            .text_size(tk.px(12.))
+            .text_size(tk.text_px(12.))
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .text_color(if danger {
                 tk.c(|t| t.critical)
             } else {
@@ -169,7 +170,7 @@ impl RecoveryView {
         let idle = state.busy.is_none();
         let text = |s: String, size: f32, color: Hsla| {
             div()
-                .text_size(tk.px(size))
+                .text_size(tk.text_px(size))
                 .text_color(color)
                 .child(s.clone().test_text(s))
         };
@@ -335,20 +336,20 @@ impl Render for RecoveryView {
                         .gap(tk.px(12.))
                         .child(
                             div()
-                                .text_size(tk.px(16.))
+                                .text_size(tk.text_px(16.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child("File recovery".test_text("File recovery")),
                         )
                         .child(
                             div()
-                                .text_size(tk.px(12.))
+                                .text_size(tk.text_px(12.))
                                 .text_color(tk.c(|t| t.text_secondary))
                                 .child("Review file operations that need your attention."),
                         )
                         .children(error.map(|e| {
                             div()
-                                .text_size(tk.px(12.))
+                                .text_size(tk.text_px(12.))
                                 .text_color(tk.c(|t| t.critical))
                                 .child(e.clone().test_text(e))
                         }))
@@ -375,7 +376,7 @@ impl Render for RecoveryView {
                         )
                         .children(status.map(|s| {
                             div()
-                                .text_size(tk.px(13.))
+                                .text_size(tk.text_px(13.))
                                 .text_color(tk.c(|t| t.text_secondary))
                                 .child(s.test_text(s))
                         }))

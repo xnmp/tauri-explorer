@@ -144,7 +144,7 @@ impl Render for OpenWithView {
         let ring = tk.c(|t| t.accent);
         let text = |s: String, size: f32, color: Hsla| {
             div()
-                .text_size(tk.px(size))
+                .text_size(tk.text_px(size))
                 .text_color(color)
                 .child(s.clone().test_text(s))
         };
@@ -180,7 +180,7 @@ impl Render for OpenWithView {
                         } else {
                             tk.c(|t| t.control_stroke.over(t.background))
                         })
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .text_color(tk.c(|t| t.text_primary))
                         .when(launching, |d| d.opacity(0.6))
                         .when(!launching, |d| {
@@ -229,7 +229,7 @@ impl Render for OpenWithView {
                         .gap(tk.px(8.))
                         .child(
                             div()
-                                .text_size(tk.px(16.))
+                                .text_size(tk.text_px(16.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child("Open with".test_text("Open with")),

@@ -366,7 +366,7 @@ impl Render for SuggestView {
             div()
                 .id(id)
                 .test_support()
-                .text_size(tk.px(size))
+                .text_size(tk.text_px(size))
                 .text_color(color)
                 .child(s.clone().test_text(s))
         };
@@ -429,7 +429,7 @@ impl Render for SuggestView {
                         .bg(tk.c(|t| t.control_fill.over(t.background)))
                         .border_1()
                         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .text_color(tk.c(|t| t.text_primary))
                         .overflow_hidden()
                         .text_ellipsis()
@@ -454,7 +454,7 @@ impl Render for SuggestView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .text_color(tk.c(|t| t.text_primary))
                         .child(w.clone().test_text(w)),
                 )
@@ -491,7 +491,7 @@ impl Render for SuggestView {
                             div()
                                 .id("ai-suggest-title")
                                 .test_support()
-                                .text_size(tk.px(16.))
+                                .text_size(tk.text_px(16.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child(self.purpose.title().test_text(self.purpose.title())),

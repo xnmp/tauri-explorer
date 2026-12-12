@@ -598,6 +598,9 @@ impl PreviewView {
                                 .track_scroll(&page_scroll)
                                 .p(px(PAGE_MARGIN * s * unit))
                                 .text_size(px(PAGE_FONT * s * unit))
+                                // A page of its own (the WebView's iframe):
+                                // the app's body tracking stops at it.
+                                .letter_spacing(px(0.))
                                 .child(view)
                         } else {
                             // The helper's tiles, placed on a sheet as tall
@@ -765,7 +768,7 @@ impl PreviewView {
                 .px(tk.px(6.))
                 .rounded(tk.px(4.))
                 .text_color(tk.c(|t| t.text_secondary))
-                .when(text, |d| d.text_size(tk.px(11.)))
+                .when(text, |d| d.text_size(tk.text_px(11.)))
                 .when(pressed, |d| {
                     d.text_color(tk.c(|t| t.text_primary)).bg(tk.c(|t| t.hover))
                 })
@@ -817,7 +820,7 @@ impl PreviewView {
                             .test_support()
                             .aria_label("HTML magnification")
                             .min_w(tk.px(38.))
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .flex()
                             .justify_center()

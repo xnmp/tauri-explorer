@@ -727,7 +727,7 @@ impl Picker {
             .gap(tk.px(12.))
             .px(tk.px(12.))
             .rounded(tk.px(12.))
-            .text_size(tk.px(14.))
+            .text_size(tk.text_px(14.))
             .map(|d| {
                 if selected {
                     d.bg(tk.c(|t| t.accent)).text_color(hsla(on_accent))
@@ -763,7 +763,9 @@ impl Picker {
             div()
                 .flex_none()
                 .min_w(tk.px(80.))
-                .text_size(tk.px(11.))
+                .text_size(tk.text_px(11.))
+                // `.command-category { letter-spacing: 0.05em }`.
+                .letter_spacing(tk.tracking(0.05, 11.))
                 .text_color(if selected {
                     hsla(on_accent.mix_transparent(70.0))
                 } else {
@@ -800,7 +802,7 @@ impl Picker {
                     .items_center()
                     .gap(tk.px(6.))
                     .whitespace_nowrap()
-                    .font_family(crate::ui::theme::mono_font(cx))
+                    .font_family(crate::ui::theme::css_monospace(cx))
                     // 10px at the zoom, unrounded as WebKit sets it
                     // (PX4-N2): `tk.px` set 14px for 13.
                     .text_size(px(10. * tk.scale))
@@ -883,7 +885,7 @@ impl Picker {
                                 .overflow_hidden()
                                 .whitespace_nowrap()
                                 .text_ellipsis()
-                                .text_size(tk.px(12.))
+                                .text_size(tk.text_px(12.))
                                 .text_color(if selected {
                                     hsla(on_accent.mix_transparent(80.0))
                                 } else {
@@ -917,7 +919,7 @@ impl Picker {
                                 .items_end()
                                 .gap(tk.px(1.))
                                 .whitespace_nowrap()
-                                .font_family(crate::ui::theme::mono_font(cx))
+                                .font_family(crate::ui::theme::css_monospace(cx))
                                 // 9px and 11px at the zoom, unrounded as
                                 // WebKit sets them (PX4-N2): `tk.px` set
                                 // 13px for 12.6 at 140%, 3% wider.
@@ -1042,7 +1044,7 @@ pub fn kbd(key: &str, selected: bool, tk: &Tokens) -> Div {
         .h(tk.px(20.))
         .px(tk.px(6.))
         .rounded(px(4.))
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
         .map(|d| {
             if selected {
                 d.bg(white().opacity(0.2))
@@ -1073,7 +1075,7 @@ fn chip_label(key: &str) -> &str {
 fn shortcut_chips(shown: &str, selected: bool, tk: &Tokens) -> AnyElement {
     let sep = |text: &'static str| {
         div()
-            .text_size(tk.px(12.))
+            .text_size(tk.text_px(12.))
             .text_color(if selected {
                 tk.c(|t| t.text_on_accent)
             } else {
@@ -1105,7 +1107,7 @@ fn tag(text: String, folder: bool, selected: bool, tk: &Tokens) -> Div {
         .px(tk.px(6.))
         .py(tk.px(2.))
         .rounded(px(4.))
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
         .map(|d| match (selected, folder) {
             (true, _) => d
                 .bg(white().opacity(0.2))
@@ -1133,7 +1135,7 @@ fn recent_badge(ix: usize, selected: bool, tk: &Tokens) -> impl IntoElement {
         .px(tk.px(6.))
         .py(tk.px(2.))
         .rounded(px(4.))
-        .text_size(tk.px(10.))
+        .text_size(tk.text_px(10.))
         .text_color(tk.c(|t| t.text_tertiary))
         .map(|d| {
             if selected {
@@ -1150,7 +1152,7 @@ fn recent_badge(ix: usize, selected: bool, tk: &Tokens) -> impl IntoElement {
 /// `--subtle-fill-tertiary` in `--text-tertiary` with a `--control-stroke`
 /// edge; ON: the accent at 22% in `--accent-text` with an edge of the
 /// accent at 40%; on the selected row translucent white, on-accent text,
-/// no visible edge. (`letter-spacing: 0.04em` has no GPUI counterpart.)
+/// no visible edge; `letter-spacing: 0.04em` (`PS-2`).
 fn toggle_badge(ix: usize, on: bool, selected: bool, tk: &Tokens) -> impl IntoElement {
     let text = if on { "ON" } else { "OFF" };
     div()
@@ -1161,7 +1163,8 @@ fn toggle_badge(ix: usize, on: bool, selected: bool, tk: &Tokens) -> impl IntoEl
         .py(tk.px(1.))
         .rounded_full()
         .border_1()
-        .text_size(tk.px(10.))
+        .text_size(tk.text_px(10.))
+        .letter_spacing(tk.tracking(0.04, 10.))
         .font_weight(FontWeight::BOLD)
         .map(|d| match (selected, on) {
             (true, _) => d
@@ -1284,7 +1287,7 @@ impl Render for Picker {
                 .flex()
                 .items_center()
                 .gap(tk.px(4.))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_tertiary))
                 .children(keys.iter().map(|k| kbd(k, false, &tk)))
                 .child(label.test_text(label))
@@ -1341,7 +1344,7 @@ impl Render for Picker {
                             .child(if commands {
                                 div()
                                     .flex_none()
-                                    .text_size(tk.px(18.))
+                                    .text_size(tk.text_px(18.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(tk.c(|t| t.accent))
                                     .child(">")
@@ -1364,7 +1367,7 @@ impl Render for Picker {
                                             .cleanable(false)
                                             .px(px(0.))
                                             .py(px(0.))
-                                            .text_size(tk.px(16.)),
+                                            .text_size(tk.text_px(16.)),
                                         tk.px(INPUT_LINE),
                                     ),
                                 ),
@@ -1386,7 +1389,7 @@ impl Render for Picker {
                                         );
                                         d.child(
                                             div()
-                                                .text_size(tk.px(11.))
+                                                .text_size(tk.text_px(11.))
                                                 .text_color(tk.c(|t| t.text_tertiary))
                                                 .child(text.clone().test_text(text)),
                                         )
@@ -1404,7 +1407,9 @@ impl Render for Picker {
                                 .px(tk.px(16.))
                                 .pt(tk.px(8.))
                                 .pb(tk.px(4.))
-                                .text_size(tk.px(11.))
+                                .text_size(tk.text_px(11.))
+                                // `.section-label { letter-spacing: 0.05em }`.
+                                .letter_spacing(tk.tracking(0.05, 11.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(tk.c(|t| t.text_tertiary))
                                 .child("RECENT"),
@@ -1424,7 +1429,7 @@ impl Render for Picker {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(tk.px(14.))
+                            .text_size(tk.text_px(14.))
                             .text_color(e.color(&tk))
                             .child(e.text().test_text(e.text()))
                     }))

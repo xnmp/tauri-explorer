@@ -3739,7 +3739,13 @@ fn measure_table_text_columns(
                     let runs = text_runs(range.len(), text_style, &highlights);
                     line_w += window
                         .text_system()
-                        .layout_line(&line[range], font_size * scale, &runs, None)
+                        .layout_line_with_spacing(
+                            &line[range],
+                            font_size * scale,
+                            &runs,
+                            None,
+                            text_style.letter_spacing,
+                        )
                         .width;
                 }
                 w = w.max(f32::from(line_w));

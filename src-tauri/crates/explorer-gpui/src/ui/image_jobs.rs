@@ -285,7 +285,7 @@ impl ImageJobView {
 fn label(id: &'static str, text: &'static str, tk: &Tokens) -> impl IntoElement {
     div()
         .id(id)
-        .text_size(tk.px(12.))
+        .text_size(tk.text_px(12.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(tk.c(|t| t.text_secondary))
         .child(text.test_text(text))
@@ -344,7 +344,7 @@ impl Render for ImageJobView {
                 .py(tk.px(10.))
                 .rounded(tk.px(RADIUS_SM))
                 .bg(tk.c(|t| t.control_fill.over(t.background)))
-                .text_size(tk.px(13.))
+                .text_size(tk.text_px(13.))
                 .text_color(tk.c(|t| t.text_primary))
                 .child({
                     let text = crate::ui::background_jobs::missing_key(self.kind);
@@ -479,7 +479,7 @@ impl Render for ImageJobView {
                                 .id("image-job-title")
                                 .test_support()
                                 .flex_1()
-                                .text_size(tk.px(16.))
+                                .text_size(tk.text_px(16.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child(title.test_text(title)),
@@ -512,7 +512,7 @@ impl Render for ImageJobView {
                                 .test_support()
                                 .flex()
                                 .gap(tk.px(6.))
-                                .text_size(tk.px(13.))
+                                .text_size(tk.text_px(13.))
                                 .child(div().text_color(tk.c(|t| t.text_secondary)).child("File:"))
                                 .child(
                                     div()

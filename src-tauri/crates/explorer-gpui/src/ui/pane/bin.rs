@@ -363,7 +363,7 @@ impl PaneView {
             .child(
                 div()
                     .flex_1()
-                    .text_size(tk.px(13.))
+                    .text_size(tk.text_px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk.c(|t| t.text_primary))
                     .child("Recycle Bin"),
@@ -478,7 +478,7 @@ impl PaneView {
                     .py(tk.px(4.))
                     .rounded(px(3.))
                     .cursor_pointer()
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if active {
                         tk.c(|t| t.text_primary)
@@ -549,7 +549,7 @@ impl PaneView {
                             .id(SharedString::from(format!("bin-cell-{label}-{id}")))
                             .test_support()
                             .px(tk.px(8.))
-                            .text_size(tk.px(if column == Column::Name { 14. } else { 11. }))
+                            .text_size(tk.text_px(if column == Column::Name { 14. } else { 11. }))
                             .text_color(if column == Column::Name {
                                 tk.c(|t| t.text_primary)
                             } else {
@@ -685,7 +685,7 @@ fn bin_button(
         .rounded(px(6.))
         .border_1()
         .border_color(tk.c(|t| t.divider.over(t.background)))
-        .text_size(tk.px(12.))
+        .text_size(tk.text_px(12.))
         .text_color(if enabled {
             tk.c(|t| t.text_primary)
         } else {
@@ -705,7 +705,7 @@ fn placeholder(text: &str, tk: &Tokens) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .text_size(tk.px(13.))
+        .text_size(tk.text_px(13.))
         .text_color(tk.c(|t| t.text_secondary))
         .child(text.to_string().test_text(text.to_string()))
         .into_any_element()

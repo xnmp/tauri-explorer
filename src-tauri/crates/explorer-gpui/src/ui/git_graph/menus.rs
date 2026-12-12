@@ -284,7 +284,7 @@ impl GitGraphView {
                     .shadow_lg()
                     .flex()
                     .flex_col()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(text_primary)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -336,7 +336,7 @@ impl GitGraphView {
                                 .pr(tk.px(10.))
                                 .pb(tk.px(5.))
                                 .mt(tk.px(-3.))
-                                .text_size(tk.px(11.)) // --font-size-caption
+                                .text_size(tk.text_px(11.)) // --font-size-caption
                                 .line_height(relative(1.3))
                                 .text_color(tk.c(|t| t.text_tertiary))
                                 .child(note.test_text(note)),
@@ -556,7 +556,7 @@ impl GitGraphView {
                     .shadow_lg()
                     .flex()
                     .flex_col()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(text_primary)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -611,7 +611,7 @@ impl GitGraphView {
                             })
                             .child(
                                 div()
-                                    .text_size(tk.px(11.))
+                                    .text_size(tk.text_px(11.))
                                     .child(reason.clone().test_text(reason)),
                             )
                             .into_any_element(),
@@ -658,7 +658,7 @@ impl GitGraphView {
                     .shadow_lg()
                     .flex()
                     .flex_col()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(text_primary)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

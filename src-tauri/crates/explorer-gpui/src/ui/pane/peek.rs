@@ -541,7 +541,7 @@ impl PaneView {
             .flex()
             .items_center()
             .pl(tk.px(pad))
-            .text_size(tk.px(13.))
+            .text_size(tk.text_px(13.))
             .text_color(tk.c(|t| t.text_tertiary))
             .children(self.guides(
                 row,

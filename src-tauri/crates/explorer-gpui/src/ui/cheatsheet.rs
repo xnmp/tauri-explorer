@@ -71,7 +71,9 @@ impl CheatsheetView {
                 // `h3`: 12px uppercase secondary
                 div()
                     .mb(tk.px(6.))
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
+                    // `h3 { letter-spacing: 0.06em }`.
+                    .letter_spacing(tk.tracking(0.06, 12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(upper.test_text(group.label)),
@@ -87,7 +89,7 @@ impl CheatsheetView {
                     .justify_between()
                     .gap(tk.px(12.))
                     .py(tk.px(3.))
-                    .text_size(tk.px(13.))
+                    .text_size(tk.text_px(13.))
                     .child(
                         div()
                             .min_w_0()
@@ -106,7 +108,7 @@ impl CheatsheetView {
                             .border_1()
                             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
                             .bg(tk.c(|t| t.pressed.over(t.background)))
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .child(keys.clone().test_text(keys.clone())),
                     )
@@ -190,7 +192,7 @@ impl Render for CheatsheetView {
                                         .mb(tk.px(14.))
                                         .child(
                                             div()
-                                                .text_size(tk.px(16.))
+                                                .text_size(tk.text_px(16.))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(tk.c(|t| t.text_primary))
                                                 .child(
@@ -202,7 +204,10 @@ impl Render for CheatsheetView {
                                             div()
                                                 .id("cheatsheet-edit")
                                                 .test_support()
-                                                .text_size(tk.px(12.))
+                                                .text_size(tk.text_px(12.))
+                                                .letter_spacing(
+                                                    crate::ui::theme::FORM_CONTROL_TRACKING,
+                                                )
                                                 .text_color(tk.c(|t| t.text_secondary))
                                                 .cursor_pointer()
                                                 .hover(move |s| s.text_color(hover))

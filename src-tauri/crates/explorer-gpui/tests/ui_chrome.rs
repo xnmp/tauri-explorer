@@ -1412,14 +1412,18 @@ fn quick_open_debug_lines_scale_with_the_zoom_unrounded(cx: &mut TestAppContext)
         at140.iter().map(|l| &l.0).collect::<Vec<_>>(),
         "the same lines at both zooms"
     );
-    // Element bounds snap to whole pixels, so within 1px; a 9-glyph part
-    // was 2px over at 13px.
+    // A text's box is its width rounded up to a whole pixel, at each zoom:
+    // `b = ceil(1.4 w)`, `a = ceil(w)`, so `b - 1.4 a` lies in (-1.4, 1).
+    // (The bound was `|b - 1.4 a| <= 1`, which a line whose 100% width just
+    // passes a pixel breaks once the body's tracking narrows it, batch
+    // TEXT.) Rounded type ran past it: a 9-glyph part was 2px over at 13px,
+    // "fuzzy:96" 63px for 61.6.
     for (a, b) in at100.iter().zip(at140) {
         let (text, a, b) = (&b.0, f32::from(a.1.size.width), f32::from(b.1.size.width));
+        let d = b - a * 1.4;
         assert!(
-            (b - a * 1.4).abs() <= 1.0,
-            "{text:?}: {b}px at 140%, want {} (1.4 x {a})",
-            a * 1.4
+            d > -1.4 && d < 1.0,
+            "{text:?}: {b}px at 140%, want ceil(1.4 w) for ceil(w) = {a}"
         );
     }
 }
@@ -1846,9 +1850,14 @@ fn a_narrow_details_view_shows_the_resolution_header_whole(cx: &mut TestAppConte
         })
         .unwrap()
         .expect("the Resolution header");
+    // The room the visible grid leaves after the label's start, not the
+    // label's own width: the test font draws every glyph 0.6em wide, and the
+    // header's 0.04em tracking (`--letter-spacing-wide`) adds 0.616px per
+    // glyph, so its right edge says nothing about Inter. The inset card took
+    // 12 of these 98px (86 left).
     assert!(
-        label.right() <= port.right(),
-        "{label:?} inside the visible grid {port:?}"
+        port.right() - label.left() >= px(98.),
+        "{label:?} has the WebView's room in the visible grid {port:?}"
     );
 }
 
@@ -2683,4 +2692,81 @@ fn clear_recent_files_empties_quick_open_and_shows_the_hint(cx: &mut TestAppCont
     settle(cx, &fx);
     assert!(!picker_labels(cx, &fx).contains(&"Clear Recent Files".to_string()));
     press(cx, &fx, "escape");
+}
+
+/// `PS-2`: page text takes the body's `letter-spacing: -0.01em` (14px:
+/// -0.14px a glyph, whatever the text's own size, `+page.svelte`), and a
+/// rule of a component's own replaces it (the palette's ON/OFF pill,
+/// `.toggle-badge { letter-spacing: 0.04em }` at 10px). Each text is as
+/// wide as the text system lays it out with that spacing, at 200% where a
+/// line's spacing is several pixels.
+#[gpui_kit::test]
+fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
+    let fx = capture_fixture(cx, |s| s.quick_open_debug = true);
+    let zoom = 2.0f32;
+    set_zoom(cx, &fx, 200);
+    let shaped = |cx: &mut TestAppContext,
+                  text: &str,
+                  family: SharedString,
+                  size: f32,
+                  bold: bool,
+                  spacing: f32| {
+        let text = text.to_string();
+        cx.update_window(fx.handle, move |_, w, _| {
+            let mut font = gpui_kit::font(family);
+            if bold {
+                font = font.bold();
+            }
+            let run = gpui_kit::TextRun {
+                len: text.len(),
+                font,
+                color: gpui_kit::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            f32::from(
+                w.text_system()
+                    .layout_line_with_spacing(&text, px(size), &[run], None, px(spacing))
+                    .width,
+            )
+        })
+        .unwrap()
+    };
+    // Quick Open's debug lines: monospace 9px text under the body.
+    run(cx, &fx, CommandId::QuickOpen);
+    cx.simulate_input(fx.handle, "o");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    settle(cx, &fx);
+    let mono = cx.update(|cx| explorer_gpui::ui::theme::css_monospace(cx));
+    let lines = debug_lines(cx, &fx, "quick-open-debug-0".into());
+    let (text, bounds) = lines
+        .iter()
+        .find(|(t, _)| t.starts_with("fuzzy:"))
+        .expect("a fuzzy line")
+        .clone();
+    let body = shaped(cx, &text, mono.clone(), 9. * zoom, false, -0.14 * zoom);
+    let plain = shaped(cx, &text, mono, 9. * zoom, false, 0.);
+    let got = f32::from(bounds.size.width);
+    assert!(plain - body > 1.5, "{text:?}: the spacing is measurable");
+    assert!(
+        (got - body).abs() <= 1.0,
+        "{text:?}: {got}px, the body's tracking gives {body} (none: {plain})"
+    );
+    press(cx, &fx, "escape");
+    // The palette's OFF pill: 0.04em of its 10px bold, inside a 7px
+    // padding and a 1px edge each side.
+    run(cx, &fx, CommandId::CommandPalette);
+    cx.simulate_input(fx.handle, "toggle hidden files");
+    settle(cx, &fx);
+    let pill = find(cx, &fx, ("palette-toggle", 0usize)).expect("badge");
+    let ui = SharedString::from(explorer_gpui::ui::theme::UI_FONT);
+    let wide = shaped(cx, "OFF", ui.clone(), 10. * zoom, true, 0.04 * 10. * zoom);
+    let plain = shaped(cx, "OFF", ui, 10. * zoom, true, 0.);
+    let text = f32::from(pill.size.width) - 2. * (7. * zoom) - 2.;
+    assert!(wide - plain > 2.0);
+    assert!(
+        (text - wide).abs() <= 1.0,
+        "the pill's text is {text}px; 0.04em gives {wide} (none: {plain})"
+    );
 }

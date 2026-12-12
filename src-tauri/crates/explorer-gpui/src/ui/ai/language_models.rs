@@ -570,7 +570,7 @@ fn choices(
 
 fn caption(text: &str, tk: &Tokens) -> Div {
     div()
-        .text_size(tk.px(12.))
+        .text_size(tk.text_px(12.))
         .text_color(tk.c(|t| t.text_tertiary))
         .child(text.to_string().test_text(text.to_string()))
 }
@@ -583,7 +583,7 @@ fn labelled(label: &'static str, control: impl IntoElement, tk: &Tokens) -> Div 
         .gap(tk.px(4.))
         .child(
             div()
-                .text_size(tk.px(13.))
+                .text_size(tk.text_px(13.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(tk.c(|t| t.text_primary))
                 .child(label.test_text(label)),
@@ -609,7 +609,7 @@ impl Render for LanguageModelsView {
                     div()
                         .id("lm-error")
                         .test_support()
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .text_color(tk.c(|t| t.critical))
                         .child(e.clone().test_text(e))
                 }))
@@ -631,7 +631,7 @@ impl Render for LanguageModelsView {
                 .justify_between()
                 .child(
                     div()
-                        .text_size(tk.px(14.))
+                        .text_size(tk.text_px(14.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(tk.c(|t| t.text_primary))
                         .child("Enable language models".test_text("Enable language models")),
@@ -912,7 +912,7 @@ impl Render for LanguageModelsView {
                 div()
                     .id("lm-status")
                     .test_support()
-                    .text_size(tk.px(13.))
+                    .text_size(tk.text_px(13.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(s.clone().test_text(s))
                     .into_any_element(),
@@ -923,7 +923,7 @@ impl Render for LanguageModelsView {
                 div()
                     .id("lm-error")
                     .test_support()
-                    .text_size(tk.px(13.))
+                    .text_size(tk.text_px(13.))
                     .text_color(tk.c(|t| t.critical))
                     .child(e.clone().test_text(e))
                     .into_any_element(),

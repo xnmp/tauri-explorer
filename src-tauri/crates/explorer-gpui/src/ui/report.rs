@@ -753,7 +753,7 @@ fn dismiss(client: u64, id: Option<u64>, cx: &mut App) {
 fn label(text: impl Into<SharedString>, tk: &Tokens) -> Div {
     let text: SharedString = text.into();
     div()
-        .text_size(tk.px(LABEL))
+        .text_size(tk.text_px(LABEL))
         .line_height(tk.px(LABEL * LINE))
         .text_color(tk.c(|t| t.text_primary))
         .child(text.clone().test_text(text))
@@ -763,7 +763,7 @@ fn label(text: impl Into<SharedString>, tk: &Tokens) -> Div {
 fn hint(text: impl Into<SharedString>, tk: &Tokens) -> Div {
     let text: SharedString = text.into();
     div()
-        .text_size(tk.px(12.))
+        .text_size(tk.text_px(12.))
         .line_height(tk.px(12. * LINE))
         .text_color(tk.c(|t| t.text_secondary))
         .child(text.clone().test_text(text))
@@ -787,7 +787,7 @@ fn checkbox(id: impl Into<ElementId>, on: bool, text: &str, tk: &Tokens) -> Stat
         )
         .child(
             div()
-                .text_size(tk.px(13.))
+                .text_size(tk.text_px(13.))
                 .child(text.clone().test_text(text)),
         )
 }
@@ -817,7 +817,7 @@ impl ReportView {
                 div()
                     .id(SharedString::from(format!("{id}-show")))
                     .test_support()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.accent))
                     .cursor_pointer()
                     .child("Show what will be sent".test_text("Show what will be sent"))
@@ -837,7 +837,7 @@ impl ReportView {
                         .rounded(tk.px(6.))
                         .bg(tk.c(|t| t.control_fill.over(t.background)))
                         .font_family(crate::ui::theme::mono_font(cx))
-                        .text_size(tk.px(11.))
+                        .text_size(tk.text_px(11.))
                         .child(preview.clone().test_text(preview)),
                 )
             })
@@ -883,7 +883,8 @@ impl Render for ReportView {
                 .py(tk.px(6.))
                 .rounded(tk.px(10.))
                 .cursor_pointer()
-                .text_size(tk.px(13.333))
+                .text_size(tk.text_px(13.333))
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                 .line_height(tk.px(13.333 * 1.21))
                 .text_color(tk.c(|t| t.text_primary))
                 .when(on, |d| {
@@ -1033,7 +1034,7 @@ impl Render for ReportView {
                 div()
                     .id("report-attachment-error")
                     .test_support()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.critical))
                     .child(error.clone().test_text(error.clone())),
             );
@@ -1054,7 +1055,7 @@ impl Render for ReportView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(tk.px(10.))
+                            .text_size(tk.text_px(10.))
                             .when(*video, |d| d.child("\u{25B6} Video")),
                     )
                     .child(
@@ -1062,7 +1063,7 @@ impl Render for ReportView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .text_size(tk.px(12.))
+                            .text_size(tk.text_px(12.))
                             .child(name.clone().test_text(name.clone())),
                     )
                     .child(
@@ -1157,7 +1158,7 @@ impl Render for ReportView {
         body = body.child(
             div()
                 .pb(tk.px(4.))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .child(disclosure.clone().test_text(disclosure)),
         );
@@ -1235,7 +1236,7 @@ impl Render for ReportView {
                         .justify_between()
                         .child(
                             div()
-                                .text_size(tk.px(18.))
+                                .text_size(tk.text_px(18.))
                                 .line_height(tk.px(18. * LINE))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child("Report Issue".test_text("Report Issue")),
@@ -1250,7 +1251,7 @@ impl Render for ReportView {
                                 // 0 }` (`+page.svelte:346-350`) beats the
                                 // UA's `1px 6px`, so the glyph ends at the
                                 // card's padding edge (PX6-N4).
-                                .text_size(tk.px(22.))
+                                .text_size(tk.text_px(22.))
                                 .line_height(tk.px(22. * 1.21))
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child("\u{00D7}".test_text("\u{00D7}"))

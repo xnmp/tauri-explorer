@@ -34,6 +34,15 @@ releases it. App tests reach the injected watcher (`NativeHarness`), change
 receipts and the registration gate through the platform's `test-support`
 feature.
 
+`watch_observation::Observation` registers each root under its canonical path
+on Linux (`Spelling::key`, resolved again at every rebuild so a symlink root
+follows its link, #2140), watches each spelling's own parent (`entry`, where a
+symlink root is removed), and names the requested spellings in every notice:
+inotify keeps one watch per inode, so two spellings of one directory (a
+symlink and its target) registered apart shared one watch that only one
+spelling heard and either's removal ended. Keep registration, removal,
+admission and health going through the spelling map (#2138).
+
 Recursive recovery must also check live demand before each individual root's
 native registration: checking only around a multi-root recovery lets a blocked
 first root hide cancellation of later roots. Preserve the captured demand

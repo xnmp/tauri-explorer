@@ -664,6 +664,36 @@ fn an_open_peek_whose_first_registration_is_stuck_lists_after_f5(cx: &mut TestAp
     );
 }
 
+/// WATCH-1: F5 registers every watch the pane holds anew, its folder's
+/// and an open peek's included, so a watch whose path now leads elsewhere (a
+/// retargeted symlink, a mount replaced there) follows the path rather than
+/// keeping the directory it registered on.
+#[gpui_kit::test]
+fn f5_registers_the_folders_and_open_peeks_watches_anew(cx: &mut TestAppContext) {
+    let fx = fixture(cx, &[]);
+    let start = fx.root.join("start");
+    let alpha = start.join("alpha");
+    fs::create_dir(&alpha).unwrap();
+    pane(cx, &fx).update(cx, |p, cx| p.refresh(cx));
+    common::settle(cx, fx.handle, 3);
+    let target = s(&alpha);
+    pane(cx, &fx).update(cx, |p, cx| p.toggle_peek(&target, cx));
+    common::settle(cx, fx.handle, 3);
+    let asked = |fx: &Fixture| (fx.watcher.asked(&start), fx.watcher.asked(&alpha));
+    let before = asked(&fx);
+    assert!(
+        before.0 > 0 && before.1 > 0,
+        "both watched first: {before:?}"
+    );
+    pane(cx, &fx).update(cx, |p, cx| p.refresh(cx));
+    common::settle(cx, fx.handle, 3);
+    let after = asked(&fx);
+    assert!(
+        after.0 > before.0 && after.1 > before.1,
+        "registrations asked before F5 {before:?}, after {after:?}"
+    );
+}
+
 /// Control: the same peek closed and reopened lists (a new slot).
 #[gpui_kit::test]
 fn a_peek_whose_first_registration_is_stuck_lists_when_reopened(cx: &mut TestAppContext) {

@@ -8,7 +8,6 @@ use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -215,33 +214,99 @@ fn shared() -> &'static Shared {
     })
 }
 
-/// A filesystem mounted over a watched folder, or unmounted from under it,
-/// changes the directory its path names without an event `notify` reports
-/// (it drops `IN_UNMOUNT`), so on every change to the mount points (the
-/// platform's mount-table watch) each filesystem's observation registers
-/// its folders again where their paths now lead.
+/// A filesystem mounted over a watched folder (or above it), or unmounted
+/// from under it, changes the directory its path names without an event
+/// `notify` reports (it drops `IN_UNMOUNT`). On every change to the mount
+/// points (the platform's mount-table watch), the folders at or under a
+/// mount point that came or went register again where their paths now lead
+/// ([`Shared::remounted`]); no other folder hears anything.
 #[cfg(target_os = "linux")]
 fn follow_mounts() {
     use explorer_platform::files::linux_mount_watch::MountTableWatch;
-    let mount_points = |table: &str| -> Vec<String> {
-        let points = table.lines().filter_map(|line| line.split(' ').nth(4));
-        points.map(str::to_owned).collect()
+    // The last two projections: the watch projects a table and, if it
+    // changed, notifies at once, on one task.
+    let tables = Arc::new(Mutex::new((Vec::new(), Vec::new())));
+    let projected = tables.clone();
+    let mount_points = move |table: &str| -> Vec<PathBuf> {
+        let fields = table.lines().filter_map(|line| line.split(' ').nth(4));
+        let points: Vec<PathBuf> = fields.map(unescape_mount_point).collect();
+        let mut tables = lock(&projected);
+        tables.0 = std::mem::replace(&mut tables.1, points.clone());
+        points
     };
-    drop(crate::model::platform::spawn(async move {
+    let notify = move || {
+        let (before, now) = lock(&tables).clone();
+        shared().remounted(changed_mount_points(&before, &now));
+    };
+    crate::model::platform::spawn_detached(Box::pin(async move {
         let mountinfo = Path::new("/proc/self/mountinfo");
-        match MountTableWatch::spawn(mountinfo, mount_points, || shared().remounted()) {
+        match MountTableWatch::spawn(mountinfo, mount_points, notify) {
             Ok(_watch) => std::future::pending::<()>().await,
             Err(e) => log::warn!("mount-table watch did not start: {e}"),
         }
     }));
 }
 
+/// A mountinfo path field: space, tab, newline and backslash are octal
+/// escapes (`\040`).
+#[cfg(target_os = "linux")]
+fn unescape_mount_point(field: &str) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt as _;
+    let bytes = field.as_bytes();
+    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
+    while i < bytes.len() {
+        let digits = bytes
+            .get(i + 1..i + 4)
+            .filter(|digits| bytes[i] == b'\\' && digits.iter().all(|d| (b'0'..=b'7').contains(d)));
+        match digits {
+            Some(digits) => {
+                out.push(
+                    digits
+                        .iter()
+                        .fold(0u8, |n, d| n.wrapping_mul(8) + (d - b'0')),
+                );
+                i += 4;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    PathBuf::from(std::ffi::OsString::from_vec(out))
+}
+
+/// The mount points mounted or unmounted between two tables, counted, so a
+/// mount stacked on a mount point (or taken off it) changes that point.
+#[cfg(target_os = "linux")]
+fn changed_mount_points(before: &[PathBuf], now: &[PathBuf]) -> Vec<PathBuf> {
+    let mut count: HashMap<&PathBuf, i64> = HashMap::new();
+    before
+        .iter()
+        .for_each(|point| *count.entry(point).or_default() -= 1);
+    now.iter()
+        .for_each(|point| *count.entry(point).or_default() += 1);
+    let changed = count.into_iter().filter(|(_, n)| *n != 0);
+    changed.map(|(point, _)| point.clone()).collect()
+}
+
 impl Shared {
-    /// Every filesystem's folders are registered again by its own worker.
-    fn remounted(&self) {
-        let devices: Vec<_> = lock(&self.devices).values().cloned().collect();
-        for device in devices {
-            device.remounted.store(true, Ordering::Release);
+    /// Mount `points` came or went: every filesystem's worker moves the
+    /// folders it watches at or under one of them.
+    fn remounted(&self, points: Vec<PathBuf>) {
+        if points.is_empty() {
+            return;
+        }
+        for device in lock(&self.devices).values() {
+            lock(&device.remounted).extend(points.iter().cloned());
+            let _ = device.wake.send(());
+        }
+    }
+
+    /// Wakes every filesystem's worker (a listener went, on whichever
+    /// filesystem it was moved to).
+    fn wake_all(&self) {
+        for device in lock(&self.devices).values() {
             let _ = device.wake.send(());
         }
     }
@@ -260,6 +325,22 @@ impl Shared {
     /// platform refuses a repository.
     fn watch(&self, kind: Kind, path: &Path) -> Option<(WatchGuard, Changes)> {
         let (path, id) = resolve(path)?;
+        let (tx, rx) = unbounded();
+        let registered = self.attach(kind, path, id, std::slice::from_ref(&tx));
+        let listener = Listener(tx);
+        registered.then(|| (WatchGuard(Box::new(listener)), rx))
+    }
+
+    /// Adds `senders` to the shared watch of `path` on filesystem `id`,
+    /// registering it natively if it is the first; whether it registered
+    /// (the platform can refuse a repository).
+    fn attach(
+        &self,
+        kind: Kind,
+        path: PathBuf,
+        id: DeviceId,
+        senders: &[UnboundedSender<()>],
+    ) -> bool {
         loop {
             let device = self.device(id);
             let mut native = lock(&device.native);
@@ -267,14 +348,12 @@ impl Shared {
             if native.retired {
                 continue;
             }
-            let (tx, rx) = unbounded();
             // Listening before registering: nothing the registration hears is lost.
             lock(&self.listeners)
                 .entry((kind, id, path.clone()))
                 .or_default()
-                .push(tx.clone());
-            let listener = Listener(tx, device.wake.clone());
-            let registered = match kind {
+                .extend(senders.iter().cloned());
+            return match kind {
                 // A folder's demand outlives a failed registration, as the
                 // WebView's browsing `observe` does: the observation retries and
                 // reports the folder changed once it watches it
@@ -295,8 +374,17 @@ impl Shared {
                         .is_some()
                 }
             };
-            drop(native);
-            return registered.then(|| (WatchGuard(Box::new(listener)), rx));
+        }
+    }
+
+    /// The listeners of folder `path`, which filesystem `old` no longer
+    /// watches (a mount came or went at or above it): registered again where
+    /// the path leads now, then told it changed.
+    fn rejoin(&self, path: PathBuf, old: DeviceId, senders: Vec<UnboundedSender<()>>) {
+        let (path, id) = resolve(&path).unwrap_or((path, old));
+        self.attach(Kind::Folder, path, id, &senders);
+        for tx in senders {
+            let _ = tx.unbounded_send(());
         }
     }
 }
@@ -319,8 +407,8 @@ struct Device {
     native: Mutex<Native>,
     /// Wakes the worker: a guard dropped, or the observation needs recovery.
     wake: std::sync::mpsc::Sender<()>,
-    /// The mount table changed: register every folder again.
-    remounted: AtomicBool,
+    /// Mount points that came or went since the worker last settled.
+    remounted: Mutex<Vec<PathBuf>>,
 }
 
 impl Device {
@@ -358,7 +446,7 @@ impl Device {
                 retired: false,
             }),
             wake,
-            remounted: AtomicBool::new(false),
+            remounted: Mutex::default(),
         });
         let worker = device.clone();
         let started = std::thread::Builder::new()
@@ -393,6 +481,25 @@ impl Device {
     /// breaks once the filesystem watches nothing, leaving the registry.
     fn settle(&self, id: DeviceId, listeners: &Listeners) -> ControlFlow<(), Option<Instant>> {
         let mut native = lock(&self.native);
+        let points = std::mem::take(&mut *lock(&self.remounted));
+        let Native {
+            folders,
+            watched,
+            repos,
+            retired,
+        } = &mut *native;
+        // A folder at or under a mount point that came or went names another
+        // directory now, maybe on another filesystem: it leaves this one, and
+        // its listeners register again where its path leads, off this lock
+        // (resolving the path can block on the new filesystem).
+        for dir in watched.extract_if(|dir| points.iter().any(|point| dir.starts_with(point))) {
+            let _ = folders.remove(&dir);
+            let key = (Kind::Folder, id, dir.clone());
+            let senders = lock(listeners).remove(&key).unwrap_or_default();
+            drop(crate::model::platform::spawn_blocking(move || {
+                shared().rejoin(dir, id, senders);
+            }));
+        }
         // This filesystem's listeners come only under `native`, so none
         // appears meanwhile; one that goes meanwhile wakes the worker again.
         let heard: HashSet<Key> = {
@@ -403,12 +510,6 @@ impl Device {
             });
             listeners.keys().cloned().collect()
         };
-        let Native {
-            folders,
-            watched,
-            repos,
-            retired,
-        } = &mut *native;
         watched.retain(|dir| {
             let keep = heard.contains(&(Kind::Folder, id, dir.clone()));
             if !keep {
@@ -425,9 +526,6 @@ impl Device {
             lock(&shared().devices).remove(&id);
             return ControlFlow::Break(());
         }
-        if self.remounted.swap(false, Ordering::AcqRel) {
-            let _ = folders.reset(watched.iter().cloned().collect());
-        }
         let now = Instant::now();
         if folders.next_work_at(now).is_some_and(|at| at <= now) {
             folders.maintain(now);
@@ -437,14 +535,14 @@ impl Device {
 }
 
 /// One view's hold on a shared watch: dropping it ends its changes at once
-/// and wakes its filesystem's worker, which drops the native registration
-/// if it was the last. The drop never waits on a registration.
-struct Listener(UnboundedSender<()>, std::sync::mpsc::Sender<()>);
+/// and wakes the workers, one of which drops the native registration if it
+/// was the last. The drop never waits on a registration.
+struct Listener(UnboundedSender<()>);
 
 impl Drop for Listener {
     fn drop(&mut self) {
         self.0.close_channel();
-        let _ = self.1.send(());
+        shared().wake_all();
     }
 }
 
@@ -871,6 +969,25 @@ mod tests {
             outcome.is_ok(),
             "a healthy folder's watch did not land while another filesystem's was stuck"
         );
+    }
+
+    /// Only mount points that came or went count, stacked ones by number,
+    /// and mountinfo's octal escapes name the real path.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mount_points_that_came_or_went() {
+        let p = |s: &str| PathBuf::from(s);
+        let before = [p("/"), p("/mnt/a"), p("/mnt/a")];
+        let now = [p("/"), p("/mnt/a"), p("/media/b c")];
+        let mut changed = super::changed_mount_points(&before, &now);
+        changed.sort();
+        assert_eq!(changed, [p("/media/b c"), p("/mnt/a")]);
+        assert!(super::changed_mount_points(&before, &before).is_empty());
+        assert_eq!(
+            super::unescape_mount_point(r"/media/b\040c"),
+            p("/media/b c")
+        );
+        assert_eq!(super::unescape_mount_point(r"/a\134b\0"), p(r"/a\b\0"));
     }
 
     #[test]

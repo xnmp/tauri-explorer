@@ -254,9 +254,9 @@ fn a_filesystems_worker_ends_once_it_watches_nothing() {
 }
 
 /// Known limit (WATCH-1 row): a directory is keyed by its canonical path
-/// when registered, so a view on a symlink that is then retargeted
-/// (`ln -sfn b link`) keeps watching the old target, though its re-reads
-/// list the new one.
+/// when registered, so a watch on a symlink that is then retargeted
+/// (`ln -sfn b link`) keeps watching the old target; the shell registers
+/// anew on F5 or a revisit (`ui_folder_changes::f5_registers_the_folders_and_open_peeks_watches_anew`).
 #[cfg(unix)]
 #[test]
 #[ignore = "known limit: a retargeted symlink keeps its old target's watch"]
@@ -338,5 +338,101 @@ fn a_view_hears_the_folder_under_an_unmounted_mount_point() {
         &mut rx,
         &dir,
         "the view, on the folder under the unmounted mount point",
+    );
+}
+
+/// A filesystem mounted over a watched folder leaves the old filesystem's
+/// native watcher: the folder registers again on the new filesystem's, so
+/// a network mount there that dies later hangs only its own registrations
+/// (DV2-R2). Run as [`a_view_hears_a_filesystem_mounted_over_its_folder`]
+/// says.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts: run inside `unshare -Urm`"]
+fn a_folder_mounted_over_leaves_its_old_filesystems_watcher() {
+    use std::os::unix::fs::MetadataExt as _;
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let (local, point) = (base.path().join("local"), base.path().join("point"));
+    std::fs::create_dir(&local).unwrap();
+    std::fs::create_dir(&point).unwrap();
+    let inode = |path: &Path| format!("ino:{:x} ", std::fs::metadata(path).unwrap().ino());
+    let local_ino = inode(&local);
+    let _local_view = NotifyWatcher.watch(&local).expect("local");
+    let (_view, mut rx) = NotifyWatcher.watch(&point).expect("point");
+    mount(&["mount", "-t", "tmpfs", "watch-test"], &point);
+    let mounted_ino = inode(&point);
+    std::thread::sleep(Duration::from_millis(800));
+    heard(
+        &mut rx,
+        &point,
+        "the view, on the filesystem mounted over its folder",
+    );
+    // The instance watching the local folder: none of its watches is on the
+    // mounted filesystem's root.
+    let mixed = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .flatten()
+        .any(|fd| {
+            let info = std::fs::read_to_string(Path::new("/proc/self/fdinfo").join(fd.file_name()))
+                .unwrap_or_default();
+            let watches: Vec<&str> = info
+                .lines()
+                .filter(|l| l.starts_with("inotify wd:"))
+                .collect();
+            let sdev = |line: &str| {
+                line.split_whitespace()
+                    .find(|w| w.starts_with("sdev:"))
+                    .map(str::to_owned)
+            };
+            let local_dev = watches
+                .iter()
+                .find(|l| l.contains(&local_ino))
+                .and_then(|l| sdev(l));
+            local_dev.is_some_and(|dev| {
+                watches
+                    .iter()
+                    .any(|l| l.contains(&mounted_ino) && sdev(l).as_ref() != Some(&dev))
+            })
+        });
+    drop((_view, rx));
+    std::thread::sleep(Duration::from_millis(300));
+    mount(&["umount"], &point);
+    assert!(
+        !mixed,
+        "the local filesystem's watcher registered the mounted root"
+    );
+}
+
+/// A mount elsewhere (a USB stick, an AppImage's FUSE mount) changes no
+/// watched folder, so no view hears anything. Run as
+/// [`a_view_hears_a_filesystem_mounted_over_its_folder`] says.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts: run inside `unshare -Urm`"]
+fn an_unrelated_mount_wakes_no_view() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let elsewhere = base.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let mut views: Vec<_> = (0..20)
+        .map(|i| {
+            let dir = base.path().join(format!("f{i}"));
+            std::fs::create_dir(&dir).unwrap();
+            NotifyWatcher.watch(&dir).expect("watch")
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(300));
+    let drain = |rx: &mut Changes| std::iter::from_fn(|| rx.try_recv().ok()).count();
+    views.iter_mut().for_each(|(_, rx)| {
+        drain(rx);
+    });
+    mount(&["mount", "-t", "tmpfs", "watch-test"], &elsewhere);
+    std::thread::sleep(Duration::from_millis(1000));
+    let heard: Vec<usize> = views.iter_mut().map(|(_, rx)| drain(rx)).collect();
+    mount(&["umount"], &elsewhere);
+    assert!(
+        heard.iter().all(|&n| n == 0),
+        "messages per unrelated view: {heard:?}"
     );
 }

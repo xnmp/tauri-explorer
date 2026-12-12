@@ -450,9 +450,10 @@ fn looks_like_google_drive(value: &str) -> bool {
 
 /// `/proc/*/mountinfo` represents whitespace and backslashes as octal escape
 /// sequences. Decode one field without corrupting a literal string such as
-/// `\\134040` (an escaped backslash followed by ordinary digits).
+/// `\\134040` (an escaped backslash followed by ordinary digits). Only the
+/// kernel's four escapes decode to ASCII, so a UTF-8 field stays lossless.
 #[cfg(target_os = "linux")]
-fn decode_mountinfo_field(field: &str) -> String {
+pub fn decode_mountinfo_field(field: &str) -> String {
     let bytes = field.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

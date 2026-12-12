@@ -691,8 +691,11 @@ export const fileCommands: Record<string, CommandHandler> = {
     const targetPath = args.targetPath as string;
     const linkPath = args.linkPath as string;
     const parentPath = parentDir(linkPath);
+    // A link resolves to its target's kind, as the backend reports it.
+    const target = mockFiles[parentDir(targetPath)]?.find((candidate) => candidate.path === targetPath);
     const entry: FileEntry = {
       ...file(basename(linkPath), linkPath, 0),
+      ...(target?.kind === "directory" ? { kind: "directory" as const } : {}),
       is_symlink: true,
       symlink_target: targetPath,
     };

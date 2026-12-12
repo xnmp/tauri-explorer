@@ -10,6 +10,7 @@
 import { operationRoots } from "$lib/domain/file-operation-selection";
 import { isWindows } from "$lib/domain/platform";
 import { TRASH_PATH } from "$lib/domain/virtual-path";
+import { symlinkName } from "$lib/domain/symlink";
 import { createDirectory, createEmptyFile, renameEntry as apiRenameEntry, deleteEntries, createSymlink as apiCreateSymlink } from "$lib/api/files";
 import { extractArchive as apiExtractArchive, compressToZip as apiCompressToZip, cancelCompress as apiCancelCompress, cancelExtract as apiCancelExtract, type ZipProgressEvent } from "$lib/api/archive";
 import { type ApiResult } from "$lib/api/common";
@@ -190,12 +191,11 @@ export function createPaneMutations(ctx: PaneMutationContext) {
     return error;
   }
 
-  async function createSymlinkForEntry(path: string): Promise<void> {
+  async function createSymlinkForEntry(target: Pick<FileEntry, "path" | "kind">): Promise<void> {
     const origin = ctx.capture();
     if (!origin.current() || !origin.path) return;
-    const name = basename(path);
-    const linkName = `${name} - Link`;
-    const linkPath = joinPath(origin.path, linkName);
+    const path = target.path;
+    const linkPath = joinPath(origin.path, symlinkName(basename(path), target.kind));
     const result = await apiCreateSymlink(path, linkPath);
     if (result.ok) {
       const { path: createdPath, entry } = result.data;

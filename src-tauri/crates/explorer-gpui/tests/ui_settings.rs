@@ -827,43 +827,6 @@ fn an_external_edit_to_settings_json_applies_live(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn legacy_gpui_state_settings_move_into_settings_json(cx: &mut TestAppContext) {
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("config");
-    fs::create_dir_all(&config).unwrap();
-    fs::write(
-        store_path(&config),
-        r#"{"settings":{"showHidden":true,"zoomLevel":120},"bookmarks":["/b"]}"#,
-    )
-    .unwrap();
-    let state = cx.update(|_| AppState::new(Some(store_path(&config))));
-    assert!(state.settings.show_hidden && state.settings.zoom_level == 120.);
-    let settings: Value =
-        serde_json::from_slice(&fs::read(config.join("settings.json")).unwrap()).unwrap();
-    assert_eq!(settings["showHidden"], Value::Bool(true));
-    let store = fs::read_to_string(store_path(&config)).unwrap();
-    assert!(!store.contains("showHidden"), "moved, not copied: {store}");
-    assert!(store.contains("/b"), "bookmarks kept");
-
-    // With a settings.json that cannot be read, nothing moves and nothing
-    // is lost: the old settings stay until the file is usable.
-    let other = dir.path().join("other");
-    fs::create_dir_all(&other).unwrap();
-    fs::write(store_path(&other), r#"{"settings":{"showHidden":true}}"#).unwrap();
-    fs::write(other.join("settings.json"), "{broken").unwrap();
-    cx.update(|_| AppState::new(Some(store_path(&other))));
-    assert_eq!(
-        fs::read_to_string(other.join("settings.json")).unwrap(),
-        "{broken"
-    );
-    let store = fs::read_to_string(store_path(&other)).unwrap();
-    assert!(
-        store.contains("showHidden"),
-        "legacy settings kept: {store}"
-    );
-}
-
 /// The WebView's settings open at its first section, AI (language
 /// models); the parity report found GPUI opening at Appearance. Without a
 /// text service (this fixture's state refuses one) the editor says so and

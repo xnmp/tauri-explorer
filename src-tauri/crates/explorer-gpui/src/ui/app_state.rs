@@ -12,7 +12,7 @@ use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
 use crate::model::git_graph_ops::UndoLedger;
-use crate::model::settings_file::{self, Legacy, SettingsFile, SharedSettingsFile};
+use crate::model::settings_file::{self, SettingsFile, SharedSettingsFile};
 use crate::model::store::Store;
 use crate::model::watch::{DirWatcher, NotifyWatcher};
 
@@ -474,41 +474,12 @@ impl AppState {
         let saved_to = store_path.clone().filter(|_| persist);
         // An in-memory profile is a fresh one: the keybinding ledger pins
         // nothing there.
-        let mut store = opened.map(|o| o.store).unwrap_or_default();
+        let store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;
-        let mut settings_error = None;
         if let Some(store_path) = &store_path {
             let path = store_path.with_file_name(settings_file::FILE_NAME);
-            let (mut file, mut loaded, legacy) =
-                SettingsFile::load(path, store.legacy_settings.as_ref());
-            // The old settings move to settings.json once; keep them while
-            // that write fails or the file is unusable. A file another writer
-            // created meanwhile keeps its keys, and they are adopted.
-            let migrated = match legacy {
-                Legacy::Obsolete => true,
-                Legacy::Pending => match file.promote(&loaded) {
-                    Ok(promoted) => {
-                        loaded = promoted;
-                        true
-                    }
-                    Err(e) => {
-                        // Pending, fill-only, for the next save or retry
-                        // (armed by the first reload of the config watch).
-                        eprintln!("explorer-gpui: settings not moved: {e}");
-                        settings_error = Some(e);
-                        false
-                    }
-                },
-                Legacy::Keep => false,
-            };
-            if let (true, Some(saved_to)) = (migrated, &saved_to) {
-                if store.legacy_settings.take().is_some() {
-                    if let Err(e) = store.save(saved_to) {
-                        eprintln!("explorer-gpui: failed to save state: {e}");
-                    }
-                }
-            }
+            let (file, loaded) = SettingsFile::load(path);
             settings = loaded;
             settings_file = Some(SharedSettingsFile::new(file));
         }
@@ -546,7 +517,7 @@ impl AppState {
             settings_file,
             settings_generation: 0,
             settings_write: SoonWrite::default(),
-            settings_error,
+            settings_error: None,
             store,
             store_path: saved_to,
             store_notice,
@@ -1624,7 +1595,6 @@ impl AppState {
 
     /// Changes the recent files and folder frecency (`model::history`): the
     /// view changes now, and the shared history follows off the UI thread.
-    /// Until that history is reached, `gpui-state.json` keeps the view.
     /// Returns whether any op made a change to send (a prune of paths the
     /// history does not hold makes none).
     pub fn update_history(
@@ -1634,8 +1604,6 @@ impl AppState {
         let now = Self::now_ms();
         let state = cx.global_mut::<AppState>();
         let shared = state.history.is_some();
-        let seed = (shared && !state.history_link.connected())
-            .then(|| crate::model::history::Lists::of(&state.store));
         let mut sent = false;
         let mut made = false;
         for op in ops {
@@ -1643,17 +1611,12 @@ impl AppState {
                 made = true;
                 if shared {
                     state.history_link.push(crate::model::history::Job {
-                        seed: seed.clone(),
-                        seed_at: now,
                         mutation: Some(mutation),
                         done: None,
                     });
                     sent = true;
                 }
             }
-        }
-        if !state.history_link.connected() {
-            Self::schedule_session_write(cx);
         }
         if sent {
             Self::run_history(cx);
@@ -1668,11 +1631,7 @@ impl AppState {
         let (tx, rx) = futures::channel::oneshot::channel();
         let state = cx.global_mut::<AppState>();
         if state.history.is_some() {
-            let seed = (!state.history_link.connected())
-                .then(|| crate::model::history::Lists::of(&state.store));
             state.history_link.push(crate::model::history::Job {
-                seed,
-                seed_at: Self::now_ms(),
                 mutation: None,
                 done: Some(tx),
             });
@@ -1692,17 +1651,11 @@ impl AppState {
         let Some(job) = state.history_link.take_next() else {
             return;
         };
-        let crate::model::history::Job {
-            seed,
-            seed_at,
-            mutation,
-            done,
-        } = job;
-        let seed_sent = seed.as_ref().map(|lists| lists.seed(seed_at - 1));
-        let task = Self::spawn_blocking(cx, move || access(seed_sent, mutation));
+        let crate::model::history::Job { mutation, done } = job;
+        let task = Self::spawn_blocking(cx, move || access(mutation));
         cx.spawn(async move |cx| {
             let reply = task.await;
-            cx.update(|cx| Self::history_landed(cx, reply, seed, done));
+            cx.update(|cx| Self::history_landed(cx, reply, done));
         })
         .detach();
     }
@@ -1710,23 +1663,18 @@ impl AppState {
     fn history_landed(
         cx: &mut App,
         reply: Result<explorer_platform::shared_history::model::Snapshot, String>,
-        seed: Option<crate::model::history::Lists>,
         done: Option<futures::channel::oneshot::Sender<bool>>,
     ) {
         use crate::model::history::{Landed, Lists};
         let state = cx.global_mut::<AppState>();
-        let landed = state.history_link.landed(reply.is_ok(), seed);
+        let landed = state.history_link.landed(reply.is_ok());
         let mut changed = false;
         match (landed, reply) {
             (Landed::Failed { report: true }, Err(e)) => {
                 log::warn!("shared history unavailable, recents stay in this session: {e}");
             }
-            (Landed::Show { hand_over }, Ok(snapshot)) => {
-                state.store.handed_over = state.store.handed_over.take().or(hand_over);
+            (Landed::Show, Ok(snapshot)) => {
                 changed = Lists::from_snapshot(snapshot).show_in(&mut state.store);
-            }
-            (Landed::Superseded { hand_over }, _) => {
-                state.store.handed_over = state.store.handed_over.take().or(hand_over);
             }
             _ => {}
         }

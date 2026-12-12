@@ -6,11 +6,8 @@
 //! config directory (`tauri-explorer/gpui-state.json`). Recent files and
 //! folder frecency are the shared SQLite history both shells use
 //! (`model::history`, PICK2-R2): `recent` and `frecency` here are this
-//! process's view of it, and the file copy of them is what this shell
-//! handed the database as its one-time seed (it is written only until the
-//! database is first reached, see [`Store::handed_over`]). Settings are not
-//! here: both shells share `settings.json` (`model/settings_file.rs`); an
-//! old file's `settings` object only seeds a missing `settings.json`.
+//! process's view of it, never written to the file. Settings are not here:
+//! both shells share `settings.json` (`model/settings_file.rs`).
 
 use std::path::{Path, PathBuf};
 
@@ -61,15 +58,16 @@ pub struct RecentEntry {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Store {
-    /// Settings persisted here before `settings.json` was shared; read once
-    /// to seed a missing `settings.json`, then dropped.
-    #[serde(rename = "settings", skip_serializing_if = "Option::is_none")]
-    pub legacy_settings: Option<serde_json::Value>,
     pub bookmarks: Vec<String>,
     /// System bookmark rows the user removed ("Downloads", …).
     pub hidden_system_folders: Vec<String>,
+    /// The shared history's folder frecency (`model::history`): it owns
+    /// them, so the file does not keep them.
+    #[serde(skip)]
     pub frecency: Vec<FrecencyEntry>,
-    /// Opened files and visited folders, newest first.
+    /// Opened files and visited folders, newest first; the shared
+    /// history's, as `frecency`.
+    #[serde(skip)]
     pub recent: Vec<RecentEntry>,
     /// The command palette's command history (`command-frecency`, a
     /// `localStorage` key in the WebView, so per shell: PICK2-R1), in its
@@ -116,14 +114,6 @@ pub struct Store {
     /// so a save here does not drop them.
     #[serde(flatten)]
     pub unknown: serde_json::Map<String, serde_json::Value>,
-    /// The recent and frecency lists this process seeded the shared history
-    /// with, once it reached the database (`model::history`). From then on
-    /// the file keeps these instead of the live view: the database owns the
-    /// history, and an older build, or a lost database, still finds what the
-    /// file held at the hand-over. `None` while the database is unreached
-    /// (the file mirrors the view, so the history survives a restart).
-    #[serde(skip)]
-    pub handed_over: Option<crate::model::history::Lists>,
 }
 
 /// The keybinding ledger's stamp file beside `gpui-state.json`
@@ -360,11 +350,8 @@ impl Store {
     /// build (a day of unreleased branch builds) reads as fresh and takes
     /// the new defaults. A file that cannot be read or parsed counts too, as does
     /// a copy set aside as corrupt, which covers another process's
-    /// set-aside in flight (macOS and Windows run no single instance). The stamp is the higher of the
-    /// stamp file ([`KEYBINDINGS_VERSION_FILE`]) and a `keybindingsVersion`
-    /// field that bc1e7fcee builds wrote into `gpui-state.json` (either
-    /// proves the profile was migrated that far; stamps are never lowered);
-    /// that field is then moved to the stamp file and dropped. Changed
+    /// set-aside in flight (macOS and Windows run no single instance). The
+    /// stamp lives in its own file ([`KEYBINDINGS_VERSION_FILE`]). Changed
     /// overrides are written at once, then the stamp (in that order, so a
     /// crash between the two only repeats an idempotent migration), when
     /// this session may write: the ledger runs once, as `loadUserShortcuts`
@@ -382,19 +369,17 @@ impl Store {
                 crate::model::atomic_file::was_set_aside(path),
             ),
             Ok(bytes) => match serde_json::from_slice::<Store>(&bytes) {
-                Ok(store) => (Opened::fresh(store.capped()), holds_keybindings(&bytes)),
+                Ok(store) => (Opened::fresh(store), holds_keybindings(&bytes)),
                 Err(e) => (Opened::corrupt(path, now_ms, e.to_string()), true),
             },
         };
         let stamp_path = keybindings_version_path(path);
         let on_file = read_keybindings_version(&stamp_path);
-        let in_store = opened.store.unknown.remove("keybindingsVersion");
-        let stored = on_file.max(keybinding_migration::stored_version(in_store.as_ref()));
-        let migration = keybinding_migration::migrate(&opened.store.keybindings, stored, existed);
+        let migration = keybinding_migration::migrate(&opened.store.keybindings, on_file, existed);
         let pinned = migration.bindings != opened.store.keybindings;
         opened.store.keybindings = migration.bindings;
         opened.keybindings_version = migration.version;
-        if opened.persist && (pinned || in_store.is_some()) {
+        if opened.persist && pinned {
             if let Err(e) = opened.store.save(path) {
                 log::warn!("{} could not be saved: {e}", path.display());
                 return opened;
@@ -409,23 +394,14 @@ impl Store {
         opened
     }
 
-    fn capped(mut self) -> Self {
-        self.frecency.truncate(MAX_FRECENCY_ENTRIES);
-        self.recent.truncate(MAX_RECENT_ENTRIES);
-        self
-    }
-
     /// Reads the file as it is, tolerating a missing or malformed one
     /// (defaults instead) and changing nothing on disk. The app opens its
     /// store with [`Store::open`]; this is for reading a snapshot back.
     pub fn load(path: &Path) -> Self {
-        let mut store: Store = std::fs::read(path)
+        std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
-        store.frecency.truncate(MAX_FRECENCY_ENTRIES);
-        store.recent.truncate(MAX_RECENT_ENTRIES);
-        store
+            .unwrap_or_default()
     }
 
     /// Atomic write (temp file + rename).
@@ -435,16 +411,7 @@ impl Store {
 
     /// The file's contents for this state.
     pub fn to_bytes(&self) -> std::io::Result<Vec<u8>> {
-        let written = match &self.handed_over {
-            None => serde_json::to_vec_pretty(self),
-            Some(lists) => serde_json::to_vec_pretty(&Store {
-                recent: lists.recent.clone(),
-                frecency: lists.frecency.clone(),
-                handed_over: None,
-                ..self.clone()
-            }),
-        };
-        written.map_err(std::io::Error::other)
+        serde_json::to_vec_pretty(self).map_err(std::io::Error::other)
     }
 
     pub fn is_bookmarked(&self, path: &str) -> bool {
@@ -1142,22 +1109,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_settings_are_read_but_not_written_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json");
-        std::fs::write(&path, br#"{"settings":{"showHidden":true},"bookmarks":[]}"#).unwrap();
-        let mut loaded = Store::load(&path);
-        assert_eq!(
-            loaded.legacy_settings,
-            Some(serde_json::json!({"showHidden": true}))
-        );
-        loaded.legacy_settings = None;
-        loaded.save(&path).unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(!text.contains("settings"), "{text}");
-    }
-
-    #[test]
     fn system_rows_and_bookmarks() {
         let mut s = Store::default();
         s.hidden_system_folders.push("Music".into());
@@ -1469,40 +1420,6 @@ mod tests {
                 Some("Ctrl+B")
             );
             assert_eq!(file(&p)["keybindings"], json!({}), "nothing pinned");
-        }
-
-        /// bc1e7fcee builds kept the stamp inside `gpui-state.json`. The
-        /// higher of that and the stamp file counts (stamps are never
-        /// lowered); the field then moves to the stamp file, so a later
-        /// save by an older build cannot lose it.
-        #[test]
-        fn a_stamp_inside_the_state_file_moves_to_the_stamp_file() {
-            for file_stamp in [None, Some("0")] {
-                let p = profile(Some(r#"{"keybindings":{},"keybindingsVersion":1}"#));
-                if let Some(text) = file_stamp {
-                    set_stamp(&p, text);
-                }
-                let store = launch(&p);
-                assert_eq!(
-                    shortcut(&store, CommandId::ToggleSidebar).as_deref(),
-                    Some("Ctrl+B"),
-                    "{file_stamp:?}"
-                );
-                assert_eq!(stamp(&p), Some(json!(1)));
-                assert_eq!(file(&p).get("keybindingsVersion"), None);
-                std::fs::write(&p.path, r#"{"keybindings":{}}"#).unwrap();
-                assert_eq!(
-                    shortcut(&launch(&p), CommandId::ToggleSidebar).as_deref(),
-                    Some("Ctrl+B")
-                );
-            }
-            // A stamp file ahead of the field wins.
-            let p = profile(Some(r#"{"keybindings":{},"keybindingsVersion":0}"#));
-            set_stamp(&p, "1");
-            assert_eq!(
-                shortcut(&launch(&p), CommandId::ToggleSidebar).as_deref(),
-                Some("Ctrl+B")
-            );
         }
 
         /// Fields a newer build writes survive a save by this one.

@@ -294,17 +294,6 @@ fn stamp(changes: &mut ConfigChanges, file: &Map<String, Value>, current: &Setti
     adopt("settingsVersion", Value::from(CURRENT_SETTINGS_VERSION));
 }
 
-/// What to do with the settings an older build kept in `gpui-state.json`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Legacy {
-    /// `settings.json` is authoritative (or there was nothing to move).
-    Obsolete,
-    /// They seeded a missing `settings.json`; drop them once that is saved.
-    Pending,
-    /// `settings.json` exists but cannot be used: keep them until it can.
-    Keep,
-}
-
 /// The settings file and what this shell last agreed with it on.
 #[derive(Debug, Clone)]
 pub struct SettingsFile {
@@ -316,21 +305,15 @@ pub struct SettingsFile {
     /// included: with this shell's changes applied it is the merge's `seed`,
     /// which recreates a missing or blank file whole.
     known: Map<String, Value>,
-    /// The legacy settings ([`Legacy::Pending`]) have not reached the file:
-    /// saves send them fill-only, so a file another writer created keeps
-    /// its keys, until one lands.
-    promoting: bool,
     /// A Reset All the file refused: saves send every `DEFAULT_SETTINGS`
     /// key, as the reset would have, until one lands.
     reset_pending: bool,
 }
 
 impl SettingsFile {
-    /// Loads `path`. When the file is missing, `legacy` (the `settings`
-    /// object of this shell's old `gpui-state.json`) seeds it: the result
-    /// carries those values and [`Self::promote`] writes them. Returns
-    /// the settings and what to do with `legacy`.
-    pub fn load(path: PathBuf, legacy: Option<&Value>) -> (Self, Settings, Legacy) {
+    /// Loads `path`: its settings, or the defaults when it is missing or
+    /// unusable (a save then recreates or refuses it).
+    pub fn load(path: PathBuf) -> (Self, Settings) {
         match read_object(&path) {
             Ok(map) => {
                 let settings = settings_from(&map);
@@ -338,39 +321,21 @@ impl SettingsFile {
                     path,
                     baseline: settings.clone(),
                     known: map,
-                    promoting: false,
                     reset_pending: false,
                 };
-                (file, settings, Legacy::Obsolete)
+                (file, settings)
             }
             Err(e) => {
-                let seeded = match (&e, legacy) {
-                    // This shell's own old state never went through the
-                    // WebView's whole-object saves that v1 repairs: its
-                    // `tabTitleGitRoot` is a real choice.
-                    (ReadError::Missing, Some(Value::Object(old))) => {
-                        let mut old = old.clone();
-                        old.entry("settingsVersion").or_insert(Value::from(1));
-                        Some(settings_from(&old))
-                    }
-                    _ => None,
-                };
                 if !matches!(e, ReadError::Missing) {
                     eprintln!("explorer-gpui: {}: {e}; using defaults", path.display());
                 }
-                let fate = match (&e, &seeded) {
-                    (ReadError::Missing, Some(s)) if *s != Settings::default() => Legacy::Pending,
-                    (ReadError::Missing, _) => Legacy::Obsolete,
-                    _ => Legacy::Keep,
-                };
                 let file = Self {
                     path,
                     baseline: Settings::default(),
                     known: Map::new(),
-                    promoting: fate == Legacy::Pending,
                     reset_pending: false,
                 };
-                (file, seeded.unwrap_or_default(), fate)
+                (file, Settings::default())
             }
         }
     }
@@ -423,28 +388,10 @@ impl SettingsFile {
             }
         }
         stamp(&mut changes, &file, current);
-        if self.promoting {
-            changes.fill.extend(std::mem::take(&mut changes.set));
-            changes.remove.clear();
-        }
         self.merge(changes)?;
         self.baseline = current.clone();
-        self.promoting = false;
         self.reset_pending = false;
         Ok(())
-    }
-
-    /// Moves the settings an older build kept in `gpui-state.json`
-    /// ([`Legacy::Pending`]) into the missing `settings.json`, as the WebView
-    /// promotes its localStorage cache: fill-only, so a file another writer
-    /// created since [`Self::load`] keeps its keys. Returns the settings the
-    /// file holds afterwards, which the shell adopts.
-    /// A failed move stays pending, fill-only, for the next save.
-    pub fn promote(&mut self, legacy: &Settings) -> Result<Settings, String> {
-        self.save(legacy)?;
-        let settings = settings_from(&self.known);
-        self.baseline = settings.clone();
-        Ok(settings)
     }
 
     /// Reset All Settings as the WebView's `reset()` leaves the file: every
@@ -484,16 +431,7 @@ impl SettingsFile {
         let mut map = read_file(&self.path).ok()??;
         let on_disk = settings_from(&map);
         self.known = map.clone();
-        if self.promoting {
-            // A file another writer created: its keys win, the legacy
-            // settings only fill its gaps (and stay pending for those).
-            let changes = key_changes(&map, &object_of(&self.baseline), &object_of(current));
-            for (key, value) in changes.set {
-                map.entry(key).or_insert(value);
-            }
-        } else {
-            merge_changes(&mut map, &object_of(&self.baseline), &object_of(current));
-        }
+        merge_changes(&mut map, &object_of(&self.baseline), &object_of(current));
         let merged = settings_from(&map);
         self.baseline = on_disk;
         Some((merged != *current).then_some(merged))
@@ -501,7 +439,7 @@ impl SettingsFile {
 
     /// Whether `current` holds changes the file does not have yet.
     pub fn pending(&self, current: &Settings) -> bool {
-        *current != self.baseline || self.promoting || self.reset_pending
+        *current != self.baseline || self.reset_pending
     }
 }
 
@@ -631,7 +569,7 @@ mod tests {
     fn a_stale_shared_save_never_lands_over_a_reload() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
-        let (file, loaded, _) = SettingsFile::load(path.clone(), None);
+        let (file, loaded) = SettingsFile::load(path.clone());
         let shared = SharedSettingsFile::new(file);
         let stale = Settings {
             show_hidden: true,
@@ -739,8 +677,7 @@ mod tests {
                 "previewFontSize": 14
             }),
         );
-        let (mut file, settings, legacy) = SettingsFile::load(path.clone(), None);
-        assert_eq!(legacy, Legacy::Obsolete);
+        let (mut file, settings) = SettingsFile::load(path.clone());
         assert!(settings.show_hidden, "valid keys load");
         assert_eq!(
             settings.zoom_level, 100.,
@@ -796,7 +733,7 @@ mod tests {
                 "foreignMap": {"x": 1}
             }),
         );
-        let (mut file, settings, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, settings) = SettingsFile::load(path.clone());
         assert_eq!(
             settings.terminal_shortcuts.len(),
             2,
@@ -833,7 +770,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         write(&path, json!({"showHidden": false, "theme": "light"}));
-        let (mut file, settings, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, settings) = SettingsFile::load(path.clone());
         // The WebView changes the theme while this shell runs.
         write(&path, json!({"showHidden": false, "theme": "gruvbox"}));
         let mut next = settings.clone();
@@ -863,9 +800,8 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
         for bad in [&b"{not json"[..], b"[1,2]", b"\"text\""] {
             std::fs::write(&path, bad).unwrap();
-            let (mut file, settings, legacy) = SettingsFile::load(path.clone(), None);
+            let (mut file, settings) = SettingsFile::load(path.clone());
             assert_eq!(settings, Settings::default());
-            assert_eq!(legacy, Legacy::Keep, "old settings are not dropped");
             let mut next = settings.clone();
             next.show_hidden = true;
             assert!(file.save(&next).is_err());
@@ -891,36 +827,13 @@ mod tests {
         }
         let huge = vec![b' '; (MAX_BYTES + 1) as usize];
         std::fs::write(&path, &huge).unwrap();
-        let (mut file, _, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, _) = SettingsFile::load(path.clone());
         let next = Settings {
             show_hidden: true,
             ..Settings::default()
         };
         assert!(file.save(&next).is_err());
         assert_eq!(std::fs::metadata(&path).unwrap().len(), MAX_BYTES + 1);
-    }
-
-    /// The legacy move is fill-only, as the WebView promotes its cache: a
-    /// `settings.json` another writer created after this shell found none
-    /// keeps its keys, and the shell adopts them.
-    #[test]
-    fn a_legacy_move_never_overwrites_a_file_created_meanwhile() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(FILE_NAME);
-        let legacy = json!({"showHidden": true, "theme": "dark"});
-        let (mut file, settings, fate) = SettingsFile::load(path.clone(), Some(&legacy));
-        assert_eq!(fate, Legacy::Pending);
-        // The WebView creates the file before the move lands.
-        webview_merge(&path, json!({"theme": "nord", "settingsVersion": 3}));
-        let adopted = file.promote(&settings).unwrap();
-        let on_disk = read(&path);
-        assert_eq!(on_disk["theme"], json!("nord"), "its key wins");
-        assert_eq!(on_disk["showHidden"], json!(true), "a gap is filled");
-        assert_eq!(
-            (adopted.theme.as_str(), adopted.show_hidden),
-            ("nord", true)
-        );
-        assert!(!file.pending(&adopted));
     }
 
     /// The WebView's merge (`merge_config_file` → `config_merge`), setting
@@ -951,7 +864,7 @@ mod tests {
             &path,
             json!({"settingsVersion": 3, "navBarButtons": {"back": true, "extra": 1}, "old": 1}),
         );
-        let (mut file, mut live, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, mut live) = SettingsFile::load(path.clone());
         webview_merge(&path, json!({"theme": "gruvbox", "webviewOnly": {"a": 1}}));
         live.show_hidden = true;
         file.save(&live).unwrap();
@@ -1008,7 +921,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         write(&path, json!({"settingsVersion": 3}));
-        let (mut file, live, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, live) = SettingsFile::load(path.clone());
         // The WebView's merge, mid-flight: it holds the lock and has read
         // the file.
         let lock = std::fs::OpenOptions::new()
@@ -1058,7 +971,7 @@ mod tests {
         });
         for gone in ["deleted", "blank"] {
             write(&path, original.clone());
-            let (mut file, mut live, _) = SettingsFile::load(path.clone(), None);
+            let (mut file, mut live) = SettingsFile::load(path.clone());
             if gone == "deleted" {
                 std::fs::remove_file(&path).unwrap();
             } else {
@@ -1083,7 +996,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         write(&path, json!({"settingsVersion": 3, "theme": "nord"}));
-        let (mut file, mut live, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, mut live) = SettingsFile::load(path.clone());
         std::fs::write(&path, b"{broken").unwrap();
         live.show_hidden = true;
         let refused = file.save(&live).unwrap_err();
@@ -1100,37 +1013,6 @@ mod tests {
         );
     }
 
-    /// Review F3: a legacy move the file refused stays pending and
-    /// fill-only: when another writer then creates the file, its keys win
-    /// over the legacy values, in memory and on disk, and the gaps land.
-    #[test]
-    fn a_failed_legacy_move_stays_fill_only_until_it_lands() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(FILE_NAME);
-        let legacy = json!({"showHidden": true, "theme": "dark"});
-        let (mut file, live, fate) = SettingsFile::load(path.clone(), Some(&legacy));
-        assert_eq!(fate, Legacy::Pending);
-        // The merge cannot take its lock: the move fails.
-        let lock = dir.path().join(config_merge::LOCK_FILE_NAME);
-        std::fs::create_dir(&lock).unwrap();
-        assert!(file.promote(&live).is_err());
-        assert!(file.pending(&live));
-        std::fs::remove_dir(&lock).unwrap();
-        webview_merge(&path, json!({"theme": "nord", "settingsVersion": 3}));
-        let adopted = file.reload(&live).expect("the new file is adopted");
-        assert_eq!(
-            (adopted.theme.as_str(), adopted.show_hidden),
-            ("nord", true)
-        );
-        file.save(&adopted).unwrap();
-        let on_disk = read(&path);
-        assert_eq!(
-            (&on_disk["theme"], &on_disk["showHidden"]),
-            (&json!("nord"), &json!(true))
-        );
-        assert!(!file.pending(&adopted));
-    }
-
     /// Review F4: a Reset All the file refused stays a full reset: once the
     /// file is usable, the retry writes every default key, a value another
     /// writer set meanwhile included, not just the keys that differ here.
@@ -1139,7 +1021,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         write(&path, json!({"settingsVersion": 3, "showHidden": true}));
-        let (mut file, live, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, live) = SettingsFile::load(path.clone());
         std::fs::write(&path, b"{broken").unwrap();
         assert!(file.reset().is_err());
         let reset = reset_settings(&live);
@@ -1172,7 +1054,7 @@ mod tests {
         object.insert("sidebarWidth".into(), json!(300));
         let text = format!("\u{feff}{}", Value::Object(object));
         std::fs::write(&path, text.as_bytes()).unwrap();
-        let (mut file, live, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, live) = SettingsFile::load(path.clone());
         assert_eq!(live.sidebar_width, 300.0);
         let reset = file.reset().unwrap();
         assert_eq!(reset.sidebar_width, 300.0, "the shell keeps it");
@@ -1184,11 +1066,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
         std::fs::write(&path, b"  \n").unwrap();
-        let (mut file, settings, legacy) = SettingsFile::load(path.clone(), None);
-        assert_eq!(
-            (settings.clone(), legacy),
-            (Settings::default(), Legacy::Obsolete)
-        );
+        let (mut file, settings) = SettingsFile::load(path.clone());
+        assert_eq!(settings, Settings::default());
         let next = Settings {
             show_hidden: true,
             ..settings
@@ -1213,7 +1092,7 @@ mod tests {
         let path = dir.path().join(FILE_NAME);
         write(&path, json!({"pluginApiKey": "secret"}));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let (mut file, settings, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, settings) = SettingsFile::load(path.clone());
         let next = Settings {
             show_hidden: true,
             ..settings
@@ -1239,45 +1118,37 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_file_is_seeded_from_legacy_state_and_created_on_save() {
+    fn a_missing_file_loads_the_defaults_and_is_created_on_save() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested").join(FILE_NAME);
-        let legacy = json!({"showHidden": true, "theme": "dark", "zoomLevel": 9999});
-        let (mut file, settings, fate) = SettingsFile::load(path.clone(), Some(&legacy));
-        assert_eq!(fate, Legacy::Pending);
-        assert!(settings.show_hidden);
-        assert_eq!(
-            settings.zoom_level, 100.,
-            "an out-of-range legacy number keeps its default"
-        );
-        assert_eq!(file.promote(&settings).unwrap(), settings);
-        let on_disk = read(&path);
-        assert_eq!(on_disk["theme"], json!("dark"));
-        assert_eq!(on_disk.get("zoomLevel"), None, "the default is not written");
-        assert!(!file.pending(&settings));
-        // With no legacy state there is nothing to seed.
-        let other = dir.path().join("other.json");
-        let (_, s, fate) = SettingsFile::load(other.clone(), None);
-        assert_eq!(s, Settings::default());
-        assert!(fate == Legacy::Obsolete && !other.exists());
+        let (mut file, settings) = SettingsFile::load(path.clone());
+        assert_eq!(settings, Settings::default());
+        assert!(!path.exists(), "loading creates nothing");
+        let next = Settings {
+            show_hidden: true,
+            ..settings
+        };
+        file.save(&next).unwrap();
+        assert_eq!(read(&path)["showHidden"], json!(true));
+        assert!(!file.pending(&next));
     }
 
     #[test]
     fn preview_settings_persist_and_malformed_values_are_repaired() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
-        let (mut file, mut s, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, mut s) = SettingsFile::load(path.clone());
         assert!(!s.show_preview_pane && s.show_preview_info);
         s.show_preview_pane = true;
         s.preview_pane_position = "bottom".into();
         s.preview_pane_height = 333.0;
         file.save(&s).unwrap();
-        assert_eq!(SettingsFile::load(path.clone(), None).1, s);
+        assert_eq!(SettingsFile::load(path.clone()).1, s);
         write(
             &path,
             json!({"previewPanePosition":"sideways","previewPaneWidth":5000,"previewPaneHeight":0,"previewFontSize":-3}),
         );
-        let repaired = SettingsFile::load(path, None).1;
+        let repaired = SettingsFile::load(path).1;
         assert_eq!(
             repaired.dock_mode(),
             crate::domain::preview::DockMode::Right
@@ -1361,7 +1232,7 @@ mod tests {
         });
         write(&path, original.clone());
         let before = std::fs::read(&path).unwrap();
-        let (mut file, loaded, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, loaded) = SettingsFile::load(path.clone());
         assert_eq!(loaded.list_view_columns, 0, "the shell uses the default");
         assert_eq!(
             std::fs::read(&path).unwrap(),
@@ -1418,7 +1289,7 @@ mod tests {
             "customExtra": {"kept": 1}, "settingsVersion": 3
         });
         write(&path, before.clone());
-        let (mut file, _, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, _) = SettingsFile::load(path.clone());
         let settings = file.reset().unwrap();
         let after = read(&path);
         // The WebView's result, from its DEFAULT_SETTINGS.
@@ -1457,7 +1328,7 @@ mod tests {
         use crate::domain::settings::{stored_version, CURRENT_SETTINGS_VERSION};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE_NAME);
-        let (mut file, s, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, s) = SettingsFile::load(path.clone());
         file.save(&Settings {
             tab_title_git_root: false,
             ..s
@@ -1470,21 +1341,11 @@ mod tests {
             CURRENT_SETTINGS_VERSION,
             "the WebView will not migrate it"
         );
-        assert!(!SettingsFile::load(path.clone(), None).1.tab_title_git_root);
-
-        // Seeded from this shell's old state: its choice is kept and stamped.
-        let seeded = dir.path().join("seeded").join(FILE_NAME);
-        let legacy = json!({"tabTitleGitRoot": false});
-        let (mut file, s, _) = SettingsFile::load(seeded.clone(), Some(&legacy));
-        assert!(!s.tab_title_git_root);
-        file.save(&s).unwrap();
-        let on_disk = read(&seeded);
-        assert_eq!(on_disk["tabTitleGitRoot"], json!(false));
-        assert_eq!(on_disk["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
+        assert!(!SettingsFile::load(path.clone()).1.tab_title_git_root);
 
         // An unstamped WebView file reads as migrated, and is written so.
         write(&path, json!({"tabTitleGitRoot": false}));
-        let (mut file, s, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, s) = SettingsFile::load(path.clone());
         assert!(s.tab_title_git_root, "v1 resets it, as in the WebView");
         file.save(&Settings {
             show_hidden: true,
@@ -1496,7 +1357,7 @@ mod tests {
         assert_eq!(on_disk["settingsVersion"], json!(CURRENT_SETTINGS_VERSION));
         // A newer stamp is never lowered.
         write(&path, json!({"settingsVersion": 9}));
-        let (mut file, s, _) = SettingsFile::load(path.clone(), None);
+        let (mut file, s) = SettingsFile::load(path.clone());
         file.save(&Settings {
             show_hidden: !s.show_hidden,
             ..s
@@ -1513,7 +1374,7 @@ mod tests {
         let link = dir.path().join(FILE_NAME);
         write(&target, json!({"terminalApp": "foot"}));
         std::os::unix::fs::symlink("managed-settings.json", &link).unwrap();
-        let (mut file, settings, _) = SettingsFile::load(link.clone(), None);
+        let (mut file, settings) = SettingsFile::load(link.clone());
         let next = Settings {
             show_hidden: true,
             ..settings
@@ -1560,7 +1421,7 @@ mod tests {
         );
         let link = config.join(FILE_NAME);
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        let (mut file, live, _) = SettingsFile::load(link.clone(), None);
+        let (mut file, live) = SettingsFile::load(link.clone());
         webview_merge(&link, json!({"theme": "nord"}));
         file.save(&Settings {
             show_hidden: true,

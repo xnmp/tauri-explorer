@@ -482,9 +482,9 @@ pub struct PaneView {
     file_menu: Option<(Entity<FileMenu>, Point<Pixels>, Subscription)>,
     /// The keyboard cursor's row as last painted, for Shift+F10.
     cursor_row: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The list's bounds as last painted, in window pixels (a placeholder
-    /// 800x600 before the first paint). Layout math is in design pixels:
-    /// read its size through `design_viewport`.
+    /// The list's bounds as this frame lays it out, in window pixels
+    /// (`render_body`). Layout math is in design pixels: read its size
+    /// through `design_viewport`.
     list_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// The Recycle Bin's list box (`bin-body`), as last laid out.
     bin_list: Rc<Cell<Bounds<Pixels>>>,
@@ -554,19 +554,6 @@ impl BoxLook {
             .shadow(self.shadows)
             .text_size(self.text.0)
             .text_color(self.text.1)
-    }
-}
-
-/// Where a pane's list was as it last painted (window px,
-/// `PaneView::measures`).
-#[derive(Clone, Copy)]
-pub(crate) struct Measures(Bounds<Pixels>);
-
-impl Measures {
-    /// The same, `by` less tall: a list whose pane lost that much height
-    /// above it.
-    pub(crate) fn shorten(&mut self, by: Pixels) {
-        self.0.size.height = (self.0.size.height - by).max(px(0.));
     }
 }
 
@@ -743,10 +730,7 @@ impl PaneView {
             marquee: marquee::PaneMarquee::default(),
             file_menu: None,
             cursor_row: Rc::default(),
-            list_bounds: Rc::new(Cell::new(Bounds {
-                origin: Point::default(),
-                size: size(px(800.), px(600.)),
-            })),
+            list_bounds: Rc::default(),
             bin_list: Rc::default(),
             repo_root: None,
             bin: RecycleBin::default(),
@@ -775,12 +759,16 @@ impl PaneView {
             .tile_layout_at(self.wanted_tile_size(cx))
     }
 
-    /// The size the listed folder's tiles show at (`folderTileSize`).
+    /// The size the listed folder's tiles show at (`folderTileSize`): the
+    /// folder drawn, so the old folder keeps its size until the next one's
+    /// listing lands (USER-5b).
     pub fn wanted_tile_size(&self, cx: &App) -> crate::domain::thumbnails::ThumbnailSize {
         let state = AppState::get(cx);
-        state
-            .folder_views
-            .tile_size(self.state.path(), state.settings.thumbnail_size())
+        let listed = self.state.listing().map(|l| l.path_wire());
+        state.folder_views.tile_size(
+            listed.unwrap_or(self.state.path()),
+            state.settings.thumbnail_size(),
+        )
     }
 
     /// Loads a deferred pane on first activation; a no-op once loaded.
@@ -3326,24 +3314,8 @@ impl PaneView {
             })
     }
 
-    /// Where this pane's list was as it last painted (`assume_measures`).
-    pub(crate) fn measures(&self) -> Measures {
-        Measures(self.list_bounds.get())
-    }
-
-    /// What this pane's first frame lays out from, before it has painted
-    /// and measured its own: a new tab's pane takes the place of the pane
-    /// it opened from, so it starts from the list that pane measured. The
-    /// build's placeholder size drew one frame of the Tiles grid with
-    /// fewer, wider columns (USER-2). Its first paint measures its own, as
-    /// every frame does.
-    pub(crate) fn assume_measures(&mut self, source: Measures) {
-        self.list_bounds.set(source.0);
-        self.seen_viewport = source.0.size;
-    }
-
-    /// The list's last painted size in design pixels (zoom divided out),
-    /// the unit every layout model here works in.
+    /// The list's size as this frame lays it out, in design pixels (zoom
+    /// divided out), the unit every layout model here works in.
     fn design_viewport(&self) -> (f32, f32) {
         let size = self.list_bounds.get().size;
         let zoom = self.zoom.max(0.01);
@@ -4836,6 +4808,28 @@ impl PaneView {
         self.drive_gone = gone;
     }
 
+    /// The list's contents laid out in `size`, the size layout gave it.
+    fn render_body(&mut self, size: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        let origin = self.list_bounds.get().origin;
+        self.list_bounds.set(Bounds { origin, size });
+        if size != self.seen_viewport {
+            self.seen_viewport = size;
+            if self.reveal_owner.as_deref() == Some(self.state.path()) {
+                self.reveal_cursor();
+            }
+        }
+        let tk = Tokens::get(cx);
+        match self.render_placeholder(&tk, cx) {
+            _ if self.in_bin() => self.render_bin(&tk, cx),
+            Some(p) => p,
+            None => match self.state.view {
+                ViewMode::Details => self.render_details(&tk, cx),
+                ViewMode::List => self.render_list(&tk, cx),
+                ViewMode::Tiles => self.render_tiles(&tk, cx),
+            },
+        }
+    }
+
     /// Whether the list shows a message (error, loading, empty) instead of
     /// entries; `render_placeholder`'s conditions.
     fn shows_placeholder(&self) -> bool {
@@ -5420,13 +5414,6 @@ impl Render for PaneView {
         }
         self.zoom = tk.scale;
         self.gutter = tk.t.scrollbar().gutter;
-        let viewport = self.list_bounds.get().size;
-        if viewport != self.seen_viewport {
-            self.seen_viewport = viewport;
-            if self.reveal_owner.as_deref() == Some(self.state.path()) {
-                self.reveal_cursor();
-            }
-        }
         let list_bounds = self.list_bounds.clone();
         // Rows record the cursor's bounds as they paint; a cursor scrolled
         // out of view leaves none. Likewise every painted entry and the
@@ -5461,15 +5448,13 @@ impl Render for PaneView {
             self.tile_motion.reset();
         }
         self.sync_drive(cx);
-        let body = match self.render_placeholder(&tk, cx) {
-            _ if self.in_bin() => self.render_bin(&tk, cx),
-            Some(p) => p,
-            None => match self.state.view {
-                ViewMode::Details => self.render_details(&tk, cx),
-                ViewMode::List => self.render_list(&tk, cx),
-                ViewMode::Tiles => self.render_tiles(&tk, cx),
-            },
-        };
+        // The list lays out at the size layout gives it this frame: read
+        // from the last paint, a resize (or a folder change that resized
+        // the list) drew one frame laid out for the old size (USER-5b).
+        let this = cx.entity();
+        let body = container_query(move |size, _, cx| {
+            this.update(cx, |this, cx| this.render_body(size, cx))
+        });
         // A pane following `showScmPanel` builds its panel on first draw.
         self.sync_scm(window, cx);
         // The SCM panel sits beside the file list, outside its key context:

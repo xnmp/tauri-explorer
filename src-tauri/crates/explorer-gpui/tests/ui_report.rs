@@ -1359,3 +1359,52 @@ fn the_description_grip_drags_its_height_within_its_bounds(cx: &mut TestAppConte
         keys(cx, &fx, "escape");
     }
 }
+
+/// USER-5b: in a small window the body overflows, and the frame that opens
+/// the dialog already reserves its scrollbar's gutter (`overflow: auto`
+/// decided as the body lays out). It was read from the scroller's last
+/// paint, so the first frame drew the fields into the gutter until an
+/// unrelated redraw (GPUI ignores the refresh asked for in prepaint).
+#[gpui_kit::test]
+fn a_small_windows_report_body_reserves_its_gutter_in_its_first_frame(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        Options {
+            window: (480., 360.),
+            errors: ERRORS.into(),
+            ..Default::default()
+        },
+    );
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125.));
+    settle(cx, &fx);
+    let inset = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| {
+            f32::from(
+                w.find("report-body").bounds().right() - w.find("report-title").bounds().right(),
+            )
+        })
+        .unwrap()
+    };
+    // The dialog opens and draws one frame inside the same update, before
+    // anything after it (a focus change, a hover) redraws.
+    let first = cx
+        .update_window(fx.handle, |_, w, cx| {
+            let key = gpui_kit::Keystroke::parse_with_os("alt-i", cx.platform_info().os).unwrap();
+            w.dispatch_keystroke(key, cx);
+            w.render_frame(cx);
+            f32::from(
+                w.find("report-body").bounds().right() - w.find("report-title").bounds().right(),
+            )
+        })
+        .unwrap();
+    settle(cx, &fx);
+    let settled = inset(cx);
+    assert!(
+        settled > 5.0,
+        "the overflowing body keeps its gutter: {settled}"
+    );
+    assert_eq!(
+        first, settled,
+        "the first frame's fields end where they settle"
+    );
+}

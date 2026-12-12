@@ -859,7 +859,6 @@ impl Render for ReportView {
         let submitting = state.report.submitting();
         let reading = state.report.reading();
         let reading_clipboard = state.report.reading_clipboard();
-        let scrolls = crate::ui::scrollbar::shows(&self.scroll, true);
         let clipboard_attached = state.report.clipboard_attached();
         let crash = state.attached_crash.clone();
         let can_submit = self.can_submit(cx);
@@ -899,268 +898,285 @@ impl Render for ReportView {
                 .on_click(cx.listener(move |this, _, _, cx| this.set_kind(kind, cx)))
         };
 
-        let mut body = div()
-            .id("report-body")
-            .test_support()
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .flex()
-            .flex_col()
-            .gap(tk.px(GAP))
-            // The scrollbar's gutter, while the body overflows.
-            .when(scrolls, |d| d.pr(tk.px(tk.t.scrollbar().gutter)))
-            .child(
-                // `.kind-toggle`: `--background-card-secondary`, `--radius-md`,
-                // 2px padding, no gap.
-                div()
-                    .flex()
-                    .self_start()
-                    .p(tk.px(2.))
-                    .rounded(tk.px(12.))
-                    .bg(tk.c(|t| t.card_secondary.over(t.background)))
-                    .child(kind_button(Kind::Bug, "Bug", cx))
-                    .child(kind_button(Kind::Feature, "Feature", cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(6.))
-                    .child(label("Title", &tk))
-                    .child(
-                        TextField::new("report-title", FieldClass::Report, &self.title).w_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(6.))
-                    .child(label("Description (optional)", &tk))
-                    // `<textarea rows="8">`, at least 130px: 8 lines of the 1.5 line.
-                    .child(
-                        TextField::area("report-description", FieldClass::Report, &self.body, 8)
+        // Built with and without the gutter: the scroller lays out the
+        // one its overflow calls for (`overflow-y: auto`).
+        let build_body = |gutter: bool, cx: &mut Context<Self>| {
+            let mut body = div()
+                .id("report-body")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .flex()
+                .flex_col()
+                .gap(tk.px(GAP))
+                .when(gutter, |d| d.pr(tk.px(tk.t.scrollbar().gutter)))
+                .child(
+                    // `.kind-toggle`: `--background-card-secondary`, `--radius-md`,
+                    // 2px padding, no gap.
+                    div()
+                        .flex()
+                        .self_start()
+                        .p(tk.px(2.))
+                        .rounded(tk.px(12.))
+                        .bg(tk.c(|t| t.card_secondary.over(t.background)))
+                        .child(kind_button(Kind::Bug, "Bug", cx))
+                        .child(kind_button(Kind::Feature, "Feature", cx)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(tk.px(6.))
+                        .child(label("Title", &tk))
+                        .child(
+                            TextField::new("report-title", FieldClass::Report, &self.title)
+                                .w_full(),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(tk.px(6.))
+                        .child(label("Description (optional)", &tk))
+                        // `<textarea rows="8">`, at least 130px: 8 lines of the 1.5 line.
+                        .child(
+                            TextField::area(
+                                "report-description",
+                                FieldClass::Report,
+                                &self.body,
+                                8,
+                            )
                             .resizable(&self.body_resize)
                             .w_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(6.))
-                    .child(label(
-                        "How can we reach you? (GitHub handle, email \u{2014} optional)",
-                        &tk,
-                    ))
-                    .child(
-                        TextField::new("report-contact", FieldClass::Report, &self.contact)
-                            .w_full(),
-                    ),
-            );
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(tk.px(6.))
+                        .child(label(
+                            "How can we reach you? (GitHub handle, email \u{2014} optional)",
+                            &tk,
+                        ))
+                        .child(
+                            TextField::new("report-contact", FieldClass::Report, &self.contact)
+                                .w_full(),
+                        ),
+                );
 
-        // Images and videos.
-        let mut media = div()
-            .id("report-attachments")
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap(tk.px(8.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    // Its label gives way to the actions (`flex-shrink`) and
-                    // wraps: about 155px of the 430px card.
-                    .child(label("Images and videos (optional)", &tk).w(relative(0.36)))
-                    .child(
-                        // `.attachment-actions { flex-wrap: wrap;
-                        // justify-content: flex-end }`: too narrow for both
-                        // buttons side by side, so they stack at the right.
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_end()
-                            .gap(tk.px(8.))
-                            .when(!clipboard_attached, |d| {
-                                let enabled =
-                                    !submitting && !reading_clipboard && self.clipboard_available;
-                                let text = if reading_clipboard {
-                                    "Reading clipboard\u{2026}"
-                                } else {
-                                    "Attach from clipboard"
-                                };
-                                d.child(
+            // Images and videos.
+            let mut media = div()
+                .id("report-attachments")
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap(tk.px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        // Its label gives way to the actions (`flex-shrink`) and
+                        // wraps: about 155px of the 430px card.
+                        .child(label("Images and videos (optional)", &tk).w(relative(0.36)))
+                        .child(
+                            // `.attachment-actions { flex-wrap: wrap;
+                            // justify-content: flex-end }`: too narrow for both
+                            // buttons side by side, so they stack at the right.
+                            div()
+                                .flex()
+                                .flex_col()
+                                .items_end()
+                                .gap(tk.px(8.))
+                                .when(!clipboard_attached, |d| {
+                                    let enabled =
+                                        !submitting && !reading_clipboard && self.clipboard_available;
+                                    let text = if reading_clipboard {
+                                        "Reading clipboard\u{2026}"
+                                    } else {
+                                        "Attach from clipboard"
+                                    };
+                                    d.child(
+                                        dialog_button(
+                                            "report-attach-clipboard",
+                                            ModalKind::Secondary,
+                                            ButtonSize::Compact,
+                                            &tk,
+                                        )
+                                        .test_support()
+                                        .child(text.test_text(text))
+                                        .when(!enabled, |b| b.opacity(0.5))
+                                        .when(!self.clipboard_available, |b| {
+                                            b.gtk_tooltip("No image or copied file in clipboard",)
+                                        })
+                                        .when(enabled, |b| {
+                                            b.on_click(
+                                                cx.listener(|this, _, _, cx| this.attach_clipboard(cx)),
+                                            )
+                                        }),
+                                    )
+                                })
+                                .child(
                                     dialog_button(
-                                        "report-attach-clipboard",
+                                        "report-add-files",
                                         ModalKind::Secondary,
                                         ButtonSize::Compact,
                                         &tk,
                                     )
                                     .test_support()
-                                    .child(text.test_text(text))
-                                    .when(!enabled, |b| b.opacity(0.5))
-                                    .when(!self.clipboard_available, |b| {
-                                        b.gtk_tooltip("No image or copied file in clipboard",)
-                                    })
-                                    .when(enabled, |b| {
-                                        b.on_click(
-                                            cx.listener(|this, _, _, cx| this.attach_clipboard(cx)),
-                                        )
+                                    .child("Add images and videos".test_text("Add images and videos"))
+                                    .when(!submitting, |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
                                     }),
-                                )
-                            })
-                            .child(
-                                dialog_button(
-                                    "report-add-files",
-                                    ModalKind::Secondary,
-                                    ButtonSize::Compact,
-                                    &tk,
-                                )
+                                ),
+                        ),
+                )
+                .child(hint("PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.", &tk));
+            if let Some(error) = &self.error {
+                media = media.child(
+                    div()
+                        .id("report-attachment-error")
+                        .test_support()
+                        .text_size(tk.text_px(12.))
+                        .text_color(tk.c(|t| t.critical))
+                        .child(error.clone().test_text(error.clone())),
+                );
+            }
+            for (i, (name, video)) in attachments.iter().enumerate() {
+                media = media.child(
+                    div()
+                        .id(("report-attachment", i))
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(8.))
+                        .child(
+                            div()
+                                .size(tk.px(32.))
+                                .flex_none()
+                                .rounded(tk.px(4.))
+                                .bg(tk.c(|t| t.control_fill.over(t.background)))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(tk.text_px(10.))
+                                .when(*video, |d| d.child("\u{25B6} Video")),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(tk.text_px(12.))
+                                .child(name.clone().test_text(name.clone())),
+                        )
+                        .child(
+                            div()
+                                .id(("report-remove", i))
                                 .test_support()
-                                .child("Add images and videos".test_text("Add images and videos"))
-                                .when(!submitting, |b| {
-                                    b.on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
+                                .px(tk.px(6.))
+                                .cursor_pointer()
+                                .child("\u{00D7}".test_text(format!("Remove {name}")))
+                                .when(!submitting, |d| {
+                                    d.on_click(
+                                        cx.listener(move |this, _, _, cx| this.remove(i, cx)),
+                                    )
                                 }),
-                            ),
-                    ),
-            )
-            .child(hint("PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.", &tk));
-        if let Some(error) = &self.error {
-            media = media.child(
-                div()
-                    .id("report-attachment-error")
-                    .test_support()
-                    .text_size(tk.text_px(12.))
-                    .text_color(tk.c(|t| t.critical))
-                    .child(error.clone().test_text(error.clone())),
-            );
-        }
-        for (i, (name, video)) in attachments.iter().enumerate() {
-            media = media.child(
-                div()
-                    .id(("report-attachment", i))
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(8.))
-                    .child(
-                        div()
-                            .size(tk.px(32.))
-                            .flex_none()
-                            .rounded(tk.px(4.))
-                            .bg(tk.c(|t| t.control_fill.over(t.background)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(tk.text_px(10.))
-                            .when(*video, |d| d.child("\u{25B6} Video")),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(tk.text_px(12.))
-                            .child(name.clone().test_text(name.clone())),
-                    )
-                    .child(
-                        div()
-                            .id(("report-remove", i))
-                            .test_support()
-                            .px(tk.px(6.))
-                            .cursor_pointer()
-                            .child("\u{00D7}".test_text(format!("Remove {name}")))
-                            .when(!submitting, |d| {
-                                d.on_click(cx.listener(move |this, _, _, cx| this.remove(i, cx)))
-                            }),
-                    ),
-            );
-        }
-        body = body.child(media);
+                        ),
+                );
+            }
+            body = body.child(media);
 
-        // The crash the notice handed over.
-        if let Some(crash) = &crash {
-            if diagnostics.crash.is_empty() {
-                body = body.child(hint("The crash report does not fit alongside this description. Shorten the description to include it; it stays saved for your next report otherwise.", &tk));
-            } else {
+            // The crash the notice handed over.
+            if let Some(crash) = &crash {
+                if diagnostics.crash.is_empty() {
+                    body = body.child(hint("The crash report does not fit alongside this description. Shorten the description to include it; it stays saved for your next report otherwise.", &tk));
+                } else {
+                    let toggle = checkbox(
+                        "report-include-crash",
+                        self.include_crash,
+                        "Include the crash report",
+                        &tk,
+                    )
+                    .test_support()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.include_crash = !this.include_crash;
+                        cx.notify();
+                    }))
+                    .into_any_element();
+                    let about = if crash.unclean {
+                        format!("Saved on this computer when Tauri Explorer did not exit cleanly ({}): when it happened, the app version and your system details.", crash.file_name)
+                    } else {
+                        format!("Saved on this computer when Tauri Explorer crashed ({}): the error, where in the code it happened, the app version and your system details. It can contain folder paths, which will be public in the issue.", crash.file_name)
+                    };
+                    let preview = diagnostics.crash.clone();
+                    body = body.child(self.section(
+                        DiagnosticKind::CrashReport,
+                        "report-section-crash",
+                        toggle,
+                        about,
+                        preview,
+                        &tk,
+                        cx,
+                    ));
+                }
+            }
+            for planned in diagnostics.plan.iter().filter(|p| p.offered) {
+                let kind = planned.section.kind;
+                let on = self.ticked.contains(&kind);
                 let toggle = checkbox(
-                    "report-include-crash",
-                    self.include_crash,
-                    "Include the crash report",
+                    SharedString::from(format!("report-include-{}", slug(kind))),
+                    on,
+                    planned.section.toggle,
                     &tk,
                 )
                 .test_support()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.include_crash = !this.include_crash;
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(i) = this.ticked.iter().position(|k| *k == kind) {
+                        this.ticked.remove(i);
+                    } else {
+                        this.ticked.push(kind);
+                    }
                     cx.notify();
                 }))
                 .into_any_element();
-                let about = if crash.unclean {
-                    format!("Saved on this computer when Tauri Explorer did not exit cleanly ({}): when it happened, the app version and your system details.", crash.file_name)
-                } else {
-                    format!("Saved on this computer when Tauri Explorer crashed ({}): the error, where in the code it happened, the app version and your system details. It can contain folder paths, which will be public in the issue.", crash.file_name)
+                let id: &'static str = match kind {
+                    DiagnosticKind::RecentErrors => "report-section-recent-errors",
+                    _ => "report-section-recent-actions",
                 };
-                let preview = diagnostics.crash.clone();
                 body = body.child(self.section(
-                    DiagnosticKind::CrashReport,
-                    "report-section-crash",
+                    kind,
+                    id,
                     toggle,
-                    about,
-                    preview,
+                    planned.section.hint.to_string(),
+                    planned.text.clone(),
                     &tk,
                     cx,
                 ));
             }
-        }
-        for planned in diagnostics.plan.iter().filter(|p| p.offered) {
-            let kind = planned.section.kind;
-            let on = self.ticked.contains(&kind);
-            let toggle = checkbox(
-                SharedString::from(format!("report-include-{}", slug(kind))),
-                on,
-                planned.section.toggle,
-                &tk,
-            )
-            .test_support()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(i) = this.ticked.iter().position(|k| *k == kind) {
-                    this.ticked.remove(i);
-                } else {
-                    this.ticked.push(kind);
-                }
-                cx.notify();
-            }))
-            .into_any_element();
-            let id: &'static str = match kind {
-                DiagnosticKind::RecentErrors => "report-section-recent-errors",
-                _ => "report-section-recent-actions",
-            };
-            body = body.child(self.section(
-                kind,
-                id,
-                toggle,
-                planned.section.hint.to_string(),
-                planned.text.clone(),
-                &tk,
-                cx,
-            ));
-        }
-        let includes = (!diagnostics.crash.is_empty() && self.include_crash)
-            || diagnostics.plan.iter().any(|p| p.included);
-        let disclosure = format!(
-            "Submitting creates a public GitHub issue. {} Your description, optional contact details, app and OS version, and any images and videos will be public. Attachments are uploaded to public hosting. Local logs are not attached automatically{}.",
-            rules::ROUTE_NOTICE,
-            if includes { "; the diagnostics you included above are" } else { "" }
-        );
-        body = body.child(
-            div()
-                .pb(tk.px(4.))
-                .text_size(tk.text_px(12.))
-                .text_color(tk.c(|t| t.text_secondary))
-                .child(disclosure.clone().test_text(disclosure)),
+            let includes = (!diagnostics.crash.is_empty() && self.include_crash)
+                || diagnostics.plan.iter().any(|p| p.included);
+            let disclosure = format!(
+                "Submitting creates a public GitHub issue. {} Your description, optional contact details, app and OS version, and any images and videos will be public. Attachments are uploaded to public hosting. Local logs are not attached automatically{}.",
+                rules::ROUTE_NOTICE,
+                if includes { "; the diagnostics you included above are" } else { "" }
+            );
+            body = body.child(
+                div()
+                    .pb(tk.px(4.))
+                    .text_size(tk.text_px(12.))
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .child(disclosure.clone().test_text(disclosure)),
+            );
+            body
+        };
+        let body = crate::ui::scrollbar::auto_gutter(
+            &self.scroll,
+            build_body(false, cx),
+            build_body(true, cx),
         );
 
         let submit_label = if submitting {
@@ -1271,11 +1287,7 @@ impl Render for ReportView {
                             "report-vbar",
                             &self.scroll,
                             &tk,
-                        ))
-                        .child(crate::ui::scrollbar::gutter_watch(scrolls, {
-                            let scroll = self.scroll.clone();
-                            move || crate::ui::scrollbar::shows(&scroll, true)
-                        })),
+                        )),
                 )
                 .child(footer),
         )

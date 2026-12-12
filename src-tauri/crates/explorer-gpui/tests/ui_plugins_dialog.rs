@@ -669,3 +669,51 @@ fn the_filter_narrows_the_plugin_sections_and_a_disabled_plugin_has_none(cx: &mu
     );
     assert!(shown(cx, "plugin-key-ai-rename"));
 }
+
+/// USER-5b: the frame that opens an overflowing plugin list already
+/// reserves its gutter (`overflow: auto` is decided as the body lays out).
+/// The gutter was read from the scroller's last paint, so the first frame
+/// drew the rows 20px short of the edge, and the correction asked for in
+/// prepaint (where GPUI ignores a refresh) waited for an unrelated redraw.
+#[gpui_kit::test]
+fn an_overflowing_plugin_list_reserves_its_gutter_in_its_first_frame(cx: &mut TestAppContext) {
+    let fx = with_packages(cx, Memory::default());
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(1000.)));
+    for zoom in [100f32, 140.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        fx.settle(cx);
+        let inset = |w: &gpui_kit::Window| {
+            let body = layout::Rect::of(w.find("plugins-body").bounds());
+            let row = layout::Rect::of(w.find("plugin-toggle-demo").bounds());
+            body.x1 - row.x1
+        };
+        // The dialog opens and draws one frame inside the same update,
+        // before anything after it (a focus change, a hover) redraws.
+        let ws = fx.ws.clone();
+        let first = fx.with_window(cx, |w, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.run(
+                    explorer_gpui::domain::commands::CommandId::OpenPlugins,
+                    w,
+                    cx,
+                )
+            });
+            w.render_frame(cx);
+            inset(w)
+        });
+        fx.settle(cx);
+        let settled = fx.with_window(cx, |w, _| inset(w));
+        let want = (20. + 8.) * zoom / 100.;
+        assert!(
+            (settled - want).abs() <= 1.5,
+            "{zoom}%: settled with the gutter: {settled}"
+        );
+        assert_eq!(
+            first, settled,
+            "{zoom}%: the first frame's rows end where they settle"
+        );
+        fx.keys(cx, "escape");
+        assert!(dialog(cx, &fx).is_none());
+    }
+}

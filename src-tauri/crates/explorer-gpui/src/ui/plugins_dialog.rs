@@ -442,8 +442,11 @@ pub(crate) fn row(
 impl Render for PluginsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let scrolls = crate::ui::scrollbar::shows(&self.scroll, true);
-        let body = self.render_body(scrolls, &tk, cx);
+        let body = crate::ui::scrollbar::auto_gutter(
+            &self.scroll,
+            self.render_body(false, &tk, cx),
+            self.render_body(true, &tk, cx),
+        );
         let divider = tk.c(|t| t.divider.over(t.background));
         backdrop("plugins-backdrop", cx, |this: &mut Self, cx| this.close(cx)).child(
             crate::ui::modal::inset_card(
@@ -515,11 +518,7 @@ impl Render for PluginsView {
                         "plugins-vbar",
                         &self.scroll,
                         &tk,
-                    ))
-                    .child(crate::ui::scrollbar::gutter_watch(scrolls, {
-                        let scroll = self.scroll.clone();
-                        move || crate::ui::scrollbar::shows(&scroll, true)
-                    })),
+                    )),
             ),
         )
     }

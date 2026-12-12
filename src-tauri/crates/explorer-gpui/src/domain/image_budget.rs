@@ -537,6 +537,18 @@ impl JpegFrame {
     }
 }
 
+impl JpegFrame {
+    /// Whether, too large to decode whole, it can be shown from the
+    /// platform's display-sized rendition (`get_preview_image`, made by
+    /// libjpeg-turbo's DCT scaling as Tiles thumbnails are, USER-4): within
+    /// the platform's sides, and grey or three-component (the rendition
+    /// keeps a CMYK picture as its original).
+    pub fn renders_scaled(&self) -> bool {
+        let (w, h) = self.size;
+        w <= MAX_IMAGE_DIM && h <= MAX_IMAGE_DIM && matches!(self.sampling.len(), 1 | 3)
+    }
+}
+
 // ── Container walks ───────────────────────────────────────────────────────
 
 fn u16_le(b: &[u8], at: usize) -> Option<u16> {
@@ -1112,6 +1124,20 @@ mod tests {
             plan_still((7000, 7000), native, big.coefficient_bytes()),
             Plan::Refuse
         );
+    }
+
+    #[test]
+    fn a_jpeg_too_large_whole_renders_scaled_within_the_platforms_sides() {
+        let parse = |bytes: Vec<u8>| JpegFrame::parse(bytes[1], &bytes[4..]).unwrap();
+        assert!(parse(sof(0xC2, (8688, 5792), &[0x22, 0x11, 0x11])).renders_scaled());
+        assert!(parse(sof(0xC0, (16_384, 16_384), &[0x11])).renders_scaled());
+        assert!(!parse(sof(0xC0, (16_385, 8), &[0x11])).renders_scaled());
+        assert!(!parse(sof(0xC0, (8, 65_535), &[0x11])).renders_scaled());
+        assert!(
+            !parse(sof(0xC0, (9000, 9000), &[0x11; 4])).renders_scaled(),
+            "CMYK"
+        );
+        assert!(!parse(sof(0xC0, (9000, 9000), &[0x11; 2])).renders_scaled());
     }
 
     fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {

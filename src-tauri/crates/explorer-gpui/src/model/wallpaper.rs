@@ -3,48 +3,33 @@
 //! The picture is read through the preview's loader (`model::picture`:
 //! sniffed, decoded within the decode budget, a JPEG too large to decode
 //! whole drawn from the platform's rendition, an SVG rasterised in the
-//! helper child), so a wallpaper can do no more than a preview could. Both
-//! steps are blocking work for a background thread; neither runs per
-//! frame. The decoded source is kept at most [`SOURCE_EDGE`] a side, and
-//! [`prepare`] makes the picture a window draws from it
-//! (`domain::wallpaper::plan`).
+//! helper child), so a wallpaper can do no more than a preview could.
+//! [`load`] decodes and prepares in one go, blocking work for a background
+//! thread that never runs per frame; no decoded source is kept, since a
+//! window's [`Want`] is quantised and changes rarely.
 
 use std::sync::Arc;
 
 use image::imageops::{self, FilterType};
 use image::{ImageBuffer, Rgba};
 
-use crate::domain::wallpaper::Plan;
-use crate::model::picture::{self, Loaded, NoPicture, RENDITION_EDGE};
+use crate::domain::wallpaper::{Plan, Want};
+use crate::model::picture::{self, Loaded, NoPicture};
 use crate::model::svg_worker::SvgWorker;
 
 /// Pixels as the picture loader yields them and GPUI draws them: BGRA,
 /// straight alpha.
 pub type Bitmap = ImageBuffer<Rgba<u8>, Vec<u8>>;
 
-/// The longest side of the source kept for preparing: the platform's
-/// rendition size, beyond any display.
-pub const SOURCE_EDGE: u32 = RENDITION_EDGE;
-
-/// The picture at wire path `source`, its first frame (an animation shows
-/// still), at most [`SOURCE_EDGE`] a side.
-pub async fn decode(source: String, svg: Arc<SvgWorker>) -> Result<Bitmap, NoPicture> {
+/// The picture at wire path `source` (its first frame: an animation shows
+/// still) prepared as `want` asks.
+pub async fn load(source: String, want: Want, svg: Arc<SvgWorker>) -> Result<Bitmap, NoPicture> {
     let frame = match picture::load_file_or_rendition(source).await? {
         Loaded::Frames(frames) => frames.into_iter().next().ok_or(NoPicture)?,
         Loaded::Svg(svg_source) => svg.render(None, svg_source).await?,
     };
-    Ok(fit(frame.into_buffer(), SOURCE_EDGE))
-}
-
-/// `image` shrunk to at most `edge` a side, its aspect kept.
-fn fit(image: Bitmap, edge: u32) -> Bitmap {
-    let (w, h) = image.dimensions();
-    if w.max(h) <= edge {
-        return image;
-    }
-    let s = edge as f32 / w.max(h) as f32;
-    let side = |n: u32| ((n as f32 * s).round() as u32).max(1);
-    imageops::resize(&image, side(w), side(h), FilterType::Triangle)
+    let decoded = frame.into_buffer();
+    Ok(prepare(&decoded, want.plan(decoded.dimensions())))
 }
 
 /// The picture `plan` asks for from `source`: scaled, then blurred with a
@@ -55,10 +40,10 @@ pub fn prepare(source: &Bitmap, plan: Plan) -> Bitmap {
     } else {
         imageops::resize(source, plan.width, plan.height, FilterType::Triangle)
     };
-    if plan.sigma_quarters == 0 {
-        scaled
+    if plan.sigma > 0.0 {
+        imageops::blur(&scaled, plan.sigma)
     } else {
-        imageops::blur(&scaled, plan.sigma())
+        scaled
     }
 }
 
@@ -95,7 +80,7 @@ mod tests {
             Plan {
                 width: 40,
                 height: 30,
-                sigma_quarters: 0,
+                sigma: 0.0,
             },
         );
         assert_eq!(out, src);
@@ -109,7 +94,7 @@ mod tests {
             Plan {
                 width: 64,
                 height: 64,
-                sigma_quarters: 8,
+                sigma: 2.0,
             },
         );
         assert!(sharpness(&src) > 200.0);
@@ -126,18 +111,9 @@ mod tests {
             Plan {
                 width: 10,
                 height: 5,
-                sigma_quarters: 4,
+                sigma: 1.0,
             },
         );
         assert_eq!(out.dimensions(), (10, 5));
-    }
-
-    #[test]
-    fn a_huge_source_is_kept_at_the_rendition_edge() {
-        let big = ImageBuffer::from_pixel(SOURCE_EDGE * 2, 10, Rgba([1, 2, 3, 255]));
-        let kept = fit(big, SOURCE_EDGE);
-        assert_eq!(kept.dimensions(), (SOURCE_EDGE, 5));
-        let small = checker(5, 5);
-        assert_eq!(fit(small.clone(), SOURCE_EDGE), small);
     }
 }

@@ -5,12 +5,13 @@
 //! (`LayoutTokens::backdrop`); the pictures are `model::wallpaper`'s and
 //! the motion is `domain::bg_animation`'s.
 //!
-//! The wallpaper is decoded once per path and prepared once per plan, off
-//! the UI thread; until a new plan is ready the last picture for the same
-//! path stays on screen, stretched. The animation asks for a frame only
-//! while it runs (the theme names one, motion is allowed and the app root
-//! does not blur it away) and the window is visible; a window that comes
-//! back into view is redrawn and resumes where it stopped.
+//! The wallpaper is decoded and prepared once per path and [`Want`], off
+//! the UI thread, in GPUI's asset cache, so windows that want the same
+//! picture share one; until a new picture is ready the last one for the
+//! same path stays on screen, stretched. The animation asks for a frame
+//! only while it runs (the theme names one, motion is allowed and the app
+//! root does not blur it away) and the window is visible; a window that
+//! comes back into view is redrawn and resumes where it stopped.
 
 use std::sync::Arc;
 
@@ -18,32 +19,46 @@ use gpui_kit::*;
 
 use crate::domain::bg_animation::{Animation, Colors, Frame, Kind};
 use crate::domain::layout::Backdrop;
-use crate::domain::wallpaper::{self, Plan};
-use crate::model::wallpaper::{self as model, Bitmap};
+use crate::domain::wallpaper::{self, Want};
+use crate::model::wallpaper as model;
 use crate::ui::app_state::AppState;
 use crate::ui::layout;
 use crate::ui::theme::{hsla, Tokens};
 
+/// A wallpaper picture: a wire path and what a window wants of it.
+type Key = (String, Want);
+
+/// The asset loader for wallpapers: the prepared picture, or `None` when
+/// the file holds none.
+enum WallpaperPicture {}
+
+impl Asset for WallpaperPicture {
+    type Source = Key;
+    type Output = Option<Arc<RenderImage>>;
+
+    #[allow(clippy::manual_async_fn)] // the trait's future must be Send
+    fn load(
+        (path, want): Key,
+        cx: &mut App,
+    ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
+        let svg = AppState::get(cx).svg.clone();
+        async move {
+            let prepared = model::load(path, want, svg).await.ok()?;
+            Some(Arc::new(RenderImage::new([image::Frame::new(prepared)])))
+        }
+    }
+}
+
 /// One window's backdrop.
 pub struct BackdropView {
-    wallpaper: Wallpaper,
+    /// The wallpaper on screen, and what this window asked for last.
+    shown: Option<(Key, Arc<RenderImage>)>,
+    wanted: Option<Key>,
     animation: Option<Running>,
     _visibility: Subscription,
 }
 
-#[derive(Default)]
-struct Wallpaper {
-    /// The decoded picture for a path, or `None` when it cannot be drawn.
-    source: Option<(String, Option<Arc<Bitmap>>)>,
-    decoding: Option<(String, Task<()>)>,
-    /// The picture on screen: its path, plan and image.
-    shown: Option<(String, Plan, Arc<RenderImage>)>,
-    preparing: Option<((String, Plan), Task<()>)>,
-}
-
 struct Running {
-    kind: Kind,
-    colors: Colors,
     sim: Animation,
     at_ms: u64,
 }
@@ -55,28 +70,63 @@ impl BackdropView {
         let visibility = window.observe_window_visibility(move |_, _, cx| {
             let _ = this.update(cx, |_, cx| cx.notify());
         });
+        cx.on_release(|this: &mut Self, cx| {
+            for key in this
+                .wanted
+                .take()
+                .into_iter()
+                .chain(this.shown.take().map(|(k, _)| k))
+            {
+                cx.remove_asset::<WallpaperPicture>(&key);
+            }
+        })
+        .detach();
         Self {
-            wallpaper: Wallpaper::default(),
+            shown: None,
+            wanted: None,
             animation: None,
             _visibility: visibility,
         }
     }
 
-    /// The wallpaper picture this window draws now, if any (tests).
+    /// The wallpaper picture this window draws now, if any (tests: a
+    /// painted sprite's pixels cannot be read back).
     pub fn wallpaper_image(&self) -> Option<Arc<RenderImage>> {
-        self.wallpaper.shown.as_ref().map(|(_, _, i)| i.clone())
+        self.shown.as_ref().map(|(_, i)| i.clone())
     }
 
-    /// Forgets the wallpaper: its source, any work on it, and the picture
-    /// on screen, which leaves the atlas.
-    fn hide_wallpaper(&mut self, window: &mut Window) {
-        if let Some((_, _, image)) = std::mem::take(&mut self.wallpaper).shown {
-            let _ = window.drop_image(image);
+    /// Sets what this window asks for and shows, letting go of any
+    /// picture it no longer does: the cache drops it (a window still
+    /// showing it keeps its own copy) and so does this window's atlas.
+    fn hold(
+        &mut self,
+        wanted: Option<Key>,
+        shown: Option<(Key, Arc<RenderImage>)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let old_wanted = std::mem::replace(&mut self.wanted, wanted);
+        let old_shown = std::mem::replace(&mut self.shown, shown);
+        if let Some((_, image)) = &old_shown {
+            if self
+                .shown
+                .as_ref()
+                .is_none_or(|(_, i)| !Arc::ptr_eq(i, image))
+            {
+                let _ = window.drop_image(image.clone());
+            }
+        }
+        for key in old_wanted.into_iter().chain(old_shown.map(|(k, _)| k)) {
+            if self.wanted.as_ref() != Some(&key)
+                && self.shown.as_ref().is_none_or(|(k, _)| *k != key)
+            {
+                cx.remove_asset::<WallpaperPicture>(&key);
+            }
         }
     }
 
-    /// The wallpaper layer for `path`, starting its decode or preparation
-    /// when the window needs a new picture.
+    /// The wallpaper layer for `path`, asking for a new picture when the
+    /// window needs one.
     fn wallpaper_layer(
         &mut self,
         path: &str,
@@ -86,76 +136,31 @@ impl BackdropView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let w = &self.wallpaper;
-        let other = |p: &String| p != path;
-        if w.shown.as_ref().is_some_and(|(p, ..)| other(p))
-            || w.source.as_ref().is_some_and(|(p, _)| other(p))
-        {
-            self.hide_wallpaper(window);
-        }
-        let w = &mut self.wallpaper;
-        let source = match &w.source {
-            Some((p, source)) if p == path => source.clone(),
-            _ => {
-                if w.decoding.as_ref().is_none_or(|(p, _)| p != path) {
-                    let svg = AppState::get(cx).svg.clone();
-                    let (wire, owned) = (path.to_string(), path.to_string());
-                    let task = cx.spawn(async move |this, cx| {
-                        let decoded = cx
-                            .background_spawn(model::decode(wire, svg))
-                            .await
-                            .ok()
-                            .map(Arc::new);
-                        let _ = this.update(cx, |this, cx| {
-                            this.wallpaper.decoding = None;
-                            this.wallpaper.source = Some((owned, decoded));
-                            cx.notify();
-                        });
-                    });
-                    w.decoding = Some((path.to_string(), task));
-                }
-                None
-            }
-        };
-        let source = source?;
         let viewport = window.viewport_size();
-        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
-        let dims = source.dimensions();
-        let cover = wallpaper::cover(wallpaper::layer(vw, vh, zoom), dims);
+        let layer = wallpaper::layer(f32::from(viewport.width), f32::from(viewport.height), zoom);
         let device = window.scale_factor();
-        let plan = wallpaper::plan(
-            dims,
-            cover.w / dims.0.max(1) as f32 * device,
-            wallpaper::sigma(blur, bd.app_blur) * zoom * device,
+        let key = (
+            path.to_string(),
+            wallpaper::want(
+                layer.w * device,
+                layer.h * device,
+                wallpaper::sigma(blur, bd.app_blur) * zoom * device,
+            ),
         );
-        let current = w
-            .shown
-            .as_ref()
-            .is_some_and(|(p, shown, _)| p == path && *shown == plan);
-        let pending = w
-            .preparing
-            .as_ref()
-            .is_some_and(|((p, planned), _)| p == path && *planned == plan);
-        if !current && !pending {
-            let owned = path.to_string();
-            let task = cx.spawn_in(window, async move |this, cx| {
-                let image = cx
-                    .background_spawn(async move {
-                        let prepared = model::prepare(&source, plan);
-                        Arc::new(RenderImage::new([image::Frame::new(prepared)]))
-                    })
-                    .await;
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.wallpaper.preparing = None;
-                    if let Some((_, _, old)) = this.wallpaper.shown.replace((owned, plan, image)) {
-                        let _ = window.drop_image(old);
-                    }
-                    cx.notify();
-                });
-            });
-            w.preparing = Some(((path.to_string(), plan), task));
-        }
-        let (_, _, image) = w.shown.clone()?;
+        // Another window may have let the cache drop what this one shows.
+        let shown = match &self.shown {
+            Some((k, _)) if *k == key => self.shown.clone(),
+            _ => match window.use_asset::<WallpaperPicture>(&key, cx) {
+                Some(Some(image)) => Some((key.clone(), image)),
+                Some(None) => None,
+                // Until it is ready the last picture for this path stays.
+                None => self.shown.clone().filter(|((p, _), _)| p == path),
+            },
+        };
+        self.hold(Some(key), shown, window, cx);
+        let (_, image) = self.shown.clone()?;
+        let dims = image.size(0);
+        let cover = wallpaper::cover(layer, (dims.width.0 as u32, dims.height.0 as u32));
         Some(
             div()
                 .absolute()
@@ -194,7 +199,7 @@ impl BackdropView {
     ) -> Frame {
         let now = AppState::clock_ms(cx);
         match &mut self.animation {
-            Some(run) if run.kind == kind && run.colors == colors => {
+            Some(run) if run.sim.kind == kind && run.sim.colors == colors => {
                 run.sim
                     .step(now.saturating_sub(run.at_ms) as f64, width, height);
                 run.at_ms = now;
@@ -202,8 +207,6 @@ impl BackdropView {
             // A theme change starts afresh (`$effect` on the theme id).
             slot => {
                 *slot = Some(Running {
-                    kind,
-                    colors,
                     sim: Animation::start(kind, colors, width, height, now),
                     at_ms: now,
                 })
@@ -248,7 +251,7 @@ impl Render for BackdropView {
         let wallpaper = if bd.wallpaper && !path.is_empty() {
             self.wallpaper_layer(&path, blur, &bd, zoom, window, cx)
         } else {
-            self.hide_wallpaper(window);
+            self.hold(None, None, window, cx);
             None
         };
         let animation = match bd.animation {

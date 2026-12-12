@@ -154,7 +154,7 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         premium: settings.premium_theme,
         lookup: &lookup,
     };
-    let resolved = Rc::new(LayoutTokens::resolve_with(
+    let resolved = Rc::new(LayoutTokens::resolve(
         &state.layouts,
         &key.layout,
         &vars,

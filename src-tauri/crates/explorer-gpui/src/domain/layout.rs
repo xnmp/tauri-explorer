@@ -585,23 +585,16 @@ pub struct BackdropInputs {
     pub motion: bool,
 }
 
-impl Default for BackdropInputs {
-    fn default() -> Self {
-        Self {
-            bg_opacity: 1.0,
-            wallpaper: false,
-            motion: false,
-        }
-    }
-}
-
 /// The layers under the window body (`+page.svelte`: the html background,
 /// `.theme-background-layer` and `AnimatedBackground`'s canvas, all under
 /// `body` and `.explorer`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Backdrop {
-    /// The window's own colour under everything: `app.html`'s opaque theme
-    /// background (transparent over a native material).
+    /// The window's own colour under everything: the theme's opaque
+    /// `--background-solid` (transparent over a native material). The
+    /// WebView's `html` paints `explorer-bg` (the body's computed, possibly
+    /// translucent colour) over the web view's default instead; the two
+    /// differ only below full Background Opacity.
     pub base: Rgba,
     /// The wallpaper shows: an image is set and the layout leaves
     /// `[data-region="backdrop"]` displayed.
@@ -1608,18 +1601,8 @@ fn flatten(bg: &Background) -> Rgba {
 
 impl LayoutTokens {
     /// Resolves layout `requested` (Default when it is missing or broken)
-    /// against `theme` for `ctx`, with no wallpaper or animation.
+    /// against `theme` for `ctx` and the window's backdrop settings.
     pub fn resolve(
-        catalog: &LayoutCatalog,
-        requested: &str,
-        theme: &ThemeVars<'_>,
-        ctx: Context,
-    ) -> LayoutTokens {
-        Self::resolve_with(catalog, requested, theme, ctx, BackdropInputs::default())
-    }
-
-    /// [`Self::resolve`] for the window's backdrop settings.
-    pub fn resolve_with(
         catalog: &LayoutCatalog,
         requested: &str,
         theme: &ThemeVars<'_>,
@@ -1728,8 +1711,7 @@ impl LayoutTokens {
             // and app fills) nothing under them is ever seen.
             let seen = app.color.3 < 255;
             Backdrop {
-                // `app.html`'s opaque theme background; a material's window
-                // has none.
+                // The theme's opaque colour; a material's window has none.
                 base: if ctx.material.is_some() {
                     Rgba(0, 0, 0, 0)
                 } else {
@@ -2409,10 +2391,17 @@ mod tests {
             premium: false,
             lookup: &lookup,
         };
-        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, ctx)
+        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, ctx, NO_BACKDROP)
     }
 
     const CTX: Context = Context::opaque(false, 1.0, true);
+
+    /// No wallpaper, no motion, full Background Opacity.
+    const NO_BACKDROP: BackdropInputs = BackdropInputs {
+        bg_opacity: 1.0,
+        wallpaper: false,
+        motion: false,
+    };
 
     /// A user layout extending Default without the app root's backdrop
     /// blur: its translucent body shows what is under it sharp.
@@ -2438,7 +2427,7 @@ mod tests {
             "/*\n * @extends default\n */\n:root[data-layout=\"sharp.css\"] [data-region=\"app\"] { backdrop-filter: none; }\n"
                 .to_string(),
         )]);
-        LayoutTokens::resolve_with(&catalog, layout, &vars, ctx, inputs)
+        LayoutTokens::resolve(&catalog, layout, &vars, ctx, inputs)
     }
 
     const WALLPAPER: BackdropInputs = BackdropInputs {
@@ -2546,10 +2535,45 @@ mod tests {
         assert!(!still.backdrop.shown());
         assert_eq!(
             still.app,
-            backdrop_tokens(SHARP, "aurora", CTX, BackdropInputs::default()).app,
+            backdrop_tokens(SHARP, "aurora", CTX, NO_BACKDROP).app,
             "nothing under it: the body is as before"
         );
         assert_eq!(still.app.color.3, 255);
+    }
+
+    /// The body was `--background-solid` before AUD-1; now it is
+    /// `--background-mica` over it. A theme whose mica is its solid
+    /// colour, opaque (Everforest dark/light medium and Flexoki Light, the
+    /// user's themes, declare exactly these), keeps the body it had.
+    #[test]
+    fn a_theme_with_opaque_mica_keeps_its_body_without_a_wallpaper() {
+        for (id, solid) in [
+            ("everforest-dark-medium", 0x1e2326),
+            ("everforest-light-medium", 0xfdf6e3),
+            ("flexoki-light", 0xfffcf0),
+        ] {
+            let css = format!(
+                "[data-theme=\"{id}\"] {{ --theme-name: \"{id}\"; --background-solid: #{solid:06x}; --background-mica: #{solid:06x}; }}"
+            );
+            let themes = ThemeCatalog::new(&[(format!("{id}.css"), css)]);
+            let def = themes.resolve(id, false);
+            assert_eq!(def.id, id);
+            let lookup = |n: &str| themes.lookup(def, n);
+            let vars = ThemeVars {
+                id: &def.id,
+                dark: def.dark,
+                premium: false,
+                lookup: &lookup,
+            };
+            let t = LayoutTokens::resolve(
+                &LayoutCatalog::default(),
+                DEFAULT_ID,
+                &vars,
+                CTX,
+                NO_BACKDROP,
+            );
+            assert_eq!(t.app.color, Rgba::hex(solid), "{id}");
+        }
     }
 
     /// Over a native material the window has no base colour of its own
@@ -2761,7 +2785,7 @@ mod tests {
             premium: false,
             lookup: &lookup,
         };
-        let t = LayoutTokens::resolve(&catalog, "wide-gaps.css", &vars, CTX);
+        let t = LayoutTokens::resolve(&catalog, "wide-gaps.css", &vars, CTX, NO_BACKDROP);
         assert_eq!(t.gap, 20.0, "the user's gap");
         assert_eq!(t.inset, [20.0, 6.0, 4.0, 6.0], "its base's insets use it");
         assert_eq!(t.radius, 14.0, "a plain :root rule loses to the base's");
@@ -2970,7 +2994,7 @@ mod tests {
             premium,
             lookup: &lookup,
         };
-        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, CTX)
+        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, CTX, NO_BACKDROP)
     }
 
     /// `compact-density.css` (#1878): only the vertical dimension changes,

@@ -71,21 +71,26 @@ fn fixture(
         settings(&mut state.settings, &root);
         ui::init(state, cx);
         cx.set_reduce_motion(!motion);
-        let opts = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(W), px(H)),
-            })),
-            ..Default::default()
-        };
-        gpui_kit::open_window(opts, cx, move |w, cx| {
-            cx.new(|cx| WorkspaceView::new(start, w, cx))
-        })
-        .expect("window")
+        open(start, cx)
     });
     let fx = Fixture { dir, handle, ws };
     settle(cx, &fx);
     fx
+}
+
+/// A W x H window on `start`.
+fn open(start: String, cx: &mut gpui_kit::App) -> (AnyWindowHandle, Entity<WorkspaceView>) {
+    let opts = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: Point::default(),
+            size: size(px(W), px(H)),
+        })),
+        ..Default::default()
+    };
+    gpui_kit::open_window(opts, cx, move |w, cx| {
+        cx.new(|cx| WorkspaceView::new(start, w, cx))
+    })
+    .expect("window")
 }
 
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
@@ -224,6 +229,36 @@ fn no_wallpaper_is_painted_when_none_is_set_or_it_is_cleared(cx: &mut TestAppCon
     settle(cx, &fx);
     assert!(wallpaper_sprite(cx, &fx).is_none(), "cleared: gone");
     assert!(cx.update(|cx| fx.ws.read(cx).wallpaper_image(cx)).is_none());
+}
+
+/// Windows that want the same picture share one decode and one prepared
+/// picture, even after the first briefly wanted another.
+#[gpui_kit::test]
+fn windows_of_one_size_share_one_picture(cx: &mut TestAppContext) {
+    let fx = fixture(cx, false, |s, root| s.background_image = wall(root));
+    let blur = |cx: &mut TestAppContext, px: f64| {
+        cx.update(|cx| {
+            cx.global_mut::<ui::app_state::AppState>()
+                .settings
+                .background_blur = px;
+            cx.refresh_windows();
+        })
+    };
+    blur(cx, 20.0);
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    blur(cx, 0.0);
+    settle(cx, &fx);
+    let start = explorer_gpui::domain::wire::to_wire(&fx.dir.path().join("files"));
+    let (handle, ws) = cx.update(|cx| open(start, cx));
+    common::settle(cx, handle, 3);
+    let (a, b) = cx.update(|cx| {
+        (
+            fx.ws.read(cx).wallpaper_image(cx).expect("first drawn"),
+            ws.read(cx).wallpaper_image(cx).expect("second drawn"),
+        )
+    });
+    assert_eq!(a.id, b.id, "one picture for both windows");
 }
 
 #[gpui_kit::test]

@@ -1744,6 +1744,7 @@ impl PreviewView {
         // Fullscreen text zooms by the wheel on top of the app zoom (#1039):
         // `zoom` on the content scales its padding and reflow with it.
         let text_zoom = if fullscreen_text { self.zoom.zoom } else { 1.0 };
+        let app_tk = tk;
         let tk = &Tokens {
             scale: tk.scale * text_zoom,
             ..*tk
@@ -1849,6 +1850,18 @@ impl PreviewView {
             PreviewContent::Code { text, tokens, .. } => {
                 self.render_text(text, tokens.as_deref(), true, font, tk, cx)
             }
+        };
+        // The WebView's fullscreen text keeps its vertical scrollbar (the
+        // wheel zooms); the horizontal one is hidden (`overflow-x: hidden`).
+        let body = if fullscreen_text {
+            crate::ui::scrollbar::with_vertical(
+                body,
+                "preview-text-vbar",
+                &self.text_scroll,
+                app_tk,
+            )
+        } else {
+            body
         };
         let truncated = content.truncated().map(|t| t.note());
         let is_video = kind == Some(PreviewKind::Video);

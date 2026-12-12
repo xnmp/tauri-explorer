@@ -1653,6 +1653,67 @@ fn zoomed_fullscreen_text_steps_with_arrows_scrolls_with_down_and_resets(cx: &mu
     );
 }
 
+/// The scrollbar thumb inside the fullscreen text's bar (window pixels),
+/// found as the narrow painted quad (2px at rest, 6px hovered) in the bar's strip.
+fn text_thumb(cx: &mut TestAppContext, fx: &Fixture) -> Option<Bounds<gpui_kit::Pixels>> {
+    let bar = bounds(cx, fx, "preview-text-vbar");
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    quads
+        .iter()
+        .map(|q| {
+            let b = q.bounds;
+            (
+                b.origin.x.0 / scale,
+                b.origin.y.0 / scale,
+                b.size.width.0 / scale,
+                b.size.height.0 / scale,
+            )
+        })
+        .find(|&(x, y, w, h)| {
+            w > 1.4
+                && w < 6.6
+                && x > f32::from(bar.right()) - 12.0
+                && x >= f32::from(bar.left())
+                && y >= f32::from(bar.top()) - 0.5
+                && y + h <= f32::from(bar.bottom()) + 0.5
+                && h < f32::from(bar.size.height)
+        })
+        .map(|(x, y, w, h)| Bounds::new(point(px(x), px(y)), gpui_kit::size(px(w), px(h))))
+}
+
+/// The WebView's fullscreen text keeps a draggable vertical scrollbar
+/// (the wheel zooms): dragging its thumb scrolls the text, and zooming makes
+/// the thumb shorter, the text being longer against the same view.
+#[gpui_kit::test]
+fn the_fullscreen_text_scrollbar_thumb_drags_the_text_and_tracks_zoom(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fullscreen_on(cx, &fx, "long");
+    let thumb = text_thumb(cx, &fx).expect("a thumb for 300 lines");
+    let grab = thumb.center();
+    common::drag(cx, fx.handle, grab, point(grab.x, grab.y + px(60.)));
+    settle(cx, &fx);
+    // The thumb is drawn from the text's scroll offset: it followed the drag
+    // (the lines are all alike, so the offset is read off the thumb).
+    let after = text_thumb(cx, &fx).expect("thumb");
+    assert!(
+        after.top() > thumb.top() + px(50.),
+        "the thumb followed: {thumb:?} -> {after:?}"
+    );
+    keys(cx, &fx, "down");
+    assert!(
+        text_thumb(cx, &fx).expect("thumb").top() > after.top(),
+        "Down moves the same thumb"
+    );
+    wheel(cx, &fx, 30.0);
+    wheel(cx, &fx, 30.0);
+    let zoomed = text_thumb(cx, &fx).expect("thumb");
+    let ratio = f32::from(zoomed.size.height) / f32::from(thumb.size.height);
+    assert!(
+        (ratio - 1.0 / 1.15f32.powi(2)).abs() < 0.05,
+        "thumb shrinks with zoom: {thumb:?} -> {zoomed:?}"
+    );
+}
+
 /// Fullscreen, the backdrop's `zoom-out` cursor is true (AUD-6b): a clean
 /// click around the picture at fit zoom exits, as one on the picture does
 /// (`use-preview-fullscreen.svelte.ts` `click`).

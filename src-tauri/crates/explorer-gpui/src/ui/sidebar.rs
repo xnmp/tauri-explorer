@@ -1,6 +1,7 @@
 //! Sidebar (`Sidebar.svelte`): Bookmarks (system folders + user bookmarks +
 //! Recycle Bin), Removable Drives and Recent folders.
 
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,6 +18,7 @@ use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 use crate::ui::workspace::{NavigateTo, WorkspaceView};
 
+mod drop;
 mod resize;
 pub use resize::{SidebarDrag, SidebarResize};
 
@@ -55,6 +57,35 @@ pub struct Row {
     /// its text has no tracking; bookmark and Recent rows are `<div>`s
     /// with the body's (`PS-2`).
     pub button: bool,
+    /// What the row is to a drag (AUD-2).
+    pub drag: RowDrag,
+}
+
+/// What a row is to a drag (`FilesSidebarView.svelte`): system folders and
+/// user bookmarks are `.bookmark-drop-target`s, a user bookmark also
+/// reorders, and a Recent folder drags to be pinned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowDrag {
+    None,
+    Target,
+    Bookmark,
+    Recent,
+}
+
+impl RowDrag {
+    fn is_target(self) -> bool {
+        matches!(self, RowDrag::Target | RowDrag::Bookmark)
+    }
+}
+
+/// A sidebar row being dragged: a user bookmark (`reorders`) moves among
+/// the bookmarks, found by its path at the drop; a Recent folder pins on
+/// Bookmarks. Only the Bookmarks take it, so no drop elsewhere can move
+/// the folder (`nativeCopyPolicy: "link"`).
+#[derive(Clone, Debug)]
+pub struct BookmarkDrag {
+    pub path: String,
+    pub reorders: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +134,7 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
             },
             mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
             button: true,
+            drag: RowDrag::None,
         })
         .collect()
 }
@@ -132,6 +164,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             detail: None,
             mount: None,
             button: false,
+            drag: RowDrag::Target,
         })
         .collect();
     bookmarks.extend(store.bookmarks.iter().map(|p| Row {
@@ -143,6 +176,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
         detail: None,
         mount: None,
         button: false,
+        drag: RowDrag::Bookmark,
     }));
     if state.settings.show_recycle_bin {
         // The in-app Recycle Bin location, listed through the platform
@@ -156,6 +190,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             detail: None,
             mount: None,
             button: true,
+            drag: RowDrag::None,
         });
     }
     let mut out = vec![Section {
@@ -185,6 +220,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             detail: None,
             mount: None,
             button: false,
+            drag: RowDrag::Recent,
         })
         .collect();
     if !recent.is_empty() {
@@ -313,6 +349,11 @@ pub fn render(
     // so a rounded island's corners are not squared by this scroller.
     let style = &lt.sidebar_style;
     let mono = style.mono.then(|| crate::ui::theme::mono_font(cx));
+    let seen = window
+        .use_keyed_state("sidebar-drop-seen", cx, |_, _| drop::Seen::default())
+        .read(cx)
+        .clone();
+    let feedback = seen.feedback(window, cx);
     let body = div()
         .id("sidebar")
         .test_support()
@@ -330,6 +371,8 @@ pub fn render(
         .children(sections.into_iter().enumerate().map(|(si, section)| {
             let title = section.title;
             let expanded = !ws.sidebar_collapsed.contains(title);
+            let bookmarks = title == "Bookmarks";
+            let hint = feedback.hint.filter(|_| bookmarks);
             // `.nav-section` (4px padding), preceded by a 1px divider
             // inset 6px/12px from the previous section.
             div()
@@ -346,15 +389,35 @@ pub fn render(
                 })
                 .child(
                     div()
+                        .id(SharedString::from(format!("side-section-{title}")))
+                        .test_support()
+                        .relative()
                         .p(tk.px(4.))
                         .flex()
                         .flex_col()
+                        // `.quick-access.drag-over`: 10% accent inside a 2px
+                        // dashed accent outline inset 2px, under the rows.
+                        .when_some(hint, |d, _| {
+                            d.child(
+                                div()
+                                    .id("bookmarks-drop-outline")
+                                    .test_support()
+                                    .absolute()
+                                    .inset_0()
+                                    .rounded(tk.px(6.))
+                                    .bg(tk.c(|t| t.accent.mix_transparent(10.0)))
+                                    .border(tk.px(2.))
+                                    .border_dashed()
+                                    .border_color(tk.c(|t| t.accent)),
+                            )
+                        })
                         // `.section-header`: 11px semibold uppercase
                         // tertiary with a chevron that turns when open.
                         .child({
                             let header = div()
                                 .id(SharedString::from(format!("side-header-{title}")))
                                 .test_support()
+                                .relative()
                                 .flex()
                                 .items_center()
                                 .gap(tk.px(6.))
@@ -395,7 +458,8 @@ pub fn render(
                                 .child({
                                     let upper = title.to_uppercase();
                                     upper.clone().test_text(upper)
-                                });
+                                })
+                                .children(hint.map(|hint| drop_hint(hint, tk)));
                             if title == "Bookmarks" {
                                 // Without this, hiding a system folder would
                                 // be irreversible.
@@ -440,10 +504,26 @@ pub fn render(
                                                 hover,
                                                 pressed,
                                                 &menu_host,
+                                                &seen,
+                                                &feedback,
+                                                cx,
                                             )
                                         },
                                     )),
                             )
+                        })
+                        .when(bookmarks, |d| {
+                            let d = d
+                                .on_prepaint(seen.record_section())
+                                .on_drag_move::<BookmarkDrag>(|e, window, cx| {
+                                    let inside = e.bounds.contains(&e.event.position);
+                                    let reorder = e.drag(cx).reorders;
+                                    let cursor = drop::drag_cursor(reorder, inside);
+                                    if cx.active_drag_cursor_style() != Some(cursor) {
+                                        cx.set_active_drag_cursor_style(cursor, window);
+                                    }
+                                });
+                            drop::drop_target(d, None, cx)
                         }),
                 )
                 .when(si + 1 == count, |d| d.pb(tk.px(4.)))
@@ -511,6 +591,9 @@ fn render_row(
     hover: Hsla,
     pressed: Hsla,
     menu_host: &Entity<MenuHost>,
+    seen: &drop::Seen,
+    feedback: &drop::Feedback,
+    cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
     let target = row.path.clone();
     let mount = row.mount.clone();
@@ -531,9 +614,12 @@ fn render_row(
     } else {
         artwork_image(glyph(row.glyph, color), f32::from(tk.px(16.))).into_any_element()
     };
+    let radius = style.item_radius;
+    let dragged = (row.drag, row.path.clone(), row.label.clone());
     let row_el = div()
         .id(id)
         .test_support()
+        .relative()
         .flex()
         .items_center()
         .gap(tk.px(10.))
@@ -577,6 +663,7 @@ fn render_row(
                 .text_color(tk.c(|t| t.text_tertiary))
                 .child(detail.clone().test_text(detail))
         }));
+    let row_el = drag_row(row_el, i, dragged, radius, hover, seen, feedback, tk, cx);
     match row.removable {
         Some(action) => row_el
             .on_mouse_down(
@@ -588,6 +675,117 @@ fn render_row(
             .into_any_element(),
         None => row_el.into_any_element(),
     }
+}
+
+/// The Bookmarks `.drop-hint`: overlaid on the header's right edge, so
+/// showing it moves nothing under the pointer (#2019); the header's
+/// uppercase and tracking carry over.
+fn drop_hint(hint: &str, tk: &Tokens) -> Div {
+    let text = hint.to_uppercase();
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right(tk.px(8.))
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .id("bookmarks-drop-hint")
+                .test_support()
+                .whitespace_nowrap()
+                .text_size(tk.text_px(11.))
+                .line_height(relative(1.4))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(crate::ui::theme::hsla(tk.t.status_text.accent))
+                .bg(tk.c(|t| t.accent.mix_transparent(15.0)))
+                .px(tk.px(6.))
+                .py(tk.px(2.))
+                .rounded(tk.px(4.))
+                .child(text.clone().test_text(text)),
+        )
+}
+
+/// A row's part in drags: drop-target rows take drops and show the
+/// `.drop-target` ring under one; a user bookmark drags to reorder (dimmed
+/// while it does, the row it would land on drawing the insertion line) and
+/// a Recent folder drags to be pinned, both carrying the entry ghost.
+#[allow(clippy::too_many_arguments)]
+fn drag_row<E>(
+    el: E,
+    i: usize,
+    (kind, path, label): (RowDrag, String, String),
+    radius: f32,
+    hover: Hsla,
+    seen: &drop::Seen,
+    feedback: &drop::Feedback,
+    tk: &Tokens,
+    cx: &mut Context<WorkspaceView>,
+) -> E
+where
+    E: StatefulInteractiveElement + Styled + ParentElement + gpui_kit::prelude::FluentBuilder,
+{
+    let accent = tk.c(|t| t.accent);
+    let mut el = el;
+    if kind.is_target() {
+        el = drop::drop_target(
+            el.on_prepaint(seen.record_row(kind, i, path.clone())),
+            Some((kind, path.clone())),
+            cx,
+        )
+        // `.bookmark-drop-target.drop-target`.
+        .when(feedback.ring == Some(i), |d| {
+            d.bg(hover).shadow(vec![BoxShadow {
+                color: accent,
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: tk.px(2.),
+                inset: true,
+            }])
+        });
+    }
+    let reorders = match kind {
+        RowDrag::Bookmark => true,
+        RowDrag::Recent => false,
+        _ => return el,
+    };
+    let lands_here = reorders && feedback.insert_at == Some(i);
+    el.when(reorders && feedback.dragged.as_ref() == Some(&path), |d| {
+        d.opacity(0.5)
+    })
+    // `.user-bookmark.drop-target`: `box-shadow: 0 -2px 0 0 accent`,
+    // the 2px band above the rounded row, clipped out of a rounded box.
+    .when(lands_here, |d| {
+        d.bg(hover).child(
+            div()
+                .absolute()
+                .top(-tk.px(2.))
+                .left_0()
+                .right_0()
+                .h(tk.px(2.))
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id("bookmark-insert-line")
+                        .test_support()
+                        .h(tk.px(2. * radius + 4.))
+                        .rounded(tk.px(radius))
+                        .bg(accent),
+                ),
+        )
+    })
+    .on_drag(BookmarkDrag { path, reorders }, move |_, pointer, _, cx| {
+        let picture = crate::ui::pane::drag_ghost::GhostPicture {
+            name: label.clone(),
+            is_dir: true,
+            is_git: false,
+            is_symlink: false,
+            box_size: 16.,
+            glyph: 16.,
+            thumb: None,
+        };
+        cx.new(|_| crate::ui::pane::drag_ghost::DragGhost::new(1, &label, Some(picture), pointer))
+    })
 }
 
 #[cfg(test)]

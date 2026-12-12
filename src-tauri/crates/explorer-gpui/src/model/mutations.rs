@@ -681,17 +681,20 @@ pub enum TransferMode {
 }
 
 /// The dragged `sources` a drop on folder `dest` acts on
-/// (`dropIntoDirectory` for folder and Miller-background drops): a folder
-/// cannot go into itself or below itself, so it is left out silently and the
-/// rest of the drop goes ahead. An item already in `dest` stays in: the
-/// platform copies it beside itself or, for a move, changes nothing.
+/// (`dropIntoDirectory`, `isNoOpDropPath`): a folder cannot go into itself
+/// or below itself, so it is left out silently and the rest of the drop
+/// goes ahead. With `skip_resident`, an item already in `dest` is left out
+/// too; otherwise it stays in, and the platform copies it beside itself
+/// or, for a move, changes nothing. Empty: the drop does nothing there.
 pub fn drop_sources(
     sources: &[std::path::PathBuf],
     dest: &std::path::Path,
+    skip_resident: bool,
 ) -> Vec<std::path::PathBuf> {
     sources
         .iter()
         .filter(|source| !dest.starts_with(source))
+        .filter(|source| !skip_resident || source.parent() != Some(dest))
         .cloned()
         .collect()
 }

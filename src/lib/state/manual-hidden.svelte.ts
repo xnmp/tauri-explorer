@@ -41,9 +41,8 @@ function createManualHiddenStore() {
     set: (next) => (raw = next),
   });
 
-  const init = configDoc.init;
-
-  /** Re-read another writer's hides without reverting this window's unsaved ones. */
+  /** Adopt manual-hidden.json as it is now (startup and the config watcher). */
+  const init = configDoc.reload;
   const reloadFromDisk = configDoc.reload;
 
   function namesIn(folderPath: string): Set<string> {

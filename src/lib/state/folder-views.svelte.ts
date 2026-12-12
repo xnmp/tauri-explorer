@@ -7,7 +7,6 @@
  * file (per-folder merges, #2130) with localStorage as synchronous fallback.
  */
 
-import type { ConfigReloadReason } from "$lib/domain/config-reload";
 import { createKeyedConfigDocument } from "./keyed-config-document";
 import { loadPersisted } from "./persisted";
 import type { ThumbnailSize } from "./settings.svelte";
@@ -36,10 +35,9 @@ function createFolderViewsStore() {
     set: (next) => (views = next),
   });
 
-  const init = configDoc.init;
-
-  /** Re-read external folder-view edits without replaying this store's writes. */
-  const reloadFromDisk: () => Promise<ConfigReloadReason> = configDoc.reload;
+  /** Adopt folder-views.json as it is now (startup and the config watcher). */
+  const init = configDoc.reload;
+  const reloadFromDisk = configDoc.reload;
 
   /** Get the override for a folder, or undefined if none set */
   function get(path: string): FolderViewOverride | undefined {

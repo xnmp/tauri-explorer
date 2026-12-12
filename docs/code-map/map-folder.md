@@ -358,7 +358,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `workspaces.svelte.ts` — save/restore named workspaces.
 - `bookmarks.svelte.ts` — sidebar bookmarks store.
 - `config-document.ts` — `createConfigDocument`: shared init/migrate/reload/write-through lifecycle for bookmarks.json (#1568); shape gates and the migration value are per-file options.
-- `keyed-config-document.ts` — `createKeyedConfigDocument`: a JSON object config file written as per-key merges through `config-merge-sync` (cache promotion, dirty-key-preserving reload and merge adoption, corrupt files refused); folder-views.json and manual-hidden.json, keyed by folder (#2130).
+- `keyed-config-document.ts` — `createKeyedConfigDocument`: a JSON object config file written per key through `config-merge-sync`, unseeded (the file is the truth: deleting it is a reset), reads adopted with dirty keys kept; folder-views.json and manual-hidden.json, keyed by folder (#2130).
 - `recent-files.svelte.ts` — recent files store.
 - `shared-history.ts` — native history IPC FIFO, accepted-write flush, epoch-guarded refresh and store registration; browser fallback keeps local history.
 - `picker-search.ts` (state) — revision-owned delayed picker search; new input/close revoke stale results before the debounce.
@@ -383,7 +383,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `settings.svelte.ts` — global settings store (toggles, defaults). Very hot for feature flags. `reloadFromDisk()` adopts external settings.json edits (#599).
 - `settings-input.ts` — Pure persisted-settings input contract: normalization against defaults, enum/numeric validation, unknown-key carry-through, size bound (split from settings.svelte.ts, #1679); `parseSettingsBlob` (parse, migrate, migration diff) and `keepLocal` (a re-read file with this window's dirty keys and preview pane kept, #2093).
 - `settings-types.ts` — the `Settings` shape (`NavBarButtons`, `ColumnVisibility`, `PaneLayoutMode`), re-exported by `settings.svelte.ts` (split for the file-size budget, #2093).
-- `config-merge-sync.ts` — `createConfigMergeSync`: one config file's per-key merge writes, dirty keys tracked by revision until a write confirms them, the writer's document as `seed`, failed writes retried with backoff, one-off writes (#2093); settings.json's writer, and folder-views.json's and manual-hidden.json's through `keyed-config-document.ts` (#2130).
+- `config-merge-sync.ts` — `createConfigMergeSync`: one config file's per-key merge writes, dirty keys tracked by revision until a write confirms them, the writer's document as `seed`, failed writes retried with backoff, one-off writes (#2093), reads as empty merges in the same queue and `seed` opt-in (#2130); settings.json's writer, and folder-views.json's and manual-hidden.json's through `keyed-config-document.ts` (#2130).
 - `settings-toggles.ts` — `TOGGLE_SETTINGS` metadata and `generateToggleCommands` for the command palette (split from settings.svelte.ts, #1523).
 - `update-request.svelte.ts` — manual "Check for Updates" request counter (#1901); `UpdateCheck` loads `UpdateNotice` past the throttle when it moves and the notice reports the outcome.
 - `icon-theme.svelte.ts` — transient icon-pack preview and reactive resolution against saved settings and applied color-theme CSS revisions; previews never persist.

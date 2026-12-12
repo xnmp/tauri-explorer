@@ -9,6 +9,8 @@
  * reachable as a palette toggle whose checkmark reflects the live value.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { ConfigChanges } from "$lib/domain/config-changes";
+import { isConfigRead, queuedReadThrough } from "./config-read-through";
 
 const readConfigFileMock = vi.fn();
 const mergeConfigQueuedMock = vi.fn(async () => null);
@@ -25,7 +27,10 @@ vi.mock("$lib/state/persisted", async (importOriginal) => {
   const original = await importOriginal<Record<string, unknown>>();
   return {
     ...original,
-    mergeConfigQueued: (...args: unknown[]) => mergeConfigQueuedMock(...(args as [])),
+    mergeConfigQueued: async (...args: unknown[]) =>
+      isConfigRead(args[1] as ConfigChanges)
+        ? queuedReadThrough((await readConfigFileMock(args[0])) ?? { ok: false })
+        : mergeConfigQueuedMock(...(args as [])),
   };
 });
 

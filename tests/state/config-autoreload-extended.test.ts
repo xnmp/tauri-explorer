@@ -1,5 +1,7 @@
 /** Regression coverage for #605's config files and writer ownership. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { isConfigRead, readThrough } from "./config-read-through";
+import { mergeConfigText, type ConfigChanges } from "$lib/domain/config-changes";
 
 const readConfigFileMock = vi.fn();
 const writeConfigFileMock = vi.fn();
@@ -8,6 +10,12 @@ vi.mock("$lib/api/config", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   readConfigFile: (...args: unknown[]) => readConfigFileMock(...args),
   writeConfigFile: (...args: unknown[]) => writeConfigFileMock(...args),
+  mergeConfigFile: async (filename: string, changes: ConfigChanges) => {
+    const read = readThrough(await readConfigFileMock(filename));
+    if (isConfigRead(changes) || !read.ok) return read;
+    const merged = mergeConfigText(read.data === "" ? null : read.data, changes);
+    return merged.ok ? { ok: true, data: merged.text } : { ok: false, error: merged.error };
+  },
 }));
 
 beforeEach(() => {
@@ -48,7 +56,7 @@ describe("externally edited config stores (#605)", () => {
       data: JSON.stringify({ "/work/photos": { thumbnailSize: "xlarge" } }),
     });
 
-    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
+    await folderViewsStore.reloadFromDisk();
     expect(folderViewsStore.getThumbnailSize("/work/photos", "small")).toBe("xlarge");
   });
 

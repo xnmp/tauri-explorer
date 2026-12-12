@@ -24,14 +24,15 @@ writer: `persisted.mergeConfigQueued` → `merge_config_file` →
 `explorer_platform::config_merge`. Send only the keys this window changed
 (`config-merge-sync.ts` tracks them as dirty until a write confirms them), never
 a whole document through `writeConfigQueued`, which would revert another
-writer's keys. Every merge carries the whole document as `seed`, which only a
-missing or blank file takes, so a fresh install keeps its migration stamp.
-Re-reads keep dirty keys (`settings-input.keepLocal`), a merge's returned text is adopted
-(its echo is skipped as our own write), and a failed write is retried with
-backoff and after every readable reload. Details:
-`docs/lessons/2093-settings-merge-writes.md`. `folder-views.json` and
-`manual-hidden.json` merge per folder the same way through
-`keyed-config-document.ts`, and the config watcher reports both (#2130, `docs/lessons/2130-folder-views-merge-writes.md`).
+writer's keys. Reads are empty merges in the same per-file queue
+(`config-merge-sync.read`), so they never overlap this window's writes: add no
+race or echo checks. Every read and merge result is adopted with dirty keys
+kept (`settings-input.keepLocal`), as written, never migrated; a failed write
+is retried with backoff. Settings merges carry the whole document as `seed`
+(a missing settings.json is a fresh install that needs its migration stamp);
+`folder-views.json` and `manual-hidden.json` (`keyed-config-document.ts`)
+carry none, so deleting them is a reset. Details:
+`docs/lessons/2093-settings-merge-writes.md`, `docs/lessons/2130-folder-views-merge-writes.md`.
 
 ## Quick Open (#600, #651, #1007)
 

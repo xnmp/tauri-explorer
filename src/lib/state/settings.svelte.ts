@@ -9,17 +9,10 @@
 
 import { isFileViewId } from "$lib/domain/file-view-id";
 import { THUMBNAIL_SIZE_CONFIG, type ThumbnailSize, type ThumbnailSizeConfig } from "$lib/domain/tile-layout";
-import {
-  configWriteActivity,
-  configWriteRaced,
-  lastWrittenConfig,
-  loadPersisted,
-  savePersisted,
-} from "./persisted";
-import { canonicalJson, changedConfigKeys, migrationConfigChanges } from "$lib/domain/config-changes";
+import { loadPersisted, savePersisted } from "./persisted";
+import { changedConfigKeys, migrationConfigChanges } from "$lib/domain/config-changes";
 import { createConfigMergeSync } from "./config-merge-sync";
-import { decideConfigReload, type ConfigReloadReason } from "$lib/domain/config-reload";
-import { readConfigFile } from "$lib/api/config";
+import type { ConfigReloadReason } from "$lib/domain/config-reload";
 import { NUMERIC_SETTINGS, clampNumericSetting } from "$lib/domain/settings-numbers";
 import {
   boundedPersistedInput,
@@ -157,7 +150,10 @@ function createSettingsStore() {
   // user's editor), so a save sends only the keys this window changed; they
   // stay dirty until a write confirms them, and a re-read of the file never
   // reverts a change still on its way to disk (#2093, `config-merge-sync`).
-  const sync = createConfigMergeSync({ filename: CONFIG_FILENAME, document: persistedNow, adopt: adoptWritten });
+  // Seeded, unlike folder views (#2130): a missing settings.json is a fresh
+  // install, not a reset, and its first write must carry the migration stamp
+  // or the next launch re-runs every migration (#2122 review).
+  const sync = createConfigMergeSync({ filename: CONFIG_FILENAME, document: persistedNow, adopt: adoptWritten, seed: true });
   const externalChangeListeners = new Set<() => void>();
 
   function persistedNow(): Record<string, unknown> {
@@ -179,22 +175,27 @@ function createSettingsStore() {
   }
 
   /**
-   * Adopt the file text a merge wrote. It holds every other writer's keys as
-   * of the write, which this window would otherwise only learn from a watcher
-   * event that the write itself may have hidden (a read overlapping the
-   * write is refused, and the write's own echo matches what was written).
+   * Adopt settings.json text: a merge's result, or a read (#2130). It holds
+   * every other writer's keys; keys this window has not written yet and the
+   * per-window preview pane are kept (`keepLocal`).
+   *
+   * As written, without migrating: the live settings already went through
+   * the load's migration, and a file that still wants one is either the cache
+   * promotion's deliberate stamp 0 (the next launch migrates it, see
+   * `loadFromDisk`) or an older build's write. Migrating it here would change
+   * settings in memory that no write records.
    */
-  function adoptWritten(content: string): void {
-    // As written, without migrating: the live settings already went through
-    // the load's migration, and a written file that still wants one is either
-    // the cache promotion's deliberate stamp 0 (the next launch migrates it,
-    // see `loadFromDisk`) or an older build's write. Migrating it here would
-    // change settings in memory that no write records.
+  function adoptText(content: string): ConfigReloadReason {
     const parsed = parseBlob(content, DEFAULT_SETTINGS, []);
-    if (!parsed) return;
+    if (!parsed) return "unusable";
     const next = keepLocalOf(parsed);
-    if (changedConfigKeys(persistedSettings(next.settings, next.extras), persistedNow()).length === 0) return;
+    if (changedConfigKeys(persistedSettings(next.settings, next.extras), persistedNow()).length === 0) return "unchanged";
     adoptSettings(next.settings, next.extras, null);
+    return "external-change";
+  }
+
+  function adoptWritten(content: string): void {
+    if (adoptText(content) !== "external-change") return;
     for (const listener of externalChangeListeners) listener();
   }
 
@@ -261,16 +262,18 @@ function createSettingsStore() {
 
   /** Adopt settings.json (or promote the cache); returns the keys the file held. */
   async function loadFromDisk(): Promise<ReadonlySet<string>> {
-    const result = await readConfigFile(CONFIG_FILENAME);
-    const blob = result.ok && result.data ? parseSettingsBlob(result.data) : null;
+    // Queued with this window's merges, as every read is (#2130).
+    const raw = await sync.read();
+    const blob = raw ? parseSettingsBlob(raw) : null;
     if (blob) {
       adoptSettings(blob.settings, blob.extras, blob.migration);
       return blob.fileKeys;
     }
-    // settings.json exists but is not usable here (corrupt, not an object,
-    // too large): leave it for the user to fix rather than promote the cache
-    // into it (#2093). Memory keeps the cache; a reload adopts the fix.
-    if (result.ok && typeof result.data === "string" && result.data.trim() !== "") return new Set();
+    // settings.json exists but is not usable here (corrupt, blank, not an
+    // object, unreadable): leave it for the user to fix rather than promote
+    // the cache into it (#2093). Memory keeps the cache; a reload adopts the
+    // fix, and the first save's seed fills a blank file.
+    if (raw !== "") return new Set();
 
     // settings.json is missing or unreadable, so promote the localStorage
     // cache into it. This blob has never been through the ledger, but
@@ -300,45 +303,18 @@ function createSettingsStore() {
   }
 
   /**
-   * Re-read settings.json after it changed on disk and adopt the result if it
-   * is a genuine external edit (#599).
+   * Re-read settings.json after it changed on disk and adopt it (#599).
    *
-   * Returns true only when in-memory settings actually moved, so callers can
-   * skip the imperative follow-up work (re-applying the theme) on a no-op.
-   * See `decideConfigReload` for why our own writes must be filtered out here
-   * rather than at the watcher.
+   * Returns "external-change" only when in-memory settings actually moved, so
+   * callers can skip the imperative follow-up work (re-applying the theme) on
+   * a no-op. The read is queued with this window's merges (#2130): it never
+   * overlaps our own write, and our own write's echo matches memory, which
+   * already adopted the merge's text. A missing, blank or corrupt file is
+   * "unusable" and changes nothing.
    */
   async function reloadFromDisk(): Promise<ConfigReloadReason> {
-    // Sampled on both sides of the read: a settings change made while the file
-    // was in flight would otherwise be clobbered by the older disk contents,
-    // and a write that both starts and finishes inside the read window leaves
-    // no trace in a simple "is a write pending" flag.
-    const beforeRead = configWriteActivity(CONFIG_FILENAME);
-    const result = await readConfigFile(CONFIG_FILENAME);
-    if (!result.ok) return "unusable";
-    const raw = result.data;
-    const parsed = parseSettingsBlob(raw);
-    // Preview pane visibility is per-window (#2110): every window writes the
-    // shared file, so another window's toggle must not open or close this
-    // one's. The file value only seeds new windows through `init`. Keys this
-    // window changed that the file does not confirm yet are kept too (#2093).
-    const next = parsed ? keepLocalOf(parsed) : null;
-    const decision = decideConfigReload({
-      raw,
-      normalized: next ? canonicalJson(persistedSettings(next.settings, next.extras)) : null,
-      currentNormalized: canonicalJson(persistedNow()),
-      lastWritten: lastWrittenConfig(CONFIG_FILENAME),
-      selfWriteRaced: configWriteRaced(CONFIG_FILENAME, beforeRead),
-    });
-    if (!decision.apply || !parsed || !next) {
-      // A readable file, even one this window already matches: a change whose
-      // write failed (say, while the file was corrupt) goes out again now.
-      if (decision.reason !== "unusable") sync.flushIfIdle();
-      return decision.reason;
-    }
-    adoptSettings(next.settings, next.extras, parsed.migration);
-    sync.flushIfIdle();
-    return decision.reason;
+    const raw = await sync.read();
+    return raw ? adoptText(raw) : "unusable";
   }
 
   function update(partial: Partial<Settings>): void {

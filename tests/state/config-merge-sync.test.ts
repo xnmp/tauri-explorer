@@ -25,7 +25,7 @@ async function freshSync(document: () => Record<string, unknown>) {
   vi.resetModules();
   const { createConfigMergeSync } = await import("$lib/state/config-merge-sync");
   const adopted: string[] = [];
-  const sync = createConfigMergeSync({ filename: "sync-test.json", document, adopt: (text) => adopted.push(text) });
+  const sync = createConfigMergeSync({ filename: "sync-test.json", document, adopt: (text) => adopted.push(text), seed: true });
   return { sync, adopted };
 }
 
@@ -58,6 +58,7 @@ describe("createConfigMergeSync", () => {
     sync.flush();
     doc.a = 2;
     sync.markDirty(["a"]);
+    sync.flush();
     hold = false;
     held.shift()!();
     await vi.waitFor(() => expect(adopted.length).toBeGreaterThan(0));
@@ -65,7 +66,7 @@ describe("createConfigMergeSync", () => {
     await vi.waitFor(() => expect([...sync.dirtyKeys()]).toEqual([]));
   });
 
-  it("a retry that falls due while a one-off write is in flight still sends the dirty key (#2130 review)", async () => {
+  it("a retry that falls due while a one-off write is in flight still sends the dirty key", async () => {
     vi.useFakeTimers();
     const { sync } = await freshSync(() => ({ a: 1, b: 2 }));
     fail = true;
@@ -84,6 +85,16 @@ describe("createConfigMergeSync", () => {
 
     expect(sent.at(-1)?.set).toEqual({ a: 1 });
     expect([...sync.dirtyKeys()]).toEqual([]);
+  });
+
+  it("without seed, a merge carries only the changed keys", async () => {
+    vi.resetModules();
+    const { createConfigMergeSync } = await import("$lib/state/config-merge-sync");
+    const sync = createConfigMergeSync({ filename: "sync-test.json", document: () => ({ a: 1, b: 2 }), adopt: () => {}, seed: false });
+    sync.markDirty(["a"]);
+    sync.flush();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent).toEqual([{ set: { a: 1 }, remove: [] }]);
   });
 
   it("retries a failed write with backoff until it lands", async () => {

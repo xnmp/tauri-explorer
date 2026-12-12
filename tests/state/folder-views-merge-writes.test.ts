@@ -1,16 +1,14 @@
 /**
- * folder-views.json and manual-hidden.json saves are per-folder merges (#2130).
+ * folder-views.json and manual-hidden.json are written per folder (#2130).
  *
- * Both files map a folder path to that folder's entry, and have other writers:
+ * Both files map a folder path to that folder's entry and have other writers:
  * another window, the native shell (which merges them per folder), a sync
  * tool. A save used to write this window's whole map, so a folder another
- * writer changed since this window last read the file was reverted (or a
- * folder it removed was brought back) by the next save of any folder. The
- * fake below is the platform writer's contract (`mergeConfigText`): a merge
- * applies only the sent keys to the file as it is now, takes the seed only
- * for a missing or blank file, and refuses a file that is not a JSON object;
- * a whole write replaces the file. A store that wrote whole maps again fails
- * here.
+ * writer changed since this window last read the file was reverted, and a
+ * folder it removed came back. The fake below is the platform merge contract
+ * (`mergeConfigText`): a merge applies only the sent keys to the file as it is
+ * now, an empty merge is a read, and a file that is not a JSON object is
+ * refused. The file is the truth: deleting it is a reset.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mergeConfigText, type ConfigChanges } from "$lib/domain/config-changes";
@@ -22,11 +20,6 @@ const MANUAL_HIDDEN = "manual-hidden.json";
 const disk = new Map<string, string>();
 const held: Array<() => void> = [];
 let holdMerges = false;
-/** Runs once right after the next read: another writer acting in the gap. */
-let afterRead: (() => void) | null = null;
-/** When set, a read takes the file's text at once but returns it only when released. */
-let holdReads = false;
-const heldReads: Array<() => void> = [];
 
 function onDisk(file: string): Record<string, unknown> {
   return JSON.parse(disk.get(file)!) as Record<string, unknown>;
@@ -36,7 +29,8 @@ function put(file: string, value: unknown): void {
   disk.set(file, JSON.stringify(value, null, 2));
 }
 
-/** Another writer changes one folder without this window noticing. */
+/** Another writer changes folders without this window noticing; an
+ *  `undefined` value removes the folder. */
 function editOutside(file: string, patch: Record<string, unknown>): void {
   const next = { ...onDisk(file), ...patch };
   for (const [key, value] of Object.entries(patch)) if (value === undefined) delete next[key];
@@ -52,17 +46,6 @@ function merge(file: string, changes: ConfigChanges) {
 
 vi.mock("$lib/api/config", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  readConfigFile: async (file: string) => {
-    const data = disk.get(file) ?? "";
-    afterRead?.();
-    afterRead = null;
-    if (holdReads) await new Promise<void>((resolve) => heldReads.push(resolve));
-    return { ok: true, data };
-  },
-  writeConfigFile: async (file: string, data: string) => {
-    disk.set(file, data);
-    return { ok: true, data: undefined };
-  },
   mergeConfigFile: (file: string, changes: ConfigChanges) =>
     holdMerges
       ? new Promise((resolve) => held.push(() => resolve(merge(file, changes))))
@@ -84,9 +67,6 @@ beforeEach(() => {
   disk.clear();
   held.length = 0;
   holdMerges = false;
-  afterRead = null;
-  holdReads = false;
-  heldReads.length = 0;
 });
 
 afterEach(() => {
@@ -139,27 +119,28 @@ describe("folder-views.json saves merge per folder (#2130)", () => {
     });
   });
 
-  it("a file deleted while running comes back whole on the next save", async () => {
+  it("deleting the file is a reset: no folders, and the next save writes only its folder", async () => {
     put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" }, "/b": { thumbnailSize: "large" } });
     const { folderViewsStore, settled } = await fresh();
     await folderViewsStore.init();
 
     disk.delete(FOLDER_VIEWS);
-    expect(await folderViewsStore.reloadFromDisk()).toBe("unusable");
+    // Saved before this window noticed: the stale map is not written back.
     folderViewsStore.set("/c", { thumbnailSize: "medium" });
     await settled(FOLDER_VIEWS);
+    expect(onDisk(FOLDER_VIEWS)).toEqual({ "/c": { thumbnailSize: "medium" } });
+    expect(folderViewsStore.get("/a")).toBeUndefined();
 
-    expect(onDisk(FOLDER_VIEWS)).toEqual({
-      "/a": { thumbnailSize: "small" },
-      "/b": { thumbnailSize: "large" },
-      "/c": { thumbnailSize: "medium" },
-    });
+    disk.delete(FOLDER_VIEWS);
+    await folderViewsStore.reloadFromDisk();
+    expect(folderViewsStore.get("/c")).toBeUndefined();
   });
 
-  it("refuses a corrupt file, keeps the change, and writes it once the file is fixed", async () => {
+  it("leaves a corrupt file alone, keeps the change, and writes it once the file is fixed", async () => {
     put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
     const { folderViewsStore, settled } = await fresh();
     await folderViewsStore.init();
+    vi.useFakeTimers();
 
     disk.set(FOLDER_VIEWS, "{ \"/a\": ");
     folderViewsStore.set("/b", { thumbnailSize: "large" });
@@ -167,20 +148,21 @@ describe("folder-views.json saves merge per folder (#2130)", () => {
     expect(disk.get(FOLDER_VIEWS)).toBe("{ \"/a\": ");
     expect(folderViewsStore.get("/b")).toEqual({ thumbnailSize: "large" });
 
+    // The fix is adopted with the unsaved folder kept, and the retry lands it.
     put(FOLDER_VIEWS, { "/a": { thumbnailSize: "xlarge" } });
-    // The reload adopts the fix but keeps the folder not yet on disk, then sends it.
-    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
+    await folderViewsStore.reloadFromDisk();
+    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "xlarge" });
     expect(folderViewsStore.get("/b")).toEqual({ thumbnailSize: "large" });
+    await vi.advanceTimersByTimeAsync(2_000);
     await settled(FOLDER_VIEWS);
 
     expect(onDisk(FOLDER_VIEWS)).toEqual({
       "/a": { thumbnailSize: "xlarge" },
       "/b": { thumbnailSize: "large" },
     });
-    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "xlarge" });
   });
 
-  it("a reload during an in-flight write keeps the newer edit", async () => {
+  it("a reload while a write is in flight keeps the newer edit and the outside change", async () => {
     put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
     const { folderViewsStore, settled } = await fresh();
     await folderViewsStore.init();
@@ -189,11 +171,12 @@ describe("folder-views.json saves merge per folder (#2130)", () => {
     folderViewsStore.set("/a", { thumbnailSize: "large" });
     await vi.waitFor(() => expect(held).toHaveLength(1));
     editOutside(FOLDER_VIEWS, { "/c": { thumbnailSize: "medium" } });
-    // The file predates our write: adopting it would revert "/a".
-    expect(await folderViewsStore.reloadFromDisk()).toBe("self-write-overlap");
+    const reloading = folderViewsStore.reloadFromDisk();
     expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "large" });
 
+    holdMerges = false;
     held.shift()!();
+    await reloading;
     await settled(FOLDER_VIEWS);
     expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "large" });
     expect(folderViewsStore.get("/c")).toEqual({ thumbnailSize: "medium" });
@@ -229,11 +212,11 @@ describe("folder-views.json saves merge per folder (#2130)", () => {
     await settled(FOLDER_VIEWS);
     editOutside(FOLDER_VIEWS, { "/a": { thumbnailSize: "medium" } });
 
-    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
+    await folderViewsStore.reloadFromDisk();
     expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "medium" });
   });
 
-  it("first launch with no file and no cache writes nothing until a folder is set", async () => {
+  it("first launch with no file writes nothing until a folder is set", async () => {
     const { folderViewsStore, settled } = await fresh();
     await folderViewsStore.init();
     await settled(FOLDER_VIEWS);
@@ -243,88 +226,6 @@ describe("folder-views.json saves merge per folder (#2130)", () => {
     await settled(FOLDER_VIEWS);
 
     expect(onDisk(FOLDER_VIEWS)).toEqual({ "/a": { thumbnailSize: "large" } });
-  });
-
-  it("first launch with no file promotes the cache, without overwriting a file another writer just created", async () => {
-    localStorage.setItem("explorer-folder-views", JSON.stringify({ "/a": { thumbnailSize: "large" } }));
-    afterRead = () => put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" }, "/n": { thumbnailSize: "medium" } });
-    const { folderViewsStore, settled } = await fresh();
-
-    await folderViewsStore.init();
-    await settled(FOLDER_VIEWS);
-
-    // The other writer's folders win; the cache fills only what it lacks.
-    expect(onDisk(FOLDER_VIEWS)).toEqual({ "/a": { thumbnailSize: "small" }, "/n": { thumbnailSize: "medium" } });
-    await vi.waitFor(() => expect(folderViewsStore.get("/n")).toEqual({ thumbnailSize: "medium" }));
-  });
-
-  it("a startup read that a write of ours overlapped does not drop the folder that write saved", async () => {
-    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
-    const { folderViewsStore, settled } = await fresh();
-    holdReads = true;
-
-    const loading = folderViewsStore.init();
-    await vi.waitFor(() => expect(heldReads).toHaveLength(1));
-    // Set before the file loaded; its write lands while the read is out.
-    folderViewsStore.set("/b", { thumbnailSize: "large" });
-    await settled(FOLDER_VIEWS);
-    heldReads.shift()!();
-    await loading;
-
-    expect(folderViewsStore.get("/b")).toEqual({ thumbnailSize: "large" });
-    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "small" });
-    expect(onDisk(FOLDER_VIEWS)).toEqual({ "/a": { thumbnailSize: "small" }, "/b": { thumbnailSize: "large" } });
-  });
-
-  it("a reload adopts another writer's file even when its bytes equal this window's last write (#2130 review)", async () => {
-    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
-    const { folderViewsStore, settled } = await fresh();
-    await folderViewsStore.init();
-
-    folderViewsStore.set("/a", { thumbnailSize: "large" });
-    await settled(FOLDER_VIEWS);
-    const ours = disk.get(FOLDER_VIEWS)!;
-    editOutside(FOLDER_VIEWS, { "/a": { thumbnailSize: "medium" } });
-    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
-    // The other writer sets it back: the same bytes as our last write.
-    disk.set(FOLDER_VIEWS, ours);
-
-    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
-    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "large" });
-  });
-
-  it("a startup read that finishes after a newer reload does not apply its older text (#2130 review)", async () => {
-    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
-    const { folderViewsStore } = await fresh();
-    holdReads = true;
-    const loading = folderViewsStore.init();
-    await vi.waitFor(() => expect(heldReads).toHaveLength(1));
-    holdReads = false;
-
-    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "large" } });
-    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
-    heldReads.shift()!();
-    await loading;
-
-    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "large" });
-  });
-
-  it("a startup read that finishes after a reload that found nothing new does not apply its older text", async () => {
-    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
-    localStorage.setItem("explorer-folder-views", JSON.stringify({ "/a": { thumbnailSize: "large" } }));
-    const { folderViewsStore } = await fresh();
-    holdReads = true;
-    const loading = folderViewsStore.init();
-    await vi.waitFor(() => expect(heldReads).toHaveLength(1));
-    holdReads = false;
-
-    // The file now matches what this window shows (its cache).
-    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "large" } });
-    expect(await folderViewsStore.reloadFromDisk()).toBe("unchanged");
-    heldReads.shift()!();
-    await loading;
-
-    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "large" });
   });
 
   it("leaves a corrupt file alone at startup and keeps the cache in memory", async () => {
@@ -367,52 +268,23 @@ describe("manual-hidden.json saves merge per folder (#2130)", () => {
     expect(manualHiddenStore.isHidden("/x", "gone")).toBe(false);
   });
 
-  it("a file deleted while running comes back whole on the next save", async () => {
-    put(MANUAL_HIDDEN, { "/a": ["one"] });
-    const { manualHiddenStore, settled } = await fresh();
-    await manualHiddenStore.init();
-
-    disk.delete(MANUAL_HIDDEN);
-    manualHiddenStore.hide("/b", ["two"]);
-    await settled(MANUAL_HIDDEN);
-
-    expect(onDisk(MANUAL_HIDDEN)).toEqual({ "/a": ["one"], "/b": ["two"] });
-  });
-
-  it("refuses a corrupt file and retries with backoff once it is usable", async () => {
+  it("a watcher reload adopts another window's hide and keeps this window's unsaved one", async () => {
     put(MANUAL_HIDDEN, { "/a": ["one"] });
     const { manualHiddenStore, settled } = await fresh();
     await manualHiddenStore.init();
     vi.useFakeTimers();
 
     disk.set(MANUAL_HIDDEN, "not json");
-    manualHiddenStore.hide("/b", ["two"]);
-    await settled(MANUAL_HIDDEN);
-    expect(disk.get(MANUAL_HIDDEN)).toBe("not json");
-    expect(manualHiddenStore.isHidden("/b", "two")).toBe(true);
-
-    // manual-hidden.json has no watcher reload: the retry alone lands it.
-    put(MANUAL_HIDDEN, { "/a": ["one"], "/c": ["three"] });
-    await vi.advanceTimersByTimeAsync(2_000);
-    await settled(MANUAL_HIDDEN);
-
-    expect(onDisk(MANUAL_HIDDEN)).toEqual({ "/a": ["one"], "/b": ["two"], "/c": ["three"] });
-    expect(manualHiddenStore.isHidden("/c", "three")).toBe(true);
-  });
-
-  it("a watcher reload adopts another window's hide and keeps this window's unsaved one (#2130 review)", async () => {
-    put(MANUAL_HIDDEN, { "/a": ["one"] });
-    const { manualHiddenStore, settled } = await fresh();
-    await manualHiddenStore.init();
-
-    disk.set(MANUAL_HIDDEN, "not json");
     manualHiddenStore.hide("/b", ["mine"]);
     await settled(MANUAL_HIDDEN);
-    put(MANUAL_HIDDEN, { "/a": ["one", "two"] });
+    expect(disk.get(MANUAL_HIDDEN)).toBe("not json");
 
-    expect(await manualHiddenStore.reloadFromDisk()).toBe("external-change");
+    put(MANUAL_HIDDEN, { "/a": ["one", "two"] });
+    await manualHiddenStore.reloadFromDisk();
     expect(manualHiddenStore.isHidden("/a", "two")).toBe(true);
     expect(manualHiddenStore.isHidden("/b", "mine")).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(2_000);
     await settled(MANUAL_HIDDEN);
     expect(onDisk(MANUAL_HIDDEN)).toEqual({ "/a": ["one", "two"], "/b": ["mine"] });
   });

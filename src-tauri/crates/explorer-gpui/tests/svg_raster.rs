@@ -540,7 +540,11 @@ fn a_pdf_is_read_and_drawn_in_the_helper() {
 fn a_crashing_or_hanging_pdf_fails_alone() {
     use explorer_gpui::model::pdf_raster::{InfoJob, PageJob};
     let scratch = tempfile::tempdir().unwrap();
-    let worker = worker(scratch.path(), Duration::from_millis(600));
+    // Real time: the hang is killed by a wall-clock deadline, but the panic
+    // and the fine document must each start a child and answer inside one,
+    // which a loaded machine missed at 600 ms (FLAKE-6). Sized as FLAKE-3's:
+    // the outcomes below still tell a crash from a timeout.
+    let worker = worker(scratch.path(), Duration::from_secs(3));
     let panics = run(worker.run(None, InfoJob(faulty_pdf("te-fault:panic").into())));
     assert!(panics.expect("answered").is_err());
     let hangs = run(worker.run(

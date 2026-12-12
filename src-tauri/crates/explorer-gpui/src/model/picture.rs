@@ -13,7 +13,9 @@
 //! coefficients, an animation decoder's canvases), counts animation frames
 //! as they arrive, and holds no more than the budget at its peak. A still
 //! decodes straight from the file into one buffer, converted to RGBA and
-//! oriented in place; an SVG's source is capped before it is parsed, it is
+//! oriented in place. A JPEG too large to decode whole draws the
+//! platform's display-sized rendition instead ([`load_file_or_rendition`],
+//! USER-4). An SVG's source is capped before it is parsed, it is
 //! parsed once, in the rasteriser's child process (`model::svg_raster`,
 //! whose hard limits are the guard), and its filters' work is bounded
 //! before it renders, as a first guess. What a decode keeps is
@@ -191,13 +193,14 @@ fn probe_raster<R: BufRead + Seek>(
             )
         }
         None if format == ImageFormat::Jpeg => {
-            // Its frame header, wherever its metadata puts it.
+            // Its frame header, wherever its metadata puts it. Too large
+            // to decode whole, it draws scaled ([`load_file_or_rendition`]).
             let frame = jpeg_frame(input).ok_or(NoPicture)?;
             let held = len.saturating_add(frame.coefficient_bytes());
-            (
-                frame.size,
-                image_budget::plan_still(frame.size, frame.native_bytes(), held),
-            )
+            match image_budget::plan_still(frame.size, frame.native_bytes(), held) {
+                Plan::Refuse if frame.renders_scaled() => (frame.size, Plan::Whole { frames: 1 }),
+                plan => (frame.size, plan),
+            }
         }
         None => {
             let decoder = raster_decoder(input, format)?;
@@ -348,6 +351,44 @@ pub fn load_file(path: &Path) -> Result<Loaded, NoPicture> {
         }
     }?;
     Ok(bgra(loaded))
+}
+
+/// The longest side of the rendition a picture too large to decode whole
+/// draws: the largest the platform makes, beyond any display.
+pub const RENDITION_EDGE: u32 = 4096;
+
+/// [`load_file`] for the picture at wire path `source`, a codec's panic
+/// failing it alone. A JPEG too large to decode whole (USER-4) draws the
+/// platform's display-sized rendition instead, as the WebView's preview
+/// does: libjpeg-turbo decodes it at a reduced DCT scale, as it does for
+/// Tiles thumbnails, and applies its orientation. Other formats past the
+/// budget stay refused.
+pub async fn load_file_or_rendition(source: String) -> Result<Loaded, NoPicture> {
+    let path = crate::domain::wire::native(&source);
+    let whole = contained(|| load_file(&path));
+    if whole.is_ok() || contained(|| renders_scaled(&path)) != Ok(true) {
+        return whole;
+    }
+    let made = crate::model::preview::rendition(source, RENDITION_EDGE)
+        .await
+        .ok_or(NoPicture)?;
+    contained(|| load_file(&crate::domain::wire::native(&made)))
+}
+
+/// Whether the file at `path` is a JPEG too large to decode whole that the
+/// platform's rendition draws (`JpegFrame::renders_scaled`).
+fn renders_scaled(path: &Path) -> Result<bool, NoPicture> {
+    let (mut file, len) = open(path)?;
+    let frame = jpeg_frame(&mut file).ok_or(NoPicture)?;
+    let held = len.saturating_add(frame.coefficient_bytes());
+    let plan = image_budget::plan_still(frame.size, frame.native_bytes(), held);
+    Ok(plan == Plan::Refuse && frame.renders_scaled())
+}
+
+/// `load`, a codec's panic in it failing this picture alone, with no
+/// crash report (`model::crash::contained`).
+pub fn contained<T>(load: impl FnOnce() -> Result<T, NoPicture>) -> Result<T, NoPicture> {
+    crate::model::crash::contained(load).unwrap_or(Err(NoPicture))
 }
 
 /// [`load_file`] for in-memory `bytes` (a `data:` picture).
@@ -1288,6 +1329,62 @@ mod tests {
                 bytes.len()
             );
         }
+    }
+
+    /// A progressive 4:2:0 JPEG of `w`×`h`, encoded from its YUV planes (no
+    /// RGB copy): black on its left half, white on its right.
+    fn progressive_jpeg(w: usize, h: usize) -> Vec<u8> {
+        use turbojpeg::{Subsamp, YuvImage};
+        let len = turbojpeg::yuv_pixels_len(w, 1, h, Subsamp::Sub2x2).unwrap();
+        let mut pixels = vec![128u8; len];
+        for row in pixels[..w * h].chunks_mut(w) {
+            row[..w / 2].fill(0);
+            row[w / 2..].fill(255);
+        }
+        let mut c = turbojpeg::Compressor::new().unwrap();
+        c.set_progressive(true).unwrap();
+        c.set_subsamp(Subsamp::Sub2x2).unwrap();
+        let image = YuvImage {
+            pixels,
+            width: w,
+            align: 1,
+            height: h,
+            subsamp: Subsamp::Sub2x2,
+        };
+        c.compress_yuv_to_vec(image.as_deref()).unwrap()
+    }
+
+    /// USER-4: a 50 MP progressive JPEG (the user's 8688×5792) does not
+    /// fit the budget whole beside its coefficients. It draws the
+    /// platform's display-sized rendition, and the probe still names its
+    /// own size (the Pixels row and the fitted box).
+    #[test]
+    fn a_jpeg_too_large_to_decode_whole_draws_its_rendition() {
+        let _cache = crate::model::test_cache::private_cache_home();
+        let bytes = progressive_jpeg(8688, 5792);
+        let frame = jpeg_frame(Cursor::new(&bytes)).unwrap();
+        let held = bytes.len() as u64 + frame.coefficient_bytes();
+        assert_eq!(
+            image_budget::plan_still(frame.size, frame.native_bytes(), held),
+            Plan::Refuse,
+            "the whole decode does not fit"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.jpg");
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(probe_file(&path).map(|p| p.pixels), Ok(Some((8688, 5792))));
+        assert!(load_file(&path).is_err(), "never decoded whole");
+        let source = path.to_str().unwrap().to_string();
+        let Ok(Loaded::Frames(frames)) =
+            futures::executor::block_on(load_file_or_rendition(source))
+        else {
+            panic!("the picture draws");
+        };
+        let picture = frames[0].buffer();
+        assert_eq!(picture.dimensions(), (4096, 2731));
+        // BGRA: its left half dark, its right half light.
+        assert!(picture.get_pixel(100, 100)[1] < 16);
+        assert!(picture.get_pixel(4000, 100)[1] > 240);
     }
 
     /// The probe refuses exactly the frames its decoder refuses (lossless,

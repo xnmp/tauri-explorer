@@ -151,6 +151,9 @@ ctor = "1"
 markdown = "1"
 # Writes ZIP fixtures for the preview tests.
 zip = { version = "2", default-features = false }
+# Encodes the progressive JPEG fixture of the preview's large-picture test
+# (USER-4); already in the graph through explorer-platform.
+turbojpeg = "1"
 
 # The real (cosmic-text) shaper with no system fonts, so the letter-spacing
 # tests shape the embedded Inter exactly as the Linux app does

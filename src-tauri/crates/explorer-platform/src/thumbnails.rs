@@ -514,14 +514,19 @@ const JPEG_SCAN_LIMIT: libc::c_int = 500;
 
 /// A TurboJPEG decompressor configured for untrusted files (PLAT-1), through
 /// the raw API because `turbojpeg::Decompressor` exposes neither marker saving
-/// nor the warning code:
+/// nor the scan limit:
 /// - marker saving off: by default TurboJPEG copies every APP2 segment (to
-///   assemble an ICC profile) outside its memory limit, so a file of APP2
-///   segments cost the decode budget plus its own size;
-/// - warnings accepted, as `tjdecomp` does: a truncated download or junk bytes
-///   between markers raise a libjpeg warning and TurboJPEG returns -1, although
-///   libjpeg completed the output;
-/// - a scan limit, and the decode budget as libjpeg's memory limit.
+///   assemble an ICC profile), so a file of APP2 segments cost its own size;
+/// - a scan limit;
+/// - any warning stops the decode as an error: TurboJPEG reports a fatal error
+///   that follows a warning as a warning, which accepting warnings turned into
+///   black cached thumbnails (#2140). Damaged files take the whole-image
+///   fallback.
+///
+/// libjpeg's memory limit stays off: it covers only the coefficient buffers
+/// that progressive and multi-scan files hold in full at any scale (width ×
+/// height × components × 2 bytes, which `MAX_IMAGE_DIM` bounds), so the decode
+/// budget refused real photos above about 89 MP (#2140).
 struct UntrustedJpeg(turbojpeg::raw::tjhandle);
 
 impl UntrustedJpeg {
@@ -533,12 +538,10 @@ impl UntrustedJpeg {
             return Err(AppError::Other("turbojpeg init failed".into()));
         }
         let jpeg = Self(handle);
-        let max_memory_mib = (MAX_IMAGE_ALLOC_BYTES >> 20) as libc::c_int;
         for (param, value) in [
             (raw::TJPARAM_TJPARAM_SAVEMARKERS, 0),
-            (raw::TJPARAM_TJPARAM_STOPONWARNING, 0),
+            (raw::TJPARAM_TJPARAM_STOPONWARNING, 1),
             (raw::TJPARAM_TJPARAM_SCANLIMIT, JPEG_SCAN_LIMIT),
-            (raw::TJPARAM_TJPARAM_MAXMEMORY, max_memory_mib),
         ] {
             // SAFETY: the handle is live until `drop`.
             if unsafe { raw::tj3Set(jpeg.0, param as libc::c_int, value) } != 0 {
@@ -559,13 +562,20 @@ impl UntrustedJpeg {
         let size = raw::size_t::try_from(data.len())
             .map_err(|_| AppError::Other("JPEG too large".into()))?;
         // SAFETY: `data` outlives the call and `size` is its length.
-        let status = unsafe { raw::tj3DecompressHeader(self.0, data.as_ptr(), size) };
-        self.accept(status, "turbojpeg header read failed")?;
+        if unsafe { raw::tj3DecompressHeader(self.0, data.as_ptr(), size) } != 0 {
+            return Err(self.error("turbojpeg header read failed"));
+        }
         // SAFETY: the handle is live.
-        let dimension = |param| unsafe { raw::tj3Get(self.0, param as libc::c_int) };
+        let get = |param| unsafe { raw::tj3Get(self.0, param as libc::c_int) };
+        // The buffer below holds 8-bit samples at the DCT scale. libjpeg
+        // decodes lossless files only at 1:1, whatever the factor (#2140: a
+        // heap overflow), and other precisions need the 12/16-bit API.
+        if get(raw::TJPARAM_TJPARAM_LOSSLESS) != 0 || get(raw::TJPARAM_TJPARAM_PRECISION) != 8 {
+            return Err(AppError::Other("turbojpeg: lossless or not 8-bit".into()));
+        }
         let (width, height) = (
-            dimension(raw::TJPARAM_TJPARAM_JPEGWIDTH),
-            dimension(raw::TJPARAM_TJPARAM_JPEGHEIGHT),
+            get(raw::TJPARAM_TJPARAM_JPEGWIDTH),
+            get(raw::TJPARAM_TJPARAM_JPEGHEIGHT),
         );
         let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
             return Err(AppError::Other("turbojpeg header has no dimensions".into()));
@@ -592,8 +602,10 @@ impl UntrustedJpeg {
         let (width, height) = (width.div_ceil(denom), height.div_ceil(denom));
         let pitch = width as usize * 3;
         let mut pixels = vec![0u8; pitch * height as usize];
-        // SAFETY: `pixels` holds `height` rows of `pitch` bytes, the scaled
-        // output size TurboJPEG computes for this header and factor.
+        // SAFETY: `pixels` holds `height` rows of `pitch` bytes. For an 8-bit
+        // DCT file (lossless refused above) libjpeg writes `TJSCALED` rows of
+        // `TJSCALED` RGB pixels for this factor, and `data` is the same bytes
+        // whose header was read.
         let status = unsafe {
             raw::tj3Decompress8(
                 self.0,
@@ -604,21 +616,12 @@ impl UntrustedJpeg {
                 raw::TJPF_TJPF_RGB,
             )
         };
-        self.accept(status, "turbojpeg decompress failed")?;
+        if status != 0 {
+            return Err(self.error("turbojpeg decompress failed"));
+        }
         image::RgbImage::from_raw(width, height, pixels).ok_or_else(|| {
             AppError::Other("Failed to create RgbImage from turbojpeg output".into())
         })
-    }
-
-    /// Accepts success and warnings; libjpeg finished the work after a warning.
-    fn accept(&self, status: libc::c_int, context: &str) -> Result<(), AppError> {
-        // SAFETY: the handle is live.
-        let code = unsafe { turbojpeg::raw::tj3GetErrorCode(self.0) };
-        if status == 0 || code == turbojpeg::raw::TJERR_TJERR_WARNING as libc::c_int {
-            Ok(())
-        } else {
-            Err(self.error(context))
-        }
     }
 
     fn error(&self, context: &str) -> AppError {
@@ -2197,17 +2200,144 @@ mod tests {
         );
     }
 
-    /// PLAT-1: a truncated download raises a libjpeg warning, not an error;
-    /// the scaled fast path must decode it, as the whole-image decoder does.
+    /// TurboJPEG's own encoder at `edge`², with the given parameters.
+    fn turbo_jpeg(edge: i32, params: &[(turbojpeg::raw::TJPARAM, libc::c_int)]) -> Vec<u8> {
+        use turbojpeg::raw;
+        let rgb: Vec<u8> = (0..edge * edge * 3).map(|i| (i % 251) as u8).collect();
+        // SAFETY: test-only; `rgb` holds `edge` rows of `edge * 3` bytes and
+        // the output buffer is copied before TurboJPEG frees it.
+        unsafe {
+            let handle = raw::tj3Init(raw::TJINIT_TJINIT_COMPRESS as libc::c_int);
+            assert!(!handle.is_null());
+            for &(param, value) in params {
+                assert_eq!(raw::tj3Set(handle, param as libc::c_int, value), 0);
+            }
+            let (mut buffer, mut size) = (std::ptr::null_mut(), 0 as raw::size_t);
+            let status = raw::tj3Compress8(
+                handle,
+                rgb.as_ptr(),
+                edge,
+                0,
+                edge,
+                raw::TJPF_TJPF_RGB as libc::c_int,
+                &mut buffer,
+                &mut size,
+            );
+            assert_eq!(status, 0);
+            let jpeg = std::slice::from_raw_parts(buffer, size as usize).to_vec();
+            raw::tj3Free(buffer.cast());
+            raw::tj3Destroy(handle);
+            jpeg
+        }
+    }
+
+    /// #2140: libjpeg decodes lossless (SOF3) JPEGs only at 1:1, whatever
+    /// the scaling factor, so a 1/8 factor wrote full-size rows past a
+    /// 1/8-size buffer (a heap overflow; the test binary died on SIGSEGV).
     #[test]
-    fn a_truncated_jpeg_decodes_on_the_scaled_path() {
+    fn a_lossless_jpeg_is_never_scaled_into_a_short_buffer() {
+        let lossless = turbo_jpeg(1024, &[(turbojpeg::raw::TJPARAM_TJPARAM_LOSSLESS, 1)]);
+        let result = UntrustedJpeg::new().unwrap().decode_scaled(&lossless, 64);
+        assert!(
+            result.is_err(),
+            "lossless JPEG decoded into a 1/8 buffer: {:?}",
+            result.map(|rgb| rgb.dimensions())
+        );
+    }
+
+    /// #2140: TurboJPEG reports a fatal error that follows a warning as a
+    /// warning, so accepting warnings cached an all-black thumbnail. Junk
+    /// bytes (a warning) then an unknown marker (fatal) before the second scan.
+    #[test]
+    fn a_fatal_error_after_a_warning_is_not_accepted() {
+        use turbojpeg::raw;
+        let progressive = turbo_jpeg(
+            512,
+            &[
+                (raw::TJPARAM_TJPARAM_QUALITY, 90),
+                (raw::TJPARAM_TJPARAM_SUBSAMP, raw::TJSAMP_TJSAMP_420),
+                (raw::TJPARAM_TJPARAM_PROGRESSIVE, 1),
+            ],
+        );
+        let second_scan = progressive
+            .windows(2)
+            .enumerate()
+            .filter(|(_, pair)| pair == &[0xFF, 0xDA])
+            .nth(1)
+            .unwrap()
+            .0;
+        let mut damaged = progressive[..second_scan].to_vec();
+        damaged.extend_from_slice(&[0x00, 0x00, 0xFF, 0x02]);
+        damaged.extend_from_slice(&progressive[second_scan..]);
+
+        let result = UntrustedJpeg::new().unwrap().decode_scaled(&damaged, 64);
+        assert!(
+            result.is_err(),
+            "accepted an image whose (size, brightest byte) is {:?}",
+            result.map(|rgb| (rgb.dimensions(), rgb.as_raw().iter().copied().max()))
+        );
+    }
+
+    /// A damaged (here truncated) download takes the whole-image fallback:
+    /// the fast path cannot tell a warning from a fatal error after one.
+    #[test]
+    fn a_truncated_jpeg_still_gets_a_thumbnail() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("partial.jpg");
         let whole = noise_jpeg(256);
         fs::write(&path, &whole[..whole.len() * 2 / 3]).unwrap();
 
-        let decoded = decode_jpeg_scaled(&path, 64).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (64, 64));
+        let decoded = decode_image_timed(&path, 64).0.unwrap().to_rgb8();
+        assert!(
+            decoded.as_raw().iter().any(|&byte| byte > 0),
+            "a black image"
+        );
+    }
+
+    /// A progressive JPEG of `edge`² (a multiple of 8) at 4:4:4 whose only
+    /// scan is an all-zero DC scan: one bit per block keeps the file small,
+    /// yet libjpeg holds full-size coefficient buffers (edge² × 3 × 2 bytes).
+    fn flat_progressive_jpeg(edge: u16) -> Vec<u8> {
+        let mut jpeg = vec![0xFF, 0xD8];
+        // DQT: table 0, all ones.
+        jpeg.extend_from_slice(&[0xFF, 0xDB, 0x00, 0x43, 0x00]);
+        jpeg.extend_from_slice(&[1; 64]);
+        // SOF2: 8-bit, three components at 1×1 sampling on table 0.
+        jpeg.extend_from_slice(&[0xFF, 0xC2, 0x00, 0x11, 8]);
+        jpeg.extend_from_slice(&edge.to_be_bytes());
+        jpeg.extend_from_slice(&edge.to_be_bytes());
+        jpeg.push(3);
+        for id in 1..=3 {
+            jpeg.extend_from_slice(&[id, 0x11, 0]);
+        }
+        // DHT: DC table 0 with one code, `0`, for a zero difference.
+        jpeg.extend_from_slice(&[0xFF, 0xC4, 0x00, 0x14, 0x00, 1]);
+        jpeg.extend_from_slice(&[0; 15]);
+        jpeg.push(0);
+        // SOS: interleaved DC first scan (Ss = Se = Ah = Al = 0).
+        jpeg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x0C, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0]);
+        let blocks = (usize::from(edge) / 8).pow(2) * 3;
+        jpeg.resize(jpeg.len() + blocks.div_ceil(8), 0);
+        jpeg.extend_from_slice(&[0xFF, 0xD9]);
+        jpeg
+    }
+
+    /// #2140: a 256 MiB libjpeg memory limit refused real photos (progressive
+    /// above about 89 MP at 4:2:0), whose coefficient buffers it covers; no
+    /// fallback decodes them within the budget either. 7168² at 4:4:4 needs
+    /// 294 MiB of coefficients.
+    #[test]
+    fn a_progressive_jpeg_whose_coefficients_exceed_the_budget_decodes() {
+        let jpeg = flat_progressive_jpeg(7168);
+        let rgb = UntrustedJpeg::new()
+            .unwrap()
+            .decode_scaled(&jpeg, 64)
+            .unwrap();
+        assert_eq!(rgb.dimensions(), (896, 896));
+        assert!(
+            rgb.as_raw().iter().all(|&byte| byte == 128),
+            "a flat grey image"
+        );
     }
 
     #[test]

@@ -5,7 +5,8 @@ rewritten in place changes nothing the parent's listing shows. The watches
 were an LRU capped at 12 that every tile draw touched. With more than 12
 folder tiles on screen, each frame evicted a folder still on screen to make
 room for another, and that one's registration landed and ran the
-watch-before-list re-read (`watch_slot::landed`), which bumped the folder's
+watch-before-list re-read (then `watch_slot::landed`; now inline in
+`ui/pane/thumbnail.rs`), which bumped the folder's
 preview epoch and repainted every window. The repaint drew the tiles again,
 evicted again and registered again: the window never went idle, and a
 headless test of 16 picture folders never finished.

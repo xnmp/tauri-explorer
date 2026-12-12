@@ -137,10 +137,10 @@ pub fn transfer_message(
 }
 
 /// Counts one unit of platform work in flight while it lives.
-struct Counted(Rc<Cell<usize>>);
+pub(crate) struct Counted(Rc<Cell<usize>>);
 
 impl Counted {
-    fn new(counter: &Rc<Cell<usize>>) -> Self {
+    pub(crate) fn new(counter: &Rc<Cell<usize>>) -> Self {
         counter.set(counter.get() + 1);
         Self(counter.clone())
     }
@@ -152,9 +152,10 @@ impl Drop for Counted {
     }
 }
 
-/// Whether every platform mutation this process started has finished or
-/// waits on the user. Headless tests poll it: the work runs on the platform
-/// runtime, off GPUI's test scheduler.
+/// Whether every platform mutation and blocking job (a listing, a watch
+/// registration: `AppState::spawn_blocking`) this process started has
+/// finished or waits on the user or the test. Headless tests poll it: the
+/// work runs on the platform runtime, off GPUI's test scheduler.
 pub fn settled(cx: &App) -> bool {
     let state = AppState::get(cx);
     state.platform_work.get() == state.platform_prompts.get()

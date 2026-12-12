@@ -9,94 +9,140 @@
 //! registration still runs, drops the registration and the late guard with
 //! it when it lands. That ownership is the handoff's generation check: a
 //! registration can only ever deliver into the slot that started it.
+//!
+//! Watch before read: a view reads what a slot watches only once the slot
+//! [landed](WatchSlot::landed), as the pane reads its folder once its watch
+//! registered, so a change after the read starts is always heard.
 
-use std::cell::Cell;
-use std::rc::Rc;
+use std::collections::HashMap;
+use std::time::Duration;
 
-use gpui_kit::Task;
+use futures::channel::oneshot;
+use futures::future::{FutureExt as _, Shared};
+use futures::StreamExt as _;
+use gpui_kit::{Context, Task};
 
-use crate::model::watch::{Changes, WatchGuard};
-
-/// Where a slot's registration is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Phase {
-    Registering,
-    Listening,
-    /// The platform refused the watch: the owner tries again at its next
-    /// update instead of keeping a slot that hears nothing.
-    Refused,
-}
+use crate::model::watch::Watched;
 
 pub struct WatchSlot {
-    phase: Rc<Cell<Phase>>,
+    /// Resolves once the registration finished: `true` with a watch,
+    /// `false` refused. Cancelled if the slot's task went first.
+    landed: Shared<oneshot::Receiver<bool>>,
     _task: Task<()>,
 }
 
 impl WatchSlot {
+    /// A slot whose task `spawn` builds: it gets the registration
+    /// ([`Registered::watch`]) and returns the task that awaits it and
+    /// listens, keeping the guard alive.
+    pub fn new(registration: Task<Watched>, spawn: impl FnOnce(Registered) -> Task<()>) -> Self {
+        let (tx, rx) = oneshot::channel();
+        let task = spawn(Registered {
+            registration,
+            landed: tx,
+        });
+        Self {
+            landed: rx.shared(),
+            _task: task,
+        }
+    }
+
+    /// A slot that runs `changed` on `T` for every burst of changes it
+    /// hears (`debounce` after the first, the rest drained into it), until
+    /// the slot or `T` goes.
+    pub fn listen<T: 'static>(
+        registration: Task<Watched>,
+        debounce: Duration,
+        landing: Landing,
+        cx: &mut Context<T>,
+        changed: impl Fn(&mut T, &mut Context<T>) + 'static,
+    ) -> Self {
+        Self::new(registration, |reg| {
+            cx.spawn(async move |this, cx| {
+                let Some((_guard, mut rx)) = reg.watch().await else {
+                    return;
+                };
+                if landing == Landing::Changed
+                    && this.update(cx, |this, cx| changed(this, cx)).is_err()
+                {
+                    return;
+                }
+                while rx.next().await.is_some() {
+                    if !debounce.is_zero() {
+                        cx.background_executor().timer(debounce).await;
+                    }
+                    while rx.try_recv().is_ok() {}
+                    if this.update(cx, |this, cx| changed(this, cx)).is_err() {
+                        break;
+                    }
+                }
+            })
+        })
+    }
+
+    fn outcome(&self) -> Option<bool> {
+        self.landed.clone().now_or_never().and_then(Result::ok)
+    }
+
     /// Whether the registration finished without a watch.
     pub fn refused(&self) -> bool {
-        self.phase.get() == Phase::Refused
+        self.outcome() == Some(false)
     }
 
     /// Whether the watch registered and hears changes now (a registration
     /// still running hears nothing yet).
     pub fn listening(&self) -> bool {
-        self.phase.get() == Phase::Listening
+        self.outcome() == Some(true)
     }
 
-    /// A slot whose task `spawn` builds from the registration's outcome:
-    /// `spawn` gets a future resolving to the guard and the change stream
-    /// (`None` once refused, after marking the slot) and returns the task
-    /// that awaits it and listens, keeping the guard alive.
-    pub fn new(
-        registration: Task<Option<(WatchGuard, Changes)>>,
-        spawn: impl FnOnce(Registered) -> Task<()>,
-    ) -> Self {
-        let phase = Rc::new(Cell::new(Phase::Registering));
-        let task = spawn(Registered {
-            registration,
-            phase: phase.clone(),
-        });
-        Self { phase, _task: task }
+    /// Resolves once the registration finished, either way, or the slot
+    /// went: a read that awaits it starts watched (or unwatchable).
+    pub fn landed(&self) -> impl std::future::Future<Output = ()> + 'static {
+        self.landed.clone().map(|_| ())
     }
+}
+
+/// What a [`WatchSlot::listen`] slot does when its watch registers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Landing {
+    /// Nothing: its owner reads only after it landed ([`WatchSlot::landed`]).
+    Quiet,
+    /// Runs `changed` once: what it watches was read before the watch (a
+    /// repository root found by reading the statuses, a refused watch
+    /// asked for again).
+    Changed,
 }
 
 /// The registration a slot's task awaits.
 pub struct Registered {
-    registration: Task<Option<(WatchGuard, Changes)>>,
-    phase: Rc<Cell<Phase>>,
+    registration: Task<Watched>,
+    landed: oneshot::Sender<bool>,
 }
 
 impl Registered {
-    /// The watch once it registered, with what `landed` returned; `None`
-    /// (the slot marked refused) when the platform refused it, and then
-    /// `landed` never runs. See [`landed`] for what `landed` is for.
-    pub async fn watch<T>(self, landed: impl FnOnce() -> T) -> Option<(WatchGuard, Changes, T)> {
-        let phase = self.phase;
+    /// The watch once it registered, `None` once refused; either way the
+    /// slot has landed when this returns.
+    pub async fn watch(self) -> Watched {
         let watched = self.registration.await;
-        phase.set(if watched.is_some() {
-            Phase::Listening
-        } else {
-            Phase::Refused
-        });
-        let (guard, changes) = watched?;
-        Some((guard, changes, landed()))
+        let _ = self.landed.send(watched.is_some());
+        watched
     }
 }
 
-/// Watch-before-list for a view that paints before its watch registers.
-///
-/// A view reads its folder (or repository, or config) at once so the first
-/// frame is not held by a hung registration, then registers the watch off
-/// the UI thread. A change between that read and the watch's landing is
-/// heard by nobody, so when the registration lands with a watch, `landed`
-/// runs once: the owner reads again, as if the watch had heard a change.
-/// Every watch a view keeps lands through here (`Registered::watch`, the
-/// config watch), so the re-read cannot be forgotten at one site.
-pub async fn landed<W: 'static, T>(
-    registration: Task<Option<W>>,
-    landed: impl FnOnce() -> T,
-) -> Option<(W, T)> {
-    let watched = registration.await?;
-    Some((watched, landed()))
+/// Keeps exactly one slot per `wanted` key: drops the others (a
+/// registration still running goes with its slot) and asks again for a
+/// refused one, with `make`.
+pub fn reconcile(
+    slots: &mut HashMap<String, WatchSlot>,
+    wanted: impl IntoIterator<Item = String>,
+    mut make: impl FnMut(&str) -> WatchSlot,
+) {
+    let wanted: Vec<String> = wanted.into_iter().collect();
+    slots.retain(|key, slot| wanted.contains(key) && !slot.refused());
+    for key in wanted {
+        if let std::collections::hash_map::Entry::Vacant(e) = slots.entry(key) {
+            let slot = make(e.key());
+            e.insert(slot);
+        }
+    }
 }

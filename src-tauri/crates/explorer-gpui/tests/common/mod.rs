@@ -18,10 +18,11 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext};
 
 /// Runs the test scheduler and draws `rounds` times, then, while a file
-/// mutation started by the app is still running on the platform runtime
-/// (off GPUI's test scheduler, `ui::mutations::settled`), keeps doing so
-/// for up to 20 s of real time. A conflict prompt waiting on the test
-/// counts as settled.
+/// mutation or a blocking job (a listing, a watch registration) started by
+/// the app is still running on the platform runtime (off GPUI's test
+/// scheduler, `ui::mutations::settled`), keeps doing so for up to 20 s of
+/// real time. A conflict prompt or a registration stalled or hung by the
+/// test counts as settled.
 #[allow(dead_code)] // Not every suite that shares `common` settles through it.
 pub fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, rounds: usize) {
     // Platform workers wake GPUI's scheduler from their own threads.
@@ -44,7 +45,7 @@ pub fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, rounds: usize) {
         std::thread::sleep(Duration::from_millis(5));
         pass(cx);
     }
-    panic!("a file mutation never settled");
+    panic!("platform work never settled");
 }
 
 /// Drags with the left button from `from` to `to` (window px) in six

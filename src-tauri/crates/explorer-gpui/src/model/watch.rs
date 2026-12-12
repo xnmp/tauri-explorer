@@ -5,9 +5,13 @@
 //! by its own real-filesystem test below.
 
 use std::any::Any;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
 
+use explorer_platform::files::search_watch::native_watcher;
+use explorer_platform::files::watch_observation::{Mode, Notice, Observation};
 use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 
 /// One message per observed change burst; consumers debounce.
@@ -90,26 +94,27 @@ pub fn repo_change_is_relevant(root: &Path, paths: &[PathBuf]) -> bool {
     })
 }
 
-/// Real watcher: reports every non-access event in the directory.
+/// Real watcher. Every watch in the process goes through one registry
+/// ([`shared`]): views on one folder or repository share its native
+/// registration, and the last guard to drop removes it.
 ///
-/// A native watch follows the directory it was registered on, not its path:
-/// when the directory is renamed away or deleted and another takes its
-/// path, the old watch hears nothing more (the WebView's `git-cache-lifetime`
-/// "root replaced" case). Every watch here therefore also watches the
-/// parent, treats a remove or rename of the directory (or an ancestor) as a
-/// lost root, as `git_watch`'s `lost_root` does, and registers again on
-/// whatever directory then has the path, reporting a change each time. On
-/// ext4 `rm -rf d && mkdir d` reuses the inode, so identity alone cannot see
-/// it; the identity poll every [`ROOT_CHECK`] is only a backstop for events
-/// a backend drops.
+/// Folder watches are the platform's direct [`Observation`], the one the
+/// WebView's `fs_watcher` uses: one native watcher for every folder (Linux
+/// allows 128 inotify instances per user by default; WATCH-1), watching
+/// each folder and its parent. A folder removed, renamed away or replaced
+/// is reported (`Notice::Lost`), and so is the registration that follows it
+/// to whatever then has the path (`Notice::Restored`).
+///
+/// Repository watches are recursive and must hear content edits, which the
+/// platform's recursive observation (names only, for the search cache)
+/// drops, so each repository root keeps its own native watcher ([`follow`]),
+/// shared by every view on it as the WebView's git watch keeps one per
+/// repository.
 pub struct NotifyWatcher;
 
 impl DirWatcher for NotifyWatcher {
     fn watch(&self, dir: &Path) -> Option<(WatchGuard, Changes)> {
-        let root = dir.to_path_buf();
-        follow(dir, notify::RecursiveMode::NonRecursive, move |paths| {
-            paths.is_empty() || paths.iter().any(|p| p.starts_with(&root))
-        })
+        shared().watch(Kind::Folder, dir)
     }
 
     fn registration(&self, dir: &Path) -> PendingWatch {
@@ -125,31 +130,228 @@ impl DirWatcher for NotifyWatcher {
     /// The recursive registration walks the whole tree, so it runs on the
     /// watch's own thread.
     fn watch_repo(&self, root: &Path) -> Option<(WatchGuard, Changes)> {
-        let filter_root = root.to_path_buf();
-        follow(root, notify::RecursiveMode::Recursive, move |paths| {
-            (paths.is_empty() || paths.iter().any(|p| p.starts_with(&filter_root)))
-                && repo_change_is_relevant(&filter_root, paths)
-        })
+        shared().watch(Kind::Repo, root)
     }
 }
 
-/// How often a watch checks that its directory is still the one it
-/// registered on (one `stat`), in case a lost-root event never came.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Folder,
+    Repo,
+}
+
+type Key = (Kind, PathBuf);
+
+/// Who hears each watched path (a dropped [`Listener`]'s sender is closed
+/// until the worker prunes it). Native callbacks lock only this, and
+/// nothing that blocks runs under it.
+type Listeners = Arc<Mutex<HashMap<Key, Vec<UnboundedSender<()>>>>>;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn announce(listeners: &Listeners, kind: Kind, path: &Path) {
+    let listeners = lock(listeners);
+    for tx in listeners
+        .get(&(kind, path.to_path_buf()))
+        .into_iter()
+        .flatten()
+    {
+        let _ = tx.unbounded_send(());
+    }
+}
+
+/// The process's native registrations: held while one is made (it may
+/// block), never by a native callback.
+struct Native {
+    folders: Observation,
+    /// The folders `folders` watches for a listener.
+    watched: HashSet<PathBuf>,
+    repos: HashMap<PathBuf, StopOnDrop>,
+}
+
+struct Shared {
+    native: Mutex<Native>,
+    listeners: Listeners,
+    /// Wakes the worker: a guard dropped, or the observation needs recovery.
+    wake: std::sync::mpsc::Sender<()>,
+}
+
+/// The process's one watch registry, with its worker.
+fn shared() -> &'static Shared {
+    static SHARED: OnceLock<Shared> = OnceLock::new();
+    SHARED.get_or_init(Shared::start)
+}
+
+impl Shared {
+    fn start() -> Self {
+        let listeners = Listeners::default();
+        let (wake, woken) = std::sync::mpsc::channel();
+        let (heard, waker) = (listeners.clone(), wake.clone());
+        let folders = Observation::new(
+            Mode::Direct,
+            Box::new(native_watcher),
+            Arc::new(move |notice| match notice {
+                Notice::Changed { path, .. } => announce(&heard, Kind::Folder, &path),
+                // Watching stopped (the folder's identity changed, or the
+                // native watcher failed), or it resumed after such a gap.
+                Notice::Lost(roots)
+                | Notice::Restored {
+                    roots,
+                    refresh: true,
+                } => {
+                    for root in roots {
+                        announce(&heard, Kind::Folder, &root);
+                    }
+                }
+                Notice::Wake => {
+                    let _ = waker.send(());
+                }
+                Notice::Invalidated(_) | Notice::Restored { .. } => {}
+            }),
+        );
+        let worker = std::thread::Builder::new()
+            .name("dir-watch".into())
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let mut due: Option<Instant> = None;
+                loop {
+                    match due {
+                        Some(at) => {
+                            let _ =
+                                woken.recv_timeout(at.saturating_duration_since(Instant::now()));
+                        }
+                        None if woken.recv().is_err() => return,
+                        None => {}
+                    }
+                    while woken.try_recv().is_ok() {}
+                    due = shared().settle();
+                }
+            });
+        if let Err(e) = worker {
+            log::warn!("directory watch worker did not start: {e}");
+        }
+        Self {
+            native: Mutex::new(Native {
+                folders,
+                watched: HashSet::new(),
+                repos: HashMap::new(),
+            }),
+            listeners,
+            wake,
+        }
+    }
+
+    /// A listener on `path`'s shared watch, registering it natively if it
+    /// is the first. `None` when `path` is not a directory now, or the
+    /// platform refuses a repository.
+    fn watch(&self, kind: Kind, path: &Path) -> Option<(WatchGuard, Changes)> {
+        // Before the lock: a hung mount blocks this `stat`, and only this
+        // caller with it.
+        if !path.is_dir() {
+            return None;
+        }
+        let mut native = lock(&self.native);
+        let (tx, rx) = unbounded();
+        // Listening before registering: nothing the registration hears is lost.
+        lock(&self.listeners)
+            .entry((kind, path.to_path_buf()))
+            .or_default()
+            .push(tx.clone());
+        let listener = Listener(tx);
+        let registered = match kind {
+            // A folder's demand outlives a failed registration, as the
+            // WebView's browsing `observe` does: the observation retries and
+            // reports the folder changed once it watches it
+            // (`Notice::Restored`), so no read goes unheard.
+            Kind::Folder => {
+                if native.watched.insert(path.to_path_buf()) {
+                    if let Err(e) = native.folders.add(path, true) {
+                        log::debug!("watch on {} will retry: {e}", path.display());
+                    }
+                }
+                true
+            }
+            Kind::Repo if native.repos.contains_key(path) => true,
+            Kind::Repo => {
+                let (heard, root) = (self.listeners.clone(), path.to_path_buf());
+                follow(path, move || announce(&heard, Kind::Repo, &root))
+                    .map(|stop| native.repos.insert(path.to_path_buf(), stop))
+                    .is_some()
+            }
+        };
+        drop(native);
+        registered.then(|| (WatchGuard(Box::new(listener)), rx))
+    }
+
+    /// Drops the native registrations nobody listens to any more, and runs
+    /// the folder observation's due recovery; returns when more is due.
+    fn settle(&self) -> Option<Instant> {
+        let mut native = lock(&self.native);
+        // New listeners come only under `native`, so none appears meanwhile;
+        // one that goes meanwhile wakes the worker again.
+        let heard: HashSet<Key> = {
+            let mut listeners = lock(&self.listeners);
+            listeners.retain(|_, list| {
+                list.retain(|tx| !tx.is_closed());
+                !list.is_empty()
+            });
+            listeners.keys().cloned().collect()
+        };
+        let Native {
+            folders,
+            watched,
+            repos,
+        } = &mut *native;
+        watched.retain(|dir| {
+            let keep = heard.contains(&(Kind::Folder, dir.clone()));
+            if !keep {
+                // Forgotten even when the unwatch fails: the observation
+                // then rebuilds without it.
+                let _ = folders.remove(dir);
+            }
+            keep
+        });
+        repos.retain(|root, _| heard.contains(&(Kind::Repo, root.clone())));
+        let now = Instant::now();
+        if folders.next_work_at(now).is_some_and(|at| at <= now) {
+            folders.maintain(now);
+        }
+        folders.next_work_at(Instant::now())
+    }
+}
+
+/// One view's hold on a shared watch: dropping it ends its changes at once
+/// and wakes the worker, which drops the native registration if it was the
+/// last. The drop never waits on a registration.
+struct Listener(UnboundedSender<()>);
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.0.close_channel();
+        let _ = shared().wake.send(());
+    }
+}
+
+/// How often a repository watch checks that its root is still the
+/// directory it registered on (one `stat`), in case a lost-root event
+/// never came.
 pub const ROOT_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// What a watch's thread hears besides changes.
+/// What a repository watch's thread hears besides changes.
 enum Ctl {
-    /// The guard dropped.
+    /// The registry dropped it.
     Stop,
-    /// The directory (or an ancestor) was removed or renamed, seen by the
+    /// The root (or an ancestor) was removed or renamed, seen by the
     /// registration of this generation.
     Lost(u64),
     /// A directory appeared at the path.
     Appeared(u64),
 }
 
-/// Stops a watch when dropped: nothing is reported from then on, and its
-/// thread drops the native watch.
+/// Stops a repository watch when dropped: nothing is reported from then
+/// on, and its thread drops the native watch.
 struct StopOnDrop(std::sync::mpsc::Sender<Ctl>, Stopped);
 
 type Stopped = std::sync::Arc<std::sync::atomic::AtomicBool>;
@@ -172,7 +374,7 @@ pub fn lost_root(root: &Path, event: &notify::Event) -> bool {
         && event.paths.iter().any(|path| root.starts_with(path))
 }
 
-/// One registration of a followed directory: its watcher (on the root and
+/// One registration of a followed repository: its watcher (on the root and
 /// its parent), the identity it was made for and whether the root itself
 /// is watched.
 struct Registration {
@@ -181,31 +383,26 @@ struct Registration {
     registered: bool,
 }
 
-type Relevant = std::sync::Arc<dyn Fn(&[PathBuf]) -> bool + Send + Sync>;
-
 /// Which directory a path names now ([`dir_identity`] in production).
 type Identify = fn(&Path) -> Option<(u64, u64)>;
 
-/// What every registration of one followed directory shares.
+/// What every registration of one followed repository shares.
 struct Followed {
     root: PathBuf,
-    mode: notify::RecursiveMode,
-    tx: UnboundedSender<()>,
+    report: Arc<dyn Fn() + Send + Sync>,
     ctl: std::sync::mpsc::Sender<Ctl>,
-    relevant: Relevant,
     stopped: Stopped,
     identify: Identify,
 }
 
 fn register(f: &Followed, generation: u64) -> Registration {
     use notify::Watcher as _;
-    let (root, mode) = (&f.root, f.mode);
+    let root = &f.root;
     let identity = (f.identify)(root);
-    let (events, ctl, event_root, relevant, stopped) = (
-        f.tx.clone(),
+    let (report, ctl, event_root, stopped) = (
+        f.report.clone(),
         f.ctl.clone(),
         root.clone(),
-        f.relevant.clone(),
         f.stopped.clone(),
     );
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -213,13 +410,16 @@ fn register(f: &Followed, generation: u64) -> Registration {
         if event.kind.is_access() || stopped.load(std::sync::atomic::Ordering::SeqCst) {
             return;
         }
+        let paths = &event.paths;
         if lost_root(&event_root, &event) {
             let _ = ctl.send(Ctl::Lost(generation));
-            let _ = events.unbounded_send(());
-        } else if event.kind.is_create() && event.paths.contains(&event_root) {
+            report();
+        } else if event.kind.is_create() && paths.contains(&event_root) {
             let _ = ctl.send(Ctl::Appeared(generation));
-        } else if relevant(&event.paths) {
-            let _ = events.unbounded_send(());
+        } else if (paths.is_empty() || paths.iter().any(|p| p.starts_with(&event_root)))
+            && repo_change_is_relevant(&event_root, paths)
+        {
+            report();
         }
     })
     .ok();
@@ -230,7 +430,7 @@ fn register(f: &Followed, generation: u64) -> Registration {
     }
     let registered = watcher
         .as_mut()
-        .is_some_and(|w| w.watch(root, mode).is_ok());
+        .is_some_and(|w| w.watch(root, notify::RecursiveMode::Recursive).is_ok());
     Registration {
         _watcher: watcher,
         identity,
@@ -238,60 +438,50 @@ fn register(f: &Followed, generation: u64) -> Registration {
     }
 }
 
-/// Watches `root` (and its parent, for the root's own removal or return)
-/// until the guard drops; see [`NotifyWatcher`]. `relevant` filters the
-/// changes reported. A non-recursive watch registers before returning, so
-/// no change after the call is missed; a recursive one walks the tree on
-/// the watch's thread. `None` when `root` is not a directory now.
-fn follow(
-    root: &Path,
-    mode: notify::RecursiveMode,
-    relevant: impl Fn(&[PathBuf]) -> bool + Send + Sync + 'static,
-) -> Option<(WatchGuard, Changes)> {
-    follow_identified(root, mode, dir_identity, relevant)
+/// Watches the repository at `root` recursively (and its parent, for the
+/// root's own removal or return) until the result drops, calling `report`
+/// for every relevant change. A native watch follows the directory it was
+/// registered on, not its path: when the root is renamed away or deleted
+/// and another directory takes its path, the old watch hears nothing more
+/// (the WebView's `git-cache-lifetime` "root replaced" case). So a remove
+/// or rename of the root (or an ancestor) is a lost root, as `git_watch`'s
+/// `lost_root` is, and the watch registers again on whatever directory then
+/// has the path, reporting a change each time. On ext4 `rm -rf d && mkdir
+/// d` reuses the inode, so identity alone cannot see it; the identity poll
+/// every [`ROOT_CHECK`] is only a backstop for events a backend drops.
+/// The recursive registration walks the tree on the watch's own thread.
+/// `None` when `root` is not a directory now.
+fn follow(root: &Path, report: impl Fn() + Send + Sync + 'static) -> Option<StopOnDrop> {
+    follow_identified(root, dir_identity, report)
 }
 
 /// [`follow`] with the identity backstop's notion of "the same directory"
 /// injected (tests pin it to model a reused inode).
 fn follow_identified(
     root: &Path,
-    mode: notify::RecursiveMode,
     identify: Identify,
-    relevant: impl Fn(&[PathBuf]) -> bool + Send + Sync + 'static,
-) -> Option<(WatchGuard, Changes)> {
+    report: impl Fn() + Send + Sync + 'static,
+) -> Option<StopOnDrop> {
     if !root.is_dir() {
         return None;
     }
-    let (tx, rx) = unbounded::<()>();
     let (ctl_tx, ctl_rx) = std::sync::mpsc::channel::<Ctl>();
     let stopped = Stopped::default();
     let guard = StopOnDrop(ctl_tx.clone(), stopped.clone());
     let followed = Followed {
         root: root.to_path_buf(),
-        mode,
-        tx,
+        report: Arc::new(report),
         ctl: ctl_tx,
-        relevant: std::sync::Arc::new(relevant),
         stopped,
         identify,
     };
-    let first = match mode {
-        notify::RecursiveMode::NonRecursive => {
-            let first = register(&followed, 1);
-            if !first.registered {
-                return None;
-            }
-            Some(first)
-        }
-        notify::RecursiveMode::Recursive => None,
-    };
     std::thread::Builder::new()
-        .name("dir-watch".into())
+        .name("repo-watch".into())
         .stack_size(256 * 1024)
         .spawn(move || {
             let mut generation = 1u64;
             let f = followed;
-            let mut current = first.unwrap_or_else(|| register(&f, 1));
+            let mut current = register(&f, generation);
             loop {
                 loop {
                     match ctl_rx.recv_timeout(ROOT_CHECK) {
@@ -314,12 +504,12 @@ fn follow_identified(
                 current = register(&f, generation);
                 if current.registered && !f.stopped.load(std::sync::atomic::Ordering::SeqCst) {
                     // The new directory's state was never observed.
-                    let _ = f.tx.unbounded_send(());
+                    (f.report)();
                 }
             }
         })
         .ok()?;
-    Some((WatchGuard(Box::new(guard)), rx))
+    Some(guard)
 }
 
 /// Which directory `path` names now: device and inode on Unix, creation
@@ -537,6 +727,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (guard, mut rx) = NotifyWatcher.watch(dir.path()).expect("watch");
         drop(guard);
+        // What was heard before the drop (any shared folder's loss reports
+        // every folder changed) may still be read.
+        while rx.try_recv().is_ok() {}
         std::fs::write(dir.path().join("late.txt"), "x").unwrap();
         std::thread::sleep(Duration::from_millis(200));
         // The sender lives in the dropped watcher: the stream ends, no event.
@@ -651,13 +844,10 @@ mod tests {
         let root = base.path().join("repo");
         std::fs::create_dir_all(&root).unwrap();
         let blind: super::Identify = |p| p.is_dir().then_some((0, 0));
-        let filter_root = root.clone();
-        let (guard, mut rx) = super::follow_identified(
-            &root,
-            notify::RecursiveMode::Recursive,
-            blind,
-            move |paths| paths.is_empty() || paths.iter().any(|p| p.starts_with(&filter_root)),
-        )
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let guard = super::follow_identified(&root, blind, move || {
+            let _ = tx.unbounded_send(());
+        })
         .expect("watch");
         heard(&mut rx, &root, "before deletion");
 

@@ -187,6 +187,46 @@ fn an_image_tile_shows_its_thumbnail_in_the_icon_square(cx: &mut TestAppContext)
     );
 }
 
+/// `8ace34fc8` (#259): a thumbnail already in the cache paints whole on the
+/// first frame its tile is drawn again, at full opacity, with no frame on
+/// the file icon and no fade from a placeholder (the WebView's cached
+/// `<img>` painted pixelated first). Leaving Tiles and coming back draws
+/// the tile once, with no scheduler turn or real time in between.
+#[gpui_kit::test]
+fn a_cached_thumbnail_paints_whole_on_the_first_frame_back(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let red = wire(&fx.root.join("red.png"));
+    wait_for(cx, &fx, "the red thumbnail", |cx| {
+        !thumbs(cx, &red).is_empty() && bounds(cx, &fx, ("tile-thumb", 1usize)).is_some()
+    });
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ViewDetails));
+    settle(cx, &fx);
+    assert!(
+        bounds(cx, &fx, ("tile-thumb", 1usize)).is_none(),
+        "no tiles in Details"
+    );
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::ViewTiles));
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let thumb = bounds(cx, &fx, ("tile-thumb", 1usize))
+        .expect("the first frame back draws the picture, not the file icon");
+    let (scale, painted) = cx
+        .update_window(fx.handle, |_, w, _| (w.scale_factor(), w.painted_images()))
+        .unwrap();
+    let at = painted.iter().find(|s| {
+        let b = s.bounds;
+        (b.origin.x.0 / scale - f32::from(thumb.origin.x)).abs() < 1.0
+            && (b.origin.y.0 / scale - f32::from(thumb.origin.y)).abs() < 1.0
+            && (b.size.width.0 / scale - f32::from(thumb.size.width)).abs() < 1.0
+    });
+    let at = at.unwrap_or_else(|| panic!("an image is painted over the thumbnail {thumb:?}"));
+    assert!(
+        (at.opacity - 1.0).abs() < 1e-4,
+        "painted whole, not faded in: {}",
+        at.opacity
+    );
+}
+
 /// Editing an image gives its tile a new picture once the listing sees the
 /// change (#1937): the old bitmap is never shown for the new content.
 #[gpui_kit::test]

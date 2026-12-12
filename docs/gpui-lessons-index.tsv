@@ -8,7 +8,7 @@ L:1014-preview-revisit-reload	lesson	#1014: going back to a large image showed t
 L:1022-slow-load-diagnostics	lesson	Slow folder loads: capture while stuck (#1022)	Phase-tagged diagnostics captured while load pending	slow load,loading stuck,diagnostics,mount	N/A-INFRA	-	-	reports-diagnostics
 L:1028-recursive-watch-navigation-isolation	lesson	Recursive search watching must not own the navigation lock (#1028)	Recursive watch registration on dedicated worker, not dir lease mutex	navigation,stall,recursive watch,inotify	RULE	HONOURED-UNTESTED	-	watcher-refresh
 L:1037-plugin-profile-lock-release	lesson	Plugin profile ownership must release the lock explicitly	flock held by forked child's open-file description	plugin,flock,profile,lock	RULE	HONOURED-UNTESTED	-	plugins
-L:1039-fullscreen-text-zoom	lesson	Fullscreen text preview size and wheel zoom (#1039)	CSS zoom cancellation shrinks fullscreen text under app zoom	fullscreen,text,zoom,small	N/A-WEBVIEW	-	-	preview
+L:1039-fullscreen-text-zoom	lesson	Fullscreen text preview size and wheel zoom (#1039)	CSS zoom cancellation shrinks fullscreen text under app zoom	fullscreen,text,zoom,small	RULE	FEATURE-NOT-PORTED	-	preview
 L:1040-preview-large-folder-lag	lesson	#1040 — Previewing a huge folder lagged the UI	Preview folder list not virtualized	preview,huge folder,freeze,lag	RULE	HONOURED-UNTESTED	-	preview
 L:1044-linked-folder-tile-icon-size	lesson	#1044 - symlinked folder tile icon larger than a real folder's	CSS flex-shrink on scaled tile icon children	tile,icon size,symlink,folder	N/A-WEBVIEW	-	-	file-list-views
 L:1051-marquee-compositor-only-band	lesson	#1051: Marquee band must be transform-only, not a resized element	Resizing composited layer repaints in WebKitGTK	marquee,drag select,lag,Linux	N/A-WEBVIEW	-	-	marquee
@@ -77,7 +77,7 @@ L:1307-caretless-notice-cooldown	lesson	#1307 — Avoid repeated caret-less Fold
 L:1308-restore-tab-peeks	lesson	#1308 — Restore peek membership with closed tabs	Closed-tab stack carries peek expansion seed	reopen tab,collapsed,ctrl+shift+t	RULE	HONOURED-TESTED	-	folder-peek
 L:1309-legacy-sidebar-binding	lesson	#1309 — Old Files Sidebar binding conflicts with Terminal	Obsolete saved override shadows new default chord	alt+m t,terminal,sidebar,wrong shortcut	RULE	HONOURED-TESTED	-	keybindings
 L:1310-sidebar-rebind-alias	lesson	#1310 — Sidebar rebinding left another command on the old chord	Alias command kept obsolete default chord	rebind,old chord,sidebar,terminal	DUP	-	-	keybindings
-L:1311-unboxed-list-peeks	lesson	#1311 — Remove List peek bounding boxes	Decorative CSS pseudo-elements boxed peek cards	list peek,box,border,visual	N/A-WEBVIEW	-	-	folder-peek
+L:1311-unboxed-list-peeks	lesson	#1311 — Remove List peek bounding boxes	Decorative CSS pseudo-elements boxed peek cards	list peek,box,border,visual	RULE	HONOURED-TESTED	-	folder-peek
 L:1316-caretless-folder-open	lesson	#1316 — Mouse navigation with peek carets hidden	Hover Open button for caretless peek rows	open folder,mouse,hover button,peek	RULE	HONOURED-UNTESTED	-	folder-peek
 L:1323-permanent-peek-drop	lesson	Permanent peek drop destinations	Drop on peek rows fell to pane background	drop target,nested file,peek,move no-op	RULE	HONOURED-UNTESTED	-	folder-peek
 L:1324-list-peek-full-flow	lesson	List peek overflow has explicit expansion stages (#1324)	+N more expands in column then full-flow stages	more button,overflow,peek,list	RULE	HONOURED-TESTED	-	folder-peek
@@ -110,7 +110,7 @@ L:1443-lineage-peek-reveal-race	lesson	#1443 — a reveal that beat the lineage 
 L:1448-lineage-peek-caretless-affordance	lesson	#1448 — caret-less peek hid lineage edits with no pointer way in	no pointer affordance for peekable non-directory	peek,caret,hover,lineage	RULE	FEATURE-NOT-PORTED	-	folder-peek
 L:1465-row-thumbnails-remount-bindings	lesson	#1465 — Row thumbnails: a same-component remount clears its own bindings	Svelte key branch destroy order clobbers ESM bindings	arrow keys dead,list,setting toggle	N/A-WEBVIEW	-	-	file-list-views
 L:1473-arch-install-prebuilt-release	lesson	Arch installer installs the release through pacman	pacman -U noconfirm default no on conflict	installer,arch,pacman,conflict	N/A-INFRA	-	-	linux-desktop-integration
-L:1477-repository-emblem-clear-of-peek-caret	lesson	Repository Git emblem must stay clear of the peek caret (#1477)	badge overlapped Tiles peek caret	git badge,overlap,tiles,caret	N/A-WEBVIEW	-	-	git-status
+L:1477-repository-emblem-clear-of-peek-caret	lesson	Repository Git emblem must stay clear of the peek caret (#1477)	badge overlapped Tiles peek caret	git badge,overlap,tiles,caret	RULE	HONOURED-TESTED	-	git-status
 L:1478-cli-new-tab	lesson	`--new-tab` command-line launches (#1478)	argv[1] read directly; flags drop path	cli flag,wrong folder,new tab,launch	RULE	HONOURED-TESTED	-	startup-session
 L:1479-dependabot-bun-and-vendored-links	lesson	Dependabot npm/cargo updates failed every week (#1479)	dependabot bun ecosystem; vendored links needs build	dependabot,CI,bun,links	N/A-INFRA	-	-	other
 L:1490-pack-native-repository-folders	lesson	Repository folders follow each icon pack's special-folder idiom (#1490)	per-icon-pack glyph treatment	git folder icon,icon pack,theme	N/A-WEBVIEW	-	-	themes-zoom
@@ -440,12 +440,12 @@ A:022	archive	fix/git-scm-diff-blinking (#98): Diff view flashes "Loading diff�
 A:023	archive	fix/git-badges-not-updating (#93): Git status badges stale after file changes	Git badges must refresh on watcher events, bypass cache	badges,stale,git status,watcher	RULE	HONOURED-TESTED	-	git-status
 A:024	archive	fix/miller-column-drop-empty-space (#84): Drop onto empty space in miller columns	Drop onto empty space of Miller column	miller,drop,empty space,dragleave	RULE	HONOURED-TESTED	-	miller-columns
 A:025	archive	fix/thumbnails-reload-on-folder-change (#90): Watcher-triggered thumbnail reload	Suppress watcher refresh after local mutation (thumbnail flash)	thumbnails,reload,flash,delete,rename	RULE	HONOURED-UNTESTED	-	thumbnails
-A:026	archive	fix/miller-column-contiguous-title (#89): Miller column header styling	Miller column header styling	miller,header,border,styling	N/A-WEBVIEW	-	-	miller-columns
+A:026	archive	fix/miller-column-contiguous-title (#89): Miller column header styling	Miller column header styling	miller,header,border,styling	RULE	HONOURED-TESTED	-	miller-columns
 A:027	archive	fix/git-scm-files-reflect-cwd (#95): Filter SCM to current directory	SCM filtered to current directory; commit counts repo-wide	scm,filter,cwd,commit count	RULE	HONOURED-TESTED	-	scm
 A:028	archive	fix/git-scm-layout-shift-hover (#94): SCM row hover shift	SCM row hover action buttons reflow grid	hover,layout shift,scm,actions	N/A-WEBVIEW	-	-	scm
 A:029	archive	fix/git-scm-amend-enter-empty-message (#99): Enter key in commit textarea	Enter in commit textarea must not bubble	commit,enter,textarea,propagation	RULE	HONOURED-TESTED	-	scm
 A:030	archive	fix/disable-git-source-control-option (#92): Fully disable git SCM	Fully disable git SCM when showGitStatus off	git off,scm hidden,diff view,fallback	RULE	HONOURED-UNTESTED	-	scm
-A:031	archive	fix/recent-folders-hover-height (#91): X button overlay on long names	Recents remove button overlay	hover,x button,wrap,recent	N/A-WEBVIEW	-	-	sidebar-bookmarks
+A:031	archive	fix/recent-folders-hover-height (#91): X button overlay on long names	Recents remove button overlay	hover,x button,wrap,recent	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:032	archive	fix/command-palette-toggle-settings (#87): All toggleable settings in command palette	Every boolean setting needs a palette toggle command	palette,toggle,settings,confirm delete	RULE	HONOURED-TESTED	domain::commands::tests::every_settings_switch_has_a_palette_toggle	palette-commands
 A:033	archive	fix/rename-layout-shift (#86): Inline rename input shifts layout	Inline rename input must not shift row height	rename,layout shift,input	N/A-WEBVIEW	-	-	file-list-views
 A:034	archive	fix/recent-folders-stale-entries (#85): Reactive pruning of recent folders	Prune recent folders after file mutations	recent,stale,deleted folder,frecency	RULE	HONOURED-TESTED	-	sidebar-bookmarks
@@ -494,7 +494,7 @@ A:076	archive	fix/arrow-select-first-v2: Arrow Select First (v2)	no selection: a
 A:077	archive	fix/tab-flash-content: Tab Content Flash on New Tab	seed new tab with source entries	new tab,flash,empty	RULE	HONOURED-TESTED	-	tabs-panes
 A:078	archive	fix/preview-hidden-reactive: Folder Preview Hidden Files Reactivity	preview children filtered at render by showHidden	preview,hidden files,toggle	RULE	HONOURED-TESTED	-	preview
 A:079	archive	fix/disable-slow-click-rename: Remove Slow-Click-to-Rename	rename only via F2/context menu	slow click,rename,accidental	RULE	HONOURED-UNTESTED	-	file-ops
-A:080	archive	fix/breadcrumb-caret-spacing: Tighter Breadcrumb Carets	CSS padding	breadcrumb,spacing	N/A-WEBVIEW	-	-	breadcrumbs-address
+A:080	archive	fix/breadcrumb-caret-spacing: Tighter Breadcrumb Carets	CSS padding	breadcrumb,spacing	RULE	HONOURED-TESTED	-	breadcrumbs-address
 A:081	archive	feat/pageup-down-navigation: PageUp/PageDown Navigation	page jump clamped, Shift range	pageup,pagedown,range select	RULE	HONOURED-TESTED	-	keyboard-focus
 A:082	archive	fix/preview-line-limit: Preview Line Limit and Large File Performance	truncate to 200 lines, cap read size	large file,preview lag,truncate	RULE	HONOURED-TESTED	-	preview
 A:083	archive	fix/folder-preview-hidden: Folder Preview Respects Hidden Files	filter folder preview by showHidden	folder preview,hidden files	DUP	-	-	preview
@@ -520,7 +520,7 @@ A:102	archive	fix/blocking-rust-commands: Async Tauri Commands	fs commands must 
 A:103	archive	fix/extract-error-recursion: extractError Infinite Recursion	TS error fallback recursed	stack overflow,error message	N/A-WEBVIEW	-	-	other
 A:104	archive	fix/remove-system-bookmarks: Removable System Folders	persist hidden system folder names	system folders,remove,downloads	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:105	archive	fix/recent-exclude-root: /home in Recent Locations	exclude / and /home from recents	recent,/home,root	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-A:106	archive	fix/miller-spacing: Miller Column Spacing	CSS spacing match	spacing,miller	N/A-WEBVIEW	-	-	miller-columns
+A:106	archive	fix/miller-spacing: Miller Column Spacing	CSS spacing match	spacing,miller	RULE	HONOURED-TESTED	-	miller-columns
 A:107	archive	fix/settings-ctrlf: Ctrl+F in Settings	search filter dialog focuses on Ctrl+F	settings,ctrl+f,search	RULE	HONOURED-TESTED	-	settings
 A:108	archive	fix/recent-frecency-sort: Recent Folders Sorting	sort by frecency score, exclude bookmarked/system	recent,order,duplicates	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:109	archive	fix/drag-to-bookmarks: Drag to Bookmarks Race Condition	element dragend clears state before document listener	drag bookmark,race,dragend	N/A-WEBVIEW	-	-	dnd
@@ -528,7 +528,7 @@ A:110	archive	fix/quickopen-debug-fuzzy: Fuzzy Scoring for Frecency Results	frec
 A:111	archive	fix/quickopen-debug-settings: QuickOpen Score Breakdown	debug score display derivation; debug as setting	score breakdown,debug	RULE	HONOURED-TESTED	-	quick-open
 A:112	archive	feat/miller-view: Miller Columns	optional panel alongside view modes, dirs only	miller,columns,view	RULE	HONOURED-TESTED	-	miller-columns
 A:113	archive	fix/undo-paste + fix/undo-multi-drag: Paste Undo and Batch Undo	copy undo type; batch wrapper for multi-file ops	undo,paste,ctrl+z,multi-file	RULE	HONOURED-TESTED	-	undo-redo
-A:114	archive	feat/git-indicator-polish: Polished Git Indicators	VS Code style letter-only badges	git badge,style,letter,color	N/A-WEBVIEW	-	-	git-status
+A:114	archive	feat/git-indicator-polish: Polished Git Indicators	VS Code style letter-only badges	git badge,style,letter,color	RULE	HONOURED-TESTED	-	git-status
 A:115	archive	fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves	hardcode move on breadcrumb drop target	breadcrumb,drop,copy,ctrl	RULE	HONOURED-TESTED	-	dnd
 A:116	archive	fix/remove-sidebar-buttons: Sidebar Cleanup	dead state/CSS removal, label rename	sidebar,dead code,label	N/A-WEBVIEW	-	-	sidebar-bookmarks
 A:117	archive	fix/mock-paste-ops: Mock Paste Operations	mock handler missing for new command	mock,paste,headless,estimate_size	N/A-WEBVIEW	-	-	other
@@ -543,7 +543,7 @@ A:125	archive	fix/terminal-shortcut-garbage + fix/revert-chord-prefix: Alt Chord
 A:126	archive	fix/quickopen-filename-scoring: Filename Match Scoring	filename weight far above path-only match	quick open,ranking,subdirectory,outranks	RULE	HONOURED-TESTED	-	quick-open
 A:127	archive	fix/addressbar-folder-only: Address Bar Folders Only	filter suggestions to directories	address bar,autocomplete,files,symlink	RULE	HONOURED-TESTED	-	breadcrumbs-address
 A:128	archive	fix/new-folder-tile-size: New Folder Sizing in Tiles	inherit CSS vars from TilesView	new folder,tiles,size,css var	N/A-WEBVIEW	-	-	file-list-views
-A:129	archive	fix/titlebar-disabled-margin: Top Margin When Title Bar Disabled	gate drag spacer on showWindowControls	titlebar,gap,spacer,drag region	N/A-WEBVIEW	-	-	window-chrome
+A:129	archive	fix/titlebar-disabled-margin: Top Margin When Title Bar Disabled	gate drag spacer on showWindowControls	titlebar,gap,spacer,drag region	RULE	HONOURED-TESTED	-	window-chrome
 A:130	archive	fix/small-tiles-spacing: Reduce Spacing in Small Tiles Mode	parameterize tile gap/padding via CSS vars	small tiles,spacing,density	N/A-WEBVIEW	-	-	file-list-views
 A:131	archive	tauri-explorer-gmpb: Material Design File Icons	icon font, BMP codepoints, distinct CSS classes	icons,nerd font,strict mode,select	N/A-WEBVIEW	-	-	themes-zoom
 A:132	archive	tauri-explorer-rdra / tauri-explorer-za55: OS Clipboard Integration	UI guards must consider internal and OS clipboard	paste,os clipboard,disabled,context menu	RULE	HONOURED-TESTED	-	clipboard
@@ -559,7 +559,7 @@ A:141	archive	tauri-pghn / tauri-enf4: Themed Icons via CSS Variables	currentCol
 A:142	archive	tauri-vozb: Symlink Detection in Rust	use symlink_metadata not metadata to detect links	symlink,metadata,detect,windows	RULE	HONOURED-TESTED	-	file-ops
 A:143	archive	tauri-2dgf: External Drop Modifier Keys	track modifiers globally since drop event lacks them	drop,ctrl,copy,modifier,external	RULE	HONOURED-TESTED	-	dnd
 A:144	archive	tauri-ti0l: File-Based Config Persistence	platform config dir; file first then legacy fallback	settings,config dir,migration,persist	RULE	HONOURED-TESTED	-	settings
-A:145	archive	tauri-5hlj / tauri-ksp2: Address Bar "/ >" Prefix and Triangles	replace literal slash with icon	breadcrumb,root,separator	N/A-WEBVIEW	-	-	breadcrumbs-address
+A:145	archive	tauri-5hlj / tauri-ksp2: Address Bar "/ >" Prefix and Triangles	replace literal slash with icon	breadcrumb,root,separator	RULE	HONOURED-TESTED	-	breadcrumbs-address
 A:146	archive	tauri-8ytw / tauri-j9aa: Context Menu Not Appearing on Second Click / Missing for Files	rAF re-dispatch after Svelte flush; wire all views	context menu,right click,list,tiles	RULE	HONOURED-UNTESTED	-	file-list-views
 A:147	archive	tauri-jmcg: Symlink Double-Click Opens Terminal Instead of Navigating	stat target, fall back for dangling links	symlink,directory,double click,dangling	SHARED-BACKEND	SHARED	-	listing-backend
 A:148	archive	tauri-gkwz: Can't Drag Folders in Tiles View	wire drag handlers in all views; per-entry target state	drag,tiles,list,highlight all	RULE	HONOURED-UNTESTED	-	dnd
@@ -700,7 +700,7 @@ C:09939b5fa	commit	fix(ci): Windows clippy needless_bool in ai::cli::executable_
 C:c3511258e	commit	fix: unblock dev Rust CI, AVIF thumbnails in every build, Recent count menu (#1662)	Rust CI clippy, AVIF thumbnail decoder, Recent count menu	ci,flake,build,test	N/A-INFRA	-	-	thumbnails
 C:1fe36672a	commit	fix(test): ai-operations model expects acquisition release to cancel a pending bound spool writer (#1655)	ai-operations test model expectation	ci,flake,build,test	N/A-INFRA	-	-	other
 C:1f571d601	commit	fix: terminal matches theme colours and floats on its own island (#1651) (#1652)	terminal used wrong background and ANSI palette	terminal colours,theme,island	RULE	HONOURED-TESTED	-	terminal
-C:326b4ce76	commit	fix: show hairline column separators in Details headers (#1644) (#1646)	Details header hairline separators CSS	header,separator,column	N/A-WEBVIEW	-	-	file-list-views
+C:326b4ce76	commit	fix: show hairline column separators in Details headers (#1644) (#1646)	Details header hairline separators CSS	header,separator,column	RULE	HONOURED-TESTED	-	file-list-views
 C:4e693f37e	commit	fix(ci): fall back to other Ubuntu mirrors when the runner mirror is down (#1647) (#1648)	apt mirror fallback in CI scripts	apt,mirror,ci timeout	N/A-INFRA	-	-	other
 C:fd186cb3c	commit	fix: carry non-UTF-8 file names exactly through a canonical wire path (#1592) (#1641)	lossy conversion at boundaries; use canonical wire paths	non-UTF-8,lossy,wrong file deleted,look-alike	RULE	HONOURED-TESTED	-	file-ops
 C:c5cab48a3	commit	fix(ci): use filter-aware Git status in discard regression (#1639)	discard regression test uses filter-aware status	ci,flake,build,test	N/A-INFRA	-	-	git-status
@@ -728,7 +728,7 @@ C:20f870e9f	commit	fix: delete from GVfs/Google Drive locations (#1508) (#1513)	
 C:db03a19df	commit	fix: keep zip major bumps out of the cargo Dependabot job (#1497) (#1498)	dependabot rewrites feature list	dependabot,zip,cargo,CI	N/A-INFRA	-	-	other
 C:e251661a5	commit	fix: draw repository folders in each icon pack's native style (#1490) (#1493)	per-icon-pack glyph treatment	git folder icon,icon pack,theme	N/A-WEBVIEW	-	-	themes-zoom
 C:30d16b589	commit	fix: compile the Linux launch-path resolver and its test only on Linux (#1488) (#1489)	compile Linux launch-path resolver only on Linux	ci,flake,build,test	N/A-INFRA	-	-	other
-C:a7bd8fa47	commit	fix: repository folders show a centred Git emblem clear of peek carets (#1477) (#1481)	badge overlapped Tiles peek caret	git badge,overlap,tiles,caret	N/A-WEBVIEW	-	-	git-status
+C:a7bd8fa47	commit	fix: repository folders show a centred Git emblem clear of peek carets (#1477) (#1481)	badge overlapped Tiles peek caret	git badge,overlap,tiles,caret	RULE	HONOURED-TESTED	-	git-status
 C:7fcdd4300	commit	fix: Dependabot npm/cargo update jobs fail every week (#1479) (#1480)	dependabot bun ecosystem; vendored links needs build	dependabot,CI,bun,links	N/A-INFRA	-	-	other
 C:68cfc299b	commit	fix: arch_install asks for sudo before any release work (#1475) (#1476)	arch_install script sudo prompt order	ci,flake,build,test	N/A-INFRA	-	-	packaging
 C:6a191e516	commit	fix: plugin owner record compiles on macOS; tests respect Windows locking (#1460, #1461, #1462) (#1466)	plugin owner record compile on macOS, Windows test locking	ci,flake,build,test	N/A-INFRA	-	-	plugins
@@ -747,7 +747,7 @@ C:6a4d26aa4	commit	fix: restore accent-edge row selection; keep clicks off the k
 C:35d91d2be	commit	fix: verify list peek can collapse after full expansion (#1337)	list peek collapse after full expansion	peek,collapse,list	RULE	HONOURED-TESTED	-	folder-peek
 C:7a323751a	commit	fix: refine folder peeks and Preview content (#1326)	folder peek and preview content refinements	peek,folder,preview	RULE	HONOURED-TESTED	-	folder-peek
 C:5ea389e46	commit	fix: add hover navigation to caretless folder peeks (#1316) (#1321)	Hover Open button for caretless peek rows	open folder,mouse,hover button,peek	RULE	HONOURED-UNTESTED	-	folder-peek
-C:7aec0e7fe	commit	fix: remove bounding boxes from List folder peeks (#1311) (#1315)	Decorative CSS pseudo-elements boxed peek cards	list peek,box,border,visual	N/A-WEBVIEW	-	-	folder-peek
+C:7aec0e7fe	commit	fix: remove bounding boxes from List folder peeks (#1311) (#1315)	Decorative CSS pseudo-elements boxed peek cards	list peek,box,border,visual	RULE	HONOURED-TESTED	-	folder-peek
 C:5ce57099c	commit	fix: migrate obsolete sidebar chord without losing rebindings (#1309, #1310) (#1313)	Obsolete saved override shadows new default chord	alt+m t,terminal,sidebar,wrong shortcut	RULE	HONOURED-TESTED	-	keybindings
 C:924a928e7	commit	fix: restore tab peeks and reduce repeated double-click advice (#1312)	tab peeks and double-click advice	tab peek,advice	RULE	HONOURED-TESTED	-	folder-peek
 C:186ea0486	commit	fix: solid selected tint on an open Tiles folder so axe can measure it (#1304) (#1305)	axe cannot measure contrast over gradient	contrast,gradient,axe,tiles	N/A-WEBVIEW	-	-	themes-zoom
@@ -780,7 +780,7 @@ C:87b85e284	commit	fix: fullscreen-preview-pane-width — fullscreen preview no 
 C:4b29c3ae5	commit	fix: renderer-env-leak — app-set WebKitGTK renderer variables leak into launched apps and the terminal (#1141)	scrub app-set WebKitGTK renderer vars from child env	env,terminal,launch,webkit	N/A-WEBVIEW	-	-	linux-desktop-integration
 C:1b66e8852	commit	fix: size panes in CSS so leaving fullscreen Preview never paints a stale frame (#1061) (#1125)	ResizeObserver one-frame-late geometry flash	tiles,layout,flash,fullscreen exit	N/A-WEBVIEW	-	-	file-list-views
 C:0a9d79785	commit	fix(linux): disable JSC DFG on WebKitGTK 2.52 to stop renderer GC aborts (smoke flake, #1026) (#1136)	disable JSC DFG on WebKitGTK 2.52	renderer,abort,gc,webkit	N/A-WEBVIEW	-	-	linux-desktop-integration
-C:300b5abc2	commit	fix: keep fullscreen text at its docked size and zoom it with the wheel (#1039) (#1127)	CSS zoom cancellation shrinks fullscreen text under app zoom	fullscreen,text,zoom,small	N/A-WEBVIEW	-	-	preview
+C:300b5abc2	commit	fix: keep fullscreen text at its docked size and zoom it with the wheel (#1039) (#1127)	CSS zoom cancellation shrinks fullscreen text under app zoom	fullscreen,text,zoom,small	RULE	FEATURE-NOT-PORTED	-	preview
 C:a0061d800	commit	fix: keep the docked Preview image box independent of Preview info height (#1121)	docked Preview image box sizing CSS	dock,image,height	N/A-WEBVIEW	-	-	preview
 C:3d7a9db1c	commit	fix: add About command showing the running app version (#999)	About command with app version	about,version,palette	RULE	HONOURED-TESTED	ui_workspace::about_shows_the_running_version_and_environment_and_dismisses	palette-commands
 C:d2258202c	commit	fix: position Details column menu correctly under zoom (#1084)	Details column menu position under zoom	menu,zoom,position	N/A-WEBVIEW	-	-	file-list-views
@@ -997,7 +997,7 @@ C:1f266798c	commit	fix: git graph context menu opaque + one-click reopen on othe
 C:c2c582d3d	commit	fix: app-bound Ctrl shortcuts win over the shell in the terminal (#260)	terminal key ownership	terminal,Ctrl+P,shortcut,focus	RULE	HONOURED-TESTED	-	terminal
 C:48ea0feac	commit	fix: inline new-folder editor renders inside the virtual list (#257)	inline create row in all views	new folder,inline,hidden,layout	RULE	HONOURED-UNTESTED	-	file-ops
 C:4c20710e3	commit	fix: hairline border traces the active tab's fillet curves (#262)	CSS hairline geometry	tab,hairline,fillet	N/A-WEBVIEW	-	-	window-chrome
-C:8ace34fc8	commit	fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259)	img element fade on remount	thumbnail,pixelated,flash	N/A-WEBVIEW	-	-	thumbnails
+C:8ace34fc8	commit	fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259)	img element fade on remount	thumbnail,pixelated,flash	RULE	HONOURED-TESTED	-	thumbnails
 C:4775306ed	commit	fix: recover multi-file drops from WebKitGTK's flattened uri-list (#253)	parse flattened text/uri-list	drop,multi-file,uri-list,WebKitGTK	N/A-WEBVIEW	-	-	dnd
 C:d0ae8be76	commit	fix: website file-table column priorities and popup-safe downloads (#254)	website JS/CSS	website,download	N/A-INFRA	-	-	other
 C:d66fce459	commit	fix: loaded thumbnails survive layout shifts; remounts hydrate from cache (#247, #248)	thumbnail component remount cache	thumbnail,blank,remount	RULE	HONOURED-UNTESTED	-	thumbnails
@@ -1448,7 +1448,7 @@ C:6b0203716	commit	fix(ci): use cargo tauri instead of bunx, drop macOS x86, bum
 C:f88faddeb	commit	fix: marquee drag select not releasing when mouseup is missed	window-level mouseup lost ends drag	marquee,stuck drag,mouseup	RULE	HONOURED-TESTED	-	marquee
 C:120a9e8d8	commit	fix: use CSS grid for list view columns to ensure even distribution	list column layout CSS	list view,columns,spacing	N/A-WEBVIEW	-	-	file-list-views
 C:cf2f8f640	commit	fix: improve rapture theme text contrast for secondary/tertiary text	theme color tweak	rapture,contrast,text	N/A-WEBVIEW	-	-	themes-zoom
-C:dd1555459	commit	fix: make details column headers opaque and adjust rapture background	CSS header transparency	header,transparent,scroll	N/A-WEBVIEW	-	-	file-list-views
+C:dd1555459	commit	fix: make details column headers opaque and adjust rapture background	CSS header transparency	header,transparent,scroll	RULE	HONOURED-TESTED	-	file-list-views
 C:b1c02fc25	commit	fix: revert tile card surface styles to fix marquee selection lag	CSS paint cost during marquee	tiles,marquee,lag	N/A-WEBVIEW	-	-	marquee
 C:d31c59082	commit	fix: remove box-shadow transition from tile items to fix marquee lag	CSS transition cost	tiles,marquee,lag	N/A-WEBVIEW	-	-	marquee
 C:11694b6b8	commit	fix(e2e): fix navigation test failures	e2e spec fixes	e2e,navigation	N/A-INFRA	-	-	other
@@ -1473,7 +1473,7 @@ C:5157bea49	commit	fix: show house icon in address bar breadcrumb for home direc
 C:4422cd756	commit	fix: remove 32px marquee boundary in list/tiles views	marquee start region	marquee,boundary	RULE	HONOURED-UNTESTED	-	marquee
 C:b6a94a912	commit	fix: cross-window file change notifications via BroadcastChannel	cross-window refresh	multi window,stale,refresh	RULE	HONOURED-TESTED	ui_windows::a_drag_between_windows_moves_and_either_window_undoes_it	multi-window
 C:d9c8e661a	commit	fix: Ctrl+Shift+T opens new window when restoring from closed window	reopen closed tab/window	reopen,ctrl+shift+t,window	RULE	HONOURED-TESTED	ui_windows::ctrl_shift_t_reopens_a_closed_window_with_address_selected	multi-window
-C:7bd3e2c2a	commit	fix: make details view column headers opaque when scrolling	CSS header transparency	header,scroll,transparent	N/A-WEBVIEW	-	-	file-list-views
+C:7bd3e2c2a	commit	fix: make details view column headers opaque when scrolling	CSS header transparency	header,scroll,transparent	RULE	HONOURED-TESTED	-	file-list-views
 C:28d24f858	commit	fix: resolve list/tiles view CSS bugs (icon shift, spacing, selection)	CSS layout in list/tiles	icon shift,spacing,selection	N/A-WEBVIEW	-	-	file-list-views
 C:a49730bbe	commit	fix: recover gracefully when navigating to deleted paths	navigate to missing path falls back	deleted path,navigate,error	RULE	HONOURED-TESTED	-	navigation-history
 C:6be671fb8	commit	fix: Add missing test setup file required by vitest config	test harness	vitest,setup	N/A-INFRA	-	-	other

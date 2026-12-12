@@ -4657,6 +4657,126 @@ fn a_breadcrumb_shows_its_folder_without_descending(cx: &mut TestAppContext) {
     assert_eq!(names(cx, &fx), ["a"]);
 }
 
+/// A:080 (`fix/breadcrumb-caret-spacing`: caret padding `4px 2px`, crumb gap
+/// 0) and A:145 (`tauri-5hlj`: the root crumb is an icon, not a literal "/"
+/// before a ">"): each caret is its 12px chevron plus 2px a side, the crumb
+/// follows it with no gap, the next caret follows that crumb with none, and
+/// the anchor draws an icon with no text, so no crumb reads "/".
+#[gpui_kit::test]
+fn breadcrumbs_pack_tight_behind_an_icon_root(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let inner = fx.root.join("alpha/inner");
+    fs::create_dir_all(&inner).unwrap();
+    let inner = s(&inner);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&inner, cx));
+    settle(cx, &fx);
+    let caret = |cx: &mut TestAppContext, i: usize| find_bounds(cx, &fx, ("crumb-caret", i));
+    let crumb = |cx: &mut TestAppContext, i: usize| find_bounds(cx, &fx, format!("crumb-{i}"));
+    let (c0, k1) = (caret(cx, 0), caret(cx, 1));
+    assert!(
+        near(c0.size.width, px(16.), 0.5) && near(c0.size.height, px(20.), 0.5),
+        "a 12px chevron in 4px/2px padding: {c0:?}"
+    );
+    let (a0, a1) = (crumb(cx, 0), crumb(cx, 1));
+    assert!(
+        near(a0.left(), c0.right(), 0.5),
+        "the crumb follows its caret with no gap: {c0:?} {a0:?}"
+    );
+    assert!(
+        near(k1.left(), a0.right(), 0.5),
+        "the next caret follows the crumb with no gap: {a0:?} {k1:?}"
+    );
+    assert!(near(a1.left(), k1.right(), 0.5), "{k1:?} {a1:?}");
+    let anchor = find_bounds(cx, &fx, "crumb-anchor");
+    assert!(
+        near(c0.left(), anchor.right(), 0.5),
+        "the first caret follows the root: {anchor:?} {c0:?}"
+    );
+    assert!(
+        texts_in(cx, &fx, "crumb-anchor").is_empty() && near(anchor.size.width, px(22.), 0.5),
+        "the root is a 14px icon in 4px padding, not text: {anchor:?}"
+    );
+    let bar = texts_in(cx, &fx, "breadcrumbs");
+    assert!(
+        bar.iter().all(|t| !t.contains('/')),
+        "no literal slash in the bar: {bar:?}"
+    );
+}
+
+/// A:031 (`fix/recent-folders-hover-height`: the row's remove button must
+/// not push a long name onto two lines): a Recent row whose folder has a
+/// very long name keeps the one-line height of a short one, truncating the
+/// name inside the row, and pointing at it changes neither. (The shell has
+/// no hover button: removal is the row's menu, so there is nothing to wrap
+/// the text; see `AUD-9b`.)
+#[gpui_kit::test]
+fn a_long_recent_name_stays_on_one_line_hovered_or_not(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let long = "a very long folder name ".repeat(8).trim_end().to_string();
+    let (longer, short) = (fx.root.join(&long), fx.root.join("short"));
+    for d in [&longer, &short] {
+        fs::create_dir(d).unwrap();
+    }
+    let now = AppState::now_ms();
+    cx.update(|cx| {
+        AppState::update_store(cx, |st| {
+            for d in [&longer, &short] {
+                for age in [3, 2, 1, 0] {
+                    st.record_access(&s(d), now - age * 3_600_000);
+                }
+            }
+        })
+    });
+    keys(cx, &fx, "f5");
+    let labels = sidebar_recent(cx);
+    let row_of = |name: &str| labels.iter().position(|l| l == name).expect(name);
+    let (long_id, short_id) = (
+        format!("side-Recent-{}", row_of(&long)),
+        format!("side-Recent-{}", row_of("short")),
+    );
+    let short_row = find_bounds(cx, &fx, short_id);
+    let before = find_bounds(cx, &fx, long_id.clone());
+    assert!(
+        near(before.size.height, short_row.size.height, 0.5),
+        "one line like a short name: {before:?} vs {short_row:?}"
+    );
+    let name = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| {
+            let want = ElementId::from(SharedString::from(long_id.clone()));
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.path().contains(&want) && t.visible())
+                .map(|t| t.bounds())
+        })
+        .expect("the name is drawn")
+    };
+    let text = name(cx);
+    assert!(
+        text.size.height < px(24.) && text.right() <= before.right(),
+        "truncated inside the row: {text:?} in {before:?}"
+    );
+    cx.update_window(fx.handle, |_, w, cx| {
+        use gpui_kit::InputEvent as _;
+        w.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: before.center(),
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(
+        find_bounds(cx, &fx, long_id.clone()),
+        before,
+        "the hovered row keeps its box"
+    );
+    assert_eq!(name(cx), text, "and its text");
+}
+
 /// With the setting off (the default) a lone subfolder is just shown.
 #[gpui_kit::test]
 fn auto_enter_is_off_by_default(cx: &mut TestAppContext) {
@@ -5835,60 +5955,103 @@ fn the_home_anchor_goes_to_the_home_folder(cx: &mut TestAppContext) {
     assert_eq!(path(cx, &fx), s(&inner), "one history entry, Back returns");
 }
 
-/// Ctrl+T without letting the new tab's listing run, then one frame drawn.
+/// Ctrl+T without letting the new tab's listing run, then exactly one frame
+/// drawn, in the same window update as the key: the end of an update draws
+/// the window again, so a frame drawn in a later update is the new tab's
+/// second (USER-2, `a_new_tabs_first_frame_lays_its_entries_out_as_it_settles`).
 fn new_tab_unsettled(cx: &mut TestAppContext, fx: &Fixture) {
     let key = gpui_kit::Keystroke::parse("ctrl-t").unwrap();
     with_window(cx, fx, |w, cx| {
         w.dispatch_keystroke(key, cx);
+        w.render_frame(cx);
     });
-    with_window(cx, fx, |w, cx| w.render_frame(cx));
 }
 
 /// `new-tab-selection.spec.ts` / `new-tab-preview.spec.ts` (#1729, A:077):
 /// Ctrl+T on a folder seeds the new tab with the source's rows, so from its
 /// first frame, before its own listing has landed, it draws the rows with
 /// exactly the row the listing will pick selected and the preview on that
-/// row, in every view; the landed listing changes neither.
+/// row, in every view; the landed listing changes neither. Run at the
+/// user's real setup (Small tiles at 140% zoom, USER-2): the new tab's
+/// first frame also lays every entry out where the settled frame does, so
+/// no frame draws the grid at the placeholder list's size (the recording's
+/// one-frame flash of tiles about 1.5x too wide).
 #[gpui_kit::test]
 fn ctrl_t_draws_the_rows_selection_and_preview_from_its_first_frame(cx: &mut TestAppContext) {
-    let fx = fixture_with(cx, |s| s.settings.show_preview_pane = true);
+    let fx = fixture_with(cx, |s| {
+        s.settings.zoom_level = 140.;
+        s.settings.thumbnail_size = "small".into();
+    });
+    // Enough entries that the Tiles grid wraps (and stretches) at the
+    // placeholder list's 800px width but not at the real one's.
+    for i in 0..40 {
+        fs::write(fx.root.join(format!("f{i:02}.txt")), "").unwrap();
+    }
+    keys(cx, &fx, "f5");
     let first = fx.root.join("alpha");
-    for view in [
-        CommandId::ViewDetails,
-        CommandId::ViewList,
-        CommandId::ViewTiles,
-    ] {
-        run(cx, &fx, view);
-        let before = tab_count(cx, &fx);
-        assert_eq!(selected(cx, &fx), ["alpha"], "{view:?}: the listing's pick");
-        new_tab_unsettled(cx, &fx);
-        assert_eq!(tab_count(cx, &fx), before + 1, "{view:?}: the tab opened");
-        let frame = |cx: &mut TestAppContext, when: &str| {
-            assert_eq!(
-                selected(cx, &fx),
-                ["alpha"],
-                "{view:?} {when}: one row selected"
-            );
-            assert!(
-                with_window(cx, &fx, |w, _| w.try_find(entry_id(&first)).is_some()),
-                "{view:?} {when}: the rows are drawn"
-            );
-            let shown = fx.ws.read_with(cx, |ws, cx| {
-                ws.preview().read(cx).subject().map(|s| s.path.clone())
-            });
-            assert_eq!(
-                shown,
-                Some(s(&first)),
-                "{view:?} {when}: the preview stays on the row"
-            );
-            assert!(
-                with_window(cx, &fx, |w, _| w.try_find("preview-filename").is_some()),
-                "{view:?} {when}: its header is drawn"
-            );
-        };
-        frame(cx, "first frame");
+    let names = ["alpha", "beta", "f00.txt", "f01.txt"];
+    let boxes = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| {
+            names
+                .map(|n| w.try_find(entry_id(&fx.root.join(n))).map(|e| e.bounds()))
+                .to_vec()
+        })
+    };
+    // With the preview docked (its rows are the ones to assert) and
+    // without it (the list is wide enough to differ from the placeholder).
+    for preview in [true, false] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = preview));
         settle(cx, &fx);
-        frame(cx, "settled");
+        for view in [
+            CommandId::ViewDetails,
+            CommandId::ViewList,
+            CommandId::ViewTiles,
+        ] {
+            run(cx, &fx, view);
+            let before = tab_count(cx, &fx);
+            assert_eq!(selected(cx, &fx), ["alpha"], "{view:?}: the listing's pick");
+            new_tab_unsettled(cx, &fx);
+            assert_eq!(tab_count(cx, &fx), before + 1, "{view:?}: the tab opened");
+            let frame = |cx: &mut TestAppContext, when: &str| {
+                assert_eq!(
+                    selected(cx, &fx),
+                    ["alpha"],
+                    "{view:?} {when}: one row selected"
+                );
+                assert!(
+                    with_window(cx, &fx, |w, _| w.try_find(entry_id(&first)).is_some()),
+                    "{view:?} {when}: the rows are drawn"
+                );
+                if !preview {
+                    return;
+                }
+                let shown = fx.ws.read_with(cx, |ws, cx| {
+                    ws.preview().read(cx).subject().map(|s| s.path.clone())
+                });
+                assert_eq!(
+                    shown,
+                    Some(s(&first)),
+                    "{view:?} {when}: the preview stays on the row"
+                );
+                assert!(
+                    with_window(cx, &fx, |w, _| w.try_find("preview-filename").is_some()),
+                    "{view:?} {when}: its header is drawn"
+                );
+            };
+            frame(cx, "first frame");
+            let first_boxes = boxes(cx);
+            assert!(
+                first_boxes.iter().all(Option::is_some),
+                "{view:?}: every entry is drawn in the first frame"
+            );
+            settle(cx, &fx);
+            frame(cx, "settled");
+            assert_eq!(
+                first_boxes,
+                boxes(cx),
+                "{view:?} (preview {preview}): the first frame's entries are where the settled frame puts them"
+            );
+        }
     }
 }
 

@@ -22,7 +22,7 @@ use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
+    point, px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, Pixels, Point,
     SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
@@ -258,6 +258,63 @@ fn toggling_shows_the_ancestor_columns_left_of_the_list(cx: &mut TestAppContext)
     if top != Path::new("/") {
         assert!(panel(cx, &fx, pane).is_some());
     }
+}
+
+/// A:026 (#89, `.col-header` has no `background` or `border-bottom`) and
+/// A:106 (Miller entries take the file list's spacing: 13px type, 8px gap,
+/// 8px side padding, 1px between rows): a column's header paints what the
+/// column's body paints, with no fill and no rule on its bottom edge, so it
+/// flows into the folders under it; each entry's name starts 33px in (1px
+/// border, 8px padding, the 16px icon, the 8px gap) and rows sit 1px apart.
+#[gpui_kit::test]
+fn miller_headers_flow_into_their_entries_at_the_file_lists_spacing(cx: &mut TestAppContext) {
+    use common::paint::{f32_bounds, painted_quads, top_paint};
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    let pane = pane_id(cx, &fx);
+    let c0 = column(cx, &fx, pane, 0).unwrap();
+    let header = find(cx, &fx, id(format!("miller-header-{pane}-0"))).unwrap();
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let (h, c) = (f32_bounds(header), f32_bounds(c0));
+    // What the column's own body paints, in the padding strip beside the
+    // entries lower down.
+    let body = top_paint(&quads, scale, point(c.left() + 2., c.bottom() - 40.));
+    let x = h.right() - 3.;
+    for (what, y) in [
+        ("top of the header", h.top() + 2.),
+        ("its middle", h.top() + h.size.height / 2.),
+        ("just above its bottom edge", h.bottom() - 1.5),
+        ("just below its bottom edge", h.bottom() + 1.5),
+    ] {
+        assert_eq!(
+            top_paint(&quads, scale, point(x, y)),
+            body,
+            "{what}: the header paints what the body paints"
+        );
+    }
+    let (b, beta) = (
+        find(cx, &fx, entry_id(&fx.root.join("a/b"))).unwrap(),
+        find(cx, &fx, entry_id(&fx.root.join("a/Beta"))).unwrap(),
+    );
+    assert!(
+        near(beta.top() - b.bottom(), px(1.), 0.3),
+        "rows sit 1px apart: {b:?} {beta:?}"
+    );
+    let name = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.visible() && t.text() == "b" && b.contains(&t.bounds().center()))
+            .map(|t| t.bounds())
+    })
+    .expect("the name is drawn");
+    assert!(
+        near(name.left() - b.left(), px(33.), 0.6),
+        "1 + 8 + 16 + 8 in: {name:?} in {b:?}"
+    );
+    assert!(
+        (f32::from(name.size.height) - 13. * 1.2).abs() < 1.1,
+        "13px type: {name:?}"
+    );
 }
 
 /// Hidden folders show with hidden files on (A:053), using the file list's

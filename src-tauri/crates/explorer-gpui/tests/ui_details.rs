@@ -637,6 +637,117 @@ fn header_separators_draw_a_hairline_at_each_column_edge(cx: &mut TestAppContext
     }
 }
 
+/// `326b4ce76` (#1644): the hairline each header boundary draws is visible,
+/// not just laid out: the theme's divider over the header's fill, painted
+/// on the column edge (a transparent or header-coloured line would pass the
+/// geometry test above) and nowhere beside it, in a light and a dark theme.
+#[gpui_kit::test]
+fn header_separators_paint_the_divider_colour_on_the_edge(cx: &mut TestAppContext) {
+    use common::paint::{f32_bounds, painted_quads, same, top_paint, Paint};
+    for theme in ["light", "dark"] {
+        let fx = fixture(cx, |s| s.theme = theme.into());
+        let want = cx.read(|cx| {
+            explorer_gpui::ui::theme::hsla(explorer_gpui::ui::pane::header_separator(
+                &explorer_gpui::ui::theme::Tokens::get(cx).t,
+            ))
+        });
+        let header_fill = cx.read(|cx| {
+            explorer_gpui::ui::theme::hsla(explorer_gpui::ui::theme::Tokens::get(cx).t.background)
+        });
+        assert!(
+            !same(want, header_fill),
+            "{theme}: the line differs from the header"
+        );
+        let (quads, scale) = painted_quads(cx, fx.handle);
+        for (i, label) in ["Name", "Date modified", "Type", "Size"]
+            .into_iter()
+            .enumerate()
+        {
+            let sep = f32_bounds(find(cx, &fx, ("col-sep", i)).unwrap());
+            let y = sep.top() + sep.size.height / 2.;
+            let on = top_paint(&quads, scale, point(sep.left() + 0.5, y));
+            assert!(
+                matches!(on, Some(Paint::Solid(c)) if same(c, want)),
+                "{theme} {label}: the divider colour on the edge, got {on:?}"
+            );
+            // Two pixels either side is the header's own fill.
+            for dx in [-2.5, 3.5] {
+                let beside = top_paint(&quads, scale, point(sep.left() + dx, y));
+                assert!(
+                    matches!(beside, Some(Paint::Solid(c)) if same(c, header_fill)),
+                    "{theme} {label}: the header's fill beside the line ({dx}), got {beside:?}"
+                );
+            }
+        }
+    }
+}
+
+/// `dd1555459`, `7bd3e2c2a`: the Details header is an opaque fill, so rows
+/// scrolled up under it never show through: under a theme with a
+/// translucent window body (aurora, where the WebView's rapture/acrylic
+/// themes failed) every sampled point of the header paints a fully opaque
+/// colour, and no row's text lies inside it once the list is scrolled.
+#[gpui_kit::test]
+fn the_details_header_is_opaque_over_scrolled_rows(cx: &mut TestAppContext) {
+    use common::paint::{f32_bounds, painted_quads, top_paint, Paint};
+    for theme in ["light", "aurora"] {
+        let fx = fixture(cx, |s| s.theme = theme.into());
+        let at_top = find(cx, &fx, entry(&fx, "docs")).expect("first row");
+        keys(cx, &fx, "down");
+        keys(cx, &fx, "ctrl-end");
+        assert!(
+            find(cx, &fx, entry(&fx, "z299.txt")).is_some(),
+            "{theme}: scrolled to the end"
+        );
+        assert!(
+            find(cx, &fx, entry(&fx, "docs")).is_none()
+                || find(cx, &fx, entry(&fx, "docs")).unwrap().top() != at_top.top(),
+            "{theme}: the rows moved"
+        );
+        let head = find(cx, &fx, "details-header").expect("the header");
+        let (quads, scale) = painted_quads(cx, fx.handle);
+        let list = list_bounds(cx, &fx);
+        let b = f32_bounds(Bounds::from_corners(
+            point(head.left().max(list.left()), head.top()),
+            point(head.right().min(list.right()), head.bottom()),
+        ));
+        // The part of the header the pane shows, clear of its bottom rule
+        // and its edges.
+        let ys = [
+            b.top() + 1.5,
+            b.top() + b.size.height / 2.,
+            b.bottom() - 3.5,
+        ];
+        let xs = [
+            b.left() + 1.5,
+            b.left() + b.size.width / 2.,
+            b.right() - 1.5,
+        ];
+        for y in ys {
+            for x in xs {
+                let paint = top_paint(&quads, scale, point(x, y));
+                assert!(
+                    matches!(paint, Some(Paint::Solid(c)) if c.a > 0.999),
+                    "{theme}: the header is opaque at ({x}, {y}), got {paint:?}"
+                );
+            }
+        }
+        let leaked = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| {
+                    t.visible() && t.text().ends_with(".txt") && head.contains(&t.bounds().center())
+                })
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+        });
+        assert!(
+            leaked.is_empty(),
+            "{theme}: rows under the header: {leaked:?}"
+        );
+    }
+}
+
 /// Polish #35: with the grid wider than the pane, the horizontal bar takes
 /// its own gutter, so the last row, scrolled fully into view, ends above
 /// the bar instead of half under it, at each zoom.

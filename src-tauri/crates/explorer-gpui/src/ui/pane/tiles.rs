@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::tile_motion::{GhostTile, TileGhost};
-use super::{entry_icon, git_chip, name_color, InlineEdit, PaneView, RowTexts};
+use super::{entry_icon, git_chip, link_badge, name_color, InlineEdit, PaneView, RowTexts};
 use crate::domain::folder_peek::{self, PeekRow};
 use crate::domain::list_flow::GripKey;
 use crate::domain::navigation::{FocusMove, NavKey, NavModifiers, NavOutcome, ViewMode};
@@ -460,7 +460,7 @@ impl PaneView {
                                 Some(thumb) => thumb,
                                 None => entry_icon(
                                     tk,
-                                    &texts.name,
+                                    &texts.icon_name,
                                     texts.is_dir,
                                     texts.is_git,
                                     texts.is_symlink,
@@ -492,6 +492,21 @@ impl PaneView {
                     git_chip(&texts, tk)
                         .map(|chip| div().absolute().top(tk.px(5.)).right(tk.px(7.)).child(chip)),
                 )
+                // `.tile-item .symlink-badge`: top-left, 14px box (the git
+                // indicator owns top-right); hidden while renaming.
+                .when(texts.is_symlink && !editing, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .top(tk.px(5.))
+                            .left(tk.px(7.))
+                            .size(tk.px(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(link_badge(&texts, tk)),
+                    )
+                })
                 .children(self.tile_caret(pos, &texts.path, texts.is_dir, tk, cx))
                 .into_any_element(),
         )

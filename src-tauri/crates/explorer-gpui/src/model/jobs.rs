@@ -6,6 +6,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::model::mutations::Event;
+
 /// How long a job runs before the panel appears (`DIALOG_DELAY_MS`).
 pub const GATE: Duration = Duration::from_millis(1500);
 /// How long a finished job stays listed as "Complete".
@@ -137,6 +139,18 @@ impl Jobs {
         };
         if let Some(job) = self.job(id) {
             job.percent = Some(percent(item as f64 + fraction, total));
+        }
+    }
+
+    /// A copy or move session's event moves job `id` (`total` sources):
+    /// byte progress while an item copies, completion when it ends.
+    pub fn apply(&mut self, id: u64, total: usize, event: &Event) {
+        match event {
+            Event::Progress { item, progress } => {
+                self.bytes(id, *item, total, progress.bytes_done, progress.bytes_total)
+            }
+            Event::Completed { item, total, .. } => self.item_done(id, *item, *total),
+            _ => {}
         }
     }
 

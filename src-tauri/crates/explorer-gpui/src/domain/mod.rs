@@ -80,6 +80,7 @@ pub mod sort_prefs;
 pub mod special_folders;
 pub mod spring_load;
 pub mod status;
+pub mod symlink;
 pub mod syntax;
 pub mod tab_reorder;
 pub mod tab_slide;

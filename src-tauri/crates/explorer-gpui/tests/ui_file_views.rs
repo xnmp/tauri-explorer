@@ -3974,6 +3974,67 @@ fn a_linked_folders_tile_icon_matches_a_real_folders_at_every_size(cx: &mut Test
     }
 }
 
+/// #2127/#2128: a symlink reads as a link in every view. A link to a file,
+/// a folder or nothing carries the link badge (folders too); a file link
+/// wears its target's icon even though its own name has no extension.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_symlink_wears_its_targets_icon_and_the_link_badge_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            fs::create_dir(root.join("sub")).unwrap();
+            fs::write(root.join("sub").join("notes.html"), "x").unwrap();
+            fs::write(root.join("plain.txt"), "x").unwrap();
+            let link = std::os::unix::fs::symlink;
+            link(root.join("sub").join("notes.html"), root.join("pagelink")).unwrap();
+            link(root.join("sub"), root.join("folderlink")).unwrap();
+            link(root.join("nowhere"), root.join("brokenlink")).unwrap();
+        },
+        (1400., 800.),
+        |_| {},
+    );
+    let html_icons = |cx: &mut TestAppContext, row: &str| {
+        let row_id = gpui_kit::ElementId::from(entry_id(&fx, row));
+        let icon_id = gpui_kit::ElementId::from(SharedString::from("icon-html"));
+        with_window(cx, &fx, move |w, _| {
+            gpui_kit::base::test_support::snapshots(w)
+                .iter()
+                .filter(|e| e.path().contains(&row_id) && e.path().last() == Some(&icon_id))
+                .count()
+        })
+    };
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        for link in ["pagelink", "folderlink", "brokenlink"] {
+            assert!(
+                drawn(cx, &fx, format!("link-{}", s(&fx.root.join(link)))),
+                "{view:?}: {link} has the link badge"
+            );
+        }
+        for plain in ["plain.txt", "sub"] {
+            assert!(
+                !drawn(cx, &fx, format!("link-{}", s(&fx.root.join(plain)))),
+                "{view:?}: {plain} is not a link"
+            );
+        }
+        assert_eq!(
+            html_icons(cx, "pagelink"),
+            1,
+            "{view:?}: the link to notes.html wears the web-document icon"
+        );
+        assert_eq!(
+            html_icons(cx, "brokenlink"),
+            0,
+            "{view:?}: a broken link keeps its own"
+        );
+    }
+}
+
 /// `L:trace-virtual-viewport`: a cursor revealed by a keyboard jump stays
 /// in view when the list shrinks under it (a preview dock opening below),
 /// in Details, List and Tiles.

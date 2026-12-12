@@ -180,11 +180,14 @@ fn toast(client: u64, kind: ToastKind, message: String, cx: &mut App) {
     crate::ui::mutations::toast(client, kind, message, cx);
 }
 
-/// Create Symlink (`createSymlinkForEntry`): "<name> - Link" in the listed
-/// folder, through the platform's entry plan and the history service.
-pub fn create_symlink(target: String, folder: String, window: &Window, cx: &mut App) {
+/// Create Symlink (`createSymlinkForEntry`): "<name> - Link.<ext>" in the
+/// listed folder (`symlink_name`), through the platform entry plan and history.
+pub fn create_symlink(target: String, is_dir: bool, folder: String, window: &Window, cx: &mut App) {
     let session = crate::ui::mutations::session(window, cx);
-    let link = paths::join(&folder, &format!("{} - Link", paths::basename(&target)));
+    let link = paths::join(
+        &folder,
+        &crate::domain::symlink::symlink_name(paths::basename(&target), is_dir),
+    );
     let plan = match EntryPlan::symlink(target, link) {
         Ok(plan) => plan,
         Err(e) => {

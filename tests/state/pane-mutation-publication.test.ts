@@ -97,12 +97,12 @@ function beginMutation(explorer: ExplorerInstance, kind: MutationKind) {
     };
   }
   const source = "/a/source.txt";
-  const created = entry("source.txt - Link");
+  const created = entry("source - Link.txt");
   mocks.createSymlink.mockReturnValueOnce(completion.promise);
   return {
     completion,
     created,
-    pending: explorer.createSymlink(source),
+    pending: explorer.createSymlink({ path: source, kind: "file" }),
     expectedCall: [source, created.path],
     api: mocks.createSymlink,
   };

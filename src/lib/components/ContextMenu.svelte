@@ -254,7 +254,7 @@
     const entries = explorer.getSelectedEntries();
     if (entries.length !== 1) return;
     recordActioned();
-    await explorer.createSymlink(entries[0].path);
+    await explorer.createSymlink(entries[0]);
     contextMenuStore.close();
   }
 

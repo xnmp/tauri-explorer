@@ -220,8 +220,9 @@ mod unix {
     pub enum Capture {
         /// Rename into fresh private staging and verify there (the default).
         Staged,
-        /// Verify at the selected name, then remove there: GVfs FUSE has no
-        /// stable object identity for staging to prove (#1508).
+        /// Verify at the selected name, then remove there: GVfs and rclone
+        /// FUSE have no stable object identity for staging to prove (#1508,
+        /// #2109).
         InPlace,
     }
 
@@ -235,7 +236,7 @@ mod unix {
         let in_gvfs = physical
             .parent()
             .zip(mounts)
-            .and_then(|(parent, mounts)| mounts.resolve(parent).ok().map(|m| m.is_gvfs_fuse()))
+            .and_then(|(parent, mounts)| mounts.resolve(parent).ok().map(|m| m.is_remote_fuse()))
             .unwrap_or(false);
         if in_gvfs {
             Capture::InPlace

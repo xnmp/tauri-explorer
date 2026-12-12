@@ -535,6 +535,7 @@ backend for E2E/browser).
 - `state/context-menu.svelte.ts` — open/close + position
 - `state/context-menu-items.svelte.ts` — menu item list per context
 - FLOW: right-click → context-menu store opens with items for the target → item runs command/op.
+- Create Symlink: `ContextMenu.svelte` → `state/pane-mutations.ts` `createSymlinkForEntry` (name from `domain/symlink.ts`) → `create_symlink`; `e2e/symlink-create.spec.ts` checks name, badge and icon in all three views (#2128).
 
 ## Status bar
 

@@ -4,11 +4,10 @@
  *
  * Stores per-folder view preferences (e.g. thumbnail size) that override
  * the global defaults from settings. Persisted to folder-views.json config
- * file with localStorage as synchronous fallback.
+ * file (per-folder merges, #2130) with localStorage as synchronous fallback.
  */
 
-import type { ConfigReloadReason } from "$lib/domain/config-reload";
-import { createConfigDocument } from "./config-document";
+import { createKeyedConfigDocument } from "./keyed-config-document";
 import { loadPersisted } from "./persisted";
 import type { ThumbnailSize } from "./settings.svelte";
 
@@ -21,37 +20,24 @@ type FolderViewMap = Record<string, FolderViewOverride>;
 
 const STORAGE_KEY = "explorer-folder-views";
 const CONFIG_FILENAME = "folder-views.json";
-const CONFIG_WRITER = "folder-views-store";
 
 function createFolderViewsStore() {
   let views = $state<FolderViewMap>(
     loadPersisted<FolderViewMap>(STORAGE_KEY, {}),
   );
 
-  const configDoc = createConfigDocument<FolderViewMap>({
+  // Other writers (windows, the native shell) change other folders of the
+  // same file, so saves are per-folder merges (#2130).
+  const configDoc = createKeyedConfigDocument<FolderViewMap>({
     file: CONFIG_FILENAME,
     key: STORAGE_KEY,
-    writer: CONFIG_WRITER,
     get: () => views,
     set: (next) => (views = next),
-    // First load keeps the historical looser gate (arrays and `{}` are
-    // adopted); reload is strict (plain objects only).
-    acceptOnInit: (parsed): parsed is FolderViewMap =>
-      !!parsed && typeof parsed === "object",
-    acceptOnReload: (parsed): parsed is FolderViewMap =>
-      !!parsed && typeof parsed === "object" && !Array.isArray(parsed),
-    // Re-reads the cache at init time rather than trusting the live value.
-    migration: () => {
-      const saved = loadPersisted<FolderViewMap>(STORAGE_KEY, {});
-      return Object.keys(saved).length > 0 ? saved : null;
-    },
   });
 
-  const save = configDoc.save;
-  const init = configDoc.init;
-
-  /** Re-read external folder-view edits without replaying this store's writes. */
-  const reloadFromDisk: () => Promise<ConfigReloadReason> = configDoc.reload;
+  /** Adopt folder-views.json as it is now (startup and the config watcher). */
+  const init = configDoc.reload;
+  const reloadFromDisk = configDoc.reload;
 
   /** Get the override for a folder, or undefined if none set */
   function get(path: string): FolderViewOverride | undefined {
@@ -61,16 +47,14 @@ function createFolderViewsStore() {
   /** Set a view override for a folder (merges with existing) */
   function set(path: string, override: Partial<FolderViewOverride>): void {
     const existing = views[path] ?? {};
-    views = { ...views, [path]: { ...existing, ...override } };
-    save();
+    configDoc.commit({ ...views, [path]: { ...existing, ...override } });
   }
 
   /** Remove all overrides for a folder */
   function remove(path: string): void {
     if (!(path in views)) return;
     const { [path]: _, ...rest } = views;
-    views = rest;
-    save();
+    configDoc.commit(rest);
   }
 
   /** Get the effective thumbnail size for a folder (override ?? global default) */

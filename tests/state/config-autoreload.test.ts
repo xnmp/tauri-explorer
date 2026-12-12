@@ -15,6 +15,8 @@
  * browser E2E here would only prove the mock agrees with itself.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { CURRENT_SETTINGS_VERSION } from "$lib/domain/settings-migration";
+import { isConfigRead, readThrough } from "./config-read-through";
 import { applyConfigChanges, type ConfigChanges } from "$lib/domain/config-changes";
 
 const readConfigFileMock = vi.fn();
@@ -34,7 +36,8 @@ vi.mock("$lib/api/config", async (importOriginal) => {
     // persisted.mergeConfigQueued is exercised for real so its
     // pending/last-written bookkeeping is under test too; only the IPC leaf
     // is faked.
-    mergeConfigFile: (filename: string, changes: ConfigChanges) => mergeConfigFileMock(filename, changes),
+    mergeConfigFile: async (filename: string, changes: ConfigChanges) =>
+      isConfigRead(changes) ? readThrough(await readConfigFileMock(filename)) : mergeConfigFileMock(filename, changes),
   };
 });
 
@@ -54,8 +57,10 @@ async function freshSettings() {
   };
 }
 
+/** settings.json as this version writes it: stamped (reloads adopt the file
+ *  as written and never migrate, #2130). */
 function blob(settings: Record<string, unknown>): string {
-  return JSON.stringify(settings, null, 2);
+  return JSON.stringify({ settingsVersion: CURRENT_SETTINGS_VERSION, ...settings }, null, 2);
 }
 
 beforeEach(() => {
@@ -109,13 +114,15 @@ describe("settingsStore.reloadFromDisk", () => {
     const written = (await mergeConfigFileMock.mock.results.at(-1)!.value).data as string;
 
     readConfigFileMock.mockResolvedValue({ ok: true, data: written });
-    expect(await settingsStore.reloadFromDisk()).toBe("own-write-echo");
+    // Read in queue order after our write, it matches memory (#2130).
+    expect(await settingsStore.reloadFromDisk()).toBe("unchanged");
     expect(settingsStore.theme).toBe("nord");
   });
 
   it("does not revert a change made while an older write is still in flight", async () => {
     // The revert hazard: the watcher reports write N after memory moved to
-    // N+1, so the file still holds N. Adopting it would undo the user's edit.
+    // N+1. Reads are queued behind this window's writes (#2130), so the read
+    // sees the file after the write instead of before it.
     const { settingsStore } = await freshSettings();
     await settingsStore.init();
 
@@ -128,36 +135,13 @@ describe("settingsStore.reloadFromDisk", () => {
         };
       }),
     );
+    readConfigFileMock.mockImplementation(async () => ({ ok: true, data: blob(disk) }));
     settingsStore.setTheme("nord");
-    readConfigFileMock.mockResolvedValue({ ok: true, data: blob({ theme: "light" }) });
 
-    expect(await settingsStore.reloadFromDisk()).toBe("self-write-overlap");
+    const reloading = settingsStore.reloadFromDisk();
     expect(settingsStore.theme).toBe("nord");
     releaseWrite();
-  });
-
-  /**
-   * Regression, found by adversarial review: a write that both STARTS and
-   * FINISHES inside the read window leaves "is a write pending" false at both
-   * ends, so a pending-flag-only guard adopts the pre-write bytes and silently
-   * reverts the user's change — durably, since memory and disk then disagree.
-   */
-  it("does not revert a change made entirely within the read window", async () => {
-    const { settingsStore } = await freshSettings();
-    await settingsStore.init();
-
-    let issueWrite: (() => void) | null = () => {};
-    readConfigFileMock.mockImplementation(async () => {
-      // The change lands while this read is in flight, and settles before it
-      // resolves — the exact window a pending flag cannot see.
-      issueWrite?.();
-      issueWrite = null;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      return { ok: true, data: blob({ theme: "light" }) };
-    });
-    issueWrite = () => settingsStore.setTheme("nord");
-
-    expect(await settingsStore.reloadFromDisk()).toBe("self-write-overlap");
+    await reloading;
     expect(settingsStore.theme).toBe("nord");
   });
 

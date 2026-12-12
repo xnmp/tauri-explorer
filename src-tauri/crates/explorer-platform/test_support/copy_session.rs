@@ -811,6 +811,35 @@ fn cancellation_from_first_native_progress_discards_active_copy_and_suffix() {
 }
 
 #[test]
+fn folder_copy_reports_byte_progress_against_the_folder_total() {
+    // #2086/#2106: a folder item reported bytesTotal 0, so its progress sat
+    // at 0% until the whole folder finished.
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("folder");
+    let destination = root.path().join("destination");
+    fs::create_dir_all(source.join("nested")).unwrap();
+    fs::create_dir(&destination).unwrap();
+    fs::write(source.join("a.bin"), vec![1; 3 * 1_024 * 1_024]).unwrap();
+    fs::write(source.join("nested/b.bin"), vec![2; 2 * 1_024 * 1_024]).unwrap();
+    let total = 5 * 1_024 * 1_024;
+
+    let (outcome, events) = run_with(request(&[source], &destination), native(root.path()), vec![]);
+
+    assert!(matches!(outcome.items[0], ItemOutcome::Succeeded { .. }));
+    let progress: Vec<_> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Progress { item: 0, progress } => Some(progress.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(!progress.is_empty());
+    assert!(progress.iter().all(|p| p.bytes_total == total));
+    // The first chunk emits immediately: a partial fraction is visible.
+    assert!(progress[0].bytes_done > 0 && progress[0].bytes_done < total);
+}
+
+#[test]
 fn ordinary_tree_copy_preserves_nested_contents_modes_and_symlinks() {
     use std::os::unix::fs::{symlink, PermissionsExt};
     let root = tempfile::tempdir().unwrap();

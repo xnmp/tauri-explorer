@@ -323,6 +323,18 @@ impl Field {
         self.look().placeholder.map_or(UA_PLACEHOLDER, |p| p(t))
     }
 
+    /// The pointer over the whole field, its padding included: an I-beam,
+    /// as over an `<input>`; disabled, `not-allowed` where the stylesheet
+    /// says so (`.modal-card .form-field input:disabled`), else WebKit's
+    /// arrow.
+    pub fn cursor(self, disabled: bool) -> CursorStyle {
+        match (disabled, self) {
+            (false, _) => CursorStyle::IBeam,
+            (true, Field::Modal) => CursorStyle::OperationNotAllowed,
+            (true, _) => CursorStyle::Arrow,
+        }
+    }
+
     /// The field's paint in `status` under theme `t`.
     pub fn chrome(self, status: Status, t: &ThemeTokens) -> Chrome {
         let look = self.look();
@@ -680,6 +692,7 @@ impl RenderOnce for TextField {
             .when_some(look.height, |d, h| d.h(tk.px(h)).flex_none())
             .when_some(line_box, |d, h| d.h(h).flex_none())
             .opacity(chrome.opacity)
+            .cursor(self.field.cursor(self.disabled))
             .when(look.hover.is_some() && !self.disabled, |d| {
                 d.hover(move |s| s.bg(hsla(hover)))
             });
@@ -937,7 +950,25 @@ pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Inpu
 
 #[cfg(test)]
 mod tests {
-    use super::{dragged_height, AREA_MAX_HEIGHT};
+    use super::{dragged_height, Field, AREA_MAX_HEIGHT};
+    use gpui_kit::CursorStyle;
+
+    /// AUD-6: every field shows the I-beam; a disabled one shows
+    /// `not-allowed` only where its stylesheet declares it.
+    #[test]
+    fn fields_show_the_i_beam_and_disabled_ones_their_stylesheets_cursor() {
+        for field in [
+            Field::Modal,
+            Field::Report,
+            Field::Settings,
+            Field::TabRename,
+        ] {
+            assert_eq!(field.cursor(false), CursorStyle::IBeam, "{field:?}");
+        }
+        assert_eq!(Field::Modal.cursor(true), CursorStyle::OperationNotAllowed);
+        assert_eq!(Field::Report.cursor(true), CursorStyle::Arrow);
+        assert_eq!(Field::PluginPrompt.cursor(true), CursorStyle::Arrow);
+    }
 
     /// A grip drag follows the pointer between the field's own height and
     /// the cap; a broken travel (NaN, infinite) keeps where it began.

@@ -10,6 +10,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::ui::button::Unavailable as _;
+
 use crate::model::plugins::Package;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField};
@@ -285,7 +287,7 @@ impl PluginsView {
         .child(
             text_button("install-plugin", "Install plugin\u{2026}", tk)
                 .test_support()
-                .when(busy, |d| d.opacity(0.5))
+                .unavailable(busy, 0.5)
                 .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
         )
         .into_any_element()];
@@ -369,7 +371,7 @@ impl PluginsView {
                                 text_button(("package-remove", ix), "Remove", tk)
                                     .test_support()
                                     .text_color(tk.c(|t| t.critical))
-                                    .when(busy, |d| d.opacity(0.5))
+                                    .unavailable(busy, 0.5)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.remove_package(&remove_id, cx)
                                     })),

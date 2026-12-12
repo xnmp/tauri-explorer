@@ -421,6 +421,8 @@ impl SettingsView {
         let wallpaper = key == SettingKey::BackgroundImage;
         let field = div()
             .id(SharedString::from(format!("setting-text-{id}")))
+            // An `<input>`'s I-beam over its padding too (AUD-6).
+            .cursor_text()
             .test_support()
             .w(tk.px(if wallpaper { 200. } else { 160. }))
             .flex_none()

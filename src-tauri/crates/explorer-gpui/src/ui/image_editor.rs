@@ -418,7 +418,7 @@ impl ImageEditorView {
             stroke: tk.c(|t| t.control_stroke.over(t.background)),
             glyph: tk.c(|t| t.text_secondary),
         };
-        frame(field, tk, window, cx)
+        frame(field, !editable, tk, window, cx)
             .w(tk.px(66.))
             // The spinner is shorter than the 30px inside of the box.
             .py(tk.px((30. - SPIN_HEIGHT) / 2.))
@@ -1234,7 +1234,7 @@ impl ImageEditorView {
                 _ => hit.bottom(-half),
             };
             if editable {
-                hit = hit.cursor_pointer().on_mouse_down(
+                hit = hit.cursor(corner_cursor(corner)).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                         this.start_gesture(Grip::Corner(corner), e, w, cx)
@@ -1865,11 +1865,30 @@ impl Spin {
     }
 }
 
+/// `.crop-corner.left.top, .crop-corner.right.bottom { cursor:
+/// nwse-resize }`, the other two `nesw-resize`. (GPUI's doc comments on
+/// these two variants are swapped; every platform maps
+/// `ResizeUpLeftDownRight` to the NW-SE arrow.)
+fn corner_cursor(corner: Corner) -> CursorStyle {
+    match corner {
+        Corner::TopLeft | Corner::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        Corner::TopRight | Corner::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+    }
+}
+
 /// `.crop-editor input`: 32px tall, 4px/8px padding, the control fill and
 /// stroke, the small radius; the focus ring while its editor has focus.
-fn frame(input: &Entity<InputState>, tk: &Tokens, window: &Window, cx: &App) -> Div {
+fn frame(
+    input: &Entity<InputState>,
+    disabled: bool,
+    tk: &Tokens,
+    window: &Window,
+    cx: &App,
+) -> Div {
     let focused = input.read(cx).focus_handle(cx).is_focused(window);
     let d = div()
+        // An `<input>`'s I-beam over its padding too (AUD-6).
+        .when(!disabled, |d| d.cursor_text())
         .flex()
         .items_center()
         .h(tk.px(32.))
@@ -1905,7 +1924,7 @@ fn text_box(
     window: &Window,
     cx: &App,
 ) -> Div {
-    frame(input, tk, window, cx).child(editor(input, disabled, tk))
+    frame(input, disabled, tk, window, cx).child(editor(input, disabled, tk))
 }
 
 fn focus_outline<E: Styled>(d: E, tk: &Tokens) -> E {
@@ -1955,5 +1974,24 @@ fn paint_checker(
                 window.paint_quad(fill(square, dark));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::corner_cursor;
+    use crate::domain::image_crop::Corner;
+    use gpui_kit::CursorStyle;
+
+    /// AUD-6 (`ImageCropCanvas.svelte:203-204`): each corner handle shows
+    /// the diagonal it drags along.
+    #[test]
+    fn crop_corners_show_their_diagonal_resize_cursor() {
+        let nwse = CursorStyle::ResizeUpLeftDownRight;
+        let nesw = CursorStyle::ResizeUpRightDownLeft;
+        assert_eq!(corner_cursor(Corner::TopLeft), nwse);
+        assert_eq!(corner_cursor(Corner::BottomRight), nwse);
+        assert_eq!(corner_cursor(Corner::TopRight), nesw);
+        assert_eq!(corner_cursor(Corner::BottomLeft), nesw);
     }
 }

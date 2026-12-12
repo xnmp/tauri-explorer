@@ -523,6 +523,9 @@ pub enum MenuStyle {
     /// headers' menus (Bookmarks: Restore default folders; Recent: how
     /// many to show, `RecentCountMenu.svelte`).
     Section,
+    /// `CaretPicker.svelte`'s `.caret-picker`: a breadcrumb separator's
+    /// child folders.
+    Caret,
 }
 
 /// An open file-list menu. It emits [`DismissEvent`] when it closes, and
@@ -547,6 +550,8 @@ pub struct FileMenu {
     menu_bounds: Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// While it is open no tooltip shows but its own rows'.
     tooltips: crate::ui::tooltip::MenuGuard,
+    /// The rows' scroll, where the style caps the menu's height.
+    scroll: ScrollHandle,
 }
 
 impl EventEmitter<DismissEvent> for FileMenu {}
@@ -610,6 +615,7 @@ impl FileMenu {
             submenu_bounds: Default::default(),
             menu_bounds: Default::default(),
             tooltips: crate::ui::tooltip::MenuGuard::new(window, cx),
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -816,7 +822,7 @@ impl FileMenu {
         self.fire(&command, window, cx);
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.target.focus(window, cx);
         cx.emit(DismissEvent);
     }
@@ -830,6 +836,9 @@ impl FileMenu {
         }
         self.sub_row = None;
         self.selected = menu::step(&self.entries, self.selected, by);
+        if let Some(ix) = self.selected {
+            self.scroll.scroll_to_item(ix);
+        }
         self.ring = true;
         cx.notify();
     }
@@ -853,6 +862,11 @@ struct Metrics {
     check_lead: Option<f32>,
     /// A section label: padding (top, x, bottom), type size, upper case.
     label: (f32, f32, f32, f32, bool),
+    /// A row's leading glyph.
+    icon: f32,
+    /// The card's widest and tallest (it scrolls past that), if capped.
+    max_width: Option<f32>,
+    max_height: Option<f32>,
 }
 
 impl MenuStyle {
@@ -876,6 +890,9 @@ impl MenuStyle {
                 // `.menu-section-label { padding: 6px 14px 4px; 10px;
                 // uppercase }`.
                 label: (6., 14., 4., 10., true),
+                icon: 16.,
+                max_width: Some(360.),
+                max_height: None,
             },
             // `.column-menu` / `.column-menu-item`: body text.
             MenuStyle::Columns => Metrics {
@@ -891,6 +908,9 @@ impl MenuStyle {
                 item_radius: 8.,
                 check_lead: Some(16.),
                 label: (6., 14., 4., 10., true),
+                icon: 16.,
+                max_width: Some(360.),
+                max_height: None,
             },
             // `.section-menu { min-width: 180px; padding: 4px;
             // border-radius: var(--radius-md) }`, `.section-menu-item
@@ -911,8 +931,50 @@ impl MenuStyle {
                 item_radius: 8.,
                 check_lead: Some(12.),
                 label: (4., 10., 2., 11., false),
+                icon: 16.,
+                max_width: Some(360.),
+                max_height: None,
+            },
+            // `.caret-picker { min-width: 180px; max-height: 300px;
+            // padding: 4px; border-radius: var(--radius-md) }` (no
+            // max-width), `.caret-picker-item { gap: 8px; padding: 5px 8px;
+            // border-radius: 4px; font-size: 12px }`, a 14px folder.
+            MenuStyle::Caret => Metrics {
+                min_width: 180.,
+                padding: 4.,
+                radius: 12.,
+                item_px: 8.,
+                item_py: 5.,
+                gap: 8.,
+                text: 12.,
+                // A `<button>`'s `line-height: normal` (Inter: 1.21).
+                line_height: 1.21,
+                separator_mx: 6.,
+                item_radius: 4.,
+                check_lead: None,
+                label: (4., 10., 2., 11., false),
+                icon: 14.,
+                max_width: None,
+                max_height: Some(300.),
             },
         }
+    }
+}
+
+/// `--shadow-flyout` (the bundled light and dark themes' flat values):
+/// the caret picker and the history popup.
+pub fn flyout_shadow(tk: &Tokens) -> Vec<BoxShadow> {
+    let layer = |y: f32, blur: f32, alpha: f32| BoxShadow {
+        color: hsla(0., 0., 0., alpha),
+        offset: point(px(0.), tk.px(y)),
+        blur_radius: tk.px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    if tk.t.dark {
+        vec![layer(8., 24., 0.5), layer(2., 8., 0.3)]
+    } else {
+        vec![layer(8., 24., 0.12), layer(2., 8., 0.06)]
     }
 }
 
@@ -920,7 +982,7 @@ impl MenuStyle {
 pub struct MenuChrome {
     pub fill: Hsla,
     pub stroke: Hsla,
-    pub shadow: BoxShadow,
+    pub shadow: Vec<BoxShadow>,
     /// A row under the pointer.
     pub hover: Hsla,
 }
@@ -935,26 +997,35 @@ impl MenuStyle {
             MenuStyle::Context | MenuStyle::Columns => MenuChrome {
                 fill: tk.c(|t| t.acrylic.over(t.background)),
                 stroke: tk.c(|t| t.surface_stroke.over(t.background)),
-                shadow: BoxShadow {
+                shadow: vec![BoxShadow {
                     color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
                     offset: point(px(0.), tk.px(8.)),
                     blur_radius: tk.px(16.),
                     spread_radius: px(0.),
                     inset: false,
-                },
+                }],
                 hover: tk.c(|t| t.hover.over(t.acrylic.over(t.background))),
             },
             MenuStyle::Section => MenuChrome {
                 fill: tk.c(|t| t.card.over(t.background)),
                 stroke: tk.c(|t| t.divider.over(t.card.over(t.background))),
-                shadow: BoxShadow {
+                shadow: vec![BoxShadow {
                     color: hsla(0., 0., 0., 0.25),
                     offset: point(px(0.), tk.px(4.)),
                     blur_radius: tk.px(16.),
                     spread_radius: px(0.),
                     inset: false,
-                },
+                }],
                 hover: tk.c(|t| t.hover.over(t.card.over(t.background))),
+            },
+            // `.caret-picker`: `--background-solid` inside a 1px
+            // `--surface-stroke`, `--shadow-flyout`; rows hover to
+            // `--subtle-fill-secondary`.
+            MenuStyle::Caret => MenuChrome {
+                fill: tk.c(|t| t.background),
+                stroke: tk.c(|t| t.surface_stroke.over(t.background)),
+                shadow: flyout_shadow(tk),
+                hover: tk.c(|t| t.hover.over(t.background)),
             },
         }
     }
@@ -964,6 +1035,9 @@ impl MenuStyle {
     pub fn window_margin(self) -> f32 {
         match self {
             MenuStyle::Section => 8.,
+            // `CaretPicker.svelte` places itself under the caret unclamped;
+            // here it is only kept inside the window.
+            MenuStyle::Caret => 0.,
             _ => 12.,
         }
     }
@@ -1028,13 +1102,18 @@ impl Render for FileMenu {
             .flex()
             .flex_col()
             .min_w(tk.px(m.min_width))
-            .max_w(tk.px(360.))
+            .when_some(m.max_width, |d, w| d.max_w(tk.px(w)))
+            .when_some(m.max_height, |d, h| {
+                d.max_h(tk.px(h))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
+            })
             .p(tk.px(m.padding))
             .rounded(tk.px(m.radius))
             .bg(chrome.fill)
             .border_1()
             .border_color(chrome.stroke)
-            .shadow(vec![chrome.shadow])
+            .shadow(chrome.shadow)
             .font_family(crate::ui::theme::UI_FONT)
             .text_size(tk.text_px(m.text))
             .line_height(relative(m.line_height))
@@ -1067,7 +1146,7 @@ impl FileMenu {
         let context = self.style == MenuStyle::Context;
         let hover = self.style.chrome(tk).hover;
         let lit = tk.c(|t| t.pressed.over(t.acrylic.over(t.background)));
-        let icon_px = f32::from(tk.px(16.));
+        let icon_px = f32::from(tk.px(m.icon));
         let prefix: SharedString = match which {
             Which::Main => "menu-row".into(),
             Which::Sub => "submenu-row".into(),
@@ -1114,6 +1193,11 @@ impl FileMenu {
                     let ring = selected && self.ring && !columns;
                     let checked = item.checked == Some(true);
                     let (text, glyph_color) = item_colors(item, &tk.t);
+                    // `.caret-picker-item svg`: the folder in `--icon-folder`.
+                    let glyph_color = match self.style {
+                        MenuStyle::Caret => tk.t.folder,
+                        _ => glyph_color,
+                    };
                     let label = item.label.clone();
                     div()
                         .id(rid.clone())
@@ -1140,7 +1224,7 @@ impl FileMenu {
                                     .test_support()
                                     .absolute()
                                     .inset_0()
-                                    .rounded(tk.px(8.))
+                                    .rounded(tk.px(m.item_radius))
                                     .border(tk.px(2.))
                                     .border_color(tk.c(|t| t.focus_stroke)),
                             )

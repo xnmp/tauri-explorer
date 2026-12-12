@@ -79,9 +79,18 @@ impl LineLayout {
     pub fn closest_index_for_x(&self, x: Pixels) -> usize {
         let mut prev_index = 0;
         let mut prev_x = px(0.);
+        // explorer-gpui patch: only a cluster's first glyph is a caret
+        // stop; a combining mark shares its base's index and is placed
+        // inside it, so taking its x as a boundary shifted the midpoint
+        // and could return the index between a base and its mark.
+        let mut cluster = None;
 
         for run in self.runs.iter() {
             for glyph in run.glyphs.iter() {
+                if cluster == Some(glyph.index) {
+                    continue;
+                }
+                cluster = Some(glyph.index);
                 if glyph.position.x >= x {
                     if glyph.position.x - x < x - prev_x {
                         return glyph.index;
@@ -94,12 +103,12 @@ impl LineLayout {
             }
         }
 
-        if self.len == 1 {
-            if x > self.width / 2. {
-                return 1;
-            } else {
-                return 0;
-            }
+        // explorer-gpui patch: past the last glyph's start, the nearer of
+        // that glyph's start and the line's end (upstream returned the end
+        // for every x there, except on a one-glyph line), so a press on the
+        // left half of the last glyph puts the caret before it (TILES-R3).
+        if prev_x < x && x - prev_x < self.width - x {
+            return prev_index;
         }
 
         self.len
@@ -623,6 +632,7 @@ impl LineLayoutCache {
         runs: &[FontRun],
         wrap_width: Option<Pixels>,
         max_lines: Option<usize>,
+        letter_spacing: Pixels,
     ) -> Arc<WrappedLineLayout>
     where
         Text: AsRef<str>,
@@ -636,6 +646,7 @@ impl LineLayoutCache {
             wrap_width,
             max_lines,
             force_width: None,
+            letter_spacing,
         } as &dyn AsCacheKeyRef;
 
         let state = self.state.borrow();
@@ -656,7 +667,8 @@ impl LineLayoutCache {
         } else {
             drop(state);
             let text = SharedString::from(text);
-            let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
+            let unwrapped_layout =
+                self.layout_line::<&SharedString>(&text, font_size, runs, None, letter_spacing);
             let wrap_boundaries = if let Some(wrap_width) = wrap_width {
                 unwrapped_layout.compute_wrap_boundaries(
                     text.as_ref(),
@@ -679,6 +691,7 @@ impl LineLayoutCache {
                 wrap_width,
                 max_lines,
                 force_width: None,
+                letter_spacing,
             });
 
             let mut state = self.state.borrow_mut();
@@ -698,6 +711,7 @@ impl LineLayoutCache {
         font_size: Pixels,
         runs: &[FontRun],
         force_width: Option<Pixels>,
+        letter_spacing: Pixels,
     ) -> Arc<LineLayout>
     where
         Text: AsRef<str>,
@@ -711,6 +725,7 @@ impl LineLayoutCache {
             wrap_width: None,
             max_lines: None,
             force_width,
+            letter_spacing,
         } as &dyn AsCacheKeyRef;
 
         let state = self.state.borrow();
@@ -737,6 +752,7 @@ impl LineLayoutCache {
             if let Some(force_width) = force_width {
                 apply_force_width_to_layout(&mut layout, force_width);
             }
+            apply_letter_spacing(&mut layout, letter_spacing);
 
             let key = Arc::new(CacheKey {
                 text,
@@ -745,6 +761,7 @@ impl LineLayoutCache {
                 wrap_width: None,
                 max_lines: None,
                 force_width,
+                letter_spacing,
             });
             let layout = Arc::new(layout);
             current_frame.lines.insert(key.clone(), layout.clone());
@@ -801,6 +818,62 @@ fn apply_force_width_to_layout(layout: &mut LineLayout, force_width: Pixels) {
     }
 }
 
+/// explorer-gpui patch: CSS `letter-spacing` on a shaped line. WebKit adds
+/// the spacing to the advance of every glyph that has one, the line's last
+/// glyph included, so zero-width glyphs (combining marks, joiners, default
+/// ignorables) take none (`ComplexTextController::adjustGlyphsAndAdvances`:
+/// "If we're a glyph with an advance, add in letter-spacing"). A cluster
+/// (the glyphs sharing a source index: a base and its marks, a ligature, an
+/// emoji sequence) is one advance here, measured from its first glyph to
+/// the next cluster's, so a mark's own offset cannot count as an advance.
+/// Every later glyph moves by the spacing before it and the width grows by
+/// the total, so hit testing, carets, wrapping and painting all read the
+/// spaced positions.
+pub(crate) fn apply_letter_spacing(layout: &mut LineLayout, spacing: Pixels) {
+    if spacing == Pixels::ZERO {
+        return;
+    }
+    // The original x of each cluster's first glyph, in glyph order.
+    let mut starts: SmallVec<[Pixels; 64]> = SmallVec::new();
+    let mut previous_index = None;
+    for glyph in layout.runs.iter().flat_map(|run| run.glyphs.iter()) {
+        if previous_index != Some(glyph.index) {
+            starts.push(glyph.position.x);
+            previous_index = Some(glyph.index);
+        }
+    }
+    let width = layout.width;
+    let advance = |cluster: usize| {
+        let end = starts.get(cluster + 1).copied().unwrap_or(width);
+        end - starts[cluster]
+    };
+    let mut shift = Pixels::ZERO;
+    let mut cluster = None::<usize>;
+    let mut previous_index = None;
+    for glyph in layout
+        .runs
+        .iter_mut()
+        .flat_map(|run| run.glyphs.iter_mut())
+    {
+        if previous_index != Some(glyph.index) {
+            if let Some(done) = cluster
+                && advance(done) > Pixels::ZERO
+            {
+                shift += spacing;
+            }
+            cluster = Some(cluster.map_or(0, |c| c + 1));
+            previous_index = Some(glyph.index);
+        }
+        glyph.position.x += shift;
+    }
+    if let Some(last) = cluster
+        && advance(last) > Pixels::ZERO
+    {
+        shift += spacing;
+    }
+    layout.width += shift;
+}
+
 /// A run of text with a single font.
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
 #[expect(missing_docs)]
@@ -821,6 +894,7 @@ struct CacheKey {
     wrap_width: Option<Pixels>,
     max_lines: Option<usize>,
     force_width: Option<Pixels>,
+    letter_spacing: Pixels,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash)]
@@ -831,6 +905,7 @@ struct CacheKeyRef<'a> {
     wrap_width: Option<Pixels>,
     max_lines: Option<usize>,
     force_width: Option<Pixels>,
+    letter_spacing: Pixels,
 }
 
 impl PartialEq for dyn AsCacheKeyRef + '_ {
@@ -856,6 +931,7 @@ impl AsCacheKeyRef for CacheKey {
             wrap_width: self.wrap_width,
             max_lines: self.max_lines,
             force_width: self.force_width,
+            letter_spacing: self.letter_spacing,
         }
     }
 }

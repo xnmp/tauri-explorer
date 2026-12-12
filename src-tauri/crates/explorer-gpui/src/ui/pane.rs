@@ -353,7 +353,13 @@ impl Render for DragGhost {
             .rounded(px(6.))
             .bg(tk.c(|t| t.accent))
             .text_color(tk.c(|t| t.text_on_accent))
-            .text_size(tk.px(12.))
+            // The drag view is a root of its own, outside the workspace's
+            // text style: the body's face, line and tracking, as the
+            // WebView's drag image (a node under `body`) has them.
+            .font_family(crate::ui::theme::UI_FONT)
+            .line_height(relative(1.5))
+            .letter_spacing(tk.body_tracking())
+            .text_size(tk.text_px(12.))
             .child(self.0.clone())
     }
 }
@@ -2491,7 +2497,7 @@ impl PaneView {
                 },
                 EditPlacement::Row => FieldLook::Plain {
                     line: tk.px(naming::RENAME_LINE),
-                    text: tk.px(13.),
+                    text: tk.text_px(13.),
                 },
                 // 13px type on an 18.2px line at the zoom, unrounded
                 // (PX2-N2): `tk.px` set 18px type on a 25px line at 140%,
@@ -2523,7 +2529,7 @@ impl PaneView {
                             .bg(tk.c(|t| t.acrylic.over(t.background)))
                             .border_1()
                             .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
-                            .text_size(tk.px(12.))
+                            .text_size(tk.text_px(12.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .cursor_pointer()
                             .gtk_tooltip("Press Tab to accept")
@@ -2585,7 +2591,7 @@ impl PaneView {
                     inset: false,
                 },
             ],
-            text: (tk.px(13.), tk.c(|t| t.text_primary)),
+            text: (tk.text_px(13.), tk.c(|t| t.text_primary)),
         };
         let styled = move |d| look.apply(d);
         // Drawn after the list, clipped by the list's scroller (the
@@ -3625,7 +3631,7 @@ impl PaneView {
                         .child(self.editor(field, EditPlacement::Row, cx))
                         .children(error.map(|e| {
                             div()
-                                .text_size(tk.px(11.))
+                                .text_size(tk.text_px(11.))
                                 .text_color(tk.c(|t| t.critical))
                                 .child(e)
                         })),
@@ -4116,7 +4122,7 @@ impl PaneView {
                             .w(tk.px(widths[0]))
                             .flex_none()
                             .overflow_hidden()
-                            .text_size(tk.px(name_size))
+                            .text_size(tk.text_px(name_size))
                             .child(name),
                     );
                 let lazy = LazyCells {
@@ -4232,7 +4238,7 @@ impl PaneView {
 
     pub(super) fn create_error(error: String, tk: &Tokens) -> Div {
         div()
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
             .text_color(tk.c(|t| t.critical))
             .whitespace_nowrap()
             .child(error)
@@ -4339,7 +4345,7 @@ impl PaneView {
                     .w(tk.px(self.column_widths[0]))
                     .flex_none()
                     .overflow_hidden()
-                    .text_size(tk.px(name_size))
+                    .text_size(tk.text_px(name_size))
                     .child(cell),
             )
             .into_any_element()
@@ -4360,7 +4366,7 @@ impl PaneView {
             .h(tk.px(metrics.list_entry))
             .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
             .px(tk.px(8.))
-            .text_size(tk.px(13.))
+            .text_size(tk.text_px(13.))
             .child(cell)
             .into_any_element()
     }
@@ -4440,7 +4446,11 @@ impl PaneView {
                     .px(tk.px(8.))
                     .py(tk.px(btn_pad_y))
                     .rounded(tk.px(btn_radius))
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
+                    // `.column-header { letter-spacing:
+                    // var(--letter-spacing-wide) }` on the `<button>` (the
+                    // Ledger layout's rule is the same 0.04em).
+                    .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
                     .when_some(hdr_mono.clone(), |d, f| d.font_family(f))
                     // The body's 1.5 (the WebView header measures 52px at
                     // 140%: 6 + 4 + 16.5 + 4 + 6 + the 1px rule).
@@ -4765,12 +4775,12 @@ impl PaneView {
                 )
                 .child(
                     div()
-                        .text_size(tk.px(14.))
+                        .text_size(tk.text_px(14.))
                         .child(SharedString::from(title.to_string()).test_text(title.to_string())),
                 )
                 .children(body.map(|b| {
                     div()
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .child(SharedString::from(b.clone()).test_text(b))
                 }))
                 .when(back, |d| d.child(self.go_back_button(tk, cx)))
@@ -4825,7 +4835,7 @@ impl PaneView {
             .items_center()
             .justify_center()
             .gap(tk.px(12.))
-            .text_size(tk.px(14.))
+            .text_size(tk.text_px(14.))
             .child(div().id("drive-gone-glyph").test_support().child(
                 crate::ui::icons::artwork_image(drive, (48. * tk.scale).round()),
             ))
@@ -4839,7 +4849,7 @@ impl PaneView {
                 div()
                     .max_w(tk.px(300.))
                     .text_center()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(DRIVE_GONE_MESSAGE.test_text(DRIVE_GONE_MESSAGE)),
             )
@@ -4876,7 +4886,7 @@ impl PaneView {
             ))
             .child(
                 div()
-                    .text_size(tk.px(14.))
+                    .text_size(tk.text_px(14.))
                     .child("This folder is empty".test_text("This folder is empty")),
             )
             .child(self.go_back_button(tk, cx))
@@ -5030,7 +5040,7 @@ fn detail_cell(
         .items_center()
         .overflow_hidden()
         .whitespace_nowrap()
-        .text_size(tk.px(font_size))
+        .text_size(tk.text_px(font_size))
         .when(use_mono, |d| {
             d.when_some(mono.cloned(), |d, f| d.font_family(f))
         })
@@ -5277,7 +5287,7 @@ fn git_chip(texts: &RowTexts, tk: &Tokens) -> Option<AnyElement> {
             .rounded(px(4.))
             .bg(crate::ui::theme::hsla(tone.mix_transparent(14.0)))
             .text_color(crate::ui::theme::hsla(tone))
-            .text_size(tk.px(10.))
+            .text_size(tk.text_px(10.))
             .font_weight(if git.emphasis {
                 FontWeight::EXTRA_BOLD
             } else {

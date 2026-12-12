@@ -1966,7 +1966,7 @@ impl GitGraphView {
             .h(tk.px(ROW_HEIGHT))
             .pr(tk.px(14.))
             .gap(tk.px(8.))
-            .text_size(tk.px(12.))
+            .text_size(tk.text_px(12.))
             .when_some(row_bg, |d, c| d.bg(c))
             .when(!selected, |d| d.hover(move |s| s.bg(hover_bg)))
             .when(row_dimmed, |d| d.opacity(0.2))
@@ -2089,7 +2089,7 @@ impl GitGraphView {
                         .items_center()
                         .justify_center()
                         .text_color(white())
-                        .text_size(tk.px(10.))
+                        .text_size(tk.text_px(10.))
                         .line_height(tk.px(20.))
                         .font_weight(FontWeight::BOLD)
                         .gtk_tooltip(if commit.author_name.is_empty() {
@@ -2450,7 +2450,7 @@ impl GitGraphView {
             .flex_none()
             .border_b_1()
             .border_color(tk.c(|t| t.divider))
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(tk.c(|t| t.text_tertiary))
             .on_mouse_down(
@@ -2508,6 +2508,9 @@ impl GitGraphView {
                         div()
                             .id("graph-detached")
                             .test_support()
+                            // `.detached-banner { letter-spacing: 0.04em }` at
+                            // `--font-size-caption`.
+                            .letter_spacing(tk.tracking(0.04, 11.))
                             .px(tk.px(6.))
                             .rounded(px(4.))
                             .bg(tk.c(|t| t.critical))
@@ -2619,7 +2622,7 @@ impl GitGraphView {
             .items_center()
             .gap(tk.px(6.))
             .h(tk.px(22.))
-            .text_size(tk.px(12.))
+            .text_size(tk.text_px(12.))
             .when(disabled, |d| d.opacity(0.5))
             .when(!disabled, |d| {
                 d.cursor_pointer()
@@ -2673,7 +2676,7 @@ impl GitGraphView {
             )
             .children(desc.map(|d| {
                 div()
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(d.clone().test_text(d))
             }))
@@ -2730,7 +2733,7 @@ impl GitGraphView {
                 .items_center()
                 .justify_center()
                 .gap(tk.px(12.))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .bg(tk.c(|t| t.accent.mix(t.card.over(t.background), 9.0)))
                 .border_b_1()
@@ -2923,7 +2926,7 @@ impl GitGraphView {
                     format!("Delete tag '{name}'?"),
                     vec![
                         div()
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .child(format!(
                                 "The tag can be restored with {undo} while this session remains open."
@@ -2949,7 +2952,7 @@ impl GitGraphView {
                     format!("Undo {}?", undo_description(action)),
                     vec![
                         div()
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .child(
                                 "The repository will be checked again before anything changes. \
@@ -2996,7 +2999,7 @@ impl GitGraphView {
                         .border_1()
                         .border_color(tk.c(|t| t.divider))
                         .shadow_xl()
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .child(
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -3075,7 +3078,7 @@ fn chip_div(
         .border_color(outline.unwrap_or(style.border))
         .bg(style.fill)
         .text_color(style.text)
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
         .line_height(relative(1.5))
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.clone().test_text(text))
@@ -3121,7 +3124,7 @@ fn render_status_badge(
         .when(dashed, |d| d.border_dashed())
         .border_color(border)
         .text_color(fg)
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
         .line_height(relative(1.5))
         .font_weight(FontWeight::MEDIUM)
         .gtk_tooltip(title.clone())

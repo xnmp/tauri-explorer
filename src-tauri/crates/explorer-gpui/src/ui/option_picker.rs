@@ -173,7 +173,7 @@ impl Render for OptionPicker {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(tk.px(14.))
+                            .text_size(tk.text_px(14.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(label.clone().test_text(label)),
                     )
@@ -194,7 +194,9 @@ impl Render for OptionPicker {
                                 .px(tk.px(6.))
                                 .py(tk.px(2.))
                                 .rounded(tk.px(4.))
-                                .text_size(tk.px(10.))
+                                .text_size(tk.text_px(10.))
+                                // `.current-tag { letter-spacing: 0.05em }`.
+                                .letter_spacing(tk.tracking(0.05, 10.))
                                 .line_height(tk.px(12.))
                                 .bg(fill)
                                 .text_color(ink)
@@ -249,7 +251,7 @@ impl Render for OptionPicker {
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(tk.px(18.))
+                                    .text_size(tk.text_px(18.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(tk.c(|t| t.accent))
                                     .child(">"),
@@ -258,7 +260,7 @@ impl Render for OptionPicker {
                                 div().flex_1().min_w_0().child(
                                     Input::new(&self.input)
                                         .appearance(false)
-                                        .text_size(tk.px(14.))
+                                        .text_size(tk.text_px(14.))
                                         .px(px(0.))
                                         .py(px(0.)),
                                 ),

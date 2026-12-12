@@ -642,7 +642,7 @@ impl RenderOnce for TextField {
                     .disabled(self.disabled)
                     .px(px(0.))
                     .py(px(0.))
-                    .text_size(tk.px(look.text))
+                    .text_size(tk.text_px(look.text))
                     .when(self.centred, |i| i.text_center()),
                 tk.px(look.line),
             )
@@ -659,7 +659,7 @@ impl RenderOnce for TextField {
                     .appearance(false)
                     .disabled(self.disabled)
                     .xsmall()
-                    .text_size(tk.px(look.text))
+                    .text_size(tk.text_px(look.text))
                     .line_height(tk.px(look.line))
                     .h(tk.px(look.line * rows as f32 + extra))
                     .into_any_element()
@@ -860,7 +860,7 @@ pub fn pill(
         .when_some(chrome.glow, |d, glow| {
             d.child(glow_ring(glow, b.radius, tk))
         })
-        .text_size(tk.px(PILL_TEXT))
+        .text_size(tk.text_px(PILL_TEXT))
         .text_color(tk.c(|t| t.text_primary))
 }
 

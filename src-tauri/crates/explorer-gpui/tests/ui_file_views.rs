@@ -2243,10 +2243,10 @@ fn a_tiles_rename_caret_follows_its_rows_at_fractional_zooms(cx: &mut TestAppCon
         let caret = |cx: &mut TestAppContext| p.read_with(cx, |p, cx| p.edit_selection(cx));
         let last = lines.len() - 1;
         let box_ = find(cx, &fx, "rename-editor").expect("the box");
-        // The last glyph is left out: GPUI's `closest_index_for_x` puts any
-        // press past the start of a line's last glyph at the line's end, at
-        // every zoom (upstream, not the pitch).
-        for at in starts[last]..text.len() - 1 {
+        // Every glyph of the last row, its last one included (`TILES-R3`:
+        // upstream's `closest_index_for_x` put any press past the start of
+        // a line's last glyph at the line's end).
+        for at in starts[last]..text.len() {
             let g = glyph(cx, at);
             let edge = px((zoom as f32 / 100.).round().max(1.));
             assert!(
@@ -5082,4 +5082,98 @@ fn switching_tabs_keeps_the_rows_scroll_and_listing_of_a_tab(cx: &mut TestAppCon
     assert_eq!(shown, [s(&fx.root.join("zz-other/only.txt"))]);
     let hidden = first_tab.read_with(cx, |p, _| p.state.cursor());
     assert_eq!(hidden, Some(target + 1), "the hidden tab kept its row");
+}
+
+/// Batch TEXT: a tile name breaks where its drawn text runs out of room.
+/// The label is a `<div>`, so its 13px text (unrounded) takes the body's
+/// letter spacing; measured at the rounded size without it, a word that
+/// fits on the first drawn line moved to the second. The test font is
+/// monospaced, so a drawn line's advance is its width over its glyphs.
+#[gpui_kit::test]
+fn a_tile_name_breaks_where_its_drawn_text_runs_out_of_room(cx: &mut TestAppContext) {
+    let names: Vec<String> = (1..=16)
+        .map(|n| format!("{} zz.txt", "x".repeat(n)))
+        .collect();
+    let mut bad = Vec::new();
+    let mut checked = 0;
+    for (zoom, size) in [67f64, 90., 100., 110., 125., 140., 150., 175.]
+        .into_iter()
+        .flat_map(|z| ["small", "medium", "large"].map(|s| (z, s)))
+    {
+        let files = names.clone();
+        let fx = fixture_with(
+            cx,
+            move |root| {
+                for f in &files {
+                    fs::write(root.join(f), "x").unwrap();
+                }
+            },
+            (1100., 900.),
+            move |s| {
+                s.zoom_level = zoom;
+                s.view_mode = "tiles".into();
+                s.thumbnail_size = size.into();
+                s.folder_peek = false;
+            },
+        );
+        for n in &names {
+            let path = s(&fx.root.join(n));
+            let scope = format!("tile-name-{path}");
+            // Tiles below the fold are not built.
+            let Some(label) = with_window(cx, &fx, |w, _| {
+                w.find_all(gpui_kit::ElementId::from(SharedString::from(scope.clone())))
+                    .first()
+                    .map(|b| b.bounds())
+            }) else {
+                continue;
+            };
+            let want = gpui_kit::ElementId::from(SharedString::from(scope));
+            let mut lines: Vec<(String, Bounds<Pixels>)> = with_window(cx, &fx, |w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .filter(|t| t.visible() && t.path().contains(&want))
+                    .map(|t| (t.text().to_string(), t.bounds()))
+                    .collect()
+            });
+            lines.sort_by(|a, b| a.1.top().partial_cmp(&b.1.top()).unwrap());
+            let [(first, drawn), (second, _), ..] = lines.as_slice() else {
+                continue;
+            };
+            checked += 1;
+            // The test font draws every glyph 0.6em wide; the body's
+            // tracking adds -0.14px, both at the zoom.
+            let z = zoom as f32 / 100.;
+            let advance = 0.6 * 13. * z - 0.14 * z;
+            let room = f32::from(label.size.width);
+            let width = advance * first.chars().count() as f32;
+            assert!(
+                (f32::from(drawn.size.width) - width).abs() < 1.,
+                "{size} {zoom}%: {first:?} draws {drawn:?}, not {width}px"
+            );
+            if width > room + 0.1 {
+                bad.push(format!(
+                    "{size} {zoom}%: {first:?} draws {width}px in a {room}px label"
+                ));
+            }
+            // A word moves whole unless it is wider than a line, when it
+            // breaks between characters (`domain::tile_label`).
+            let word = second.split(' ').next().unwrap_or_default();
+            let whole = n[first.len()..].starts_with(' ');
+            let take = if whole && advance * word.chars().count() as f32 <= room {
+                1 + word.chars().count()
+            } else {
+                1
+            };
+            let with_word = width + advance * take as f32;
+            // The label lays out in the width its rounded insets leave,
+            // up to half a pixel inside the box it draws in.
+            if !first.ends_with('…') && with_word <= room - 0.5 {
+                bad.push(format!(
+                    "{size} {zoom}%: {first:?} + {word:?} draws {with_word}px in a {room}px label"
+                ));
+            }
+        }
+    }
+    assert!(checked > 40, "names wrapped: {checked}");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }

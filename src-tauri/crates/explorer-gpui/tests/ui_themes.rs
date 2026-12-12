@@ -1170,6 +1170,93 @@ fn theme_rows_are_as_tall_as_their_description(cx: &mut TestAppContext) {
     }
 }
 
+/// Batch TEXT: a row's height counts the lines its description draws.
+/// The description is `<li>` text, so it takes the body's letter spacing
+/// at its unrounded 12px; measured at the rounded size without the
+/// spacing, a description that fits one drawn line got a two-line row
+/// (or the reverse). Descriptions step one glyph at a time across the
+/// wrap point at both zooms.
+#[gpui_kit::test]
+fn a_theme_rows_height_counts_the_lines_its_description_draws(cx: &mut TestAppContext) {
+    let lengths: Vec<usize> = (58..=78).collect();
+    let themes: Vec<(String, String)> = lengths
+        .iter()
+        .map(|&n| {
+            let desc = format!("{} zz", "x".repeat(n));
+            (
+                format!("zqx-{n}.css"),
+                format!(
+                    "[data-theme=\"zqx-{n}\"] {{ color-scheme: dark; --theme-name: \"Zqx {n}\"; --theme-description: \"{desc}\"; --accent: #ff8800; }}"
+                ),
+            )
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = themes
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let fx = fixture_with(cx, &refs);
+    let mut wraps = std::collections::BTreeSet::new();
+    for zoom in [100f32, 140.] {
+        let z = zoom / 100.;
+        open_picker_on(cx, &fx, "zqx-58", zoom);
+        cx.simulate_input(fx.handle, "zqx");
+        settle(cx, &fx);
+        // Every row, scrolled into view a few at a time.
+        for k in 0..lengths.len() {
+            if k > 0 {
+                keys(cx, &fx, "down");
+            }
+            let names = fx
+                .ws
+                .read_with(cx, |ws, cx| ws.theme_picker().unwrap().read(cx).names());
+            let n: usize = names[k].trim_start_matches("Zqx ").parse().unwrap();
+            let desc = format!("{} zz", "x".repeat(n));
+            let row = picker_rows(cx, &fx)
+                .into_iter()
+                .find(|(i, _)| *i == k)
+                .map(|(_, r)| r)
+                .unwrap_or_else(|| panic!("{zoom}%: row {k} built"));
+            let drawn = cx
+                .update_window(fx.handle, |_, w, _| {
+                    gpui_kit::base::test_support::texts(w)
+                        .into_iter()
+                        .find(|t| t.text() == desc.as_str())
+                        .map(|t| t.bounds())
+                })
+                .unwrap()
+                .unwrap_or_else(|| {
+                    let all = cx
+                        .update_window(fx.handle, |_, w, _| {
+                            gpui_kit::base::test_support::texts(w)
+                                .into_iter()
+                                .filter(|t| t.text().contains("xx") || t.text().contains("Zqx"))
+                                .map(|t| (t.text().to_string(), t.bounds()))
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap();
+                    panic!("{zoom}%: description {n} drawn: {all:?} names {names:?}")
+                });
+            let lines = (f32::from(drawn.size.height) / (18. * z)).round();
+            wraps.insert((zoom as u32, lines as u32));
+            let want = (43. + 18. * lines) * z;
+            assert!(
+                (row.y1 - row.y0 - want).abs() <= 0.6,
+                "{zoom}%: {n} x's draw {lines} lines ({drawn:?}) in a row {}px tall, CSS {want}",
+                row.y1 - row.y0
+            );
+        }
+        keys(cx, &fx, "escape");
+    }
+    // The sweep crossed the wrap point at both zooms.
+    for zoom in [100, 140] {
+        assert!(
+            wraps.contains(&(zoom, 1)) && wraps.contains(&(zoom, 2)),
+            "{zoom}%: one and two lines both drawn: {wraps:?}"
+        );
+    }
+}
+
 fn pointer_to(cx: &mut TestAppContext, fx: &Fixture, x: f32, y: f32) {
     gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_mouse_move(
         gpui_kit::point(px(x), px(y)),

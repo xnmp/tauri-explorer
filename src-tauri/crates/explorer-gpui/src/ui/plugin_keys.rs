@@ -326,13 +326,13 @@ impl Render for PluginKeysView {
                     .pb(tk.px(8.))
                     .child(
                         div()
-                            .text_size(tk.px(13.))
+                            .text_size(tk.text_px(13.))
                             .text_color(tk.c(|t| t.text_primary))
                             .child(r.label.test_text(r.label)),
                     )
                     .child(
                         div()
-                            .text_size(tk.px(12.))
+                            .text_size(tk.text_px(12.))
                             .text_color(tk.c(|t| t.text_tertiary))
                             .child(r.description.test_text(r.description)),
                     )
@@ -380,7 +380,7 @@ impl Render for PluginKeysView {
                                 div()
                                     .id(SharedString::from(format!("plugin-key-state-{id}")))
                                     .flex_none()
-                                    .text_size(tk.px(12.))
+                                    .text_size(tk.text_px(12.))
                                     .text_color(tk.c(|t| t.text_secondary))
                                     .child(state.test_text(state))
                                     .test_support(),
@@ -398,7 +398,7 @@ impl Render for PluginKeysView {
                         div()
                             .px(tk.px(12.))
                             .pt(tk.px(8.))
-                            .text_size(tk.px(15.))
+                            .text_size(tk.text_px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tk.c(|t| t.text_primary))
                             .child(title.test_text(title)),
@@ -419,7 +419,7 @@ impl Render for PluginKeysView {
             .children(self.error.clone().map(|e| {
                 div()
                     .px(tk.px(12.))
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.critical))
                     .child(e.clone().test_text(e))
             }))

@@ -22,6 +22,22 @@ impl FontFeatures {
         Self(Arc::new(vec![("calt".into(), 0)]))
     }
 
+    /// explorer-gpui patch: these features with the optional ligatures
+    /// (`liga`, `clig`, `dlig`, `hlig`) turned off, as CSS Text 3 § 8.2 asks
+    /// of text with a nonzero letter spacing and WebKit does (bug 176215).
+    /// Required ligatures (`rlig`) and contextual alternates stay.
+    pub fn without_optional_ligatures(&self) -> Self {
+        const OPTIONAL: [&str; 4] = ["liga", "clig", "dlig", "hlig"];
+        let mut list: Vec<(String, u32)> = self
+            .0
+            .iter()
+            .filter(|(tag, _)| !OPTIONAL.contains(&tag.as_str()))
+            .cloned()
+            .collect();
+        list.extend(OPTIONAL.iter().map(|tag| (tag.to_string(), 0)));
+        Self(Arc::new(list))
+    }
+
     /// Get the tag name list of the font OpenType features
     /// only enabled or disabled features are returned
     pub fn tag_value_list(&self) -> &[(String, u32)] {

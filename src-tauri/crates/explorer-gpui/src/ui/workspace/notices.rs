@@ -170,7 +170,7 @@ impl WorkspaceView {
                         .border_1()
                         .border_color(hsla(border))
                         .shadow(vec![shadow.clone()])
-                        .text_size(tk.px(11.))
+                        .text_size(tk.text_px(11.))
                         .line_height(relative(1.5))
                         .text_color(hsla(text))
                         .whitespace_nowrap()
@@ -213,7 +213,8 @@ impl WorkspaceView {
                 .px(tk.px(10.))
                 .py(tk.px(4.))
                 .rounded(tk.px(5.))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                 .cursor_pointer()
                 .map(|d| {
                     if primary {
@@ -260,7 +261,7 @@ impl WorkspaceView {
                             spread_radius: px(0.),
                             inset: false,
                         }])
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .text_color(tk.c(|t| t.text_primary))
                         .child(
                             div()
@@ -270,7 +271,7 @@ impl WorkspaceView {
                                 .child(
                                     div()
                                         .font_family(mono)
-                                        .text_size(tk.px(12.))
+                                        .text_size(tk.text_px(12.))
                                         .child(file_name.clone().test_text(file_name)),
                                 )
                                 .child(
@@ -335,7 +336,7 @@ fn render_image_paste(
         .border_1()
         .border_color(tk.c(|t| t.surface_stroke))
         .shadow(vec![shadow.clone()])
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
         .line_height(relative(1.5))
         .text_color(tk.c(|t| t.text_secondary))
         .child(div().child(lead.clone().test_text(lead)))

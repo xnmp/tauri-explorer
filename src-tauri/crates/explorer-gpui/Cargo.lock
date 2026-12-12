@@ -2545,6 +2545,7 @@ dependencies = [
  "futures",
  "git2",
  "gpui-kit",
+ "gpui-pre-wgpu",
  "hayro",
  "html5ever 0.40.1",
  "image",

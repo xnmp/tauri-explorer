@@ -480,6 +480,14 @@ pub struct TextStyle {
 
     /// The number of lines to display before truncating the text
     pub line_clamp: Option<usize>,
+
+    /// explorer-gpui patch: CSS `letter-spacing`, an absolute length (CSS
+    /// computes an `em` value against the font size of the element that sets
+    /// it, and descendants inherit the length). Added after every glyph with
+    /// an advance, the last one included, as WebKit does; a nonzero value
+    /// turns off optional ligatures (CSS Text 3 § 8.2). Zero is upstream's
+    /// layout.
+    pub letter_spacing: Pixels,
 }
 
 impl Default for TextStyle {
@@ -501,6 +509,7 @@ impl Default for TextStyle {
             text_overflow: None,
             text_align: TextAlign::default(),
             line_clamp: None,
+            letter_spacing: Pixels::ZERO,
         }
     }
 }

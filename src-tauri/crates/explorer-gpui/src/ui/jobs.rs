@@ -125,7 +125,7 @@ pub fn render(
         let on = on.clone();
         crate::ui::settings::text_button("jobs-progress-close", "Close", tk)
             .test_support()
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
             .px(tk.px(8.))
             .py(tk.px(2.))
             .on_click(move |_, w, cx| {
@@ -222,7 +222,7 @@ pub fn render(
             .flex_col()
             .gap(tk.px(10.))
             .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
-            .text_size(tk.px(12.))
+            .text_size(tk.text_px(12.))
             .occlude()
             .child(
                 div()

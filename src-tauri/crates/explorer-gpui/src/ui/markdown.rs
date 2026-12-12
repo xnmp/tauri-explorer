@@ -393,7 +393,7 @@ fn render_heading(heading: &Heading, font: f32, cx: &App) -> AnyElement {
         .test_support()
         .w_full()
         .mt(tk.px(style.margin_top))
-        .text_size(tk.px(style.size))
+        .text_size(tk.text_px(style.size))
         .line_height(relative(1.3))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(hsla(style.color))
@@ -435,7 +435,7 @@ fn render_code(block: &CodeBlock, font: f32, cx: &App) -> AnyElement {
                 .px(tk.px(12.))
                 .py(tk.px(10.))
                 .font_family(mono_font(cx))
-                .text_size(tk.px(font))
+                .text_size(tk.text_px(font))
                 .text_color(hsla(base))
                 .children(block.lines.iter().enumerate().map(|(i, line)| {
                     let text = StyledText::new(SharedString::from(line.clone()));

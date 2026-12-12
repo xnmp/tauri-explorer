@@ -1750,9 +1750,12 @@ fn a_click_on_a_markdown_link_opens_it(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_eq!(cx.opened_url(), None, "beside the link");
     let _ = link;
-    // "example" starts after "Read " (5 of 23 characters).
+    // The middle of "example" (glyphs 5 to 11 of "Read example first.",
+    // in a text box ~35 test-font glyphs wide). The old point, 8/23 of the
+    // box, sat 0.5px before the link's end, which the body's -0.14px
+    // tracking moves 1.7px left: the hit test reads the spaced glyphs.
     let on = point(
-        text.origin.x + text.size.width * (8. / 23.),
+        text.origin.x + text.size.width * (5.5 / 23.),
         text.center().y,
     );
     input(cx, &fx, mouse_move(on, None));
@@ -4352,5 +4355,63 @@ fn a_document_evicted_before_its_pictures_load_leaves_none_behind(cx: &mut TestA
     assert!(
         picture::document_image(&doc, &uri).is_none(),
         "draws none after"
+    );
+}
+
+/// A paragraph with inline code is laid out fragment by fragment
+/// (`InlineFlow`); each fragment paints with the body's letter spacing, so
+/// it must be measured with it too, or the next fragment starts where the
+/// unspaced text would have ended, a gap after every spaced run (batch
+/// TEXT). The link's underline is the painted extent of its glyphs.
+#[gpui_kit::test]
+fn a_paragraph_with_inline_code_places_its_runs_where_they_paint(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(
+        fx.root.join("linked.md"),
+        "[a link with words](https://example.com)`code` after.\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "li");
+    let (link, code, underlines, scale) = with_window(cx, &fx, |w, _| {
+        let texts = gpui_kit::base::test_support::texts(w);
+        let bounds = |text: &str| {
+            texts
+                .iter()
+                .find(|t| t.text() == text)
+                .map(|t| t.bounds())
+                .unwrap_or_else(|| panic!("{text:?} drawn: {texts:?}"))
+        };
+        (
+            bounds("a link with words"),
+            bounds("code"),
+            w.painted_underlines(),
+            w.scale_factor(),
+        )
+    });
+    let underline = underlines
+        .iter()
+        .map(|u| {
+            let b = u.bounds;
+            (
+                b.origin.x.0 / scale,
+                (b.origin.x.0 + b.size.width.0) / scale,
+                b.origin.y.0 / scale,
+            )
+        })
+        .find(|&(left, _, y)| {
+            (left - f32::from(link.left())).abs() < 1.
+                && y > f32::from(link.top())
+                && y < f32::from(link.bottom())
+        })
+        .unwrap_or_else(|| panic!("the link's underline in {underlines:?}"));
+    // The code chip's text sits its 4px inset past the link's last glyph.
+    let gap = f32::from(code.left()) - underline.1;
+    assert!(
+        (gap - 4.).abs() < 0.5,
+        "the code starts {gap}px past the link's painted end ({underline:?}, {code:?})"
     );
 }

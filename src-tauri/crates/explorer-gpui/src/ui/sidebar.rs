@@ -51,6 +51,10 @@ pub struct Row {
     pub detail: Option<String>,
     /// Clicking mounts this volume first (it has no path yet).
     pub mount: Option<String>,
+    /// The WebView draws the row as a `<button>` (drives, Recycle Bin), so
+    /// its text has no tracking; bookmark and Recent rows are `<div>`s
+    /// with the body's (`PS-2`).
+    pub button: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +102,7 @@ fn drive_rows(drives: &[Drive], cloud: bool) -> Vec<Row> {
                 Some(_) => d.detail.clone(),
             },
             mount: d.path.is_none().then(|| d.device_id.clone()).flatten(),
+            button: true,
         })
         .collect()
 }
@@ -126,6 +131,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             removable: Some(SidebarAction::HideSystemFolder(label.into())),
             detail: None,
             mount: None,
+            button: false,
         })
         .collect();
     bookmarks.extend(store.bookmarks.iter().map(|p| Row {
@@ -136,6 +142,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
         removable: Some(SidebarAction::RemoveBookmark(p.clone())),
         detail: None,
         mount: None,
+        button: false,
     }));
     if state.settings.show_recycle_bin {
         // The in-app Recycle Bin location, listed through the platform
@@ -148,6 +155,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             removable: None,
             detail: None,
             mount: None,
+            button: true,
         });
     }
     let mut out = vec![Section {
@@ -176,6 +184,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             color: None,
             detail: None,
             mount: None,
+            button: false,
         })
         .collect();
     if !recent.is_empty() {
@@ -353,7 +362,13 @@ pub fn render(
                                 .pt(tk.px(style.section_pad_top))
                                 .pb(tk.px(style.section_pad_bottom))
                                 .rounded(tk.px(style.section_radius))
-                                .text_size(tk.px(style.section_font_size))
+                                .text_size(tk.text_px(style.section_font_size))
+                                // `.section-header { letter-spacing:
+                                // var(--letter-spacing-wide) }`.
+                                .letter_spacing(tk.tracking(
+                                    crate::ui::theme::WIDE_TRACKING_EM,
+                                    style.section_font_size,
+                                ))
                                 .when_some(mono.clone(), |d, f| d.font_family(f))
                                 .line_height(relative(1.5))
                                 .font_weight(if style.section_bold {
@@ -526,7 +541,10 @@ fn render_row(
         .px(tk.px(style.item_pad_x))
         .py(tk.px(style.item_pad_y))
         .rounded(tk.px(style.item_radius))
-        .text_size(tk.px(style.item_font_size))
+        .text_size(tk.text_px(style.item_font_size))
+        .when(row.button, |d| {
+            d.letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+        })
         .when_some(mono, |d, f| d.font_family(f))
         .line_height(relative(1.5))
         .text_color(tk.c(|t| t.text_primary))
@@ -553,7 +571,9 @@ fn render_row(
         .children(row.detail.map(|detail| {
             div()
                 .flex_none()
-                .text_size(tk.px(11.))
+                .text_size(tk.text_px(11.))
+                // `.drive-detail { letter-spacing: var(--letter-spacing-wide) }`.
+                .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
                 .text_color(tk.c(|t| t.text_tertiary))
                 .child(detail.clone().test_text(detail))
         }));

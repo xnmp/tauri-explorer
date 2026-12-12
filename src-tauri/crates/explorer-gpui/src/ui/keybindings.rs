@@ -408,7 +408,9 @@ impl KeybindingsView {
                             .pb(tk.px(4.))
                             .border_b_1()
                             .border_color(tk.c(|t| t.divider.over(t.background)))
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
+                            // `.category-title { letter-spacing: 0.05em }`.
+                            .letter_spacing(tk.tracking(0.05, 11.))
                             .line_height(relative(1.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tk.c(|t| t.text_tertiary))
@@ -457,7 +459,7 @@ impl KeybindingsView {
                 div()
                     .id(SharedString::from(format!("kb-status-{key}")))
                     .test_support()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(accent)
                     .child(status.clone().test_text(status))
                     .into_any_element(),
@@ -498,7 +500,7 @@ impl KeybindingsView {
                         .items_center()
                         .justify_center()
                         .rounded(tk.px(RADIUS_SM))
-                        .text_size(tk.px(14.))
+                        .text_size(tk.text_px(14.))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover).text_color(accent))
@@ -534,7 +536,7 @@ impl KeybindingsView {
                 .py(tk.px(4.))
                 .rounded(tk.px(RADIUS_SM))
                 .bg(rgba(0xff00001a))
-                .text_size(tk.px(11.))
+                .text_size(tk.text_px(11.))
                 .text_color(critical)
                 .child(div().flex_1().min_w_0().child(text.clone().test_text(text)))
                 .child(
@@ -545,7 +547,7 @@ impl KeybindingsView {
                         .py(tk.px(2.))
                         .rounded(tk.px(RADIUS_SM))
                         .bg(critical)
-                        .text_size(tk.px(10.))
+                        .text_size(tk.text_px(10.))
                         .text_color(white())
                         .whitespace_nowrap()
                         .cursor_pointer()
@@ -583,7 +585,7 @@ impl KeybindingsView {
                     .flex()
                     .items_center()
                     .gap(tk.px(6.))
-                    .text_size(tk.px(13.))
+                    .text_size(tk.text_px(13.))
                     .text_color(if custom {
                         accent
                     } else {
@@ -606,7 +608,7 @@ impl KeybindingsView {
                                 .px(tk.px(6.))
                                 .rounded(tk.px(4.))
                                 .bg(rgba(0xff00001a))
-                                .text_size(tk.px(10.))
+                                .text_size(tk.text_px(10.))
                                 .text_color(tk.c(|t| t.critical))
                                 .child("Conflict".test_text("Conflict")),
                         )
@@ -646,7 +648,8 @@ fn header_button(id: impl Into<ElementId>, label: &'static str, tk: &Tokens) -> 
         .border_1()
         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
         .bg(tk.c(|t| t.control_fill.over(t.background)))
-        .text_size(tk.px(12.))
+        .text_size(tk.text_px(12.))
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .text_color(tk.c(|t| t.text_secondary))
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
@@ -667,7 +670,8 @@ fn small_button(id: SharedString, label: &'static str, tk: &Tokens) -> Stateful<
         .border_1()
         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
         .bg(tk.c(|t| t.control_fill.over(t.background)))
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .text_color(tk.c(|t| t.text_secondary))
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
@@ -695,11 +699,17 @@ fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Statefu
             .border_1()
             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
             .bg(tk.c(|t| t.background))
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .text_color(tk.c(|t| t.text_secondary))
             .child(part)
     };
-    let sep = |text: &'static str| div().text_size(tk.px(10.)).text_color(tertiary).child(text);
+    let sep = |text: &'static str| {
+        div()
+            .text_size(tk.text_px(10.))
+            .text_color(tertiary)
+            .child(text)
+    };
     let mut parts: Vec<AnyElement> = Vec::new();
     match &shown {
         Some(display) => {
@@ -726,7 +736,7 @@ fn shortcut_button(id: SharedString, keys: Option<&str>, tk: &Tokens) -> Statefu
         }
         None => parts.push(
             div()
-                .text_size(tk.px(11.))
+                .text_size(tk.text_px(11.))
                 .line_height(tk.px(11. * NORMAL_LINE))
                 .italic()
                 .text_color(tertiary)
@@ -853,7 +863,7 @@ impl Render for KeybindingsView {
                                 .child(dialog_title("Keyboard Shortcuts", &tk))
                                 .child(
                                     div()
-                                        .text_size(tk.px(12.))
+                                        .text_size(tk.text_px(12.))
                                         .text_color(tk.c(|t| t.text_secondary))
                                         .child("Choose a binding to change it. Press Escape to cancel recording."),
                                 ),
@@ -924,7 +934,7 @@ impl Render for KeybindingsView {
                                         .py(tk.px(8.))
                                         .rounded(tk.px(RADIUS_SM))
                                         .bg(tk.c(|t| t.card_secondary.over(t.background)))
-                                        .text_size(tk.px(12.))
+                                        .text_size(tk.text_px(12.))
                                         .text_color(tk.c(|t| t.text_secondary))
                                         .child(text.clone().test_text(text)),
                                 )
@@ -959,7 +969,7 @@ impl Render for KeybindingsView {
                                             .test_support()
                                             .p(tk.px(24.))
                                             .text_center()
-                                            .text_size(tk.px(13.))
+                                            .text_size(tk.text_px(13.))
                                             .text_color(tk.c(|t| t.text_tertiary))
                                             .child("No shortcuts found".test_text("No shortcuts found")),
                                     )

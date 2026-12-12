@@ -1094,7 +1094,13 @@ fn layout_measured_flow(
     // body metrics used below for every text fragment rather than mixing
     // those two conventions through `TextSystem::baseline_offset`.
     let body_runs = text_runs(1, text_style, &[]);
-    let body_line = shape_line(" ".into(), font_size, &body_runs, window);
+    let body_line = shape_line(
+        " ".into(),
+        font_size,
+        &body_runs,
+        text_style.letter_spacing,
+        window,
+    );
     let body_baseline = centered_baseline(&body_line, line_height);
     // Like a plain text line, the body line box is the line height even
     // when the font's glyphs are taller; runs may overflow it as far as
@@ -1136,8 +1142,13 @@ fn layout_measured_flow(
                         );
                         let runs = text_runs(subtext.len(), text_style, &highlights);
                         let segment_font_size = font_size * *scale;
-                        let shaped_line =
-                            shape_line(subtext.clone(), segment_font_size, &runs, window);
+                        let shaped_line = shape_line(
+                            subtext.clone(),
+                            segment_font_size,
+                            &runs,
+                            text_style.letter_spacing,
+                            window,
+                        );
                         let is_code = highlights.iter().any(|(_, h)| h.font_size_scale.is_some());
                         let insets = code_insets(&highlights, segment_font_size, window.rem_size());
                         let width = shaped_line.width() + insets.left + insets.right;
@@ -1552,6 +1563,7 @@ fn line_ranges(
     let mut wrapper = window
         .text_system()
         .line_wrapper(text_style.font(), font_size);
+    wrapper.set_letter_spacing(text_style.letter_spacing); // explorer-gpui patch
     let mut ranges = Vec::new();
 
     for hard_line in hard_lines {
@@ -1928,6 +1940,7 @@ fn shaped_spans(
                         SharedString::from(text[start..end].to_string()),
                         font_size * *scale,
                         &runs,
+                        text_style.letter_spacing,
                         window,
                     );
                     let insets = code_insets(&highlights, font_size * *scale, window.rem_size());
@@ -2118,7 +2131,13 @@ fn push_text_wrap_fragments<'a>(
             );
             window
                 .text_system()
-                .layout_line(text, measured_font_size, &runs, None)
+                .layout_line_with_spacing(
+                    text,
+                    measured_font_size,
+                    &runs,
+                    None,
+                    text_style.letter_spacing,
+                )
                 .width
         };
         let insets = highlight.code_insets(measured_font_size, rem_size);
@@ -2237,13 +2256,18 @@ fn inline_image_size_for_line(line_height: Pixels) -> Size<Pixels> {
     size(side, side)
 }
 
+/// explorer-gpui patch: shaped with the flow's letter spacing, so a
+/// fragment measures as wide as the text element that paints it.
 fn shape_line(
     text: SharedString,
     font_size: Pixels,
     runs: &[TextRun],
+    letter_spacing: Pixels,
     window: &mut Window,
 ) -> ShapedLine {
-    window.text_system().shape_line(text, font_size, runs, None)
+    window
+        .text_system()
+        .shape_line_with_spacing(text, font_size, runs, None, letter_spacing)
 }
 
 /// The line height GPUI's text layout gives a plain line in `text_style`.
@@ -3356,7 +3380,7 @@ mod tests {
                 // native-compatible shaped line, rather than `baseline_offset`,
                 // whose FontMetrics descent is intentionally signed.
                 let body_runs = text_runs(1, &style, &[]);
-                let body_line = shape_line("a".into(), px(body_size), &body_runs, window);
+                let body_line = shape_line("a".into(), px(body_size), &body_runs, px(0.), window);
                 let body_line_height = plain_line_height(&style, window.rem_size(), window);
                 let plain_body_baseline = (body_line_height - body_line.ascent - body_line.descent)
                     / 2.
@@ -3385,7 +3409,7 @@ mod tests {
                         } else {
                             text_runs(fragment.0.len(), &style, &[])
                         };
-                        let shaped = shape_line(fragment.0.into(), fragment.1, &runs, window);
+                        let shaped = shape_line(fragment.0.into(), fragment.1, &runs, px(0.), window);
                         fragment.2
                             + (fragment.3.height - shaped.ascent - shaped.descent) / 2.
                             + shaped.ascent

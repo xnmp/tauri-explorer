@@ -26,7 +26,7 @@ use parking_lot::{Mutex, RwLock, RwLockUpgradableReadGuard};
 use smallvec::{SmallVec, smallvec};
 use std::{
     borrow::Cow,
-    cell::Cell,
+    cell::{Cell, RefCell},
     cmp,
     collections::VecDeque,
     fmt::{Debug, Display, Formatter},
@@ -635,6 +635,9 @@ impl TextSystem {
 pub struct WindowTextSystem {
     line_layout_cache: LineLayoutCache,
     font_runs_buffer: Cell<Vec<FontRun>>,
+    /// explorer-gpui patch: features with the optional ligatures off, by
+    /// the features they came from (`resolve_spaced_font`).
+    spaced_features: RefCell<FxHashMap<FontFeatures, FontFeatures>>,
     #[deref]
     text_system: Arc<TextSystem>,
 }
@@ -648,6 +651,7 @@ impl WindowTextSystem {
                 text_system.font_generation.clone(),
             ),
             font_runs_buffer: Cell::default(),
+            spaced_features: RefCell::default(),
             text_system,
         }
     }
@@ -687,6 +691,19 @@ impl WindowTextSystem {
         runs: &[TextRun],
         force_width: Option<Pixels>,
     ) -> ShapedLine {
+        self.shape_line_with_spacing(text, font_size, runs, force_width, Pixels::ZERO)
+    }
+
+    /// explorer-gpui patch: [`Self::shape_line`] with CSS `letter-spacing`
+    /// (see [`crate::TextStyle::letter_spacing`]).
+    pub fn shape_line_with_spacing(
+        &self,
+        text: SharedString,
+        font_size: Pixels,
+        runs: &[TextRun],
+        force_width: Option<Pixels>,
+        letter_spacing: Pixels,
+    ) -> ShapedLine {
         debug_assert!(
             text.find('\n').is_none(),
             "text argument should not contain newlines"
@@ -712,7 +729,8 @@ impl WindowTextSystem {
             });
         }
 
-        let layout = self.layout_line(&text, font_size, runs, force_width);
+        let layout =
+            self.layout_line_with_spacing(&text, font_size, runs, force_width, letter_spacing);
 
         ShapedLine {
             layout,
@@ -731,6 +749,20 @@ impl WindowTextSystem {
         runs: &[TextRun],
         wrap_width: Option<Pixels>,
         line_clamp: Option<usize>,
+    ) -> Result<SmallVec<[WrappedLine; 1]>> {
+        self.shape_text_with_spacing(text, font_size, runs, wrap_width, line_clamp, Pixels::ZERO)
+    }
+
+    /// explorer-gpui patch: [`Self::shape_text`] with CSS `letter-spacing`
+    /// (see [`crate::TextStyle::letter_spacing`]); wrap points account for it.
+    pub fn shape_text_with_spacing(
+        &self,
+        text: SharedString,
+        font_size: Pixels,
+        runs: &[TextRun],
+        wrap_width: Option<Pixels>,
+        line_clamp: Option<usize>,
+        letter_spacing: Pixels,
     ) -> Result<SmallVec<[WrappedLine; 1]>> {
         let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
         let mut font_runs = self.font_runs_buffer.take();
@@ -771,7 +803,7 @@ impl WindowTextSystem {
                     true
                 };
 
-                let font_id = self.resolve_font(&run.font);
+                let font_id = self.resolve_spaced_font(&run.font, letter_spacing);
                 if let Some(font_run) = font_runs.last_mut()
                     && font_id == font_run.font_id
                     && !decoration_changed
@@ -798,6 +830,7 @@ impl WindowTextSystem {
                 &font_runs,
                 wrap_width,
                 max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
+                letter_spacing,
             );
             wrapped_lines += layout.wrap_boundaries.len();
 
@@ -871,15 +904,53 @@ impl WindowTextSystem {
         Text: AsRef<str>,
         SharedString: From<Text>,
     {
-        let font_runs = self.font_runs(runs);
-        let layout = self
-            .line_layout_cache
-            .layout_line(text, font_size, &font_runs, force_width);
+        self.layout_line_with_spacing(text, font_size, runs, force_width, Pixels::ZERO)
+    }
+
+    /// explorer-gpui patch: [`Self::layout_line`] with CSS `letter-spacing`
+    /// (see [`crate::TextStyle::letter_spacing`]).
+    pub fn layout_line_with_spacing<Text>(
+        &self,
+        text: Text,
+        font_size: Pixels,
+        runs: &[TextRun],
+        force_width: Option<Pixels>,
+        letter_spacing: Pixels,
+    ) -> Arc<LineLayout>
+    where
+        Text: AsRef<str>,
+        SharedString: From<Text>,
+    {
+        let font_runs = self.font_runs(runs, letter_spacing);
+        let layout = self.line_layout_cache.layout_line(
+            text,
+            font_size,
+            &font_runs,
+            force_width,
+            letter_spacing,
+        );
         self.font_runs_buffer.set(font_runs);
         layout
     }
 
-    fn font_runs(&self, runs: &[TextRun]) -> Vec<FontRun> {
+    /// explorer-gpui patch: the face a run shapes with: with a nonzero
+    /// letter spacing, its optional ligatures are off (CSS Text 3 § 8.2,
+    /// WebKit bug 176215), so a spaced "fi" stays two glyphs.
+    fn resolve_spaced_font(&self, font: &Font, letter_spacing: Pixels) -> FontId {
+        if letter_spacing == Pixels::ZERO {
+            return self.resolve_font(font);
+        }
+        let mut font = font.clone();
+        font.features = self
+            .spaced_features
+            .borrow_mut()
+            .entry(font.features.clone())
+            .or_insert_with_key(FontFeatures::without_optional_ligatures)
+            .clone();
+        self.resolve_font(&font)
+    }
+
+    fn font_runs(&self, runs: &[TextRun], letter_spacing: Pixels) -> Vec<FontRun> {
         let mut last_run = None::<&TextRun>;
         let mut font_runs = self.font_runs_buffer.take();
         font_runs.clear();
@@ -898,7 +969,7 @@ impl WindowTextSystem {
                 true
             };
 
-            let font_id = self.resolve_font(&run.font);
+            let font_id = self.resolve_spaced_font(&run.font, letter_spacing);
             if let Some(font_run) = font_runs.last_mut()
                 && font_id == font_run.font_id
                 && !decoration_changed
@@ -928,6 +999,7 @@ impl WindowTextSystem {
                     font_id,
                 }],
                 None,
+                Pixels::ZERO,
             )
             .width
     }

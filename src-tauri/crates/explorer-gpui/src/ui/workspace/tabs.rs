@@ -936,7 +936,8 @@ impl WorkspaceView {
                 .px(tk.px(10.))
                 .py(tk.px(6.))
                 .rounded(tk.px(8.))
-                .text_size(tk.px(13.))
+                .text_size(tk.text_px(13.))
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                 .text_color(if enabled {
                     tk.c(|t| t.text_primary)
                 } else {
@@ -1276,7 +1277,11 @@ impl WorkspaceView {
                         d.rounded_b(tk.px(bottom_radius.min(width / 2.)))
                     })
                     .when(active_accent_bar, |d| d.border_t(px(2.)))
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
+                    // `.window-tab { font-size: 12px; letter-spacing:
+                    // -0.01em }` (`window-tab-bar.css`): -0.12px, not the
+                    // body's -0.14.
+                    .letter_spacing(tk.tracking(-0.01, 12.))
                     .map(|d| {
                         if selected {
                             // Under the raster seam the tab is a hole in
@@ -1538,7 +1543,7 @@ impl WorkspaceView {
                 .bg(strip)
                 .border_1()
                 .border_color(transparent_black())
-                .text_size(tk.px(20.))
+                .text_size(tk.text_px(20.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .hover(move |s| s.bg(pill).border_color(stroke).text_color(primary))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
@@ -1766,7 +1771,7 @@ impl WorkspaceView {
                                         spread_radius: px(0.),
                                         inset: false,
                                     }])
-                                    .text_size(tk.px(13.))
+                                    .text_size(tk.text_px(13.))
                                     .text_color(tk.c(|t| t.text_primary))
                                     .whitespace_nowrap()
                                     .child(

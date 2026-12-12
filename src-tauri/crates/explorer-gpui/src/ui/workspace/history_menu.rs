@@ -106,7 +106,9 @@ impl WorkspaceView {
                 .px(tk.px(8.))
                 .py(tk.px(5.))
                 .rounded(tk.px(4.))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
+                // `.history-item` is a `<button>`.
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                 .text_color(tk.c(|t| t.text_primary))
                 .cursor_pointer()
                 .when(item.current, |d| d.bg(current_fill))
@@ -191,7 +193,9 @@ impl WorkspaceView {
                                 .px(tk.px(10.))
                                 .pt(tk.px(6.))
                                 .pb(tk.px(4.))
-                                .text_size(tk.px(10.))
+                                .text_size(tk.text_px(10.))
+                                // `.history-label { letter-spacing: 0.06em }`.
+                                .letter_spacing(tk.tracking(0.06, 10.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(tk.c(|t| t.text_tertiary))
                                 .child("HISTORY".test_text("HISTORY")),

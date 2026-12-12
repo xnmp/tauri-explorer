@@ -791,7 +791,7 @@ impl FileMenu {
                             .border_color(tk.c(|t| t.surface_stroke.over(t.background)))
                             .shadow(vec![flyout])
                             .font_family(crate::ui::theme::UI_FONT)
-                            .text_size(tk.px(m.text))
+                            .text_size(tk.text_px(m.text))
                             .line_height(relative(m.line_height))
                             .text_color(tk.c(|t| t.text_primary))
                             .children(rows),
@@ -1036,7 +1036,7 @@ impl Render for FileMenu {
             .border_color(chrome.stroke)
             .shadow(vec![chrome.shadow])
             .font_family(crate::ui::theme::UI_FONT)
-            .text_size(tk.px(m.text))
+            .text_size(tk.text_px(m.text))
             .line_height(relative(m.line_height))
             .text_color(tk.c(|t| t.text_primary))
             .children(
@@ -1097,7 +1097,11 @@ impl FileMenu {
                         .pt(tk.px(pt))
                         .pb(tk.px(pb))
                         .px(tk.px(px_))
-                        .text_size(tk.px(size))
+                        .text_size(tk.text_px(size))
+                        // `.menu-section-label { letter-spacing: 0.06em }`
+                        // (`ContextMenu.svelte`); other menus' labels keep
+                        // the body's.
+                        .when(context, |d| d.letter_spacing(tk.tracking(0.06, size)))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(tk.c(|t| t.text_tertiary))
                         .child(upper.clone().test_text(upper))
@@ -1114,6 +1118,8 @@ impl FileMenu {
                     div()
                         .id(rid.clone())
                         .test_support()
+                        // Every menu item is a `<button>`: no tracking.
+                        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                         .flex()
                         .items_center()
                         .gap(tk.px(m.gap))
@@ -1176,7 +1182,7 @@ impl FileMenu {
                                         .flex_none()
                                         .flex()
                                         .justify_center()
-                                        .text_size(tk.px(12.))
+                                        .text_size(tk.text_px(12.))
                                         .text_color(tk.c(|t| t.accent))
                                         .when(checked && columns, |d| {
                                             d.child("\u{2713}".test_text("\u{2713}"))
@@ -1211,7 +1217,7 @@ impl FileMenu {
                         .when_some(item.hint.clone(), |d, hint| {
                             d.child(
                                 div()
-                                    .text_size(tk.px(12.))
+                                    .text_size(tk.text_px(12.))
                                     .text_color(tk.c(|t| t.text_tertiary))
                                     .child(hint.clone().test_text(hint)),
                             )

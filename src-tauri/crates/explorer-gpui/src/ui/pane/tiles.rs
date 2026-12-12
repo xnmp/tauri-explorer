@@ -384,12 +384,13 @@ impl PaneView {
             // second line). The lines are laid out here, in design px,
             // because GPUI's own wrapping and `line_clamp` do neither.
             //
-            // Widths are device px: the text is painted at the rounded
-            // `tk.px(13.)` and the label sits inside the rounded insets, so
-            // measuring in design px let a line paint wider than its label.
+            // Widths are device px: the label sits inside the rounded
+            // insets, so measuring in design px let a line paint wider than
+            // its label. The text is measured as it paints: 13px unrounded,
+            // in the body's letter spacing (the tile is a `<div>`).
             let width =
                 tile_width * tk.scale - 2.0 * f32::from(tk.px(self.state.tile_layout.inset_x));
-            let lines = label_lines(&texts.name, width, tk.px(13.), open, cx);
+            let lines = label_lines(&texts.name, width, tk, open, cx);
             // `.name-tiles { padding-top: 1px; line-height: 1.4 }`: each
             // line is one 18.2px box, so lines step WebKit's fractional
             // pitch (25.48 at 140%) where GPUI's text line rounds to 25.
@@ -404,7 +405,7 @@ impl PaneView {
                 .flex()
                 .flex_col()
                 .items_center()
-                .text_size(tk.px(13.))
+                .text_size(tk.text_px(13.))
                 .line_height(relative(1.4))
                 .text_color(name_color(&texts, tk))
                 .when(open, |d| d.font_weight(FontWeight::SEMIBOLD))
@@ -873,7 +874,7 @@ impl PaneView {
         let label_width = tile_width * tk.scale - 2.0 * f32::from(tk.px(layout.inset_x));
         let tiles = ghost.entries.iter().enumerate().map(|(i, t)| {
             let (row, col) = (ghost.first_row + i / cols, i % cols);
-            let lines = label_lines(&t.name, label_width, tk.px(13.), false, cx);
+            let lines = label_lines(&t.name, label_width, tk, false, cx);
             div()
                 .absolute()
                 .left(tk.px(PANEL_PAD_NEAR + inset + col as f32 * ghost.track + layout.gap / 2.0))
@@ -900,7 +901,7 @@ impl PaneView {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .line_height(relative(1.4))
                         .text_color(tk.c(|th| th.text_primary))
                         .children(lines.into_iter().map(|l| {
@@ -928,7 +929,7 @@ impl PaneView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|th| th.text_secondary))
                     .child(m)
             });
@@ -946,7 +947,7 @@ impl PaneView {
                 .pr(tk.px(8.))
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_size(tk.px(13.))
+                .text_size(tk.text_px(13.))
                 .child(entry_icon(tk, &ghost.name, true, false, false, 16.))
                 .child(
                     div()
@@ -1050,7 +1051,7 @@ impl PaneView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .child(m.clone().test_text(m)),
                 )
@@ -1142,7 +1143,7 @@ impl PaneView {
                     .left(tk.px(GRID_X + b.x0 + b.width / 2.0 + 30.0))
                     .top(tk.px(y))
                     .h(tk.px(14.))
-                    .text_size(tk.px(10.))
+                    .text_size(tk.text_px(10.))
                     .text_color(tk.c(|t| t.text_tertiary))
                     .when(b.opacity < 1.0, |d| d.opacity(b.opacity.clamp(0.0, 1.0)))
                     .child(label.clone().test_text(label))
@@ -1315,7 +1316,7 @@ impl PaneView {
             .pr(tk.px(8.))
             .overflow_hidden()
             .whitespace_nowrap()
-            .text_size(tk.px(13.))
+            .text_size(tk.text_px(13.))
             .child(entry_icon(tk, &name, true, false, false, 16.))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
             .child(div().text_color(tk.c(|t| t.text_secondary)).child(format!(
@@ -1597,9 +1598,12 @@ thread_local! {
         std::cell::RefCell::default();
 }
 
-/// A tile name's lines in a label `width` device px wide, shaped in the UI
-/// font at `size` (semibold for an open folder).
-fn label_lines(name: &str, width: f32, size: Pixels, bold: bool, cx: &App) -> Vec<String> {
+/// A tile name's lines in a label `width` device px wide, shaped as the
+/// label paints them: the UI font at 13px (semibold for an open folder) in
+/// the body's letter spacing.
+fn label_lines(name: &str, width: f32, tk: &Tokens, bold: bool, cx: &App) -> Vec<String> {
+    let size = tk.text_px(13.);
+    let spacing = tk.body_tracking();
     let key = (
         name.to_string(),
         width.to_bits(),
@@ -1623,7 +1627,11 @@ fn label_lines(name: &str, width: f32, size: Pixels, bold: bool, cx: &App) -> Ve
             underline: None,
             strikethrough: None,
         };
-        f32::from(system.layout_line(text, size, &[run], None).width)
+        f32::from(
+            system
+                .layout_line_with_spacing(text, size, &[run], None, spacing)
+                .width,
+        )
     };
     let lines = tile_label::lay_out(name, width, 2, &measure);
     LABEL_LINES.with(|c| {

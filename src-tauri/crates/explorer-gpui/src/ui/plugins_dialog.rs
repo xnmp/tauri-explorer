@@ -296,7 +296,7 @@ impl PluginsView {
                     .id("package-error")
                     .test_support()
                     .mb(tk.px(8.))
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.critical))
                     .child(e.clone().test_text(e.clone()))
                     .into_any_element(),
@@ -312,7 +312,7 @@ impl PluginsView {
                     .id("packages-empty")
                     .test_support()
                     .py(tk.px(12.))
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child(EMPTY.test_text(EMPTY))
                     .into_any_element(),
@@ -380,7 +380,7 @@ impl PluginsView {
                             div()
                                 .id(("package-failure", ix))
                                 .test_support()
-                                .text_size(tk.px(12.))
+                                .text_size(tk.text_px(12.))
                                 .text_color(tk.c(|t| t.critical))
                                 .child(f.clone().test_text(f)),
                         )
@@ -394,7 +394,7 @@ impl PluginsView {
 
 fn label_text(text: &str, size: f32, weight: FontWeight, tk: &Tokens) -> Div {
     div()
-        .text_size(tk.px(size))
+        .text_size(tk.text_px(size))
         .font_weight(weight)
         .text_color(tk.c(|t| t.text_primary))
         .overflow_hidden()
@@ -404,7 +404,7 @@ fn label_text(text: &str, size: f32, weight: FontWeight, tk: &Tokens) -> Div {
 
 fn small_text(text: &str, tk: &Tokens) -> Div {
     div()
-        .text_size(tk.px(12.))
+        .text_size(tk.text_px(12.))
         .text_color(tk.c(|t| t.text_tertiary))
         .child(text.to_string().test_text(text.to_string()))
 }

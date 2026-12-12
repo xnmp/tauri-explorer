@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use explorer_platform::config_merge::ConfigChanges;
+use crate::model::shared_config::KeyedDocument;
 
 /// Folder → hidden names.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -69,46 +69,6 @@ impl ManualHidden {
             .collect()
     }
 
-    /// The per-key write that takes the file from `before` to this (#2093):
-    /// each folder whose names changed is set to them, or removed when none
-    /// are left, and no other folder is sent, so one another writer changed
-    /// meanwhile is kept. `file_keys` are the file's keys as written:
-    /// spellings of a changed folder other than its key (a trailing slash,
-    /// backslashes), which [`Self::parse`] folds into it, are removed too.
-    /// The whole document seeds a missing or blank file.
-    pub fn changes_from<'a>(
-        &self,
-        before: &ManualHidden,
-        file_keys: impl IntoIterator<Item = &'a str>,
-    ) -> ConfigChanges {
-        let mut changes = ConfigChanges {
-            seed: Some(self.to_object()),
-            ..ConfigChanges::default()
-        };
-        let changed: BTreeSet<&String> = self
-            .0
-            .keys()
-            .chain(before.0.keys())
-            .filter(|folder| self.0.get(*folder) != before.0.get(*folder))
-            .collect();
-        for key in file_keys {
-            let folded = folder_key(key);
-            if folded != key && changed.contains(&folded) {
-                changes.remove.push(key.to_string());
-            }
-        }
-        let mine = self.to_object();
-        for folder in changed {
-            match mine.get(folder) {
-                Some(names) => {
-                    changes.set.insert(folder.clone(), names.clone());
-                }
-                None => changes.remove.push(folder.clone()),
-            }
-        }
-        changes
-    }
-
     pub fn names_in(&self, folder: &str) -> Option<&BTreeSet<String>> {
         self.0.get(&folder_key(folder))
     }
@@ -147,6 +107,23 @@ impl ManualHidden {
     }
 }
 
+/// `manual-hidden.json`: a change sends the folders it changed, and removes
+/// the file's other spellings of them (a trailing slash, backslashes), which
+/// [`ManualHidden::parse`] folds into one key.
+impl KeyedDocument for ManualHidden {
+    fn parse(text: &str) -> Self {
+        Self::parse(text)
+    }
+
+    fn object(&self) -> serde_json::Map<String, serde_json::Value> {
+        self.to_object()
+    }
+
+    fn fold(key: &str) -> String {
+        folder_key(key)
+    }
+}
+
 /// What the file menu offers for a selection (`ContextMenu.svelte`): Unhide
 /// when every selected entry is hidden, Hide when none is, neither for a
 /// mix. `entries` are (folder, name) pairs.
@@ -180,11 +157,13 @@ pub fn hide_choice<'a>(
 mod tests {
     use super::*;
 
-    /// #2093: a hide sends only the folders it changed, so a folder another
-    /// writer changed since this shell read the file is kept; a folder left
-    /// empty is removed, along with its other spellings in the file.
+    /// #2093, #2130: a hide sends only the folders it changed, so a folder
+    /// another writer changed since this shell read the file is kept; a
+    /// folder left empty is removed, along with its other spellings in the
+    /// file. No seed: a missing file takes only the changed folders.
     #[test]
     fn a_change_is_a_per_folder_merge() {
+        use crate::model::shared_config::{changed_keys, changes_for_keys};
         let file = serde_json::json!({
             "/a/": ["old"], "/b": ["x"], "/c": ["y"]
         });
@@ -193,7 +172,8 @@ mod tests {
         next.hide("/a", ["new"]);
         next.unhide("/b", ["x"]);
         let keys: Vec<String> = file.as_object().unwrap().keys().cloned().collect();
-        let changes = next.changes_from(&before, keys.iter().map(String::as_str));
+        let changed = changed_keys(&before.to_object(), &next.to_object());
+        let changes = changes_for_keys(&next, &changed, &keys);
         // Another writer hid a name in `/c` meanwhile.
         let mut on_disk = file.as_object().unwrap().clone();
         on_disk.insert("/c".into(), serde_json::json!(["y", "z"]));
@@ -202,11 +182,7 @@ mod tests {
             serde_json::Value::Object(on_disk),
             serde_json::json!({"/a": ["new", "old"], "/c": ["y", "z"]})
         );
-        assert_eq!(
-            changes.seed.map(serde_json::Value::Object),
-            Some(serde_json::json!({"/a": ["new", "old"], "/c": ["y"]})),
-            "a missing file is recreated whole"
-        );
+        assert_eq!(changes.seed, None, "deleting the file is a reset");
     }
 
     #[test]

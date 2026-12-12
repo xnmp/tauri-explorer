@@ -2050,7 +2050,7 @@ fn a_tab_showing_the_commit_graph_keeps_it_through_tear_off_and_reopen(cx: &mut 
 }
 
 /// `window-transfer-rejection.spec.ts`: rejected transfers (missing, destroyed,
-/// hidden, non-explorer picker, unready destination, closing on receipt, self
+/// hidden, non-explorer picker, unready destination, closing destination, self
 /// transfer) retain the source tab with its split layout and live watchers
 /// untouched, and never disturb surviving targets.
 #[gpui_kit::test]
@@ -2220,8 +2220,8 @@ fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut Tes
     assert_eq!(path_of(cx, &unready_ws), s(&warm));
     verify_source_owns(cx, "after-unready.txt");
 
-    // 6. Destination closes after claiming the native handoff: claim rolls back,
-    // source retains the tab, destination closes.
+    // 6. Destination already closing (close requested, window not yet
+    // gone): rejected, source retains the tab, destination closes.
     let (closing_h, closing_ws) = cx.update(|cx| {
         ui::open_workspace_window(
             ui::WindowRequest {
@@ -2234,22 +2234,18 @@ fn rejected_tab_transfers_retain_source_and_leave_targets_untouched(cx: &mut Tes
     });
     settle(cx, closing_h);
     let closing_id = closing_ws.read_with(cx, |ws, _| ws.client_id());
-    cx.update(|cx| {
-        AppState::arm_transfer_claim_hook(
-            closing_id,
-            move |target_window, cx| {
-                AppState::mark_window_closing(closing_id, cx);
-                target_window.remove_window();
-            },
-            cx,
-        );
-    });
+    cx.update(|cx| AppState::mark_window_closing(closing_id, cx));
     let moved_closing = cx
         .update_window(fx.handle, |_, w, cx| {
             ui::transfer_tab(fx.ws.clone(), 0, closing_id, w, cx)
         })
         .unwrap();
-    assert!(!moved_closing, "closing on receipt must roll back transfer");
+    assert!(
+        !moved_closing,
+        "a closing destination must reject the transfer"
+    );
+    cx.update_window(closing_h, |_, w, _| w.remove_window())
+        .unwrap();
     drop(closing_ws);
     settle(cx, fx.handle);
     assert!(cx.update(|cx| ui::workspace_of(closing_h, cx)).is_none());

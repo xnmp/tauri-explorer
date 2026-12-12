@@ -1,6 +1,7 @@
 //! Process-wide state shared by every window: settings, the persisted
 //! store, the home directory and the file clipboard.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -12,7 +13,8 @@ use crate::domain::coalesce::Coalesce;
 use crate::domain::keybindings::Overrides;
 use crate::domain::settings::Settings;
 use crate::model::git_graph_ops::UndoLedger;
-use crate::model::settings_file::{self, Legacy, SettingsFile, SharedSettingsFile};
+use crate::model::settings_file::{self, SettingsFile, SharedSettingsFile};
+use crate::model::shared_config::{self, KeyedDocument};
 use crate::model::store::Store;
 use crate::model::watch::{DirWatcher, NotifyWatcher};
 
@@ -162,11 +164,6 @@ pub struct AppState {
     /// non-explorer windows (e.g. pickers) for drop hit-testing and transfer
     /// admission.
     pub(crate) windows: std::collections::HashMap<u64, WindowEntry>,
-    /// Process-wide 3-stage atomic tab transfer registry (#2007).
-    pub(crate) transfer_registry: crate::domain::tab_transfer::TransferRegistry,
-    /// Test seam: one-shot hook fired on the destination after it claims a
-    /// tab transfer and before it adopts (simulates closing on receipt).
-    pub(crate) on_transfer_claim: std::collections::HashMap<u64, TransferClaimHook>,
     /// Latest persisted-shape snapshot of each live explorer window, updated
     /// on tab/pane/navigation changes without re-entering entity borrows.
     pub(crate) live_sessions:
@@ -223,15 +220,18 @@ pub struct AppState {
     private_storage: Option<PrivateStorage>,
     /// Running file operations (`ui::jobs`).
     pub jobs: crate::model::jobs::Jobs,
-    /// Manually hidden entries (`domain::manual_hidden`), replaced whole on
-    /// each change so panes notice by pointer.
+    /// Manually hidden entries (`manual-hidden.json` beside `settings.json`,
+    /// the WebView's file), replaced whole on each change so panes notice by
+    /// pointer.
     pub manual_hidden: Arc<crate::domain::manual_hidden::ManualHidden>,
-    /// `manual-hidden.json`, the WebView's file; `None` keeps it in memory.
-    pub manual_hidden_file: Option<PathBuf>,
     /// Per-folder view overrides (`folder-views.json` beside
     /// `settings.json`, the WebView's file): each folder's Tiles icon size.
     /// Replaced whole on each change.
     pub folder_views: Arc<crate::domain::folder_views::FolderViews>,
+    /// The folders of each file changed here that no merge has written yet
+    /// (a refused file): [`sync_keyed`] sends them with every later merge.
+    manual_hidden_unsaved: BTreeSet<String>,
+    folder_views_unsaved: BTreeSet<String>,
     /// Sets the desktop wallpaper (the platform's backends in the app; a
     /// recording double in tests, never the real desktop).
     pub wallpaper: crate::ui::file_actions::WallpaperSetter,
@@ -333,9 +333,6 @@ pub struct AppState {
     /// epoch milliseconds that follow the executor's clock (tests advance it).
     pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
 }
-
-/// One-shot test hook fired on a transfer destination after claim and before adoption.
-pub(crate) type TransferClaimHook = Box<dyn FnOnce(&mut gpui_kit::Window, &mut App)>;
 
 /// Entry in the live window registry (`A:182`, #2007), keyed by window id.
 /// Tracks both explorer windows and non-explorer windows (e.g. pickers) so
@@ -482,53 +479,38 @@ impl AppState {
         let saved_to = store_path.clone().filter(|_| persist);
         // An in-memory profile is a fresh one: the keybinding ledger pins
         // nothing there.
-        let mut store = opened.map(|o| o.store).unwrap_or_default();
+        let store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;
-        let mut settings_error = None;
         if let Some(store_path) = &store_path {
             let path = store_path.with_file_name(settings_file::FILE_NAME);
-            let (mut file, mut loaded, legacy) =
-                SettingsFile::load(path, store.legacy_settings.as_ref());
-            // The old settings move to settings.json once; keep them while
-            // that write fails or the file is unusable. A file another writer
-            // created meanwhile keeps its keys, and they are adopted.
-            let migrated = match legacy {
-                Legacy::Obsolete => true,
-                Legacy::Pending => match file.promote(&loaded) {
-                    Ok(promoted) => {
-                        loaded = promoted;
-                        true
-                    }
-                    Err(e) => {
-                        // Pending, fill-only, for the next save or retry
-                        // (armed by the first reload of the config watch).
-                        eprintln!("explorer-gpui: settings not moved: {e}");
-                        settings_error = Some(e);
-                        false
-                    }
-                },
-                Legacy::Keep => false,
-            };
-            if let (true, Some(saved_to)) = (migrated, &saved_to) {
-                if store.legacy_settings.take().is_some() {
-                    if let Err(e) = store.save(saved_to) {
-                        eprintln!("explorer-gpui: failed to save state: {e}");
-                    }
-                }
-            }
+            let (file, loaded) = SettingsFile::load(path);
             settings = loaded;
             settings_file = Some(SharedSettingsFile::new(file));
         }
         let themes_dir = settings_file
             .as_ref()
             .and_then(|f: &SharedSettingsFile| f.path().parent().map(|d| d.join("themes")));
-        let folder_views = Arc::new(read_folder_views(
-            settings_file
+        let config_dir = settings_file
+            .as_ref()
+            .and_then(|f| f.path().parent().map(Path::to_path_buf));
+        let (mut folder_views, mut manual_hidden) = Default::default();
+        sync_keyed(
+            config_dir
                 .as_ref()
-                .and_then(|f| f.path().parent().map(|d| d.join(FOLDER_VIEWS_FILE)))
+                .map(|d| d.join(FOLDER_VIEWS_FILE))
                 .as_deref(),
-        ));
+            &mut folder_views,
+            &mut BTreeSet::new(),
+        );
+        sync_keyed(
+            config_dir
+                .as_ref()
+                .map(|d| d.join(MANUAL_HIDDEN_FILE))
+                .as_deref(),
+            &mut manual_hidden,
+            &mut BTreeSet::new(),
+        );
         let layouts_dir = themes_dir
             .as_ref()
             .and_then(|d| d.parent())
@@ -554,7 +536,7 @@ impl AppState {
             settings_file,
             settings_generation: 0,
             settings_write: SoonWrite::default(),
-            settings_error,
+            settings_error: None,
             store,
             store_path: saved_to,
             store_notice,
@@ -613,8 +595,6 @@ impl AppState {
             window_order: Vec::new(),
             focus_history: Vec::new(),
             windows: Default::default(),
-            transfer_registry: Default::default(),
-            on_transfer_claim: Default::default(),
             live_sessions: Default::default(),
             close_recorded: Default::default(),
             close_by_transfer: Default::default(),
@@ -628,9 +608,10 @@ impl AppState {
             changed_dirs: changed,
             private_storage: Some(private_storage),
             jobs: Default::default(),
-            manual_hidden: Default::default(),
-            manual_hidden_file: None,
+            manual_hidden,
             folder_views,
+            manual_hidden_unsaved: BTreeSet::new(),
+            folder_views_unsaved: BTreeSet::new(),
             wallpaper: crate::ui::file_actions::refusing_wallpaper(),
             terminal: crate::ui::file_actions::refusing_terminal(),
             recycle_bin: crate::ui::file_actions::refusing_recycle_bin(),
@@ -863,45 +844,38 @@ impl AppState {
         cx: &mut App,
         f: impl FnOnce(&mut crate::domain::manual_hidden::ManualHidden) -> bool,
     ) {
-        use crate::domain::manual_hidden::ManualHidden;
+        let path = AppState::get(cx).config_file(MANUAL_HIDDEN_FILE);
         let state = cx.global_mut::<AppState>();
-        // The WebView writes the same file: start from what is on disk, so
-        // a change it made since this shell read the file shows, and send
-        // only the folders `f` changed (#2093).
-        let (raw, keys) = read_object_text(state.manual_hidden_file.as_deref());
-        let before = raw
-            .as_deref()
-            .map(ManualHidden::parse)
-            .unwrap_or_else(|| (*state.manual_hidden).clone());
-        let mut next = before.clone();
-        if !f(&mut next) {
-            if *state.manual_hidden != next {
-                state.manual_hidden = Arc::new(next);
-                cx.refresh_windows();
-            }
-            return;
+        let mut next = (*state.manual_hidden).clone();
+        if f(&mut next) {
+            commit_keyed(
+                path.as_deref(),
+                &mut state.manual_hidden,
+                &mut state.manual_hidden_unsaved,
+                next,
+            );
+            cx.refresh_windows();
         }
-        // Merged on this thread, in order, like the store: a few hundred
-        // bytes. The merged file holds every writer's folders.
-        let changes = next.changes_from(&before, keys.iter().map(String::as_str));
-        let adopted = match &state.manual_hidden_file {
-            Some(path) => match crate::model::shared_config::merge_at(path, &changes) {
-                Ok(text) => ManualHidden::parse(&text),
-                Err(e) => {
-                    log::warn!("manual-hidden.json not saved: {e}");
-                    next
-                }
-            },
-            None => next,
-        };
-        state.manual_hidden = Arc::new(adopted);
-        cx.refresh_windows();
     }
 
-    /// `folder-views.json`, beside `settings.json`; `None` keeps the
-    /// overrides in memory.
-    pub fn folder_views_path(&self) -> Option<PathBuf> {
-        self.settings_dir().map(|d| d.join(FOLDER_VIEWS_FILE))
+    /// Adopts another writer's `manual-hidden.json` (the WebView's
+    /// `manualHiddenStore.reloadFromDisk`).
+    pub fn reload_manual_hidden(cx: &mut App) {
+        let path = AppState::get(cx).config_file(MANUAL_HIDDEN_FILE);
+        let state = cx.global_mut::<AppState>();
+        if sync_keyed(
+            path.as_deref(),
+            &mut state.manual_hidden,
+            &mut state.manual_hidden_unsaved,
+        ) {
+            cx.refresh_windows();
+        }
+    }
+
+    /// `name` in the config folder, beside `settings.json`; `None` keeps
+    /// its document in memory.
+    fn config_file(&self, name: &str) -> Option<PathBuf> {
+        self.settings_dir().map(|d| d.join(name))
     }
 
     /// Sets `folder`'s Tiles icon size and saves `folder-views.json`
@@ -911,39 +885,29 @@ impl AppState {
         folder: &str,
         size: crate::domain::thumbnails::ThumbnailSize,
     ) {
-        use crate::domain::folder_views::FolderViews;
-        let path = AppState::get(cx).folder_views_path();
+        let path = AppState::get(cx).config_file(FOLDER_VIEWS_FILE);
         let state = cx.global_mut::<AppState>();
-        // The WebView writes the same file: start from what is on disk, so
-        // the folder's fields it set since this shell read the file are kept,
-        // and send only this folder (#2093).
-        let mut next = match read_object_text(path.as_deref()).0 {
-            Some(raw) => FolderViews::parse(&raw),
-            None => (*state.folder_views).clone(),
-        };
+        let mut next = (*state.folder_views).clone();
         next.set_tile_size(folder, size);
-        let changes = next.changes_for(folder);
-        let adopted = match &path {
-            Some(path) => match crate::model::shared_config::merge_at(path, &changes) {
-                Ok(text) => FolderViews::parse(&text),
-                Err(e) => {
-                    log::warn!("folder-views.json not saved: {e}");
-                    next
-                }
-            },
-            None => next,
-        };
-        state.folder_views = Arc::new(adopted);
+        commit_keyed(
+            path.as_deref(),
+            &mut state.folder_views,
+            &mut state.folder_views_unsaved,
+            next,
+        );
         cx.refresh_windows();
     }
 
-    /// Adopts an external edit of `folder-views.json` (the WebView's
+    /// Adopts another writer's `folder-views.json` (the WebView's
     /// `folderViewsStore.reloadFromDisk`).
     pub fn reload_folder_views(cx: &mut App) {
-        let next = read_folder_views(AppState::get(cx).folder_views_path().as_deref());
+        let path = AppState::get(cx).config_file(FOLDER_VIEWS_FILE);
         let state = cx.global_mut::<AppState>();
-        if *state.folder_views != next {
-            state.folder_views = Arc::new(next);
+        if sync_keyed(
+            path.as_deref(),
+            &mut state.folder_views,
+            &mut state.folder_views_unsaved,
+        ) {
             cx.refresh_windows();
         }
     }
@@ -1229,19 +1193,6 @@ impl AppState {
         }
     }
 
-    /// Installs a one-shot hook fired on `client` immediately after it claims
-    /// an incoming tab transfer and before it adopts (test seam for closing on
-    /// receipt).
-    pub fn arm_transfer_claim_hook(
-        client: u64,
-        hook: impl FnOnce(&mut gpui_kit::Window, &mut App) + 'static,
-        cx: &mut App,
-    ) {
-        cx.global_mut::<AppState>()
-            .on_transfer_claim
-            .insert(client, Box::new(hook));
-    }
-
     /// Returns the window a tab dragged out of `current` lands in at screen
     /// point `(sx, sy)` (`windowAtScreenPos`), skipping hidden/closing
     /// windows: `current` itself whenever it contains the point
@@ -1315,7 +1266,6 @@ impl AppState {
         let (snapshot, should_record, remaining_session) = {
             let state = cx.global_mut::<AppState>();
             state.windows.remove(&client);
-            state.on_transfer_claim.remove(&client);
             let recorded = state.close_recorded.remove(&client);
             let transferred = state.close_by_transfer.remove(&client);
             state.window_order.retain(|&id| id != client);
@@ -1648,7 +1598,6 @@ impl AppState {
 
     /// Changes the recent files and folder frecency (`model::history`): the
     /// view changes now, and the shared history follows off the UI thread.
-    /// Until that history is reached, `gpui-state.json` keeps the view.
     /// Returns whether any op made a change to send (a prune of paths the
     /// history does not hold makes none).
     pub fn update_history(
@@ -1658,8 +1607,6 @@ impl AppState {
         let now = Self::now_ms();
         let state = cx.global_mut::<AppState>();
         let shared = state.history.is_some();
-        let seed = (shared && !state.history_link.connected())
-            .then(|| crate::model::history::Lists::of(&state.store));
         let mut sent = false;
         let mut made = false;
         for op in ops {
@@ -1667,17 +1614,12 @@ impl AppState {
                 made = true;
                 if shared {
                     state.history_link.push(crate::model::history::Job {
-                        seed: seed.clone(),
-                        seed_at: now,
                         mutation: Some(mutation),
                         done: None,
                     });
                     sent = true;
                 }
             }
-        }
-        if !state.history_link.connected() {
-            Self::schedule_session_write(cx);
         }
         if sent {
             Self::run_history(cx);
@@ -1692,11 +1634,7 @@ impl AppState {
         let (tx, rx) = futures::channel::oneshot::channel();
         let state = cx.global_mut::<AppState>();
         if state.history.is_some() {
-            let seed = (!state.history_link.connected())
-                .then(|| crate::model::history::Lists::of(&state.store));
             state.history_link.push(crate::model::history::Job {
-                seed,
-                seed_at: Self::now_ms(),
                 mutation: None,
                 done: Some(tx),
             });
@@ -1716,17 +1654,11 @@ impl AppState {
         let Some(job) = state.history_link.take_next() else {
             return;
         };
-        let crate::model::history::Job {
-            seed,
-            seed_at,
-            mutation,
-            done,
-        } = job;
-        let seed_sent = seed.as_ref().map(|lists| lists.seed(seed_at - 1));
-        let task = Self::spawn_blocking(cx, move || access(seed_sent, mutation));
+        let crate::model::history::Job { mutation, done } = job;
+        let task = Self::spawn_blocking(cx, move || access(mutation));
         cx.spawn(async move |cx| {
             let reply = task.await;
-            cx.update(|cx| Self::history_landed(cx, reply, seed, done));
+            cx.update(|cx| Self::history_landed(cx, reply, done));
         })
         .detach();
     }
@@ -1734,23 +1666,18 @@ impl AppState {
     fn history_landed(
         cx: &mut App,
         reply: Result<explorer_platform::shared_history::model::Snapshot, String>,
-        seed: Option<crate::model::history::Lists>,
         done: Option<futures::channel::oneshot::Sender<bool>>,
     ) {
         use crate::model::history::{Landed, Lists};
         let state = cx.global_mut::<AppState>();
-        let landed = state.history_link.landed(reply.is_ok(), seed);
+        let landed = state.history_link.landed(reply.is_ok());
         let mut changed = false;
         match (landed, reply) {
             (Landed::Failed { report: true }, Err(e)) => {
                 log::warn!("shared history unavailable, recents stay in this session: {e}");
             }
-            (Landed::Show { hand_over }, Ok(snapshot)) => {
-                state.store.handed_over = state.store.handed_over.take().or(hand_over);
+            (Landed::Show, Ok(snapshot)) => {
                 changed = Lists::from_snapshot(snapshot).show_in(&mut state.store);
-            }
-            (Landed::Superseded { hand_over }, _) => {
-                state.store.handed_over = state.store.handed_over.take().or(hand_over);
             }
             _ => {}
         }
@@ -1793,27 +1720,75 @@ fn read_user_themes(dir: &Path) -> Vec<(String, String)> {
 /// The per-folder overrides file (`folder-views.svelte.ts`).
 pub const FOLDER_VIEWS_FILE: &str = "folder-views.json";
 
+/// The manually hidden entries file (`manual-hidden.svelte.ts`).
+pub const MANUAL_HIDDEN_FILE: &str = "manual-hidden.json";
+
 /// How long [`AppState::update_store_idle`]'s changes wait for quiet before
 /// the store is written.
 pub const IDLE_STORE_WRITE: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// `folder-views.json` as this shell reads it: a missing or malformed file
-/// is no overrides.
-/// A shared config file's text and keys when it holds a JSON object; `None`
-/// when it is missing, unreadable or anything else (the caller starts from
-/// what it holds in memory, and the merge refuses a broken file).
-fn read_object_text(path: Option<&Path>) -> (Option<String>, Vec<String>) {
-    let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) else {
-        return (None, Vec::new());
-    };
-    match serde_json::from_str::<serde_json::Value>(crate::model::shared_config::strip_bom(&text)) {
-        Ok(serde_json::Value::Object(map)) => (Some(text), map.keys().cloned().collect()),
-        _ => (None, Vec::new()),
+/// Puts `next` live and merges the folders it changed, with any still
+/// unsaved, into `path` (`keyed-config-document.ts`'s `commit`, #2130).
+fn commit_keyed<T: KeyedDocument>(
+    path: Option<&Path>,
+    live: &mut Arc<T>,
+    unsaved: &mut BTreeSet<String>,
+    next: T,
+) {
+    if path.is_some() {
+        unsaved.extend(shared_config::changed_keys(&live.object(), &next.object()));
     }
+    *live = Arc::new(next);
+    sync_keyed(path, live, unsaved);
 }
 
-fn read_folder_views(path: Option<&Path>) -> crate::domain::folder_views::FolderViews {
-    path.and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|json| crate::domain::folder_views::FolderViews::parse(&json))
-        .unwrap_or_default()
+/// Merges this window's unsaved folders into the per-folder file at `path`
+/// and adopts the result (`keyed-config-document.ts`, #2130): the file is the
+/// truth, with the unsaved folders at their live values, and a folder removed
+/// elsewhere stays removed. With nothing unsaved the merge is an empty one, a
+/// read that waits for other writers' merges as a write does. A missing file
+/// is no folders (deleting it is a reset); a file the merge refuses (corrupt,
+/// blank, unreadable) is left alone and nothing is adopted, so the folders
+/// stay unsaved until the next change or reload. Returns whether `live`
+/// changed.
+fn sync_keyed<T: KeyedDocument>(
+    path: Option<&Path>,
+    live: &mut Arc<T>,
+    unsaved: &mut BTreeSet<String>,
+) -> bool {
+    let Some(path) = path else {
+        return false;
+    };
+    let file_keys = if unsaved.is_empty() {
+        Vec::new()
+    } else {
+        file_keys(path)
+    };
+    let changes = shared_config::changes_for_keys(&**live, unsaved, &file_keys);
+    let text = match shared_config::merge_at(path, &changes) {
+        Ok(text) => text,
+        Err(e) => {
+            log::warn!("{} left as it is: {e}", path.display());
+            return false;
+        }
+    };
+    unsaved.clear();
+    let next = T::parse(&text);
+    if **live == next {
+        return false;
+    }
+    *live = Arc::new(next);
+    true
+}
+
+/// The keys of the JSON object in `path` as written; none when it is
+/// missing or anything else.
+fn file_keys(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    match serde_json::from_str::<serde_json::Value>(shared_config::strip_bom(&text)) {
+        Ok(serde_json::Value::Object(map)) => map.keys().cloned().collect(),
+        _ => Vec::new(),
+    }
 }

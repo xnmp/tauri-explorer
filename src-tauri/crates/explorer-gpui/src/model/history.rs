@@ -13,40 +13,33 @@
 //! - Changes reach the database in order, one at a time, off the UI thread
 //!   ([`Link`], the WebView's per-renderer FIFO); each returns the database's
 //!   snapshot, which replaces the view once no later change is waiting.
-//! - Until the database is first reached, each request carries this
-//!   process's lists as the seed (`gpui-state.json`'s history, as the
-//!   WebView seeds from `localStorage`); the database takes a seed only
-//!   while it has no history, so the seeding happens once.
 //! - A database that cannot be opened, is locked past its timeout or does
-//!   not parse leaves the view as it is: the session goes on in memory and
-//!   `gpui-state.json` keeps mirroring it (`Store::handed_over`).
+//!   not parse leaves the view as it is: the session goes on in memory.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use explorer_platform::shared_history::model::{
-    Collection, FrecencyEntry as SharedFrecency, Keyed, Mutation, ObservedEntry,
-    RecentEntry as SharedRecent, Seed, Snapshot,
+    Collection, Mutation, ObservedEntry, RecentEntry as SharedRecent, Snapshot,
 };
 
 use crate::domain::paths;
 use crate::model::store::{FrecencyEntry, RecentEntry, Store};
 
-/// One blocking read-modify-write of the shared history: the seed applies
-/// only to a database without history; the mutation, if any, then applies.
-pub type Access =
-    Arc<dyn Fn(Option<Seed>, Option<Mutation>) -> Result<Snapshot, String> + Send + Sync>;
+/// One blocking read-modify-write of the shared history: the mutation, if
+/// any, applies, and the snapshot after it comes back.
+pub type Access = Arc<dyn Fn(Option<Mutation>) -> Result<Snapshot, String> + Send + Sync>;
 
 /// The database both shells use (`shared_history::store::default_path`).
 pub fn platform() -> Access {
-    Arc::new(explorer_platform::shared_history::store::access_default)
+    Arc::new(|mutation| explorer_platform::shared_history::store::access_default(None, mutation))
 }
 
 /// A database at `path` (tests: a temp file).
 pub fn at(path: PathBuf) -> Access {
-    Arc::new(move |seed, mutation| {
-        explorer_platform::shared_history::store::access(&path, seed, mutation)
+    Arc::new(move |mutation| {
+        explorer_platform::shared_history::store::access(&path, None, mutation)
     })
 }
 
@@ -69,47 +62,6 @@ impl Lists {
             recent: store.recent.clone(),
             frecency: store.frecency.clone(),
         }
-    }
-
-    /// The seed for a database without history (`readSharedHistory`'s
-    /// `{ key, entry }` pairs). This shell's recents carry no time, so they
-    /// are dated a millisecond apart before `now_ms`, newest first, which
-    /// keeps their order; a later spelling of a key already seeded is
-    /// dropped, as the newer entry comes first.
-    pub fn seed(&self, now_ms: i64) -> Seed {
-        let mut seen = std::collections::HashSet::new();
-        let recent = self
-            .recent
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| seen.insert(key(&e.path)))
-            .map(|(i, e)| Keyed {
-                key: key(&e.path),
-                entry: SharedRecent {
-                    name: paths::basename(&e.path).to_string(),
-                    path: e.path.clone(),
-                    kind: kind(e.is_dir).into(),
-                    timestamp: (now_ms - i as i64).max(0) as f64,
-                    revision: 0,
-                },
-            })
-            .collect();
-        let mut seen = std::collections::HashSet::new();
-        let frecency = self
-            .frecency
-            .iter()
-            .filter(|e| seen.insert(key(&e.path)))
-            .map(|e| Keyed {
-                key: key(&e.path),
-                entry: SharedFrecency {
-                    path: e.path.clone(),
-                    accesses: e.accesses.iter().map(|&t| t as f64).collect(),
-                    revision: 0,
-                    dismissed_from_recent: e.dismissed,
-                },
-            })
-            .collect();
-        Seed { recent, frecency }
     }
 
     /// The view of a database snapshot.
@@ -287,14 +239,6 @@ fn prunes(entries: Vec<(String, u64)>, collection: impl Fn() -> Collection) -> V
 
 /// One request to the database.
 pub struct Job {
-    /// This process's lists, while the database is unreached: the seed it
-    /// sends, kept to record what was handed over. Every request carries
-    /// it until one succeeds, so a failed first request cannot let a later
-    /// one create the database without it.
-    pub seed: Option<Lists>,
-    /// The seeded recents are dated just before this (epoch ms): before
-    /// any change made after the lists were taken.
-    pub seed_at: i64,
     pub mutation: Option<Mutation>,
     /// Told whether the reply changed the view.
     pub done: Option<futures::channel::oneshot::Sender<bool>>,
@@ -306,29 +250,21 @@ pub struct Job {
 pub struct Link {
     queue: VecDeque<Job>,
     busy: bool,
-    connected: bool,
     failing: bool,
 }
 
 /// What became of a reply.
 #[derive(Debug, PartialEq)]
 pub enum Landed {
-    /// The snapshot is the newest the view can get: show it. `hand_over`
-    /// is set when this reply is the first from the database.
-    Show { hand_over: Option<Lists> },
+    /// The snapshot is the newest the view can get: show it.
+    Show,
     /// A later request is waiting; its reply will be shown instead.
-    Superseded { hand_over: Option<Lists> },
+    Superseded,
     /// The database failed; `report` is set the first time in a row.
     Failed { report: bool },
 }
 
 impl Link {
-    /// Whether the database has answered: the history lives there, not in
-    /// `gpui-state.json`.
-    pub fn connected(&self) -> bool {
-        self.connected
-    }
-
     pub fn push(&mut self, job: Job) {
         self.queue.push_back(job);
     }
@@ -343,23 +279,18 @@ impl Link {
         Some(job)
     }
 
-    /// The running request returned; `seed` is what it carried.
-    pub fn landed(&mut self, ok: bool, seed: Option<Lists>) -> Landed {
+    /// The running request returned.
+    pub fn landed(&mut self, ok: bool) -> Landed {
         self.busy = false;
         if !ok {
             let report = !std::mem::replace(&mut self.failing, true);
             return Landed::Failed { report };
         }
         self.failing = false;
-        let hand_over = if std::mem::replace(&mut self.connected, true) {
-            None
-        } else {
-            seed
-        };
         if self.queue.is_empty() {
-            Landed::Show { hand_over }
+            Landed::Show
         } else {
-            Landed::Superseded { hand_over }
+            Landed::Superseded
         }
     }
 }
@@ -368,71 +299,10 @@ impl Link {
 mod tests {
     use super::*;
 
-    fn store_with(recent: &[(&str, bool)], frecency: &[(&str, &[i64])]) -> Store {
-        let mut store = Store::default();
-        for (path, is_dir) in recent.iter().rev() {
-            store.add_recent(path, *is_dir);
-        }
-        for (path, accesses) in frecency {
-            for &t in *accesses {
-                store.record_access(path, t);
-            }
-        }
-        store
-    }
-
     fn db() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("history.sqlite");
         (dir, path)
-    }
-
-    /// The seed keeps the recent order and the frecency, under the
-    /// WebView's keys, names and kinds, so the database lists what the
-    /// shell listed.
-    #[test]
-    fn a_seed_lists_what_the_shell_held() {
-        let store = store_with(
-            &[
-                ("/w/new.txt", false),
-                ("/w/dir", true),
-                ("/w/old.md", false),
-            ],
-            &[("/w", &[1_000, 2_000])],
-        );
-        let (_dir, path) = db();
-        let snap = explorer_platform::shared_history::store::access(
-            &path,
-            Some(Lists::of(&store).seed(10_000)),
-            None,
-        )
-        .unwrap();
-        let recent: Vec<(&str, &str, &str)> = snap
-            .recent
-            .iter()
-            .map(|e| (e.path.as_str(), e.name.as_str(), e.kind.as_str()))
-            .collect();
-        assert_eq!(
-            recent,
-            [
-                ("/w/new.txt", "new.txt", "file"),
-                ("/w/dir", "dir", "directory"),
-                ("/w/old.md", "old.md", "file"),
-            ]
-        );
-        assert_eq!(snap.frecency.len(), 1);
-        assert_eq!(snap.frecency[0].accesses, [1_000.0, 2_000.0]);
-        let view = Lists::from_snapshot(snap);
-        let mut shown = store.clone();
-        view.clone().show_in(&mut shown);
-        assert_eq!(
-            shown.recent.iter().map(|e| &e.path).collect::<Vec<_>>(),
-            store.recent.iter().map(|e| &e.path).collect::<Vec<_>>()
-        );
-        assert_eq!(
-            shown.frecency_of("/w", 2_000),
-            store.frecency_of("/w", 2_000)
-        );
     }
 
     /// Each change is the WebView's mutation for it: the database then
@@ -469,7 +339,7 @@ mod tests {
         let mut snapshot = None;
         for (i, op) in ops.iter().enumerate() {
             for m in apply(&mut store, op, 1_000 * (i as i64 + 1)) {
-                snapshot = Some(access(None, Some(m)).unwrap());
+                snapshot = Some(access(Some(m)).unwrap());
             }
         }
         let db = Lists::from_snapshot(snapshot.unwrap());
@@ -489,7 +359,7 @@ mod tests {
         assert_eq!(by_path(&db), by_path(&Lists::of(&store)));
         // Clearing recents leaves the frecency.
         let m = apply(&mut store, &Op::ClearRecent, 9_000);
-        let snap = access(None, m.into_iter().next()).unwrap();
+        let snap = access(m.into_iter().next()).unwrap();
         assert!(snap.recent.is_empty());
         assert_eq!(snap.frecency.len(), 2);
     }
@@ -509,7 +379,7 @@ mod tests {
         };
         for (i, p) in ["/gone", "/also-gone"].into_iter().enumerate() {
             for m in apply(&mut store, &visit(p), i as i64 + 1) {
-                Lists::from_snapshot(access(None, Some(m)).unwrap()).show_in(&mut store);
+                Lists::from_snapshot(access(Some(m)).unwrap()).show_in(&mut store);
             }
         }
         // The probe starts with this view.
@@ -518,7 +388,7 @@ mod tests {
         // reaches the view before the probe's answer.
         let mut other = Store::default();
         for m in apply(&mut other, &visit("/gone"), 5) {
-            Lists::from_snapshot(access(None, Some(m)).unwrap()).show_in(&mut store);
+            Lists::from_snapshot(access(Some(m)).unwrap()).show_in(&mut store);
         }
         let prune = apply(
             &mut store,
@@ -536,7 +406,7 @@ mod tests {
         );
         let mut snap = None;
         for m in prune {
-            snap = Some(access(None, Some(m)).unwrap());
+            snap = Some(access(Some(m)).unwrap());
         }
         let db = Lists::from_snapshot(snap.unwrap());
         assert_eq!(paths(&db.recent), ["/gone"], "and stored");
@@ -563,34 +433,19 @@ mod tests {
     #[test]
     fn the_link_runs_one_request_at_a_time_and_shows_only_the_newest_reply() {
         let job = || Job {
-            seed: Some(Lists::default()),
-            seed_at: 1,
             mutation: None,
             done: None,
         };
         let mut link = Link::default();
         link.push(job());
         link.push(job());
-        let first = link.take_next().unwrap();
+        assert!(link.take_next().is_some());
         assert!(link.take_next().is_none(), "one at a time");
-        assert_eq!(
-            link.landed(false, first.seed),
-            Landed::Failed { report: true }
-        );
-        let second = link.take_next().unwrap();
+        assert_eq!(link.landed(false), Landed::Failed { report: true });
+        assert!(link.take_next().is_some());
         link.push(job());
-        assert!(!link.connected());
-        assert_eq!(
-            link.landed(true, second.seed),
-            Landed::Superseded {
-                hand_over: Some(Lists::default())
-            }
-        );
-        assert!(link.connected());
-        let third = link.take_next().unwrap();
-        assert_eq!(
-            link.landed(true, third.seed),
-            Landed::Show { hand_over: None }
-        );
+        assert_eq!(link.landed(true), Landed::Superseded);
+        assert!(link.take_next().is_some());
+        assert_eq!(link.landed(true), Landed::Show);
     }
 }

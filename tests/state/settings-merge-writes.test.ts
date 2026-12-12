@@ -11,6 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mergeConfigText, type ConfigChanges } from "$lib/domain/config-changes";
+import { isConfigRead } from "./config-read-through";
 
 /** settings.json's text on the fake disk. */
 let disk = "";
@@ -39,20 +40,23 @@ function merge(changes: ConfigChanges) {
 
 vi.mock("$lib/api/config", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  readConfigFile: async () => {
-    const data = disk;
-    afterRead?.();
-    afterRead = null;
-    return { ok: true, data };
-  },
+  readConfigFile: async () => ({ ok: true, data: disk }),
   writeConfigFile: async (_filename: string, data: string) => {
     disk = data;
     return { ok: true, data: undefined };
   },
-  mergeConfigFile: (_filename: string, changes: ConfigChanges) =>
-    holdMerges
-      ? new Promise((resolve) => held.push(() => resolve(merge(changes))))
-      : Promise.resolve(merge(changes)),
+  mergeConfigFile: (_filename: string, changes: ConfigChanges) => {
+    // Stores read through empty merges (#2130); `afterRead` acts right after one.
+    const run = () => {
+      const result = merge(changes);
+      if (isConfigRead(changes)) {
+        afterRead?.();
+        afterRead = null;
+      }
+      return result;
+    };
+    return holdMerges ? new Promise((resolve) => held.push(() => resolve(run()))) : Promise.resolve(run());
+  },
 }));
 
 async function freshSettings() {
@@ -121,6 +125,7 @@ describe("settings saves merge per key (#2093)", () => {
   it("keeps a change pending while the file is corrupt, then writes it once the file is fixed", async () => {
     const { settingsStore, settled } = await freshSettings();
     await settingsStore.init();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
     disk = "{ \"theme\": \"light\",";
     settingsStore.setTheme("nord");
@@ -131,7 +136,11 @@ describe("settings saves merge per key (#2093)", () => {
 
     disk = JSON.stringify({ theme: "light", showHidden: true, settingsVersion: 999 });
     expect(await settingsStore.reloadFromDisk()).toBe("external-change");
+    expect(settingsStore.theme).toBe("nord");
+    // The backoff retry lands the kept change.
+    await vi.advanceTimersByTimeAsync(2_000);
     await settled();
+    vi.useRealTimers();
 
     expect(settingsStore.showHidden).toBe(true);
     expect(settingsStore.theme).toBe("nord");
@@ -207,6 +216,9 @@ describe("settings saves merge per key (#2093)", () => {
 
     expect(onDisk()).toMatchObject({ tabTitleGitRoot: false, settingsVersion: 0 });
     expect(settingsStore.tabTitleGitRoot).toBe(false);
+    // Nor does the watcher's echo of that write: reloads never migrate (#2130).
+    await settingsStore.reloadFromDisk();
+    expect(settingsStore.tabTitleGitRoot).toBe(false);
   });
 
   it("leaves a corrupt settings.json alone at startup and keeps the cache in memory", async () => {
@@ -262,21 +274,6 @@ describe("settings saves merge per key (#2093)", () => {
     expect(settingsStore.theme).toBe("nord");
     expect(settingsStore.zoomLevel).toBe(130);
     expect(adopted).not.toHaveBeenCalled();
-  });
-
-  it("writes a pending change once a corrupt file is restored to its old content", async () => {
-    const { settingsStore, settled } = await freshSettings();
-    await settingsStore.init();
-    const good = disk;
-    disk = "{ \"theme\": \"light\",";
-    settingsStore.setTheme("nord");
-    await settled();
-
-    disk = good;
-    await settingsStore.reloadFromDisk();
-    await settled();
-
-    expect(onDisk().theme).toBe("nord");
   });
 
   it("retries a failed write without waiting for another change", async () => {

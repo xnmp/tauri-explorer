@@ -204,14 +204,16 @@ fn watch_settings(cx: &mut App) {
     let pending = AppState::get(cx).config_watcher.registration(&dir);
     let registration = AppState::spawn_registration(cx, pending);
     cx.spawn(async move |cx| {
-        // Landed (`watch_slot::landed`): settings, themes, layouts and folder
-        // views are read again, for an edit made while it registered.
+        // Landed (`watch_slot::landed`): settings, themes, layouts, folder
+        // views and hidden entries are read again, for an edit made while it
+        // registered.
         let landed = crate::ui::watch_slot::landed(registration, || {
             cx.update(|cx| {
                 AppState::reload_settings(cx);
                 AppState::reload_user_themes(cx);
                 AppState::reload_user_layouts(cx);
                 AppState::reload_folder_views(cx);
+                AppState::reload_manual_hidden(cx);
             })
         })
         .await;
@@ -237,6 +239,9 @@ fn watch_settings(cx: &mut App) {
             }
             if kinds.contains(&Reload::FolderViews) {
                 cx.update(AppState::reload_folder_views);
+            }
+            if kinds.contains(&Reload::ManualHidden) {
+                cx.update(AppState::reload_manual_hidden);
             }
         }
     })
@@ -479,10 +484,12 @@ pub fn open_workspace_window(
     }
 }
 
-/// Atomically transfers `tab_index` from `source` to the explorer window
-/// `target_client` using the 3-stage `TransferRegistry` (#2007).
-/// Returns `true` iff the target adopted and confirmed ownership; otherwise
-/// `source` retains the tab untouched.
+/// Transfers `tab_index` from `source` to the explorer window `target_client`
+/// (#2007): the target adopts the tab, then the source removes it. Returns
+/// `true` iff the target adopted it; otherwise `source` keeps the tab
+/// untouched. Admission, adoption and removal run in this one synchronous
+/// call on the UI thread, so nothing can interleave between them and the
+/// WebView's claim/confirm registry (separate JS contexts) is not needed.
 pub fn transfer_tab(
     source: Entity<WorkspaceView>,
     tab_index: usize,
@@ -514,64 +521,14 @@ pub fn transfer_tab(
         };
         (entry.handle, ws)
     };
-    let now = std::time::Instant::now();
-    let req_id = {
-        let reg = &mut cx.global_mut::<AppState>().transfer_registry;
-        let id = reg.alloc_id();
-        if !reg.begin(id.clone(), source_client, target_client, now) {
-            return false;
-        }
-        id
-    };
-    let claimed = cx.global_mut::<AppState>().transfer_registry.claim(
-        &req_id,
-        target_client,
-        std::time::Instant::now(),
-    );
-    if !claimed {
-        cx.global_mut::<AppState>().transfer_registry.cancel(
-            &req_id,
-            source_client,
-            std::time::Instant::now(),
-        );
-        return false;
-    }
-    let hook = cx
-        .global_mut::<AppState>()
-        .on_transfer_claim
-        .remove(&target_client);
     let adopted = target_handle
         .update(cx, |_, target_window, cx| {
-            if let Some(hook) = hook {
-                hook(target_window, cx);
-            }
-            let still_ready = AppState::get(cx)
-                .windows
-                .get(&target_client)
-                .is_some_and(|e| e.visible && e.accepts_transfers && !e.closing);
-            if !still_ready {
-                return false;
-            }
             target_ws.update(cx, |ws, cx| {
                 ws.adopt_tab(saved, peeks, target_window, cx);
             });
-            true
         })
-        .unwrap_or(false);
+        .is_ok();
     if !adopted {
-        cx.global_mut::<AppState>().transfer_registry.release_claim(
-            &req_id,
-            target_client,
-            std::time::Instant::now(),
-        );
-        return false;
-    }
-    let confirmed = cx.global_mut::<AppState>().transfer_registry.confirm(
-        &req_id,
-        target_client,
-        std::time::Instant::now(),
-    );
-    if !confirmed {
         return false;
     }
     source.update(cx, |ws, cx| {
@@ -780,16 +737,6 @@ pub fn run(launch: Launch) {
             state.wallpaper = file_actions::app_wallpaper();
             state.terminal = file_actions::app_terminal();
             state.recycle_bin = file_actions::app_recycle_bin();
-            state.manual_hidden_file = crate::model::store::Store::default_path()
-                .and_then(|p| p.parent().map(|d| d.join("manual-hidden.json")));
-            state.manual_hidden = std::sync::Arc::new(
-                state
-                    .manual_hidden_file
-                    .as_deref()
-                    .and_then(|p| std::fs::read_to_string(p).ok())
-                    .map(|json| crate::domain::manual_hidden::ManualHidden::parse(&json))
-                    .unwrap_or_default(),
-            );
             state.report_draft_file = crate::model::store::Store::default_path()
                 .and_then(|p| p.parent().map(|d| d.join("gpui-report-draft.json")));
             state.report =

@@ -181,9 +181,10 @@ impl WorkspaceView {
                         .child(message.clone().test_text(message));
                     if animate {
                         let rise = tk.px(8.);
-                        pill.with_animation(
+                        crate::ui::motion::enter(
+                            pill,
                             ("toast-in", t.id as usize),
-                            Animation::new(ENTRANCE).with_easing(ease_out_quint()),
+                            ENTRANCE,
                             move |el, delta| el.opacity(delta).top(rise * (1. - delta)),
                         )
                         .into_any_element()

@@ -3145,7 +3145,7 @@ impl WorkspaceView {
             // `flex-shrink: 0` in the CSS, which paints past a pane
             // narrower than the pill; here it gives way instead, once the
             // breadcrumbs are gone.
-            field::pill("filter-bar", field::FILTER_PILL, chrome, tk)
+            let filter_pill = field::pill("filter-bar", field::FILTER_PILL, chrome, tk)
                 .flex_shrink(1.)
                 .w(tk.px(field::FILTER_WIDTH))
                 .gap(tk.px(field::FILTER_GAP))
@@ -3208,29 +3208,17 @@ impl WorkspaceView {
                             }))
                             // The WebView's own 12px cross in
                             // `--text-tertiary`, `--text-primary` hovered.
-                            .child(div().group_hover("filter-clear", |s| s.invisible()).child(
-                                crate::ui::icons::artwork_image(
-                                    crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
-                                    f32::from(tk.px(12.)),
-                                ),
-                            ))
-                            .child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .invisible()
-                                    .group_hover("filter-clear", |s| s.visible())
-                                    .child(crate::ui::icons::artwork_image(
-                                        crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
-                                        f32::from(tk.px(12.)),
-                                    )),
-                            ),
+                            .children(crate::ui::icons::hover_swap(
+                                "filter-clear",
+                                crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
+                                crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
+                                f32::from(tk.px(12.)),
+                            )),
                     )
                 })
-                .test_support()
+                .test_support();
+            // `filterIn` (AUD-7).
+            crate::ui::motion::fade_in(filter_pill, "filter-bar-in", crate::ui::motion::FILTER_FADE)
                 .into_any_element()
         });
         // The AI filter's status line, beside the pill.

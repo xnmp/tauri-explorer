@@ -5861,3 +5861,72 @@ fn a_resized_list_draws_its_settled_layout_in_its_first_frame(cx: &mut TestAppCo
         bad.join("\n")
     );
 }
+
+/// The context menu's card as last painted: its element box and, when
+/// its fill was painted, that quad's clip (window px).
+fn menu_card(cx: &mut TestAppContext, fx: &Fixture) -> (Bounds<Pixels>, Option<Bounds<f32>>) {
+    with_window(cx, fx, |w, cx| {
+        w.render_frame(cx);
+        let card = w.find("popup-menu").bounds();
+        let scale = w.scale_factor();
+        let to = |b: Bounds<gpui_kit::ScaledPixels>| {
+            Bounds::new(
+                point(b.origin.x.0 / scale, b.origin.y.0 / scale),
+                size(b.size.width.0 / scale, b.size.height.0 / scale),
+            )
+        };
+        let near = |a: f32, b: Pixels| (a - f32::from(b)).abs() < 0.5;
+        let clip = w.painted_quads().into_iter().find_map(|q| {
+            let b = to(q.bounds);
+            (near(b.origin.x, card.origin.x)
+                && near(b.origin.y, card.origin.y)
+                && near(b.size.width, card.size.width)
+                && near(b.size.height, card.size.height))
+            .then(|| to(q.content_mask.bounds))
+        });
+        (card, clip)
+    })
+}
+
+/// AUD-7 (`ContextMenu.svelte:903-918`, `menuReveal`): the context menu
+/// enters over 140 ms, its card opening downward from its top edge while
+/// it drops 6px into place; under reduced motion it is whole at once.
+#[gpui_kit::test]
+fn the_context_menu_reveals_downward_and_drops_into_place(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 3, (1100., 700.), |_| {});
+    background_menu(cx, &fx);
+    let (settled, clip) = menu_card(cx, &fx);
+    let whole = clip.expect("reduced motion: the card is painted at once");
+    keys(cx, &fx, "escape");
+    settle(cx, &fx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    // `background_menu`'s press, before any of the menu shows.
+    let at = list_box(cx, &fx);
+    right_click_at(cx, &fx, point(at.right() - px(30.), at.top() + px(150.)));
+    let (start, clip) = menu_card(cx, &fx);
+    assert_eq!(start.top(), settled.top() - px(6.), "it starts 6px up");
+    assert_eq!(clip, None, "nothing of the card shows in its first frame");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(40));
+    let (mid, clip) = menu_card(cx, &fx);
+    let clip = clip.expect("part of the card shows");
+    assert!(
+        mid.top() > start.top() && mid.top() < settled.top(),
+        "{mid:?}"
+    );
+    let shown = clip.bottom() - f32::from(mid.top());
+    assert!(
+        shown > 1. && clip.bottom() < whole.bottom() - 1.,
+        "the top {shown}px of {:?} show: {clip:?}, whole {whole:?}",
+        mid.size.height
+    );
+    assert!(
+        clip.top() - f32::from(mid.top()) <= whole.top() - f32::from(settled.top()) + 0.5,
+        "opened from the top edge: {clip:?} {mid:?}"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(120));
+    let (end, clip) = menu_card(cx, &fx);
+    assert_eq!(end, settled, "in place");
+    assert_eq!(clip, Some(whole), "the whole card shows");
+}

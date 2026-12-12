@@ -600,7 +600,15 @@ fn cancel_stops_a_running_image_job_and_reports_it_cancelled(cx: &mut TestAppCon
     generate(cx, fx, "Make it daytime");
     let r = rows(cx, fx);
     assert_eq!(r[0].cancel, Some(true), "a running job offers Cancel");
-    assert!(fx
+    // The panel's Cancel is the 20px × (`.action-btn`), not a text button.
+    let cancel = fx.with_window(cx, |w, _| {
+        w.try_find(("job-row-cancel", 0usize)).map(|e| e.bounds())
+    });
+    assert_eq!(
+        cancel.map(|b| (b.size.width, b.size.height)),
+        Some((gpui_kit::px(20.), gpui_kit::px(20.)))
+    );
+    assert!(!fx
         .texts_in(cx, "jobs-panel")
         .contains(&"Cancel".to_string()));
     click(cx, fx, ("job-row-cancel", 0usize));

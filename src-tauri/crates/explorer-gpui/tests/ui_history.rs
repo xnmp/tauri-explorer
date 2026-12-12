@@ -483,6 +483,68 @@ fn a_long_copy_shows_in_the_jobs_panel_and_completes(cx: &mut TestAppContext) {
     assert!(!shown(cx, &fx, "jobs-panel"), "a finished job leaves");
 }
 
+fn bounds_of(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: impl Into<gpui_kit::ElementId>,
+) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+/// AUD-8b (`ProgressDialog.svelte:117-215`): a file operation's row leads
+/// with its 24px status column, the 14px `.spinner-small` while it runs
+/// and the check once it completes; its Cancel and Dismiss are 20px icon
+/// buttons, not text. "Copying" then the file name, which Dismiss clears.
+/// The image rows share this row (`ui::jobs_panel::row`).
+#[gpui_kit::test]
+fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    paused_copy(cx, &fx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    settle(cx, &fx);
+    let status = bounds_of(cx, &fx, ("job-row-mark", 0usize)).expect("status column");
+    assert_eq!(status.size.width, px(24.));
+    let spinner = bounds_of(cx, &fx, ("job-row-spinner", 0usize)).expect("spinner while running");
+    assert_eq!(spinner.size.width, px(14.));
+    assert!(status.contains(&spinner.center()), "{status:?} {spinner:?}");
+    let cancel = bounds_of(cx, &fx, ("job-row-cancel", 0usize)).expect("cancel button");
+    assert_eq!((cancel.size.width, cancel.size.height), (px(20.), px(20.)));
+    let panel = gpui_kit::ElementId::from(gpui_kit::SharedString::from("jobs-panel"));
+    let listed: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.path().contains(&panel))
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(listed, ["File Operations", "Copying", "notes.txt", "0%"]);
+    cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(bounds_of(cx, &fx, ("job-row-spinner", 0usize)), None);
+    assert!(
+        texts(cx, &fx).iter().any(|t| t == "Complete"),
+        "the outcome line"
+    );
+    assert_eq!(bounds_of(cx, &fx, ("job-row-cancel", 0usize)), None);
+    let dismiss = bounds_of(cx, &fx, ("job-row-dismiss", 0usize)).expect("dismiss button");
+    assert_eq!(
+        (dismiss.size.width, dismiss.size.height),
+        (px(20.), px(20.))
+    );
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(("job-row-dismiss", 0usize), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "jobs-panel"), "dismissed");
+}
+
 /// `jobs-panel.spec.ts`: Cancel stops a running copy before it lands; the
 /// job leaves without "Complete", and nothing was replaced.
 #[gpui_kit::test]
@@ -492,9 +554,11 @@ fn cancelling_a_job_stops_the_copy(cx: &mut TestAppContext) {
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
     settle(cx, &fx);
-    assert!(shown(cx, &fx, ("job-cancel", 1usize)));
-    cx.update_window(fx.handle, |_, w, cx| w.click(("job-cancel", 1usize), cx))
-        .unwrap();
+    assert!(shown(cx, &fx, ("job-row-cancel", 0usize)));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.click(("job-row-cancel", 0usize), cx)
+    })
+    .unwrap();
     settle(cx, &fx);
     assert!(!shown(cx, &fx, "jobs-panel"), "the cancelled job left");
     assert!(!texts(cx, &fx).iter().any(|t| t == "Complete"));
@@ -1034,4 +1098,40 @@ fn ctrl_z_undoes_in_every_view(cx: &mut TestAppContext) {
             "{view:?}: and in the listing"
         );
     }
+}
+
+/// AUD-7 (`ProgressDialog.svelte:287`, `slideUp`): the panel rises 20px
+/// into place over 200 ms as it appears.
+#[gpui_kit::test]
+fn the_jobs_panel_rises_into_place(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    paused_copy(cx, &fx);
+    // The panel first draws on the jobs ticker's beat past the gate (every
+    // 250 ms); a longer step would run its animation on with the clock.
+    for _ in 0..60 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        if bounds_of(cx, &fx, "jobs-panel").is_some() {
+            break;
+        }
+    }
+    let at = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        bounds_of(cx, &fx, "jobs-panel")
+            .expect("the panel")
+            .bottom()
+    };
+    let first = at(cx, 0);
+    let mid = at(cx, 50);
+    let rest = at(cx, 200);
+    assert_eq!(first - rest, px(20.), "it starts 20px low");
+    assert!(mid < first && mid > rest, "{first:?} {mid:?} {rest:?}");
+    assert_eq!(at(cx, 100), rest);
+    cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
+        .unwrap();
+    settle(cx, &fx);
 }

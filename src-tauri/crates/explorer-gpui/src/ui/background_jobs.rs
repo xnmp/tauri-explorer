@@ -241,6 +241,12 @@ pub fn dismiss(ws: &mut WorkspaceView, job: &JobRef, cx: &mut Context<WorkspaceV
             cx.notify();
         }
         JobRef::Native(key) => control(ws, key.clone(), Control::Dismiss, cx),
+        JobRef::File(id) => {
+            cx.global_mut::<crate::ui::app_state::AppState>()
+                .jobs
+                .clear(*id);
+            cx.refresh_windows();
+        }
     }
 }
 

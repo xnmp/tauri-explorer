@@ -767,7 +767,7 @@ impl FileMenu {
                     .anchor(own)
                     .offset(point(px(0.), tk.px(m.padding) * dy))
                     .snap_to_window_with_margin(px(8.))
-                    .child(
+                    .child(crate::ui::motion::reveal(
                         div()
                             .id(SharedString::from(id))
                             .test_support()
@@ -801,7 +801,10 @@ impl FileMenu {
                             .line_height(relative(m.line_height))
                             .text_color(tk.c(|t| t.text_primary))
                             .children(rows),
-                    ),
+                        // `.submenu` takes the same `menuReveal`.
+                        ("context-submenu-reveal", row),
+                        tk.px(crate::ui::motion::MENU_DROP),
+                    )),
             )
             .with_priority(1)
             .into_any_element(),
@@ -1049,7 +1052,7 @@ impl Render for FileMenu {
         let m = self.style.metrics();
         let columns = self.style == MenuStyle::Columns;
         let chrome = self.style.chrome(&tk);
-        div()
+        let menu = div()
             .id(if columns { "column-menu" } else { "popup-menu" })
             .test_support()
             .on_prepaint({
@@ -1130,7 +1133,15 @@ impl Render for FileMenu {
             .when_some(
                 self.submenu_element(window.viewport_size(), &tk, cx),
                 |d, sub| d.child(sub),
-            )
+            );
+        // `ContextMenu.svelte`'s `menuReveal` (AUD-7); the other menus
+        // appear at once.
+        if self.style == MenuStyle::Context {
+            let key = ("context-menu-reveal", cx.entity_id().as_u64() as usize);
+            crate::ui::motion::reveal(menu, key, tk.px(crate::ui::motion::MENU_DROP))
+        } else {
+            menu.into_any_element()
+        }
     }
 }
 

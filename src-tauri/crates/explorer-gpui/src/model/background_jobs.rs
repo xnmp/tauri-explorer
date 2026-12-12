@@ -64,6 +64,8 @@ pub struct ControlState {
 pub enum JobRef {
     BuiltIn(ImageKind, u64),
     Native(String),
+    /// A copy, move, delete or archive job (`model::jobs`).
+    File(u64),
 }
 
 /// A toast the store asks the window to show.
@@ -425,6 +427,7 @@ impl BackgroundJobs {
             JobRef::Native(key) => {
                 Self::timing_of_native(self.native.jobs.iter().find(|r| r.job_key == *key)?)
             }
+            JobRef::File(_) => return None,
         };
         Some(native_jobs::progress(&timing, &self.history(), now_ms))
     }
@@ -448,6 +451,8 @@ pub struct Row {
     pub job: JobRef,
     /// The id the WebView's `data-job-id` carries.
     pub job_id: u64,
+    /// A file job's `.operation-type` before its name ("Copying").
+    pub verb: Option<&'static str>,
     pub label: String,
     pub detail: String,
     pub icon: RowIcon,
@@ -511,6 +516,7 @@ impl BackgroundJobs {
             Row {
                 job: JobRef::BuiltIn(j.kind, j.job_id),
                 job_id: j.job_id,
+                verb: None,
                 label: j.label.clone(),
                 detail: j.request.detail(),
                 icon,
@@ -557,6 +563,7 @@ impl BackgroundJobs {
             Row {
                 job: JobRef::Native(r.job_key.clone()),
                 job_id: r.job_id,
+                verb: None,
                 label: r.label.clone(),
                 detail: String::new(),
                 icon: match r.state {

@@ -20,6 +20,11 @@ pub const PEEK_WATCH_CAP: usize = 16;
 /// A slow peek listing shows "Loading…" only after this long (#1509), and
 /// so does a pane reading its next folder (`FileList.svelte`).
 pub const LOADING_DELAY: Duration = Duration::from_millis(150);
+/// A pane drawn from its folder cache keeps that listing while the read
+/// reconciles it, and shows "Loading..." only once the read counts as
+/// stuck: the WebView's `SLOW_LOAD_THRESHOLD_MS` (`load-diagnostics.ts`).
+/// A slow but live read never flashes the spinner over a revisit.
+pub const STUCK_LOAD: Duration = Duration::from_secs(5);
 /// The caret-less double-click notice repeats at most this often (#1307).
 pub const NOTICE_COOLDOWN: Duration = Duration::from_secs(60);
 /// Levels below a top-level folder the filter searches (#1510).

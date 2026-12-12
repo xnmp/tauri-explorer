@@ -81,6 +81,23 @@ fn fixture(
     fx
 }
 
+/// Quick Open's walk runs on a worker thread, off the test clock: wait for
+/// its final snapshot, not for a pause, or a loaded machine asserts on a
+/// partial index.
+fn await_quick_open(cx: &mut TestAppContext, fx: &Fixture) {
+    settle(cx, fx);
+    for _ in 0..4000 {
+        let searching = cx.read_entity(&fx.ws, |ws, cx| {
+            ws.picker().is_some_and(|p| p.read(cx).searching)
+        });
+        if !searching {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        settle(cx, fx);
+    }
+}
+
 fn settle(cx: &mut TestAppContext, fx: &Fixture) {
     common::settle(cx, fx.handle, 3);
 }
@@ -1398,20 +1415,7 @@ fn quick_open_debug_lines_scale_with_the_zoom_unrounded(cx: &mut TestAppContext)
         run(cx, &fx, CommandId::QuickOpen);
         cx.simulate_input(fx.handle, "o");
         cx.executor().advance_clock(Duration::from_millis(400));
-        settle(cx, &fx);
-        // The walk runs on a worker thread, off the test clock: wait for
-        // its final snapshot, not for a pause, or a loaded machine ranks a
-        // partial index.
-        for _ in 0..4000 {
-            let searching = cx.read_entity(&fx.ws, |ws, cx| {
-                ws.picker().is_some_and(|p| p.read(cx).searching)
-            });
-            if !searching {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-            settle(cx, &fx);
-        }
+        await_quick_open(cx, &fx);
         let lines = debug_lines(cx, &fx, "quick-open-debug-0".into());
         assert!(lines.len() >= 2, "{zoom}%: {lines:?}");
         widths.push(lines);
@@ -2690,9 +2694,8 @@ fn clear_recent_files_empties_quick_open_and_shows_the_hint(cx: &mut TestAppCont
     assert!(same(colour, c(t.text_tertiary)), "the hint: {colour:?}");
     // A settled query with no match is a result, in the secondary colour.
     cx.simulate_input(fx.handle, "zqxjvk");
-    settle(cx, &fx);
     cx.executor().advance_clock(Duration::from_secs(1));
-    settle(cx, &fx);
+    await_quick_open(cx, &fx);
     let none = "No matching files found";
     assert_eq!(texts_of(cx, &fx, "picker-empty"), [none]);
     let (text, colour) = empty_paint(cx).expect("drawn");

@@ -52,6 +52,7 @@ use gpui_kit::base::TestTextExt as _;
 
 mod bin;
 mod columns;
+mod drag_ghost;
 mod edit_field;
 mod git;
 mod list;
@@ -340,27 +341,6 @@ impl EntryDrag {
             client,
             source,
         }
-    }
-}
-
-pub(super) struct DragGhost(pub(super) String);
-impl Render for DragGhost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tk = Tokens::get(cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded(px(6.))
-            .bg(tk.c(|t| t.accent))
-            .text_color(tk.c(|t| t.text_on_accent))
-            // The drag view is a root of its own, outside the workspace's
-            // text style: the body's face, line and tracking, as the
-            // WebView's drag image (a node under `body`) has them.
-            .font_family(crate::ui::theme::UI_FONT)
-            .line_height(relative(1.5))
-            .letter_spacing(tk.body_tracking())
-            .text_size(tk.text_px(12.))
-            .child(self.0.clone())
     }
 }
 
@@ -3776,9 +3756,37 @@ impl PaneView {
             .map(|p| p.parent)
     }
 
+    /// The dragged entry's picture as this view draws it (`[data-drag-icon]`):
+    /// Tiles' icon square, or a row's icon box with its glyph, and the
+    /// thumbnail shown there.
+    fn drag_picture(&self, pos: usize, texts: &RowTexts) -> drag_ghost::GhostPicture {
+        let (box_size, glyph, thumb) = if self.state.view == ViewMode::Tiles {
+            let layout = self.state.tile_layout;
+            let thumb = crate::domain::thumbnails::wants_thumbnail(&texts.name, texts.is_dir)
+                .then_some(layout.tile);
+            (layout.icon(), layout.icon(), thumb)
+        } else {
+            let m = self.state.row_metrics;
+            let thumb = (m.thumbnails
+                && crate::domain::row_thumbnails::wants_thumbnail(&texts.name, texts.is_dir))
+            .then_some(crate::domain::row_thumbnails::ROW_THUMBNAIL_TILE);
+            (m.icon_box, m.icon_glyph, thumb)
+        };
+        drag_ghost::GhostPicture {
+            name: texts.name.clone(),
+            is_dir: texts.is_dir,
+            is_git: texts.is_git,
+            is_symlink: texts.is_symlink,
+            box_size,
+            glyph,
+            thumb: thumb.and_then(|size| self.thumb_key(pos, texts, size)),
+        }
+    }
+
     fn row_shell(
         &self,
         pos: usize,
+        texts: &RowTexts,
         selected: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
@@ -3789,11 +3797,8 @@ impl PaneView {
         } else {
             vec![native(&path)]
         };
-        let ghost = if drag_paths.len() == 1 {
-            wire::display(paths::basename(&path))
-        } else {
-            format!("{} items", drag_paths.len())
-        };
+        let name = wire::display(paths::basename(&path));
+        let picture = self.drag_picture(pos, texts);
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
         let (left, right, hovered, clicked) =
             (path.clone(), path.clone(), path.clone(), path.clone());
@@ -3841,9 +3846,10 @@ impl PaneView {
                         miller: false,
                     },
                 ),
-                move |d: &EntryDrag, _, _, cx| {
+                move |d: &EntryDrag, pointer, _, cx| {
                     crate::ui::mutations::drag_started(d, cx);
-                    cx.new(|_| DragGhost(ghost.clone()))
+                    let picture = Some(picture.clone());
+                    cx.new(|_| drag_ghost::DragGhost::new(d.paths.len(), &name, picture, pointer))
                 },
             )
             .external_drag_payload::<EntryDrag>(|d, _, _| {
@@ -4160,7 +4166,7 @@ impl PaneView {
                     Vec::new()
                 };
                 let row = self
-                    .row_shell(pos, selected, &tk, cx)
+                    .row_shell(pos, &texts, selected, &tk, cx)
                     // `.file-item`: the whole list width, `row_h` (32px, 28px
                     // Ledger, 22px Compact, 58px with row thumbnails).
                     .w_full()

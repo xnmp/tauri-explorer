@@ -526,6 +526,17 @@ impl PaneView {
         );
         let hover = tk.c(|t| t.hover);
         let ghost = entry.name.clone();
+        // `.col-icon`: the folder glyph, 16px (drawn below as the column
+        // draws it).
+        let picture = super::drag_ghost::GhostPicture {
+            name: entry.name.clone(),
+            is_dir: true,
+            is_git: false,
+            is_symlink: false,
+            box_size: 16.,
+            glyph: 16.,
+            thumb: None,
+        };
         let target = entry.path.clone();
         let focus = self.miller.entry_focus(&entry.path, cx);
         // `:focus-visible`'s 2px focus-stroke outline, 2px inset.
@@ -672,9 +683,12 @@ impl PaneView {
                         miller: true,
                     },
                 ),
-                move |d: &EntryDrag, _, _, cx| {
+                move |d: &EntryDrag, pointer, _, cx| {
                     crate::ui::mutations::drag_started(d, cx);
-                    cx.new(|_| super::DragGhost(ghost.clone()))
+                    let picture = Some(picture.clone());
+                    cx.new(|_| {
+                        super::drag_ghost::DragGhost::new(d.paths.len(), &ghost, picture, pointer)
+                    })
                 },
             )
             .external_drag_payload::<EntryDrag>(|d, _, _| {

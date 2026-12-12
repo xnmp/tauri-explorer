@@ -196,9 +196,9 @@ pub fn glyph(name: &'static str, color: Rgba) -> Artwork {
 }
 
 /// Single-colour glyphs copied from the WebView's inline SVGs (16-unit
-/// boxes unless noted): sidebar rows (`FilesSidebarView.svelte`), section
-/// chevrons, and the title bar's window controls (`TitleBar.svelte`, 10-unit
-/// boxes).
+/// boxes unless noted): sidebar rows (`FilesSidebarView.svelte`) and the
+/// title bar's window controls (`TitleBar.svelte`, 10-unit boxes). Section
+/// chevrons turn, so they are `svg()`s (`ui::motion::chevron`).
 pub fn glyph_svg(name: &str) -> Option<&'static str> {
     Some(match name {
         // `DeleteDialog.svelte`'s `.dialog-icon` (32-unit box).
@@ -247,9 +247,6 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         "recent-folder" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M2 5C2 4.44772 2.44772 4 3 4H5.58579C5.851 4 6.10536 4.10536 6.29289 4.29289L7 5H13C13.5523 5 14 5.44772 14 6V12C14 12.5523 13.5523 13 13 13H3C2.44772 13 2 12.5523 2 12V5Z" fill="currentColor" opacity="0.7"/></svg>"#
         }
-        "chevron" => {
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 3L7 6L4 9" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
-        }
         // `FilterBar.svelte`'s `.filter-clear` cross (12-unit box, 1.5
         // stroke; the kit's X is a 24-unit Lucide glyph whose 2px stroke
         // drew 1px at 12px, dimmer than the WebView's, KIT-A-R5).
@@ -259,9 +256,6 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
         // A textarea's vertical resizer (the SCM message box's grip).
         "resize-grip" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M9 3L3 9M9 6.5L6.5 9" stroke="currentColor" stroke-width="1" stroke-linecap="round"/></svg>"#
-        }
-        "chevron-down" => {
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4L6 7L9 4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
         // `TabIcon.svelte`: the branch glyph and the plain tab folder.
         "git-branch" => {

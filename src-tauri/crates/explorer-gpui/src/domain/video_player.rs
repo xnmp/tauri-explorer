@@ -335,30 +335,7 @@ pub const FAILED_STAGE_MIN_HEIGHT: f32 = 96.0;
 /// `.volume-popup { transition: opacity 120ms ease-out }`, in seconds.
 pub const POPUP_FADE: f64 = 0.120;
 
-/// CSS `ease-out` (`cubic-bezier(0, 0, 0.58, 1)`) at progress `t`.
-pub fn ease_out(t: f32) -> f32 {
-    if !t.is_finite() || t >= 1.0 {
-        return 1.0;
-    }
-    if t <= 0.0 {
-        return 0.0;
-    }
-    let bezier = |p1: f32, p2: f32, s: f32| {
-        let r = 1.0 - s;
-        3.0 * r * r * s * p1 + 3.0 * r * s * s * p2 + s * s * s
-    };
-    // x(s) rises monotonically: bisect for the s where it reaches t.
-    let (mut lo, mut hi) = (0.0f32, 1.0f32);
-    for _ in 0..32 {
-        let mid = (lo + hi) / 2.0;
-        if bezier(0.0, 0.58, mid) < t {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    bezier(0.0, 1.0, (lo + hi) / 2.0)
-}
+use super::easing::ease_out;
 
 /// The popup's opacity transition: toward open (1) or closed (0), from
 /// the opacity it had when the wanted state last changed. A reversal
@@ -1037,23 +1014,6 @@ mod tests {
         assert_eq!(open.position(100.0, 0.0), 100.0);
         assert!(!open.at_end(100.0, 0.0));
         assert!(due(1.0, 1.0) && due(0.5, 1.0) && !due(1.1, 1.0));
-    }
-
-    #[test]
-    fn ease_out_is_css_ease_out() {
-        assert_eq!(ease_out(0.0), 0.0);
-        assert!((ease_out(1.0) - 1.0).abs() < 1e-5);
-        // cubic-bezier(0, 0, 0.58, 1) at x = 0.5 is about 0.69: ahead of
-        // linear, as ease-out is.
-        assert!((ease_out(0.5) - 0.69).abs() < 0.02, "{}", ease_out(0.5));
-        let mut last = 0.0;
-        for i in 1..=20 {
-            let y = ease_out(i as f32 / 20.0);
-            assert!(y >= last, "monotonic");
-            last = y;
-        }
-        assert_eq!(ease_out(f32::NAN), ease_out(1.0));
-        assert_eq!(ease_out(-3.0), 0.0);
     }
 
     #[test]

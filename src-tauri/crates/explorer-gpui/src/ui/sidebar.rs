@@ -448,12 +448,12 @@ pub fn render(
                                     }
                                     cx.notify();
                                 }))
-                                .child(artwork_image(
-                                    glyph(
-                                        if expanded { "chevron-down" } else { "chevron" },
-                                        tk.t.text_tertiary,
-                                    ),
-                                    f32::from(tk.px(12.)),
+                                .child(crate::ui::motion::chevron(
+                                    "side-chevron",
+                                    expanded,
+                                    tk.px(12.),
+                                    1.25,
+                                    tertiary,
                                 ))
                                 .child({
                                     let upper = title.to_uppercase();

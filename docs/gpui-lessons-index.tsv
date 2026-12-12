@@ -1271,7 +1271,7 @@ C:550d44706	commit	fix: eliminate tab content flash by seeding new explorer with
 C:04af5c23a	commit	fix: remove slow-click-to-rename behavior	duplicate of 04b784b31	slow click,rename	DUP	-	-	selection
 C:fcb04e08a	commit	fix: folder preview reactively filters hidden files	duplicate of d51932385	preview,hidden	DUP	-	-	preview
 C:b56f27659	commit	fix: arrow select-first now works with miller view enabled	duplicate of 6e7012013	arrow,miller	DUP	-	-	miller-columns
-C:b8157490a	commit	fix: prevent tab flash on mount and add close animation (#fix/tab-open-flash)	CSS animation on tab mount	tab flash,close animation	N/A-WEBVIEW	-	-	tabs-panes
+C:b8157490a	commit	fix: prevent tab flash on mount and add close animation (#fix/tab-open-flash)	CSS animation on tab mount	tab flash,close animation	RULE	HONOURED-TESTED	-	tabs-panes
 C:e9f3c12f1	commit	fix: any arrow key selects first item when nothing selected (#fix/arrow-select-first)	arrow with no cursor selects row 0	arrow,nothing selected,first item	RULE	HONOURED-TESTED	-	keyboard-focus
 C:5a6d6a2ad	commit	fix: folder preview respects hidden files setting (#fix/folder-preview-hidden)	duplicate of d51932385	preview,hidden	DUP	-	-	preview
 C:8c847ab91	commit	fix: limit preview to 200 lines and skip highlighting large files (#fix/preview-line-limit)	preview line cap	preview,200 lines,large file	RULE	HONOURED-TESTED	-	preview

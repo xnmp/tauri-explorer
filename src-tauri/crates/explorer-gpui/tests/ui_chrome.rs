@@ -606,6 +606,61 @@ fn dragging_a_split_divider_resizes_the_panes_and_saves_the_ratio(cx: &mut TestA
     assert!((f32::from(a3.size.width) - f32::from(a2.size.width)).abs() < 1.0);
 }
 
+/// AUD-7b (`ExplorerPane.svelte:481-506`): a split pane taking the focus
+/// fades from the inactive pane's 0.7 opacity to whole over 80ms
+/// (`--transition-fast`), from where it stood; the pane it leaves fades
+/// down the same way.
+#[gpui_kit::test]
+fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    run(cx, &fx, CommandId::SplitRight);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    // The painted alpha of each pane frame's own fill, `ms` later.
+    let fills = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let scale = w.scale_factor();
+            let quads = w.painted_quads();
+            ["pane-frame-1", "pane-frame-2"].map(|id| {
+                let own = w.find(id).bounds();
+                quads
+                    .iter()
+                    .find(|q| {
+                        (q.bounds.origin.x.0 / scale - f32::from(own.origin.x)).abs() < 0.5
+                            && (q.bounds.origin.y.0 / scale - f32::from(own.origin.y)).abs() < 0.5
+                            && (q.bounds.size.width.0 / scale - f32::from(own.size.width)).abs()
+                                < 0.5
+                    })
+                    .and_then(|q| q.background.as_solid())
+                    .map(|c| c.a)
+                    .expect("the pane's own fill")
+            })
+        })
+        .unwrap()
+    };
+    let [inactive, active] = fills(cx, 0);
+    assert!(
+        (inactive / active - 0.7).abs() < 0.01,
+        "{inactive} {active}"
+    );
+    run(cx, &fx, CommandId::FocusNextPane);
+    let start = fills(cx, 0);
+    let [rising, falling] = fills(cx, 40);
+    let end = fills(cx, 200);
+    assert_eq!(start, [inactive, active], "it starts where it stood");
+    assert!(
+        rising > inactive && rising < active,
+        "pane 1 fading up: {rising}"
+    );
+    assert!(
+        falling > inactive && falling < active,
+        "pane 2 fading down: {falling}"
+    );
+    assert_eq!(end, [active, inactive], "settled");
+}
+
 /// Leaving the window mid-drag drops the drag: the ratio stays where it
 /// was and the release commits nothing (`window blur cancels a queued
 /// resize`).
@@ -2784,5 +2839,56 @@ fn text_takes_the_webviews_letter_spacing(cx: &mut TestAppContext) {
     assert!(
         (text - wide).abs() <= 1.0,
         "the pill's text is {text}px; 0.04em gives {wide} (none: {plain})"
+    );
+}
+
+/// `ExplorerPane.svelte:490`: clicking a hovered inactive split pane rises
+/// from its hover opacity (0.9), as a CSS transition starts from the
+/// computed value; it never dips back to the resting 0.7 first.
+#[gpui_kit::test]
+fn clicking_a_hovered_inactive_pane_does_not_dip(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    run(cx, &fx, CommandId::SplitRight);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let fills = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let scale = w.scale_factor();
+            let quads = w.painted_quads();
+            ["pane-frame-1", "pane-frame-2"].map(|id| {
+                let own = w.find(id).bounds();
+                quads
+                    .iter()
+                    .find(|q| {
+                        (q.bounds.origin.x.0 / scale - f32::from(own.origin.x)).abs() < 0.5
+                            && (q.bounds.origin.y.0 / scale - f32::from(own.origin.y)).abs() < 0.5
+                            && (q.bounds.size.width.0 / scale - f32::from(own.size.width)).abs()
+                                < 0.5
+                    })
+                    .and_then(|q| q.background.as_solid())
+                    .map(|c| c.a)
+                    .expect("the pane's own fill")
+            })
+        })
+        .unwrap()
+    };
+    let [_, active] = fills(cx, 0);
+    cx.update_window(fx.handle, |_, w, cx| w.hover("pane-frame-1", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let [hovered, _] = fills(cx, 0);
+    cx.update_window(fx.handle, |_, w, cx| w.click("pane-frame-1", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let seq: Vec<f32> = [0u64, 16, 16, 16, 16, 100]
+        .into_iter()
+        .map(|ms| fills(cx, ms)[0] / active)
+        .collect();
+    assert!(
+        seq.iter().all(|a| *a >= hovered / active - 0.01),
+        "dipped below hover opacity {:.3}: {seq:?}",
+        hovered / active
     );
 }

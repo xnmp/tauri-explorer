@@ -6496,6 +6496,61 @@ fn the_empty_state_fades_in(cx: &mut TestAppContext) {
     );
 }
 
+/// The turn, in degrees, of the one-colour sprites (`svg()` glyphs) painted
+/// inside `id` this frame, after moving the clock on `ms`.
+fn sprite_turns(cx: &mut TestAppContext, fx: &Fixture, id: &'static str, ms: u64) -> Vec<f32> {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        let own = w.find(id).bounds();
+        let scale = w.scale_factor();
+        w.painted_monochrome_sprites()
+            .into_iter()
+            .filter(|s| {
+                let c = s.bounds.center();
+                own.contains(&gpui_kit::point(px(c.x.0 / scale), px(c.y.0 / scale)))
+            })
+            .map(|s| {
+                let m = s.transformation.rotation_scale;
+                m[1][0].atan2(m[0][0]).to_degrees()
+            })
+            .collect()
+    })
+    .unwrap()
+}
+
+/// AUD-7b (`FilesSidebarView.svelte:639-646`): a section header's chevron
+/// points down while open and turns to point right over 80ms
+/// (`--transition-fast`) as the section folds; it does not turn when first
+/// drawn, and under reduced motion it turns at once.
+#[gpui_kit::test]
+fn a_section_chevron_turns_as_its_section_folds(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let header = "side-header-Bookmarks";
+    let open = sprite_turns(cx, &fx, header, 0);
+    assert_eq!(open.len(), 1, "one chevron: {open:?}");
+    assert!((open[0] - 90.).abs() < 0.5, "open points down: {open:?}");
+    with_window(cx, &fx, |w, cx| w.click(header, cx));
+    let start = sprite_turns(cx, &fx, header, 0)[0];
+    let mid = sprite_turns(cx, &fx, header, 40)[0];
+    let end = sprite_turns(cx, &fx, header, 200)[0];
+    assert!(
+        (start - 90.).abs() < 0.5,
+        "it starts where it stood: {start}"
+    );
+    assert!(mid > 3. && mid < 45., "on its way, eased: {mid}");
+    assert!(end.abs() < 0.5, "folded points right: {end}");
+    cx.update(|cx| cx.set_reduce_motion(true));
+    with_window(cx, &fx, |w, cx| w.click(header, cx));
+    let snapped = sprite_turns(cx, &fx, header, 0)[0];
+    assert!(
+        (snapped - 90.).abs() < 0.5,
+        "reduced motion: at once: {snapped}"
+    );
+}
+
 /// AUD-7 (`FilterBar.svelte:139,158`, `filterIn`): Ctrl+F's pill fades in
 /// over 150 ms.
 #[gpui_kit::test]

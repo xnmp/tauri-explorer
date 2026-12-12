@@ -90,6 +90,11 @@ pub(super) struct TabStrip {
     drawn: Option<Vec<u64>>,
     /// Redraws every frame while a tab slides.
     slide_ticker: Option<Task<()>>,
+    /// Each tab as the strip last drew it (label, width): a closed one
+    /// shrinks out from that.
+    shown: Vec<(u64, TabLabel, f32)>,
+    /// Closed tabs shrinking out (`domain::tab_slide::shrink`).
+    closing: Vec<Closing>,
     /// Each tab's box as last painted, unlifted: the tab a file drag is
     /// over lifts, which moves its box, so `drag_over` cannot draw it, and
     /// its hitbox no longer covers its bottom edge, so the strip takes the
@@ -150,8 +155,8 @@ struct RevealKey {
 struct Geometry {
     layout: StripLayout,
     search: bool,
-    /// The tab viewport's width.
-    view: f32,
+    /// The tab viewport's widest: the strip's room after the buttons.
+    room: f32,
     /// Padding after the last tab inside the scroller.
     trail: f32,
     arrows: bool,
@@ -164,8 +169,13 @@ impl Geometry {
         self.lead + self.layout.total_width + self.trail
     }
 
+    /// The tab viewport's width.
+    fn view(&self) -> f32 {
+        self.content().min(self.room)
+    }
+
     fn max_scroll(&self) -> f32 {
-        (self.content() - self.view).max(0.)
+        (self.content() - self.view()).max(0.)
     }
 
     /// How far the scroller overhangs the buttons after it, unseen by the
@@ -191,8 +201,19 @@ impl Geometry {
     }
 }
 
+/// A closed tab shrinking out of the strip, at its place among the tabs
+/// left (`index`), from when it closed.
+struct Closing {
+    id: u64,
+    index: usize,
+    label: TabLabel,
+    width: f32,
+    at: std::time::Instant,
+}
+
 /// A tab's label: inside a repository, its root and the folder; otherwise
 /// the (disambiguated) folder name.
+#[derive(Clone)]
 enum TabLabel {
     Git(titlebar::GitTabLabel),
     Plain {
@@ -268,8 +289,9 @@ impl WorkspaceView {
     }
 
     /// Each tab's eased slide-in progress this frame (1 when settled):
-    /// tabs that appeared since the last frame start sliding, unless the
-    /// user reduces motion, and a ticker redraws until every slide ends.
+    /// tabs that appeared since the last frame start sliding and tabs that
+    /// left start shrinking out, unless the user reduces motion, and a
+    /// ticker redraws until every slide ends.
     fn step_slides(&mut self, cx: &mut Context<Self>) -> Vec<f32> {
         let now = cx.background_executor().now();
         let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
@@ -278,6 +300,20 @@ impl WorkspaceView {
         if let Some(drawn) = strip.drawn.as_ref().filter(|_| animate) {
             let new = ids.iter().filter(|id| !drawn.contains(id));
             strip.slides.extend(new.map(|id| (*id, now)));
+            for (pos, gone) in drawn.iter().enumerate() {
+                if ids.contains(gone) {
+                    continue;
+                }
+                if let Some((_, label, width)) = strip.shown.iter().find(|(s, ..)| s == gone) {
+                    strip.closing.push(Closing {
+                        id: *gone,
+                        index: drawn[..pos].iter().filter(|d| ids.contains(d)).count(),
+                        label: label.clone(),
+                        width: *width,
+                        at: now,
+                    });
+                }
+            }
         }
         strip.drawn = Some(ids.clone());
         let running = |at: &std::time::Instant| {
@@ -286,7 +322,10 @@ impl WorkspaceView {
         strip
             .slides
             .retain(|(id, at)| ids.contains(id) && running(at));
-        if strip.slides.is_empty() {
+        strip
+            .closing
+            .retain(|c| animate && now.saturating_duration_since(c.at) < tab_slide::SLIDE_OUT);
+        if strip.slides.is_empty() && strip.closing.is_empty() {
             strip.slide_ticker = None;
         } else if strip.slide_ticker.is_none() {
             strip.slide_ticker = Some(cx.spawn(async move |this, cx| loop {
@@ -295,10 +334,16 @@ impl WorkspaceView {
                     .update(cx, |this, cx| {
                         cx.notify();
                         let now = cx.background_executor().now();
+                        let since = |at: &std::time::Instant| now.saturating_duration_since(*at);
                         this.tabs
                             .slides
                             .iter()
-                            .any(|(_, at)| now.saturating_duration_since(*at) < tab_slide::SLIDE_IN)
+                            .any(|(_, at)| since(at) < tab_slide::SLIDE_IN)
+                            || this
+                                .tabs
+                                .closing
+                                .iter()
+                                .any(|c| since(&c.at) < tab_slide::SLIDE_OUT)
                     })
                     .unwrap_or(false);
                 if !more {
@@ -353,11 +398,10 @@ impl WorkspaceView {
         };
         let layout = tab_strip::layout(count, space, minimum);
         let trail = if layout.overflowing { TAB_BLEED } else { 0. };
-        let room = (room - if search { SEARCH_WIDTH } else { 0. }).max(0.);
         Geometry {
             layout,
             search,
-            view: (lead + layout.total_width + trail).min(room),
+            room: (room - if search { SEARCH_WIDTH } else { 0. }).max(0.),
             trail,
             arrows: layout.overflowing && space >= 240.,
             lead,
@@ -385,7 +429,7 @@ impl WorkspaceView {
                 geometry.layout.inactive_width.round() as i32,
                 geometry.layout.total_width.round() as i32,
             ),
-            view: geometry.view.round() as i32,
+            view: geometry.view().round() as i32,
         };
         if self.tabs.revealed.replace(Some(key)) == Some(key) {
             return;
@@ -394,7 +438,7 @@ impl WorkspaceView {
             &geometry.layout,
             active,
             self.strip_scroll(scale),
-            geometry.view,
+            geometry.view(),
             geometry.reveal_room(),
             geometry.lead,
             geometry.trail,
@@ -421,7 +465,7 @@ impl WorkspaceView {
     fn scroll_tabs(&mut self, direction: f32, cx: &mut Context<Self>) {
         let scale = Tokens::get(cx).scale;
         let g = self.strip_geometry(scale);
-        let step = (g.view * 0.8).max(120.);
+        let step = (g.view() * 0.8).max(120.);
         self.set_strip_scroll(self.strip_scroll(scale) + direction * step, &g, scale);
         cx.notify();
     }
@@ -660,7 +704,7 @@ impl WorkspaceView {
             return false;
         }
         let speed =
-            tab_strip::edge_scroll_speed(f32::from(pointer.x - view.left()) / scale, g.view);
+            tab_strip::edge_scroll_speed(f32::from(pointer.x - view.left()) / scale, g.view());
         if speed == 0. {
             return false;
         }
@@ -1166,6 +1210,7 @@ impl WorkspaceView {
             // A strip that appears again mounts with its tabs in place.
             self.tabs.drawn = None;
             self.tabs.slides.clear();
+            self.tabs.closing.clear();
             return None;
         }
         let slides = self.step_slides(cx);
@@ -1265,7 +1310,8 @@ impl WorkspaceView {
         self.tabs.drop_boxes.borrow_mut().clear();
         let lift = crate::ui::layout::len(tk, 1.);
         let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
-        let tabs: Vec<AnyElement> = labels
+        let mut shown = Vec::with_capacity(count);
+        let mut tabs: Vec<AnyElement> = labels
             .into_iter()
             .enumerate()
             .map(|(i, (label, path))| {
@@ -1274,6 +1320,7 @@ impl WorkspaceView {
                 let is_dragged = dragged == Some(i);
                 let slide = slides[i];
                 let width = tab_slide::grown_width(g.layout.width_of(i, active), selected, slide);
+                shown.push((ids[i], label.clone(), width));
                 // A separator sits on a tab's right edge, hidden beside the
                 // active tab and while tabs move (`default.css`).
                 let separator = show_separator
@@ -1295,19 +1342,11 @@ impl WorkspaceView {
                 if is_dragged {
                     ghost = Some((tab_icon(&label, selected, tk), label.text()));
                 }
-                div()
-                    .id(("tab", i))
-                    .test_support()
+                tab_face(("tab", i), tab_h, mono_font.clone(), tk)
                     .group("tab")
                     .relative()
                     .left(tk.px(shifts.get(i).copied().unwrap_or(0.)))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(tk.px(8.))
                     .w(tk.px(width))
-                    .h(tk.px(tab_h))
-                    .when_some(mono_font.clone(), |d, f| d.font_family(f))
                     // An icon-only tab keeps its icon where it was, and
                     // centres it only once too narrow for the padding.
                     .map(|d| {
@@ -1324,11 +1363,6 @@ impl WorkspaceView {
                         d.rounded_b(tk.px(bottom_radius.min(width / 2.)))
                     })
                     .when(active_accent_bar, |d| d.border_t(px(2.)))
-                    .text_size(tk.text_px(12.))
-                    // `.window-tab { font-size: 12px; letter-spacing:
-                    // -0.01em }` (`window-tab-bar.css`): -0.12px, not the
-                    // body's -0.14.
-                    .letter_spacing(tk.tracking(-0.01, 12.))
                     .map(|d| {
                         if selected {
                             // Under the raster seam the tab is a hole in
@@ -1439,12 +1473,7 @@ impl WorkspaceView {
                         MouseButton::Middle,
                         cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .opacity(if selected { 1.0 } else { 0.85 })
-                            .child(tab_icon(&label, selected, tk)),
-                    )
+                    .child(tab_icon_slot(&label, selected, tk))
                     .when(!icon_only, |d| {
                         let close = div()
                             .id(("tab-close", i))
@@ -1577,6 +1606,23 @@ impl WorkspaceView {
                     .into_any_element()
             })
             .collect();
+        self.tabs.shown = shown;
+        // Closed tabs shrink out where they stood; the controls after the
+        // strip ride in behind them.
+        let now = cx.background_executor().now();
+        let mut excess = 0.;
+        // Inserted last first, so ghosts sharing a place (Close Others)
+        // keep their order.
+        for c in self.tabs.closing.iter().rev() {
+            let t = tab_slide::shrink(now.saturating_duration_since(c.at));
+            // Its width and the strip's 1px gap before it (held until it
+            // leaves, as the WebView's outro element keeps it), in design
+            // pixels.
+            excess += c.width * t + 1. / tk.scale;
+            let ghost = closing_tab(c, t, tab_h, inactive_text, mono_font.clone(), tk);
+            tabs.insert(c.index.min(tabs.len()), ghost);
+        }
+        let deficit = deficit - excess;
 
         let scroll = self.strip_scroll(scale);
         let btn_h = tab_h.min(30.);
@@ -1661,7 +1707,10 @@ impl WorkspaceView {
                         .size_full(),
                 )
             })
-            .w(tk.px(g.view.min(g.content() - deficit) + g.overhang()))
+            // A strip that fits is exactly its tabs: sliding ones narrow it
+            // and closing ones widen it past its settled width, never past
+            // its room (a closing tab that made it overflow still clips).
+            .w(tk.px((g.content() - deficit).min(g.room) + g.overhang()))
             .mr(-tk.px(g.overhang()))
             .h_full()
             .child(
@@ -1965,6 +2014,65 @@ fn file_drop_target<E: Styled>(s: E, tk: &Tokens) -> E {
         ])
         .opacity(1.)
         .top(-crate::ui::layout::len(tk, 1.))
+}
+
+/// A closed tab shrinking out (`tabSlide`'s outro, `sized`): drawn
+/// unselected (`showUnselected`), `t` of its width and padding, its content
+/// fading first; it takes no input.
+fn closing_tab(
+    c: &Closing,
+    t: f32,
+    tab_h: f32,
+    text: Hsla,
+    mono: Option<SharedString>,
+    tk: &Tokens,
+) -> AnyElement {
+    tab_face(("tab-closing", c.id as usize), tab_h, mono, tk)
+        .w(tk.px(c.width * t))
+        .pl(tk.px(12. * t))
+        .pr(tk.px(5. * t))
+        .overflow_hidden()
+        .opacity(tab_slide::content_alpha(t))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(text)
+        .child(tab_icon_slot(&c.label, false, tk))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(c.label.text()),
+        )
+        .into_any_element()
+}
+
+/// A tab's box and type, shared by the tabs and the closing ghosts:
+/// `.window-tab { font-size: 12px; letter-spacing: -0.01em }`
+/// (`window-tab-bar.css`): -0.12px, not the body's -0.14.
+fn tab_face(
+    id: impl Into<ElementId>,
+    tab_h: f32,
+    mono: Option<SharedString>,
+    tk: &Tokens,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(tk.px(8.))
+        .h(tk.px(tab_h))
+        .when_some(mono, |d, f| d.font_family(f))
+        .text_size(tk.text_px(12.))
+        .letter_spacing(tk.tracking(-0.01, 12.))
+}
+
+fn tab_icon_slot(label: &TabLabel, selected: bool, tk: &Tokens) -> Div {
+    div()
+        .flex_none()
+        .opacity(if selected { 1.0 } else { 0.85 })
+        .child(tab_icon(label, selected, tk))
 }
 
 fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens) -> AnyElement {

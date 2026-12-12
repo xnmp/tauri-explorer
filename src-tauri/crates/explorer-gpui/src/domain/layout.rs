@@ -399,6 +399,26 @@ pub struct Panel {
     pub opacity: f32,
 }
 
+/// `a` to `b` at `t`, interpolated in premultiplied sRGB as CSS
+/// transitions do (a transparent end keeps the other's hue).
+pub fn mix_premultiplied(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let (aa, ba) = (a.3 as f32 / 255.0, b.3 as f32 / 255.0);
+    let alpha = aa + (ba - aa) * t;
+    let ch = |x: u8, y: u8| {
+        if alpha <= 0.0 {
+            return 0;
+        }
+        let p = x as f32 * aa + (y as f32 * ba - x as f32 * aa) * t;
+        (p / alpha).round().clamp(0.0, 255.0) as u8
+    };
+    Rgba(
+        ch(a.0, b.0),
+        ch(a.1, b.1),
+        ch(a.2, b.2),
+        (alpha * 255.0).round() as u8,
+    )
+}
+
 impl Panel {
     /// A child paints `body` inside the border, over the container's own
     /// fill: the card shows both, the border only the container's.
@@ -406,6 +426,84 @@ impl Panel {
         if body.3 > 0 {
             self.edge_fill = Some(self.fill);
             self.fill = over_any(body, self.fill);
+        }
+    }
+
+    /// The panel `t` (0..1) of the way from `self` to `to`, as a CSS
+    /// transition draws it (`ExplorerPane.svelte`'s border, box-shadow and
+    /// opacity): colours in premultiplied sRGB, lengths linearly, a missing
+    /// border or highlight as a transparent one and a shorter shadow list
+    /// padded with transparent zero shadows (CSS Backgrounds 3 § 7.1).
+    pub fn mix(&self, to: &Panel, t: f32) -> Panel {
+        let t = if t.is_finite() {
+            t.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let f = |a: f32, b: f32| a + (b - a) * t;
+        let clear = |c: Rgba| Rgba(c.0, c.1, c.2, 0);
+        let opt = |a: Option<Rgba>, b: Option<Rgba>| match (a, b) {
+            (None, None) => None,
+            (a, b) => {
+                let (a, b) = (
+                    a.unwrap_or(clear(b.unwrap())),
+                    b.unwrap_or(clear(a.unwrap())),
+                );
+                Some(mix_premultiplied(a, b, t))
+            }
+        };
+        let border = match (self.border, to.border) {
+            (None, None) => None,
+            (a, b) => {
+                let a = a.unwrap_or(Stroke {
+                    width: b.unwrap().width,
+                    color: clear(b.unwrap().color),
+                });
+                let b = b.unwrap_or(Stroke {
+                    width: a.width,
+                    color: clear(a.color),
+                });
+                Some(Stroke {
+                    width: f(a.width, b.width),
+                    color: mix_premultiplied(a.color, b.color, t),
+                })
+            }
+        };
+        let n = self.shadows.len().max(to.shadows.len());
+        let none = |like: &Shadow| Shadow {
+            inset: like.inset,
+            x: 0.0,
+            y: 0.0,
+            blur: 0.0,
+            spread: 0.0,
+            color: clear(like.color),
+        };
+        let shadows = (0..n)
+            .map(|i| {
+                let (a, b) = match (self.shadows.get(i), to.shadows.get(i)) {
+                    (Some(a), Some(b)) => (*a, *b),
+                    (Some(a), None) => (*a, none(a)),
+                    (None, Some(b)) => (none(b), *b),
+                    (None, None) => unreachable!("i < n"),
+                };
+                Shadow {
+                    inset: b.inset,
+                    x: f(a.x, b.x),
+                    y: f(a.y, b.y),
+                    blur: f(a.blur, b.blur),
+                    spread: f(a.spread, b.spread),
+                    color: mix_premultiplied(a.color, b.color, t),
+                }
+            })
+            .collect();
+        Panel {
+            fill: mix_premultiplied(self.fill, to.fill, t),
+            radius: f(self.radius, to.radius),
+            border,
+            shadows,
+            top_highlight: opt(self.top_highlight, to.top_highlight),
+            edge_fill: opt(self.edge_fill, to.edge_fill),
+            opacity: f(self.opacity, to.opacity),
         }
     }
 
@@ -2378,6 +2476,73 @@ impl LayoutTokens {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_panel_mixes_toward_another_as_a_css_transition_does() {
+        let edge = |c: Rgba| {
+            Some(Stroke {
+                width: 1.0,
+                color: c,
+            })
+        };
+        let glow = Shadow {
+            inset: false,
+            x: 0.0,
+            y: 0.0,
+            blur: 6.0,
+            spread: -2.0,
+            color: Rgba(0, 120, 212, 255),
+        };
+        let pane = Panel {
+            fill: Rgba(255, 255, 255, 255),
+            radius: 0.0,
+            border: edge(Rgba(0, 0, 0, 40)),
+            shadows: vec![],
+            top_highlight: None,
+            edge_fill: None,
+            opacity: 0.7,
+        };
+        let active = Panel {
+            border: edge(Rgba(0, 120, 212, 255)),
+            shadows: vec![glow],
+            opacity: 1.0,
+            ..pane.clone()
+        };
+        assert_eq!(
+            pane.mix(&active, 0.0),
+            Panel {
+                shadows: vec![Shadow {
+                    color: Rgba(0, 0, 0, 0),
+                    blur: 0.0,
+                    spread: 0.0,
+                    ..glow
+                }],
+                ..pane.clone()
+            }
+        );
+        assert_eq!(pane.mix(&active, 1.0), active);
+        let half = pane.mix(&active, 0.5);
+        assert!((half.opacity - 0.85).abs() < 1e-6);
+        assert_eq!(half.shadows[0].blur, 3.0);
+        assert_eq!(half.shadows[0].color, Rgba(0, 120, 212, 128));
+        // Premultiplied: the translucent black edge does not grey the accent.
+        let b = half.border.unwrap().color;
+        assert_eq!(b.3, 148);
+        assert!(b.2 > 170, "{b:?}");
+        // Out of range or malformed progress settles at an end.
+        assert_eq!(pane.mix(&active, 7.0), active);
+        assert_eq!(pane.mix(&active, f32::NAN), active);
+        // Two lone panes (no border either side) stay borderless.
+        let lone = Panel {
+            border: None,
+            ..pane.clone()
+        };
+        assert_eq!(lone.mix(&lone, 0.5).border, None);
+        assert_eq!(
+            mix_premultiplied(Rgba(0, 0, 0, 0), Rgba(10, 20, 30, 0), 0.5),
+            Rgba(0, 0, 0, 0)
+        );
+    }
+
     use super::*;
     use crate::domain::theme::ThemeCatalog;
 

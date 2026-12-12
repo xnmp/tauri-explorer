@@ -2740,57 +2740,73 @@ impl WorkspaceView {
             Node::Leaf(id) => {
                 let active = *id == self.model.active_pane();
                 let pane = self.panes[id].clone();
+                // A split pane's section stop and navigation bar head its
+                // box (`ExplorerPane.svelte`); a lone pane's head the pane
+                // column (see `render`).
+                let head = heads.remove(id).unwrap_or_default();
+                let column = head.nav.is_some();
+                let mut kids: Vec<AnyElement> = head.section.into_iter().collect();
+                match head.nav {
+                    Some(nav) => kids.extend([
+                        nav,
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .child(pane)
+                            .into_any_element(),
+                    ]),
+                    None => kids.push(pane.into_any_element()),
+                }
+                let frame = div()
+                    .id(SharedString::from(format!("pane-frame-{id}")))
+                    .test_support()
+                    .key_context(actions::PANE)
+                    .size_full()
+                    .relative()
+                    .overflow_hidden()
+                    .when(column, |d| d.flex().flex_col());
                 // `.explorer-pane`: a 1px border that only a split colours
                 // (the layout's split pane box: Default's accent or divider
                 // edge, Floating Islands' island). A lone pane's border is
                 // transparent and frames the navigation bar too, so the
                 // pane column draws it (see `render`) and the frame itself
                 // paints nothing.
-                let frame = div()
-                    .id(SharedString::from(format!("pane-frame-{id}")))
-                    .test_support()
-                    .key_context(actions::PANE)
-                    .size_full();
                 let frame = if split {
-                    let p = if active {
-                        &lt.split_active
-                    } else {
-                        &lt.split_pane
-                    };
+                    // Activation moves the border, glow and opacity between
+                    // the inactive and active boxes over `--transition-fast`.
+                    let (inactive, lit) = (lt.split_pane.clone(), lt.split_active.clone());
                     // `.explorer-pane.inactive:hover` lifts the faded pane
-                    // and its edge while the pointer is over it.
-                    let hover = (!active).then(|| {
-                        let h = &lt.split_hover;
-                        (h.opacity, h.border.map(|b| theme::hsla(b.color)))
-                    });
-                    layout::panel(frame, p, lt.app.color, tk)
-                        .when(p.opacity < 1.0, |d| d.opacity(p.opacity))
-                        .when_some(hover, |d, (opacity, edge)| {
-                            d.hover(move |s| {
-                                let s = s.opacity(opacity);
-                                match edge {
-                                    Some(c) => s.border_color(c),
-                                    None => s,
-                                }
-                            })
-                        })
+                    // and its edge while the pointer is over it. A click
+                    // makes the pane active under the pointer, and the
+                    // transition starts from the hovered value, so the lift
+                    // holds until the pane is lit rather than dipping first.
+                    let h = &lt.split_hover;
+                    let (lift, edge) = (h.opacity, h.border.map(|b| theme::hsla(b.color)));
+                    let (under, tk) = (lt.app.color, *tk);
+                    crate::ui::motion::transition(
+                        frame,
+                        SharedString::from(format!("pane-activation-{id}")),
+                        active,
+                        move |frame, t| {
+                            let p = inactive.mix(&lit, t);
+                            layout::panel(frame, &p, under, &tk)
+                                .when(p.opacity < 1.0, |d| d.opacity(p.opacity))
+                                .when(!active || t < 1.0, |d| {
+                                    d.hover(move |s| {
+                                        let s = s.opacity(lift.max(p.opacity));
+                                        match edge.filter(|_| !active) {
+                                            Some(c) => s.border_color(c),
+                                            None => s,
+                                        }
+                                    })
+                                })
+                                .children(kids)
+                        },
+                    )
+                    .into_any_element()
                 } else {
-                    frame
-                };
-                // A split pane's section stop and navigation bar head its
-                // box (`ExplorerPane.svelte`); a lone pane's head the pane
-                // column (see `render`).
-                let head = heads.remove(id).unwrap_or_default();
-                let frame = frame.relative().children(head.section);
-                let frame = match head.nav {
-                    Some(nav) => frame
-                        .overflow_hidden()
-                        .flex()
-                        .flex_col()
-                        .child(nav)
-                        .child(div().flex_1().min_h_0().min_w_0().child(pane))
-                        .into_any_element(),
-                    None => frame.overflow_hidden().child(pane).into_any_element(),
+                    frame.children(kids).into_any_element()
                 };
                 match head.ring {
                     Some(ring) => div()

@@ -1297,38 +1297,47 @@ pub(crate) fn dropdown<V: 'static>(
 
 /// `SettingToggle.svelte`: a 44×24 switch; off is the secondary control
 /// fill with an 18px secondary-text knob at the left, on is accent with an
-/// on-accent knob at the right.
+/// on-accent knob at the right. A flip slides the knob the 20px and blends
+/// the track's fill and stroke over `--transition-fast`; the knob's colour
+/// changes at once (only its `transform` transitions).
 pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
     let knob = SharedString::from(format!("{id}-knob"));
+    let (off_fill, off_stroke, _) = toggle_colors(false, &tk.t);
+    let (on_fill, on_stroke, _) = toggle_colors(true, &tk.t);
+    let blend =
+        |on: crate::domain::theme::Rgba, off, t: f32| crate::ui::theme::hsla(on.mix(off, t * 100.));
+    let travel = tk.px(20.);
     div()
         .id(id)
+        .relative()
         .flex_none()
         .w(tk.px(44.))
         .h(tk.px(24.))
         .flex()
         .items_center()
-        .px(tk.px(2.))
-        .rounded(tk.px(12.))
-        .border_1()
+        .px(tk.px(3.))
         .cursor_pointer()
-        .when(on, |d| {
-            d.justify_end()
-                .bg(tk.c(|t| t.accent))
-                .border_color(tk.c(|t| t.accent))
-        })
-        .when(!on, |d| {
-            let (fill, stroke, _) = toggle_colors(false, &tk.t);
-            d.bg(crate::ui::theme::hsla(fill))
-                .border_color(crate::ui::theme::hsla(stroke))
-        })
-        .child(
+        .child(crate::ui::motion::transition(
+            div().absolute().inset_0().rounded(tk.px(12.)).border_1(),
+            "toggle-track",
+            on,
+            move |track, t| {
+                track
+                    .bg(blend(on_fill, off_fill, t))
+                    .border_color(blend(on_stroke, off_stroke, t))
+            },
+        ))
+        .child(crate::ui::motion::transition(
             div()
                 .id(knob)
                 .test_support()
                 .size(tk.px(18.))
                 .rounded_full()
                 .bg(crate::ui::theme::hsla(toggle_colors(on, &tk.t).2)),
-        )
+            "toggle-knob",
+            on,
+            move |knob, t| knob.ml(travel * t),
+        ))
 }
 
 impl Render for SettingsView {

@@ -455,14 +455,22 @@ impl KeybindingsView {
                 _ => String::new(),
             };
             vec![
-                // `.recording-text`
-                div()
-                    .id(SharedString::from(format!("kb-status-{key}")))
-                    .test_support()
-                    .text_size(tk.text_px(12.))
-                    .text_color(accent)
-                    .child(status.clone().test_text(status))
-                    .into_any_element(),
+                // `.recording-text`, pulsing to half opacity and back each
+                // second (`pulse 1s ease-in-out infinite`).
+                crate::ui::motion::pulse(
+                    div()
+                        .id(SharedString::from(format!("kb-status-{key}")))
+                        .test_support()
+                        .text_size(tk.text_px(12.))
+                        .text_color(accent)
+                        .child(status.clone().test_text(status)),
+                    SharedString::from(format!("kb-pulse-{key}")),
+                    std::time::Duration::from_secs(1),
+                    std::time::Duration::ZERO,
+                    1.,
+                    0.5,
+                )
+                .into_any_element(),
                 small_button(SharedString::from(format!("kb-cancel-{key}")), "Cancel", tk)
                     .test_support()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))

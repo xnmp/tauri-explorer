@@ -3165,6 +3165,13 @@ impl App {
         self.active_drag.as_ref().and_then(|drag| drag.cursor_style)
     }
 
+    /// explorer-gpui patch: the active drag's payload, if it is a `T`, so a
+    /// view can draw feedback away from the hovered element (a hint in a
+    /// section's header) from the drag in flight.
+    pub fn active_drag_value<T: 'static>(&self) -> Option<&T> {
+        self.active_drag.as_ref()?.value.as_ref().downcast_ref::<T>()
+    }
+
     /// Stops active drag and clears any related effects.
     pub fn stop_active_drag(&mut self, window: &mut Window) -> bool {
         if self.active_drag.is_some() {

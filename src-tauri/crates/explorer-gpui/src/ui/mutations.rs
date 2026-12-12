@@ -107,11 +107,18 @@ pub fn pointer_released(cx: &mut App) {
 /// Whether OS-dropped `paths` are this app's own drag: the same paths as the
 /// drag in flight. Returns its origin window and ends the drag.
 pub fn claim_app_drag(paths: &[PathBuf], cx: &mut App) -> Option<ClientId> {
-    let drag = AppState::get(cx).app_drag.as_ref()?;
-    let same = drag.paths.len() == paths.len() && drag.paths.iter().all(|p| paths.contains(p));
-    let client = drag.client;
+    let client = AppState::get(cx).app_drag.as_ref()?.client;
+    let same = is_app_drag(paths, cx);
     drag_ended(cx);
     same.then_some(client)
+}
+
+/// Whether OS-dropped `paths` are this app's drag in flight, without
+/// ending it.
+pub fn is_app_drag(paths: &[PathBuf], cx: &App) -> bool {
+    AppState::get(cx).app_drag.as_ref().is_some_and(|drag| {
+        drag.paths.len() == paths.len() && drag.paths.iter().all(|p| paths.contains(p))
+    })
 }
 
 /// "Moved 2 items to alpha" for a transfer that created `created` items.

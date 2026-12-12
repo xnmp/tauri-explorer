@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, Sizable as _};
@@ -28,6 +29,7 @@ use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions;
 use crate::ui::app_state::AppState;
 use crate::ui::icons;
+use crate::ui::pane::{EntryDrag, PaneView, TrashDrag};
 use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
 use crate::ui::window_chrome;
@@ -53,6 +55,9 @@ const TITLE_FADE_HOVER: f32 = 34.;
 const FILLET: f32 = 14.;
 /// Edge scrolling's frame.
 const EDGE_FRAME: Duration = Duration::from_millis(16);
+
+/// A tab's index and its box as painted.
+type TabBox = (usize, Bounds<Pixels>);
 
 /// Tab strip state owned by the window.
 #[derive(Default)]
@@ -85,6 +90,9 @@ pub(super) struct TabStrip {
     drawn: Option<Vec<u64>>,
     /// Redraws every frame while a tab slides.
     slide_ticker: Option<Task<()>>,
+    /// Each tab's box as last painted, unlifted: the tab a file drag is
+    /// over lifts, which moves its box, so `drag_over` cannot draw it.
+    drop_boxes: Rc<std::cell::RefCell<Vec<TabBox>>>,
 }
 
 /// An open tab menu: its tab (by id), where the pointer was (window
@@ -1011,6 +1019,29 @@ impl WorkspaceView {
 
     // ── Rendering ────────────────────────────────────────────────────
 
+    /// Tab `i`'s active pane and its folder, where a drop on the tab goes
+    /// (`windowTabsManager.getTabPath`); the pane runs the transfer, so its
+    /// listing refreshes and its toast reports it.
+    fn tab_folder(&self, i: usize, cx: &App) -> Option<(Entity<PaneView>, String)> {
+        let pane = self.panes.get(&self.model.tabs().get(i)?.active)?.clone();
+        let path = pane.read(cx).state.path().to_string();
+        (!path.is_empty() && !crate::model::trash::is_location(&path)).then_some((pane, path))
+    }
+
+    /// The tab a file drag is over (`fileDropTargetTabId`), by the tabs'
+    /// last painted boxes.
+    fn file_drop_tab(&self, window: &Window, cx: &App) -> Option<usize> {
+        let boxes = std::mem::take(&mut *self.tabs.drop_boxes.borrow_mut());
+        let files = cx.active_drag_value::<EntryDrag>().is_some()
+            || cx.active_drag_value::<TrashDrag>().is_some()
+            || cx.active_drag_value::<ExternalPaths>().is_some();
+        let at = window.mouse_position();
+        boxes
+            .into_iter()
+            .find(|(_, b)| files && b.contains(&at))
+            .map(|(i, _)| i)
+    }
+
     /// Each tab's label, and its pane's path.
     fn tab_labels(&self, cx: &App) -> Vec<(TabLabel, String)> {
         // Off: every tab reads as its plain folder (#471).
@@ -1218,6 +1249,8 @@ impl WorkspaceView {
                 full - tab_slide::grown_width(full, i == active, slides[i])
             })
             .sum();
+        let file_drop = self.file_drop_tab(window, cx);
+        let lift = crate::ui::layout::len(tk, 1.);
         let tabs: Vec<AnyElement> = labels
             .into_iter()
             .enumerate()
@@ -1350,6 +1383,37 @@ impl WorkspaceView {
                         )
                     })
                     .gtk_tooltip(tip.clone())
+                    // Files dropped on a tab go into its folder (AUD-3).
+                    .on_prepaint({
+                        let boxes = self.tabs.drop_boxes.clone();
+                        let lift = if file_drop == Some(i) { lift } else { px(0.) };
+                        move |b, _, _| boxes.borrow_mut().push((i, b + point(px(0.), lift)))
+                    })
+                    .when(file_drop == Some(i), |d| file_drop_target(d, tk))
+                    .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
+                        cx.stop_propagation();
+                        match this.tab_folder(i, cx) {
+                            Some((pane, dest)) => {
+                                pane.update(cx, |p, cx| p.drop_into_folder(d, &dest, w, cx))
+                            }
+                            None => crate::ui::mutations::drag_ended(cx),
+                        }
+                    }))
+                    .on_drop(cx.listener(move |this, d: &TrashDrag, w, cx| {
+                        cx.stop_propagation();
+                        if let Some((pane, dest)) = this.tab_folder(i, cx) {
+                            pane.update(cx, |p, cx| p.restore_dropped(d, dest, w, cx));
+                        }
+                    }))
+                    .on_drop(cx.listener(move |this, d: &ExternalPaths, w, cx| {
+                        cx.stop_propagation();
+                        if let Some((pane, dest)) = this.tab_folder(i, cx) {
+                            let paths = d.paths().to_vec();
+                            pane.update(cx, |p, cx| {
+                                p.drop_external(paths, wire::native(&dest), w, cx)
+                            });
+                        }
+                    }))
                     // A press on a tab must not start a window move, and its
                     // double click must not maximize.
                     .on_mouse_down(
@@ -1878,6 +1942,33 @@ impl WorkspaceView {
 
 /// `TabIcon.svelte`: the branch glyph inside a repository, a special
 /// folder's pack icon (#1499), else the accent folder.
+/// `.tab.file-drop-target` (`window-tab-bar.css`): the accent border and a
+/// 1px accent ring with an 8px glow, a 15% accent fill, fully opaque and
+/// lifted 1px.
+fn file_drop_target<E: Styled>(s: E, tk: &Tokens) -> E {
+    let accent = tk.c(|t| t.accent);
+    s.border_color(accent)
+        .bg(tk.c(|t| t.accent.mix(t.card.over(t.background), 15.0)))
+        .shadow(vec![
+            BoxShadow {
+                color: accent,
+                offset: point(px(0.), px(0.)),
+                blur_radius: px(0.),
+                spread_radius: crate::ui::layout::len(tk, 1.),
+                inset: false,
+            },
+            BoxShadow {
+                color: tk.c(|t| t.accent.mix_transparent(40.0)),
+                offset: point(px(0.), px(0.)),
+                blur_radius: crate::ui::layout::len(tk, 4.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+        ])
+        .opacity(1.)
+        .top(-crate::ui::layout::len(tk, 1.))
+}
+
 fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens) -> AnyElement {
     let size = f32::from(tk.px(16.));
     match label {

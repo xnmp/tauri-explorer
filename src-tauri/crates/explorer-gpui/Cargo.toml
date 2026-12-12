@@ -11,10 +11,10 @@ publish = false
 [workspace]
 exclude = ["vendor"]
 
-# gpui-pre 0.3.15 (gpui-kit's default GPUI) with three patches: FileDrop
-# events set mouse input modality, tests can read the painted shadows, and a
-# uniform list can place its items on an unrounded pitch (README § Third-party
-# code).
+# gpui-pre 0.3.15 (gpui-kit's default GPUI) with these patches: FileDrop
+# events set mouse input modality, tests can read the painted shadows and
+# images, views can read the active drag's payload, and a uniform list can
+# place its items on an unrounded pitch (README § Third-party code).
 # Its CursorStyle gains zoom-in, zoom-out and move, so the platform crates
 # that map it (gpui-pre-linux, -macos, -windows 0.3.15) are vendored with
 # those arms.

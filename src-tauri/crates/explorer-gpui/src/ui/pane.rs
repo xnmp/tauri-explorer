@@ -52,7 +52,7 @@ use gpui_kit::base::TestTextExt as _;
 
 mod bin;
 mod columns;
-mod drag_ghost;
+pub(crate) mod drag_ghost;
 mod edit_field;
 mod git;
 mod list;
@@ -65,6 +65,7 @@ mod tile_motion;
 mod tiles;
 
 pub use bin::BinAction;
+pub(crate) use bin::TrashDrag;
 
 /// Details row height without row thumbnails (the Recycle Bin's rows);
 /// file lists read [`PaneState::row_metrics`].
@@ -1665,7 +1666,7 @@ impl PaneView {
     /// of ours that ended on the desktop leaves no trace), and the WebView
     /// grants no move by path set either (#1283). An item already in
     /// `dest` or containing it is left out.
-    fn drop_external(
+    pub(crate) fn drop_external(
         &mut self,
         sources: Vec<PathBuf>,
         dest: PathBuf,
@@ -1697,15 +1698,50 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.drop_entries(
+            drag,
+            native(dest),
+            mutations::TransferMode::Move,
+            false,
+            window,
+            cx,
+        );
+    }
+
+    /// This app's entries dropped on a folder outside the listing that
+    /// names it: a window tab (`dropIntoDirectory(.., "tab")`, AUD-3) or a
+    /// bookmark row (AUD-2). The copy modifier copies; entries already in
+    /// the folder are left out, so the drop never duplicates them there.
+    pub(crate) fn drop_into_folder(
+        &mut self,
+        drag: &EntryDrag,
+        dest: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.drop_entries(drag, native(dest), drop_mode(window), true, window, cx);
+    }
+
+    /// Transfers a drop's entries into `dest`: never a folder into itself
+    /// or below itself, and with `skip_resident` none already in `dest`.
+    fn drop_entries(
+        &mut self,
+        drag: &EntryDrag,
+        dest: PathBuf,
+        mode: mutations::TransferMode,
+        skip_resident: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         crate::ui::mutations::drag_ended(cx);
-        let dest = native(dest);
-        let sources = mutations::drop_sources(&drag.paths, &dest);
-        if sources.is_empty() {
-            return;
+        let sources: Vec<PathBuf> = mutations::drop_sources(&drag.paths, &dest)
+            .into_iter()
+            .filter(|p| !skip_resident || p.parent() != Some(dest.as_path()))
+            .collect();
+        if !sources.is_empty() {
+            let origin = self.foreign_origin(drag.client);
+            self.transfer_from(sources, dest, mode, origin, window, cx);
         }
-        let origin = self.foreign_origin(drag.client);
-        let mode = mutations::TransferMode::Move;
-        self.transfer_from(sources, dest, mode, origin, window, cx);
     }
 
     /// The drag's origin window when it is not this pane's: a cross-window
@@ -4290,14 +4326,8 @@ impl PaneView {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
         })
         .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
-            let dest = native(&target);
-            let sources = mutations::drop_sources(&d.paths, &dest);
             cx.stop_propagation();
-            crate::ui::mutations::drag_ended(cx);
-            if !sources.is_empty() {
-                let origin = this.foreign_origin(d.client);
-                this.transfer_from(sources, dest, drop_mode(w), origin, w, cx);
-            }
+            this.drop_entries(d, native(&target), drop_mode(w), false, w, cx);
         }))
         .on_drop(cx.listener(move |this, d: &bin::TrashDrag, w, cx| {
             cx.stop_propagation();

@@ -177,3 +177,46 @@ fn views_on_one_folder_share_its_native_watch_until_the_last_goes() {
         || inotify() == before,
     );
 }
+
+/// A folder open in one view and, through a symlink, in another: inotify
+/// keeps one watch per inode in an instance, so both spellings must be one
+/// watch, or only the spelling registered last hears.
+#[cfg(unix)]
+#[test]
+fn a_folder_and_a_symlink_to_it_both_hear_changes() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let real = base.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let (_real_guard, mut real_rx) = NotifyWatcher.watch(&real).expect("real");
+    let (_link_guard, mut link_rx) = NotifyWatcher.watch(&link).expect("link");
+    heard(&mut real_rx, &real, "the view on the folder");
+    heard(&mut link_rx, &real, "the view through the symlink");
+}
+
+/// Closing the symlink's view must not remove the watch the folder's own
+/// view hears through (one inode, one native watch).
+#[cfg(unix)]
+#[test]
+fn closing_a_symlink_view_keeps_the_real_folders_view_hearing() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let real = base.path().join("real");
+    std::fs::create_dir(&real).unwrap();
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let link_view = NotifyWatcher.watch(&link).expect("link");
+    let (_real_guard, mut real_rx) = NotifyWatcher.watch(&real).expect("real");
+    heard(&mut real_rx, &real, "the folder's view, before");
+    drop(link_view);
+    std::thread::sleep(Duration::from_millis(300));
+    heard(
+        &mut real_rx,
+        &real,
+        "the folder's view, after the symlink's closed",
+    );
+}

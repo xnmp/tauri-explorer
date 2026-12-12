@@ -804,9 +804,11 @@ impl AppState {
     /// folder and a hung mount holds it. Dropping the task before it lands
     /// drops the watch it makes with it, so a caller that keeps the task in
     /// the slot it fills, and checks on landing that the slot still wants
-    /// it, leaks no late watch. Registrations are never serialised: a stuck
-    /// one holds its own pool thread and nothing else (DV2-R2), as a stuck
-    /// listing does.
+    /// it, leaks no late watch. A stuck registration holds its own pool
+    /// thread, as a stuck listing does, and with `NotifyWatcher` every later
+    /// registration on the same filesystem (its native watcher registers
+    /// one folder at a time); other filesystems' are unaffected (DV2-R2,
+    /// WATCH-1).
     pub fn spawn_registration<W: Send + 'static>(
         cx: &App,
         pending: crate::model::watch::PendingWatch<W>,

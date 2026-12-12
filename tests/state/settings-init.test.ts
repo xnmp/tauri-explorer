@@ -7,6 +7,7 @@
  * update() must merge partially and persist.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { isConfigRead, queuedReadThrough } from "./config-read-through";
 import { darkIslandAlpha } from "$lib/domain/vibrancy-opacity";
 import { applyConfigChanges, type ConfigChanges } from "$lib/domain/config-changes";
 
@@ -50,7 +51,10 @@ vi.mock("$lib/state/persisted", async (importOriginal) => {
   const original = await importOriginal<Record<string, unknown>>();
   return {
     ...original,
-    mergeConfigQueued: (...args: unknown[]) => mergeConfigQueuedMock(...args),
+    mergeConfigQueued: async (...args: unknown[]) =>
+      isConfigRead(args[1] as ConfigChanges)
+        ? queuedReadThrough((await readConfigFileMock(args[0])) ?? { ok: false })
+        : mergeConfigQueuedMock(...(args as [])),
   };
 });
 
@@ -85,7 +89,8 @@ describe("settingsStore.init precedence (#280)", () => {
 
   it("without a config file, localStorage values survive and migrate to the file", async () => {
     localStorage.setItem("explorer-settings", JSON.stringify({ showHidden: true }));
-    readConfigFileMock.mockResolvedValue({ ok: false, error: "not found" });
+    // A missing file reads as "" (a failed read is not promoted over, #2130).
+    readConfigFileMock.mockResolvedValue({ ok: true, data: "" });
     const store = await freshStore();
 
     await store.init();

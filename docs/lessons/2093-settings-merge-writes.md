@@ -12,6 +12,11 @@ lost everywhere. `plugin.<id>.json` storage (`createPluginStorage().set`) had
 the same whole-document pattern, and so did the Nano Banana legacy-key
 migration's rewrite of `settings.json`.
 
+> #2130 changed how this design reads the file. Reads are now empty merges
+> queued with the writes, so the reload race and echo checks described below
+> are gone, and reloads adopt the file as written, without migrating
+> (`docs/lessons/2130-folder-views-merge-writes.md`).
+
 ## The fix: read-modify-write of the changed keys only
 
 - **Platform** (`explorer_platform::config_merge::merge_write_at`, exposed to

@@ -59,11 +59,12 @@ impl MeasuredInlineObject {
     ) -> Self {
         let font_size = style.font_size.to_pixels(window.rem_size());
         let text: SharedString = text.replace(['\r', '\n'], " ").into();
-        let line = window.text_system().shape_line(
+        let line = window.text_system().shape_line_with_spacing(
             text.clone(),
             font_size,
             &[style.to_run(text.len())],
             None,
+            style.letter_spacing, // explorer-gpui patch
         );
         let height = style
             .line_height_in_pixels(window.rem_size())

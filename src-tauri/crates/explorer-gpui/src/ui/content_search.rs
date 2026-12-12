@@ -437,7 +437,7 @@ impl ContentSearchView {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(tk.px(13.))
+                            .text_size(tk.text_px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if selected {
                                 on_accent
@@ -453,7 +453,7 @@ impl ContentSearchView {
                             .px(tk.px(6.))
                             .rounded(tk.px(8.))
                             .line_height(tk.px(18.))
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
                             .map(|d| {
                                 if selected {
                                     d.bg(white().opacity(0.2)).text_color(on_accent)
@@ -473,7 +473,7 @@ impl ContentSearchView {
                 .pl(tk.px(48.))
                 .child(
                     div()
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .italic()
                         .text_color(if selected {
                             on_accent
@@ -521,7 +521,7 @@ impl ContentSearchView {
                         .gap(tk.px(12.))
                         .min_h(tk.px(20.))
                         .font_family(mono)
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .line_height(tk.px(20.))
                         .child(
                             div()
@@ -601,7 +601,8 @@ fn option_button(
         .border_1()
         .line_height(tk.px(12. * NORMAL_LINE))
         .font_family(mono)
-        .text_size(tk.px(12.))
+        .text_size(tk.text_px(12.))
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .cursor_pointer()
         .map(|d| {
             if active {
@@ -666,7 +667,7 @@ impl Render for ContentSearchView {
                 .flex()
                 .items_center()
                 .gap(tk.px(4.))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_tertiary))
                 .children(keys.iter().map(|k| kbd(k, false, &tk)))
                 .child(label)
@@ -730,7 +731,7 @@ impl Render for ContentSearchView {
                                                 .cleanable(false)
                                                 .px(px(0.))
                                                 .py(px(0.))
-                                                .text_size(tk.px(16.)),
+                                                .text_size(tk.text_px(16.)),
                                             tk.px(16. * NORMAL_LINE),
                                         )),
                                     )
@@ -794,7 +795,10 @@ impl Render for ContentSearchView {
                                                     .rounded(tk.px(crate::ui::modal::RADIUS_SM))
                                                     .bg(tk.c(|t| t.accent))
                                                     .text_color(tk.c(|t| t.text_on_accent))
-                                                    .text_size(tk.px(13.))
+                                                    .text_size(tk.text_px(13.))
+                                                    .letter_spacing(
+                                                        crate::ui::theme::FORM_CONTROL_TRACKING,
+                                                    )
                                                     .font_weight(FontWeight::MEDIUM)
                                                     .when(!enabled, |d| d.opacity(0.5))
                                                     .when(enabled, |d| d.cursor_pointer())
@@ -833,7 +837,7 @@ impl Render for ContentSearchView {
                                                     .cleanable(false)
                                                     .px(px(0.))
                                                     .py(px(0.))
-                                                    .text_size(tk.px(13.)),
+                                                    .text_size(tk.text_px(13.)),
                                                 tk.px(13. * NORMAL_LINE),
                                             )),
                                         ),
@@ -870,7 +874,7 @@ impl Render for ContentSearchView {
                                         .bg(card2)
                                         .border_b_1()
                                         .border_color(divider)
-                                        .text_size(tk.px(13.))
+                                        .text_size(tk.text_px(13.))
                                         .text_color(tk.c(|t| t.text_secondary))
                                         .child(crate::ui::spinner::spinner(
                                             "search-spinner",
@@ -915,7 +919,7 @@ impl Render for ContentSearchView {
                                     .p(tk.px(32.))
                                     .flex()
                                     .justify_center()
-                                    .text_size(tk.px(14.))
+                                    .text_size(tk.text_px(14.))
                                     .text_color(if has_query {
                                         tk.c(|t| t.text_secondary)
                                     } else {
@@ -937,7 +941,7 @@ impl Render for ContentSearchView {
                             .border_color(divider)
                             .child(
                                 div()
-                                    .text_size(tk.px(12.))
+                                    .text_size(tk.text_px(12.))
                                     .text_color(tk.c(|t| t.text_secondary))
                                     .children(self.stats().map(|s| s.clone().test_text(s))),
                             )

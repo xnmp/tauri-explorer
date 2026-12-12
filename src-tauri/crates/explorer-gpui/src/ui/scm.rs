@@ -947,7 +947,7 @@ impl ScmPanel {
             .text_center()
             .font_family(crate::ui::theme::mono_font(cx))
             .font_weight(FontWeight::BOLD)
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
             .text_color(crate::ui::theme::hsla(git::scm_letter_color(status, &tk.t)))
             .child(letter.test_text(letter))
             .into_any_element()
@@ -1110,7 +1110,10 @@ impl ScmPanel {
             .px(tk.px(8.))
             .flex_none()
             .h(height)
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
+            // `.section-header { letter-spacing: var(--letter-spacing-wide) }`
+            // on the `<button>` (`ScmSection.svelte`).
+            .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
             .font_weight(FontWeight::BOLD)
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
@@ -1136,6 +1139,8 @@ impl ScmPanel {
                     .py(tk.px(1.))
                     .rounded(tk.px(10.))
                     .bg(tk.c(|t| t.hover))
+                    // `.count-badge { letter-spacing: 0 }`.
+                    .letter_spacing(px(0.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(owned.len().to_string()),
             )
@@ -1225,7 +1230,7 @@ impl ScmPanel {
             .pl(tk.px(depth as f32 * 12. + 4.))
             .pr(tk.px(8.))
             .rounded(tk.px(4.))
-            .text_size(tk.px(12.))
+            .text_size(tk.text_px(12.))
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1342,7 +1347,7 @@ impl ScmPanel {
             .flex_none()
             .h(height)
             .rounded(tk.px(4.))
-            .text_size(tk.px(13.))
+            .text_size(tk.text_px(13.))
             .map(|d| match fill {
                 Some(fill) => d.bg(fill),
                 None => d.hover(move |s| s.bg(hover)),
@@ -1376,7 +1381,7 @@ impl ScmPanel {
                                 .flex_shrink(1.)
                                 .text_ellipsis()
                                 .overflow_hidden()
-                                .text_size(tk.px(13. * 0.9))
+                                .text_size(tk.text_px(13. * 0.9))
                                 .text_color(tk.c(|t| t.text_tertiary))
                                 .group_hover("scm-row", |s| s.opacity(0.))
                                 .child(wire::display(dir)),
@@ -1434,20 +1439,29 @@ impl ScmPanel {
                     .flex()
                     .items_center()
                     .gap(tk.px(6.))
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
+                    // `.branch-line { letter-spacing: var(--letter-spacing-wide) }`,
+                    // `.branch-name { letter-spacing: var(--letter-spacing-normal) }`.
+                    .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child("\u{2325}")
-                    .child(div().text_color(tk.c(|t| t.text_secondary)).child({
-                        let label = branch_label(summary);
-                        label.clone().test_text(label)
-                    }))
+                    .child(
+                        div()
+                            .letter_spacing(px(0.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child({
+                                let label = branch_label(summary);
+                                label.clone().test_text(label)
+                            }),
+                    )
                     .child(
                         // `.view-toggle`: "Tree" pressed (accent), "List"
                         // plain; flips `scmTreeView`.
                         div()
                             .id("scm-view-toggle")
                             .test_support()
+                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                             .ml_auto()
                             .px(tk.px(8.))
                             .py(tk.px(2.))
@@ -1508,7 +1522,7 @@ impl ScmPanel {
                     // centred where the WebView's ~16px line is.
                     .px(tk.px(MESSAGE_PAD_X))
                     .py(tk.px(MESSAGE_PAD_Y))
-                    .text_size(tk.px(13.))
+                    .text_size(tk.text_px(13.))
                     .child(
                         Textarea::new(&self.message)
                             .appearance(false)
@@ -1523,7 +1537,7 @@ impl ScmPanel {
                     .test_support()
                     .px(tk.px(4.))
                     .py(tk.px(2.))
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .text_color(tk.c(|t| t.critical))
                     .child(e.clone().test_text(e))
             }))
@@ -1540,7 +1554,7 @@ impl ScmPanel {
                             .flex()
                             .items_center()
                             .gap(tk.px(6.))
-                            .text_size(tk.px(12.))
+                            .text_size(tk.text_px(12.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
                                 this.set_amend(!amend, w, cx)
@@ -1582,7 +1596,8 @@ impl ScmPanel {
                             .gap(tk.px(6.))
                             .px(tk.px(14.))
                             .rounded(tk.px(4.))
-                            .text_size(tk.px(12.))
+                            .text_size(tk.text_px(12.))
+                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                             .font_weight(FontWeight::MEDIUM)
                             .map(|d| {
                                 if enabled {
@@ -1744,7 +1759,8 @@ impl ScmPanel {
                     .border_color(crate::ui::theme::hsla(border))
                     .bg(crate::ui::theme::hsla(card))
                     .text_color(crate::ui::theme::hsla(text))
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
+                    .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                     .font_weight(FontWeight::MEDIUM)
                     .gtk_tooltip(tip.clone())
                     .child(label.test_text(label))
@@ -1820,14 +1836,14 @@ impl ScmPanel {
                         .min_w_0()
                         .child(
                             div()
-                                .text_size(tk.px(12.))
+                                .text_size(tk.text_px(12.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(tk.c(|t| t.text_primary))
                                 .child(format!("{label} in progress")),
                         )
                         .child(
                             div()
-                                .text_size(tk.px(11.))
+                                .text_size(tk.text_px(11.))
                                 .text_color(tk.c(|t| t.text_secondary))
                                 .child(detail),
                         ),
@@ -1924,14 +1940,14 @@ impl Render for ScmPanel {
                 .text_center()
                 .child(
                     div()
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(tk.c(|t| t.text_primary))
                         .child(title.clone().test_text(title)),
                 )
                 .children(hint.map(|h| {
                     div()
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .line_height(tk.px(18.))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .child(h.to_string())
@@ -1969,7 +1985,8 @@ impl Render for ScmPanel {
                         .rounded(tk.px(4.))
                         .bg(accent)
                         .text_color(gpui_kit::white())
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
+                        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                         .font_weight(FontWeight::MEDIUM)
                         .cursor_pointer()
                         .hover(move |s| s.bg(pressed))
@@ -2018,7 +2035,7 @@ impl Render for ScmPanel {
                 .border_1()
                 .border_color(tk.c(|t| t.divider))
                 .bg(tk.c(|t| t.control_fill_secondary))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .on_key_down(cx.listener(Self::filter_key))
                 .child(
                     Icon::new(IconName::Search)
@@ -2046,7 +2063,7 @@ impl Render for ScmPanel {
                 .test_support()
                 .p(tk.px(16.))
                 .text_center()
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .child(
                     "No changed files match the filter"
@@ -2073,7 +2090,7 @@ impl Render for ScmPanel {
                                 .test_support()
                                 .p(tk.px(16.))
                                 .text_center()
-                                .text_size(tk.px(12.))
+                                .text_size(tk.text_px(12.))
                                 .text_color(tk.c(|t| t.text_secondary))
                                 .child("Working tree clean".test_text("Working tree clean")),
                         )

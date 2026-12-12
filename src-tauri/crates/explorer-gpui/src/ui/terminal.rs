@@ -1115,7 +1115,10 @@ impl Render for TerminalPanel {
             .pt(tk.px(4.))
             .cursor_text()
             .font_family(family.clone())
-            .text_size(tk.px(FONT_SIZE))
+            .text_size(tk.text_px(FONT_SIZE))
+            // xterm.js draws its own grid (`letterSpacing: 0`): the page's
+            // tracking does not reach it.
+            .letter_spacing(px(0.))
             .line_height(px(line_h))
             .text_color(hsla(palette.foreground))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
@@ -1245,7 +1248,7 @@ impl Render for TerminalPanel {
                 .gap(tk.px(12.))
                 .bg(tk.c(|t| t.background.mix_transparent(75.)))
                 .text_color(tk.c(|t| t.text_secondary))
-                .text_size(tk.px(13.))
+                .text_size(tk.text_px(13.))
                 .child("Shell exited".test_text("Shell exited"))
                 .child(
                     div()
@@ -1258,6 +1261,7 @@ impl Render for TerminalPanel {
                         .border_color(tk.c(|t| t.control_stroke))
                         .bg(tk.c(|t| t.control_fill))
                         .text_color(tk.c(|t| t.text_primary))
+                        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                         .cursor_pointer()
                         .hover(|s| s.bg(tk.c(|t| t.control_fill_secondary)))
                         .on_click(cx.listener(|this, _, w, cx| {

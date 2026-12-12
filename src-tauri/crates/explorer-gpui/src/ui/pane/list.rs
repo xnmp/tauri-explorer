@@ -399,7 +399,7 @@ impl PaneView {
                     .flex()
                     .items_center()
                     .px(tk.px(8.))
-                    .text_size(tk.px(13.))
+                    .text_size(tk.text_px(13.))
                     .child(self.name_cell_with(pos, &texts, editing, tk, deco, cx)),
             )
             .into_any_element(),
@@ -683,7 +683,7 @@ impl PaneView {
             .flex()
             .items_center()
             .rounded(px(4.))
-            .text_size(tk.px(10.))
+            .text_size(tk.text_px(10.))
             .text_color(tk.c(|t| t.text_secondary))
             .cursor_pointer()
             .hover(move |s| s.bg(hover).text_color(primary))
@@ -980,7 +980,7 @@ impl PaneView {
             .flex()
             .items_center()
             .pl(tk.px(pad))
-            .text_size(tk.px(13.))
+            .text_size(tk.text_px(13.))
             .text_color(tk.c(|t| t.text_tertiary))
             .overflow_hidden()
             .child(message.clone().test_text(message));

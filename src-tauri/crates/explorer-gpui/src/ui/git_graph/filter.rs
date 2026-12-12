@@ -304,7 +304,10 @@ impl GitGraphView {
         let heading = |text: &'static str| {
             div()
                 .pt(tk.px(4.))
-                .text_size(tk.px(10.))
+                .text_size(tk.text_px(10.))
+                // `.bf-heading { font-size: var(--font-size-caption);
+                // letter-spacing: 0.08em }` (11px).
+                .letter_spacing(tk.tracking(0.08, 11.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tk.c(|t| t.text_tertiary))
                 .child(text)
@@ -393,7 +396,7 @@ impl GitGraphView {
                 div()
                     .px(tk.px(6.))
                     .py(tk.px(4.))
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child("No branches")
                     .into_any_element(),
@@ -427,7 +430,7 @@ impl GitGraphView {
                                 .flex()
                                 .items_center()
                                 .gap(tk.px(6.))
-                                .text_size(tk.px(12.))
+                                .text_size(tk.text_px(12.))
                                 .when(hidden, |d| d.opacity(0.5))
                                 .when(!hidden, |d| {
                                     d.cursor_pointer().on_click(cx.listener(
@@ -470,7 +473,7 @@ impl GitGraphView {
                                     .rounded(tk.px(3.))
                                     .border_1()
                                     .border_color(tk.c(|t| t.divider))
-                                    .text_size(tk.px(10.))
+                                    .text_size(tk.text_px(10.))
                                     .text_color(tk.c(|t| t.text_tertiary))
                                     .child("remote"),
                             )
@@ -485,7 +488,7 @@ impl GitGraphView {
                                     .test_support()
                                     .flex_none()
                                     .px(tk.px(3.))
-                                    .text_size(tk.px(11.))
+                                    .text_size(tk.text_px(11.))
                                     .text_color(accent)
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -539,7 +542,7 @@ impl GitGraphView {
                                 .border_1()
                                 .border_color(tk.c(|t| t.divider))
                                 .bg(tk.c(|t| t.background))
-                                .text_size(tk.px(11.))
+                                .text_size(tk.text_px(11.))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.merge_picker_open = if this.merge_picker_open == Some(1) {
@@ -561,7 +564,7 @@ impl GitGraphView {
                                 .border_1()
                                 .border_color(tk.c(|t| t.divider))
                                 .bg(tk.c(|t| t.background))
-                                .text_size(tk.px(11.))
+                                .text_size(tk.text_px(11.))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.merge_picker_open = if this.merge_picker_open == Some(2) {
@@ -583,7 +586,7 @@ impl GitGraphView {
                                 .border_1()
                                 .border_color(tk.c(|t| t.divider))
                                 .bg(tk.c(|t| t.hover))
-                                .text_size(tk.px(11.))
+                                .text_size(tk.text_px(11.))
                                 .when(!can_jump, |d| d.opacity(0.5))
                                 .when(can_jump, |d| {
                                     d.cursor_pointer().on_click(cx.listener(
@@ -599,7 +602,7 @@ impl GitGraphView {
                 .children(picker_2)
                 .child(
                     div()
-                        .text_size(tk.px(11.))
+                        .text_size(tk.text_px(11.))
                         .text_color(tk.c(|t| t.text_secondary))
                         .child("Shows all branches and clears history filters."),
                 )
@@ -607,7 +610,7 @@ impl GitGraphView {
                     div()
                         .id("graph-merge-error")
                         .test_support()
-                        .text_size(tk.px(11.))
+                        .text_size(tk.text_px(11.))
                         .text_color(tk.c(|t| t.critical))
                         .child(e.clone().test_text(e))
                 }))
@@ -680,7 +683,7 @@ impl GitGraphView {
                         .test_support()
                         .px(tk.px(6.))
                         .py(tk.px(3.))
-                        .text_size(tk.px(11.))
+                        .text_size(tk.text_px(11.))
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

@@ -3221,7 +3221,7 @@ impl WorkspaceView {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .text_size(tk.px(12.))
+                    .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.text_tertiary))
                     .child(line.clone().test_text(line))
                     .into_any_element()
@@ -3279,7 +3279,10 @@ impl WorkspaceView {
                                         .px(tk.px(8.))
                                         .py(tk.px(4.))
                                         .rounded(px(4.))
-                                        .text_size(tk.px(13.))
+                                        .text_size(tk.text_px(13.))
+                                        // `<button class="suggestion-item">`
+                                        // (`BreadcrumbAutocomplete.svelte:153`).
+                                        .letter_spacing(theme::FORM_CONTROL_TRACKING)
                                         .when(self.suggestion == Some(i), |d| {
                                             d.bg(tk.c(|t| t.selection().over(t.background)))
                                         })
@@ -3329,6 +3332,8 @@ impl WorkspaceView {
                 div()
                     .id(SharedString::from(id))
                     .test_support()
+                    // `.crumb` is a `<button>`.
+                    .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                     .px(tk.px(8.))
                     .py(tk.px(3.))
                     .rounded(tk.px(crumb_radius))
@@ -3417,7 +3422,7 @@ impl WorkspaceView {
                 .flex()
                 .items_center()
                 .gap(tk.px(ab.crumb_gap))
-                .text_size(tk.px(ab.crumb_font_size))
+                .text_size(tk.text_px(ab.crumb_font_size))
                 .when_some(bar_mono, |d, f| d.font_family(f))
                 .text_color(tk.c(|t| t.text_primary))
                 .overflow_hidden()
@@ -3606,7 +3611,7 @@ impl WorkspaceView {
             .h(tk.px(lt.status_bar.height))
             .px(tk.px(lt.status_bar.pad_x))
             .gap(tk.px(16.))
-            .text_size(tk.px(lt.status_bar.font_size))
+            .text_size(tk.text_px(lt.status_bar.font_size))
             .when_some(status_mono, |d, f| d.font_family(f))
             .text_color(tk.c(|t| t.text_secondary))
             .relative()
@@ -4013,6 +4018,9 @@ impl Render for WorkspaceView {
             // `body`: 1.5 line height (GPUI's default is 1.618, which made
             // every unstyled line 1.6px taller than the WebView's).
             .line_height(relative(1.5))
+            // `body { letter-spacing: -0.01em }` at 14px: -0.14px under
+            // every element but a form control (`PS-2`).
+            .letter_spacing(tk.body_tracking())
             // No button held: no drag of ours is still in flight.
             .on_mouse_move(|e: &MouseMoveEvent, _, cx| {
                 if e.pressed_button.is_none() {

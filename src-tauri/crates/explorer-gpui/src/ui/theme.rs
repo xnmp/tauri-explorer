@@ -45,6 +45,20 @@ pub fn modal_backdrop(dark: bool) -> Hsla {
     gpui_kit::black().opacity(if dark { 0.5 } else { 0.3 })
 }
 
+/// `--font-size-body` (`routes/+page.svelte`), the body's type size.
+pub const BODY_FONT_SIZE: f32 = 14.;
+/// `--letter-spacing-tight` (`routes/+page.svelte`), the body's tracking.
+pub const BODY_TRACKING_EM: f32 = -0.01;
+/// `--letter-spacing-wide` (`routes/+page.svelte`): section headers.
+pub const WIDE_TRACKING_EM: f32 = 0.04;
+
+/// A form control's tracking: WebKit's UA stylesheet gives `button`,
+/// `input`, `textarea` and `select` `letter-spacing: normal`, so they and
+/// everything inside them drop the body's tracking unless the app's CSS
+/// sets one on them (`PS-2`). Text fields shape without spacing already
+/// (gpui-base's input calls the unspaced `shape_line`).
+pub const FORM_CONTROL_TRACKING: Pixels = Pixels::ZERO;
+
 /// Active tokens plus zoom, readable from any render.
 #[derive(Clone, Copy)]
 pub struct Tokens {
@@ -63,6 +77,30 @@ impl Tokens {
     /// A design-pixel length scaled by zoom.
     pub fn px(&self, v: f32) -> Pixels {
         px((v * self.scale).round())
+    }
+
+    /// A type size scaled by zoom, unrounded (`FRAC-R1`): WebKit sets 13px
+    /// text at 140% in 18.2px, where [`Self::px`] gives 18. Glyph advances
+    /// scale with it; a line box sized from it (GPUI rounds a text line to
+    /// whole pixels) needs WebKit's own rounding where a test pins it
+    /// (`domain::dialog::webkit_normal_line`, `ui::frac_rows`).
+    pub fn text_px(&self, v: f32) -> Pixels {
+        px(v * self.scale)
+    }
+
+    /// CSS `letter-spacing: <em>em` declared on text of `font_size` design
+    /// px, scaled by zoom (`PS-2`). CSS computes an `em` spacing where it is
+    /// declared and children inherit the length, so the body's -0.01em is
+    /// -0.14px in every run under it whatever its size.
+    pub fn tracking(&self, em: f32, font_size: f32) -> Pixels {
+        px(em * font_size * self.scale)
+    }
+
+    /// The body's tracking (`+page.svelte`: `body { font-size:
+    /// var(--font-size-body); letter-spacing: var(--letter-spacing-tight) }`,
+    /// 14px and -0.01em), which every element but a form control inherits.
+    pub fn body_tracking(&self) -> Pixels {
+        self.tracking(BODY_TRACKING_EM, BODY_FONT_SIZE)
     }
 
     pub fn c(&self, f: impl Fn(&ThemeTokens) -> Rgba) -> Hsla {
@@ -130,6 +168,66 @@ pub fn mono_font(cx: &App) -> SharedString {
     cx.global::<Theme>().mono_font_family.clone()
 }
 
+/// CSS's generic `monospace`, as the WebView resolves it (`TILES-R2`):
+/// WebKitGTK asks fontconfig (`fc-match monospace`: Nimbus Mono PS on a
+/// stock Arch, DejaVu Sans Mono on Ubuntu), macOS WebKit maps it to
+/// Courier, WebView2 to Consolas. Resolved once per process; without
+/// `fc-match` (no fontconfig tools installed) it is the theme's mono family
+/// ([`mono_font`]). Only text the WebView sets in a bare `monospace` takes
+/// it (the Quick Open and palette debug blocks).
+pub fn css_monospace(cx: &App) -> SharedString {
+    static FAMILY: std::sync::OnceLock<Option<SharedString>> = std::sync::OnceLock::new();
+    FAMILY
+        .get_or_init(|| {
+            // A family the text system cannot load would fall back to the
+            // UI face, not a monospace one: keep the theme's then.
+            platform_monospace()
+                .filter(|family| cx.text_system().all_font_names().contains(family))
+                .map(SharedString::from)
+        })
+        .clone()
+        .unwrap_or_else(|| mono_font(cx))
+}
+
+#[cfg(target_os = "linux")]
+fn platform_monospace() -> Option<String> {
+    // Runtime detection: a system without fontconfig's tools keeps the
+    // theme's family.
+    let out = std::process::Command::new("fc-match")
+        .args(["-f", "%{family[0]}", "monospace"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| fc_family(&String::from_utf8_lossy(&out.stdout)))
+        .flatten()
+}
+
+#[cfg(target_os = "macos")]
+fn platform_monospace() -> Option<String> {
+    Some("Courier".into())
+}
+
+#[cfg(target_os = "windows")]
+fn platform_monospace() -> Option<String> {
+    Some("Consolas".into())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn platform_monospace() -> Option<String> {
+    None
+}
+
+/// The family `fc-match -f '%{family[0]}'` printed: its first name,
+/// trimmed (fontconfig escapes nothing here; a localized list never
+/// reaches `family[0]`).
+pub fn fc_family(output: &str) -> Option<String> {
+    let name = output.lines().next()?.split(',').next()?.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// Draws tokens `t` (theme `id`) at `zoom`.
 pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
     cx.set_global(ActiveTheme { id: id.to_string() });
@@ -193,4 +291,27 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
         // top-right would cover the pane toolbars (the Recycle Bin's Restore).
         theme.notification.placement = gpui_kit::Anchor::BottomRight;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fc_family;
+
+    #[test]
+    fn fc_match_output_gives_its_first_family() {
+        assert_eq!(
+            fc_family("Nimbus Mono PS").as_deref(),
+            Some("Nimbus Mono PS")
+        );
+        assert_eq!(
+            fc_family("DejaVu Sans Mono\n").as_deref(),
+            Some("DejaVu Sans Mono")
+        );
+        assert_eq!(
+            fc_family("Noto Sans Mono,Noto Sans Mono Regular").as_deref(),
+            Some("Noto Sans Mono")
+        );
+        assert_eq!(fc_family("  \n"), None);
+        assert_eq!(fc_family(""), None);
+    }
 }

@@ -51,7 +51,7 @@ fn small(id: impl Into<ElementId>, text: String, color: Hsla, tk: &Tokens) -> im
         .id(id)
         .min_w_0()
         .overflow_hidden()
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
         .text_color(color)
         .child(text.clone().test_text(text))
         .test_support()
@@ -65,7 +65,8 @@ fn action_button(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
     text_button(id, label, tk)
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .px(tk.px(8.))
         .py(tk.px(2.))
         .when(!enabled, |b| b.opacity(0.5).cursor_default())
@@ -171,7 +172,7 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
                             .text_color(secondary)
                             .child(r.detail.clone().test_text(r.detail.clone()))
                             .test_support(),
@@ -322,7 +323,7 @@ impl Render for JobsView {
                     .id("background-jobs-title")
                     .test_support()
                     .flex_1()
-                    .text_size(tk.px(16.))
+                    .text_size(tk.text_px(16.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(tk.c(|t| t.text_primary))
                     .child("Background Jobs".test_text("Background Jobs")),
@@ -377,7 +378,7 @@ impl Render for JobsView {
                         .py(tk.px(10.))
                         .rounded(tk.px(8.))
                         .bg(tk.c(|t| t.control_fill.over(t.background)))
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .child(row(ix, r, true, &tk, &on))
                         .into_any_element()
                 })

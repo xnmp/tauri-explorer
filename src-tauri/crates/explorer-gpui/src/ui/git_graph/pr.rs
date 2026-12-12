@@ -545,7 +545,7 @@ impl GitGraphView {
             .border_color(if open { text } else { border })
             .bg(fill)
             .text_color(text)
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
             .line_height(relative(1.5))
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
@@ -606,7 +606,7 @@ impl GitGraphView {
                 .py(tk.px(4.))
                 .border_b_1()
                 .border_color(tk.c(|t| t.surface_stroke))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .children(status.map(|s| div().child(s.clone().test_text(s))))
                 .children(error.map(|e| {
                     div()
@@ -635,7 +635,7 @@ impl GitGraphView {
         let tertiary = tk.c(|t| t.text_tertiary);
         let critical = tk.c(|t| t.status_text.critical);
         let purple: Hsla = rgb(PR_PURPLE).into();
-        let caption = tk.px(11.);
+        let caption = tk.text_px(11.);
         let line = |text: String| {
             div()
                 .text_color(secondary)
@@ -652,6 +652,8 @@ impl GitGraphView {
             div()
                 .id(id)
                 .test_support()
+                // `.pr-detail-open`, `.prompt-btn`: `<button>`s.
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                 .px(tk.px(12.))
                 .py(tk.px(5.))
                 .rounded(tk.px(6.))
@@ -1054,7 +1056,7 @@ impl GitGraphView {
                 .border_1()
                 .border_color(tk.c(|t| t.divider))
                 .bg(tk.c(|t| t.card.over(t.background)))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .child(
                     div()
                         .id("graph-pr-detail-close")
@@ -1102,7 +1104,7 @@ impl GitGraphView {
         let secondary = tk.c(|t| t.text_secondary);
         let subtitle = |text: String| {
             div()
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .text_color(secondary)
                 .child(text.clone().test_text(text))
         };
@@ -1343,10 +1345,10 @@ impl GitGraphView {
                         .border_1()
                         .border_color(tk.c(|t| t.divider))
                         .shadow_xl()
-                        .text_size(tk.px(13.))
+                        .text_size(tk.text_px(13.))
                         .child(
                             div()
-                                .text_size(tk.px(16.))
+                                .text_size(tk.text_px(16.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(title.test_text(title)),
                         )

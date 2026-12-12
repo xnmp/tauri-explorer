@@ -156,7 +156,7 @@ impl Render for TabSearch {
                                 .cleanable(false)
                                 .px(px(0.))
                                 .py(px(0.))
-                                .text_size(tk.px(13.)),
+                                .text_size(tk.text_px(13.)),
                         ),
                     )
                     .child(
@@ -184,7 +184,7 @@ impl Render for TabSearch {
                     .px(tk.px(12.))
                     .pt(tk.px(8.))
                     .pb(tk.px(4.))
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(count_text.clone().test_text(count_text)),
             )
@@ -212,7 +212,9 @@ impl Render for TabSearch {
                             .w_full()
                             .p(tk.px(8.))
                             .rounded(tk.px(4.))
-                            .text_size(tk.px(12.))
+                            .text_size(tk.text_px(12.))
+                            // `.tab-search-result` is a `<button>`.
+                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                             .cursor_pointer()
                             .when(i == selected, |d| d.bg(hover))
                             .hover(|s| s.bg(hover))
@@ -237,7 +239,7 @@ impl Render for TabSearch {
                                             .overflow_hidden()
                                             .text_ellipsis()
                                             .whitespace_nowrap()
-                                            .text_size(tk.px(11.))
+                                            .text_size(tk.text_px(11.))
                                             .text_color(tk.c(|t| t.text_secondary))
                                             .child(path.clone().test_text(path)),
                                     ),
@@ -257,7 +259,7 @@ impl Render for TabSearch {
                     div()
                         .px(tk.px(12.))
                         .py(tk.px(10.))
-                        .text_size(tk.px(12.))
+                        .text_size(tk.text_px(12.))
                         .text_color(tk.c(|t| t.text_secondary))
                         .child("No matching tabs".test_text("No matching tabs")),
                 )

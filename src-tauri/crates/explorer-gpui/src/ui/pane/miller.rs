@@ -449,7 +449,10 @@ impl PaneView {
             .flex_none()
             .px(tk.px(8.))
             .py(tk.px(6.))
-            .text_size(tk.px(10.))
+            .text_size(tk.text_px(10.))
+            // `.col-header { letter-spacing: var(--letter-spacing-wide) }`
+            // at `--font-size-caption` (11px; see `MILLER-T1`).
+            .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
             // CSS `line-height: normal` (about 1.2), not GPUI's default.
             .line_height(relative(1.2))
             .font_weight(FontWeight::SEMIBOLD)
@@ -466,7 +469,7 @@ impl PaneView {
                 .p(tk.px(8.))
                 .flex()
                 .justify_center()
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .text_color(tk.c(|t| t.text_tertiary))
                 .child("...")
                 .into_any_element(),
@@ -553,7 +556,9 @@ impl PaneView {
             .border_1()
             .border_color(transparent_black())
             .rounded(tk.px(8.))
-            .text_size(tk.px(13.))
+            .text_size(tk.text_px(13.))
+            // `.col-entry` is a `<button>`.
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .line_height(relative(1.2))
             .text_color(tk.c(|t| t.text_primary))
             .cursor_pointer()

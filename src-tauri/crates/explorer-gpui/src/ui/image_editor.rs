@@ -916,7 +916,8 @@ impl ImageEditorView {
             .border_1()
             .border_color(border)
             .bg(bg)
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .whitespace_nowrap()
@@ -954,7 +955,7 @@ impl ImageEditorView {
                         div()
                             .id("image-editor-title")
                             .test_support()
-                            .text_size(tk.px(16.))
+                            .text_size(tk.text_px(16.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(tk.c(|t| t.text_primary))
                             .child("Edit image".test_text("Edit image")),
@@ -964,7 +965,7 @@ impl ImageEditorView {
                             .id("image-editor-subtitle")
                             .test_support()
                             .mt(tk.px(4.))
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .overflow_hidden()
                             .text_ellipsis()
@@ -1042,7 +1043,7 @@ impl ImageEditorView {
                             .border_color(tk.c(|t| t.control_stroke.over(t.background)))
                             .rounded(tk.px(RADIUS_SM))
                             .bg(tk.c(|t| t.background))
-                            .text_size(tk.px(11.))
+                            .text_size(tk.text_px(11.))
                             .text_color(tk.c(|t| t.text_secondary))
                             .whitespace_nowrap()
                             .child(
@@ -1391,7 +1392,7 @@ impl ImageEditorView {
             .items_center()
             .gap(tk.px(8.))
             .pt(tk.px(8.))
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
             .when(self.session.rect.is_some(), |d| {
                 let hint = "Drag edges or corners to crop. Drag inside to move.";
                 d.child(
@@ -1472,7 +1473,7 @@ impl ImageEditorView {
                     .flex()
                     .flex_col()
                     .gap(tk.px(4.))
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .child(edge.title().test_text(edge.title()))
                     .child(self.number_box(*edge, field, editable, tk, window, cx))
@@ -1483,7 +1484,7 @@ impl ImageEditorView {
                     .test_support()
                     .when(!narrow, |d| d.ml_auto())
                     .my_auto()
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .whitespace_nowrap()
                     .child(selected.clone().test_text(selected)),
@@ -1524,7 +1525,7 @@ impl ImageEditorView {
                 .child(
                     div()
                         .mb(tk.px(12.))
-                        .text_size(tk.px(11.))
+                        .text_size(tk.text_px(11.))
                         .text_color(tk.c(|t| t.text_primary))
                         .child(
                             div()
@@ -1588,7 +1589,7 @@ impl ImageEditorView {
                     .flex()
                     .flex_col()
                     .gap(tk.px(4.))
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .text_color(tk.c(|t| t.text_secondary))
                     .child("Copy filename".test_text("Copy filename"))
                     .child(text_box(&self.copy_name, busy, tk, window, cx)),
@@ -1672,7 +1673,7 @@ impl Render for ImageEditorView {
             div()
                 .id("crop-note")
                 .test_support()
-                .text_size(tk.px(11.))
+                .text_size(tk.text_px(11.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .child(text.clone().test_text(text))
         };
@@ -1731,7 +1732,7 @@ impl Render for ImageEditorView {
                     .id("crop-error")
                     .mt(tk.px(12.))
                     .test_support()
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .text_color(tk.c(|t| t.critical))
                     .child(error.clone().test_text(error.clone())),
             );
@@ -1891,7 +1892,7 @@ fn editor(input: &Entity<InputState>, disabled: bool, tk: &Tokens) -> Input {
         .appearance(false)
         .px(px(0.))
         .py(px(0.))
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
         .text_color(tk.c(|t| t.text_primary))
         .disabled(disabled)
 }

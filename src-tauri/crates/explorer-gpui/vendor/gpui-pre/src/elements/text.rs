@@ -711,6 +711,8 @@ impl TextMeasure {
             // Taking a wrapper from the pool locks it twice and moves its
             // character width cache around, so only do it when truncating.
             let mut line_wrapper = cx.text_system().line_wrapper(text_style.font(), font_size);
+            // explorer-gpui patch: truncate by the spaced widths.
+            line_wrapper.set_letter_spacing(text_style.letter_spacing);
             if let Some(max_lines) = text_style.line_clamp
                 && let Some(wrap_width) = wrap_width
             {
@@ -724,7 +726,14 @@ impl TextMeasure {
                 )
             } else if let Some(unclipped) = window
                 .text_system()
-                .shape_text(text.clone(), font_size, &runs, None, None)
+                .shape_text_with_spacing(
+                    text.clone(),
+                    font_size,
+                    &runs,
+                    None,
+                    None,
+                    text_style.letter_spacing,
+                )
                 .log_err()
                 && unclipped
                     .iter()
@@ -754,12 +763,13 @@ impl TextMeasure {
         // Text that fails to shape is measured as empty.
         let (lines, len) = window
             .text_system()
-            .shape_text(
+            .shape_text_with_spacing(
                 text,
                 font_size,
                 &runs,
                 wrap_width,            // Wrap if we know the width.
                 text_style.line_clamp, // Limit the number of lines if line_clamp is set.
+                text_style.letter_spacing, // explorer-gpui patch
             )
             .log_err()
             .map(|lines| (lines, len))

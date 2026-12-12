@@ -197,8 +197,14 @@ impl ThemePicker {
     }
 
     /// The lines `text` wraps to at `width` in 12px type (`.theme-description`),
-    /// as the row draws it.
-    fn wrapped_lines(text: &str, width: Pixels, size: Pixels, window: &Window) -> usize {
+    /// as the row draws it: an `<li>`, so in the body's letter spacing.
+    fn wrapped_lines(
+        text: &str,
+        width: Pixels,
+        size: Pixels,
+        spacing: Pixels,
+        window: &Window,
+    ) -> usize {
         let run = TextRun {
             len: text.len(),
             font: font(theme::UI_FONT),
@@ -209,12 +215,13 @@ impl ThemePicker {
         };
         window
             .text_system()
-            .shape_text(
+            .shape_text_with_spacing(
                 SharedString::from(text.to_string()),
                 size,
                 &[run],
                 Some(width),
                 None,
+                spacing,
             )
             .map_or(1, |lines| {
                 lines.iter().map(|l| l.wrap_boundaries().len() + 1).sum()
@@ -228,7 +235,8 @@ impl ThemePicker {
     /// the swatch).
     fn rows(&mut self, window: &Window, cx: &App) -> Rows {
         let tk = Tokens::get(cx);
-        let size = tk.px(12.);
+        let size = tk.text_px(12.);
+        let spacing = tk.body_tracking();
         let swatch = match self.kind {
             Kind::Color => tk.px(20.) + tk.px(12.),
             Kind::Layout => px(0.),
@@ -254,7 +262,7 @@ impl ThemePicker {
                         0
                     } else {
                         *wraps.entry(c.description.clone()).or_insert_with(|| {
-                            Self::wrapped_lines(&c.description, width, size, window)
+                            Self::wrapped_lines(&c.description, width, size, spacing, window)
                         })
                     };
                     row_height(lines)
@@ -465,7 +473,7 @@ impl Render for ThemePicker {
                                 .flex()
                                 .items_center()
                                 .gap(tk.px(6.))
-                                .text_size(tk.px(14.))
+                                .text_size(tk.text_px(14.))
                                 .line_height(relative(1.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(name.clone().test_text(name))
@@ -474,8 +482,8 @@ impl Render for ThemePicker {
                                     // span, so its fill is the 10px face's
                                     // content area (the `normal` line) and
                                     // its 2px padding, not the name's 1.5
-                                    // line (PX6-N5). `letter-spacing:
-                                    // 0.05em` has no GPUI API (`PS-2`).
+                                    // line (PX6-N5); `letter-spacing:
+                                    // 0.05em` (`PS-2`).
                                     d.child(
                                         div()
                                             .id(("theme-current", i))
@@ -484,7 +492,8 @@ impl Render for ThemePicker {
                                             .px(tk.px(6.))
                                             .py(tk.px(2.))
                                             .rounded(tk.px(4.))
-                                            .text_size(tk.px(10.))
+                                            .text_size(tk.text_px(10.))
+                                            .letter_spacing(tk.tracking(0.05, 10.))
                                             .line_height(tk.px(10. * NORMAL_LINE))
                                             .bg(if is_selected {
                                                 white().opacity(0.2)
@@ -503,10 +512,15 @@ impl Render for ThemePicker {
                         .child(
                             // `.theme-description`: 12px, an 18px line.
                             div()
-                                .text_size(tk.px(12.))
+                                .text_size(tk.text_px(12.))
                                 .line_height(relative(1.5))
                                 .text_color(desc_color)
-                                .child(choice.description.clone()),
+                                .child(
+                                    choice
+                                        .description
+                                        .clone()
+                                        .test_text(choice.description.clone()),
+                                ),
                         ),
                 )
                 .into_any_element()
@@ -569,7 +583,7 @@ impl Render for ThemePicker {
                                     .id("theme-picker-prefix")
                                     .test_support()
                                     .flex_none()
-                                    .text_size(tk.px(18.))
+                                    .text_size(tk.text_px(18.))
                                     .child(PREFIX.test_text(PREFIX)),
                             )
                             .child(
@@ -581,7 +595,7 @@ impl Render for ThemePicker {
                                     .child(Styled::h(
                                         Input::new(&self.input)
                                             .appearance(false)
-                                            .text_size(tk.px(14.))
+                                            .text_size(tk.text_px(14.))
                                             .px(px(0.))
                                             .py(px(0.)),
                                         tk.px(14. * NORMAL_LINE),

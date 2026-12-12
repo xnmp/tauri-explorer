@@ -453,7 +453,7 @@ impl GitGraphView {
                         .bg(tk.c(|t| t.background))
                         .px(tk.px(8.))
                         .py(tk.px(6.))
-                        .text_size(tk.px(DETAIL_TEXT))
+                        .text_size(tk.text_px(DETAIL_TEXT))
                         .child(
                             Textarea::new(&input)
                                 .appearance(false)
@@ -463,7 +463,7 @@ impl GitGraphView {
                 )
                 .children(err.map(|e| {
                     div()
-                        .text_size(tk.px(CAPTION))
+                        .text_size(tk.text_px(CAPTION))
                         .text_color(rgb(0xef4444))
                         .child(e)
                 }))
@@ -482,7 +482,8 @@ impl GitGraphView {
                             .rounded(tk.px(RADIUS_SM))
                             .bg(accent)
                             .text_color(white())
-                            .text_size(tk.px(DETAIL_TEXT))
+                            .text_size(tk.text_px(DETAIL_TEXT))
+                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                             .when(!enabled, |d| d.opacity(0.5))
                             .when(enabled, |d| {
                                 d.cursor_pointer().on_click(cx.listener(
@@ -557,9 +558,9 @@ impl GitGraphView {
                         let count = all_paths.len().to_string();
                         // `.stage-group`: 8px apart; its head caption-size
                         // tertiary uppercase at regular weight (2px 0, 6px
-                        // gaps), then the rows 3px apart (`.detail-files`).
-                        // GPUI has no letter spacing, so the 0.04em
-                        // tracking is not drawn.
+                        // gaps), then the rows 3px apart (`.detail-files`);
+                        // `letter-spacing: 0.04em`, the Stage all button's
+                        // `normal`.
                         groups.push(
                             div()
                                 .id(SharedString::from(format!(
@@ -579,7 +580,8 @@ impl GitGraphView {
                                         .items_center()
                                         .gap(tk.px(6.))
                                         .py(tk.px(2.))
-                                        .text_size(tk.px(CAPTION))
+                                        .text_size(tk.text_px(CAPTION))
+                                        .letter_spacing(tk.tracking(0.04, CAPTION))
                                         .line_height(tk.px(CAPTION * 1.5))
                                         .text_color(tk.c(|t| t.text_tertiary))
                                         .child(
@@ -598,6 +600,7 @@ impl GitGraphView {
                                                     "graph-stage-all-{section_id}"
                                                 )))
                                                 .test_support()
+                                                .letter_spacing(px(0.))
                                                 .ml_auto()
                                                 .px(tk.px(6.))
                                                 .rounded(tk.px(3.))
@@ -701,7 +704,7 @@ impl GitGraphView {
                     spread_radius: px(0.),
                     inset: false,
                 }])
-                .text_size(tk.px(DETAIL_TEXT))
+                .text_size(tk.text_px(DETAIL_TEXT))
                 .line_height(tk.px(DETAIL_LINE))
                 .child(left_col)
                 .child(div().flex_1().min_w_0().child(files_col))
@@ -714,7 +717,7 @@ impl GitGraphView {
                         .right(tk.px(10.))
                         .px(tk.px(6.))
                         .py(tk.px(1.))
-                        .text_size(tk.px(CAPTION))
+                        .text_size(tk.text_px(CAPTION))
                         .line_height(tk.px(14.))
                         .text_color(tk.c(|t| t.text_tertiary))
                         .cursor_pointer()
@@ -871,6 +874,8 @@ impl GitGraphView {
                     .child(
                         div()
                             .id(SharedString::from(file_row_id))
+                            // `.detail-file` is a `<button>`.
+                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                             .test_support()
                             .flex()
                             .flex_1()
@@ -999,7 +1004,7 @@ fn render_parsed_diff(parsed: &ParsedDiff, tk: &Tokens, mono: &SharedString) -> 
         .flex()
         .flex_col()
         .font_family(mono.clone())
-        .text_size(tk.px(11.))
+        .text_size(tk.text_px(11.))
         .children(lines.into_iter().map(|line| {
             let (bg, sigil) = match line.kind {
                 LineKind::Add => (Some(add_bg), "+"),

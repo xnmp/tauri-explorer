@@ -375,6 +375,8 @@ impl Render for Tooltip {
                 .border_color(hsla(l.stroke))
                 .font_family(crate::ui::theme::UI_FONT)
                 .text_size(px(l.font))
+                // GTK's own tooltip, not page text: no tracking.
+                .letter_spacing(px(0.))
                 .line_height(relative(crate::ui::field::NORMAL_LINE))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(hsla(l.text))

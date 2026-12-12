@@ -244,7 +244,7 @@ impl PreviewView {
             .whitespace_nowrap()
             .text_ellipsis()
             .font_weight(FontWeight::SEMIBOLD)
-            .text_size(tk.px(14.))
+            .text_size(tk.text_px(14.))
             .child(name.clone().test_text(name));
         let badge_el = div()
             .id(badge_id)
@@ -252,7 +252,9 @@ impl PreviewView {
             .px(tk.px(8.))
             .py(tk.px(3.))
             .rounded_full()
-            .text_size(tk.px(10.))
+            .text_size(tk.text_px(10.))
+            // `.preview-type-badge { letter-spacing: 0.03em }`.
+            .letter_spacing(tk.tracking(0.03, 10.))
             .line_height(relative(1.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(crate::ui::theme::hsla(badge_fg))
@@ -281,7 +283,7 @@ impl PreviewView {
             .min_h_0()
             .overflow_scroll()
             .font_family(mono)
-            .text_size(tk.px(11.))
+            .text_size(tk.text_px(11.))
             .line_height(tk.px(18.))
             .children(status.map(|s| {
                 div()
@@ -350,7 +352,7 @@ impl PreviewView {
                                 .gap(tk.px(8.))
                                 .px(tk.px(12.))
                                 .py(tk.px(8.))
-                                .text_size(tk.px(11.))
+                                .text_size(tk.text_px(11.))
                                 .border_b_1()
                                 .border_color(divider)
                                 .child(label_el)
@@ -391,7 +393,7 @@ impl PreviewView {
                     .gap(tk.px(8.))
                     .px(tk.px(16.))
                     .py(tk.px(8.))
-                    .text_size(tk.px(11.))
+                    .text_size(tk.text_px(11.))
                     .border_t_1()
                     .border_color(divider)
                     .child(label_el)
@@ -424,7 +426,8 @@ impl PreviewView {
             .rounded(tk.px(4.))
             .border_1()
             .border_color(tk.c(|t| t.divider))
-            .text_size(tk.px(12.))
+            .text_size(tk.text_px(12.))
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .text_color(tk.c(|t| t.text_secondary))
             .cursor_pointer()
             .hover(move |s| {
@@ -571,7 +574,7 @@ impl PreviewView {
             .border_1()
             .border_color(tk.c(|t| t.divider))
             .bg(tk.c(|t| t.card.over(t.background)))
-            .text_size(tk.px(10.))
+            .text_size(tk.text_px(10.))
             .text_color(if danger {
                 tk.c(|t| t.status_text.critical)
             } else {

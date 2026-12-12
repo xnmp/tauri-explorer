@@ -801,7 +801,7 @@ impl ModalView {
     fn title(&self, look: &Look, tk: &Tokens) -> Div {
         let text = self.spec.title.clone();
         div()
-            .text_size(tk.px(look.title_size))
+            .text_size(tk.text_px(look.title_size))
             .line_height(tk.px(look.title_size * 1.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(tk.c(|t| t.text_primary))
@@ -881,7 +881,7 @@ impl ModalView {
                     .id(("modal-message", ix))
                     .test_support()
                     .mb(tk.px(look.message_mb))
-                    .text_size(tk.px(look.body_size))
+                    .text_size(tk.text_px(look.body_size))
                     .line_height(relative(1.5))
                     .text_color(secondary)
                     .when(look.centred, |d| d.text_center())
@@ -905,7 +905,7 @@ impl ModalView {
                 .bg(hsla(Rgba(0, 120, 212, 15).over(base)))
                 .border_1()
                 .border_color(hsla(Rgba(0, 120, 212, 38).over(base)))
-                .text_size(tk.px(11.))
+                .text_size(tk.text_px(11.))
                 .line_height(relative(1.5))
                 .text_color(secondary)
                 .when(look.centred, |d| d.text_center())
@@ -927,7 +927,7 @@ impl ModalView {
                 .flex()
                 .flex_col()
                 .gap(tk.px(2.))
-                .text_size(tk.px(11.))
+                .text_size(tk.text_px(11.))
                 .line_height(relative(1.5))
                 .children(names.iter().enumerate().map(|(i, name)| {
                     div()
@@ -966,7 +966,7 @@ impl ModalView {
                 .flex()
                 .flex_col()
                 .gap(tk.px(8.))
-                .text_size(tk.px(12.))
+                .text_size(tk.text_px(12.))
                 .line_height(relative(1.5))
                 .children(lines.iter().enumerate().map(|(i, (label, facts))| {
                     div()

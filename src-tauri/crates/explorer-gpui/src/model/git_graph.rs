@@ -1262,6 +1262,11 @@ impl GraphState {
         self.snapshot.as_ref()?.refs.head.as_deref()
     }
 
+    /// A next page is loading (`querySession.loadingMore`).
+    pub fn loading_more(&self) -> bool {
+        self.loading_more
+    }
+
     pub fn has_more(&self) -> bool {
         self.snapshot.as_ref().is_some_and(|s| s.page.has_more)
     }

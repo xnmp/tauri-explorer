@@ -163,6 +163,66 @@ fn alt_enter_shows_only_the_models_matches_and_escape_restores_the_folder(cx: &m
     );
 }
 
+fn texts_under(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Vec<String> {
+    let want = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| t.text().to_string())
+            .collect()
+    })
+    .unwrap()
+}
+
+fn painted(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: &'static str,
+) -> Option<Bounds<gpui_kit::Pixels>> {
+    use gpui_kit::test::TestWindowExt as _;
+    cx.update_window(fx.handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+        .unwrap()
+}
+
+/// AUD-8, KIT-A-R3 (`FilterBar.svelte:80-84,172-198`): while the request
+/// runs, an accent "AI" chip with a 9px spinner replaces the search icon in
+/// a 280px pill; once applied the spinner is gone and the chip counts the
+/// matches; Escape clears it.
+#[gpui_kit::test]
+fn the_ai_chip_spins_while_the_request_runs_then_counts_the_matches(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.lock().hold = true;
+    let fx = fixture(cx, ai);
+    filter(cx, &fx, "invoices");
+    assert_eq!(painted(cx, &fx, "filter-ai-chip"), None, "idle: the icon");
+    let idle = painted(cx, &fx, "filter-bar").unwrap();
+    assert_eq!(idle.size.width, px(220.));
+
+    keys(cx, &fx, "alt-enter");
+    assert_eq!(texts_under(cx, &fx, "filter-ai-chip"), ["AI"]);
+    let spinner = painted(cx, &fx, "filter-ai-spinner").expect("spinning");
+    assert_eq!(spinner.size, size(px(9.), px(9.)));
+    let chip = painted(cx, &fx, "filter-ai-chip").unwrap();
+    assert_eq!(chip.size.height, px(20.));
+    let pill = painted(cx, &fx, "filter-bar").unwrap();
+    assert_eq!(pill.size.width, px(280.));
+    assert!(
+        (chip.left() - pill.left() - px(5.)).abs() < px(0.5),
+        "4px inset inside the 1px border: {chip:?} in {pill:?}"
+    );
+
+    fx.ai
+        .release(Ok(r#"["Invoice-0142.pdf","Invoice-0143.pdf"]"#.into()));
+    settle(cx, &fx);
+    assert_eq!(shown(cx, &fx).len(), 2);
+    assert_eq!(painted(cx, &fx, "filter-ai-spinner"), None, "done spinning");
+    assert_eq!(texts_under(cx, &fx, "filter-ai-chip"), ["AI", "2"]);
+
+    keys(cx, &fx, "escape");
+    assert_eq!(painted(cx, &fx, "filter-ai-chip"), None, "cleared");
+}
+
 #[gpui_kit::test]
 fn editing_the_query_returns_to_the_substring_filter(cx: &mut TestAppContext) {
     let ai = Scripted::available();

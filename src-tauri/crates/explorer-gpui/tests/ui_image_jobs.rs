@@ -619,6 +619,38 @@ fn cancel_stops_a_running_image_job_and_reports_it_cancelled(cx: &mut TestAppCon
     );
 }
 
+/// AUD-8: a running job turns a spinner, the progress panel's 14px
+/// `.spinner-small` (`ProgressDialog.svelte:226`) and Ctrl+J's 16px
+/// `.spinner` (`JobsPanel.svelte:90`), until it finishes.
+#[gpui_kit::test]
+fn a_running_job_turns_a_spinner_until_it_finishes(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(cx, fx, "Make it daytime");
+    let spinner = ("job-row-spinner", 0usize);
+    let side = |cx: &mut TestAppContext, scope: &'static str| {
+        fx.with_window(cx, |w, _| {
+            w.within(scope)
+                .try_find(spinner)
+                .map(|e| e.bounds().size.width)
+        })
+    };
+    assert_eq!(side(cx, "jobs-panel"), Some(gpui_kit::px(14.)));
+    fx.keys(cx, "ctrl-j");
+    assert_eq!(side(cx, "background-jobs"), Some(gpui_kit::px(16.)));
+    fx.keys(cx, "escape");
+
+    f.jobs.send(JobEvent::Complete {
+        kind: ImageKind::NanoBanana,
+        job_id: 101,
+        output_path: fx.path("image_edit_2.png"),
+        warning: None,
+    });
+    fx.settle(cx);
+    assert_eq!(rows(cx, fx)[0].status, "Complete");
+    assert_eq!(side(cx, "jobs-panel"), None, "finished");
+}
+
 #[gpui_kit::test]
 fn cancelling_a_finished_job_does_nothing(cx: &mut TestAppContext) {
     let f = setup(cx, true, Bridge::default());

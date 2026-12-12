@@ -5455,3 +5455,249 @@ fn a_new_tabs_first_frame_lays_its_entries_out_as_it_settles(cx: &mut TestAppCon
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// One frame of a folder change, as drawn: the boxes of the new folder's
+/// entries, whether any of the old folder's entries or the loading message
+/// showed, and how long after the change it was drawn.
+#[derive(Debug, Clone, PartialEq)]
+struct NavFrame {
+    new: Vec<Option<Bounds<Pixels>>>,
+    old: bool,
+    loading: bool,
+    ms: u128,
+}
+
+fn nav_frame(
+    w: &gpui_kit::Window,
+    (to, to_names): (&Path, &[String]),
+    (from, from_names): (&Path, &[String]),
+    ms: u128,
+) -> NavFrame {
+    let id = |dir: &Path, n: &str| SharedString::from(format!("entry-{}", s(&dir.join(n))));
+    NavFrame {
+        new: to_names
+            .iter()
+            .map(|n| w.try_find(id(to, n)).map(|e| e.bounds()))
+            .collect(),
+        old: from_names.iter().any(|n| w.try_find(id(from, n)).is_some()),
+        loading: gpui_kit::base::test_support::texts(w)
+            .iter()
+            .any(|t| t.text() == "Loading..."),
+        ms,
+    }
+}
+
+/// Runs `act` (a folder change from `from` to `to`) and returns every
+/// distinct frame drawn while the app works through it one task at a
+/// time, as the platform would show them (a frame is drawn only when
+/// something asked for one), then the frame it settles on. The clock moves
+/// 10 ms at a time while nothing else can run.
+fn nav_frames(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    to: (&Path, &[String]),
+    from: (&Path, &[String]),
+    act: impl FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App, &Entity<PaneView>),
+) -> (Vec<NavFrame>, NavFrame) {
+    let p = pane(cx, fx);
+    let start = cx.executor().now();
+    let elapsed = |cx: &mut TestAppContext| (cx.executor().now() - start).as_millis();
+    with_window(cx, fx, |w, cx| {
+        act(w, cx, &p);
+        // The pointer leaves the list: a hover change under it would
+        // redraw the first frame before it showed.
+        w.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: point(px(-50.), px(-50.)),
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    let mut frames: Vec<NavFrame> = Vec::new();
+    let record = |cx: &mut TestAppContext, frames: &mut Vec<NavFrame>| {
+        let ms = elapsed(cx);
+        let f = with_window(cx, fx, |w, _| nav_frame(w, to, from, ms));
+        if frames
+            .last()
+            .is_none_or(|l| (&l.new, l.old, l.loading) != (&f.new, f.old, f.loading))
+        {
+            frames.push(f);
+        }
+    };
+    record(cx, &mut frames);
+    let wire = s(to.0);
+    for _ in 0..200 {
+        while cx.executor().tick() {
+            record(cx, &mut frames);
+        }
+        let listed = p.read_with(cx, |p, _| {
+            !p.state.is_loading() && p.state.listing().is_some_and(|l| l.path_wire() == wire)
+        });
+        if listed {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(10));
+        record(cx, &mut frames);
+    }
+    settle(cx, fx);
+    let ms = elapsed(cx);
+    let settled = with_window(cx, fx, |w, _| nav_frame(w, to, from, ms));
+    (frames, settled)
+}
+
+/// USER-5 (the user's recording, Wallpaper → Pictures, Tiles, Small,
+/// 140%): after any folder change the first frame that shows the new
+/// folder is its settled frame, as the WebView lays a listing out in one
+/// pass. The tiles kept the previous folder's scrollbar gutter until an
+/// unrelated redraw (943 px, then 953). Every kind of folder change
+/// (double-click, Up, the address bar / sidebar / Quick Open, a
+/// breadcrumb, Back, Forward; the address bar, sidebar and Quick Open all
+/// go through `navigate_active`), overflowing to short and back, in
+/// Details, List (Folder Peek on and off) and Tiles, at 100% and 140%,
+/// with a listing that lands at once (as a cached one would; the pane
+/// keeps none) and one that takes 300 ms. Until the listing lands the old folder stays
+/// drawn, and after 150 ms the loading message replaces it
+/// (`FileList.svelte`'s `showLoadingSpinner`), never an empty frame.
+#[gpui_kit::test]
+fn a_folder_change_draws_the_new_folder_settled_in_its_first_frame(cx: &mut TestAppContext) {
+    let long: Vec<String> = std::iter::once("a-short".to_string())
+        .chain((0..150).map(name))
+        .collect();
+    let short: Vec<String> = (0..10).map(|i| format!("s-{i:02}.md")).collect();
+    let mut bad = Vec::new();
+    // List with Folder Peek off is the classic grid of rows.
+    let views = [
+        (CommandId::ViewTiles, true),
+        (CommandId::ViewList, true),
+        (CommandId::ViewList, false),
+        (CommandId::ViewDetails, true),
+    ];
+    for (view, peek) in views {
+        for zoom in [100., 140.] {
+            for latency in [0, 300] {
+                let fx = fixture_with(
+                    cx,
+                    |root| {
+                        for n in &long[1..] {
+                            fs::write(root.join(n), "x").unwrap();
+                        }
+                        fs::create_dir(root.join("a-short")).unwrap();
+                        for n in &short {
+                            fs::write(root.join("a-short").join(n), "x").unwrap();
+                        }
+                    },
+                    (1600., 900.),
+                    |s| {
+                        s.zoom_level = zoom;
+                        s.thumbnail_size = "small".into();
+                        s.folder_peek = peek;
+                    },
+                );
+                run(cx, &fx, view);
+                cx.update(|cx| {
+                    cx.global_mut::<AppState>().listing_latency =
+                        std::time::Duration::from_millis(latency)
+                });
+                let root = fx.root.clone();
+                let sub = root.join("a-short");
+                let (r, sb) = ((root.as_path(), &long[..]), (sub.as_path(), &short[..]));
+                let sub_wire = s(&sub);
+                let root_wire = s(&root);
+                type Act =
+                    Box<dyn FnOnce(&mut gpui_kit::Window, &mut gpui_kit::App, &Entity<PaneView>)>;
+                let ws = fx.ws.clone();
+                let dbl = entry_id(&fx, "a-short");
+                let steps: Vec<(&str, _, _, Act)> = vec![
+                    (
+                        "double-click",
+                        sb,
+                        r,
+                        Box::new(move |w, cx, _| w.double_click(dbl, cx)),
+                    ),
+                    (
+                        "up",
+                        r,
+                        sb,
+                        Box::new(|_, cx, p| p.update(cx, |p, cx| p.up(cx))),
+                    ),
+                    (
+                        "address bar / sidebar / Quick Open",
+                        sb,
+                        r,
+                        Box::new(move |_, cx, _| {
+                            ws.update(cx, |ws, cx| ws.navigate_active(&sub_wire, cx))
+                        }),
+                    ),
+                    (
+                        "breadcrumb",
+                        r,
+                        sb,
+                        Box::new(move |_, cx, p| {
+                            p.update(cx, |p, cx| p.navigate_exact(&root_wire, cx))
+                        }),
+                    ),
+                    (
+                        "back",
+                        sb,
+                        r,
+                        Box::new(|_, cx, p| p.update(cx, |p, cx| p.back(cx))),
+                    ),
+                    (
+                        "forward",
+                        r,
+                        sb,
+                        Box::new(|_, cx, p| p.update(cx, |p, cx| p.forward(cx))),
+                    ),
+                ];
+                for (kind, to, from, act) in steps {
+                    let (frames, settled) = nav_frames(cx, &fx, to, from, act);
+                    let tag = format!("{view:?} (peek {peek}) {zoom}% {latency}ms {kind}");
+                    assert!(
+                        settled.new.iter().any(Option::is_some) && !settled.old,
+                        "{tag}: the new folder settled: {settled:?}"
+                    );
+                    // Each frame shows until the next one is drawn.
+                    let until = frames.iter().skip(1).map(|f| f.ms).chain([u128::MAX]);
+                    for (f, until) in frames.iter().zip(until) {
+                        if f.new.iter().any(Option::is_some) {
+                            if f.new != settled.new {
+                                let at = f.new.iter().zip(&settled.new).position(|(a, b)| a != b);
+                                bad.push(format!(
+                                    "{tag}: frame at {} ms drew entry {at:?} at {:?}, settled {:?}",
+                                    f.ms,
+                                    at.and_then(|i| f.new[i]),
+                                    at.and_then(|i| settled.new[i]),
+                                ));
+                            }
+                        } else if f.loading == f.old {
+                            bad.push(format!(
+                                "{tag}: frame at {} ms is empty or mixed: {f:?}",
+                                f.ms
+                            ));
+                        } else if f.old && until > 150 || f.loading && f.ms < 150 {
+                            bad.push(format!(
+                                "{tag}: from {} to {until} ms the frame showed {}",
+                                f.ms,
+                                if f.old {
+                                    "the old folder"
+                                } else {
+                                    "the loading message"
+                                }
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} bad frames:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+}

@@ -416,6 +416,12 @@ impl PaneView {
         let rows = (self.state.len() + creating).div_ceil(columns);
         let row_count = rows;
         let slot_h = self.state.row_metrics.list_slot;
+        // The scrollbar's gutter only while the rows overflow (`overflow:
+        // auto`), from the listing and the list's size: read from the
+        // extent the last frame painted, a new folder's first frame kept
+        // the old folder's gutter (USER-5).
+        let overflows = rows as f32 * f32::from(tk.px(slot_h))
+            > f32::from(self.list_bounds.get().size.height - tk.px(PADDING_Y));
         let list = uniform_list(
             "list-rows",
             rows,
@@ -466,12 +472,7 @@ impl PaneView {
         .track_scroll(&self.rows_scroll)
         .size_full()
         .pt(tk.px(PADDING_Y))
-        .when(self.rows_scroll.is_scrollable(), |l| {
-            l.pr(tk.px(tk.t.scrollbar().gutter))
-        });
-        let rows = self.rows_scroll.clone();
-        let watch =
-            crate::ui::scrollbar::gutter_watch(rows.is_scrollable(), move || rows.is_scrollable());
+        .when(overflows, |l| l.pr(tk.px(tk.t.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             probe(
                 div()
@@ -485,8 +486,7 @@ impl PaneView {
                     // The rows' viewport (the list clips its rows there too).
                     .overflow_hidden()
                     .child(self.scroller_probe())
-                    .child(list)
-                    .child(watch),
+                    .child(list),
             ),
             "list-vbar",
             &self.rows_scroll,

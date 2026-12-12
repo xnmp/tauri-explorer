@@ -604,12 +604,13 @@ impl PaneView {
                 } else {
                     vec![entry.clone()]
                 };
-                let ghost = match dragged.as_slice() {
-                    [one] => one.name.clone(),
-                    many => format!("{} items", many.len()),
-                };
-                let row = row.on_drag(TrashDrag(dragged), move |_, _, _, cx| {
-                    cx.new(|_| super::DragGhost(ghost.clone()))
+                // Bin rows draw no icon: the ghost is its text alone.
+                let (count, ghost) = (
+                    dragged.len(),
+                    dragged.first().map(|e| e.name.clone()).unwrap_or_default(),
+                );
+                let row = row.on_drag(TrashDrag(dragged), move |_, pointer, _, cx| {
+                    cx.new(|_| super::drag_ghost::DragGhost::new(count, &ghost, None, pointer))
                 });
                 // The inset sits outside the row, so the row (and its
                 // selection) spans the list as a Details row does.

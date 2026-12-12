@@ -713,6 +713,22 @@ scene("tooltip-hover", "Toolbar tooltip on the Up button", settings=KIT_B,
             "pointer, GTK centres it under the cursor (KIT-B-R2).")
 # KIT-7's Go back pill is the existing `empty-folder` scene.
 
+# USER-3: a live drag in Tiles over the images folder, the button held so
+# the ghost is drawn. (420, 230) aims at the first tile at WIDE; adjust if
+# the first capture shows the press landing elsewhere. The WebView's Linux
+# drag image is a GTK drag icon (HTML5 setDragImage), which a capture of the
+# output may or may not include.
+_DRAG = [("pointer", "move", "420", "230"), ("pointer", "down", "left"),
+         ("pointer", "move", "450", "250"), ("pointer", "move", "520", "300"), ("wait", 1.0)]
+scene("drag-ghost-single", "Drag ghost: one image tile", path="Photography Archive 2026",
+      steps=view("tiles") + [("wait", 2.0)] + _DRAG, final_wait=1.0,
+      notes="USER-3: the tile's thumbnail over its name, 13px, the whole ghost at 0.6 opacity, "
+            "the pointer on its (30, 30).")
+scene("drag-ghost-multi", "Drag ghost: every image tile", path="Photography Archive 2026",
+      steps=view("tiles") + [("wait", 2.0), ("key", "ctrl+a"), ("wait", 0.6)] + _DRAG, final_wait=1.0,
+      notes="USER-3: three copies of the thumbnail fanned at -6/0/+6 degrees (opacity 1/.75/.5), the "
+            "18px accent count badge, 'N items'.")
+
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")
     out = []

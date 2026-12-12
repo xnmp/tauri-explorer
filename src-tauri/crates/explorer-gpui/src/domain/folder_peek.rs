@@ -17,7 +17,8 @@ use crate::domain::paths;
 pub const EXPANDED_CAP: usize = 500;
 /// Open peeks whose folders are watched (`choosePeekWatches`).
 pub const PEEK_WATCH_CAP: usize = 16;
-/// A slow peek listing shows "Loading…" only after this long (#1509).
+/// A slow peek listing shows "Loading…" only after this long (#1509), and
+/// so does a pane reading its next folder (`FileList.svelte`).
 pub const LOADING_DELAY: Duration = Duration::from_millis(150);
 /// The caret-less double-click notice repeats at most this often (#1307).
 pub const NOTICE_COOLDOWN: Duration = Duration::from_secs(60);

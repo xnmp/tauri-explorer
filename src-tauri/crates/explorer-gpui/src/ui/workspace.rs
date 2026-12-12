@@ -1504,11 +1504,10 @@ impl WorkspaceView {
         // view and sort, and selects the row its listing will pick, so it
         // draws no empty or unselected frame while that listing runs
         // (`createAndRegisterExplorer`'s seed, A:077, #1729).
-        let seed = source
-            .as_ref()
-            .and_then(|p| p.read(cx).state.clone_seed(path));
-        let same_rows = seed.is_some();
-        let mut state = seed.unwrap_or_else(|| self.initial_pane_state(path, cx));
+        let mut state = match source.as_ref().map(|p| p.read(cx).state.clone_seed(path)) {
+            Some(Some(seeded)) => seeded,
+            _ => self.initial_pane_state(path, cx),
+        };
         state.miller = miller;
         if let Some(expanded) = peeks {
             state.peek = PeekSession::seeded(expanded);
@@ -1523,7 +1522,7 @@ impl WorkspaceView {
                 let tk = Tokens::get(cx);
                 measures.shorten(Self::title_row_height(&tk, window, cx));
             }
-            pane.update(cx, |p, _| p.assume_measures(measures, same_rows));
+            pane.update(cx, |p, _| p.assume_measures(measures));
         }
         self.focus_active(window, cx);
         self.persist_session(cx);

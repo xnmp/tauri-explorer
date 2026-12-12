@@ -246,14 +246,20 @@ impl PaneView {
             .set_offset(point(px(0.), px(-target.max(0.0) * zoom)));
     }
 
+    /// Whether the plain grid's `rows` overflow the list, so the
+    /// scrollbar's gutter comes out of the row (`overflow: auto`). Worked
+    /// out from the listing and the list's size, as the panels' model is:
+    /// read from the extent the last frame painted, a new folder's first
+    /// frame kept the old folder's gutter until something else redrew
+    /// (USER-5).
+    fn grid_overflows(&self, rows: usize) -> bool {
+        2.0 * GRID_TOP + rows as f32 * self.state.tile_layout.row_pitch() > self.design_viewport().1
+    }
+
     /// One tile's width in the plain grid: the row inside its padding and
     /// the scrollbar's gutter, shared by the tracks (`tile_grid::track`).
-    fn classic_tile_width(&self) -> f32 {
-        let gutter = if self.rows_scroll.is_scrollable() {
-            self.gutter
-        } else {
-            0.0
-        };
+    fn classic_tile_width(&self, overflows: bool) -> f32 {
+        let gutter = if overflows { self.gutter } else { 0.0 };
         let row = self.design_viewport().0 - 2.0 * GRID_X - gutter;
         tile_grid::track(row, self.tile_columns(), self.state.tile_layout.gap)
     }
@@ -615,6 +621,8 @@ impl PaneView {
         let columns = self.tile_columns();
         let creating = usize::from(self.is_creating());
         let rows = (self.state.len() + creating).div_ceil(columns);
+        let overflows = self.grid_overflows(rows);
+        let tile_width = self.classic_tile_width(overflows);
         let list = uniform_list(
             "tile-rows",
             rows,
@@ -644,9 +652,7 @@ impl PaneView {
                                 let cell = div().flex_1().min_w_0();
                                 let tile = match at.checked_sub(creating) {
                                     _ if at >= end => None,
-                                    Some(pos) => {
-                                        this.tile(pos, now, this.classic_tile_width(), &tk, cx)
-                                    }
+                                    Some(pos) => this.tile(pos, now, tile_width, &tk, cx),
                                     None => Some(this.render_tile_create(&tk, cx)),
                                 };
                                 match tile {
@@ -665,12 +671,7 @@ impl PaneView {
         )
         .track_scroll(&self.rows_scroll)
         .size_full()
-        .when(self.rows_scroll.is_scrollable(), |l| {
-            l.pr(tk.px(tk.t.scrollbar().gutter))
-        });
-        let rows = self.rows_scroll.clone();
-        let watch =
-            crate::ui::scrollbar::gutter_watch(rows.is_scrollable(), move || rows.is_scrollable());
+        .when(overflows, |l| l.pr(tk.px(tk.t.scrollbar().gutter)));
         crate::ui::scrollbar::with_vertical(
             div()
                 .size_full()
@@ -678,8 +679,7 @@ impl PaneView {
                 // The rows' viewport (the list clips its rows there too).
                 .overflow_hidden()
                 .child(self.scroller_probe())
-                .child(list)
-                .child(watch),
+                .child(list),
             "tiles-vbar",
             &self.rows_scroll,
             tk,

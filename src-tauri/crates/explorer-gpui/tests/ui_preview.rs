@@ -1482,6 +1482,57 @@ fn only_the_picture_enters_fullscreen(cx: &mut TestAppContext) {
     assert!(preview(cx, &fx, |p| p.is_fullscreen()), "on the picture");
 }
 
+/// `300b5abc2` (#1039, `e2e/text-preview-fullscreen.spec.ts`): fullscreen
+/// text, markdown and code zoom with the plain mouse wheel (up grows the
+/// text, with a percentage pill like the image's), and the docked size is
+/// kept (the app zoom is compensated). NOT HONOURED (AUD-9b): the shell
+/// keeps the docked size (`fullscreen_text` in `ui/preview.rs`) but only the
+/// image area listens to the wheel (Ctrl+wheel, `PreviewView::zoom`), so the
+/// text never changes size and shows no readout. Remove `#[ignore]` when the
+/// text preview gains a wheel zoom.
+#[gpui_kit::test]
+#[ignore = "AUD-9b: fullscreen text has no wheel zoom"]
+fn a_fullscreen_text_preview_zooms_with_the_wheel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "notes");
+    with_window(cx, &fx, |w, cx| {
+        fx.ws
+            .read(cx)
+            .preview()
+            .clone()
+            .update(cx, |p, cx| p.set_fullscreen(true, w, cx));
+    });
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    let line = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.visible() && t.text() == "hello")
+                .map(|t| t.bounds())
+        })
+        .expect("the first line is drawn")
+    };
+    let docked = line(cx);
+    let at = point(px(600.), px(400.));
+    input(cx, &fx, scroll(at, 30.0, gpui_kit::Modifiers::default()));
+    let zoomed = line(cx);
+    assert!(
+        zoomed.size.height > docked.size.height * 1.05,
+        "wheel up grows the text: {docked:?} -> {zoomed:?}"
+    );
+    assert!(
+        texts(cx, &fx).iter().any(|t| t.ends_with('%')),
+        "a zoom pill reads the percentage"
+    );
+    input(cx, &fx, scroll(at, -60.0, gpui_kit::Modifiers::default()));
+    assert!(
+        line(cx).size.height < zoomed.size.height,
+        "wheel down shrinks it"
+    );
+}
+
 /// Fullscreen, the backdrop's `zoom-out` cursor is true (AUD-6b): a clean
 /// click around the picture at fit zoom exits, as one on the picture does
 /// (`use-preview-fullscreen.svelte.ts` `click`).

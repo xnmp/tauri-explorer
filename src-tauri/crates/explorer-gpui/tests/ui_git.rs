@@ -443,6 +443,51 @@ fn the_git_chip_sits_where_each_view_puts_it(cx: &mut TestAppContext) {
     );
 }
 
+/// `5c05c699d` (#1852; it supersedes A:114's letter-only badge): a status
+/// indicator is a 16px chip, at least 16px wide, filled with its status
+/// colour at 14% over the row (a modified file's differs from an
+/// untracked one's), in every view.
+#[gpui_kit::test]
+fn the_git_chip_is_a_faint_16px_fill_in_its_status_colour(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::git::Tone;
+    use explorer_gpui::ui::theme::{hsla, Tokens};
+    let fx = fixture(cx);
+    let tk = cx.read(Tokens::get);
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        for (name, tone) in [
+            ("tracked.txt", Tone::Modified),
+            ("new.txt", Tone::Untracked),
+        ] {
+            let path = s(&fx.root.join(name));
+            let chip = bounds_in(cx, &fx, &format!("entry-{path}"), &format!("git-{path}"))[0];
+            assert_eq!(chip.size.height, gpui_kit::px(16.), "{view:?} {name}");
+            assert!(chip.size.width >= gpui_kit::px(16.), "{view:?} {name}");
+            let want = hsla(tk.t.git_color(tone).mix_transparent(14.0));
+            let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+            let fill = quads.iter().find(|q| {
+                let b = common::paint::f32_bounds(chip);
+                (q.bounds.origin.x.0 / scale - b.origin.x).abs() < 0.6
+                    && (q.bounds.origin.y.0 / scale - b.origin.y).abs() < 0.6
+                    && (q.bounds.size.width.0 / scale - b.size.width).abs() < 0.6
+                    && (q.bounds.size.height.0 / scale - b.size.height).abs() < 0.6
+            });
+            let fill = fill.unwrap_or_else(|| panic!("{view:?} {name}: the chip paints a fill"));
+            assert!(
+                fill.background
+                    .as_solid()
+                    .is_some_and(|c| common::paint::same(c, want)),
+                "{view:?} {name}: {tone:?} at 14%: {:?}",
+                fill.background
+            );
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn badges_show_status_letters_and_folder_rollup_in_every_view(cx: &mut TestAppContext) {
     let fx = fixture(cx);

@@ -482,6 +482,68 @@ fn list_cards_scroll_under_their_folder_and_more_spills_then_less_returns(cx: &m
     assert!(find(cx, &fx, id("list-card", &big)).is_some());
 }
 
+/// `7aec0e7fe` (#1311, `e2e/folder-peek-list.spec.ts` "unboxed"): an open
+/// List card is a group of rows with their guide lines and nothing else:
+/// no tinted panel or hairline box around it, and no accent border. No
+/// painted quad that is visible (a fill or a border) lies within 12px of
+/// the card's own box on every side, for a card that fits and one that
+/// scrolls, selected or not; the card's rows do draw.
+#[gpui_kit::test]
+fn list_cards_draw_no_box_around_their_rows(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let (alpha, big) = (fx.root.join("alpha"), fx.root.join("big"));
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("caret", &big));
+    // A selected folder is the state in which a box would have been tinted
+    // or accented.
+    click(cx, &fx, id("entry", &big));
+    for folder in [&alpha, &big] {
+        let card = bounds(cx, &fx, id("list-card", folder));
+        let (quads, scale) = cx
+            .update_window(fx.handle, |_, w, _| (w.painted_quads(), w.scale_factor()))
+            .unwrap();
+        let edge = |q: &gpui_kit::Quad| {
+            let b = q.bounds;
+            [
+                b.origin.x.0 / scale,
+                b.origin.y.0 / scale,
+                (b.origin.x.0 + b.size.width.0) / scale,
+                (b.origin.y.0 + b.size.height.0) / scale,
+            ]
+        };
+        let want = [
+            f32::from(card.left()),
+            f32::from(card.top()),
+            f32::from(card.right()),
+            f32::from(card.bottom()),
+        ];
+        let boxes = quads
+            .iter()
+            .filter(|q| {
+                let borders = &q.border_widths;
+                let bordered = !q.border_color.is_transparent()
+                    && [borders.left, borders.top, borders.right, borders.bottom]
+                        .iter()
+                        .any(|w| w.0 > 0.0);
+                (bordered || !q.background.is_transparent())
+                    && edge(q)
+                        .iter()
+                        .zip(want)
+                        .all(|(have, want)| (have - want).abs() <= 12.0)
+            })
+            .map(edge)
+            .collect::<Vec<_>>();
+        assert!(
+            boxes.is_empty(),
+            "{}: a box is painted around the card {want:?}: {boxes:?}",
+            s(folder)
+        );
+    }
+    let first = bounds(cx, &fx, id("entry", &alpha.join("one.txt")));
+    assert!(first.size.height > px(0.), "the card's rows are drawn");
+}
+
 /// A card edge with rows scrolled past it fades out over 28px
 /// (`.list-card-scroll`'s mask, `cardFades`); an edge at the content's end
 /// does not.

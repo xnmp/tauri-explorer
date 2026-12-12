@@ -503,55 +503,149 @@ fn is_jpeg(path: &Path) -> bool {
 fn decode_jpeg_scaled(path: &Path, target_size: u32) -> Result<image::DynamicImage, AppError> {
     check_image_file_size(path)?;
     let jpeg_data = fs::read(path)?;
-    let mut decompressor = turbojpeg::Decompressor::new()
-        .map_err(|e| AppError::Other(format!("turbojpeg init failed: {}", e)))?;
-
-    let header = decompressor
-        .read_header(&jpeg_data)
-        .map_err(|e| AppError::Other(format!("turbojpeg header read failed: {}", e)))?;
-
-    let max_dim = header.width.max(header.height) as u32;
-    if max_dim > MAX_IMAGE_DIM {
-        return Err(AppError::Other(format!(
-            "Image dimensions too large to decode safely ({}x{}, limit {})",
-            header.width, header.height, MAX_IMAGE_DIM
-        )));
-    }
-    let scale = if max_dim / 8 >= target_size {
-        turbojpeg::ScalingFactor::ONE_EIGHTH
-    } else if max_dim / 4 >= target_size {
-        turbojpeg::ScalingFactor::ONE_QUARTER
-    } else if max_dim / 2 >= target_size {
-        turbojpeg::ScalingFactor::ONE_HALF
-    } else {
-        turbojpeg::ScalingFactor::ONE
-    };
-
-    decompressor
-        .set_scaling_factor(scale)
-        .map_err(|e| AppError::Other(format!("turbojpeg set scale failed: {}", e)))?;
-
-    let scaled = header.scaled(scale);
-    let format = turbojpeg::PixelFormat::RGB;
-    let pitch = scaled.width * format.size();
-    let mut output = turbojpeg::Image {
-        pixels: vec![0u8; scaled.height * pitch],
-        width: scaled.width,
-        pitch,
-        height: scaled.height,
-        format,
-    };
-
-    decompressor
-        .decompress(&jpeg_data, output.as_deref_mut())
-        .map_err(|e| AppError::Other(format!("turbojpeg decompress failed: {}", e)))?;
-
-    let rgb = image::RgbImage::from_raw(scaled.width as u32, scaled.height as u32, output.pixels)
-        .ok_or_else(|| {
-        AppError::Other("Failed to create RgbImage from turbojpeg output".into())
-    })?;
-
+    let rgb = UntrustedJpeg::new()?.decode_scaled(&jpeg_data, target_size)?;
     Ok(image::DynamicImage::ImageRgb8(rgb))
+}
+
+/// Most progressive scans a file may carry: libjpeg-turbo's recommendation
+/// for untrusted input (`TJFLAG_LIMITSCANS`, `tjdecomp -maxscans`). Every
+/// scan re-walks the coefficients, so thousands of tiny ones cost unbounded CPU.
+const JPEG_SCAN_LIMIT: libc::c_int = 500;
+
+/// A TurboJPEG decompressor configured for untrusted files (PLAT-1), through
+/// the raw API because `turbojpeg::Decompressor` exposes neither marker saving
+/// nor the warning code:
+/// - marker saving off: by default TurboJPEG copies every APP2 segment (to
+///   assemble an ICC profile) outside its memory limit, so a file of APP2
+///   segments cost the decode budget plus its own size;
+/// - warnings accepted, as `tjdecomp` does: a truncated download or junk bytes
+///   between markers raise a libjpeg warning and TurboJPEG returns -1, although
+///   libjpeg completed the output;
+/// - a scan limit, and the decode budget as libjpeg's memory limit.
+struct UntrustedJpeg(turbojpeg::raw::tjhandle);
+
+impl UntrustedJpeg {
+    fn new() -> Result<Self, AppError> {
+        use turbojpeg::raw;
+        // SAFETY: tj3Init has no preconditions; a null handle is refused.
+        let handle = unsafe { raw::tj3Init(raw::TJINIT_TJINIT_DECOMPRESS as libc::c_int) };
+        if handle.is_null() {
+            return Err(AppError::Other("turbojpeg init failed".into()));
+        }
+        let jpeg = Self(handle);
+        let max_memory_mib = (MAX_IMAGE_ALLOC_BYTES >> 20) as libc::c_int;
+        for (param, value) in [
+            (raw::TJPARAM_TJPARAM_SAVEMARKERS, 0),
+            (raw::TJPARAM_TJPARAM_STOPONWARNING, 0),
+            (raw::TJPARAM_TJPARAM_SCANLIMIT, JPEG_SCAN_LIMIT),
+            (raw::TJPARAM_TJPARAM_MAXMEMORY, max_memory_mib),
+        ] {
+            // SAFETY: the handle is live until `drop`.
+            if unsafe { raw::tj3Set(jpeg.0, param as libc::c_int, value) } != 0 {
+                return Err(jpeg.error("turbojpeg setup failed"));
+            }
+        }
+        Ok(jpeg)
+    }
+
+    /// Decodes `data` to RGB at the largest DCT scale (1/8 to 1) whose longer
+    /// edge still covers `target_size`.
+    fn decode_scaled(
+        &mut self,
+        data: &[u8],
+        target_size: u32,
+    ) -> Result<image::RgbImage, AppError> {
+        use turbojpeg::raw;
+        let size = raw::size_t::try_from(data.len())
+            .map_err(|_| AppError::Other("JPEG too large".into()))?;
+        // SAFETY: `data` outlives the call and `size` is its length.
+        let status = unsafe { raw::tj3DecompressHeader(self.0, data.as_ptr(), size) };
+        self.accept(status, "turbojpeg header read failed")?;
+        // SAFETY: the handle is live.
+        let dimension = |param| unsafe { raw::tj3Get(self.0, param as libc::c_int) };
+        let (width, height) = (
+            dimension(raw::TJPARAM_TJPARAM_JPEGWIDTH),
+            dimension(raw::TJPARAM_TJPARAM_JPEGHEIGHT),
+        );
+        let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
+            return Err(AppError::Other("turbojpeg header has no dimensions".into()));
+        };
+        let max_dim = width.max(height);
+        if width == 0 || height == 0 || max_dim > MAX_IMAGE_DIM {
+            return Err(AppError::Other(format!(
+                "Image dimensions too large to decode safely ({}x{}, limit {})",
+                width, height, MAX_IMAGE_DIM
+            )));
+        }
+        let denom = [8, 4, 2]
+            .into_iter()
+            .find(|denom| max_dim / denom >= target_size)
+            .unwrap_or(1);
+        let factor = raw::tjscalingfactor {
+            num: 1,
+            denom: denom as libc::c_int,
+        };
+        // SAFETY: the handle is live; 1/2, 1/4 and 1/8 are supported factors.
+        if unsafe { raw::tj3SetScalingFactor(self.0, factor) } != 0 {
+            return Err(self.error("turbojpeg set scale failed"));
+        }
+        let (width, height) = (width.div_ceil(denom), height.div_ceil(denom));
+        let pitch = width as usize * 3;
+        let mut pixels = vec![0u8; pitch * height as usize];
+        // SAFETY: `pixels` holds `height` rows of `pitch` bytes, the scaled
+        // output size TurboJPEG computes for this header and factor.
+        let status = unsafe {
+            raw::tj3Decompress8(
+                self.0,
+                data.as_ptr(),
+                size,
+                pixels.as_mut_ptr(),
+                pitch as libc::c_int,
+                raw::TJPF_TJPF_RGB,
+            )
+        };
+        self.accept(status, "turbojpeg decompress failed")?;
+        image::RgbImage::from_raw(width, height, pixels).ok_or_else(|| {
+            AppError::Other("Failed to create RgbImage from turbojpeg output".into())
+        })
+    }
+
+    /// Accepts success and warnings; libjpeg finished the work after a warning.
+    fn accept(&self, status: libc::c_int, context: &str) -> Result<(), AppError> {
+        // SAFETY: the handle is live.
+        let code = unsafe { turbojpeg::raw::tj3GetErrorCode(self.0) };
+        if status == 0 || code == turbojpeg::raw::TJERR_TJERR_WARNING as libc::c_int {
+            Ok(())
+        } else {
+            Err(self.error(context))
+        }
+    }
+
+    fn error(&self, context: &str) -> AppError {
+        // SAFETY: the handle is live; the string is NUL-terminated and copied.
+        let message = unsafe { std::ffi::CStr::from_ptr(turbojpeg::raw::tj3GetErrorStr(self.0)) };
+        AppError::Other(format!("{context}: {}", message.to_string_lossy()))
+    }
+
+    /// Bytes of ICC profile the decoder kept from the file's APP2 segments.
+    #[cfg(test)]
+    fn retained_icc_bytes(&mut self) -> usize {
+        let (mut buffer, mut size) = (std::ptr::null_mut(), 0);
+        // SAFETY: the handle is live; a returned buffer is ours to free.
+        if unsafe { turbojpeg::raw::tj3GetICCProfile(self.0, &mut buffer, &mut size) } != 0 {
+            return 0;
+        }
+        // SAFETY: `buffer` came from tj3GetICCProfile.
+        unsafe { turbojpeg::raw::tj3Free(buffer.cast()) };
+        size as usize
+    }
+}
+
+impl Drop for UntrustedJpeg {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from tj3Init and is destroyed once.
+        unsafe { turbojpeg::raw::tj3Destroy(self.0) }
+    }
 }
 
 fn is_icns(path: &Path) -> bool {
@@ -2061,6 +2155,69 @@ mod tests {
             mid.len(),
             high.len()
         );
+    }
+
+    fn noise_jpeg(edge: u32) -> Vec<u8> {
+        let mut seed = 0x9E37_79B9u32;
+        let img = image::RgbImage::from_fn(edge, edge, |_, _| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let [r, g, b, _] = seed.to_le_bytes();
+            image::Rgb([r, g, b])
+        });
+        encode_jpeg(&img, 90).unwrap()
+    }
+
+    /// PLAT-1: TurboJPEG kept every APP2 segment by default, outside its
+    /// memory limit, so a file of APP2 segments cost its own size again.
+    #[test]
+    fn a_jpeg_padded_with_app2_segments_decodes_without_keeping_them() {
+        const CHUNKS: u8 = 200;
+        const CHUNK_BYTES: usize = 65_535 - 2 - 14;
+        let plain = noise_jpeg(256);
+        let mut hostile = plain[..2].to_vec();
+        for seq in 1..=CHUNKS {
+            hostile.extend_from_slice(&[0xFF, 0xE2]);
+            hostile.extend_from_slice(&((CHUNK_BYTES + 2 + 14) as u16).to_be_bytes());
+            hostile.extend_from_slice(b"ICC_PROFILE\0");
+            hostile.extend_from_slice(&[seq, CHUNKS]);
+            hostile.resize(hostile.len() + CHUNK_BYTES, seq);
+        }
+        hostile.extend_from_slice(&plain[2..]);
+
+        let mut jpeg = UntrustedJpeg::new().unwrap();
+        let rgb = jpeg.decode_scaled(&hostile, 32).unwrap();
+        assert_eq!(rgb.dimensions(), (32, 32));
+        assert_eq!(
+            jpeg.retained_icc_bytes(),
+            0,
+            "the decoder copied the file's {} MiB of APP2 segments",
+            (usize::from(CHUNKS) * CHUNK_BYTES) >> 20
+        );
+    }
+
+    /// PLAT-1: a truncated download raises a libjpeg warning, not an error;
+    /// the scaled fast path must decode it, as the whole-image decoder does.
+    #[test]
+    fn a_truncated_jpeg_decodes_on_the_scaled_path() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("partial.jpg");
+        let whole = noise_jpeg(256);
+        fs::write(&path, &whole[..whole.len() * 2 / 3]).unwrap();
+
+        let decoded = decode_jpeg_scaled(&path, 64).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (64, 64));
+    }
+
+    #[test]
+    fn a_jpeg_without_an_image_is_still_refused() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("header-only.jpg");
+        let whole = noise_jpeg(64);
+        fs::write(&path, &whole[..20]).unwrap();
+
+        assert!(decode_jpeg_scaled(&path, 16).is_err());
     }
 
     #[test]

@@ -807,6 +807,61 @@ fn a_new_tab_grows_from_its_seed_with_the_new_tab_button_behind_it(cx: &mut Test
     assert!(f32::from(tab(cx, &fx, 3).size.width) > 100.);
 }
 
+/// AUD-7b (`WindowTabBar.svelte:660`, `tabSlide` out, `b8157490a`): a
+/// closed tab shrinks out over 120ms, drawn unselected where it stood, its
+/// content fading first, with New tab riding in behind it; it then leaves
+/// the strip. Under reduced motion it goes at once.
+#[gpui_kit::test]
+fn a_closed_tab_shrinks_out_with_the_new_tab_button_behind_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    open_tabs(cx, &fx, 3);
+    let gap = |cx: &mut TestAppContext, last: Bounds<Pixels>| {
+        f32::from(find(cx, &fx, "new-tab").expect("new tab").left() - last.right())
+    };
+    let last = tab(cx, &fx, 2);
+    let settled = gap(cx, last);
+    let full = f32::from(tab(cx, &fx, 2).size.width);
+    let closed = *tab_ids(cx, &fx).last().unwrap();
+    let ghost = ("tab-closing", closed as usize);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    run(cx, &fx, CommandId::CloseTab);
+    assert_eq!(tab_ids(cx, &fx).len(), 2);
+    let first = find(cx, &fx, ghost).expect("the closed tab, shrinking out");
+    assert!(
+        (f32::from(first.size.width) - full).abs() < 0.5,
+        "{first:?}"
+    );
+    assert!(first.left() >= tab(cx, &fx, 1).right(), "where it stood");
+    let mut widths = vec![f32::from(first.size.width)];
+    for _ in 0..6 {
+        frame(cx, &fx, 16);
+        let Some(b) = find(cx, &fx, ghost) else { break };
+        let g = gap(cx, b);
+        assert!(
+            (g - settled).abs() < 0.5,
+            "New tab rides behind: {g} vs {settled} at {b:?}"
+        );
+        widths.push(f32::from(b.size.width));
+    }
+    assert!(
+        widths.windows(2).all(|w| w[1] < w[0]),
+        "shrinking: {widths:?}"
+    );
+    assert!(
+        widths.iter().any(|w| *w > 5. && *w < full - 5.),
+        "{widths:?}"
+    );
+    frame(cx, &fx, 200);
+    assert!(find(cx, &fx, ghost).is_none(), "gone once it has shrunk");
+    let last = tab(cx, &fx, 1);
+    assert!((gap(cx, last) - settled).abs() < 0.5);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    run(cx, &fx, CommandId::NewTab);
+    let closed = *tab_ids(cx, &fx).last().unwrap();
+    run(cx, &fx, CommandId::CloseTab);
+    assert!(find(cx, &fx, ("tab-closing", closed as usize)).is_none());
+}
+
 /// `window-tab-bar.css` `.fade-start`/`.fade-end`: an overflowing strip
 /// fades its tabs out under each end with more tabs past it, and a strip
 /// that fits fades nothing.

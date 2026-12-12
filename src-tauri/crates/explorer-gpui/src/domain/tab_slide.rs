@@ -7,11 +7,18 @@
 //! for its padding and icon, so some tab owns the island on every frame; a
 //! tab opening behind the active one starts from nothing. The active tab's
 //! close button fades in over the last third of the slide.
+//!
+//! A closed tab shrinks out over [`SLIDE_OUT`], drawn unselected
+//! (`showUnselected`): its width and padding run from the tab's to nothing
+//! on `cubicOut`, and its content fades out over the first 60% of that
+//! ([`content_alpha`], `tabSlideCss`'s `fade`).
 
 use std::time::Duration;
 
 /// `TAB_SLIDE_IN_MS`.
 pub const SLIDE_IN: Duration = Duration::from_millis(180);
+/// `TAB_SLIDE_OUT_MS`.
+pub const SLIDE_OUT: Duration = Duration::from_millis(120);
 /// `--tab-seed` of an active tab, in CSS pixels.
 pub const ACTIVE_SEED: f32 = 34.0;
 /// How far the edge fade ramps past the overlaid scroll button
@@ -21,6 +28,22 @@ pub const EDGE_FADE: f32 = 24.0;
 /// Slide progress after `elapsed` (0 → 1, before easing).
 pub fn progress(elapsed: Duration) -> f32 {
     (elapsed.as_secs_f32() / SLIDE_IN.as_secs_f32()).clamp(0.0, 1.0)
+}
+
+/// How much of a closed tab is left after `elapsed` (1 → 0, eased): a
+/// Svelte outro runs its eased `t` from 1 down to 0.
+pub fn shrink(elapsed: Duration) -> f32 {
+    let p = (elapsed.as_secs_f32() / SLIDE_OUT.as_secs_f32()).clamp(0.0, 1.0);
+    cubic_out(1.0 - p)
+}
+
+/// `tabSlideCss`'s `fade`: a sliding tab's content and surface opacity at
+/// eased `t`, `clamp(0, t * 2.5 - 1, 1)`.
+pub fn content_alpha(t: f32) -> f32 {
+    if !t.is_finite() {
+        return 1.0;
+    }
+    (t * 2.5 - 1.0).clamp(0.0, 1.0)
 }
 
 /// Svelte's `cubicOut`. Non-finite progress counts as done.
@@ -97,6 +120,23 @@ mod tests {
         assert_eq!(close_alpha(2.0 / 3.0), 0.0);
         assert!((close_alpha(5.0 / 6.0) - 0.5).abs() < 1e-5);
         assert_eq!(close_alpha(1.0), 1.0);
+    }
+
+    #[test]
+    fn a_closed_tab_shrinks_to_nothing_and_its_content_fades_first() {
+        assert_eq!(shrink(Duration::ZERO), 1.0);
+        assert_eq!(shrink(SLIDE_OUT), 0.0);
+        assert_eq!(shrink(SLIDE_OUT * 3), 0.0);
+        // A Svelte outro eases t = cubicOut(1 - p): slow to leave, quick
+        // to vanish.
+        let mid = shrink(SLIDE_OUT / 2);
+        assert!((mid - 0.875).abs() < 1e-3, "{mid}");
+        let steps: Vec<f32> = (0..=8).map(|i| shrink(SLIDE_OUT * i / 8)).collect();
+        assert!(steps.windows(2).all(|w| w[0] >= w[1]), "{steps:?}");
+        assert_eq!(content_alpha(1.0), 1.0);
+        assert_eq!(content_alpha(0.4), 0.0);
+        assert!((content_alpha(0.6) - 0.5).abs() < 1e-5);
+        assert_eq!(content_alpha(f32::NAN), 1.0);
     }
 
     #[test]

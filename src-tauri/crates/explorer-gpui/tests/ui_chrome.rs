@@ -609,6 +609,61 @@ fn dragging_a_split_divider_resizes_the_panes_and_saves_the_ratio(cx: &mut TestA
 /// Leaving the window mid-drag drops the drag: the ratio stays where it
 /// was and the release commits nothing (`window blur cancels a queued
 /// resize`).
+/// AUD-7b (`ExplorerPane.svelte:481-506`): a split pane taking the focus
+/// fades from the inactive pane's 0.7 opacity to whole over 80ms
+/// (`--transition-fast`), from where it stood; the pane it leaves fades
+/// down the same way.
+#[gpui_kit::test]
+fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    run(cx, &fx, CommandId::SplitRight);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    // The painted alpha of each pane frame's own fill, `ms` later.
+    let fills = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let scale = w.scale_factor();
+            let quads = w.painted_quads();
+            ["pane-frame-1", "pane-frame-2"].map(|id| {
+                let own = w.find(id).bounds();
+                quads
+                    .iter()
+                    .find(|q| {
+                        (q.bounds.origin.x.0 / scale - f32::from(own.origin.x)).abs() < 0.5
+                            && (q.bounds.origin.y.0 / scale - f32::from(own.origin.y)).abs() < 0.5
+                            && (q.bounds.size.width.0 / scale - f32::from(own.size.width)).abs()
+                                < 0.5
+                    })
+                    .and_then(|q| q.background.as_solid())
+                    .map(|c| c.a)
+                    .expect("the pane's own fill")
+            })
+        })
+        .unwrap()
+    };
+    let [inactive, active] = fills(cx, 0);
+    assert!(
+        (inactive / active - 0.7).abs() < 0.01,
+        "{inactive} {active}"
+    );
+    run(cx, &fx, CommandId::FocusNextPane);
+    let start = fills(cx, 0);
+    let [rising, falling] = fills(cx, 40);
+    let end = fills(cx, 200);
+    assert_eq!(start, [inactive, active], "it starts where it stood");
+    assert!(
+        rising > inactive && rising < active,
+        "pane 1 fading up: {rising}"
+    );
+    assert!(
+        falling > inactive && falling < active,
+        "pane 2 fading down: {falling}"
+    );
+    assert_eq!(end, [active, inactive], "settled");
+}
+
 #[gpui_kit::test]
 fn leaving_the_window_cancels_a_divider_drag(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1400., |_| {});

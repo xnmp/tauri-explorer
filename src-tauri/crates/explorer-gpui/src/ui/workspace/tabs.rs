@@ -90,6 +90,11 @@ pub(super) struct TabStrip {
     drawn: Option<Vec<u64>>,
     /// Redraws every frame while a tab slides.
     slide_ticker: Option<Task<()>>,
+    /// Each tab as the strip last drew it (label, width): a closed one
+    /// shrinks out from that.
+    shown: Vec<(u64, TabLabel, f32)>,
+    /// Closed tabs shrinking out (`domain::tab_slide::shrink`).
+    closing: Vec<Closing>,
     /// Each tab's box as last painted, unlifted: the tab a file drag is
     /// over lifts, which moves its box, so `drag_over` cannot draw it, and
     /// its hitbox no longer covers its bottom edge, so the strip takes the
@@ -191,8 +196,19 @@ impl Geometry {
     }
 }
 
+/// A closed tab shrinking out of the strip, at its place among the tabs
+/// left (`index`), from when it closed.
+struct Closing {
+    id: u64,
+    index: usize,
+    label: TabLabel,
+    width: f32,
+    at: std::time::Instant,
+}
+
 /// A tab's label: inside a repository, its root and the folder; otherwise
 /// the (disambiguated) folder name.
+#[derive(Clone)]
 enum TabLabel {
     Git(titlebar::GitTabLabel),
     Plain {
@@ -268,8 +284,9 @@ impl WorkspaceView {
     }
 
     /// Each tab's eased slide-in progress this frame (1 when settled):
-    /// tabs that appeared since the last frame start sliding, unless the
-    /// user reduces motion, and a ticker redraws until every slide ends.
+    /// tabs that appeared since the last frame start sliding and tabs that
+    /// left start shrinking out, unless the user reduces motion, and a
+    /// ticker redraws until every slide ends.
     fn step_slides(&mut self, cx: &mut Context<Self>) -> Vec<f32> {
         let now = cx.background_executor().now();
         let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
@@ -278,6 +295,20 @@ impl WorkspaceView {
         if let Some(drawn) = strip.drawn.as_ref().filter(|_| animate) {
             let new = ids.iter().filter(|id| !drawn.contains(id));
             strip.slides.extend(new.map(|id| (*id, now)));
+            for (pos, gone) in drawn.iter().enumerate() {
+                if ids.contains(gone) {
+                    continue;
+                }
+                if let Some((_, label, width)) = strip.shown.iter().find(|(s, ..)| s == gone) {
+                    strip.closing.push(Closing {
+                        id: *gone,
+                        index: drawn[..pos].iter().filter(|d| ids.contains(d)).count(),
+                        label: label.clone(),
+                        width: *width,
+                        at: now,
+                    });
+                }
+            }
         }
         strip.drawn = Some(ids.clone());
         let running = |at: &std::time::Instant| {
@@ -286,7 +317,10 @@ impl WorkspaceView {
         strip
             .slides
             .retain(|(id, at)| ids.contains(id) && running(at));
-        if strip.slides.is_empty() {
+        strip
+            .closing
+            .retain(|c| animate && now.saturating_duration_since(c.at) < tab_slide::SLIDE_OUT);
+        if strip.slides.is_empty() && strip.closing.is_empty() {
             strip.slide_ticker = None;
         } else if strip.slide_ticker.is_none() {
             strip.slide_ticker = Some(cx.spawn(async move |this, cx| loop {
@@ -295,10 +329,16 @@ impl WorkspaceView {
                     .update(cx, |this, cx| {
                         cx.notify();
                         let now = cx.background_executor().now();
+                        let since = |at: &std::time::Instant| now.saturating_duration_since(*at);
                         this.tabs
                             .slides
                             .iter()
-                            .any(|(_, at)| now.saturating_duration_since(*at) < tab_slide::SLIDE_IN)
+                            .any(|(_, at)| since(at) < tab_slide::SLIDE_IN)
+                            || this
+                                .tabs
+                                .closing
+                                .iter()
+                                .any(|c| since(&c.at) < tab_slide::SLIDE_OUT)
                     })
                     .unwrap_or(false);
                 if !more {
@@ -1166,6 +1206,7 @@ impl WorkspaceView {
             // A strip that appears again mounts with its tabs in place.
             self.tabs.drawn = None;
             self.tabs.slides.clear();
+            self.tabs.closing.clear();
             return None;
         }
         let slides = self.step_slides(cx);
@@ -1265,7 +1306,8 @@ impl WorkspaceView {
         self.tabs.drop_boxes.borrow_mut().clear();
         let lift = crate::ui::layout::len(tk, 1.);
         let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
-        let tabs: Vec<AnyElement> = labels
+        let mut shown = Vec::with_capacity(count);
+        let mut tabs: Vec<AnyElement> = labels
             .into_iter()
             .enumerate()
             .map(|(i, (label, path))| {
@@ -1274,6 +1316,7 @@ impl WorkspaceView {
                 let is_dragged = dragged == Some(i);
                 let slide = slides[i];
                 let width = tab_slide::grown_width(g.layout.width_of(i, active), selected, slide);
+                shown.push((ids[i], label.clone(), width));
                 // A separator sits on a tab's right edge, hidden beside the
                 // active tab and while tabs move (`default.css`).
                 let separator = show_separator
@@ -1577,6 +1620,21 @@ impl WorkspaceView {
                     .into_any_element()
             })
             .collect();
+        self.tabs.shown = shown;
+        // Closed tabs shrink out where they stood; the controls after the
+        // strip ride in behind them.
+        let now = cx.background_executor().now();
+        let mut excess = 0.;
+        for c in &self.tabs.closing {
+            let t = tab_slide::shrink(now.saturating_duration_since(c.at));
+            // Its width and the strip's 1px gap before it (held until it
+            // leaves, as the WebView's outro element keeps it), in design
+            // pixels.
+            excess += c.width * t + 1. / tk.scale;
+            let ghost = closing_tab(c, t, tab_h, inactive_text, mono_font.clone(), tk);
+            tabs.insert(c.index.min(tabs.len()), ghost);
+        }
+        let deficit = deficit - excess;
 
         let scroll = self.strip_scroll(scale);
         let btn_h = tab_h.min(30.);
@@ -1661,7 +1719,13 @@ impl WorkspaceView {
                         .size_full(),
                 )
             })
-            .w(tk.px(g.view.min(g.content() - deficit) + g.overhang()))
+            // A strip that fits is exactly its tabs: sliding ones narrow it
+            // and closing ones widen it past its settled width.
+            .w(tk.px(if g.layout.overflowing {
+                g.view.min(g.content() - deficit)
+            } else {
+                g.content() - deficit
+            } + g.overhang()))
             .mr(-tk.px(g.overhang()))
             .h_full()
             .child(
@@ -1965,6 +2029,52 @@ fn file_drop_target<E: Styled>(s: E, tk: &Tokens) -> E {
         ])
         .opacity(1.)
         .top(-crate::ui::layout::len(tk, 1.))
+}
+
+/// A closed tab shrinking out (`tabSlide`'s outro, `sized`): drawn
+/// unselected (`showUnselected`), `t` of its width and padding, its content
+/// fading first; it takes no input.
+fn closing_tab(
+    c: &Closing,
+    t: f32,
+    tab_h: f32,
+    text: Hsla,
+    mono: Option<SharedString>,
+    tk: &Tokens,
+) -> AnyElement {
+    div()
+        .id(("tab-closing", c.id as usize))
+        .test_support()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(tk.px(8.))
+        .w(tk.px(c.width * t))
+        // The strip's 1px gap before it shrinks away with it.
+        .h(tk.px(tab_h))
+        .pl(tk.px(12. * t))
+        .pr(tk.px(5. * t))
+        .overflow_hidden()
+        .opacity(tab_slide::content_alpha(t))
+        .when_some(mono, |d, f| d.font_family(f))
+        .text_size(tk.text_px(12.))
+        .letter_spacing(tk.tracking(-0.01, 12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(text)
+        .child(
+            div()
+                .flex_none()
+                .opacity(0.85)
+                .child(tab_icon(&c.label, false, tk)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(c.label.text()),
+        )
+        .into_any_element()
 }
 
 fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens) -> AnyElement {

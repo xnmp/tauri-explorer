@@ -13,6 +13,8 @@ use gpui_kit::component::{h_resizable, resizable_panel, v_resizable, Icon, Sizab
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::ui::button::Unavailable as _;
+
 use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::coalesce::Coalesce;
 use crate::domain::commands::{available, Availability, CommandId};
@@ -3076,7 +3078,8 @@ impl WorkspaceView {
                 .when(enabled, move |d| {
                     d.hover(move |s| s.bg(hover)).cursor_pointer()
                 })
-                .opacity(if enabled { 1.0 } else { 0.4 })
+                // `.nav-btn:disabled { opacity: .4; cursor: not-allowed }`.
+                .unavailable(!enabled, 0.4)
                 // Right-clicking Back or Forward, even at the end of the
                 // history, opens the history popup below it.
                 .when_some(history_slot, |d, slot| {
@@ -3471,6 +3474,8 @@ impl WorkspaceView {
                         .rounded(tk.px(crumb_radius))
                         .when_some(crumb_bg, |d, c| d.bg(c))
                         .text_color(tk.c(|t| t.text_tertiary))
+                        // `.crumb { cursor: pointer }` (the anchor is one).
+                        .cursor_pointer()
                         .hover(move |s| s.bg(hover))
                         .on_click(cx.listener(move |this, _, w, cx| {
                             cx.stop_propagation();

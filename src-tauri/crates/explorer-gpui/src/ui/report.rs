@@ -19,6 +19,8 @@ use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::ui::button::Unavailable as _;
+
 use crate::domain::toast::ToastKind;
 use crate::domain::user_report::{self as rules, DiagnosticKind, Kind};
 use crate::model::user_report::{Attachment, Submission};
@@ -1009,7 +1011,7 @@ impl Render for ReportView {
                                         )
                                         .test_support()
                                         .child(text.test_text(text))
-                                        .when(!enabled, |b| b.opacity(0.5))
+                                        .unavailable(!enabled, 0.5)
                                         .when(!self.clipboard_available, |b| {
                                             b.gtk_tooltip("No image or copied file in clipboard",)
                                         })
@@ -1214,7 +1216,7 @@ impl Render for ReportView {
                     &tk,
                 )
                 .test_support()
-                .when(!can_submit, |d| d.opacity(0.5))
+                .unavailable(!can_submit, 0.5)
                 .child(submit_label.test_text(if can_submit {
                     submit_label.to_string()
                 } else {

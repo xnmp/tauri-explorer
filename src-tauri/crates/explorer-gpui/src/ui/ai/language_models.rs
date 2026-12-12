@@ -10,6 +10,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::ui::button::Unavailable as _;
+
 use crate::domain::text_connections::{self as tc, Draft, Edit, Source, Transport};
 use crate::model::ai::{OwnerCheck, Secret, WindowOwner};
 use crate::ui::app_state::AppState;
@@ -870,7 +872,7 @@ impl Render for LanguageModelsView {
                 .child(
                     text_button("lm-save", "Save language models", &tk)
                         .test_support()
-                        .when(!dirty, |d| d.opacity(0.5))
+                        .unavailable(!dirty, 0.5)
                         .on_click(cx.listener(|this, _, w, cx| this.save(w, cx))),
                 )
                 .child(
@@ -881,7 +883,7 @@ impl Render for LanguageModelsView {
                 .child(
                     text_button("lm-check", "Check connection", &tk)
                         .test_support()
-                        .when(dirty, |d| d.opacity(0.5))
+                        .unavailable(dirty, 0.5)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !this.dirty() {
                                 this.check(cx)
@@ -895,7 +897,7 @@ impl Render for LanguageModelsView {
                 } else {
                     text_button("lm-test", "Test generation", &tk)
                         .test_support()
-                        .when(dirty, |d| d.opacity(0.5))
+                        .unavailable(dirty, 0.5)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !this.dirty() {
                                 this.test(cx)

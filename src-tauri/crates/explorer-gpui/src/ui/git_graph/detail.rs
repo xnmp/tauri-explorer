@@ -443,6 +443,8 @@ impl GitGraphView {
                     // padding, body text, two rows, `resize: vertical`.
                     div()
                         .id("graph-commit-message")
+                        // A `<textarea>`'s I-beam over its padding (AUD-6).
+                        .cursor_text()
                         .test_support()
                         .relative()
                         .w_full()

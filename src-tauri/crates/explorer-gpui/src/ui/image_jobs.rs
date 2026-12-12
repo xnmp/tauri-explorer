@@ -12,6 +12,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::ui::button::Unavailable as _;
+
 use crate::domain::toast::ToastKind;
 use crate::domain::wire;
 use crate::model::image_jobs::{ImageKind, ImageRequest, NANO_MODELS, UPSCALE_FACTORS};
@@ -444,7 +446,7 @@ impl Render for ImageJobView {
                         .child(
                             text_button("image-job-cancel", "Cancel", &tk)
                                 .test_support()
-                                .when(submitting, |b| b.opacity(0.5))
+                                .unavailable(submitting, 0.5)
                                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                         )
                         .child(
@@ -452,7 +454,7 @@ impl Render for ImageJobView {
                                 .test_support()
                                 .bg(tk.c(|t| t.accent))
                                 .text_color(tk.c(|t| t.text_on_accent))
-                                .when(!ready, |b| b.opacity(0.5).cursor_default())
+                                .unavailable(!ready, 0.5)
                                 .on_click(cx.listener(|this, _, w, cx| this.generate(w, cx))),
                         )
                         .into_any_element(),

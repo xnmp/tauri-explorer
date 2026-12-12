@@ -1019,10 +1019,10 @@ fn gvfs_in_place_partial_removal_is_uncertain() {
 }
 
 /// The capture policy comes from the mount holding the source's parent:
-/// only the GVfs FUSE filesystem type selects in-place removal.
+/// only the remote-storage FUSE types (GVfs, rclone) select in-place removal.
 #[cfg(target_os = "linux")]
 #[test]
-fn only_gvfs_fuse_mounts_select_in_place_removal() {
+fn only_remote_fuse_mounts_select_in_place_removal() {
     use crate::files::trash_mounts::{mount_id, MountSnapshot};
     let root = tempfile::tempdir().unwrap();
     let parent = fs::canonicalize(root.path()).unwrap();
@@ -1040,11 +1040,22 @@ fn only_gvfs_fuse_mounts_select_in_place_removal() {
         unix::capture_for(Some(&staged), &source),
         unix::Capture::Staged
     );
-    mount.filesystem = "fuse.gvfsd-fuse".into();
-    let gvfs = MountSnapshot::from_mounts(vec![mount]);
+    // An rclone Google Drive mount reports 0755 for the fresh staging folder,
+    // which staging refused as "not a fresh private directory" (#2109).
+    for filesystem in ["fuse.gvfsd-fuse", "fuse.rclone"] {
+        mount.filesystem = filesystem.into();
+        let remote = MountSnapshot::from_mounts(vec![mount.clone()]);
+        assert_eq!(
+            unix::capture_for(Some(&remote), &source),
+            unix::Capture::InPlace,
+            "{filesystem}"
+        );
+    }
+    mount.filesystem = "fuse.sshfs".into();
+    let other_fuse = MountSnapshot::from_mounts(vec![mount]);
     assert_eq!(
-        unix::capture_for(Some(&gvfs), &source),
-        unix::Capture::InPlace
+        unix::capture_for(Some(&other_fuse), &source),
+        unix::Capture::Staged
     );
     assert_eq!(unix::capture_for(None, &source), unix::Capture::Staged);
 }

@@ -52,6 +52,7 @@ use gpui_kit::base::TestTextExt as _;
 
 mod bin;
 mod columns;
+mod drag_ghost;
 mod edit_field;
 mod git;
 mod list;
@@ -343,27 +344,6 @@ impl EntryDrag {
     }
 }
 
-pub(super) struct DragGhost(pub(super) String);
-impl Render for DragGhost {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tk = Tokens::get(cx);
-        div()
-            .px_2()
-            .py_1()
-            .rounded(px(6.))
-            .bg(tk.c(|t| t.accent))
-            .text_color(tk.c(|t| t.text_on_accent))
-            // The drag view is a root of its own, outside the workspace's
-            // text style: the body's face, line and tracking, as the
-            // WebView's drag image (a node under `body`) has them.
-            .font_family(crate::ui::theme::UI_FONT)
-            .line_height(relative(1.5))
-            .letter_spacing(tk.body_tracking())
-            .text_size(tk.text_px(12.))
-            .child(self.0.clone())
-    }
-}
-
 pub struct PaneView {
     pub id: PaneId,
     pub state: PaneState,
@@ -571,6 +551,22 @@ impl BoxLook {
             .shadow(self.shadows)
             .text_size(self.text.0)
             .text_color(self.text.1)
+    }
+}
+
+/// What a pane measured as it last painted: its list's size (window px)
+/// and its rows' list's extent (`PaneView::measures`).
+#[derive(Clone, Copy)]
+pub(crate) struct Measures {
+    viewport: Size<Pixels>,
+    rows: Option<gpui_kit::ItemSize>,
+}
+
+impl Measures {
+    /// The same, `by` less tall: a list whose pane lost that much height
+    /// above it.
+    pub(crate) fn shorten(&mut self, by: Pixels) {
+        self.viewport.height = (self.viewport.height - by).max(px(0.));
     }
 }
 
@@ -2140,6 +2136,42 @@ impl PaneView {
             .is_some_and(|(field, _)| field.focus_handle(cx).is_focused(window))
     }
 
+    /// Where the open editor's box is drawn: a Tiles rename over its
+    /// tile's name, any other rename in its row, a new entry's name in its
+    /// row.
+    fn edit_placement(&self) -> Option<EditPlacement> {
+        Some(match self.state.edit.as_ref()? {
+            InlineEdit::Rename { .. } if self.state.view == ViewMode::Tiles => EditPlacement::Tile,
+            InlineEdit::Rename { .. } => EditPlacement::Row,
+            InlineEdit::Create { .. } => EditPlacement::InFlow,
+        })
+    }
+
+    /// How the open field is drawn in `placement` (red-edged on an
+    /// `invalid` name).
+    fn field_look(&self, placement: EditPlacement, invalid: bool, tk: &Tokens) -> FieldLook {
+        match placement {
+            EditPlacement::InFlow => FieldLook::Framed {
+                invalid,
+                centred: self.state.view == ViewMode::Tiles,
+            },
+            EditPlacement::Row => FieldLook::Plain {
+                line: tk.px(naming::RENAME_LINE),
+                text: tk.text_px(13.),
+            },
+            // 13px type on an 18.2px line at the zoom, unrounded
+            // (PX2-N2): `tk.px` set 18px type on a 25px line at 140%,
+            // where WebKit sets 18.2 on 25.48.
+            EditPlacement::Tile => FieldLook::Wrapped {
+                line: px(naming::RENAME_TILE_LINE * tk.scale),
+                text: px(13. * tk.scale),
+                wrap: tk.px(naming::RENAME_TILE_WRAP),
+                inner: tk.px(naming::rename_box_width(self.edit_text_width, true)
+                    - naming::RENAME_BOX_CHROME),
+            },
+        }
+    }
+
     /// The open editor drawn off-screen while its row is outside the drawn
     /// window (a virtual list scrolled away, #1960 "scrolling the renaming
     /// row far away and back keeps the edit"): it keeps the keyboard, the
@@ -2153,6 +2185,20 @@ impl PaneView {
         }
         let (field, _) = self.edit_input.as_ref()?;
         let drawn = self.editor_drawn.clone();
+        // Laid out as its box lays it out (look and width): one field
+        // wrapped at two widths gave the Tiles box, which reads the row
+        // count the field was last laid out in, the host's (USER-1).
+        let tk = Tokens::get(cx);
+        let placement = self.edit_placement()?;
+        let look = self.field_look(placement, false, &tk);
+        let width = match placement {
+            EditPlacement::InFlow => px(200.),
+            EditPlacement::Row | EditPlacement::Tile => {
+                let tiles = matches!(placement, EditPlacement::Tile);
+                tk.px(naming::rename_box_width(self.edit_text_width, tiles))
+                    - (tk.px(RENAME_EDGE) + tk.px(RENAME_PAD.0)) * 2.
+            }
+        };
         Some(
             div()
                 .id("rename-editor-host")
@@ -2170,10 +2216,7 @@ impl PaneView {
                 ))
                 .on_action(|_: &gpui_kit::component::input::Enter, _, _| {})
                 .on_action(|_: &crate::ui::actions::Run, _, _| {})
-                .child(div().w(px(200.)).child(field.element(FieldLook::Framed {
-                    invalid: false,
-                    centred: false,
-                })))
+                .child(div().w(width).child(field.element(look)))
                 .into_any_element(),
         )
     }
@@ -2397,6 +2440,12 @@ impl PaneView {
     ) -> AnyElement {
         let hint = self.rename_hint(cx);
         let tk = Tokens::get(cx);
+        let error = self
+            .state
+            .edit
+            .as_ref()
+            .is_some_and(|e| e.error().is_some());
+        let field_look = self.field_look(placement, error, &tk);
         let bounds = self.editor_bounds.clone();
         let drawn = self.editor_drawn.clone();
         let first = (self.editor_first_drawn.clone(), field.value(cx));
@@ -2409,11 +2458,6 @@ impl PaneView {
             ],
             asked: self.tile_reveal_asked.clone(),
         });
-        let error = self
-            .state
-            .edit
-            .as_ref()
-            .is_some_and(|e| e.error().is_some());
         let tiles_view = self.state.view == ViewMode::Tiles;
         // The box's edge plus padding (`.rename-input`: 1px, 2px 6px) around
         // the editor, for a rename's floating box; the create row's input
@@ -2490,26 +2534,7 @@ impl PaneView {
             // shortcut is the field's, so Ctrl+T / Ctrl+W / Ctrl+Tab never
             // abandon the typed name in a hidden or closed tab.
             .on_action(|_: &crate::ui::actions::Run, _, _| {})
-            .child(field.element(match placement {
-                EditPlacement::InFlow => FieldLook::Framed {
-                    invalid: error,
-                    centred: tiles_view,
-                },
-                EditPlacement::Row => FieldLook::Plain {
-                    line: tk.px(naming::RENAME_LINE),
-                    text: tk.text_px(13.),
-                },
-                // 13px type on an 18.2px line at the zoom, unrounded
-                // (PX2-N2): `tk.px` set 18px type on a 25px line at 140%,
-                // where WebKit sets 18.2 on 25.48.
-                EditPlacement::Tile => FieldLook::Wrapped {
-                    line: px(naming::RENAME_TILE_LINE * tk.scale),
-                    text: px(13. * tk.scale),
-                    wrap: tk.px(naming::RENAME_TILE_WRAP),
-                    inner: tk.px(naming::rename_box_width(self.edit_text_width, true)
-                        - naming::RENAME_BOX_CHROME),
-                },
-            }));
+            .child(field.element(field_look));
         let hint = hint.zip(self.editor_bounds.get()).map(|(name, at)| {
             let label = format!("\u{2726} {name}");
             deferred(
@@ -3281,6 +3306,30 @@ impl PaneView {
             })
     }
 
+    /// What this pane measured as it last painted (`assume_measures`).
+    pub(crate) fn measures(&self) -> Measures {
+        Measures {
+            viewport: self.viewport.get(),
+            rows: self.rows_scroll.0.borrow().last_item_size,
+        }
+    }
+
+    /// What this pane's first frame lays out from, before it has painted
+    /// and measured its own: a new tab's pane takes the place of the pane
+    /// it opened from, so it starts from the list size that pane measured,
+    /// and, showing the same rows (`same_rows`, a seeded tab), from
+    /// whether its list scrolled (the Tiles grid leaves the scrollbar's
+    /// gutter). The build's placeholder size drew one frame of the Tiles
+    /// grid with fewer, wider columns (USER-2). Its first paint measures
+    /// its own, as every frame does.
+    pub(crate) fn assume_measures(&mut self, source: Measures, same_rows: bool) {
+        self.viewport.set(source.viewport);
+        self.seen_viewport = source.viewport;
+        if same_rows {
+            self.rows_scroll.0.borrow_mut().last_item_size = source.rows;
+        }
+    }
+
     /// The list's last painted size in design pixels (zoom divided out),
     /// the unit every layout model here works in.
     fn design_viewport(&self) -> (f32, f32) {
@@ -3707,9 +3756,37 @@ impl PaneView {
             .map(|p| p.parent)
     }
 
+    /// The dragged entry's picture as this view draws it (`[data-drag-icon]`):
+    /// Tiles' icon square, or a row's icon box with its glyph, and the
+    /// thumbnail shown there.
+    fn drag_picture(&self, pos: usize, texts: &RowTexts) -> drag_ghost::GhostPicture {
+        let (box_size, glyph, thumb) = if self.state.view == ViewMode::Tiles {
+            let layout = self.state.tile_layout;
+            let thumb = crate::domain::thumbnails::wants_thumbnail(&texts.name, texts.is_dir)
+                .then_some(layout.tile);
+            (layout.icon(), layout.icon(), thumb)
+        } else {
+            let m = self.state.row_metrics;
+            let thumb = (m.thumbnails
+                && crate::domain::row_thumbnails::wants_thumbnail(&texts.name, texts.is_dir))
+            .then_some(crate::domain::row_thumbnails::ROW_THUMBNAIL_TILE);
+            (m.icon_box, m.icon_glyph, thumb)
+        };
+        drag_ghost::GhostPicture {
+            name: texts.name.clone(),
+            is_dir: texts.is_dir,
+            is_git: texts.is_git,
+            is_symlink: texts.is_symlink,
+            box_size,
+            glyph,
+            thumb: thumb.and_then(|size| self.thumb_key(pos, texts, size)),
+        }
+    }
+
     fn row_shell(
         &self,
         pos: usize,
+        texts: &RowTexts,
         selected: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
@@ -3720,11 +3797,8 @@ impl PaneView {
         } else {
             vec![native(&path)]
         };
-        let ghost = if drag_paths.len() == 1 {
-            wire::display(paths::basename(&path))
-        } else {
-            format!("{} items", drag_paths.len())
-        };
+        let name = wire::display(paths::basename(&path));
+        let picture = self.drag_picture(pos, texts);
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
         let (left, right, hovered, clicked) =
             (path.clone(), path.clone(), path.clone(), path.clone());
@@ -3772,9 +3846,10 @@ impl PaneView {
                         miller: false,
                     },
                 ),
-                move |d: &EntryDrag, _, _, cx| {
+                move |d: &EntryDrag, pointer, _, cx| {
                     crate::ui::mutations::drag_started(d, cx);
-                    cx.new(|_| DragGhost(ghost.clone()))
+                    let picture = Some(picture.clone());
+                    cx.new(|_| drag_ghost::DragGhost::new(d.paths.len(), &name, picture, pointer))
                 },
             )
             .external_drag_payload::<EntryDrag>(|d, _, _| {
@@ -4091,7 +4166,7 @@ impl PaneView {
                     Vec::new()
                 };
                 let row = self
-                    .row_shell(pos, selected, &tk, cx)
+                    .row_shell(pos, &texts, selected, &tk, cx)
                     // `.file-item`: the whole list width, `row_h` (32px, 28px
                     // Ledger, 22px Compact, 58px with row thumbnails).
                     .w_full()

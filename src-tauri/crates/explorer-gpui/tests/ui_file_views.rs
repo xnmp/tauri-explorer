@@ -5177,3 +5177,281 @@ fn a_tile_name_breaks_where_its_drawn_text_runs_out_of_room(cx: &mut TestAppCont
     assert!(checked > 40, "names wrapped: {checked}");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// The user's name (USER-1): at Small tiles and 140% it wraps after
+/// "1680x" in the WebView and here.
+const MIRRORS: &str = "WS___Curved_Mirrors__1680x1050_by_beanhugger.jpg";
+
+/// A test app on the real (cosmic-text) shaper with the embedded Inter
+/// only, so a name wraps where the Linux app wraps it (the default test
+/// text system gives every glyph one width).
+#[cfg(target_os = "linux")]
+fn real_text_cx() -> TestAppContext {
+    let platform = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+        "Inter",
+    ));
+    TestAppContext::build_with_text_system(gpui_kit::TestDispatcher::new(0), None, platform)
+}
+
+/// Exactly one frame, with nothing settled first: what the platform draws
+/// for the window's next frame.
+fn one_frame(cx: &mut TestAppContext, fx: &Fixture) {
+    with_window(cx, fx, |w, cx| w.render_frame(cx));
+}
+
+/// USER-1 (the user's recording, Tiles, Small, 140%): renaming
+/// `MIRRORS`, the rename box is the WebView's height for its two drawn
+/// rows (`autoSizeRename`: 43px at 140%) on every frame, from the first
+/// it draws: opened, across caret blinks (the window active and not), with
+/// the pointer resting below the box and moving a pixel there, and opened
+/// again. It drew a row taller for the half second up to the first blink:
+/// the off-screen host laid the field out at its own width and size first,
+/// and the box read that wrap's row count.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tiles_rename_box_is_its_drawn_rows_tall_on_every_frame() {
+    use explorer_gpui::domain::naming::tile_rename_box_height;
+    let cx = &mut real_text_cx();
+    let fx = fixture_with(
+        cx,
+        |root| {
+            for n in ["Abstract_by_Zniursic.jpg", MIRRORS, "zz-pine.png"] {
+                fs::write(root.join(n), "x").unwrap();
+            }
+        },
+        (1100., 640.),
+        |s| {
+            s.zoom_level = 140.;
+            s.thumbnail_size = "small".into();
+        },
+    );
+    run(cx, &fx, CommandId::ViewTiles);
+    let want_lines = vec!["WS___Curved_Mirrors__1680x", "1050_by_beanhugger.jpg"];
+    let want_h = tile_rename_box_height(2, 1.4) * 1.4;
+    let mut bad = Vec::new();
+    let mut check = |cx: &mut TestAppContext, label: &str| {
+        let Some(b) = find(cx, &fx, "rename-editor") else {
+            return;
+        };
+        let p = pane(cx, &fx);
+        let lines = edit_lines(cx, &p);
+        let h = f32::from(b.size.height);
+        if lines != want_lines || (h - want_h).abs() > 0.5 {
+            bad.push(format!("{label}: {h}px (want {want_h}) for {lines:?}"));
+        }
+    };
+    for open in 0..3 {
+        select_name(cx, &fx, MIRRORS);
+        with_window(cx, &fx, |w, cx| {
+            let key = gpui_kit::Keystroke::parse_with_os("f2", cx.platform_info().os).unwrap();
+            w.dispatch_keystroke(key, cx);
+        });
+        // What the window shows once the key's effects are flushed: it
+        // draws only when something dirties it, as on the platform.
+        cx.run_until_parked();
+        check(cx, &format!("open {open}, after the key"));
+        for f in 0..4 {
+            one_frame(cx, &fx);
+            check(cx, &format!("open {open}, frame {f}"));
+        }
+        assert!(
+            find(cx, &fx, "rename-editor").is_some(),
+            "open {open}: the box draws"
+        );
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        for i in 0..3 {
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(510));
+            cx.run_until_parked();
+            one_frame(cx, &fx);
+            check(cx, &format!("open {open}, blink {i}"));
+        }
+        let below = point(box_.center().x, box_.bottom() + px(12.));
+        for (n, at) in [below, point(below.x, below.y + px(1.))]
+            .into_iter()
+            .enumerate()
+        {
+            gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_mouse_move(
+                at,
+                None,
+                Modifiers::none(),
+            );
+            one_frame(cx, &fx);
+            check(cx, &format!("open {open}, pointer {n}"));
+            for i in 0..2 {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(510));
+                cx.run_until_parked();
+                one_frame(cx, &fx);
+                check(cx, &format!("open {open}, pointer {n}, blink {i}"));
+            }
+        }
+        keys(cx, &fx, "escape");
+    }
+    // An inactive window stops the caret; the box keeps its height.
+    select_name(cx, &fx, MIRRORS);
+    keys(cx, &fx, "f2");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx).deactivate_window();
+    for i in 0..3 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(510));
+        cx.run_until_parked();
+        one_frame(cx, &fx);
+        check(cx, &format!("inactive, blink {i}"));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// USER-1's check in Details and List: their one-line rename box has the
+/// same bounds, and its text starts in the same place, on every frame from
+/// the one the key leaves on screen, across caret blinks and a pointer
+/// resting below it, for a name that fits and one wider than the widest
+/// box (scrolled to its caret).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_details_or_list_rename_box_holds_still_on_every_frame() {
+    let mut bad = Vec::new();
+    for view in [CommandId::ViewDetails, CommandId::ViewList] {
+        for name in [MIRRORS.to_string(), format!("a-{LONG_NAME}")] {
+            let cx = &mut real_text_cx();
+            let fx = fixture_with(
+                cx,
+                |root| {
+                    for n in [name.as_str(), "zz-pine.png"] {
+                        fs::write(root.join(n), "x").unwrap();
+                    }
+                },
+                (1100., 640.),
+                |s| s.zoom_level = 140.,
+            );
+            run(cx, &fx, view);
+            select_name(cx, &fx, &name);
+            with_window(cx, &fx, |w, cx| {
+                let key = gpui_kit::Keystroke::parse_with_os("f2", cx.platform_info().os).unwrap();
+                w.dispatch_keystroke(key, cx);
+            });
+            cx.run_until_parked();
+            let p = pane(cx, &fx);
+            let seen = |cx: &mut TestAppContext| {
+                let b = find(cx, &fx, "rename-editor").expect("the box");
+                let start = p
+                    .read_with(cx, |p, cx| p.edit_text_start(cx))
+                    .expect("laid out");
+                (b, start.origin)
+            };
+            let first = seen(cx);
+            let mut frames = Vec::new();
+            for _ in 0..2 {
+                one_frame(cx, &fx);
+                frames.push(seen(cx));
+            }
+            for _ in 0..3 {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(510));
+                cx.run_until_parked();
+                one_frame(cx, &fx);
+                frames.push(seen(cx));
+            }
+            gpui_kit::VisualTestContext::from_window(fx.handle, cx).simulate_mouse_move(
+                point(first.0.center().x, first.0.bottom() + px(12.)),
+                None,
+                Modifiers::none(),
+            );
+            one_frame(cx, &fx);
+            frames.push(seen(cx));
+            if let Some(f) = frames.iter().find(|f| **f != first) {
+                bad.push(format!("{view:?} {name}: {first:?}, then {f:?}"));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The first `n` entries' boxes as the last frame drew them, and how many
+/// sit in the first row (the Tiles grid's columns).
+fn tile_grid(w: &gpui_kit::Window, fx: &Fixture, n: usize) -> (Vec<Bounds<Pixels>>, usize) {
+    let boxes: Vec<_> = (0..n)
+        .filter_map(|i| w.try_find(entry_id(fx, &name(i))).map(|e| e.bounds()))
+        .collect();
+    let columns = boxes.iter().filter(|b| b.top() == boxes[0].top()).count();
+    (boxes, columns)
+}
+
+/// USER-2 (the user's recording, Tiles, Small, 140%): a new tab's first
+/// frame lays its entries out where its settled frames do, and the Tiles
+/// grid is the tab's it opened from (tile width, columns), before the tab
+/// has measured its list. It drew one frame at the build's placeholder
+/// 800x600 list (in Tiles fewer, wider columns), then what it measured.
+/// Details and List too (List's columns hold as many rows as its height
+/// fits).
+#[gpui_kit::test]
+fn a_new_tabs_first_frame_lays_its_entries_out_as_it_settles(cx: &mut TestAppContext) {
+    let mut bad = Vec::new();
+    let views = [
+        CommandId::ViewTiles,
+        CommandId::ViewList,
+        CommandId::ViewDetails,
+    ];
+    // The title row held open by the window controls, and (the user's
+    // case) shown only once there are two tabs.
+    // In the default layout and an island layout.
+    let layouts = [
+        explorer_gpui::domain::layout::DEFAULT_ID,
+        explorer_gpui::domain::layout::FLOATING_ISLANDS_ID,
+    ];
+    let cases = views.into_iter().flat_map(|v| {
+        layouts
+            .into_iter()
+            .flat_map(move |l| [(v, l, true), (v, l, false)])
+    });
+    for (view, layout, controls) in cases {
+        let fx = fixture(cx, 60, (1600., 900.), |s| {
+            s.zoom_level = 140.;
+            s.thumbnail_size = "small".into();
+            s.show_window_controls = controls;
+            s.layout_theme = layout.into();
+        });
+        run(cx, &fx, view);
+        let (before, columns) = with_window(cx, &fx, |w, _| tile_grid(w, &fx, 60));
+        let first = with_window(cx, &fx, |w, cx| {
+            let key = gpui_kit::Keystroke::parse_with_os("ctrl-t", cx.platform_info().os).unwrap();
+            w.dispatch_keystroke(key, cx);
+            w.render_frame(cx);
+            tile_grid(w, &fx, 60)
+        });
+        settle(cx, &fx);
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            2,
+            "{view:?}: a second tab opened"
+        );
+        let settled = with_window(cx, &fx, |w, _| tile_grid(w, &fx, 60));
+        if first.0 != settled.0 {
+            let at = first
+                .0
+                .iter()
+                .zip(&settled.0)
+                .position(|(a, b)| a != b)
+                .unwrap_or(first.0.len().min(settled.0.len()));
+            bad.push(format!(
+                "{view:?} ({layout}, controls {controls}): the first frame drew {} entries, settled {}; entry {at}: {:?} then {:?}",
+                first.0.len(),
+                settled.0.len(),
+                first.0.get(at),
+                settled.0.get(at)
+            ));
+        }
+        if view == CommandId::ViewTiles
+            && (first.1 != columns
+                || first.0.first().map(|b| b.size.width) != before.first().map(|b| b.size.width))
+        {
+            bad.push(format!(
+                    "Tiles ({layout}, controls {controls}): the first frame's grid is {} columns of {:?}, the source tab's {columns} of {:?}",
+                    first.1,
+                    first.0.first().map(|b| b.size.width),
+                    before.first().map(|b| b.size.width)
+                ));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

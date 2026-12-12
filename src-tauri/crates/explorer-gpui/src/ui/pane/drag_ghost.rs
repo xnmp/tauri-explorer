@@ -1,0 +1,510 @@
+//! The image an entry drag carries under the pointer (USER-3,
+//! `createDragGhost` in `use-pointer-drag.svelte.ts`): the entry's picture
+//! over its name, or for a multi-drag a fanned stack of up to three copies
+//! of the picture with an accent count badge over "N items". Geometry and
+//! text come from `domain::drag_ghost`.
+//!
+//! GPUI's renderer rotates only monochrome sprites, so a fanned copy is a
+//! bitmap of the picture rotated on the CPU (`rotate_bgra`), cached by its
+//! source image and angle.
+
+use std::sync::Arc;
+
+use gpui_kit::base::{TestSupportExt as _, TestTextExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use resvg::tiny_skia;
+
+use crate::domain::drag_ghost::{self as geometry, Content, Layer};
+use crate::domain::file_icons;
+use crate::domain::thumbnails::{ThumbKey, TileSize};
+use crate::ui::icons::{entry_icon, rasterise, Artwork};
+use crate::ui::theme::Tokens;
+
+/// The dragged entry's picture as its view draws it: the icon box and the
+/// glyph inside it (design px), and the thumbnail the view shows for it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct GhostPicture {
+    pub name: String,
+    pub is_dir: bool,
+    pub is_git: bool,
+    pub is_symlink: bool,
+    pub box_size: f32,
+    pub glyph: f32,
+    pub thumb: Option<ThumbKey>,
+}
+
+/// The drag view. `pointer` is where the press sat inside the drag
+/// source (GPUI draws the view at the source's origin moved with the
+/// pointer), so the ghost is offset to put the pointer on its hotspot.
+pub(crate) struct DragGhost {
+    count: usize,
+    label: String,
+    picture: Option<GhostPicture>,
+    pointer: Point<Pixels>,
+}
+
+impl DragGhost {
+    /// A drag of `count` entries whose front entry is `name`. Without a
+    /// picture the ghost is its text alone (the WebView's fallback for a
+    /// source with no `[data-drag-icon]`).
+    pub(crate) fn new(
+        count: usize,
+        name: &str,
+        picture: Option<GhostPicture>,
+        pointer: Point<Pixels>,
+    ) -> Self {
+        Self {
+            count,
+            label: geometry::label(count, name),
+            picture,
+            pointer,
+        }
+    }
+}
+
+impl Render for DragGhost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tk = Tokens::get(cx);
+        let (left, top) = geometry::origin_in_source(
+            (f32::from(self.pointer.x), f32::from(self.pointer.y)),
+            tk.scale,
+        );
+        let viewer = cx.entity_id();
+        let picture = self
+            .picture
+            .as_ref()
+            .map(|p| match Content::of(self.count) {
+                Content::Single => {
+                    picture_box(p, 0.0, "drag-ghost-picture", &tk, viewer, window, cx)
+                        .into_any_element()
+                }
+                Content::Stack { layers, badge } => {
+                    stack(p, &layers, badge, &tk, viewer, window, cx)
+                }
+            });
+        let label = self.label.clone();
+        // A root of its own, outside the workspace's text style: the
+        // body's face, line and tracking, as the WebView's ghost (a node
+        // under `body`) has them.
+        div().child(
+            div()
+                .id("drag-ghost")
+                .test_support()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .opacity(geometry::OPACITY)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(tk.px(geometry::GAP))
+                .p(tk.px(geometry::PADDING))
+                .max_w(tk.px(geometry::MAX_WIDTH))
+                .font_family(crate::ui::theme::UI_FONT)
+                .line_height(relative(1.5))
+                .letter_spacing(tk.body_tracking())
+                .text_size(tk.text_px(geometry::FONT))
+                .text_color(tk.c(|t| t.text_primary))
+                .children(picture)
+                .child(
+                    div()
+                        .id("drag-ghost-label")
+                        .test_support()
+                        .max_w(tk.px(geometry::MAX_WIDTH - 2.0 * geometry::PADDING))
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(label.clone().test_text(label)),
+                ),
+        )
+    }
+}
+
+/// The fanned copies (back to front) in the stack's 44×40 box, and the
+/// count badge on its bottom-right corner.
+fn stack(
+    p: &GhostPicture,
+    layers: &[Layer],
+    badge: String,
+    tk: &Tokens,
+    viewer: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let copies: Vec<_> = layers
+        .iter()
+        .map(|l| {
+            picture_box(
+                p,
+                l.rotate_deg,
+                ("drag-ghost-copy", l.index),
+                tk,
+                viewer,
+                window,
+                cx,
+            )
+            .absolute()
+            .left(tk.px(l.left))
+            .top(tk.px(l.top))
+            .opacity(l.opacity)
+        })
+        .collect();
+    div()
+        .id("drag-ghost-stack")
+        .test_support()
+        .relative()
+        .flex_none()
+        .w(tk.px(geometry::STACK_WIDTH))
+        .h(tk.px(geometry::STACK_HEIGHT))
+        .children(copies)
+        .child(
+            div()
+                .id("drag-ghost-badge")
+                .test_support()
+                .absolute()
+                .right(tk.px(geometry::BADGE_RIGHT))
+                .bottom(tk.px(geometry::BADGE_BOTTOM))
+                .min_w(tk.px(geometry::BADGE))
+                .h(tk.px(geometry::BADGE))
+                .px(tk.px(geometry::BADGE_PAD))
+                .rounded(tk.px(geometry::BADGE / 2.0))
+                .bg(tk.c(|t| t.accent))
+                .text_color(white())
+                .text_size(tk.text_px(geometry::BADGE_FONT))
+                .font_weight(FontWeight::SEMIBOLD)
+                .line_height(tk.px(geometry::BADGE))
+                .flex()
+                .justify_center()
+                .child(badge.clone().test_text(badge)),
+        )
+        .into_any_element()
+}
+
+/// The picture in its icon box, turned `deg` about its centre: the
+/// thumbnail once the cache has it, else the entry's icon.
+fn picture_box(
+    p: &GhostPicture,
+    deg: f32,
+    id: impl Into<ElementId>,
+    tk: &Tokens,
+    viewer: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
+    let thumb = p
+        .thumb
+        .as_ref()
+        .and_then(|key| crate::ui::thumbnails::request(key, viewer, cx).map(|i| (i, key.size)));
+    let frame = div()
+        .id(id)
+        .test_support()
+        .flex_none()
+        .size(tk.px(p.box_size))
+        .flex()
+        .items_center()
+        .justify_center();
+    if deg == 0.0 {
+        return frame.child(match thumb {
+            Some((image, size)) => super::thumbnail::thumbnail_box(
+                image,
+                size,
+                "drag-ghost-thumb",
+                "drag-ghost-thumb-img",
+                tk,
+            ),
+            None => entry_icon(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph)
+                .into_any_element(),
+        });
+    }
+    let source = match thumb {
+        // The cropped square the view shows (`object-fit: cover`).
+        Some((image, size)) => Some((image, true, side(size, tk))),
+        None => {
+            let logical = (p.glyph * tk.scale).round();
+            let device = (logical * window.scale_factor()).round() as u32;
+            rasterise(&icon_art(p, tk), device, cx).map(|image| (image, false, logical))
+        }
+    };
+    let turned = source.and_then(|(image, crop, logical)| {
+        let src = image.size(0);
+        let side = i32::from(src.width).min(i32::from(src.height)).max(1) as f32;
+        let out = rotated(&image, deg, crop, cx)?;
+        let ext = logical * i32::from(out.size(0).width) as f32 / side;
+        Some((out, ext))
+    });
+    let box_logical = f32::from(tk.px(p.box_size));
+    frame.relative().when_some(turned, |d, (image, ext)| {
+        let at = px((box_logical - ext) / 2.0);
+        d.child(
+            img(ImageSource::Render(image))
+                .id("drag-ghost-turned")
+                .test_support()
+                .absolute()
+                .left(at)
+                .top(at)
+                .size(px(ext)),
+        )
+    })
+}
+
+fn side(size: TileSize, tk: &Tokens) -> f32 {
+    f32::from(tk.px(size.display as f32))
+}
+
+/// The icon's artwork as `entry_icon` draws it. A Tiles file with no
+/// artwork of its own carries its extension on the label sheet, which
+/// `entry_icon` sets as text over the sheet; a turned copy has it in the
+/// SVG so it turns with the sheet.
+fn icon_art(p: &GhostPicture, tk: &Tokens) -> Artwork {
+    if p.glyph > 24.0 {
+        if let Some(label) = file_icons::large_label(&p.name, p.is_dir) {
+            if let Some(art) = label_sheet(&label) {
+                return art;
+            }
+        }
+    }
+    Artwork::for_entry(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph)
+}
+
+/// `MaterialFileIcon.svelte`'s label sheet: the extension in white bold,
+/// 12/48 of the icon for three letters or fewer (9/48 beyond), baseline at
+/// 34/48. The sheet's viewBox is 48 units.
+fn label_sheet(label: &str) -> Option<Artwork> {
+    let sheet = file_icons::resolve_css_vars(file_icons::material_svg("file-label")?);
+    let close = sheet.rfind("</svg>")?;
+    let font = if label.chars().count() <= 3 { 12 } else { 9 };
+    let text = format!(
+        r##"<text x="24" y="34" text-anchor="middle" font-family="{}" font-weight="700" font-size="{font}" fill="#ffffff">{}</text>"##,
+        crate::ui::theme::UI_FONT,
+        xml_escape(label)
+    );
+    let mut svg = sheet[..close].to_string();
+    svg.push_str(&text);
+    svg.push_str(&sheet[close..]);
+    Some(Artwork::Markup {
+        key: format!("drag-label-sheet:{label}"),
+        svg,
+    })
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Rotated copies kept for reuse: a drag needs two (the ±6° copies), and
+/// icons recur from drag to drag.
+const ROTATED_CAP: usize = 12;
+
+type RotatedKey = (ImageId, i32, bool);
+
+#[derive(Default)]
+struct Rotated(Vec<(RotatedKey, Arc<RenderImage>)>);
+impl Global for Rotated {}
+
+/// `image` turned `deg` (clockwise) about its centre on a canvas that holds
+/// every corner; `crop` first takes its centred square.
+fn rotated(
+    image: &Arc<RenderImage>,
+    deg: f32,
+    crop: bool,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    let key = (image.id, (deg * 10.0).round() as i32, crop);
+    if let Some((_, hit)) = cx
+        .try_global::<Rotated>()
+        .and_then(|c| c.0.iter().find(|(k, _)| *k == key))
+    {
+        return Some(hit.clone());
+    }
+    let size = image.size(0);
+    let (w, h) = (i32::from(size.width) as u32, i32::from(size.height) as u32);
+    let (bgra, ow, oh) = rotate_bgra(image.as_bytes(0)?, w, h, deg, crop)?;
+    let buffer = ::image::ImageBuffer::from_raw(ow, oh, bgra)?;
+    let out = Arc::new(RenderImage::new([::image::Frame::new(buffer)]));
+    let cache = &mut cx.default_global::<Rotated>().0;
+    cache.push((key, out.clone()));
+    let evicted: Vec<_> = if cache.len() > ROTATED_CAP {
+        cache
+            .drain(..cache.len() - ROTATED_CAP)
+            .map(|(_, i)| i)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !evicted.is_empty() {
+        // Out of every window's sprite atlas, once the frame drawing now
+        // is done with its window.
+        cx.defer(move |cx| {
+            for window in cx.windows() {
+                for image in &evicted {
+                    let image = image.clone();
+                    window
+                        .update(cx, |_, w, _| {
+                            w.drop_image(image).ok();
+                        })
+                        .ok();
+                }
+            }
+        });
+    }
+    Some(out)
+}
+
+/// A straight-alpha BGRA `w`×`h` bitmap turned `deg` clockwise about its
+/// centre, bilinear, onto the smallest canvas that holds it (transparent
+/// around it). `crop` first takes the centred square. `None` for an empty
+/// or short buffer.
+pub(crate) fn rotate_bgra(
+    bgra: &[u8],
+    w: u32,
+    h: u32,
+    deg: f32,
+    crop: bool,
+) -> Option<(Vec<u8>, u32, u32)> {
+    if bgra.len() < (w as usize) * (h as usize) * 4 {
+        return None;
+    }
+    let (sx, sy, sw, sh) = if crop {
+        let s = w.min(h);
+        ((w - s) / 2, (h - s) / 2, s, s)
+    } else {
+        (0, 0, w, h)
+    };
+    let mut src = tiny_skia::Pixmap::new(sw, sh)?;
+    // tiny-skia works premultiplied; the channel order is immaterial to
+    // a rotation.
+    for (o, px) in src.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (o as u32 % sw, o as u32 / sw);
+        let i = (((sy + y) * w + sx + x) * 4) as usize;
+        let a = u32::from(bgra[i + 3]);
+        for c in 0..3 {
+            px[c] = ((u32::from(bgra[i + c]) * a + 127) / 255) as u8;
+        }
+        px[3] = a as u8;
+    }
+    let (ew, eh) = geometry::rotated_extent(sw as f32, sh as f32, deg);
+    let (ow, oh) = (ew.ceil() as u32, eh.ceil() as u32);
+    let mut out = tiny_skia::Pixmap::new(ow, oh)?;
+    let transform = tiny_skia::Transform::from_rotate_at(deg, ow as f32 / 2.0, oh as f32 / 2.0)
+        .pre_translate((ow - sw) as f32 / 2.0, (oh - sh) as f32 / 2.0);
+    out.draw_pixmap(
+        0,
+        0,
+        src.as_ref(),
+        &tiny_skia::PixmapPaint {
+            quality: tiny_skia::FilterQuality::Bilinear,
+            ..Default::default()
+        },
+        transform,
+        None,
+    );
+    let mut data = out.take();
+    for px in data.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        if a > 0 && a < 255 {
+            for c in px.iter_mut().take(3) {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    Some((data, ow, oh))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{label_sheet, rotate_bgra};
+    use crate::ui::icons::Artwork;
+
+    #[test]
+    fn a_label_sheet_carries_its_escaped_extension_and_parses() {
+        let Some(Artwork::Markup { key, svg }) = label_sheet("A&<B") else {
+            panic!("markup");
+        };
+        assert_eq!(key, "drag-label-sheet:A&<B");
+        assert!(svg.contains(">A&amp;&lt;B</text></svg>"), "{svg}");
+        assert!(svg.contains(r#"font-size="9""#), "four letters take 9/48");
+        assert!(
+            resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).is_ok(),
+            "{svg}"
+        );
+        let Some(Artwork::Markup { svg, .. }) = label_sheet("XYZ") else {
+            panic!("markup");
+        };
+        assert!(svg.contains(r#"font-size="12""#));
+    }
+
+    /// A `w`×`h` opaque bitmap: blue on the left half, red on the right.
+    fn halves(w: u32, h: u32) -> Vec<u8> {
+        (0..w * h)
+            .flat_map(|i| {
+                if i % w < w / 2 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 0, 255, 255]
+                }
+            })
+            .collect()
+    }
+
+    fn at(data: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * w + x) * 4) as usize;
+        [data[i], data[i + 1], data[i + 2], data[i + 3]]
+    }
+
+    #[test]
+    fn no_turn_keeps_the_bitmap() {
+        let src = halves(8, 8);
+        let (out, w, h) = rotate_bgra(&src, 8, 8, 0.0, false).unwrap();
+        assert_eq!((w, h), (8, 8));
+        assert_eq!(out, src);
+    }
+
+    #[test]
+    fn a_turn_grows_the_canvas_and_clears_its_corners() {
+        let (out, w, h) = rotate_bgra(&halves(40, 40), 40, 40, 6.0, false).unwrap();
+        // 40(cos 6° + sin 6°) = 43.96.
+        assert_eq!((w, h), (44, 44));
+        assert_eq!(at(&out, w, 0, 0)[3], 0, "corner is transparent");
+        // The centre still shows the picture, each half on its own side.
+        assert_eq!(at(&out, w, 12, 22), [255, 0, 0, 255]);
+        assert_eq!(at(&out, w, 32, 22), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn a_clockwise_turn_lowers_the_right_edge() {
+        // A thin horizontal bar across the middle of a tall canvas.
+        let (w, h) = (40u32, 40u32);
+        let src: Vec<u8> = (0..w * h)
+            .flat_map(|i| {
+                if (i / w) == 20 {
+                    [0, 0, 0, 255]
+                } else {
+                    [0, 0, 0, 0]
+                }
+            })
+            .collect();
+        let (out, ow, oh) = rotate_bgra(&src, w, h, 10.0, false).unwrap();
+        let row_of = |x: u32| (0..oh).max_by_key(|&y| at(&out, ow, x, y)[3]).unwrap();
+        assert!(row_of(ow - 6) > row_of(5), "right end lower (y-down)");
+    }
+
+    #[test]
+    fn a_crop_takes_the_centred_square() {
+        // 20×10: only the middle 10 columns survive the crop.
+        let src = halves(20, 10);
+        let (out, w, h) = rotate_bgra(&src, 20, 10, 0.0, true).unwrap();
+        assert_eq!((w, h), (10, 10));
+        assert_eq!(at(&out, w, 2, 5), [255, 0, 0, 255]);
+        assert_eq!(at(&out, w, 7, 5), [0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn a_short_or_empty_buffer_is_refused() {
+        assert!(rotate_bgra(&[0; 12], 2, 2, 6.0, false).is_none());
+        assert!(rotate_bgra(&[], 0, 0, 6.0, false).is_none());
+    }
+}

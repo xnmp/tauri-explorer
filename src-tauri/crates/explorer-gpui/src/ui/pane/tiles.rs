@@ -428,7 +428,7 @@ impl PaneView {
             // bottom corners nearly square; a tab is square and open on
             // its panel's side, with no underline there. Soft Cards and
             // Hairline Ledger clear the bar and use their own ring/radius.
-            self.tile_frame(self.row_shell(pos, selected, tk, cx), tk)
+            self.tile_frame(self.row_shell(pos, &texts, selected, tk, cx), tk)
                 .border_l(px(0.))
                 .rounded(tk.px(tile_radius))
                 .when(selected && draw_bar, |d| d.rounded_b(tk.px(2.)))

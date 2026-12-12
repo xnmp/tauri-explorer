@@ -242,33 +242,31 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let key = self.thumb_key(pos, texts, size)?;
+        let image = crate::ui::thumbnails::request(&key, cx.entity_id(), cx)?;
+        Some(thumbnail_box(
+            image,
+            size,
+            (id, pos),
+            ("thumb-img", pos),
+            tk,
+        ))
+    }
+
+    /// The thumbnail cache's key for the entry at `pos` at `size`: its
+    /// content version, so an edit asks again.
+    pub(super) fn thumb_key(
+        &self,
+        pos: usize,
+        texts: &RowTexts,
+        size: TileSize,
+    ) -> Option<ThumbKey> {
         let row = self.state.row(pos)?;
-        let key = ThumbKey {
+        Some(ThumbKey {
             path: texts.path.clone(),
             version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
             size,
-        };
-        let image = crate::ui::thumbnails::request(&key, cx.entity_id(), cx)?;
-        Some(
-            div()
-                .id((id, pos))
-                .test_support()
-                .size(tk.px(size.display as f32))
-                .flex_none()
-                // `.thumbnail-container`: `border-radius: var(--radius-sm)`.
-                // A div's content mask is rectangular, so the image rounds
-                // its own corners.
-                .rounded(tk.px(crate::ui::settings::RADIUS_SM))
-                .bg(tk.c(|t| t.hover.over(t.card)))
-                .child(cover_image(
-                    image,
-                    size.display as f32,
-                    crate::ui::settings::RADIUS_SM,
-                    ("thumb-img", pos),
-                    tk,
-                ))
-                .into_any_element(),
-        )
+        })
     }
 
     /// A Details or List row's thumbnail while row thumbnails are on: only
@@ -396,6 +394,34 @@ impl PaneView {
 /// explicit sides, so a portrait photo grew past its square and down over
 /// the tile's label (parity report, #2022). A square aspect ratio stops
 /// that; the clip keeps any rounding inside the frame.
+/// `.thumbnail-container`: the bitmap `size.display` px square on the
+/// subtle fill, with the small radius (`border-radius: var(--radius-sm)`).
+/// A div's content mask is rectangular, so the image rounds its own
+/// corners.
+pub(super) fn thumbnail_box(
+    image: std::sync::Arc<gpui_kit::RenderImage>,
+    size: TileSize,
+    id: impl Into<ElementId>,
+    img_id: impl Into<ElementId>,
+    tk: &Tokens,
+) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .size(tk.px(size.display as f32))
+        .flex_none()
+        .rounded(tk.px(crate::ui::settings::RADIUS_SM))
+        .bg(tk.c(|t| t.hover.over(t.card)))
+        .child(cover_image(
+            image,
+            size.display as f32,
+            crate::ui::settings::RADIUS_SM,
+            img_id,
+            tk,
+        ))
+        .into_any_element()
+}
+
 fn cover_image(
     image: std::sync::Arc<gpui_kit::RenderImage>,
     side: f32,

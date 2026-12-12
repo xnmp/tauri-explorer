@@ -371,7 +371,7 @@ impl PaneView {
         );
         let metrics = self.state.row_metrics;
         let row = self
-            .row_shell(pos, selected, tk, cx)
+            .row_shell(pos, &texts, selected, tk, cx)
             .aria_label(wire::display(paths::basename(&texts.path)))
             .aria_selected(selected);
         let row = match grid_column {

@@ -29,3 +29,30 @@ marker saving off, warnings accepted when `tj3GetErrorCode` says
 `TJPARAM_MAXMEMORY`. A caveat inherited from TurboJPEG: a fatal error after a
 warning also reports `TJERR_WARNING` (the scan limit excepted), which yields a partly black thumbnail
 rather than a fallback decode.
+
+## #2140: three of those claims were wrong
+
+- **libjpeg ignores the scaling factor for lossless JPEGs.** `master_selection`
+  forces 1:1 when the file is lossless (SOF3), so TurboJPEG writes full-size
+  rows whatever `tj3SetScalingFactor` says. A buffer sized from the factor
+  (`TJSCALED`) overflowed by 64× at 1/8: a heap overflow from any `.jpg` in a
+  browsed folder. `turbojpeg::Decompressor` had refused it
+  (`CannotScaleLossless`); the raw path must refuse `TJPARAM_LOSSLESS` (and
+  any precision but 8) before sizing a buffer. Size the buffer from what
+  libjpeg will write, not from what you asked for.
+- **A fatal error after a warning is reported as a warning.**
+  `tj3GetErrorCode` returns `TJERR_WARNING` whenever a warning was raised
+  during the call, even if a fatal error followed, so "accept warnings, as
+  `tjdecomp` does" returned Ok with a partly or wholly black image, which the
+  thumbnail cache then kept. The fast path now treats any nonzero status as
+  failure (and stops on the first warning); damaged files take the
+  whole-image fallback.
+- **libjpeg's memory limit covers coefficient buffers, not just hostile
+  input.** Progressive and multi-scan files hold every coefficient
+  (width × height × components × 2 bytes) at any scale, so a 256 MiB limit
+  refused real photos above about 89 MP. The dimension cap already bounds
+  those buffers, so the limit is off again.
+- **A canonical key frozen at registration stops following a symlink.** The
+  observation now resolves every spelling again at each rebuild, which every
+  fault (including the link's own entry changing) triggers: a retargeted link
+  watches its new target, and a deleted one is missing, not still covered.

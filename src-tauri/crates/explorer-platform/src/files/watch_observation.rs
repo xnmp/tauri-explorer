@@ -279,10 +279,9 @@ impl Coverage {
 /// only one spelling heard and either's removal ended.
 #[derive(Clone)]
 struct Spelling {
-    /// The directory's native path. Linux uses the canonical path, taken at
-    /// registration (a symlink retargeted later keeps its old target until
-    /// registered anew); a bind mount is a second canonical path and still
-    /// aliases.
+    /// The directory's native path. Linux uses the canonical path, resolved
+    /// again at every rebuild; a bind mount is a second canonical path and
+    /// still aliases.
     key: PathBuf,
     /// The spelling's name in its native parent, whose watch reports the
     /// spelling removed or renamed (a symlink root's own link).
@@ -661,19 +660,31 @@ impl Observation {
         }
     }
     pub fn reset(&mut self, spellings: Vec<PathBuf>) -> notify::Result<()> {
+        self.resolve(spellings);
+        self.source.fault();
+        self.rebuild(Instant::now(), true)
+    }
+    /// Registers `spellings` under their current keys. Every rebuild resolves
+    /// them again (#2140), so a symlink root follows its link: a retargeted
+    /// link watches its new target and a removed one is missing, not covered.
+    /// Resolution runs before the lock: callbacks read the map.
+    fn resolve(&mut self, spellings: impl IntoIterator<Item = PathBuf>) {
         let spelled: HashMap<_, _> = spellings
-            .iter()
-            .map(|path| (path.clone(), spelling(path)))
+            .into_iter()
+            .map(|path| {
+                let spelled = spelling(&path);
+                (path, spelled)
+            })
             .collect();
         self.desired = spelled
             .values()
             .map(|spelled| spelled.key.clone())
             .collect();
         *self.spelled.write().unwrap() = spelled;
-        self.source.fault();
-        self.rebuild(Instant::now(), true)
     }
     fn rebuild(&mut self, now: Instant, refresh: bool) -> notify::Result<()> {
+        let spellings: Vec<PathBuf> = self.spelled.read().unwrap().keys().cloned().collect();
+        self.resolve(spellings);
         if self.desired.is_empty() {
             self.source.retire();
             self.watcher = None;
@@ -693,7 +704,9 @@ impl Observation {
         let mut excluded: HashMap<_, _> = self
             .missing
             .iter()
-            .filter(|(_, retry)| self.mode == Mode::Recursive && retry.at > now)
+            .filter(|(root, retry)| {
+                self.mode == Mode::Recursive && retry.at > now && self.desired.contains(*root)
+            })
             .map(|(root, retry)| (root.clone(), retry.clone()))
             .collect();
         let mut attempted = HashSet::new();

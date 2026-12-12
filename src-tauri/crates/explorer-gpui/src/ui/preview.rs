@@ -1321,6 +1321,8 @@ impl PreviewView {
         let scale = if fullscreen { 1.0 } else { tk.scale };
         let natural = pixels.map(|(pw, ph)| (pw as f32 * scale, ph as f32 * scale));
         let failed = (tk.c(|t| t.text_tertiary), tk.text_px(13.));
+        let (backdrop_cursor, picture_cursor) =
+            image_cursors(fullscreen, view.is_zoomed(), self.drag.is_some());
         let picture = img(picture::source(path))
             .object_fit(ObjectFit::Contain)
             // The header passed but the decode did not (a broken body, a
@@ -1362,8 +1364,7 @@ impl PreviewView {
                         },
                     ])
             })
-            .when(view.is_zoomed(), |d| d.cursor_grab())
-            .when(!view.is_zoomed(), |d| d.cursor_pointer())
+            .cursor(picture_cursor)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, _| {
@@ -1449,6 +1450,21 @@ impl PreviewView {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .when_some(backdrop_cursor, |d, cursor| d.cursor(cursor))
+            // Fullscreen, a clean click at fit zoom exits wherever it lands
+            // (`use-preview-fullscreen.svelte.ts` `click`); the picture's
+            // own click stops before this.
+            .when(fullscreen, |d| {
+                d.on_click(cx.listener(|this, e: &ClickEvent, w, cx| {
+                    if std::mem::take(&mut this.drag_ended) || this.zoom.is_zoomed() {
+                        return;
+                    }
+                    if e.click_count() == 1 {
+                        cx.stop_propagation();
+                        this.set_fullscreen(false, w, cx);
+                    }
+                }))
+            })
             .child(checker)
             .child(
                 div()
@@ -2252,6 +2268,24 @@ fn spinner(tk: &Tokens) -> impl IntoElement {
     crate::ui::spinner::spinner("preview-loading", crate::ui::spinner::Size::Preview, tk)
 }
 
+/// The image surface's cursors (`PreviewImageSurface.svelte:75-116`):
+/// the backdrop's (none docked, where it is the pane's) and the picture's.
+/// Docked, the picture zooms in (opens fullscreen); fullscreen, the
+/// backdrop zooms out (exits) and the picture zooms in at fit, is grabbed
+/// zoomed and grabbing, with the backdrop, while panned.
+fn image_cursors(
+    fullscreen: bool,
+    zoomed: bool,
+    panning: bool,
+) -> (Option<CursorStyle>, CursorStyle) {
+    match (fullscreen, zoomed, panning) {
+        (false, ..) => (None, CursorStyle::ZoomIn),
+        (true, _, true) => (Some(CursorStyle::ClosedHand), CursorStyle::ClosedHand),
+        (true, true, false) => (Some(CursorStyle::ZoomOut), CursorStyle::OpenHand),
+        (true, false, false) => (Some(CursorStyle::ZoomOut), CursorStyle::ZoomIn),
+    }
+}
+
 /// The version a remembered picture is keyed by.
 fn image_version(subject: &PreviewSubject) -> preview_image_cache::Version {
     (subject.size, subject.mtime_secs, subject.mtime_nanos)
@@ -2277,4 +2311,31 @@ pub fn current_dock_size(
     position: DockPosition,
 ) -> f32 {
     preview.resize.value(&dock_source(settings, position))
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::image_cursors;
+    use gpui_kit::CursorStyle::{ClosedHand, OpenHand, ZoomIn, ZoomOut};
+
+    /// AUD-6b (`PreviewImageSurface.svelte:82,97,103,106,115`).
+    #[test]
+    fn the_picture_zooms_in_and_the_fullscreen_backdrop_zooms_out() {
+        assert_eq!(image_cursors(false, false, false), (None, ZoomIn), "docked");
+        assert_eq!(
+            image_cursors(true, false, false),
+            (Some(ZoomOut), ZoomIn),
+            "fit"
+        );
+        assert_eq!(
+            image_cursors(true, true, false),
+            (Some(ZoomOut), OpenHand),
+            "zoomed"
+        );
+        assert_eq!(
+            image_cursors(true, true, true),
+            (Some(ClosedHand), ClosedHand),
+            "panning"
+        );
+    }
 }

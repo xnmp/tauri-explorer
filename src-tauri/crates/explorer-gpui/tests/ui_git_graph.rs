@@ -1292,6 +1292,51 @@ fn long_histories_load_in_pages_as_the_list_scrolls(cx: &mut TestAppContext) {
     assert_eq!(texts_in(cx, &fx, &row(&last))[0], "c0");
 }
 
+/// AUD-8 (`GitGraphView.svelte:714-721`, #433): while the next page loads,
+/// a 28px "Loading more…" row with its spinner follows the last row; it
+/// goes when the page lands.
+#[gpui_kit::test]
+fn a_loading_more_row_follows_the_last_row_while_the_next_page_loads(cx: &mut TestAppContext) {
+    let (dir, root, _) = linear_repo(750);
+    let fx = open(cx, dir, root);
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert_eq!(row_oids(cx, &fx).len(), 300, "one page");
+    assert!(!exists(cx, &fx, "git-graph-loading-more"));
+
+    // The first End selects the newest commit; the next reaches the page
+    // boundary. The page is read off the UI thread, so the frame drawn
+    // before the executor runs it shows the row.
+    press(cx, &fx, "end");
+    assert!(!exists(cx, &fx, "git-graph-loading-more"));
+    cx.update_window(fx.handle, |_, w, cx| w.press("end", cx))
+        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    assert_eq!(
+        texts_in(cx, &fx, "git-graph-loading-more"),
+        ["Loading more\u{2026}"]
+    );
+    assert!(exists(cx, &fx, "git-graph-loading-more-spinner"));
+    let last = row_oids(cx, &fx).last().unwrap().clone();
+    let (last, more) = (
+        bounds_of(cx, &fx, &row(&last)),
+        bounds_of(cx, &fx, "git-graph-loading-more"),
+    );
+    // (The selected last row's inline details sit between them.)
+    assert!(
+        more.top() >= last.bottom(),
+        "after the last row: {more:?} after {last:?}"
+    );
+    assert!((more.size.height - px(28.)).abs() < px(0.5), "{more:?}");
+
+    settle(cx, &fx);
+    assert_eq!(row_oids(cx, &fx).len(), 600, "the page landed");
+    assert!(
+        !exists(cx, &fx, "git-graph-loading-more"),
+        "and the row went"
+    );
+}
+
 #[gpui_kit::test]
 fn hiding_the_graph_mid_operation_keeps_its_undo(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);

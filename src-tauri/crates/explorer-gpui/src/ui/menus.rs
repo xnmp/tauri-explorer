@@ -1101,19 +1101,22 @@ impl Render for FileMenu {
             .occlude()
             .flex()
             .flex_col()
-            .min_w(tk.px(m.min_width))
+            // An empty menu draws no card (`{#if dirs.length > 0}`).
+            .when(!self.entries.is_empty(), |d| {
+                d.min_w(tk.px(m.min_width))
+                    .p(tk.px(m.padding))
+                    .rounded(tk.px(m.radius))
+                    .bg(chrome.fill)
+                    .border_1()
+                    .border_color(chrome.stroke)
+                    .shadow(chrome.shadow)
+            })
             .when_some(m.max_width, |d, w| d.max_w(tk.px(w)))
             .when_some(m.max_height, |d, h| {
                 d.max_h(tk.px(h))
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
             })
-            .p(tk.px(m.padding))
-            .rounded(tk.px(m.radius))
-            .bg(chrome.fill)
-            .border_1()
-            .border_color(chrome.stroke)
-            .shadow(chrome.shadow)
             .font_family(crate::ui::theme::UI_FONT)
             .text_size(tk.text_px(m.text))
             .line_height(relative(m.line_height))
@@ -1424,7 +1427,10 @@ impl MenuHost {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if entries.is_empty() {
+        // A caret picker over a folder without subfolders still opens, as
+        // the WebView's does: no card, but its backdrop takes the next
+        // press and its separator shows it open (`CaretPicker.svelte`).
+        if entries.is_empty() && style != MenuStyle::Caret {
             return;
         }
         // Back to where focus was, not to a menu this host replaces.

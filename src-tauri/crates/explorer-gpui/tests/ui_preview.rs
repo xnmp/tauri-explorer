@@ -1482,6 +1482,34 @@ fn only_the_picture_enters_fullscreen(cx: &mut TestAppContext) {
     assert!(preview(cx, &fx, |p| p.is_fullscreen()), "on the picture");
 }
 
+/// Fullscreen, the backdrop's `zoom-out` cursor is true (AUD-6b): a clean
+/// click around the picture at fit zoom exits, as one on the picture does
+/// (`use-preview-fullscreen.svelte.ts` `click`).
+#[gpui_kit::test]
+fn a_click_on_the_fullscreen_backdrop_exits(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+    settle(cx, &fx);
+    assert!(preview(cx, &fx, |p| p.is_fullscreen()));
+    let (area, picture) = (
+        bounds(cx, &fx, "preview-image-area"),
+        bounds(cx, &fx, "preview-image"),
+    );
+    assert!(
+        picture.origin.x - area.origin.x > px(20.),
+        "{picture:?} in {area:?}"
+    );
+    with_window(cx, &fx, |w, cx| {
+        w.click_at("preview-image-area", point(px(10.), px(10.)), cx)
+    });
+    settle(cx, &fx);
+    assert!(
+        !preview(cx, &fx, |p| p.is_fullscreen()),
+        "the backdrop exits"
+    );
+}
+
 /// The fullscreen picture is fitted to the window and centred (`max-width`
 /// / `max-height: 100%`, `object-fit: contain`, flex centring) in the
 /// first frame fullscreen draws, at the original's resolution, and the

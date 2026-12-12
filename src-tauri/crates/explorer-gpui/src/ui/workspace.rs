@@ -3127,11 +3127,21 @@ impl WorkspaceView {
         let address = self.address.as_ref().filter(|_| active);
         // `FilterBar.svelte`: a 220px pill after the address bar, which
         // stays (`NavigationBar.svelte` renders both).
+        let chip =
+            filter.and_then(|_| ai_filter::Chip::of(self.active_pane().read(cx).state.ai_filter()));
         let filter_pill: Option<AnyElement> = filter.map(|(input, _)| {
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
             let has_text = !input.read(cx).value().is_empty();
             let chrome =
                 field::pill_chrome((tk.t.address_bar, tk.t.address_bar_stroke), focused, &tk.t);
+            // `.filter-bar.ai-error`, focused or not.
+            let chrome = match chip {
+                Some(ai_filter::Chip::Error) => field::PillChrome {
+                    stroke: tk.t.critical,
+                    ..chrome
+                },
+                _ => chrome,
+            };
             // `flex-shrink: 0` in the CSS, which paints past a pane
             // narrower than the pill; here it gives way instead, once the
             // breadcrumbs are gone.
@@ -3159,11 +3169,16 @@ impl WorkspaceView {
                         cx.stop_propagation();
                     }
                 }))
-                .child(
-                    Icon::new(IconName::Search)
-                        .with_size(tk.px(14.))
-                        .text_color(tk.c(|t| t.text_tertiary)),
-                )
+                // `.filter-bar.ai`: 280px with a 4px leading inset, the AI
+                // chip in place of the search icon.
+                .map(|d| match chip {
+                    Some(chip) => d.w(tk.px(280.)).pl(tk.px(4.)).child(chip.render(tk)),
+                    None => d.child(
+                        Icon::new(IconName::Search)
+                            .with_size(tk.px(14.))
+                            .text_color(tk.c(|t| t.text_tertiary)),
+                    ),
+                })
                 .child(
                     div()
                         .flex_1()

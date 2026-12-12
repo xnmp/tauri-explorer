@@ -162,11 +162,6 @@ pub struct AppState {
     /// non-explorer windows (e.g. pickers) for drop hit-testing and transfer
     /// admission.
     pub(crate) windows: std::collections::HashMap<u64, WindowEntry>,
-    /// Process-wide 3-stage atomic tab transfer registry (#2007).
-    pub(crate) transfer_registry: crate::domain::tab_transfer::TransferRegistry,
-    /// Test seam: one-shot hook fired on the destination after it claims a
-    /// tab transfer and before it adopts (simulates closing on receipt).
-    pub(crate) on_transfer_claim: std::collections::HashMap<u64, TransferClaimHook>,
     /// Latest persisted-shape snapshot of each live explorer window, updated
     /// on tab/pane/navigation changes without re-entering entity borrows.
     pub(crate) live_sessions:
@@ -333,9 +328,6 @@ pub struct AppState {
     /// epoch milliseconds that follow the executor's clock (tests advance it).
     pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
 }
-
-/// One-shot test hook fired on a transfer destination after claim and before adoption.
-pub(crate) type TransferClaimHook = Box<dyn FnOnce(&mut gpui_kit::Window, &mut App)>;
 
 /// Entry in the live window registry (`A:182`, #2007), keyed by window id.
 /// Tracks both explorer windows and non-explorer windows (e.g. pickers) so
@@ -613,8 +605,6 @@ impl AppState {
             window_order: Vec::new(),
             focus_history: Vec::new(),
             windows: Default::default(),
-            transfer_registry: Default::default(),
-            on_transfer_claim: Default::default(),
             live_sessions: Default::default(),
             close_recorded: Default::default(),
             close_by_transfer: Default::default(),
@@ -1229,19 +1219,6 @@ impl AppState {
         }
     }
 
-    /// Installs a one-shot hook fired on `client` immediately after it claims
-    /// an incoming tab transfer and before it adopts (test seam for closing on
-    /// receipt).
-    pub fn arm_transfer_claim_hook(
-        client: u64,
-        hook: impl FnOnce(&mut gpui_kit::Window, &mut App) + 'static,
-        cx: &mut App,
-    ) {
-        cx.global_mut::<AppState>()
-            .on_transfer_claim
-            .insert(client, Box::new(hook));
-    }
-
     /// Returns the window a tab dragged out of `current` lands in at screen
     /// point `(sx, sy)` (`windowAtScreenPos`), skipping hidden/closing
     /// windows: `current` itself whenever it contains the point
@@ -1315,7 +1292,6 @@ impl AppState {
         let (snapshot, should_record, remaining_session) = {
             let state = cx.global_mut::<AppState>();
             state.windows.remove(&client);
-            state.on_transfer_claim.remove(&client);
             let recorded = state.close_recorded.remove(&client);
             let transferred = state.close_by_transfer.remove(&client);
             state.window_order.retain(|&id| id != client);

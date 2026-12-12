@@ -417,12 +417,14 @@ fn xhtml(source: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::rc::Rc;
 
     /// A sink that builds nothing: the guard's own count and depth.
     #[derive(Default)]
     struct Nothing {
-        next: Cell<usize>,
+        /// Shared, so a test reads how many nodes the parser built before
+        /// it was stopped (`parse` consumes the sink).
+        next: Rc<Cell<usize>>,
         names: RefCell<HashMap<usize, QualName>>,
     }
 
@@ -472,6 +474,14 @@ mod tests {
         parse(Nothing::default(), source, Syntax::Html, Budget::default())
     }
 
+    /// The result of parsing `source`, and the nodes built before it ended.
+    fn parsed_counting(source: &str, syntax: Syntax) -> (Result<(), Refused>, usize) {
+        let sink = Nothing::default();
+        let built = sink.next.clone();
+        let result = parse(sink, source, syntax, Budget::default());
+        (result, built.get())
+    }
+
     /// Deep enough, and within the read limit for each payload.
     const N: usize = 40_000;
 
@@ -499,21 +509,25 @@ mod tests {
         ];
         for (what, source) in payloads {
             assert!(source.len() <= 512 * 1024, "{what}: within the read limit");
-            let started = Instant::now();
-            assert_eq!(parsed(&source), Err(Refused::TooDeep), "{what}");
-            let built = document(&source, blitz_dom::DocumentConfig::default());
-            assert_eq!(built.err(), Some(Refused::TooDeep), "{what}: into Blitz");
-            let took = started.elapsed();
-            assert!(took < Duration::from_secs(2), "{what}: refused in {took:?}");
+            // Refused while it parses, not after: the parser stops within a
+            // few chunks of source, far short of the `N` nodes a full parse
+            // builds. Counted in nodes, not seconds, so CPU load cannot
+            // fail it.
+            let (result, built) = parsed_counting(&source, Syntax::Html);
+            assert_eq!(result, Err(Refused::TooDeep), "{what}");
+            assert!(built < N / 2, "{what}: {built} nodes built before refusal");
+            let into_blitz = document(&source, blitz_dom::DocumentConfig::default());
+            assert_eq!(
+                into_blitz.err(),
+                Some(Refused::TooDeep),
+                "{what}: into Blitz"
+            );
         }
         // XHTML goes to the XML parser, under the same budget.
-        let started = Instant::now();
         let xml = format!("<?xml version=\"1.0\"?>{}", deep("<a>"));
-        assert_eq!(
-            parse(Nothing::default(), &xml, Syntax::Xml, Budget::default()),
-            Err(Refused::TooDeep)
-        );
-        assert!(started.elapsed() < Duration::from_secs(2), "XHTML");
+        let (result, built) = parsed_counting(&xml, Syntax::Xml);
+        assert_eq!(result, Err(Refused::TooDeep));
+        assert!(built < N / 2, "XHTML: {built} nodes built before refusal");
     }
 
     #[test]

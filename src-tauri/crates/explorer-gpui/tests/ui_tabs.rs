@@ -836,6 +836,7 @@ fn a_closed_tab_shrinks_out_with_the_new_tab_button_behind_it(cx: &mut TestAppCo
     for _ in 0..6 {
         frame(cx, &fx, 16);
         let Some(b) = find(cx, &fx, ghost) else { break };
+        strip_holds_its_invariants(cx, &fx, &format!("closing at {b:?}"));
         let g = gap(cx, b);
         assert!(
             (g - settled).abs() < 0.5,
@@ -860,6 +861,36 @@ fn a_closed_tab_shrinks_out_with_the_new_tab_button_behind_it(cx: &mut TestAppCo
     let closed = *tab_ids(cx, &fx).last().unwrap();
     run(cx, &fx, CommandId::CloseTab);
     assert!(find(cx, &fx, ("tab-closing", closed as usize)).is_none());
+}
+
+/// The strip mid-animation: its tabs and a shrinking ghost lie in the
+/// viewport, side by side, never overlapping.
+fn strip_holds_its_invariants(cx: &mut TestAppContext, fx: &Fixture, context: &str) {
+    let surface = cx
+        .update_window(fx.handle, |_, w, _| {
+            let view = w.find("tab-viewport").bounds();
+            common::layout::collect(
+                w,
+                "tab strip",
+                &["tab-viewport"],
+                common::layout::Rect::of(view),
+                common::layout::Axis::X,
+                |id| {
+                    let n = id
+                        .strip_prefix("tab-closing-")
+                        .or_else(|| id.strip_prefix("tab-"))?;
+                    n.parse::<u64>()
+                        .is_ok()
+                        .then_some(common::layout::Role::Item)
+                },
+            )
+        })
+        .unwrap();
+    assert!(
+        surface.nodes.len() >= 3,
+        "{context}: two tabs and the ghost"
+    );
+    common::layout::assert_clean(&surface, context);
 }
 
 /// `window-tab-bar.css` `.fade-start`/`.fade-end`: an overflowing strip

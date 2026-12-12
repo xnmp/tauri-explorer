@@ -23,6 +23,7 @@ use std::collections::HashMap;
 
 use explorer_platform::translucency::Material;
 
+use crate::domain::bg_animation;
 use crate::domain::layout_css::{self, Cascade, Env, Invalid, Num};
 use crate::domain::material_compensation;
 use crate::domain::theme::Rgba;
@@ -517,7 +518,9 @@ pub struct LayoutTokens {
     pub inset: [f32; 4],
     /// `--layout-radius`.
     pub radius: f32,
-    /// The window body (`[data-region="app"]`).
+    /// The window body (`[data-region="app"]` over `body`): opaque over
+    /// the window's base colour, unless a backdrop (`Self::backdrop`) or a
+    /// native material shows through it.
     pub app: Background,
     pub sidebar: Panel,
     /// The sidebar's rule beside the file pane (an inset or outer 1px line).
@@ -566,6 +569,51 @@ pub struct LayoutTokens {
     pub row_height: f32,
     /// Whether `body` uses a monospace typeface (Hairline Ledger chrome).
     pub chrome_mono: bool,
+    /// What shows under the window body: the wallpaper and the theme's
+    /// animation (AUD-1).
+    pub backdrop: Backdrop,
+}
+
+/// The settings a window's backdrop is resolved for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackdropInputs {
+    /// Background Opacity (`--bg-opacity`), 0..1.
+    pub bg_opacity: f32,
+    /// A Background Image is set.
+    pub wallpaper: bool,
+    /// Motion is allowed (not `prefers-reduced-motion`).
+    pub motion: bool,
+}
+
+/// The layers under the window body (`+page.svelte`: the html background,
+/// `.theme-background-layer` and `AnimatedBackground`'s canvas, all under
+/// `body` and `.explorer`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Backdrop {
+    /// The window's own colour under everything: the theme's opaque
+    /// `--background-solid` (transparent over a native material). The
+    /// WebView's `html` paints `explorer-bg` (the body's computed, possibly
+    /// translucent colour) over the web view's default instead; the two
+    /// differ only below full Background Opacity.
+    pub base: Rgba,
+    /// The wallpaper shows: an image is set and the layout leaves
+    /// `[data-region="backdrop"]` displayed.
+    pub wallpaper: bool,
+    /// The wallpaper layer's opacity (`opacity: var(--bg-opacity)`).
+    pub opacity: f32,
+    /// `[data-region="app"]`'s `backdrop-filter` blur (CSS px), which also
+    /// blurs the wallpaper under it.
+    pub app_blur: f32,
+    /// The theme's animation and its colours, when it is drawn.
+    pub animation: Option<(bg_animation::Kind, bg_animation::Colors)>,
+}
+
+impl Backdrop {
+    /// Anything is drawn under the window body, which then stays
+    /// translucent (`LayoutTokens::app`).
+    pub fn shown(&self) -> bool {
+        self.wallpaper || self.animation.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -739,9 +787,20 @@ struct Component {
     value: &'static str,
 }
 
+/// `+page.svelte`'s `body` and `.explorer` fill: the theme's mica at
+/// Background Opacity.
+const MICA_FILL: &str =
+    "color-mix(in srgb, var(--background-mica) calc(var(--bg-opacity, 1) * 100%), transparent)";
+
 const COMPONENT: &[Component] = &[
-    // routes/+page.svelte: body and .main-content
-    c("body", "background", "var(--background-solid)"),
+    // routes/+page.svelte: body, .explorer (the app root) and .main-content
+    c("body", "background", MICA_FILL),
+    c("[data-region=\"app\"]", "background", MICA_FILL),
+    c(
+        "[data-region=\"app\"]",
+        "backdrop-filter",
+        "blur(60px) saturate(125%)",
+    ),
     c(
         "[data-region=\"main\"]",
         "padding",
@@ -1542,12 +1601,13 @@ fn flatten(bg: &Background) -> Rgba {
 
 impl LayoutTokens {
     /// Resolves layout `requested` (Default when it is missing or broken)
-    /// against `theme` for `ctx`.
+    /// against `theme` for `ctx` and the window's backdrop settings.
     pub fn resolve(
         catalog: &LayoutCatalog,
         requested: &str,
         theme: &ThemeVars<'_>,
         ctx: Context,
+        inputs: BackdropInputs,
     ) -> LayoutTokens {
         let def = catalog.resolve(requested);
         let mut env = Env::new(ctx.dppx)
@@ -1578,6 +1638,8 @@ impl LayoutTokens {
                 inline_vars.insert("material-surface-coverage".into(), "1".into());
             }
         }
+        // `+page.svelte` sets `--bg-opacity` inline on the root.
+        inline_vars.insert("bg-opacity".into(), inputs.bg_opacity.to_string());
         let r = Resolver {
             cascade: catalog.cascade(def, ctx.compact),
             env,
@@ -1621,9 +1683,62 @@ impl LayoutTokens {
         } else {
             let mut bg = r.background(&[APP]);
             let body = flatten(&r.background(&["body"]));
-            bg.color = over_any(bg.color, body).over(base_color);
+            bg.color = over_any(bg.color, body);
             bg
         };
+        let backdrop = {
+            let blur = |v: String| {
+                let at = v.find("blur(")? + 5;
+                px(v[at..].split(')').next()?.trim())
+            };
+            // A native material's window clears the app root's filter
+            // (`[data-native-backdrop] .explorer`).
+            let app_blur = if ctx.material.is_some() {
+                0.0
+            } else {
+                r.value(&[APP], "backdrop-filter")
+                    .and_then(blur)
+                    .unwrap_or(0.0)
+            };
+            let colors = || {
+                Some(bg_animation::Colors {
+                    primary: r.var_color("text-primary")?,
+                    accent: r.var_color("accent")?,
+                })
+            };
+            // Both layers lie under `body` and the app root: where those
+            // are opaque (Floating Islands' and the card layouts' `body`
+            // and app fills) nothing under them is ever seen.
+            let seen = app.color.3 < 255;
+            Backdrop {
+                // The theme's opaque colour; a material's window has none.
+                base: if ctx.material.is_some() {
+                    Rgba(0, 0, 0, 0)
+                } else {
+                    base_color
+                },
+                wallpaper: inputs.wallpaper
+                    && seen
+                    && r.cascade
+                        .get(&r.env, "[data-region=\"backdrop\"]", "display")
+                        != Some("none"),
+                opacity: inputs.bg_opacity.clamp(0.0, 1.0),
+                app_blur,
+                // The canvas sits under the app root: its backdrop blur
+                // (60px in Default) dissolves 1px stars to nothing, so
+                // nothing is drawn (or stepped) there.
+                animation: (inputs.motion && seen && app_blur == 0.0)
+                    .then(|| r.var("theme-bg-animation"))
+                    .flatten()
+                    .and_then(|v| bg_animation::Kind::parse(&v))
+                    .and_then(|k| Some((k, colors()?))),
+            }
+        };
+        // With nothing behind it the window body is opaque: the base under
+        // it. With a wallpaper or animation, that sits between the two.
+        if ctx.material.is_none() && !backdrop.shown() {
+            app.color = app.color.over(base_color);
+        }
         let gap = r.value(&[MAIN], "gap").and_then(|v| px(&v)).unwrap_or(0.0);
         let mut inset = r
             .value(&[MAIN], "padding")
@@ -2256,6 +2371,7 @@ impl LayoutTokens {
             split_divider,
             row_height,
             chrome_mono,
+            backdrop,
         }
     }
 }
@@ -2275,10 +2391,204 @@ mod tests {
             premium: false,
             lookup: &lookup,
         };
-        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, ctx)
+        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, ctx, NO_BACKDROP)
     }
 
     const CTX: Context = Context::opaque(false, 1.0, true);
+
+    /// No wallpaper, no motion, full Background Opacity.
+    const NO_BACKDROP: BackdropInputs = BackdropInputs {
+        bg_opacity: 1.0,
+        wallpaper: false,
+        motion: false,
+    };
+
+    /// A user layout extending Default without the app root's backdrop
+    /// blur: its translucent body shows what is under it sharp.
+    const SHARP: &str = "sharp.css";
+
+    fn backdrop_tokens(
+        layout: &str,
+        theme: &str,
+        ctx: Context,
+        inputs: BackdropInputs,
+    ) -> LayoutTokens {
+        let themes = ThemeCatalog::default();
+        let def = themes.resolve(theme, false);
+        let lookup = |n: &str| themes.lookup(def, n);
+        let vars = ThemeVars {
+            id: &def.id,
+            dark: def.dark,
+            premium: false,
+            lookup: &lookup,
+        };
+        let catalog = LayoutCatalog::new(&[(
+            SHARP.to_string(),
+            "/*\n * @extends default\n */\n:root[data-layout=\"sharp.css\"] [data-region=\"app\"] { backdrop-filter: none; }\n"
+                .to_string(),
+        )]);
+        LayoutTokens::resolve(&catalog, layout, &vars, ctx, inputs)
+    }
+
+    const WALLPAPER: BackdropInputs = BackdropInputs {
+        bg_opacity: 1.0,
+        wallpaper: true,
+        motion: true,
+    };
+
+    /// AUD-1: Default shows the wallpaper under a translucent body and
+    /// blurs it with the app root's 60px backdrop filter; the base under it
+    /// is the theme's opaque background.
+    #[test]
+    fn default_shows_the_wallpaper_under_a_translucent_body() {
+        let t = backdrop_tokens(DEFAULT_ID, "aurora", CTX, WALLPAPER);
+        assert!(t.backdrop.wallpaper && t.backdrop.shown());
+        assert_eq!(t.backdrop.app_blur, 60.0);
+        assert_eq!(t.backdrop.base, Rgba(0x0d, 0x11, 0x17, 255));
+        assert!(t.app.color.3 < 255, "the body lets the wallpaper through");
+        assert_eq!(t.backdrop.opacity, 1.0);
+        // Nothing set: the body is the opaque colour it always was.
+        let plain = tokens(DEFAULT_ID, "aurora", CTX);
+        assert!(!plain.backdrop.shown());
+        assert_eq!(plain.app.color.3, 255);
+        assert_eq!(t.app.color.over(t.backdrop.base), plain.app.color);
+    }
+
+    /// Background Opacity thins the body (`--bg-opacity` in `body` and
+    /// `.explorer`) and is the wallpaper's own opacity.
+    #[test]
+    fn background_opacity_thins_the_body_and_the_wallpaper() {
+        let half = backdrop_tokens(
+            DEFAULT_ID,
+            "aurora",
+            CTX,
+            BackdropInputs {
+                bg_opacity: 0.3,
+                ..WALLPAPER
+            },
+        );
+        let full = backdrop_tokens(DEFAULT_ID, "aurora", CTX, WALLPAPER);
+        assert!(half.app.color.3 < full.app.color.3, "{:?}", half.app.color);
+        assert_eq!(half.backdrop.opacity, 0.3);
+    }
+
+    /// Floating Islands, Soft Cards and Hairline Ledger paint an opaque body
+    /// or app root over both layers, so neither shows (nor runs). In
+    /// Default the 60px backdrop blur dissolves the canvas. A layout with a
+    /// translucent body and no blur shows the theme's animation.
+    #[test]
+    fn the_layout_decides_which_backdrop_layers_show() {
+        for layout in [FLOATING_ISLANDS_ID, "soft-cards", "hairline-ledger"] {
+            for theme in ["aurora", "hacker"] {
+                let t = backdrop_tokens(layout, theme, CTX, WALLPAPER);
+                assert!(!t.backdrop.shown(), "{layout} {theme}: {:?}", t.backdrop);
+                assert_eq!(t.app, tokens(layout, theme, CTX).app, "{layout}: as before");
+            }
+        }
+        let default = backdrop_tokens(DEFAULT_ID, "aurora", CTX, WALLPAPER);
+        assert_eq!(default.backdrop.animation, None);
+        let sharp = backdrop_tokens(SHARP, "aurora", CTX, WALLPAPER);
+        assert_eq!(sharp.backdrop.app_blur, 0.0);
+        assert_eq!(
+            sharp.backdrop.animation,
+            Some((
+                bg_animation::Kind::Starfield,
+                bg_animation::Colors {
+                    primary: Rgba(0xe2, 0xe8, 0xf0, 255),
+                    accent: Rgba(0x5d, 0xe5, 0xd5, 255),
+                }
+            ))
+        );
+        // Hacker's 0.98 mica hides its canvas at full Background Opacity
+        // (two layers leave 0.04%); at half it shows.
+        let hacker = |bg_opacity| {
+            backdrop_tokens(
+                SHARP,
+                "hacker",
+                CTX,
+                BackdropInputs {
+                    bg_opacity,
+                    ..WALLPAPER
+                },
+            )
+            .backdrop
+            .animation
+            .map(|a| a.0)
+        };
+        assert_eq!(hacker(1.0), None);
+        assert_eq!(hacker(0.5), Some(bg_animation::Kind::Particles));
+        // A theme without one, or reduced motion, draws none.
+        let none = BackdropInputs {
+            wallpaper: false,
+            ..WALLPAPER
+        };
+        assert!(!backdrop_tokens(SHARP, "dark", CTX, none).backdrop.shown());
+        let still = backdrop_tokens(
+            SHARP,
+            "aurora",
+            CTX,
+            BackdropInputs {
+                motion: false,
+                ..none
+            },
+        );
+        assert!(!still.backdrop.shown());
+        assert_eq!(
+            still.app,
+            backdrop_tokens(SHARP, "aurora", CTX, NO_BACKDROP).app,
+            "nothing under it: the body is as before"
+        );
+        assert_eq!(still.app.color.3, 255);
+    }
+
+    /// The body was `--background-solid` before AUD-1; now it is
+    /// `--background-mica` over it. A theme whose mica is its solid
+    /// colour, opaque (Everforest dark/light medium and Flexoki Light, the
+    /// user's themes, declare exactly these), keeps the body it had.
+    #[test]
+    fn a_theme_with_opaque_mica_keeps_its_body_without_a_wallpaper() {
+        for (id, solid) in [
+            ("everforest-dark-medium", 0x1e2326),
+            ("everforest-light-medium", 0xfdf6e3),
+            ("flexoki-light", 0xfffcf0),
+        ] {
+            let css = format!(
+                "[data-theme=\"{id}\"] {{ --theme-name: \"{id}\"; --background-solid: #{solid:06x}; --background-mica: #{solid:06x}; }}"
+            );
+            let themes = ThemeCatalog::new(&[(format!("{id}.css"), css)]);
+            let def = themes.resolve(id, false);
+            assert_eq!(def.id, id);
+            let lookup = |n: &str| themes.lookup(def, n);
+            let vars = ThemeVars {
+                id: &def.id,
+                dark: def.dark,
+                premium: false,
+                lookup: &lookup,
+            };
+            let t = LayoutTokens::resolve(
+                &LayoutCatalog::default(),
+                DEFAULT_ID,
+                &vars,
+                CTX,
+                NO_BACKDROP,
+            );
+            assert_eq!(t.app.color, Rgba::hex(solid), "{id}");
+        }
+    }
+
+    /// Over a native material the window has no base colour of its own
+    /// and the app root no backdrop blur (`[data-native-backdrop]`).
+    #[test]
+    fn a_material_window_has_no_base_and_no_backdrop_blur() {
+        let ctx = Context {
+            material: Some(Material::Mica),
+            ..CTX
+        };
+        let t = backdrop_tokens(DEFAULT_ID, "aurora", ctx, WALLPAPER);
+        assert_eq!(t.backdrop.base.3, 0);
+        assert_eq!(t.backdrop.app_blur, 0.0);
+        assert!(t.backdrop.animation.is_some());
+    }
 
     fn shadow(inset: bool, x: f32, y: f32, blur: f32, color: Rgba) -> Shadow {
         Shadow {
@@ -2475,7 +2785,7 @@ mod tests {
             premium: false,
             lookup: &lookup,
         };
-        let t = LayoutTokens::resolve(&catalog, "wide-gaps.css", &vars, CTX);
+        let t = LayoutTokens::resolve(&catalog, "wide-gaps.css", &vars, CTX, NO_BACKDROP);
         assert_eq!(t.gap, 20.0, "the user's gap");
         assert_eq!(t.inset, [20.0, 6.0, 4.0, 6.0], "its base's insets use it");
         assert_eq!(t.radius, 14.0, "a plain :root rule loses to the base's");
@@ -2684,7 +2994,7 @@ mod tests {
             premium,
             lookup: &lookup,
         };
-        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, CTX)
+        LayoutTokens::resolve(&LayoutCatalog::default(), layout, &vars, CTX, NO_BACKDROP)
     }
 
     /// `compact-density.css` (#1878): only the vertical dimension changes,

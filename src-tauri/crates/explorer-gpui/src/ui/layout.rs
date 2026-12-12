@@ -18,8 +18,8 @@ use gpui_kit::*;
 use crate::domain::backdrop;
 use crate::domain::island_seam::{self, Seam};
 use crate::domain::layout::{
-    Background, Context as LayoutContext, LayoutTokens, Panel, ResizeHandle, Shadow, SplitDivider,
-    ThemeVars,
+    BackdropInputs, Background, Context as LayoutContext, LayoutTokens, Panel, ResizeHandle,
+    Shadow, SplitDivider, ThemeVars,
 };
 use crate::domain::theme::Rgba;
 use crate::ui::app_state::AppState;
@@ -39,6 +39,11 @@ struct Key {
     layouts: u64,
     themes: u64,
     dppx: u32,
+    /// Background Opacity in hundredths of a percent, a wallpaper set, and
+    /// motion allowed (`BackdropInputs`).
+    bg_opacity: u32,
+    wallpaper: bool,
+    motion: bool,
 }
 
 /// The tokens last resolved, and the layout the picker previews.
@@ -128,6 +133,9 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
         layouts: state.layouts_revision,
         themes: state.themes_revision,
         dppx: (window.scale_factor() * 100.0).round() as u32,
+        bg_opacity: (settings.background_opacity * 100.0).round() as u32,
+        wallpaper: !settings.background_image.trim().is_empty(),
+        motion: !cx.reduce_motion(),
     };
     if let Some(active) = cx.try_global::<ActiveLayout>() {
         if let Some((k, t)) = active.cached.borrow().as_ref() {
@@ -157,6 +165,11 @@ pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
             material,
             translucency_opacity: settings.translucency_opacity,
             reduced_transparency: state.reduced_transparency,
+        },
+        BackdropInputs {
+            bg_opacity: key.bg_opacity as f32 / 10_000.0,
+            wallpaper: key.wallpaper,
+            motion: key.motion,
         },
     ));
     if let Some(active) = cx.try_global::<ActiveLayout>() {
@@ -490,9 +503,18 @@ pub fn forget_window(id: u64, cx: &mut App) {
 /// when the layers scale with it (`backdrop::scale_free`), else one at half
 /// the device resolution per window size, coarser past
 /// `backdrop::BODY_TEXELS`.
+///
+/// Over a backdrop (a wallpaper or animation, painted on the window's base
+/// colour) the body is its own translucent layer, flat ones included.
 pub fn body(t: &LayoutTokens) -> Option<AnyElement> {
     if t.app.is_flat() {
-        return None;
+        return t.backdrop.shown().then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .bg(hsla(t.app.color))
+                .into_any_element()
+        });
     }
     let bg = t.app.clone();
     Some(
@@ -672,7 +694,8 @@ pub fn strip_lead(t: &LayoutTokens, area_left: f32) -> StripLead {
 /// tab painted over the shade would stack two translucent layers and hide
 /// more of the material.
 pub fn raster_seam(t: &LayoutTokens) -> bool {
-    let over_material = t.app.color.3 < 255;
+    // A translucent body over a wallpaper or animation is not a material.
+    let over_material = t.backdrop.base.3 == 0 && t.app.color.3 < 255;
     t.tab.owns_window
         && (t.tab.surface_radius > 0.0
             || t.tab.lift.is_some()

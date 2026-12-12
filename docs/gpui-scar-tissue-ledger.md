@@ -34,11 +34,11 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 420 | 84 | 89 | 3 | 29 | 135 | 37 | 0 | 36 | 7 |
-| Archive (`lessons_learnt.md`) | 222 | 65 | 19 | 3 | 7 | 81 | 40 | 0 | 7 | 0 |
-| Fix commits on `dev` | 878 | 270 | 148 | 48 | 40 | 216 | 90 | 0 | 63 | 3 |
-| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 31 | 8 | 0 | 12 | 0 |
-| **Total** | 1710 | 438 | 369 | 57 | 80 | 463 | 175 | 0 | 118 | 10 |
+| Lessons (`docs/lessons/`) | 420 | 84 | 89 | 3 | 29 | 136 | 37 | 0 | 35 | 7 |
+| Archive (`lessons_learnt.md`) | 222 | 64 | 19 | 3 | 7 | 83 | 40 | 0 | 6 | 0 |
+| Fix commits on `dev` | 878 | 270 | 148 | 48 | 40 | 219 | 90 | 0 | 60 | 3 |
+| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 33 | 8 | 0 | 10 | 0 |
+| **Total** | 1710 | 437 | 369 | 57 | 80 | 471 | 175 | 0 | 111 | 10 |
 
 Batch GG2 (2026-12-10: git graph network operations with Cancel, pull, remote branch delete, GitHub PR badges/dropdown/mutations, resolved author avatars with Gravatar consent, shared status scans, cache watch leases) moved 11 rows to HONOURED-TESTED: `L:1082-pr-action-verification`, `L:505-git-graph-tab-cache-capacity`, `L:514-git-avatar-image-validation`, `f6691c7bf`, `3f6b61ed4`, R:gg-04, R:gg-08, R:gg-09, R:gg-10 and R:gg-12 from FEATURE-NOT-PORTED, and A:203 from VIOLATED (the last VIOLATED row). Counts recomputed from the TSV.
 
@@ -1254,7 +1254,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | A:163 | tauri-jsn1.8: True window transparency on Linux (WebKitGTK) — BLOCKED | N/A-WEBVIEW | - | WebKitGTK compositing bugs. |
 | A:164 | new window opens at the given path, not restored state. | RULE | HONOURED-TESTED | batch G (2026-12-07): New Window opens the active pane's folder, never restored state. tests/ui_windows.rs ctrl_n_opens_this_folder_and_view_with_the_path_selected. |
 | A:165 | tauri-vup6: UI Facelift - Premium Polish | N/A-WEBVIEW | - | Visual CSS styling. |
-| A:166 | tauri-jsn1 (EPIC): Advanced Theme Engine | N/A-WEBVIEW | - | CSS/canvas/Tauri asset protocol; themes beyond light/dark not ported. |
+| A:166 | tauri-jsn1 (EPIC): Advanced Theme Engine: the animated background honours reduced motion and pauses while the window is hidden; the wallpaper sits under the translucent body. | RULE | HONOURED-TESTED | batch BG (2026-12-13, AUD-1): `tests/ui_backdrop.rs::{no_frames_are_asked_for_under_reduced_motion_or_without_an_animation, a_hidden_window_stops_asking_for_frames_and_resumes_when_shown, the_wallpaper_is_painted_over_the_whole_window_at_the_background_opacity}`; each fails with its gate reverted. Gaps: AUD-1b. |
 | A:167 | tauri-explorer-9djf: Architecture Improvements (Tech Debt) | N/A-WEBVIEW | - | Tauri macro and Svelte scoping. |
 | A:168 | prune non-existent paths from recents/frecency. | RULE | HONOURED-TESTED | Fixed in `ff0a983d5` (2026-12-06). Guarded by `tests/ui_workspace.rs::recent_follows_file_opens_and_drops_vanished_folders`, `model::store::tests::prune_drops_missing_paths_from_both_histories`; each fails with the fix reverted. Pruned off the UI thread on Quick Open, window activation, startup and after delete/move. Review follow-up `634a45828`: one prune in flight; requests meanwhile share one follow-up run (`domain::coalesce`). |
 | A:169 | tauri-explorer-ggbb: Ctrl+P Quick Open typing broken | N/A-WEBVIEW | - | Svelte 5 effect dependency tracking; no native analogue. |

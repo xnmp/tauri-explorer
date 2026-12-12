@@ -23,6 +23,10 @@ behaviour here:
      Check that by reverting the code that honours it.
    - Fix any VIOLATED row you touch, writing its failing test first.
 
+## Code map
+
+Do not update `docs/code-map/` for this crate: `validate.py --coverage` skips it, and this file, the README and `docs/gpui-parity-backlog.md` are its map.
+
 ## Use the shared backend, do not reimplement it
 
 Filesystem mutations, trash and Recycle Bin, removal, recovery, drives,

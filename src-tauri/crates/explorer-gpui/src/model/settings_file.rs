@@ -3,35 +3,45 @@
 //! and written by this shell too, so a preference set in either shell (or
 //! by hand, ADR 0004) applies to both.
 //!
-//! Sharing one file with another writer drives three rules:
+//! Sharing one file with other writers drives three rules:
 //!
 //! - **Lenient load.** Each known key is adopted on its own; a key with a
 //!   value of the wrong type keeps its default without discarding the rest.
 //!   Keys this shell does not model are ignored.
-//! - **Per-key merge on save.** A save re-reads the file and writes only the
-//!   keys this shell changed since it last loaded or saved (nested objects key
-//!   by key). Keys it does not model, and keys the other shell changed in the
-//!   meantime, survive untouched.
-//! - **Never clobber what it cannot read.** A file that is not a JSON object,
-//!   or is implausibly large, is left alone and the save fails; the change
-//!   stays in memory and goes out with the next successful save. A reload in
-//!   the meantime keeps it (an empty file counts as `{}`).
+//! - **Per-key merge on save, through the platform's writer.** A save sends
+//!   `explorer_platform::config_merge` exactly the top-level keys this shell
+//!   changed since it last loaded or saved ([`SettingsFile::changes`]), as the
+//!   WebView's `config-merge-sync.ts` does: it takes the config folder's
+//!   `.config-merge.lock` (the WebView's merges take the same lock), re-reads
+//!   the file, applies the keys and renames with a compare-and-retry against
+//!   editors (#2093). Keys it does not model, and keys another writer
+//!   changed meanwhile, survive untouched. An object-valued key is merged
+//!   entry by entry against the file read just before the merge, so its
+//!   entries this shell does not model survive too.
+//! - **Never clobber what it cannot read.** The platform refuses a file that
+//!   is unreadable, not a JSON object or over 4 MiB; the save fails, the change
+//!   stays pending in memory (a reload keeps it) and goes out once the file is
+//!   usable again. Every merge carries the shell's whole document as its
+//!   `seed`, so a missing or blank file comes back whole, never as the one key
+//!   that changed.
 //!
-//! Writes go through a symlinked `settings.json` to its final target (dotfile
-//! managers link it; a dangling link's target is created), as `config.rs`
-//! does, by renaming an owner-only (0600 on Unix: the file can hold plugin API
+//! The platform writes through a symlinked `settings.json` to its final
+//! target (dotfile managers link it; a dangling link's target is created), by
+//! renaming a flushed owner-only (0600 on Unix: the file can hold plugin API
 //! keys) temporary file beside the target.
 
 use std::path::{Path, PathBuf};
 
+use explorer_platform::config_merge::{self, ConfigChanges, MergeError};
 use serde_json::{Map, Value};
 
 use crate::domain::settings::Settings;
 
 pub const FILE_NAME: &str = "settings.json";
 /// Larger files are refused rather than parsed (`MAX_PERSISTED_SETTINGS_BYTES`
-/// in the WebView is far smaller; this only bounds pathological input).
-pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// in the WebView is far smaller; this only bounds pathological input). The
+/// platform's merge refuses the same files.
+pub const MAX_BYTES: u64 = config_merge::MAX_CONFIG_BYTES;
 
 #[derive(Debug)]
 pub enum ReadError {
@@ -52,25 +62,50 @@ impl std::fmt::Display for ReadError {
     }
 }
 
-/// Reads the file as a JSON object.
-pub fn read_object(path: &Path) -> Result<Map<String, Value>, ReadError> {
-    let meta = match std::fs::metadata(path) {
-        Ok(m) => m,
+impl ReadError {
+    /// The platform merge's refusal of the same file, so a save refused
+    /// before it reaches the merge reports what the merge would.
+    fn refusal(self) -> MergeError {
+        match self {
+            ReadError::Missing => MergeError::Unreadable(std::io::ErrorKind::NotFound.into()),
+            ReadError::Unreadable(e) => MergeError::Unreadable(e),
+            ReadError::TooLarge => MergeError::TooLarge,
+            ReadError::NotAnObject => MergeError::NotAnObject,
+        }
+    }
+}
+
+/// Reads the file as a JSON object; `None` when it is blank. Judged as the
+/// platform's merge judges it: a leading UTF-8 BOM (PowerShell 5, older
+/// Notepad) is accepted, anything over [`MAX_BYTES`] is refused.
+fn read_file(path: &Path) -> Result<Option<Map<String, Value>>, ReadError> {
+    use std::io::Read as _;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(ReadError::Missing),
         Err(e) => return Err(ReadError::Unreadable(e)),
     };
-    if meta.len() > MAX_BYTES {
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(ReadError::Unreadable)?;
+    if bytes.len() as u64 > MAX_BYTES {
         return Err(ReadError::TooLarge);
     }
-    let bytes = std::fs::read(path).map_err(ReadError::Unreadable)?;
-    // The WebView treats an empty file as holding nothing to adopt.
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     if bytes.iter().all(u8::is_ascii_whitespace) {
-        return Ok(Map::new());
+        return Ok(None);
     }
-    match serde_json::from_slice::<Value>(&bytes) {
-        Ok(Value::Object(map)) => Ok(map),
+    match serde_json::from_slice::<Value>(bytes) {
+        Ok(Value::Object(map)) => Ok(Some(map)),
         _ => Err(ReadError::NotAnObject),
     }
+}
+
+/// Reads the file as a JSON object. The WebView treats an empty file as
+/// holding nothing to adopt, so a blank one reads as `{}`.
+pub fn read_object(path: &Path) -> Result<Map<String, Value>, ReadError> {
+    read_file(path).map(Option::unwrap_or_default)
 }
 
 fn object_of(settings: &Settings) -> Map<String, Value> {
@@ -186,85 +221,77 @@ fn merge_changes(
     }
 }
 
-static TEMP_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-/// Atomic write through any symlink (`explorer_platform::config`'s
-/// writer): the platform resolves the link chain's end, a fresh owner-only
-/// temp file is created beside it (`create_new` with a sequence, never an
-/// existing path), then renamed over it. A failure removes the temp file.
-fn write_atomic(path: &Path, map: &Map<String, Value>) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let target = explorer_platform::config::resolve_write_target(path)?;
-    let dir = target
-        .parent()
-        .ok_or_else(|| std::io::Error::other("settings path has no parent directory"))?;
-    std::fs::create_dir_all(dir)?;
-    let name = target
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("settings path has no file name"))?;
-    let mut bytes =
-        serde_json::to_vec_pretty(&Value::Object(map.clone())).map_err(std::io::Error::other)?;
-    bytes.push(b'\n');
-    let (tmp, mut file) = loop {
-        let sequence = TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // Built as an OsString: a non-UTF-8 file name stays exact.
-        let mut temp_name = std::ffi::OsString::from(".");
-        temp_name.push(name);
-        temp_name.push(format!(".tmp-{}-{sequence}", std::process::id()));
-        let candidate = dir.join(temp_name);
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
+/// The top-level keys whose value moved from `baseline` to `current`, as
+/// the platform's per-key changes against `file` (the object as read just
+/// before the merge): an object-valued key is sent as `file`'s value with the
+/// entries this shell changed merged in ([`merge_changes`]), so its entries
+/// this shell does not model, or never read, survive.
+fn key_changes(
+    file: &Map<String, Value>,
+    baseline: &Map<String, Value>,
+    current: &Map<String, Value>,
+) -> ConfigChanges {
+    let mut merged = file.clone();
+    merge_changes(&mut merged, baseline, current);
+    let mut changes = ConfigChanges::default();
+    let moved = baseline
+        .keys()
+        .chain(current.keys())
+        .filter(|key| baseline.get(*key) != current.get(*key));
+    for key in moved {
+        match merged.get(key) {
+            Some(value) => {
+                changes.set.insert(key.clone(), value.clone());
+            }
+            None if !changes.remove.contains(key) => changes.remove.push(key.clone()),
+            None => {}
         }
-        match options.open(&candidate) {
-            Ok(file) => break (candidate, file),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
-        }
-    };
-    let written = file.write_all(&bytes).and_then(|()| file.flush());
-    drop(file);
-    written
-        .and_then(|()| std::fs::rename(&tmp, &target))
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
+    }
+    changes
 }
 
-/// Stamps `map` for the WebView's settings migrations: a file stamped
+/// Stamps a write for the WebView's settings migrations: a file stamped
 /// below [`CURRENT_SETTINGS_VERSION`] (or new) gets the values those
 /// migrations would settle on, which this shell already reads them as
 /// (`settings_from`), and the current stamp, so the WebView never migrates
-/// it again and never resets a choice made here. A newer stamp is kept.
-fn stamp(map: &mut Map<String, Value>, current: &Settings) {
+/// it again and never resets a choice made here. A newer stamp is kept. As
+/// the WebView's migration write-back (`migrationConfigChanges`): a key the
+/// file holds is set, one it lacks (a default filled while parsing) is a
+/// fill, which another writer's value of it wins over.
+fn stamp(changes: &mut ConfigChanges, file: &Map<String, Value>, current: &Settings) {
     use crate::domain::settings::{stored_version, CURRENT_SETTINGS_VERSION};
-    let from = stored_version(map);
+    let from = stored_version(file);
     if from >= CURRENT_SETTINGS_VERSION {
         return;
     }
     let now = object_of(current);
-    let mut adopt = |key: &str| {
+    let mut adopt = |key: &str, value: Value| {
+        if changes.set.contains_key(key) {
+            return;
+        }
+        let slot = if file.contains_key(key) {
+            &mut changes.set
+        } else {
+            &mut changes.fill
+        };
+        slot.insert(key.to_string(), value);
+    };
+    let mut adopt_current = |key: &str| {
         if let Some(v) = now.get(key) {
-            map.insert(key.to_string(), v.clone());
+            adopt(key, v.clone());
         }
     };
     if from < 1 {
-        adopt("tabTitleGitRoot");
+        adopt_current("tabTitleGitRoot");
     }
     if from < 2 {
-        adopt("layoutTheme");
+        adopt_current("layoutTheme");
     }
     if from < 3 {
-        adopt("translucency");
-        adopt("translucencyOpacity");
+        adopt_current("translucency");
+        adopt_current("translucencyOpacity");
     }
-    map.insert(
-        "settingsVersion".into(),
-        Value::from(CURRENT_SETTINGS_VERSION),
-    );
+    adopt("settingsVersion", Value::from(CURRENT_SETTINGS_VERSION));
 }
 
 /// What to do with the settings an older build kept in `gpui-state.json`.
@@ -285,12 +312,23 @@ pub struct SettingsFile {
     /// The settings as last loaded from or saved to the file; a save writes
     /// only what differs from it.
     baseline: Settings,
+    /// The file's object as this shell last read or wrote it, every key
+    /// included: with this shell's changes applied it is the merge's `seed`,
+    /// which recreates a missing or blank file whole.
+    known: Map<String, Value>,
+    /// The legacy settings ([`Legacy::Pending`]) have not reached the file:
+    /// saves send them fill-only, so a file another writer created keeps
+    /// its keys, until one lands.
+    promoting: bool,
+    /// A Reset All the file refused: saves send every `DEFAULT_SETTINGS`
+    /// key, as the reset would have, until one lands.
+    reset_pending: bool,
 }
 
 impl SettingsFile {
     /// Loads `path`. When the file is missing, `legacy` (the `settings`
     /// object of this shell's old `gpui-state.json`) seeds it: the result
-    /// carries those values and the next [`Self::save`] writes them. Returns
+    /// carries those values and [`Self::promote`] writes them. Returns
     /// the settings and what to do with `legacy`.
     pub fn load(path: PathBuf, legacy: Option<&Value>) -> (Self, Settings, Legacy) {
         match read_object(&path) {
@@ -299,6 +337,9 @@ impl SettingsFile {
                 let file = Self {
                     path,
                     baseline: settings.clone(),
+                    known: map,
+                    promoting: false,
+                    reset_pending: false,
                 };
                 (file, settings, Legacy::Obsolete)
             }
@@ -317,14 +358,17 @@ impl SettingsFile {
                 if !matches!(e, ReadError::Missing) {
                     eprintln!("explorer-gpui: {}: {e}; using defaults", path.display());
                 }
-                let file = Self {
-                    path,
-                    baseline: Settings::default(),
-                };
                 let fate = match (&e, &seeded) {
                     (ReadError::Missing, Some(s)) if *s != Settings::default() => Legacy::Pending,
                     (ReadError::Missing, _) => Legacy::Obsolete,
                     _ => Legacy::Keep,
+                };
+                let file = Self {
+                    path,
+                    baseline: Settings::default(),
+                    known: Map::new(),
+                    promoting: fate == Legacy::Pending,
+                    reset_pending: false,
                 };
                 (file, seeded.unwrap_or_default(), fate)
             }
@@ -335,37 +379,88 @@ impl SettingsFile {
         &self.path
     }
 
+    fn describe(&self, e: MergeError) -> String {
+        format!("{}: {e}", self.path.display())
+    }
+
+    /// Applies `changes` through the platform's merge (its lock, re-read,
+    /// compare-and-retry and refusals) and records the file it wrote.
+    fn merge(&mut self, mut changes: ConfigChanges) -> Result<(), String> {
+        let mut seed = self.known.clone();
+        changes.apply_to(&mut seed);
+        changes.seed = Some(seed);
+        let text = crate::model::shared_config::merge_at(&self.path, &changes)
+            .map_err(|e| self.describe(e))?;
+        self.known = crate::model::shared_config::object_of_text(&text);
+        Ok(())
+    }
+
+    /// The file as the next merge starts from: what it holds, or for a
+    /// missing or blank file what this shell knew it to hold (the seed the
+    /// merge recreates it from).
+    fn merge_base(&self) -> Result<Map<String, Value>, String> {
+        match read_file(&self.path) {
+            Ok(Some(map)) => Ok(map),
+            Ok(None) | Err(ReadError::Missing) => Ok(self.known.clone()),
+            Err(e) => Err(self.describe(e.refusal())),
+        }
+    }
+
     /// Persists the keys of `current` that changed since the last load or
     /// save, merged into the file as it is now. On error nothing is written
     /// and the baseline is kept, so the change is retried by the next save.
     pub fn save(&mut self, current: &Settings) -> Result<(), String> {
-        if *current == self.baseline {
+        if !self.pending(current) {
             return Ok(());
         }
-        let mut map = match read_object(&self.path) {
-            Ok(map) => map,
-            Err(ReadError::Missing) => Map::new(),
-            Err(e) => return Err(format!("{}: {e}; not overwriting it", self.path.display())),
-        };
-        merge_changes(&mut map, &object_of(&self.baseline), &object_of(current));
-        stamp(&mut map, current);
-        write_atomic(&self.path, &map).map_err(|e| format!("{}: {e}", self.path.display()))?;
+        let file = self.merge_base()?;
+        let now = object_of(current);
+        let mut changes = key_changes(&file, &object_of(&self.baseline), &now);
+        if self.reset_pending {
+            for (key, default) in crate::domain::settings::webview_defaults() {
+                let value = now.get(&key).cloned().unwrap_or(default);
+                changes.set.entry(key).or_insert(value);
+            }
+        }
+        stamp(&mut changes, &file, current);
+        if self.promoting {
+            changes.fill.extend(std::mem::take(&mut changes.set));
+            changes.remove.clear();
+        }
+        self.merge(changes)?;
         self.baseline = current.clone();
+        self.promoting = false;
+        self.reset_pending = false;
         Ok(())
+    }
+
+    /// Moves the settings an older build kept in `gpui-state.json`
+    /// ([`Legacy::Pending`]) into the missing `settings.json`, as the WebView
+    /// promotes its localStorage cache: fill-only, so a file another writer
+    /// created since [`Self::load`] keeps its keys. Returns the settings the
+    /// file holds afterwards, which the shell adopts.
+    /// A failed move stays pending, fill-only, for the next save.
+    pub fn promote(&mut self, legacy: &Settings) -> Result<Settings, String> {
+        self.save(legacy)?;
+        let settings = settings_from(&self.known);
+        self.baseline = settings.clone();
+        Ok(settings)
     }
 
     /// Reset All Settings as the WebView's `reset()` leaves the file: every
     /// `DEFAULT_SETTINGS` key written with its default, modelled here or
     /// not, and every other key kept. Returns the settings it reads as.
     pub fn reset(&mut self) -> Result<Settings, String> {
-        let mut map = match read_object(&self.path) {
-            Ok(map) => map,
-            Err(ReadError::Missing) => Map::new(),
-            Err(e) => return Err(format!("{}: {e}; not overwriting it", self.path.display())),
-        };
-        map.extend(crate::domain::settings::webview_defaults());
-        write_atomic(&self.path, &map).map_err(|e| format!("{}: {e}", self.path.display()))?;
-        let settings = settings_from(&map);
+        // Every key, not only those that differ here: another writer may have
+        // changed one this shell has not adopted yet. A refused reset stays
+        // pending, every key of it, for the next save.
+        self.reset_pending = true;
+        self.merge(ConfigChanges {
+            set: crate::domain::settings::webview_defaults(),
+            ..ConfigChanges::default()
+        })?;
+        self.reset_pending = false;
+        let settings = settings_from(&self.known);
         self.baseline = settings.clone();
         Ok(settings)
     }
@@ -374,19 +469,39 @@ impl SettingsFile {
     /// adopt when they differ from `current` (our own writes read back equal
     /// and return `None`); an unreadable file changes nothing. Changes that
     /// never reached the file (a failed save) are kept over the file's
-    /// values, key by key, and stay pending (see [`Self::pending`]).
+    /// values, key by key, and stay pending (see [`Self::pending`]). A blank
+    /// file (an editor saving in place truncates before it writes) is not
+    /// adopted either, as the WebView's reload skips it: the next save
+    /// recreates it whole from what this shell knew.
     pub fn reload(&mut self, current: &Settings) -> Option<Settings> {
-        let mut map = read_object(&self.path).ok()?;
+        self.reload_read(current).flatten()
+    }
+
+    /// [`Self::reload`], `None` when the file was not usable (missing,
+    /// blank, unreadable or not an object): the WebView flushes pending
+    /// changes only after a usable read.
+    fn reload_read(&mut self, current: &Settings) -> Option<Option<Settings>> {
+        let mut map = read_file(&self.path).ok()??;
         let on_disk = settings_from(&map);
-        merge_changes(&mut map, &object_of(&self.baseline), &object_of(current));
+        self.known = map.clone();
+        if self.promoting {
+            // A file another writer created: its keys win, the legacy
+            // settings only fill its gaps (and stay pending for those).
+            let changes = key_changes(&map, &object_of(&self.baseline), &object_of(current));
+            for (key, value) in changes.set {
+                map.entry(key).or_insert(value);
+            }
+        } else {
+            merge_changes(&mut map, &object_of(&self.baseline), &object_of(current));
+        }
         let merged = settings_from(&map);
         self.baseline = on_disk;
-        (merged != *current).then_some(merged)
+        Some((merged != *current).then_some(merged))
     }
 
     /// Whether `current` holds changes the file does not have yet.
     pub fn pending(&self, current: &Settings) -> bool {
-        *current != self.baseline
+        *current != self.baseline || self.promoting || self.reset_pending
     }
 }
 
@@ -450,17 +565,37 @@ impl SharedSettingsFile {
     /// caller counts the adoption as a change): the file holds them from
     /// here, under the same lock, so a write of `generation` already waiting
     /// cannot merge the older settings over the adopted edit.
-    pub fn reload(&self, current: &Settings, generation: u64) -> Option<Settings> {
+    pub fn reload(&self, current: &Settings, generation: u64) -> Reloaded {
         let mut guard = self.lock();
-        let adopted = guard.file.reload(current);
-        let held = if adopted.is_some() {
+        let read = guard.file.reload_read(current);
+        let adopt = read.clone().flatten();
+        let held = if adopt.is_some() {
             generation + 1
         } else {
             generation
         };
         guard.current = guard.current.max(held);
-        adopted
+        Reloaded {
+            adopt,
+            usable: read.is_some(),
+        }
     }
+
+    /// [`SettingsFile::pending`]: whether `current` holds changes the file
+    /// does not have yet (a failed save's, waiting for its retry).
+    pub fn pending(&self, current: &Settings) -> bool {
+        self.lock().file.pending(current)
+    }
+}
+
+/// What [`SharedSettingsFile::reload`] found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reloaded {
+    /// Settings to adopt, when the file's differ from the live ones.
+    pub adopt: Option<Settings>,
+    /// Whether the file was usable: a JSON object, not blank or missing.
+    /// The WebView flushes pending changes only after such a read.
+    pub usable: bool,
 }
 
 #[cfg(test)]
@@ -508,8 +643,8 @@ mod tests {
         // passes); adopting the edit makes them generation 2.
         let mut map = read_object(&path).unwrap();
         map.insert("showHidden".into(), json!(false));
-        write_atomic(&path, &map).unwrap();
-        let adopted = shared.reload(&stale, 1).expect("the edit is adopted");
+        std::fs::write(&path, serde_json::to_vec(&Value::Object(map)).unwrap()).unwrap();
+        let adopted = shared.reload(&stale, 1).adopt.expect("the edit is adopted");
         assert!(!adopted.show_hidden);
         // A step of generation 1, already waiting on the file, arrives late:
         // it must not merge the older settings over the adopted edit.
@@ -765,6 +900,285 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().len(), MAX_BYTES + 1);
     }
 
+    /// The legacy move is fill-only, as the WebView promotes its cache: a
+    /// `settings.json` another writer created after this shell found none
+    /// keeps its keys, and the shell adopts them.
+    #[test]
+    fn a_legacy_move_never_overwrites_a_file_created_meanwhile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let legacy = json!({"showHidden": true, "theme": "dark"});
+        let (mut file, settings, fate) = SettingsFile::load(path.clone(), Some(&legacy));
+        assert_eq!(fate, Legacy::Pending);
+        // The WebView creates the file before the move lands.
+        webview_merge(&path, json!({"theme": "nord", "settingsVersion": 3}));
+        let adopted = file.promote(&settings).unwrap();
+        let on_disk = read(&path);
+        assert_eq!(on_disk["theme"], json!("nord"), "its key wins");
+        assert_eq!(on_disk["showHidden"], json!(true), "a gap is filled");
+        assert_eq!(
+            (adopted.theme.as_str(), adopted.show_hidden),
+            ("nord", true)
+        );
+        assert!(!file.pending(&adopted));
+    }
+
+    /// The WebView's merge (`merge_config_file` → `config_merge`), setting
+    /// `set`'s keys with its whole document as the seed.
+    fn webview_merge(path: &Path, set: Value) {
+        let Value::Object(set) = set else {
+            unreachable!()
+        };
+        config_merge::merge_write_at(
+            path,
+            &ConfigChanges {
+                seed: Some(set.clone()),
+                set,
+                ..ConfigChanges::default()
+            },
+        )
+        .unwrap();
+    }
+
+    /// #2093: the shell's saves and the WebView's merges, interleaved, keep
+    /// every key each one changed, nested entries included, and a key the
+    /// WebView removed stays removed.
+    #[test]
+    fn shell_saves_and_webview_merges_interleaved_keep_both_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write(
+            &path,
+            json!({"settingsVersion": 3, "navBarButtons": {"back": true, "extra": 1}, "old": 1}),
+        );
+        let (mut file, mut live, _) = SettingsFile::load(path.clone(), None);
+        webview_merge(&path, json!({"theme": "gruvbox", "webviewOnly": {"a": 1}}));
+        live.show_hidden = true;
+        file.save(&live).unwrap();
+        config_merge::merge_write_at(
+            &path,
+            &ConfigChanges {
+                remove: vec!["old".into()],
+                set: json!({"navBarButtons": {"back": true, "extra": 2}})
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                ..ConfigChanges::default()
+            },
+        )
+        .unwrap();
+        live.nav_bar_buttons.refresh = !live.nav_bar_buttons.refresh;
+        live.zoom_level = 150.;
+        file.save(&live).unwrap();
+        let on_disk = read(&path);
+        assert_eq!(
+            (
+                &on_disk["theme"],
+                &on_disk["webviewOnly"],
+                &on_disk["showHidden"],
+                &on_disk["zoomLevel"],
+                on_disk.get("old"),
+            ),
+            (
+                &json!("gruvbox"),
+                &json!({"a": 1}),
+                &json!(true),
+                &json!(150),
+                None
+            )
+        );
+        assert_eq!(
+            on_disk["navBarButtons"]["extra"],
+            json!(2),
+            "its entry kept"
+        );
+        assert_eq!(
+            on_disk["navBarButtons"]["refresh"],
+            json!(live.nav_bar_buttons.refresh)
+        );
+    }
+
+    /// #2093: the shell's save takes the `.config-merge.lock` the WebView's
+    /// merges take. While the WebView holds it (between its read and its
+    /// rename) the save waits instead of writing, so the WebView's rename,
+    /// computed from its read, cannot drop the shell's key; once the lock is
+    /// released the save re-reads and both writers' keys land.
+    #[test]
+    fn a_shell_save_waits_for_a_webview_merge_holding_the_lock_and_both_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write(&path, json!({"settingsVersion": 3}));
+        let (mut file, live, _) = SettingsFile::load(path.clone(), None);
+        // The WebView's merge, mid-flight: it holds the lock and has read
+        // the file.
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.path().join(config_merge::LOCK_FILE_NAME))
+            .unwrap();
+        lock.lock().unwrap();
+        let webview_read = read(&path);
+        let save = std::thread::spawn(move || {
+            file.save(&Settings {
+                show_hidden: true,
+                ..live
+            })
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(
+            read(&path),
+            webview_read,
+            "the shell did not write while the WebView held the lock"
+        );
+        // The WebView commits what it computed from its read, then unlocks.
+        let mut webview_wrote = webview_read;
+        webview_wrote["theme"] = json!("nord");
+        write(&path, webview_wrote);
+        lock.unlock().unwrap();
+        save.join().unwrap().unwrap();
+        let on_disk = read(&path);
+        assert_eq!(
+            (&on_disk["theme"], &on_disk["showHidden"]),
+            (&json!("nord"), &json!(true))
+        );
+    }
+
+    /// #2093 (#2122 review): a `settings.json` deleted or emptied while the
+    /// shell runs comes back whole on the next change, every key the shell
+    /// last read included, never as the one key that changed. A reload of
+    /// the blank file adopts nothing (an editor truncates before it writes).
+    #[test]
+    fn a_deleted_or_blanked_file_is_recreated_whole_on_the_next_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let original = json!({
+            "settingsVersion": 3, "theme": "nord", "terminalApp": "kitty",
+            "navBarButtons": {"back": false, "extra": 1}
+        });
+        for gone in ["deleted", "blank"] {
+            write(&path, original.clone());
+            let (mut file, mut live, _) = SettingsFile::load(path.clone(), None);
+            if gone == "deleted" {
+                std::fs::remove_file(&path).unwrap();
+            } else {
+                std::fs::write(&path, b"").unwrap();
+                assert_eq!(file.reload(&live), None, "nothing to adopt");
+            }
+            live.show_hidden = true;
+            live.nav_bar_buttons.refresh = !live.nav_bar_buttons.refresh;
+            file.save(&live).unwrap();
+            let mut want = original.clone();
+            want["showHidden"] = json!(true);
+            want["navBarButtons"]["refresh"] = json!(live.nav_bar_buttons.refresh);
+            assert_eq!(read(&path), want, "{gone}");
+        }
+    }
+
+    /// The platform refuses a corrupt file and the change stays pending; once
+    /// the file is fixed the next save (the retry, with no reload between)
+    /// writes it.
+    #[test]
+    fn a_corrupt_file_is_refused_and_the_change_lands_once_it_is_fixed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write(&path, json!({"settingsVersion": 3, "theme": "nord"}));
+        let (mut file, mut live, _) = SettingsFile::load(path.clone(), None);
+        std::fs::write(&path, b"{broken").unwrap();
+        live.show_hidden = true;
+        let refused = file.save(&live).unwrap_err();
+        assert!(refused.contains("not a JSON object"), "{refused}");
+        assert_eq!(std::fs::read(&path).unwrap(), b"{broken");
+        assert!(file.pending(&live));
+        write(&path, json!({"settingsVersion": 3, "theme": "dark"}));
+        file.save(&live).unwrap();
+        assert!(!file.pending(&live));
+        let on_disk = read(&path);
+        assert_eq!(
+            (&on_disk["showHidden"], &on_disk["theme"]),
+            (&json!(true), &json!("dark"))
+        );
+    }
+
+    /// Review F3: a legacy move the file refused stays pending and
+    /// fill-only: when another writer then creates the file, its keys win
+    /// over the legacy values, in memory and on disk, and the gaps land.
+    #[test]
+    fn a_failed_legacy_move_stays_fill_only_until_it_lands() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let legacy = json!({"showHidden": true, "theme": "dark"});
+        let (mut file, live, fate) = SettingsFile::load(path.clone(), Some(&legacy));
+        assert_eq!(fate, Legacy::Pending);
+        // The merge cannot take its lock: the move fails.
+        let lock = dir.path().join(config_merge::LOCK_FILE_NAME);
+        std::fs::create_dir(&lock).unwrap();
+        assert!(file.promote(&live).is_err());
+        assert!(file.pending(&live));
+        std::fs::remove_dir(&lock).unwrap();
+        webview_merge(&path, json!({"theme": "nord", "settingsVersion": 3}));
+        let adopted = file.reload(&live).expect("the new file is adopted");
+        assert_eq!(
+            (adopted.theme.as_str(), adopted.show_hidden),
+            ("nord", true)
+        );
+        file.save(&adopted).unwrap();
+        let on_disk = read(&path);
+        assert_eq!(
+            (&on_disk["theme"], &on_disk["showHidden"]),
+            (&json!("nord"), &json!(true))
+        );
+        assert!(!file.pending(&adopted));
+    }
+
+    /// Review F4: a Reset All the file refused stays a full reset: once the
+    /// file is usable, the retry writes every default key, a value another
+    /// writer set meanwhile included, not just the keys that differ here.
+    #[test]
+    fn a_refused_reset_is_retried_as_a_full_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        write(&path, json!({"settingsVersion": 3, "showHidden": true}));
+        let (mut file, live, _) = SettingsFile::load(path.clone(), None);
+        std::fs::write(&path, b"{broken").unwrap();
+        assert!(file.reset().is_err());
+        let reset = reset_settings(&live);
+        assert!(file.pending(&reset));
+        write(
+            &path,
+            json!({"settingsVersion": 3, "showHidden": true, "zoomLevel": 150, "mine": 1}),
+        );
+        file.save(&reset).unwrap();
+        let on_disk = read(&path);
+        assert_eq!(
+            (
+                &on_disk["showHidden"],
+                &on_disk["zoomLevel"],
+                &on_disk["mine"]
+            ),
+            (&json!(false), &json!(100), &json!(1))
+        );
+        assert!(!file.pending(&reset));
+    }
+
+    /// Review F2: a file with a UTF-8 BOM (PowerShell 5, older Notepad) that
+    /// a merge leaves as it is comes back with its BOM; it still reads as
+    /// its keys, so a reset keeps the keys outside the defaults.
+    #[test]
+    fn a_bom_file_left_unchanged_by_a_merge_keeps_its_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut object = crate::domain::settings::webview_defaults();
+        object.insert("sidebarWidth".into(), json!(300));
+        let text = format!("\u{feff}{}", Value::Object(object));
+        std::fs::write(&path, text.as_bytes()).unwrap();
+        let (mut file, live, _) = SettingsFile::load(path.clone(), None);
+        assert_eq!(live.sidebar_width, 300.0);
+        let reset = file.reset().unwrap();
+        assert_eq!(reset.sidebar_width, 300.0, "the shell keeps it");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "unchanged");
+    }
+
     #[test]
     fn an_empty_file_is_an_empty_object() {
         let dir = tempfile::tempdir().unwrap();
@@ -808,12 +1222,20 @@ mod tests {
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "the file can hold API keys");
         assert_eq!(read(&path)["pluginApiKey"], json!("secret"));
-        let names: Vec<_> = std::fs::read_dir(dir.path())
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .flatten()
             .map(|e| e.file_name())
             .collect();
-        assert_eq!(names, [std::ffi::OsString::from(FILE_NAME)]);
+        names.sort();
+        // The merge lock the WebView's merges share stays; no temp file does.
+        assert_eq!(
+            names,
+            [
+                std::ffi::OsString::from(config_merge::LOCK_FILE_NAME),
+                std::ffi::OsString::from(FILE_NAME)
+            ]
+        );
     }
 
     #[test]
@@ -828,10 +1250,11 @@ mod tests {
             settings.zoom_level, 100.,
             "an out-of-range legacy number keeps its default"
         );
-        file.save(&settings).unwrap();
+        assert_eq!(file.promote(&settings).unwrap(), settings);
         let on_disk = read(&path);
         assert_eq!(on_disk["theme"], json!("dark"));
         assert_eq!(on_disk.get("zoomLevel"), None, "the default is not written");
+        assert!(!file.pending(&settings));
         // With no legacy state there is nothing to seed.
         let other = dir.path().join("other.json");
         let (_, s, fate) = SettingsFile::load(other.clone(), None);
@@ -1118,6 +1541,52 @@ mod tests {
             .filter(|e| e.file_name().as_encoded_bytes().starts_with(b".settings"))
             .collect();
         assert!(leftovers.is_empty(), "no temporary files left behind");
+    }
+
+    /// A `settings.json` linked into a dotfiles folder: the change reaches
+    /// the link's target and the link stays, and the merge lock the WebView
+    /// shares lives in the config folder, never among the dotfiles.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_reaches_a_symlinked_target_and_the_lock_stays_in_the_config_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let (config, dotfiles) = (dir.path().join("config"), dir.path().join("dotfiles"));
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::create_dir_all(&dotfiles).unwrap();
+        let target = dotfiles.join(FILE_NAME);
+        write(
+            &target,
+            json!({"settingsVersion": 3, "terminalApp": "foot"}),
+        );
+        let link = config.join(FILE_NAME);
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let (mut file, live, _) = SettingsFile::load(link.clone(), None);
+        webview_merge(&link, json!({"theme": "nord"}));
+        file.save(&Settings {
+            show_hidden: true,
+            ..live
+        })
+        .unwrap();
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        let on_disk = read(&target);
+        assert_eq!(
+            (
+                &on_disk["showHidden"],
+                &on_disk["theme"],
+                &on_disk["terminalApp"]
+            ),
+            (&json!(true), &json!("nord"), &json!("foot"))
+        );
+        assert!(config.join(config_merge::LOCK_FILE_NAME).exists());
+        let in_dotfiles: Vec<_> = std::fs::read_dir(&dotfiles)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(in_dotfiles, [std::ffi::OsString::from(FILE_NAME)]);
     }
 
     #[test]

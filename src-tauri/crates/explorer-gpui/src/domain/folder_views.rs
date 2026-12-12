@@ -8,6 +8,7 @@
 //! know are kept as they are.
 
 use crate::domain::thumbnails::ThumbnailSize;
+use explorer_platform::config_merge::ConfigChanges;
 
 /// Folder → its override object.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -20,6 +21,7 @@ impl FolderViews {
     /// folder whose value is not an object is dropped (the store's reload
     /// gate).
     pub fn parse(json: &str) -> Self {
+        let json = crate::model::shared_config::strip_bom(json);
         let Ok(serde_json::Value::Object(map)) = serde_json::from_str(json) else {
             return Self::default();
         };
@@ -29,6 +31,23 @@ impl FolderViews {
     /// The file's text: pretty-printed, as `JSON.stringify(raw, null, 2)`.
     pub fn to_json(&self) -> String {
         serde_json::to_string_pretty(&self.0).unwrap_or_else(|_| "{}".into())
+    }
+
+    /// The per-key write of `folder`'s entry as it is here (#2093): only
+    /// that folder's key, so the other folders, and any another writer set
+    /// meanwhile, are kept. The whole document seeds a missing or blank file.
+    pub fn changes_for(&self, folder: &str) -> ConfigChanges {
+        let mut changes = ConfigChanges {
+            seed: Some(self.0.clone()),
+            ..ConfigChanges::default()
+        };
+        match self.0.get(folder) {
+            Some(entry) => {
+                changes.set.insert(folder.to_string(), entry.clone());
+            }
+            None => changes.remove.push(folder.to_string()),
+        }
+        changes
     }
 
     /// The size `folder`'s tiles show at (`folderTileSize`): its override,
@@ -83,6 +102,36 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!({"/a": {"thumbnailSize": "medium", "future": 1}})
+        );
+    }
+
+    /// #2093: setting one folder's size sends only that folder, so another
+    /// writer's folder added since this shell read the file is kept, and
+    /// the folder's own fields this shell does not know stay.
+    #[test]
+    fn a_size_change_is_a_per_folder_merge() {
+        let mut views = FolderViews::parse(r#"{"/a":{"thumbnailSize":"large","future":1}}"#);
+        views.set_tile_size("/a", Small);
+        let changes = views.changes_for("/a");
+        let mut file = serde_json::json!({
+            "/a": {"thumbnailSize": "large", "future": 1},
+            "/other": {"thumbnailSize": "medium"}
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        changes.apply_to(&mut file);
+        assert_eq!(
+            serde_json::Value::Object(file),
+            serde_json::json!({
+                "/a": {"thumbnailSize": "small", "future": 1},
+                "/other": {"thumbnailSize": "medium"}
+            })
+        );
+        assert_eq!(
+            changes.seed.map(serde_json::Value::Object),
+            Some(serde_json::json!({"/a": {"thumbnailSize": "small", "future": 1}})),
+            "a missing file is recreated whole"
         );
     }
 

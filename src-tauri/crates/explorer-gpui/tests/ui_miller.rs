@@ -759,3 +759,25 @@ fn tab_walks_through_the_column_entries_and_out(cx: &mut TestAppContext) {
         "Tab navigates nowhere"
     );
 }
+
+/// A column shown again while its last read is still in flight shows that
+/// read when it lands, and reads again once its new watch registered: a
+/// folder made after that read began, with no watcher event, shows.
+#[gpui_kit::test]
+fn a_column_shown_while_its_read_is_in_flight_hears_what_that_read_missed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_millis(300));
+    run(cx, &fx, CommandId::MillerLayers2);
+    run(cx, &fx, CommandId::MillerLayers1);
+    run(cx, &fx, CommandId::MillerLayers2);
+    fs::create_dir(fx.root.join("a/zz-new")).unwrap();
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        settle(cx, &fx);
+    }
+    assert!(
+        column_texts(cx, &fx, 0).contains(&"zz-new".into()),
+        "{:?}",
+        column_texts(cx, &fx, 0)
+    );
+}

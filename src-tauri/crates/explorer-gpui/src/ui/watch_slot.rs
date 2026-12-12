@@ -131,21 +131,18 @@ impl Registered {
 
 /// Keeps exactly one slot per `wanted` key: drops the others (a
 /// registration still running goes with its slot) and asks again for a
-/// refused one, with `make`. Returns the keys it made a slot for.
+/// refused one, with `make`.
 pub fn reconcile(
     slots: &mut HashMap<String, WatchSlot>,
     wanted: impl IntoIterator<Item = String>,
     mut make: impl FnMut(&str) -> WatchSlot,
-) -> Vec<String> {
+) {
     let wanted: Vec<String> = wanted.into_iter().collect();
     slots.retain(|key, slot| wanted.contains(key) && !slot.refused());
-    let mut made = Vec::new();
     for key in wanted {
-        if !slots.contains_key(&key) {
-            let slot = make(&key);
-            slots.insert(key.clone(), slot);
-            made.push(key);
+        if let std::collections::hash_map::Entry::Vacant(e) = slots.entry(key) {
+            let slot = make(e.key());
+            e.insert(slot);
         }
     }
-    made
 }

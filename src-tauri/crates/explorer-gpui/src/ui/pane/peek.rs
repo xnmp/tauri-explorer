@@ -33,7 +33,7 @@ const FOLDER_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_mill
 pub(super) struct PanePeek {
     /// Watches of the folders the open peeks (up to the watch cap) and the
     /// Miller columns show: one set, so a folder both show is watched once.
-    watches: HashMap<String, WatchSlot>,
+    pub(super) watches: HashMap<String, WatchSlot>,
     refreshes: HashMap<String, Task<()>>,
     /// The pending "Loading…" wake-up and when it is due.
     tick: Option<(std::time::Instant, Task<()>)>,
@@ -328,9 +328,11 @@ impl PaneView {
     /// folder's watch could miss a change (a peek taking a watch another
     /// peek let go, a column whose folder a peek was reading). The caller
     /// spawns them all after this, so each awaits its watch
-    /// (`spawn_folder_read`). A refused watch is asked for again at every
-    /// update; it is read again only if it then registers, so a watch the
-    /// platform keeps refusing never loops with its own read landing.
+    /// (`spawn_folder_read`). A folder already being read (a press's read
+    /// before its peek or column opens, USER-6) is not read anew: that read
+    /// shows, and the watch reads again when it lands. So does a refused
+    /// watch, asked for again at every update, so a watch the platform
+    /// keeps refusing never loops with its own read landing.
     pub(super) fn update_folder_watches(
         &mut self,
         mut loads: Vec<FolderLoad>,
@@ -347,12 +349,19 @@ impl PaneView {
             .map(|(path, _)| path.clone())
             .collect();
         let watcher = AppState::get(cx).watcher.clone();
-        let made = watch_slot::reconcile(&mut self.peek.watches, wanted, |path| {
+        let now = cx.background_executor().now();
+        let folders = &mut self.state.folders;
+        watch_slot::reconcile(&mut self.peek.watches, wanted, |path| {
             let registration =
                 AppState::spawn_registration(cx, watcher.registration(&native(path)));
-            let landing = match refused.iter().any(|p| p == path) {
-                true => watch_slot::Landing::Changed,
-                false => watch_slot::Landing::Quiet,
+            let fresh = !refused.iter().any(|p| p == path);
+            if fresh && !loads.iter().any(|l| l.path == path) {
+                folders.mark_stale(path);
+                loads.extend(folders.want(path, now));
+            }
+            let landing = match fresh && loads.iter().any(|l| l.path == path) {
+                true => watch_slot::Landing::Quiet,
+                false => watch_slot::Landing::Changed,
             };
             let path = path.to_string();
             let debounce = std::time::Duration::ZERO;
@@ -364,12 +373,6 @@ impl PaneView {
                 }
             })
         });
-        let now = cx.background_executor().now();
-        for path in made {
-            if !refused.contains(&path) && !loads.iter().any(|l| l.path == path) {
-                loads.push(self.state.folders.read(&path, now));
-            }
-        }
         loads
     }
 

@@ -289,6 +289,8 @@ pub struct WorkspaceView {
     pub(crate) jobs: crate::ui::background_jobs::WindowJobs,
     /// Retires the file-history session when the window closes.
     _retire_on_close: Subscription,
+    /// The wallpaper and animation under the window body (AUD-1).
+    backdrop: Entity<crate::ui::backdrop::BackdropView>,
 }
 
 impl WorkspaceView {
@@ -462,6 +464,7 @@ impl WorkspaceView {
             ai_available: false,
             jobs,
             _retire_on_close: retire_on_close,
+            backdrop: cx.new(|cx| crate::ui::backdrop::BackdropView::new(window, cx)),
         };
         view.load_crash_notice(cx);
         // An unreadable gpui-state.json was kept aside at start (W-R1).
@@ -822,6 +825,11 @@ impl WorkspaceView {
 
     pub fn active_pane(&self) -> Entity<PaneView> {
         self.panes[&self.model.active_pane()].clone()
+    }
+
+    /// The wallpaper picture this window draws, if any (AUD-1).
+    pub fn wallpaper_image(&self, cx: &App) -> Option<std::sync::Arc<RenderImage>> {
+        self.backdrop.read(cx).wallpaper_image()
     }
 
     /// The open Quick Open / command palette, if any.
@@ -4062,9 +4070,16 @@ impl Render for WorkspaceView {
             .flex_col()
             .relative()
             // The window body (`[data-region="app"]`): the layout's colour,
-            // and its gradients drawn first under everything.
-            .bg(theme::hsla(lt.app.color))
+            // and its gradients drawn first under everything. A wallpaper
+            // or animation lies between the window's base colour and the
+            // (then translucent) body.
+            .bg(theme::hsla(if lt.backdrop.shown() {
+                lt.backdrop.base
+            } else {
+                lt.app.color
+            }))
             .child(pointer_modality())
+            .child(self.backdrop.clone())
             .children(backdrop)
             .text_color(tk.c(|t| t.text_primary))
             .font_family(theme::UI_FONT)

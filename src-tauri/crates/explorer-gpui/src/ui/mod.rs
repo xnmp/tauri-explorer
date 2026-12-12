@@ -7,6 +7,7 @@ pub mod actions;
 pub mod ai;
 pub mod app_state;
 pub mod avatars;
+pub mod backdrop;
 pub mod background_jobs;
 pub mod button;
 pub mod cheatsheet;

@@ -79,15 +79,10 @@ pub struct AppState {
     pub git_undo: UndoLedger,
     /// Session-wide LRU git graph snapshot cache (#505).
     pub git_graph_cache: crate::model::git_graph::GraphSnapshotCache,
-    /// The repository roots a listening watch covers now, for a lease
-    /// that registered slowly (`model::git_graph::RepoCoverage`).
-    pub repo_coverage: crate::model::git_graph::RepoCoverage,
-    /// Registrations whose work is running, by target
-    /// (`PendingWatch::key`), each resolving when its work returns.
-    registrations: crate::model::watch::RegistrationLocks,
-    /// One repository watch per root `git_graph_cache` holds, so a change
-    /// while no graph of it is shown still evicts its snapshots (the hidden
-    /// graph's watch lease, #505; `ui::git_graph::lease_cached_repos`).
+    /// One repository watch per root `git_graph_cache` holds or a graph
+    /// shows, so a change while no graph of it is shown still evicts its
+    /// snapshots (the hidden graph's watch lease, #505;
+    /// `ui::git_graph::lease_cached_repos`).
     pub git_graph_leases: std::collections::HashMap<String, crate::ui::watch_slot::WatchSlot>,
     /// The working-tree status scans the graph and the SCM panel share
     /// (A:203, `model::status_scan`).
@@ -200,9 +195,9 @@ pub struct AppState {
     pub(crate) app_drag: Option<crate::ui::mutations::AppDrag>,
     /// Window id -> the lifetime that window's sessions follow.
     pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
-    /// Platform mutations in flight from this process, and how many of
-    /// them wait on the user (a conflict prompt). Tests settle until they
-    /// are equal (`ui::mutations::settled`).
+    /// Platform mutations and blocking jobs in flight from this process,
+    /// and how many of them wait on the user (a conflict prompt). Tests
+    /// settle until they are equal (`ui::mutations::settled`).
     pub(crate) platform_work: Rc<std::cell::Cell<usize>>,
     pub(crate) platform_prompts: Rc<std::cell::Cell<usize>>,
     /// Listings the recovery runtime changed, from its workers; `ui::init`
@@ -559,8 +554,6 @@ impl AppState {
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
-            repo_coverage: Default::default(),
-            registrations: Default::default(),
             git_graph_leases: Default::default(),
             status_scans: Arc::default(),
             git_commit_files: Default::default(),
@@ -789,13 +782,20 @@ impl AppState {
     }
 
     /// Runs blocking filesystem work off the UI thread, on the pool
-    /// [`AppState::blocking`] names.
+    /// [`AppState::blocking`] names; in flight until it returns
+    /// (`ui::mutations::settled`).
     pub fn spawn_blocking<R, F>(cx: &App, work: F) -> Task<R>
     where
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
-        Self::get(cx).blocking.spawn(cx.background_executor(), work)
+        let busy = crate::ui::mutations::Counted::new(&Self::get(cx).platform_work);
+        let task = Self::get(cx).blocking.spawn(cx.background_executor(), work);
+        cx.spawn(async move |_| {
+            let output = task.await;
+            drop(busy);
+            output
+        })
     }
 
     /// Runs a watch registration ([`crate::model::watch::PendingWatch`])
@@ -804,34 +804,27 @@ impl AppState {
     /// folder and a hung mount holds it. Dropping the task before it lands
     /// drops the watch it makes with it, so a caller that keeps the task in
     /// the slot it fills, and checks on landing that the slot still wants
-    /// it, leaks no late watch.
+    /// it, leaks no late watch. Registrations are never serialised: a stuck
+    /// one holds its own pool thread and nothing else (DV2-R2), as a stuck
+    /// listing does.
     pub fn spawn_registration<W: Send + 'static>(
         cx: &App,
         pending: crate::model::watch::PendingWatch<W>,
     ) -> Task<W> {
-        let crate::model::watch::PendingWatch { work, gate, key } = pending;
-        let state = Self::get(cx);
-        let (pool, executor) = (state.blocking, cx.background_executor().clone());
-        let in_flight = state.registrations.clone();
-        cx.background_executor().spawn(async move {
+        let crate::model::watch::PendingWatch {
+            work,
+            gate,
+            waits_on_test,
+        } = pending;
+        let (pool, executor) = (Self::get(cx).blocking, cx.background_executor().clone());
+        let counter = Self::get(cx).platform_work.clone();
+        cx.spawn(async move |_| {
             if let Some(gate) = gate {
                 let _ = gate.await;
             }
-            let Some(key) = key else {
-                return pool.spawn(&executor, work).await;
-            };
-            // One registration of a target at a time: wait for the work in
-            // flight (a hung mount's) to return before starting another.
-            let permit = in_flight.acquire(key).await;
-            pool.spawn(&executor, move || {
-                // The permit goes when the work returns, panics, or never
-                // runs: the next registration of this target may start then
-                // (it may be waiting even if this one's owner dropped its
-                // task, whose thread ran on).
-                let _permit = permit;
-                work()
-            })
-            .await
+            // In flight from the gate (a test's stall) to its return.
+            let _busy = (!waits_on_test).then(|| crate::ui::mutations::Counted::new(&counter));
+            pool.spawn(&executor, work).await
         })
     }
 

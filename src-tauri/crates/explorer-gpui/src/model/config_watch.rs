@@ -99,7 +99,7 @@ impl ConfigWatcher for PlatformConfigWatcher {
 
     fn registration(&self, dir: &Path) -> PendingWatch<ConfigWatched> {
         let dir = dir.to_path_buf();
-        PendingWatch::keyed(format!("config:{}", dir.display()), move || {
+        PendingWatch::ready(move || {
             let _ = std::fs::create_dir_all(&dir);
             PlatformConfigWatcher.watch(&dir)
         })
@@ -188,7 +188,7 @@ impl ConfigWatcher for ManualConfigWatcher {
                 watcher.watch(&dir)
             }),
             gate,
-            key: None,
+            waits_on_test: false,
         }
     }
 }

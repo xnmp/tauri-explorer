@@ -3950,6 +3950,27 @@ fn a_lease_landing_after_a_gap_does_not_vouch_for_the_snapshot(cx: &mut TestAppC
     );
 }
 
+/// SUB-2: an open graph holds its repository's lease, which keeps hearing
+/// changes after the first: a change while the graph showed, then one
+/// after it closed, and the reopened graph shows the second.
+#[gpui_kit::test]
+fn a_lease_hears_every_change_while_its_graph_shows_and_after(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    commit(&fx.root, "m.txt", "m\n", "while shown", T0 + 4000);
+    repo_changed(cx, &fx);
+    assert!(cx.update(|cx| !AppState::get(cx).git_graph_cache.is_empty()));
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(!exists(cx, &fx, "git-graph"));
+    let new = commit(&fx.root, "n.txt", "n\n", "after closing", T0 + 5000);
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::GitShowGraph);
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert_eq!(row_oids(cx, &fx).first(), Some(&new), "the reopened graph");
+}
+
 /// A graph lease the platform refused is asked for again at the next lease
 /// update, instead of keeping a slot that hears nothing (PV-a2-W1).
 #[gpui_kit::test]

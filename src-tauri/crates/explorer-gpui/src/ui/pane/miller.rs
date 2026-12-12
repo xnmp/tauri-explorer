@@ -7,7 +7,6 @@ use std::collections::HashMap;
 
 use crate::ui::tooltip::TooltipExt as _;
 use explorer_platform::files::emptiness::directory_is_empty;
-use futures::StreamExt as _;
 use gpui_kit::base::{HandleEdge, TestTextExt as _};
 use gpui_kit::component::resize_handle;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -22,7 +21,6 @@ use crate::model::miller::{MillerListings, Probe};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::theme::Tokens;
-use crate::ui::watch_slot::WatchSlot;
 
 /// Payload while dragging the panel's right edge.
 #[derive(Clone)]
@@ -31,7 +29,6 @@ pub struct MillerResize;
 #[derive(Default)]
 pub(super) struct PaneMiller {
     pub listings: MillerListings,
-    watches: HashMap<String, WatchSlot>,
     /// The last [`AppState::dir_changes`] entry this pane applied.
     changes_seen: u64,
     /// The panel width while its edge is dragged (saved on release).
@@ -124,10 +121,10 @@ impl PaneView {
                 .miller
                 .listings
                 .show(&paths, &mut self.state.folders, now);
-            for load in loads {
+            // Watched before read (`update_folder_watches`).
+            for load in self.update_folder_watches(loads, cx) {
                 self.spawn_folder_read(load, cx);
             }
-            self.update_miller_watches(cx);
         }
         self.probe_miller(cx);
     }
@@ -176,50 +173,9 @@ impl PaneView {
         .detach();
     }
 
-    /// Watches exactly the shown columns (A:056).
-    fn update_miller_watches(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.miller.listings.shown().to_vec();
-        // A refused watch is asked for again; a hidden column's watch, or
-        // its registration still running, is dropped (PV-a2-W1).
-        self.miller
-            .watches
-            .retain(|p, slot| wanted.contains(p) && !slot.refused());
-        let watcher = AppState::get(cx).watcher.clone();
-        for path in wanted {
-            if self.miller.watches.contains_key(&path) {
-                continue;
-            }
-            let watched = path.clone();
-            let registration =
-                AppState::spawn_registration(cx, watcher.registration(&native(&path)));
-            let slot = WatchSlot::new(registration, |reg| {
-                cx.spawn(async move |this, cx| {
-                    // Landed: the column is read again, for a change made
-                    // after its first read (`watch_slot::landed`).
-                    let Some((_guard, mut rx, Ok(()))) = reg
-                        .watch(|| this.update(cx, |this, cx| this.miller_watch_event(&watched, cx)))
-                        .await
-                    else {
-                        return;
-                    };
-                    while rx.next().await.is_some() {
-                        while rx.try_recv().is_ok() {}
-                        if this
-                            .update(cx, |this, cx| this.miller_watch_event(&watched, cx))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                })
-            });
-            self.miller.watches.insert(path, slot);
-        }
-    }
-
     /// A watched column changed on disk: re-read it shortly
     /// ([`PaneView::folder_changed`]).
-    fn miller_watch_event(&mut self, path: &str, cx: &mut Context<Self>) {
+    pub(super) fn miller_watch_event(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.miller.listings.mark_dirty(path) {
             self.release_folder(path);
         }

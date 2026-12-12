@@ -246,53 +246,6 @@ impl GraphSnapshotCache {
     }
 }
 
-/// Which repository roots a listening watch that evicts their cached
-/// graphs covers now (a pane's repository watch, an open graph's watch).
-/// A graph's lease that registered slowly asks it whether its root was
-/// covered from the moment it began registering until it landed: if not,
-/// a change in that gap went unheard, and the root's snapshots must go.
-#[derive(Debug, Default)]
-pub struct RepoCoverage {
-    tokens: std::collections::HashMap<String, Vec<std::rc::Weak<()>>>,
-}
-
-/// The watches covering a root at one moment ([`RepoCoverage::mark`]).
-#[derive(Debug, Clone, Default)]
-pub struct CoverageMark(Vec<std::rc::Weak<()>>);
-
-impl RepoCoverage {
-    /// A listening watch on `root`: it covers the root while the returned
-    /// token is held.
-    pub fn cover(&mut self, root: &str) -> std::rc::Rc<()> {
-        let token = std::rc::Rc::new(());
-        let live = self.tokens.entry(root.to_string()).or_default();
-        live.retain(|w| w.strong_count() > 0);
-        live.push(std::rc::Rc::downgrade(&token));
-        token
-    }
-
-    /// The watches covering `root` now.
-    pub fn mark(&mut self, root: &str) -> CoverageMark {
-        let Some(live) = self.tokens.get_mut(root) else {
-            return CoverageMark::default();
-        };
-        live.retain(|w| w.strong_count() > 0);
-        if live.is_empty() {
-            self.tokens.remove(root);
-            return CoverageMark::default();
-        }
-        CoverageMark(live.clone())
-    }
-}
-
-impl CoverageMark {
-    /// Whether one watch covering the root at the mark still does: then the
-    /// root was covered throughout (a token never comes back).
-    pub fn held(&self) -> bool {
-        self.0.iter().any(|w| w.strong_count() > 0)
-    }
-}
-
 /// Repositories whose last invalidation [`GraphSnapshotCache`] remembers.
 pub const INVALIDATIONS_MAX: usize = 256;
 
@@ -1469,24 +1422,6 @@ impl GraphState {
 mod tests {
     use super::*;
 
-    /// A lease's mark holds only while a watch covering the root at the
-    /// mark still listens: a watch that came and went, or one that began
-    /// after the mark, does not vouch for the gap.
-    #[test]
-    fn coverage_holds_only_while_a_watch_from_the_mark_lives() {
-        let mut cov = RepoCoverage::default();
-        assert!(!cov.mark("/r").held(), "nothing covers an unwatched root");
-        let pane = cov.cover("/r");
-        let mark = cov.mark("/r");
-        assert!(mark.held());
-        let graph = cov.cover("/r");
-        drop(pane);
-        assert!(!mark.held(), "the covering watch went: a gap");
-        assert!(cov.mark("/r").held(), "the later watch covers from now on");
-        assert!(!cov.mark("/other").held(), "per root");
-        drop(graph);
-        assert!(!cov.mark("/r").held());
-    }
     use std::fs;
     use std::path::Path;
     use std::process::Command;

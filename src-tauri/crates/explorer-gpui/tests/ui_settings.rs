@@ -1004,6 +1004,48 @@ fn filter_settings(cx: &mut TestAppContext, fx: &Fixture, query: &str) {
     settle(cx, fx);
 }
 
+/// #2093: a save the platform refused (a broken `settings.json`) stays
+/// pending and is retried with backoff, as the WebView's
+/// `config-merge-sync.ts` retries: 1 s, then 2 s, and so on. A fix made with
+/// no reload in between (the watcher missed it) still gets the change, and
+/// the broken file is never overwritten meanwhile.
+#[gpui_kit::test]
+fn a_refused_settings_save_is_retried_with_backoff(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.config.join("settings.json"), "{oops").unwrap();
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_hidden = true));
+    assert!(cx
+        .read(|cx| AppState::get(cx).settings_error.clone())
+        .is_some_and(|e| e.contains("not a JSON object")));
+    cx.executor().advance_clock(Duration::from_millis(1100));
+    settle(cx, &fx);
+    assert_eq!(
+        fs::read_to_string(fx.config.join("settings.json")).unwrap(),
+        "{oops",
+        "the first retry is refused too; the file is left alone"
+    );
+    fs::write(
+        fx.config.join("settings.json"),
+        r#"{"settingsVersion": 3, "theme": "dark"}"#,
+    )
+    .unwrap();
+    cx.executor().advance_clock(Duration::from_millis(1100));
+    settle(cx, &fx);
+    assert_eq!(
+        settings_file_or_empty(&fx).get("showHidden"),
+        None,
+        "the second retry waits 2 s"
+    );
+    cx.executor().advance_clock(Duration::from_millis(1000));
+    settle(cx, &fx);
+    let on_disk = settings_file(&fx);
+    assert_eq!(
+        (&on_disk["showHidden"], &on_disk["theme"]),
+        (&Value::Bool(true), &Value::from("dark"))
+    );
+    assert_eq!(cx.read(|cx| AppState::get(cx).settings_error.clone()), None);
+}
+
 fn settings_file_or_empty(fx: &Fixture) -> serde_json::Map<String, Value> {
     fs::read(fx.config.join("settings.json"))
         .ok()

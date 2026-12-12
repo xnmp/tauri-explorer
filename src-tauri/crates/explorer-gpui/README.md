@@ -26,14 +26,29 @@ applies in the other, and an external edit applies live (the platform's
 `config_watch` watches the config folder and follows a symlinked
 `settings.json` to its target, re-resolving retargets; debounced 150 ms; only
 `settings.json` changes reload anything, since this shell reads none of the
-WebView's other config files). Saves write only the keys this shell changed since
-it last read the file (a per-key three-way merge), so the WebView's own keys
-and its concurrent edits survive. A file that is unreadable, not a JSON object
-or over 4 MiB is never overwritten: the dialog shows the error, and the change
-stays pending (a reload keeps it) until the file is usable again. An empty
-file counts as `{}`. Writes go through a symlinked `settings.json`, even a
-dangling one, to its final target, by an owner-only (0600) temp file and
-rename, as the Tauri app writes it.
+WebView's other config files). Saves go through the platform's per-key merge
+(`explorer_platform::config_merge`, #2093), the writer the WebView's settings
+store and plugin storage use: they send only the top-level keys this shell
+changed since it last read the file (an object-valued key is merged entry by
+entry against a read taken just before the merge, then sent whole: merges are
+per top-level key, the platform's limit), take the config folder's `.config-merge.lock` that the WebView's
+merges take, and re-read and compare the file before renaming, so the
+WebView's own keys and its concurrent edits, and an editor's, survive. Every
+save carries the shell's whole document as a seed, so a `settings.json`
+deleted or emptied while the shell runs comes back whole on the next change;
+an empty file at start reads as `{}`, and a reload ignores one (an editor
+mid-save). A file that is unreadable, not a JSON object or over 4 MiB is
+refused, never overwritten: the dialog shows the error, and the change stays
+pending (a reload keeps it); it is retried with backoff (1 s doubling to
+30 s, as the WebView retries) and after the next reload of a usable file, so
+it lands once the file is fixed; a refused Reset All or legacy move stays a
+full reset or a fill-only move until it lands. Writes go through a symlinked
+`settings.json`, even a dangling one, to its final target, by a flushed
+owner-only (0600) temp file and rename; the lock stays in the config folder.
+The AI plugins' keys in `plugin.<id>.json` are per-key merges through the
+same writer; so are this shell's writes of `folder-views.json` and
+`manual-hidden.json`, which the WebView still writes whole (only the merge's
+compare-and-retry guards against its writes there).
 Bookmarks, recent folders and keybinding overrides persist to
 `gpui-state.json` beside it. Keybindings stay there because the WebView keeps
 its own in browser storage. Settings that older builds wrote into

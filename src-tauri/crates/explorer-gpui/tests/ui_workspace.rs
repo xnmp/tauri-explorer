@@ -1391,6 +1391,22 @@ fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
     assert!(names(cx, &fx).contains(&"notes.txt".to_string()));
 }
 
+/// #2093: `manual-hidden.json` is written by per-key merges through the
+/// platform's writer, so a broken file is refused, never replaced: the
+/// entry hides for this session and the user's text stays as it was.
+#[gpui_kit::test]
+fn a_broken_manual_hidden_file_is_never_overwritten(cx: &mut TestAppContext) {
+    let config = tempfile::tempdir().unwrap();
+    let file = config.path().join("manual-hidden.json");
+    let target = file.clone();
+    let fx = fixture_with(cx, move |state| state.manual_hidden_file = Some(target));
+    fs::write(&file, "{broken").unwrap();
+    menu_item(cx, &fx, "notes.txt", 9);
+    settle(cx, &fx);
+    assert!(!names(cx, &fx).contains(&"notes.txt".to_string()));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{broken");
+}
+
 // ── Workspace: tabs, panes, overlays ──────────────────────────────────────
 
 fn tab_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {

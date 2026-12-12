@@ -11,7 +11,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use serde_json::Value;
+use explorer_platform::config_merge::ConfigChanges;
+use serde_json::{Map, Value};
 
 use crate::model::ai::Secret;
 
@@ -182,7 +183,7 @@ pub trait PluginKeys: Send + Sync {
     /// Stores a key; a blank one clears it.
     fn set_key(&self, plugin: KeyedPlugin, key: Secret) -> Reply<()>;
     /// AI Organize's activation (`seedApiKeyFromAiRename`): with no key
-    /// property of its own, it takes AI Rename's ([`seeded_from_ai_rename`]).
+    /// property of its own, it takes AI Rename's ([`ai_organize_seed`]).
     fn seed_ai_organize_key(&self) -> Reply<()>;
 }
 
@@ -313,38 +314,38 @@ pub fn stored_key(document: &str) -> Option<Secret> {
     (!key.is_empty()).then(|| Secret::new(key.to_string()))
 }
 
-/// `document` with `apiKey` replaced (the plugin's other storage kept). A
-/// blank key is stored as `""`, the WebView's "cleared on purpose".
-pub fn with_key(document: &str, key: Secret) -> String {
-    let mut value: Value = serde_json::from_str(document).unwrap_or(Value::Null);
-    if !value.is_object() {
-        value = Value::Object(Default::default());
-    }
+/// The plugin storage change that stores `key` under `apiKey`: a per-key
+/// merge through `explorer_platform::config_merge` (#2093), so the plugin's
+/// other storage, and anything another writer changed in it meanwhile, is
+/// kept. A blank key is stored as `""`, the WebView's "cleared on purpose".
+/// The seed lets a missing or blank file take it; this shell holds no other
+/// storage of the plugin, so its whole document is that one key.
+pub fn key_changes(key: Secret) -> ConfigChanges {
     let key = if key.is_blank() {
         String::new()
     } else {
         key.expose()
     };
-    value["apiKey"] = Value::String(key);
-    serde_json::to_string_pretty(&value).unwrap_or_default()
+    ConfigChanges {
+        set: Map::from_iter([("apiKey".to_string(), Value::String(key))]),
+        seed: Some(Map::new()),
+        ..ConfigChanges::default()
+    }
 }
 
-/// AI Organize's storage `organize` after `seedApiKeyFromAiRename` with AI
-/// Rename's storage `rename`: when it has no `apiKey` property at all (an
-/// empty one is a key cleared on purpose), it takes AI Rename's key if that
-/// is a non-empty string, its other storage kept (a corrupt document reads
-/// as empty, as `createPluginStorage().get` reads it). `None`: no change.
-pub fn seeded_from_ai_rename(organize: &str, rename: &str) -> Option<String> {
-    let mut stored = match serde_json::from_str::<Value>(organize) {
-        Ok(Value::Object(map)) => map,
-        _ => Default::default(),
-    };
-    if stored.contains_key("apiKey") {
-        return None;
-    }
+/// AI Organize's storage change for `seedApiKeyFromAiRename`, given AI
+/// Rename's storage `rename`: AI Rename's key, when it is a non-empty
+/// string, as a fill, which the merge adds only while AI Organize's storage
+/// has no `apiKey` property at all (an empty one is a key cleared on
+/// purpose), judged on the file as it is at the write, not as it was read.
+/// `None`: AI Rename has no key to give.
+pub fn ai_organize_seed(rename: &str) -> Option<ConfigChanges> {
     let key = stored_key(rename)?;
-    stored.insert("apiKey".into(), Value::String(key.expose()));
-    serde_json::to_string_pretty(&Value::Object(stored)).ok()
+    Some(ConfigChanges {
+        fill: Map::from_iter([("apiKey".to_string(), Value::String(key.expose()))]),
+        seed: Some(Map::new()),
+        ..ConfigChanges::default()
+    })
 }
 
 /// The shared plugin storage (`plugin.<id>.json` in the config folder).
@@ -362,19 +363,13 @@ impl PluginKeys for PlatformKeys {
     }
 
     fn set_key(&self, plugin: KeyedPlugin, key: Secret) -> Reply<()> {
+        let merge =
+            explorer_platform::config::merge_config_file(storage_file(plugin), key_changes(key));
         Box::pin(async move {
-            let name = storage_file(plugin);
-            let document = crate::model::platform::spawn(
-                explorer_platform::config::read_config_file(name.clone()),
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-            crate::model::platform::spawn(explorer_platform::config::write_config_file(
-                name,
-                with_key(&document, key),
-            ))
-            .await
-            .map_err(|e| e.to_string())
+            crate::model::platform::spawn(merge)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
         })
     }
 
@@ -387,16 +382,16 @@ impl PluginKeys for PlatformKeys {
                 .await
                 .map_err(|e| e.to_string())
             };
-            let organize = read(KeyedPlugin::AiOrganize).await?;
             let rename = read(KeyedPlugin::AiRename).await?;
-            let Some(seeded) = seeded_from_ai_rename(&organize, &rename) else {
+            let Some(changes) = ai_organize_seed(&rename) else {
                 return Ok(());
             };
-            crate::model::platform::spawn(explorer_platform::config::write_config_file(
+            crate::model::platform::spawn(explorer_platform::config::merge_config_file(
                 storage_file(KeyedPlugin::AiOrganize),
-                seeded,
+                changes,
             ))
             .await
+            .map(|_| ())
             .map_err(|e| e.to_string())
         })
     }
@@ -500,63 +495,69 @@ impl PackageJobs for NoPackageJobs {
 mod tests {
     use super::*;
 
+    /// The file `changes` leave of a storage document, as the platform's
+    /// merge applies them (`None` for a missing file).
+    fn applied(changes: &ConfigChanges, document: Option<Value>) -> Value {
+        let mut object = match document {
+            Some(Value::Object(map)) => map,
+            Some(_) => unreachable!("the merge refuses a non-object"),
+            None => changes.seed.clone().expect("a missing file takes the seed"),
+        };
+        changes.apply_to(&mut object);
+        Value::Object(object)
+    }
+
     /// `seedApiKeyFromAiRename`: AI Organize takes AI Rename's key only when
     /// its storage has no `apiKey` property at all (an empty one is a key
     /// cleared on purpose), and only a non-empty string; the rest of its
-    /// storage is kept, and a corrupt one reads as empty.
+    /// storage is kept.
     #[test]
     fn ai_organize_seeds_its_key_from_ai_renames_only_when_it_has_none() {
+        use serde_json::json;
         let rename = r#"{"apiKey": "rename-placeholder", "count": 3}"#;
-        let seeded = |organize: &str, rename: &str| {
-            seeded_from_ai_rename(organize, rename)
-                .map(|doc| serde_json::from_str::<Value>(&doc).unwrap())
-        };
+        let seeded =
+            |organize: Option<Value>| applied(&ai_organize_seed(rename).unwrap(), organize);
+        assert_eq!(seeded(None), json!({"apiKey": "rename-placeholder"}));
         assert_eq!(
-            seeded("", rename),
-            Some(serde_json::json!({"apiKey": "rename-placeholder"}))
+            seeded(Some(json!({"model": "flash"}))),
+            json!({"model": "flash", "apiKey": "rename-placeholder"})
         );
-        assert_eq!(
-            seeded(r#"{"model": "flash"}"#, rename),
-            Some(serde_json::json!({"model": "flash", "apiKey": "rename-placeholder"}))
-        );
-        assert_eq!(
-            seeded("not json", rename),
-            Some(serde_json::json!({"apiKey": "rename-placeholder"}))
-        );
-        assert_eq!(
-            seeded(r#"{"apiKey": ""}"#, rename),
-            None,
-            "cleared on purpose"
-        );
-        assert_eq!(seeded(r#"{"apiKey": "own"}"#, rename), None);
-        assert_eq!(
-            seeded(r#"{"apiKey": null}"#, rename),
-            None,
-            "the property exists"
-        );
+        for kept in [
+            json!({"apiKey": ""}),
+            json!({"apiKey": "own"}),
+            json!({"apiKey": null}),
+        ] {
+            assert_eq!(seeded(Some(kept.clone())), kept, "the property exists");
+        }
         for rename in ["", "{}", r#"{"apiKey": ""}"#, r#"{"apiKey": 7}"#, "garbage"] {
-            assert_eq!(seeded("", rename), None, "{rename}");
+            assert!(ai_organize_seed(rename).is_none(), "{rename}");
         }
     }
 
     #[test]
     fn a_stored_key_reads_and_writes_beside_the_plugins_other_storage() {
+        use serde_json::json;
         assert!(stored_key("").is_none());
         assert!(
             stored_key(r#"{"apiKey": ""}"#).is_none(),
             "cleared on purpose"
         );
         assert!(stored_key("not json").is_none());
-        let doc = with_key(
-            r#"{"apiKey": "old", "theme": "x"}"#,
-            Secret::new("new".into()),
+        let doc = applied(
+            &key_changes(Secret::new("new".into())),
+            Some(json!({"apiKey": "old", "theme": "x"})),
         );
-        let value: Value = serde_json::from_str(&doc).unwrap();
-        assert_eq!(value["apiKey"], "new");
-        assert_eq!(value["theme"], "x", "other storage kept");
-        let cleared = with_key(&doc, Secret::new("  ".into()));
-        assert!(stored_key(&cleared).is_none());
-        assert!(with_key("[1]", Secret::new("k".into())).contains("\"apiKey\": \"k\""));
+        assert_eq!(
+            doc,
+            json!({"apiKey": "new", "theme": "x"}),
+            "other storage kept"
+        );
+        let cleared = applied(&key_changes(Secret::new("  ".into())), Some(doc));
+        assert!(stored_key(&cleared.to_string()).is_none());
+        assert_eq!(
+            applied(&key_changes(Secret::new("k".into())), None),
+            json!({"apiKey": "k"})
+        );
     }
 
     #[test]

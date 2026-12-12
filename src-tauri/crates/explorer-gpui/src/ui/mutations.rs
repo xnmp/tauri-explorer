@@ -296,11 +296,9 @@ pub fn run_transfer(
                     TransferMode::Copy => JobKind::Copy,
                     TransferMode::Move => JobKind::Move,
                 };
-                let dest_name = wire::display(crate::domain::paths::basename(&wire_dest));
                 crate::ui::jobs::start(
                     kind,
                     label,
-                    Some(dest_name),
                     Some(crate::ui::jobs::session_canceller(
                         control.clone(),
                         session.owner.clone(),

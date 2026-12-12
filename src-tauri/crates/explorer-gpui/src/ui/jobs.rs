@@ -35,16 +35,10 @@ pub fn session_canceller(
 }
 
 /// Starts a job and keeps the panel's clock running while any job exists.
-pub fn start(
-    kind: JobKind,
-    label: String,
-    destination: Option<String>,
-    control: Option<Canceller>,
-    cx: &mut App,
-) -> u64 {
+pub fn start(kind: JobKind, label: String, control: Option<Canceller>, cx: &mut App) -> u64 {
     let now = cx.background_executor().now();
     let state = cx.global_mut::<AppState>();
-    let id = state.jobs.start(kind, label, destination, now);
+    let id = state.jobs.start(kind, label, now);
     if let Some(control) = control {
         state.job_controls.0.insert(id, control);
     }
@@ -116,11 +110,6 @@ pub fn render(
         .filter(|r| !r.active)
         .map(|r| r.job.clone())
         .collect();
-    let images = image_rows
-        .iter()
-        .enumerate()
-        .map(|(ix, r)| crate::ui::jobs_panel::row(ix, r, false, tk, &on))
-        .collect::<Vec<_>>();
     let close = (!active && !image_rows.is_empty()).then(|| {
         let on = on.clone();
         crate::ui::settings::text_button("jobs-progress-close", "Close", tk)
@@ -139,108 +128,54 @@ pub fn render(
                 cx.global_mut::<AppState>().jobs.dismiss();
             })
     });
-    let rows = jobs.iter().map(|job| {
-        let title = match &job.destination {
-            Some(dest) => format!("{} {} to {dest}", job.kind.running_label(), job.label),
-            None => format!("{} {}", job.kind.running_label(), job.label),
-        };
-        let (status, color) = match &job.status {
-            JobStatus::Running => (
-                job.percent
-                    .map_or(String::new(), |p| format!("{}%", p.round())),
-                tk.c(|t| t.text_secondary),
-            ),
-            JobStatus::Complete => ("Complete".to_string(), tk.c(|t| t.success)),
-            JobStatus::Failed(e) => (e.clone(), tk.c(|t| t.critical)),
-        };
-        let id = job.id;
-        let kind_label = job.kind.running_label();
-        div()
-            .id(("job", id as usize))
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap(tk.px(4.))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .gap(tk.px(8.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(kind_label.test_text(kind_label))
-                            .child(" ")
-                            .child(title.clone().test_text(title)),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_color(color)
-                            .child(status.clone().test_text(status)),
-                    ),
-            )
-            .children(job.percent.map(|p| {
-                div()
-                    .h(tk.px(4.))
-                    .w_full()
-                    .rounded(tk.px(2.))
-                    .bg(tk.c(|t| t.divider.over(t.background)))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(p / 100.))
-                            .rounded(tk.px(2.))
-                            .bg(tk.c(|t| t.accent)),
-                    )
-            }))
-            .children(job.cancellable.then(|| {
-                div()
-                    .id(("job-cancel", id as usize))
-                    .test_support()
-                    .self_end()
-                    .cursor_pointer()
-                    .text_color(tk.c(|t| t.text_secondary))
-                    .on_click(move |_, _, cx| cancel(id, cx))
-                    .child("Cancel".test_text("Cancel"))
-            }))
-    });
+    // File operations first, then image jobs: one row each
+    // (`ProgressDialog.svelte`'s `.operation-item`).
+    let rows: Vec<AnyElement> = jobs
+        .iter()
+        .map(|job| job.row())
+        .chain(image_rows)
+        .enumerate()
+        .map(|(ix, r)| crate::ui::jobs_panel::row(ix, &r, false, tk, &on))
+        .collect();
+    let (bottom, rise) = (tk.px(16.), tk.px(crate::ui::motion::PANEL_RISE_BY));
+    let panel = div()
+        .id("jobs-panel")
+        .test_support()
+        .absolute()
+        .bottom(bottom)
+        .right(tk.px(16.))
+        .w(tk.px(360.))
+        .p(tk.px(12.))
+        .flex()
+        .flex_col()
+        .gap(tk.px(10.))
+        .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
+        .text_size(tk.text_px(12.))
+        .occlude()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .id("jobs-panel-heading")
+                        .test_support()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child(title.test_text(title)),
+                )
+                .children(close),
+        )
+        .children(rows);
+    // `slideUp` (AUD-7): it rises 20px into place as it fades in.
     Some(
-        div()
-            .id("jobs-panel")
-            .test_support()
-            .absolute()
-            .bottom(tk.px(16.))
-            .right(tk.px(16.))
-            .w(tk.px(360.))
-            .p(tk.px(12.))
-            .flex()
-            .flex_col()
-            .gap(tk.px(10.))
-            .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
-            .text_size(tk.text_px(12.))
-            .occlude()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .id("jobs-panel-heading")
-                            .test_support()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(title.test_text(title)),
-                    )
-                    .children(close),
-            )
-            .children(rows)
-            .children(images)
-            .into_any_element(),
+        crate::ui::motion::enter(
+            panel,
+            "jobs-panel-in",
+            crate::ui::motion::PANEL_RISE,
+            move |d, t| d.opacity(t).bottom(bottom - rise * (1. - t)),
+        )
+        .into_any_element(),
     )
 }

@@ -29,6 +29,9 @@ pub enum Size {
     Job,
     /// A running progress-panel row (`.spinner-small`): 14px, 2px.
     ProgressRow,
+    /// A pane's folder load (`FileList.svelte`'s `.spinner`): 24px, 2px,
+    /// every 800ms.
+    Folder,
     /// The AI filter chip's: 9px, 1.5px, the chip's text colour over a 35%
     /// track of it, every 700ms.
     AiChip,
@@ -59,6 +62,7 @@ pub fn look(size: Size, t: &ThemeTokens) -> Look {
         Size::GraphMore => (13., 2.),
         Size::ProgressRow => (14., 2.),
         Size::AiChip => (9., 1.5),
+        Size::Folder => (24., 2.),
     };
     let (track, arc, period) = match size {
         Size::Job => (t.text_tertiary, t.accent, Duration::from_secs(1)),
@@ -69,6 +73,7 @@ pub fn look(size: Size, t: &ThemeTokens) -> Look {
             t.text_on_accent,
             Duration::from_millis(700),
         ),
+        Size::Folder => (t.divider, t.accent, Duration::from_millis(800)),
         _ => (t.divider, t.accent, PERIOD),
     };
     Look {
@@ -173,6 +178,10 @@ mod tests {
             assert_eq!((j.side, j.stroke), (16., 2.));
             assert_eq!((j.track, j.arc), (t.text_tertiary, t.accent));
             assert_eq!(j.period, Duration::from_secs(1));
+            let f = look(Size::Folder, &t);
+            assert_eq!((f.side, f.stroke), (24., 2.));
+            assert_eq!((f.track, f.arc), (t.divider, t.accent));
+            assert_eq!(f.period, Duration::from_millis(800));
             let a = look(Size::AiChip, &t);
             assert_eq!((a.side, a.stroke), (9., 1.5));
             assert_eq!(a.arc, t.text_on_accent);

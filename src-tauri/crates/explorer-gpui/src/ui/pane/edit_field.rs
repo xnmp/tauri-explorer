@@ -3,7 +3,6 @@
 //! (its `<textarea>`, A:181). Both are GPUI input states of one family, so
 //! the pane reads and drives either through this.
 
-use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -311,95 +310,4 @@ pub(super) enum FieldLook {
         wrap: Pixels,
         inner: Pixels,
     },
-}
-
-/// `child` painted (and hit) only inside `mask`, the clip its anchor sat
-/// in: a floating rename box is drawn after the list (`deferred`, so it
-/// rises over the neighbouring columns), which would otherwise drop the
-/// list's own clip, as the WebView's box is clipped by its scroller
-/// (`FileItem.svelte`, `.details-rows`, `.list-scroller`): never past the
-/// pane's edge, never over the Details header. `painted` records the
-/// clip it was painted in (tests read it).
-pub(super) struct Clipped {
-    pub child: AnyElement,
-    pub mask: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub painted: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// Moves the child across by this many px when it is placed: a Tiles
-    /// box's offset from its name, which its anchor works out from this
-    /// frame's layout before the deferred box is placed (`None`: none).
-    pub shift: Option<Rc<Cell<f32>>>,
-}
-
-impl Clipped {
-    fn masked<R>(&self, window: &mut Window, f: impl FnOnce(&mut Window) -> R) -> R {
-        match self.mask.get() {
-            Some(bounds) => window.with_content_mask(Some(ContentMask { bounds }), f),
-            None => f(window),
-        }
-    }
-}
-
-impl Element for Clipped {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let mut child = std::mem::replace(&mut self.child, Empty.into_any_element());
-        let shift = self
-            .shift
-            .as_ref()
-            .map(|s| s.get())
-            .filter(|s| s.is_finite())
-            .unwrap_or(0.0);
-        self.masked(window, |window| {
-            window.with_element_offset(point(px(shift), px(0.)), |window| {
-                child.prepaint(window, cx)
-            })
-        });
-        self.child = child;
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let mut child = std::mem::replace(&mut self.child, Empty.into_any_element());
-        self.masked(window, |window| {
-            self.painted.set(Some(window.content_mask().bounds));
-            child.paint(window, cx)
-        });
-        self.child = child;
-    }
 }

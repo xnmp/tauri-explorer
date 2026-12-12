@@ -430,7 +430,7 @@ pub struct PaneView {
     /// around it: below the Details header, inside the pane), recorded by
     /// [`PaneView::scroller_probe`]: the floating rename box is clipped
     /// there, as the WebView's is, not by its name cell. And the clip the
-    /// box was last painted in (`edit_field::Clipped`).
+    /// box was last painted in (`ui::clip::Clipped`).
     edit_clip: Rc<Cell<Option<Bounds<Pixels>>>>,
     edit_painted_clip: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// AI Rename's suggestion for the open rename editor (#215): the
@@ -454,6 +454,11 @@ pub struct PaneView {
     /// `LOADING_DELAY` the loading message replaces it (`.1`, set by the
     /// wake-up `.0`), as `FileList.svelte`'s `showLoadingSpinner`.
     loading_reveal: (Option<Task<()>>, bool),
+    /// The status state drawn last (its fade id and path) and when it
+    /// first showed: a tab drawn again after a hidden spell keeps its
+    /// state whole, as the WebView's retained tabs do, instead of fading
+    /// it in again.
+    status_shown: Cell<Option<(&'static str, String, std::time::Instant)>>,
     /// An auto-enter descent being read before its navigation commits
     /// (`domain::auto_enter`); any later move replaces or drops it.
     descent: Option<Task<()>>,
@@ -721,6 +726,7 @@ impl PaneView {
             ring_row: None,
             load_task: None,
             loading_reveal: (None, false),
+            status_shown: Cell::new(None),
             cadence: (String::new(), Cadence::default()),
             refresh_timer: None,
             committing: None,
@@ -871,9 +877,6 @@ impl PaneView {
             let saved = AppState::get(cx).store.sort_prefs.get(&path);
             self.state.adopt_sort(saved);
         }
-        // Another folder's listing, or this one's drawn from the cache
-        // below, stays until the loading message replaces it.
-        let leaving = self.state.listing().is_some_and(|l| l.path_wire() != path);
         // A folder seen before draws its last listing now (Back, Forward, a
         // recent folder: USER-6), and the read below reconciles it.
         if path == self.state.path() && self.state.show_cached() {
@@ -892,8 +895,18 @@ impl PaneView {
             }
             self.sync_peek(cx);
         }
-        let reveal = leaving.then(|| {
-            let timer = cx.background_executor().timer(folder_peek::LOADING_DELAY);
+        // Until the read lands, another folder's listing stays drawn (a
+        // pane's first folder draws nothing) and the loading message
+        // replaces it after `LOADING_DELAY`; a listing drawn from the cache
+        // stays unless the read is stuck. A reload keeps its listing.
+        let delay = match self.state.listing() {
+            Some(l) if l.path_wire() != path => Some(folder_peek::LOADING_DELAY),
+            Some(_) if self.state.drawn_from_cache() => Some(folder_peek::STUCK_LOAD),
+            Some(_) => None,
+            None => Some(folder_peek::LOADING_DELAY),
+        };
+        let reveal = delay.map(|delay| {
+            let timer = cx.background_executor().timer(delay);
             cx.spawn(async move |this, cx| {
                 timer.await;
                 this.update(cx, |this, cx| {
@@ -1798,13 +1811,8 @@ impl PaneView {
         let work = AppState::get(cx)
             .mutations
             .delete(session.client, wire_paths, permanent);
-        let job = crate::ui::jobs::start(
-            crate::model::jobs::JobKind::Delete,
-            label.clone(),
-            None,
-            None,
-            cx,
-        );
+        let job =
+            crate::ui::jobs::start(crate::model::jobs::JobKind::Delete, label.clone(), None, cx);
         let work = crate::ui::mutations::in_turn(work, cx);
         let app = cx.to_async();
         let parents: Vec<String> = entries
@@ -2664,11 +2672,12 @@ impl PaneView {
         let styled = move |d| look.apply(d);
         // Drawn after the list, clipped by the list's scroller (the
         // WebView lifts the name cell's overflow while renaming).
-        let clipped = |child: AnyElement, shift| edit_field::Clipped {
+        let clipped = |child: AnyElement, shift| crate::ui::clip::Clipped {
             child,
             mask: self.edit_clip.clone(),
             painted: self.edit_painted_clip.clone(),
             shift,
+            reveal: None,
         };
         match placement {
             // `.details-inline-new-folder .new-folder-input` and the List
@@ -4907,8 +4916,26 @@ impl PaneView {
         };
         // The drive-gone state wins over a listing error or a load still
         // pending on the vanished drive (`FileList.svelte`'s first branch).
+        // `fadeIn` (AUD-7) on the drive-gone, error and empty states, once
+        // per state and path: any other draw ends the state.
+        let now = cx.background_executor().now();
+        let previous = self.status_shown.take();
+        let fade = |el: AnyElement, id: &'static str| {
+            let path = self.state.path();
+            let since = match &previous {
+                Some((was, at, since)) if *was == id && at == path => *since,
+                _ => now,
+            };
+            self.status_shown.set(Some((id, path.to_string(), since)));
+            crate::ui::motion::fade_in_after(
+                div().size_full().child(el),
+                id,
+                crate::ui::motion::STATUS_FADE,
+                now - since,
+            )
+        };
         if self.drive_gone {
-            return Some(self.drive_gone_state(tk, cx));
+            return Some(fade(self.drive_gone_state(tk, cx), "drive-gone-in"));
         }
         if let Some(err) = self.state.error() {
             let body = match err {
@@ -4918,18 +4945,49 @@ impl PaneView {
                 LoadError::NotFound => format!("Path not found: {}", self.state.path()),
                 LoadError::Other(m) => m.clone(),
             };
-            return Some(msg(err.title(), Some(body), true, cx));
+            return Some(fade(
+                msg(err.title(), Some(body), true, cx),
+                "error-state-in",
+            ));
         }
-        if self.state.listing().is_none() || self.loading_reveal.1 {
-            return Some(msg("Loading...", None, false, cx));
+        if self.loading_reveal.1 {
+            return Some(self.loading_state(tk));
+        }
+        // `FileList.svelte` draws nothing until `showLoadingSpinner`.
+        if self.state.listing().is_none() {
+            return Some(div().size_full().into_any_element());
         }
         if self.state.is_empty() && self.state.edit.is_none() {
             if !self.state.filter().is_empty() {
-                return Some(msg("No items match the filter", None, false, cx));
+                return Some(fade(
+                    msg("No items match the filter", None, false, cx),
+                    "empty-state-in",
+                ));
             }
-            return Some(self.empty_state(tk, cx));
+            return Some(fade(self.empty_state(tk, cx), "empty-state-in"));
         }
         None
+    }
+
+    /// `FileList.svelte`'s loading `.status` (AUD-8b): the 24px ring over
+    /// "Loading..." at the body size in the secondary colour, 12px apart.
+    fn loading_state(&self, tk: &Tokens) -> AnyElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(tk.px(12.))
+            .text_size(tk.text_px(14.))
+            .text_color(tk.c(|t| t.text_secondary))
+            .child(crate::ui::spinner::spinner(
+                "folder-loading-spinner",
+                crate::ui::spinner::Size::Folder,
+                tk,
+            ))
+            .child("Loading...".test_text("Loading..."))
+            .into_any_element()
     }
 
     /// `FileList.svelte`'s `.status.drive-gone-state` (`windows-fixes.spec.ts`):

@@ -5366,3 +5366,92 @@ fn a_details_or_list_rename_box_holds_still_on_every_frame() {
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+/// The first `n` entries' boxes as the last frame drew them, and how many
+/// sit in the first row (the Tiles grid's columns).
+fn tile_grid(w: &gpui_kit::Window, fx: &Fixture, n: usize) -> (Vec<Bounds<Pixels>>, usize) {
+    let boxes: Vec<_> = (0..n)
+        .filter_map(|i| w.try_find(entry_id(fx, &name(i))).map(|e| e.bounds()))
+        .collect();
+    let columns = boxes.iter().filter(|b| b.top() == boxes[0].top()).count();
+    (boxes, columns)
+}
+
+/// USER-2 (the user's recording, Tiles, Small, 140%): a new tab's first
+/// frame lays its entries out where its settled frames do, and the Tiles
+/// grid is the tab's it opened from (tile width, columns), before the tab
+/// has measured its list. It drew one frame at the build's placeholder
+/// 800x600 list (in Tiles fewer, wider columns), then what it measured.
+/// Details and List too (List's columns hold as many rows as its height
+/// fits).
+#[gpui_kit::test]
+fn a_new_tabs_first_frame_lays_its_entries_out_as_it_settles(cx: &mut TestAppContext) {
+    let mut bad = Vec::new();
+    let views = [
+        CommandId::ViewTiles,
+        CommandId::ViewList,
+        CommandId::ViewDetails,
+    ];
+    // The title row held open by the window controls, and (the user's
+    // case) shown only once there are two tabs.
+    // In the default layout and an island layout.
+    let layouts = [
+        explorer_gpui::domain::layout::DEFAULT_ID,
+        explorer_gpui::domain::layout::FLOATING_ISLANDS_ID,
+    ];
+    let cases = views.into_iter().flat_map(|v| {
+        layouts
+            .into_iter()
+            .flat_map(move |l| [(v, l, true), (v, l, false)])
+    });
+    for (view, layout, controls) in cases {
+        let fx = fixture(cx, 60, (1600., 900.), |s| {
+            s.zoom_level = 140.;
+            s.thumbnail_size = "small".into();
+            s.show_window_controls = controls;
+            s.layout_theme = layout.into();
+        });
+        run(cx, &fx, view);
+        let (before, columns) = with_window(cx, &fx, |w, _| tile_grid(w, &fx, 60));
+        let first = with_window(cx, &fx, |w, cx| {
+            let key = gpui_kit::Keystroke::parse_with_os("ctrl-t", cx.platform_info().os).unwrap();
+            w.dispatch_keystroke(key, cx);
+            w.render_frame(cx);
+            tile_grid(w, &fx, 60)
+        });
+        settle(cx, &fx);
+        assert_eq!(
+            fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()),
+            2,
+            "{view:?}: a second tab opened"
+        );
+        let settled = with_window(cx, &fx, |w, _| tile_grid(w, &fx, 60));
+        if first.0 != settled.0 {
+            let at = first
+                .0
+                .iter()
+                .zip(&settled.0)
+                .position(|(a, b)| a != b)
+                .unwrap_or(first.0.len().min(settled.0.len()));
+            bad.push(format!(
+                "{view:?} ({layout}, controls {controls}): the first frame drew {} entries, settled {}; entry {at}: {:?} then {:?}",
+                first.0.len(),
+                settled.0.len(),
+                first.0.get(at),
+                settled.0.get(at)
+            ));
+        }
+        if view == CommandId::ViewTiles
+            && (first.1 != columns
+                || first.0.first().map(|b| b.size.width) != before.first().map(|b| b.size.width))
+        {
+            bad.push(format!(
+                    "Tiles ({layout}, controls {controls}): the first frame's grid is {} columns of {:?}, the source tab's {columns} of {:?}",
+                    first.1,
+                    first.0.first().map(|b| b.size.width),
+                    before.first().map(|b| b.size.width)
+                ));
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}

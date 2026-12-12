@@ -1097,6 +1097,24 @@ impl WorkspaceView {
             .collect()
     }
 
+    /// Whether the title row is drawn for the tabs as they are now.
+    pub(super) fn title_row_shown(&self, cx: &App) -> bool {
+        let count = self.model.tabs().len();
+        // `canRenameTab`: a lone tab with two or more panes keeps its label.
+        let renameable = self.model.active_tab().panes().len() > 1;
+        let held_open = titlebar::title_row_held_open(
+            self.integrated_title_bar,
+            AppState::get(cx).settings.show_window_controls,
+            AppState::get(cx).window_os.is_mac(),
+        );
+        titlebar::show_tab_strip(count, renameable, held_open)
+    }
+
+    /// The title row's height, when it is drawn.
+    pub(super) fn title_row_height(tk: &Tokens, window: &Window, cx: &App) -> Pixels {
+        tk.px(crate::ui::layout::tokens(window, cx).tab.titlebar_height)
+    }
+
     /// The title row: a 38px bar in the strip shade with the tabs on its
     /// bottom edge, the active tab cut out of the shade in the pane colour
     /// under a 2px accent edge, New tab and (when tabs crowd) tab search
@@ -1110,14 +1128,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let count = self.model.tabs().len();
-        // `canRenameTab`: a lone tab with two or more panes keeps its label.
-        let renameable = self.model.active_tab().panes().len() > 1;
-        let held_open = titlebar::title_row_held_open(
-            self.integrated_title_bar,
-            AppState::get(cx).settings.show_window_controls,
-            AppState::get(cx).window_os.is_mac(),
-        );
-        if !titlebar::show_tab_strip(count, renameable, held_open) {
+        if !self.title_row_shown(cx) {
             self.tabs.drag = None;
             self.tabs.search = None;
             // A strip that appears again mounts with its tabs in place.
@@ -1813,7 +1824,7 @@ impl WorkspaceView {
                 .unwrap_or(transparent_black())
         };
         let bar = window_chrome::title_row(
-            tk.px(bar_h),
+            Self::title_row_height(tk, window, cx),
             bar_fill,
             self.integrated_title_bar,
             window,

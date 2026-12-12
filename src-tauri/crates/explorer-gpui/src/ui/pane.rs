@@ -574,6 +574,22 @@ impl BoxLook {
     }
 }
 
+/// What a pane measured as it last painted: its list's size (window px)
+/// and its rows' list's extent (`PaneView::measures`).
+#[derive(Clone, Copy)]
+pub(crate) struct Measures {
+    viewport: Size<Pixels>,
+    rows: Option<gpui_kit::ItemSize>,
+}
+
+impl Measures {
+    /// The same, `by` less tall: a list whose pane lost that much height
+    /// above it.
+    pub(crate) fn shorten(&mut self, by: Pixels) {
+        self.viewport.height = (self.viewport.height - by).max(px(0.));
+    }
+}
+
 /// A draft and where the rename box first drew it.
 type FirstDrawn = (SharedString, Bounds<Pixels>);
 
@@ -3308,6 +3324,30 @@ impl PaneView {
             .map_or(crate::domain::row_thumbnails::DETAILS_ROW, |lt| {
                 lt.row_height
             })
+    }
+
+    /// What this pane measured as it last painted (`assume_measures`).
+    pub(crate) fn measures(&self) -> Measures {
+        Measures {
+            viewport: self.viewport.get(),
+            rows: self.rows_scroll.0.borrow().last_item_size,
+        }
+    }
+
+    /// What this pane's first frame lays out from, before it has painted
+    /// and measured its own: a new tab's pane takes the place of the pane
+    /// it opened from, so it starts from the list size that pane measured,
+    /// and, showing the same rows (`same_rows`, a seeded tab), from
+    /// whether its list scrolled (the Tiles grid leaves the scrollbar's
+    /// gutter). The build's placeholder size drew one frame of the Tiles
+    /// grid with fewer, wider columns (USER-2). Its first paint measures
+    /// its own, as every frame does.
+    pub(crate) fn assume_measures(&mut self, source: Measures, same_rows: bool) {
+        self.viewport.set(source.viewport);
+        self.seen_viewport = source.viewport;
+        if same_rows {
+            self.rows_scroll.0.borrow_mut().last_item_size = source.rows;
+        }
     }
 
     /// The list's last painted size in design pixels (zoom divided out),

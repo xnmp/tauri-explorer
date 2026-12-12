@@ -108,8 +108,13 @@ fn inspect(source: String, destination: String, remaining: usize) -> Result<Insp
         destination: crate::wire_path::encode_path(&destination).into_owned(),
         presentation,
         conflict,
+        // A folder's total is its tree's bytes, counted as the copy counts
+        // them, so its progress moves while it copies instead of jumping from
+        // 0 to 100 when it completes (#2086, #2106).
         bytes: if source_meta.is_dir() {
-            0
+            let (mut files, mut bytes) = (0, 0);
+            file_ops::estimate_path_size(&physical_source, &mut files, &mut bytes);
+            bytes
         } else {
             source_meta.len()
         },

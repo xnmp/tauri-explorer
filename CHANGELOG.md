@@ -41,6 +41,14 @@ v0.37.6 was prepared but never published; its changes ship in this release.
   manually hidden items no longer overwrites a change another window, the
   user or a sync tool made to the same file in the meantime: each save
   merges only the keys or folders it changed (#2093, #2130).
+- **Create Symlink** names the link `name - Link.ext`, keeping the
+  extension; a link to a file shows its target's icon, and links to folders
+  get the link badge too, so a new link no longer looks like a copy (#2127,
+  #2128).
+- Copying folders shows byte progress while each folder copies, instead of
+  jumping from 0% to 100% per folder (#2086, #2106).
+- Deleting from an rclone-mounted Google Drive works; it was refused with
+  "Deletion staging directory is not a fresh private directory" (#2109).
 
 ### Changed
 

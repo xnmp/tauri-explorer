@@ -6,6 +6,7 @@
 <script lang="ts">
   import type { FileEntry } from "$lib/domain/file";
   import { getFileIconCategory, getFileExtensionLabel, isVideoMediaFile, getExtension } from "$lib/domain/file-types";
+  import { iconEntry } from "$lib/domain/symlink";
   import type { IconPack } from '$lib/domain/icon-themes';
   import { iconThemeStore } from '$lib/state/icon-theme.svelte';
   import { fileIconRegistry } from '$lib/plugins/file-icon-registry.svelte';
@@ -21,7 +22,9 @@
     theme?: IconPack;
   }
 
-  let { entry, size, theme }: Props = $props();
+  let { entry: ownEntry, size, theme }: Props = $props();
+  // A file link wears its target's icon (#2127); its badge marks it as a link.
+  const entry = $derived(iconEntry(ownEntry));
 
   // A plugin's artwork for this extension wins over every icon pack (#1523).
   const pluginIcon = $derived(fileIconRegistry.forEntry(entry));

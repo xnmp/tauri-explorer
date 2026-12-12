@@ -266,11 +266,46 @@ fn icon_opacity(cx: &mut TestAppContext, fx: &Fixture, row: Bounds<Pixels>) -> O
         .map(|i| i.opacity)
 }
 
+/// `refreshHover`'s `isNoOpDropPath`: a bookmark whose folder already
+/// holds every dragged file lights no ring (the section's hint stays), and
+/// a drop there changes nothing; another bookmark is ringed as usual.
+#[gpui_kit::test]
+fn a_bookmark_already_holding_the_files_is_not_ringed(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    let root = wire(&fx.root);
+    cx.update(|cx| {
+        AppState::update_store(cx, |s| {
+            s.add_bookmark(&root);
+        })
+    });
+    settle(cx, &fx);
+    let home_row = row(cx, &fx, fx.root.file_name().unwrap().to_str().unwrap());
+    let home = at(cx, &fx, &home_row);
+    let beta_row = row(cx, &fx, "beta");
+    let beta = at(cx, &fx, &beta_row);
+    let listed = fs::read_dir(&fx.root).unwrap().count();
+    let notes = grab(at(cx, &fx, &entry(&fx, "notes.txt")));
+    hold(cx, &fx, notes, beta.center());
+    assert!(ringed(cx, &fx, &beta_row), "another folder is ringed");
+    move_to(cx, &fx, beta.center(), home.center());
+    assert!(!ringed(cx, &fx, &home_row), "its own folder is not");
+    assert_eq!(hint(cx, &fx).as_deref(), Some("MOVE TO BOOKMARK"));
+    release(cx, &fx, home.center());
+    assert!(fx.root.join("notes.txt").is_file(), "nothing moved");
+    assert_eq!(
+        fs::read_dir(&fx.root).unwrap().count(),
+        listed,
+        "and nothing was copied beside it"
+    );
+}
+
 /// `bookmark-reorder` (`FilesSidebarView.svelte`'s `handleBookmarkDrop`):
 /// a user bookmark dragged onto another takes its place. While it is
 /// dragged it stands at half opacity, the row it would land on shows the
 /// 2px accent line above it, and the cursor is not `not-allowed` over the
-/// bookmarks; the order is saved.
+/// bookmarks; the order is saved. The bookmarks are found by path at the
+/// drop, so an edit of the order during the drag (another window, the
+/// config watch) moves the dragged one, not whatever took its old place.
 #[gpui_kit::test]
 fn a_bookmark_dragged_onto_another_takes_its_place_and_is_saved(cx: &mut TestAppContext) {
     let fx = fixture(cx, 240., 100.);
@@ -318,6 +353,9 @@ fn a_bookmark_dragged_onto_another_takes_its_place_and_is_saved(cx: &mut TestApp
         "outside Bookmarks"
     );
     move_to(cx, &fx, list, gamma.center());
+    // Another writer swaps the first two; gamma's row stays where it was.
+    cx.update(|cx| AppState::update_store(cx, |s| s.bookmarks.swap(0, 1)));
+    settle(cx, &fx);
     release(cx, &fx, gamma.center());
 
     assert_eq!(bookmarks(cx), names(&fx, &["beta", "gamma", "alpha"]));
@@ -411,6 +449,7 @@ fn folders_pin_and_files_move_into_a_bookmark_with_the_hint_for_their_kind(
     );
     assert!(!fx.root.join("notes.txt").exists(), "a plain drop moves");
     assert_eq!(bookmarks(cx).len(), 4, "a file is never bookmarked");
+
     let toasts = fx.ws.read_with(cx, |ws, _| ws.toasts());
     assert!(
         toasts
@@ -493,9 +532,10 @@ fn the_bookmarks_drop_feedback_keeps_the_section_clean(cx: &mut TestAppContext) 
 
 /// L:675's cross-window rule: a drag of ours that reaches Bookmarks as an
 /// OS drag (from another window) still reads as the folder it is: `Drop to
-/// pin`, and it pins. Another app's folder is not ours to pin: over the
-/// section nothing happens, and on a bookmark row it is copied into the
-/// row's folder, as the native drop handler does.
+/// pin`, and it pins. Another app's folder is not ours to pin: the section
+/// shows its outline and hint as for any file drag (`isExplorerDrag`), but
+/// over its space nothing happens, and on a bookmark row it is copied into
+/// the row's folder, the hint saying so (an OS drop copies).
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
 fn an_os_drag_of_our_folder_pins_and_another_apps_goes_into_a_bookmark(cx: &mut TestAppContext) {
@@ -542,7 +582,11 @@ fn an_os_drag_of_our_folder_pins_and_another_apps_goes_into_a_bookmark(cx: &mut 
     fs::create_dir(&ext).unwrap();
     enter(cx, header, vec![ext.clone()]);
     settle(cx, &fx);
-    assert_eq!(hint(cx, &fx), None, "another app's drag gets no pin hint");
+    assert_eq!(
+        hint(cx, &fx).as_deref(),
+        Some("DROP NOT ALLOWED"),
+        "another app's drag gets no pin hint"
+    );
     submit(cx, header);
     settle(cx, &fx);
     assert_eq!(bookmarks(cx).len(), 4, "nor is pinned");
@@ -551,6 +595,8 @@ fn an_os_drag_of_our_folder_pins_and_another_apps_goes_into_a_bookmark(cx: &mut 
         at(cx, &fx, &id).center()
     };
     enter(cx, beta, vec![ext.clone()]);
+    settle(cx, &fx);
+    assert_eq!(hint(cx, &fx).as_deref(), Some("COPY TO BOOKMARK"));
     submit(cx, beta);
     settle(cx, &fx);
     assert!(

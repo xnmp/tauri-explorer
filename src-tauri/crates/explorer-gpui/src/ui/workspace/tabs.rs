@@ -29,7 +29,7 @@ use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions;
 use crate::ui::app_state::AppState;
 use crate::ui::icons;
-use crate::ui::pane::{EntryDrag, PaneView, TrashDrag};
+use crate::ui::pane::{folder_drop, EntryDrag, FolderDest, TrashDrag};
 use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
 use crate::ui::window_chrome;
@@ -56,8 +56,8 @@ const FILLET: f32 = 14.;
 /// Edge scrolling's frame.
 const EDGE_FRAME: Duration = Duration::from_millis(16);
 
-/// A tab's index and its box as painted.
-type TabBox = (usize, Bounds<Pixels>);
+/// A tab's id and its box as painted.
+type TabBox = (u64, Bounds<Pixels>);
 
 /// Tab strip state owned by the window.
 #[derive(Default)]
@@ -91,7 +91,9 @@ pub(super) struct TabStrip {
     /// Redraws every frame while a tab slides.
     slide_ticker: Option<Task<()>>,
     /// Each tab's box as last painted, unlifted: the tab a file drag is
-    /// over lifts, which moves its box, so `drag_over` cannot draw it.
+    /// over lifts, which moves its box, so `drag_over` cannot draw it, and
+    /// its hitbox no longer covers its bottom edge, so the strip takes the
+    /// drop (`file_drop_tab`).
     drop_boxes: Rc<std::cell::RefCell<Vec<TabBox>>>,
 }
 
@@ -1019,27 +1021,37 @@ impl WorkspaceView {
 
     // ── Rendering ────────────────────────────────────────────────────
 
-    /// Tab `i`'s active pane and its folder, where a drop on the tab goes
-    /// (`windowTabsManager.getTabPath`); the pane runs the transfer, so its
-    /// listing refreshes and its toast reports it.
-    fn tab_folder(&self, i: usize, cx: &App) -> Option<(Entity<PaneView>, String)> {
-        let pane = self.panes.get(&self.model.tabs().get(i)?.active)?.clone();
+    /// Tab `id`'s active pane and its folder, where a drop on the tab goes
+    /// (`windowTabsManager.getTabPath`).
+    fn tab_folder(&self, id: u64, cx: &App) -> Option<FolderDest> {
+        let tab = self.model.tabs().iter().find(|t| t.id == id)?;
+        let pane = self.panes.get(&tab.active)?.clone();
         let path = pane.read(cx).state.path().to_string();
         (!path.is_empty() && !crate::model::trash::is_location(&path)).then_some((pane, path))
     }
 
-    /// The tab a file drag is over (`fileDropTargetTabId`), by the tabs'
-    /// last painted boxes.
-    fn file_drop_tab(&self, window: &Window, cx: &App) -> Option<usize> {
-        let boxes = std::mem::take(&mut *self.tabs.drop_boxes.borrow_mut());
-        let files = cx.active_drag_value::<EntryDrag>().is_some()
+    /// The tab under the pointer, by the tabs' last painted, unlifted
+    /// boxes: the tab a file drag lights and its drop goes to.
+    fn tab_at(&self, window: &Window) -> Option<u64> {
+        let at = window.mouse_position();
+        let boxes = self.tabs.drop_boxes.borrow();
+        Some(boxes.iter().find(|(_, b)| b.contains(&at))?.0)
+    }
+
+    /// The tab a file drag is over (`fileDropTargetTabId`). An entry drag
+    /// lights no tab its drop would leave unchanged (`refreshHover`'s
+    /// `isNoOpDropPath`).
+    fn file_drop_tab(&self, window: &Window, cx: &App) -> Option<u64> {
+        let entries = cx.active_drag_value::<EntryDrag>();
+        let files = entries.is_some()
             || cx.active_drag_value::<TrashDrag>().is_some()
             || cx.active_drag_value::<ExternalPaths>().is_some();
-        let at = window.mouse_position();
-        boxes
-            .into_iter()
-            .find(|(_, b)| files && b.contains(&at))
-            .map(|(i, _)| i)
+        let id = self.tab_at(window).filter(|_| files)?;
+        let (_, dest) = self.tab_folder(id, cx)?;
+        let idle = entries.is_some_and(|d| {
+            crate::model::mutations::drop_sources(&d.paths, &wire::native(&dest), true).is_empty()
+        });
+        (!idle).then_some(id)
     }
 
     /// Each tab's label, and its pane's path.
@@ -1250,7 +1262,9 @@ impl WorkspaceView {
             })
             .sum();
         let file_drop = self.file_drop_tab(window, cx);
+        self.tabs.drop_boxes.borrow_mut().clear();
         let lift = crate::ui::layout::len(tk, 1.);
+        let ids: Vec<u64> = self.model.tabs().iter().map(|t| t.id).collect();
         let tabs: Vec<AnyElement> = labels
             .into_iter()
             .enumerate()
@@ -1383,37 +1397,15 @@ impl WorkspaceView {
                         )
                     })
                     .gtk_tooltip(tip.clone())
-                    // Files dropped on a tab go into its folder (AUD-3).
+                    // Files dropped on a tab go into its folder (AUD-3): the
+                    // strip takes the drop.
                     .on_prepaint({
                         let boxes = self.tabs.drop_boxes.clone();
-                        let lift = if file_drop == Some(i) { lift } else { px(0.) };
-                        move |b, _, _| boxes.borrow_mut().push((i, b + point(px(0.), lift)))
+                        let lit = file_drop == Some(ids[i]);
+                        let (id, lift) = (ids[i], if lit { lift } else { px(0.) });
+                        move |b, _, _| boxes.borrow_mut().push((id, b + point(px(0.), lift)))
                     })
-                    .when(file_drop == Some(i), |d| file_drop_target(d, tk))
-                    .on_drop(cx.listener(move |this, d: &EntryDrag, w, cx| {
-                        cx.stop_propagation();
-                        match this.tab_folder(i, cx) {
-                            Some((pane, dest)) => {
-                                pane.update(cx, |p, cx| p.drop_into_folder(d, &dest, w, cx))
-                            }
-                            None => crate::ui::mutations::drag_ended(cx),
-                        }
-                    }))
-                    .on_drop(cx.listener(move |this, d: &TrashDrag, w, cx| {
-                        cx.stop_propagation();
-                        if let Some((pane, dest)) = this.tab_folder(i, cx) {
-                            pane.update(cx, |p, cx| p.restore_dropped(d, dest, w, cx));
-                        }
-                    }))
-                    .on_drop(cx.listener(move |this, d: &ExternalPaths, w, cx| {
-                        cx.stop_propagation();
-                        if let Some((pane, dest)) = this.tab_folder(i, cx) {
-                            let paths = d.paths().to_vec();
-                            pane.update(cx, |p, cx| {
-                                p.drop_external(paths, wire::native(&dest), w, cx)
-                            });
-                        }
-                    }))
+                    .when(file_drop == Some(ids[i]), |d| file_drop_target(d, tk))
                     // A press on a tab must not start a window move, and its
                     // double click must not maximize.
                     .on_mouse_down(
@@ -1656,6 +1648,7 @@ impl WorkspaceView {
                 )
         };
         let view_cell = self.tabs.view_bounds.clone();
+        let ws = cx.weak_entity();
         let viewport = div()
             .relative()
             .flex_none()
@@ -1672,21 +1665,26 @@ impl WorkspaceView {
             .mr(-tk.px(g.overhang()))
             .h_full()
             .child(
-                div()
-                    .id("tab-viewport")
-                    .test_support()
-                    .size_full()
-                    .overflow_x_scroll()
-                    .track_scroll(&self.tabs.scroll)
-                    .flex()
-                    .items_end()
-                    // The strip ends a row above the bar's base, where the
-                    // outline runs (`default.css`: `padding-bottom: 1px`).
-                    .pb(tk.px(base_row))
-                    .pl(tk.px(g.lead))
-                    .pr(tk.px(g.trail + g.overhang()))
-                    .gap(px(1.))
-                    .children(tabs),
+                folder_drop(
+                    div().id("tab-viewport").test_support(),
+                    true,
+                    move |_, _, w, cx| {
+                        let ws = ws.upgrade()?.read(cx);
+                        ws.tab_folder(ws.tab_at(w)?, cx)
+                    },
+                )
+                .size_full()
+                .overflow_x_scroll()
+                .track_scroll(&self.tabs.scroll)
+                .flex()
+                .items_end()
+                // The strip ends a row above the bar's base, where the
+                // outline runs (`default.css`: `padding-bottom: 1px`).
+                .pb(tk.px(base_row))
+                .pl(tk.px(g.lead))
+                .pr(tk.px(g.trail + g.overhang()))
+                .gap(px(1.))
+                .children(tabs),
             )
             .when(fade_start, |d| d.child(edge_fade("tab-fade-start", true)))
             .when(fade_end, |d| d.child(edge_fade("tab-fade-end", false)))

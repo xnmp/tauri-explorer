@@ -13,6 +13,7 @@ use futures::channel::{mpsc, oneshot};
 use futures::StreamExt as _;
 use gpui_kit::{App, Task, WeakEntity, Window};
 
+use crate::domain::bookmark_drop::Source;
 use crate::domain::wire;
 use crate::model::jobs::JobKind;
 use crate::model::mutations::{
@@ -67,6 +68,7 @@ pub fn retire(client: ClientId, cx: &mut App) {
 pub struct AppDrag {
     pub client: ClientId,
     pub paths: Vec<PathBuf>,
+    pub folder: bool,
     pub source: crate::ui::pane::DragSource,
 }
 
@@ -75,6 +77,7 @@ pub fn drag_started(drag: &crate::ui::pane::EntryDrag, cx: &mut App) {
     cx.global_mut::<AppState>().app_drag = Some(AppDrag {
         client: drag.client,
         paths: drag.paths.clone(),
+        folder: drag.folder,
         source: drag.source,
     });
 }
@@ -108,17 +111,26 @@ pub fn pointer_released(cx: &mut App) {
 /// drag in flight. Returns its origin window and ends the drag.
 pub fn claim_app_drag(paths: &[PathBuf], cx: &mut App) -> Option<ClientId> {
     let client = AppState::get(cx).app_drag.as_ref()?.client;
-    let same = is_app_drag(paths, cx);
+    let same = app_drag(paths, cx).is_some();
     drag_ended(cx);
     same.then_some(client)
 }
 
-/// Whether OS-dropped `paths` are this app's drag in flight, without
-/// ending it.
-pub fn is_app_drag(paths: &[PathBuf], cx: &App) -> bool {
-    AppState::get(cx).app_drag.as_ref().is_some_and(|drag| {
+/// This app's drag in flight, when OS-dropped `paths` are its paths.
+fn app_drag<'a>(paths: &[PathBuf], cx: &'a App) -> Option<&'a AppDrag> {
+    AppState::get(cx).app_drag.as_ref().filter(|drag| {
         drag.paths.len() == paths.len() && drag.paths.iter().all(|p| paths.contains(p))
     })
+}
+
+/// What an OS drag of `paths` carries: this app's own drag from another
+/// window keeps its kind (L:675's cross-window kind), so its folders pin;
+/// anything else is files the drop copies.
+pub fn os_drag_kind(paths: &[PathBuf], cx: &App) -> Source {
+    match app_drag(paths, cx) {
+        Some(drag) if drag.folder => Source::Folders,
+        _ => Source::OsFiles,
+    }
 }
 
 /// "Moved 2 items to alpha" for a transfer that created `created` items.

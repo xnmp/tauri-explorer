@@ -1096,6 +1096,16 @@ fn files_dropped_on_a_tab_go_into_its_folder(cx: &mut TestAppContext) {
     assert!(fx.root.join("Documents/memo.txt").is_file(), "moved in");
     assert!(!fx.root.join("memo.txt").exists(), "a plain drop moves");
     assert_eq!(tab(cx, &fx, 1), rest, "the tab settles when the drag ends");
+    // `refreshHover`'s `isNoOpDropPath`: the tab of the folder the file
+    // is already in does not light.
+    let own = tab(cx, &fx, 0);
+    let from = row(cx, "plan.txt");
+    down(cx, &fx, from);
+    drag_to(cx, &fx, from, own.center());
+    drag_to(cx, &fx, own.center(), own.center());
+    assert_eq!(tab(cx, &fx, 0), own, "its own folder's tab does not lift");
+    up(cx, &fx, own.center());
+    settle(cx, &fx);
 
     let copy = if cfg!(target_os = "macos") {
         Modifiers::alt()
@@ -1127,6 +1137,39 @@ fn files_dropped_on_a_tab_go_into_its_folder(cx: &mut TestAppContext) {
     assert!(
         fx.root.join("plan.txt").is_file(),
         "the copy modifier keeps it"
+    );
+}
+
+/// A drag lit over a tab's bottom pixel drops into that tab: the drop is
+/// judged from the same unlifted box as the highlight, not from the lifted
+/// tab's hitbox, which no longer covers that band.
+#[gpui_kit::test]
+fn a_lit_tab_takes_the_drop_at_its_bottom_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1000.);
+    fs::write(fx.root.join("memo.txt"), "memo").unwrap();
+    open_tabs(cx, &fx, 2);
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab", 0usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::Refresh);
+    let id = SharedString::from(format!("entry-{}", wire(&fx.root.join("memo.txt"))));
+    let b = find(cx, &fx, id).expect("memo listed");
+    let from = point(b.left() + px(120.), b.center().y);
+    let rest = tab(cx, &fx, 1);
+    let edge = point(rest.center().x, rest.bottom() - px(0.5));
+    down(cx, &fx, from);
+    drag_to(cx, &fx, from, edge);
+    drag_to(cx, &fx, edge, edge);
+    let lit = tab(cx, &fx, 1);
+    assert!(
+        lit.top() < rest.top(),
+        "lit at its bottom edge: {rest:?} -> {lit:?}"
+    );
+    up(cx, &fx, edge);
+    settle(cx, &fx);
+    assert!(
+        fx.root.join("Documents/memo.txt").is_file(),
+        "the lit tab took the drop"
     );
 }
 

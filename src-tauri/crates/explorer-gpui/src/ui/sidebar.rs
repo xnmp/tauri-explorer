@@ -62,30 +62,30 @@ pub struct Row {
 }
 
 /// What a row is to a drag (`FilesSidebarView.svelte`): system folders and
-/// user bookmarks are `.bookmark-drop-target`s, a user bookmark (its index
-/// in the store) also reorders, and a Recent folder drags to be pinned.
+/// user bookmarks are `.bookmark-drop-target`s, a user bookmark also
+/// reorders, and a Recent folder drags to be pinned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowDrag {
     None,
     Target,
-    Bookmark(usize),
+    Bookmark,
     Recent,
 }
 
 impl RowDrag {
     fn is_target(self) -> bool {
-        matches!(self, RowDrag::Target | RowDrag::Bookmark(_))
+        matches!(self, RowDrag::Target | RowDrag::Bookmark)
     }
 }
 
-/// A sidebar row being dragged: a user bookmark (`index`, its place in the
-/// store) reorders among the bookmarks, a Recent folder (`index: None`)
-/// pins on Bookmarks. Only the Bookmarks take it, so no drop elsewhere can
-/// move the folder (`nativeCopyPolicy: "link"`).
+/// A sidebar row being dragged: a user bookmark (`reorders`) moves among
+/// the bookmarks, found by its path at the drop; a Recent folder pins on
+/// Bookmarks. Only the Bookmarks take it, so no drop elsewhere can move
+/// the folder (`nativeCopyPolicy: "link"`).
 #[derive(Clone, Debug)]
 pub struct BookmarkDrag {
     pub path: String,
-    pub index: Option<usize>,
+    pub reorders: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,7 +167,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
             drag: RowDrag::Target,
         })
         .collect();
-    bookmarks.extend(store.bookmarks.iter().enumerate().map(|(i, p)| Row {
+    bookmarks.extend(store.bookmarks.iter().map(|p| Row {
         label: wire::display(paths::basename(p)),
         path: p.clone(),
         glyph: "bookmark-folder",
@@ -176,7 +176,7 @@ pub fn sections(state: &AppState, now_ms: i64) -> Vec<Section> {
         detail: None,
         mount: None,
         button: false,
-        drag: RowDrag::Bookmark(i),
+        drag: RowDrag::Bookmark,
     }));
     if state.settings.show_recycle_bin {
         // The in-app Recycle Bin location, listed through the platform
@@ -505,7 +505,7 @@ pub fn render(
                                                 pressed,
                                                 &menu_host,
                                                 &seen,
-                                                feedback,
+                                                &feedback,
                                                 cx,
                                             )
                                         },
@@ -517,7 +517,7 @@ pub fn render(
                                 .on_prepaint(seen.record_section())
                                 .on_drag_move::<BookmarkDrag>(|e, window, cx| {
                                     let inside = e.bounds.contains(&e.event.position);
-                                    let reorder = e.drag(cx).index.is_some();
+                                    let reorder = e.drag(cx).reorders;
                                     let cursor = drop::drag_cursor(reorder, inside);
                                     if cx.active_drag_cursor_style() != Some(cursor) {
                                         cx.set_active_drag_cursor_style(cursor, window);
@@ -592,7 +592,7 @@ fn render_row(
     pressed: Hsla,
     menu_host: &Entity<MenuHost>,
     seen: &drop::Seen,
-    feedback: drop::Feedback,
+    feedback: &drop::Feedback,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
     let target = row.path.clone();
@@ -718,7 +718,7 @@ fn drag_row<E>(
     radius: f32,
     hover: Hsla,
     seen: &drop::Seen,
-    feedback: drop::Feedback,
+    feedback: &drop::Feedback,
     tk: &Tokens,
     cx: &mut Context<WorkspaceView>,
 ) -> E
@@ -729,7 +729,7 @@ where
     let mut el = el;
     if kind.is_target() {
         el = drop::drop_target(
-            el.on_prepaint(seen.record_row(kind, i)),
+            el.on_prepaint(seen.record_row(kind, i, path.clone())),
             Some((kind, path.clone())),
             cx,
         )
@@ -744,13 +744,13 @@ where
             }])
         });
     }
-    let index = match kind {
-        RowDrag::Bookmark(i) => Some(i),
-        RowDrag::Recent => None,
+    let reorders = match kind {
+        RowDrag::Bookmark => true,
+        RowDrag::Recent => false,
         _ => return el,
     };
-    let lands_here = index.is_some() && feedback.insert_at == index;
-    el.when(index.is_some() && feedback.dragged == index, |d| {
+    let lands_here = reorders && feedback.insert_at == Some(i);
+    el.when(reorders && feedback.dragged.as_ref() == Some(&path), |d| {
         d.opacity(0.5)
     })
     // `.user-bookmark.drop-target`: `box-shadow: 0 -2px 0 0 accent`,
@@ -774,7 +774,7 @@ where
                 ),
         )
     })
-    .on_drag(BookmarkDrag { path, index }, move |_, pointer, _, cx| {
+    .on_drag(BookmarkDrag { path, reorders }, move |_, pointer, _, cx| {
         let picture = crate::ui::pane::drag_ghost::GhostPicture {
             name: label.clone(),
             is_dir: true,

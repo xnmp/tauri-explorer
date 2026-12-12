@@ -8,7 +8,7 @@
 //! know are kept as they are.
 
 use crate::domain::thumbnails::ThumbnailSize;
-use explorer_platform::config_merge::ConfigChanges;
+use crate::model::shared_config::KeyedDocument;
 
 /// Folder → its override object.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -33,23 +33,6 @@ impl FolderViews {
         serde_json::to_string_pretty(&self.0).unwrap_or_else(|_| "{}".into())
     }
 
-    /// The per-key write of `folder`'s entry as it is here (#2093): only
-    /// that folder's key, so the other folders, and any another writer set
-    /// meanwhile, are kept. The whole document seeds a missing or blank file.
-    pub fn changes_for(&self, folder: &str) -> ConfigChanges {
-        let mut changes = ConfigChanges {
-            seed: Some(self.0.clone()),
-            ..ConfigChanges::default()
-        };
-        match self.0.get(folder) {
-            Some(entry) => {
-                changes.set.insert(folder.to_string(), entry.clone());
-            }
-            None => changes.remove.push(folder.to_string()),
-        }
-        changes
-    }
-
     /// The size `folder`'s tiles show at (`folderTileSize`): its override,
     /// or `global` when it has none or a malformed one.
     pub fn tile_size(&self, folder: &str, global: ThumbnailSize) -> ThumbnailSize {
@@ -71,6 +54,16 @@ impl FolderViews {
         if let serde_json::Value::Object(o) = entry {
             o.insert(TILE_SIZE.into(), size.as_str().into());
         }
+    }
+}
+
+impl KeyedDocument for FolderViews {
+    fn parse(text: &str) -> Self {
+        Self::parse(text)
+    }
+
+    fn object(&self) -> serde_json::Map<String, serde_json::Value> {
+        self.0.clone()
     }
 }
 
@@ -105,14 +98,17 @@ mod tests {
         );
     }
 
-    /// #2093: setting one folder's size sends only that folder, so another
-    /// writer's folder added since this shell read the file is kept, and
-    /// the folder's own fields this shell does not know stay.
+    /// #2093, #2130: setting one folder's size sends only that folder, so
+    /// another writer's folder added since this shell read the file is
+    /// kept, and the folder's own fields this shell does not know stay.
     #[test]
     fn a_size_change_is_a_per_folder_merge() {
-        let mut views = FolderViews::parse(r#"{"/a":{"thumbnailSize":"large","future":1}}"#);
+        use crate::model::shared_config::{changed_keys, changes_for_keys};
+        let before = FolderViews::parse(r#"{"/a":{"thumbnailSize":"large","future":1}}"#);
+        let mut views = before.clone();
         views.set_tile_size("/a", Small);
-        let changes = views.changes_for("/a");
+        let changed = changed_keys(&before.0, &views.0);
+        let changes = changes_for_keys(&views, &changed, &[]);
         let mut file = serde_json::json!({
             "/a": {"thumbnailSize": "large", "future": 1},
             "/other": {"thumbnailSize": "medium"}
@@ -128,11 +124,7 @@ mod tests {
                 "/other": {"thumbnailSize": "medium"}
             })
         );
-        assert_eq!(
-            changes.seed.map(serde_json::Value::Object),
-            Some(serde_json::json!({"/a": {"thumbnailSize": "small", "future": 1}})),
-            "a missing file is recreated whole"
-        );
+        assert_eq!(changes.seed, None, "deleting the file is a reset");
     }
 
     #[test]

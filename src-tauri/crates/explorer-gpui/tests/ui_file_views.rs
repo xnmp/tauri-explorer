@@ -3243,6 +3243,68 @@ fn an_external_folder_views_edit_applies_live(cx: &mut TestAppContext) {
     assert_eq!(tile_layout(cx, &fx), layout_at(cx, XLarge));
 }
 
+/// DEVSYNC-3 (`manualHiddenStore.reloadFromDisk`, #2130): another writer
+/// hiding a name in this pane's folder hides it here without a restart,
+/// while this window's unsaved change to another folder (refused while the
+/// file was broken) survives and is written; a folder removed elsewhere
+/// stays removed, and deleting the file is a reset.
+#[gpui_kit::test]
+fn an_external_manual_hidden_edit_applies_live_and_keeps_unsaved_folders(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 3, (1100., 700.), |_| {});
+    let file = fx.config.join("manual-hidden.json");
+    let root = s(&fx.root);
+    let hidden = |cx: &mut TestAppContext, folder: &str, name: &str| {
+        cx.read(|cx| AppState::get(cx).manual_hidden.is_hidden(folder, name))
+    };
+    let announce = |cx: &mut TestAppContext| {
+        assert_eq!(fx.config_watch.changed("manual-hidden.json"), 1);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        settle(cx, &fx);
+    };
+    let listed = |cx: &mut TestAppContext| rows(cx, &fx).contains(&s(&fx.root.join(name(1))));
+
+    fs::write(&file, serde_json::json!({ "/gone": ["old"] }).to_string()).unwrap();
+    announce(cx);
+    assert!(
+        hidden(cx, "/gone", "old"),
+        "another writer's folder applies"
+    );
+
+    // The file breaks; this window hides a name in `/mine`: refused, so
+    // unsaved, and the user's text is left alone.
+    fs::write(&file, "{broken").unwrap();
+    announce(cx);
+    assert!(hidden(cx, "/gone", "old"), "a broken file is not adopted");
+    cx.update(|cx| AppState::update_manual_hidden(cx, |m| m.hide("/mine", ["kept"])));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "{broken");
+
+    // Another writer fixes the file: hides a name in this pane's folder and
+    // drops `/gone`.
+    fs::write(&file, serde_json::json!({ &root: [name(1)] }).to_string()).unwrap();
+    assert!(listed(cx));
+    announce(cx);
+    assert!(!listed(cx), "the pane hides it without a restart");
+    assert!(hidden(cx, "/mine", "kept"), "the unsaved folder survives");
+    assert!(
+        !hidden(cx, "/gone", "old"),
+        "a removed folder stays removed"
+    );
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        serde_json::json!({ &root: [name(1)], "/mine": ["kept"] }),
+        "the unsaved folder is written with the other writer's"
+    );
+
+    fs::remove_file(&file).unwrap();
+    announce(cx);
+    assert!(listed(cx), "deleting the file is a reset");
+    assert!(!hidden(cx, "/mine", "kept"));
+    assert!(!file.exists(), "a read writes nothing");
+}
+
 // ── Listing revisions (`listing-revisions.spec`) ───────────────────────────
 
 fn status_texts(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {

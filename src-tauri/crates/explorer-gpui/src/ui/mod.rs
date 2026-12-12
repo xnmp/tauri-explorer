@@ -204,14 +204,16 @@ fn watch_settings(cx: &mut App) {
     let pending = AppState::get(cx).config_watcher.registration(&dir);
     let registration = AppState::spawn_registration(cx, pending);
     cx.spawn(async move |cx| {
-        // Landed (`watch_slot::landed`): settings, themes, layouts and folder
-        // views are read again, for an edit made while it registered.
+        // Landed (`watch_slot::landed`): settings, themes, layouts, folder
+        // views and hidden entries are read again, for an edit made while it
+        // registered.
         let landed = crate::ui::watch_slot::landed(registration, || {
             cx.update(|cx| {
                 AppState::reload_settings(cx);
                 AppState::reload_user_themes(cx);
                 AppState::reload_user_layouts(cx);
                 AppState::reload_folder_views(cx);
+                AppState::reload_manual_hidden(cx);
             })
         })
         .await;
@@ -237,6 +239,9 @@ fn watch_settings(cx: &mut App) {
             }
             if kinds.contains(&Reload::FolderViews) {
                 cx.update(AppState::reload_folder_views);
+            }
+            if kinds.contains(&Reload::ManualHidden) {
+                cx.update(AppState::reload_manual_hidden);
             }
         }
     })
@@ -732,16 +737,6 @@ pub fn run(launch: Launch) {
             state.wallpaper = file_actions::app_wallpaper();
             state.terminal = file_actions::app_terminal();
             state.recycle_bin = file_actions::app_recycle_bin();
-            state.manual_hidden_file = crate::model::store::Store::default_path()
-                .and_then(|p| p.parent().map(|d| d.join("manual-hidden.json")));
-            state.manual_hidden = std::sync::Arc::new(
-                state
-                    .manual_hidden_file
-                    .as_deref()
-                    .and_then(|p| std::fs::read_to_string(p).ok())
-                    .map(|json| crate::domain::manual_hidden::ManualHidden::parse(&json))
-                    .unwrap_or_default(),
-            );
             state.report_draft_file = crate::model::store::Store::default_path()
                 .and_then(|p| p.parent().map(|d| d.join("gpui-report-draft.json")));
             state.report =

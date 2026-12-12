@@ -823,7 +823,11 @@ fn folder_copy_reports_byte_progress_against_the_folder_total() {
     fs::write(source.join("nested/b.bin"), vec![2; 2 * 1_024 * 1_024]).unwrap();
     let total = 5 * 1_024 * 1_024;
 
-    let (outcome, events) = run_with(request(&[source], &destination), native(root.path()), vec![]);
+    let (outcome, events) = run_with(
+        request(&[source], &destination),
+        native(root.path()),
+        vec![],
+    );
 
     assert!(matches!(outcome.items[0], ItemOutcome::Succeeded { .. }));
     let progress: Vec<_> = events

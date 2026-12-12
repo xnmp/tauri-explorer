@@ -56,6 +56,9 @@ pub enum Reload {
     /// `folder-views.json`, shared with the WebView: re-read the per-folder
     /// overrides.
     FolderViews,
+    /// `manual-hidden.json`, shared with the WebView: re-read the manually
+    /// hidden entries.
+    ManualHidden,
     /// A file this shell does not read. The WebView's `bookmarks.json`
     /// and `ai-connections.json` have no reader here: bookmarks, recent folders and keybinding
     /// overrides live in this shell's own `gpui-state.json`, which only this
@@ -72,6 +75,7 @@ pub fn reload_for(name: &str) -> Reload {
         name if name.starts_with("layouts/") && name.ends_with(".css") => Reload::Layouts,
         "layouts" => Reload::Layouts,
         crate::ui::app_state::FOLDER_VIEWS_FILE => Reload::FolderViews,
+        crate::ui::app_state::MANUAL_HIDDEN_FILE => Reload::ManualHidden,
         _ => Reload::Ignored,
     }
 }
@@ -194,13 +198,14 @@ mod tests {
     use super::{reload_for, Reload};
 
     #[test]
-    fn settings_json_user_themes_layouts_and_folder_views_reload_and_nothing_else() {
+    fn settings_json_user_themes_layouts_folder_views_and_hidden_entries_reload_and_nothing_else() {
         assert_eq!(reload_for("settings.json"), Reload::Settings);
         assert_eq!(reload_for("themes/mine.css"), Reload::Themes);
         assert_eq!(reload_for("themes"), Reload::Themes);
         assert_eq!(reload_for("layouts/wide.css"), Reload::Layouts);
         assert_eq!(reload_for("layouts"), Reload::Layouts);
         assert_eq!(reload_for("folder-views.json"), Reload::FolderViews);
+        assert_eq!(reload_for("manual-hidden.json"), Reload::ManualHidden);
         for other in [
             "bookmarks.json",
             "ai-connections.json",

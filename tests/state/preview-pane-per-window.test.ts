@@ -7,6 +7,8 @@
  * starts from the last value written.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { CURRENT_SETTINGS_VERSION } from "$lib/domain/settings-migration";
+import { isConfigRead, readThrough } from "./config-read-through";
 import { applyConfigChanges, type ConfigChanges } from "$lib/domain/config-changes";
 
 const readConfigFileMock = vi.fn();
@@ -23,7 +25,8 @@ vi.mock("$lib/api/config", async (importOriginal) => {
   return {
     ...original,
     readConfigFile: (...args: unknown[]) => readConfigFileMock(...args),
-    mergeConfigFile: (filename: string, changes: ConfigChanges) => mergeConfigFileMock(filename, changes),
+    mergeConfigFile: async (filename: string, changes: ConfigChanges) =>
+      isConfigRead(changes) ? readThrough(await readConfigFileMock(filename)) : mergeConfigFileMock(filename, changes),
   };
 });
 
@@ -32,7 +35,11 @@ async function freshSettings() {
   return (await import("$lib/state/settings.svelte")).settingsStore;
 }
 
-const blob = (settings: Record<string, unknown>) => ({ ok: true, data: JSON.stringify(settings, null, 2) });
+// Stamped as this version writes it: reloads adopt the file as written (#2130).
+const blob = (settings: Record<string, unknown>) => ({
+  ok: true,
+  data: JSON.stringify({ settingsVersion: CURRENT_SETTINGS_VERSION, ...settings }, null, 2),
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

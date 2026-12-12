@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::navigation::ViewMode;
+use explorer_gpui::model::config_watch::ManualConfigWatcher;
 use explorer_gpui::model::mutations::TransferMode;
 use explorer_gpui::model::pane::PaneState;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -47,6 +48,16 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
 
 /// [`fixture`], with `configure` applied to the app state first.
 fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) -> Fixture {
+    fixture_at(cx, None, configure)
+}
+
+/// [`fixture_with`], keeping its config files (`settings.json`,
+/// `manual-hidden.json`, …) beside `store` when given.
+fn fixture_at(
+    cx: &mut TestAppContext,
+    store: Option<PathBuf>,
+    configure: impl FnOnce(&mut AppState),
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let root = fs::canonicalize(dir.path()).unwrap();
     fs::create_dir(root.join("alpha")).unwrap();
@@ -58,7 +69,7 @@ fn fixture_with(cx: &mut TestAppContext, configure: impl FnOnce(&mut AppState)) 
     let watcher = ManualWatcher::default();
     let launched: Arc<Mutex<Vec<PathBuf>>> = Arc::default();
     let (handle, ws) = cx.update(|cx| {
-        let mut state = AppState::new(None);
+        let mut state = AppState::new(store);
         // Deterministic: blocking work runs on the test scheduler.
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
@@ -1346,8 +1357,9 @@ fn set_as_desktop_background_goes_through_the_wallpaper_backend(cx: &mut TestApp
 fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
     let config = tempfile::tempdir().unwrap();
     let file = config.path().join("manual-hidden.json");
-    let target = file.clone();
-    let fx = fixture_with(cx, move |state| state.manual_hidden_file = Some(target));
+    let fx = fixture_at(cx, Some(config.path().join("gpui-state.json")), |state| {
+        state.config_watcher = Rc::new(ManualConfigWatcher::default());
+    });
     // The WebView hid something elsewhere since this shell started.
     fs::write(&file, r#"{"/elsewhere": ["kept"]}"#).unwrap();
     // Open, Open with…, ─, Cut, Copy, Copy Path, ─, Rename, Delete, Hide.
@@ -1398,8 +1410,9 @@ fn hide_and_unhide_follow_the_manual_hidden_file(cx: &mut TestAppContext) {
 fn a_broken_manual_hidden_file_is_never_overwritten(cx: &mut TestAppContext) {
     let config = tempfile::tempdir().unwrap();
     let file = config.path().join("manual-hidden.json");
-    let target = file.clone();
-    let fx = fixture_with(cx, move |state| state.manual_hidden_file = Some(target));
+    let fx = fixture_at(cx, Some(config.path().join("gpui-state.json")), |state| {
+        state.config_watcher = Rc::new(ManualConfigWatcher::default());
+    });
     fs::write(&file, "{broken").unwrap();
     menu_item(cx, &fx, "notes.txt", 9);
     settle(cx, &fx);

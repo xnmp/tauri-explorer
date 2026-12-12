@@ -7,8 +7,8 @@
  * hidden entries dimmed.
  */
 
-import { loadPersisted, savePersisted, writeConfigQueued } from "./persisted";
-import { readConfigFile } from "$lib/api/config";
+import { createKeyedConfigDocument } from "./keyed-config-document";
+import { loadPersisted } from "./persisted";
 import { toForwardSlashes } from "$lib/domain/path";
 
 const STORAGE_KEY = "explorer-manual-hidden";
@@ -32,25 +32,18 @@ function folderKey(folderPath: string): string {
 function createManualHiddenStore() {
   let raw = $state<HiddenMap>(loadPersisted(STORAGE_KEY, {}));
 
-  function save(): void {
-    savePersisted(STORAGE_KEY, raw);
-    writeConfigQueued(CONFIG_FILENAME, JSON.stringify(raw, null, 2));
-  }
+  // Other writers (windows, the native shell) change other folders of the
+  // same file, so saves are per-folder merges (#2130).
+  const configDoc = createKeyedConfigDocument<HiddenMap>({
+    file: CONFIG_FILENAME,
+    key: STORAGE_KEY,
+    get: () => raw,
+    set: (next) => (raw = next),
+  });
 
-  async function init(): Promise<void> {
-    try {
-      const result = await readConfigFile(CONFIG_FILENAME);
-      if (result.ok && result.data) {
-        const loaded = JSON.parse(result.data) as HiddenMap;
-        if (loaded && typeof loaded === "object" && !Array.isArray(loaded)) {
-          raw = loaded;
-          savePersisted(STORAGE_KEY, raw);
-        }
-      }
-    } catch {
-      // Fall through with localStorage state
-    }
-  }
+  /** Adopt manual-hidden.json as it is now (startup and the config watcher). */
+  const init = configDoc.reload;
+  const reloadFromDisk = configDoc.reload;
 
   function namesIn(folderPath: string): Set<string> {
     return new Set(raw[folderKey(folderPath)] ?? []);
@@ -65,8 +58,7 @@ function createManualHiddenStore() {
     const key = folderKey(folderPath);
     const existing = new Set(raw[key] ?? []);
     for (const n of names) existing.add(n);
-    raw = { ...raw, [key]: [...existing].sort() };
-    save();
+    configDoc.commit({ ...raw, [key]: [...existing].sort() });
   }
 
   function unhide(folderPath: string, names: string[]): void {
@@ -78,13 +70,13 @@ function createManualHiddenStore() {
     const updated = { ...raw };
     if (next.length === 0) delete updated[key];
     else updated[key] = next;
-    raw = updated;
-    save();
+    configDoc.commit(updated);
   }
 
   return {
     get state() { return raw; },
     init,
+    reloadFromDisk,
     namesIn,
     isHidden,
     hide,

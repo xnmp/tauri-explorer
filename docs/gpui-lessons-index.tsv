@@ -580,7 +580,7 @@ A:162	archive	tauri-p09o: Include recent/frecency paths in Ctrl+P search	inject 
 A:163	archive	tauri-jsn1.8: True window transparency on Linux (WebKitGTK) — BLOCKED	compositing mode ghosting; no blur	transparency,ghosting,hyprland,webkit	N/A-WEBVIEW	-	-	window-chrome
 A:164	archive	tauri-8gpm: New Window Inherits from Last Focused Window	child windows skip restore; use URL params	new window,wrong path,restored tabs	RULE	HONOURED-TESTED	ui_windows::session_restores_multiple_windows_and_child_windows_skip_restore	multi-window
 A:165	archive	tauri-vup6: UI Facelift - Premium Polish	CSS tokens only	polish,facelift,tokens	N/A-WEBVIEW	-	-	themes-zoom
-A:166	archive	tauri-jsn1 (EPIC): Advanced Theme Engine	CSS variables; canvas animation; asset scope	theme,transparency,animated background	N/A-WEBVIEW	-	-	themes
+A:166	archive	tauri-jsn1 (EPIC): Advanced Theme Engine	CSS variables; canvas animation; asset scope	theme,transparency,animated background,wallpaper	RULE	HONOURED-TESTED	ui_backdrop::no_frames_are_asked_for_under_reduced_motion_or_without_an_animation	themes
 A:167	archive	tauri-explorer-9djf: Architecture Improvements (Tech Debt)	hidden __cmd__ items; Svelte scoped CSS	refactor,submodule,scoped css	N/A-WEBVIEW	-	-	other
 A:168	archive	tauri-explorer-ryv1: New Todo Batch (March 2026)	skip conflict for same-dir copy; check_paths_exist prune	same dir copy,stale recent,deleted folder	RULE	HONOURED-TESTED	-	quick-open
 A:169	archive	tauri-explorer-ggbb: Ctrl+P Quick Open typing broken	Svelte $effect reading store caused reset loop	quick open,typing,reset,loop	N/A-WEBVIEW	-	-	quick-open

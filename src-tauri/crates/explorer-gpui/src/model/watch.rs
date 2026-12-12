@@ -6,7 +6,9 @@
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -99,7 +101,9 @@ pub fn repo_change_is_relevant(root: &Path, paths: &[PathBuf]) -> bool {
 /// the last guard to drop removes it. A directory is keyed by its canonical
 /// path: inotify keeps one watch per inode in an instance, so two spellings
 /// (a symlink and its target) registered apart would share one watch that
-/// only the last spelling hears and either's removal ends.
+/// only the last spelling hears and either's removal ends. The key is taken
+/// at registration: a symlink retargeted later keeps its old target's watch
+/// (a known limit, WATCH-1).
 ///
 /// Folder watches are the platform's direct [`Observation`], the one the
 /// WebView's `fs_watcher` uses, one per filesystem: one native watcher for
@@ -201,15 +205,49 @@ struct Shared {
 /// The process's one watch registry.
 fn shared() -> &'static Shared {
     static SHARED: OnceLock<Shared> = OnceLock::new();
-    SHARED.get_or_init(|| Shared {
-        devices: Mutex::default(),
-        listeners: Listeners::default(),
+    SHARED.get_or_init(|| {
+        #[cfg(target_os = "linux")]
+        follow_mounts();
+        Shared {
+            devices: Mutex::default(),
+            listeners: Listeners::default(),
+        }
     })
 }
 
+/// A filesystem mounted over a watched folder, or unmounted from under it,
+/// changes the directory its path names without an event `notify` reports
+/// (it drops `IN_UNMOUNT`), so on every change to the mount points (the
+/// platform's mount-table watch) each filesystem's observation registers
+/// its folders again where their paths now lead.
+#[cfg(target_os = "linux")]
+fn follow_mounts() {
+    use explorer_platform::files::linux_mount_watch::MountTableWatch;
+    let mount_points = |table: &str| -> Vec<String> {
+        let points = table.lines().filter_map(|line| line.split(' ').nth(4));
+        points.map(str::to_owned).collect()
+    };
+    drop(crate::model::platform::spawn(async move {
+        let mountinfo = Path::new("/proc/self/mountinfo");
+        match MountTableWatch::spawn(mountinfo, mount_points, || shared().remounted()) {
+            Ok(_watch) => std::future::pending::<()>().await,
+            Err(e) => log::warn!("mount-table watch did not start: {e}"),
+        }
+    }));
+}
+
 impl Shared {
+    /// Every filesystem's folders are registered again by its own worker.
+    fn remounted(&self) {
+        let devices: Vec<_> = lock(&self.devices).values().cloned().collect();
+        for device in devices {
+            device.remounted.store(true, Ordering::Release);
+            let _ = device.wake.send(());
+        }
+    }
+
     /// The filesystem `id`'s registrations, made (with its worker) on first
-    /// use and kept for the process.
+    /// use and kept until its worker finds it idle.
     fn device(&self, id: DeviceId) -> Arc<Device> {
         lock(&self.devices)
             .entry(id)
@@ -222,38 +260,44 @@ impl Shared {
     /// platform refuses a repository.
     fn watch(&self, kind: Kind, path: &Path) -> Option<(WatchGuard, Changes)> {
         let (path, id) = resolve(path)?;
-        let device = self.device(id);
-        let mut native = lock(&device.native);
-        let (tx, rx) = unbounded();
-        // Listening before registering: nothing the registration hears is lost.
-        lock(&self.listeners)
-            .entry((kind, id, path.clone()))
-            .or_default()
-            .push(tx.clone());
-        let listener = Listener(tx, device.wake.clone());
-        let registered = match kind {
-            // A folder's demand outlives a failed registration, as the
-            // WebView's browsing `observe` does: the observation retries and
-            // reports the folder changed once it watches it
-            // (`Notice::Restored`), so no read goes unheard.
-            Kind::Folder => {
-                if native.watched.insert(path.clone()) {
-                    if let Err(e) = native.folders.add(&path, true) {
-                        log::debug!("watch on {} will retry: {e}", path.display());
+        loop {
+            let device = self.device(id);
+            let mut native = lock(&device.native);
+            // Its worker retired it, idle, since the lookup: look up anew.
+            if native.retired {
+                continue;
+            }
+            let (tx, rx) = unbounded();
+            // Listening before registering: nothing the registration hears is lost.
+            lock(&self.listeners)
+                .entry((kind, id, path.clone()))
+                .or_default()
+                .push(tx.clone());
+            let listener = Listener(tx, device.wake.clone());
+            let registered = match kind {
+                // A folder's demand outlives a failed registration, as the
+                // WebView's browsing `observe` does: the observation retries and
+                // reports the folder changed once it watches it
+                // (`Notice::Restored`), so no read goes unheard.
+                Kind::Folder => {
+                    if native.watched.insert(path.clone()) {
+                        if let Err(e) = native.folders.add(&path, true) {
+                            log::debug!("watch on {} will retry: {e}", path.display());
+                        }
                     }
+                    true
                 }
-                true
-            }
-            Kind::Repo if native.repos.contains_key(&path) => true,
-            Kind::Repo => {
-                let (heard, key) = (self.listeners.clone(), (Kind::Repo, id, path.clone()));
-                follow(&path, move || announce(&heard, key.clone()))
-                    .map(|stop| native.repos.insert(path, stop))
-                    .is_some()
-            }
-        };
-        drop(native);
-        registered.then(|| (WatchGuard(Box::new(listener)), rx))
+                Kind::Repo if native.repos.contains_key(&path) => true,
+                Kind::Repo => {
+                    let (heard, key) = (self.listeners.clone(), (Kind::Repo, id, path.clone()));
+                    follow(&path, move || announce(&heard, key.clone()))
+                        .map(|stop| native.repos.insert(path, stop))
+                        .is_some()
+                }
+            };
+            drop(native);
+            return registered.then(|| (WatchGuard(Box::new(listener)), rx));
+        }
     }
 }
 
@@ -264,6 +308,8 @@ struct Native {
     /// The folders `folders` watches for a listener.
     watched: HashSet<PathBuf>,
     repos: HashMap<PathBuf, StopOnDrop>,
+    /// Out of the registry: it watched nothing and its worker ended.
+    retired: bool,
 }
 
 /// One filesystem's registrations and the worker that releases and
@@ -273,6 +319,8 @@ struct Device {
     native: Mutex<Native>,
     /// Wakes the worker: a guard dropped, or the observation needs recovery.
     wake: std::sync::mpsc::Sender<()>,
+    /// The mount table changed: register every folder again.
+    remounted: AtomicBool,
 }
 
 impl Device {
@@ -307,8 +355,10 @@ impl Device {
                 folders,
                 watched: HashSet::new(),
                 repos: HashMap::new(),
+                retired: false,
             }),
             wake,
+            remounted: AtomicBool::new(false),
         });
         let worker = device.clone();
         let started = std::thread::Builder::new()
@@ -326,7 +376,10 @@ impl Device {
                         None => {}
                     }
                     while woken.try_recv().is_ok() {}
-                    due = worker.settle(id, &listeners);
+                    match worker.settle(id, &listeners) {
+                        ControlFlow::Continue(next) => due = next,
+                        ControlFlow::Break(()) => return,
+                    }
                 }
             });
         if let Err(e) = started {
@@ -336,8 +389,9 @@ impl Device {
     }
 
     /// Drops the native registrations nobody listens to any more, and runs
-    /// the folder observation's due recovery; returns when more is due.
-    fn settle(&self, id: DeviceId, listeners: &Listeners) -> Option<Instant> {
+    /// the folder observation's due recovery; returns when more is due, or
+    /// breaks once the filesystem watches nothing, leaving the registry.
+    fn settle(&self, id: DeviceId, listeners: &Listeners) -> ControlFlow<(), Option<Instant>> {
         let mut native = lock(&self.native);
         // This filesystem's listeners come only under `native`, so none
         // appears meanwhile; one that goes meanwhile wakes the worker again.
@@ -353,6 +407,7 @@ impl Device {
             folders,
             watched,
             repos,
+            retired,
         } = &mut *native;
         watched.retain(|dir| {
             let keep = heard.contains(&(Kind::Folder, id, dir.clone()));
@@ -364,11 +419,20 @@ impl Device {
             keep
         });
         repos.retain(|root, _| heard.contains(&(Kind::Repo, id, root.clone())));
+        if watched.is_empty() && repos.is_empty() {
+            // Lock order `native` then `devices`, never the reverse.
+            *retired = true;
+            lock(&shared().devices).remove(&id);
+            return ControlFlow::Break(());
+        }
+        if self.remounted.swap(false, Ordering::AcqRel) {
+            let _ = folders.reset(watched.iter().cloned().collect());
+        }
         let now = Instant::now();
         if folders.next_work_at(now).is_some_and(|at| at <= now) {
             folders.maintain(now);
         }
-        folders.next_work_at(Instant::now())
+        ControlFlow::Continue(folders.next_work_at(Instant::now()))
     }
 }
 

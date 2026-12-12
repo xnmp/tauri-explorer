@@ -1,9 +1,9 @@
 //! WATCH-1: the production watcher's folder watches share one native
-//! watcher per process, so the OS watch budget (Linux allows 128 inotify
+//! watcher per filesystem, so the OS watch budget (Linux allows 128 inotify
 //! instances per user by default) does not limit how many folders the
-//! shell can watch. Its own test binary: the inotify instances and watches
-//! it counts in `/proc/self` are this file's alone, and its two tests take
-//! turns.
+//! shell can watch. Its own test binary: the inotify instances, watches and
+//! threads it counts in `/proc/self` are this file's alone, and its tests
+//! take turns.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -218,5 +218,125 @@ fn closing_a_symlink_view_keeps_the_real_folders_view_hearing() {
         &mut real_rx,
         &real,
         "the folder's view, after the symlink's closed",
+    );
+}
+
+/// This process's threads named `name`.
+#[cfg(target_os = "linux")]
+fn threads(name: &str) -> usize {
+    let tasks = std::fs::read_dir("/proc/self/task").unwrap().flatten();
+    tasks
+        .filter(|task| {
+            std::fs::read_to_string(task.path().join("comm")).is_ok_and(|comm| comm.trim() == name)
+        })
+        .count()
+}
+
+/// A filesystem's registry worker lasts only while it watches something:
+/// one per filesystem ever watched (every FUSE, NFS or USB mount gets a new
+/// device number) would accumulate for the process.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_filesystems_worker_ends_once_it_watches_nothing() {
+    let _serial = serial();
+    eventually("earlier tests' workers ending", || {
+        threads("dir-watch") == 0
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let view = NotifyWatcher.watch(dir.path()).expect("watch");
+    assert_eq!(threads("dir-watch"), 1, "one worker for the filesystem");
+    drop(view);
+    eventually("the worker ending with the last view", || {
+        threads("dir-watch") == 0
+    });
+    let (_view, mut rx) = NotifyWatcher.watch(dir.path()).expect("watch again");
+    heard(&mut rx, dir.path(), "a view on the filesystem watched anew");
+}
+
+/// Known limit (WATCH-1 row): a directory is keyed by its canonical path
+/// when registered, so a view on a symlink that is then retargeted
+/// (`ln -sfn b link`) keeps watching the old target, though its re-reads
+/// list the new one.
+#[cfg(unix)]
+#[test]
+#[ignore = "known limit: a retargeted symlink keeps its old target's watch"]
+fn a_view_on_a_retargeted_symlink_hears_its_new_target() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let (a, b) = (base.path().join("a"), base.path().join("b"));
+    std::fs::create_dir(&a).unwrap();
+    std::fs::create_dir(&b).unwrap();
+    let link = base.path().join("link");
+    std::os::unix::fs::symlink(&a, &link).unwrap();
+    let (_view, mut rx) = NotifyWatcher.watch(&link).expect("link");
+    heard(&mut rx, &link, "the view through the link");
+
+    let next = base.path().join("link.next");
+    std::os::unix::fs::symlink(&b, &next).unwrap();
+    std::fs::rename(&next, &link).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    while rx.try_recv().is_ok() {}
+    heard(&mut rx, &b, "the view, in the link's new target");
+}
+
+/// Mounts tmpfs over `dir`, or unmounts it: only inside a private user and
+/// mount namespace (see [`a_view_hears_a_filesystem_mounted_over_its_folder`]).
+#[cfg(target_os = "linux")]
+fn mount(args: &[&str], dir: &Path) {
+    let status = std::process::Command::new(args[0])
+        .args(&args[1..])
+        .arg(dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{args:?} {}", dir.display());
+}
+
+/// A filesystem mounted over a watched folder: the path now names the new
+/// filesystem's root, whose changes reach the view. Needs a private mount
+/// namespace, so it is ignored in a plain run; run it (no root needed) as
+/// `unshare -Urm <the watch_shared test binary> --ignored --test-threads=1 mounted`.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts: run inside `unshare -Urm`"]
+fn a_view_hears_a_filesystem_mounted_over_its_folder() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let dir = base.path().join("mnt");
+    std::fs::create_dir(&dir).unwrap();
+    let (view, mut rx) = NotifyWatcher.watch(&dir).expect("dir");
+    heard(&mut rx, &dir, "the view before the mount");
+    mount(&["mount", "-t", "tmpfs", "watch-test"], &dir);
+    std::thread::sleep(Duration::from_millis(800));
+    while rx.try_recv().is_ok() {}
+    heard(
+        &mut rx,
+        &dir,
+        "the view, on the filesystem mounted over its folder",
+    );
+    drop(view);
+    mount(&["umount"], &dir);
+}
+
+/// The watched folder is a mount point and is unmounted: the path names
+/// the directory underneath, whose changes reach the view. Run as
+/// [`a_view_hears_a_filesystem_mounted_over_its_folder`] says.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "mounts: run inside `unshare -Urm`"]
+fn a_view_hears_the_folder_under_an_unmounted_mount_point() {
+    let _serial = serial();
+    let base = tempfile::tempdir().unwrap();
+    let dir = base.path().join("mnt");
+    std::fs::create_dir(&dir).unwrap();
+    mount(&["mount", "-t", "tmpfs", "watch-test"], &dir);
+    let (_view, mut rx) = NotifyWatcher.watch(&dir).expect("dir");
+    heard(&mut rx, &dir, "the view on the mount");
+    mount(&["umount"], &dir);
+    std::thread::sleep(Duration::from_millis(800));
+    while rx.try_recv().is_ok() {}
+    heard(
+        &mut rx,
+        &dir,
+        "the view, on the folder under the unmounted mount point",
     );
 }

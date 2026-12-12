@@ -222,6 +222,7 @@ fn shared() -> &'static Shared {
 /// ([`Shared::remounted`]); no other folder hears anything.
 #[cfg(target_os = "linux")]
 fn follow_mounts() {
+    use explorer_platform::files::drives::decode_mountinfo_field;
     use explorer_platform::files::linux_mount_watch::MountTableWatch;
     // The last two projections: the watch projects a table and, if it
     // changed, notifies at once, on one task.
@@ -229,7 +230,9 @@ fn follow_mounts() {
     let projected = tables.clone();
     let mount_points = move |table: &str| -> Vec<PathBuf> {
         let fields = table.lines().filter_map(|line| line.split(' ').nth(4));
-        let points: Vec<PathBuf> = fields.map(unescape_mount_point).collect();
+        let points: Vec<PathBuf> = fields
+            .map(|field| PathBuf::from(decode_mountinfo_field(field)))
+            .collect();
         let mut tables = lock(&projected);
         tables.0 = std::mem::replace(&mut tables.1, points.clone());
         points
@@ -245,35 +248,6 @@ fn follow_mounts() {
             Err(e) => log::warn!("mount-table watch did not start: {e}"),
         }
     }));
-}
-
-/// A mountinfo path field: space, tab, newline and backslash are octal
-/// escapes (`\040`).
-#[cfg(target_os = "linux")]
-fn unescape_mount_point(field: &str) -> PathBuf {
-    use std::os::unix::ffi::OsStringExt as _;
-    let bytes = field.as_bytes();
-    let (mut out, mut i) = (Vec::with_capacity(bytes.len()), 0);
-    while i < bytes.len() {
-        let digits = bytes
-            .get(i + 1..i + 4)
-            .filter(|digits| bytes[i] == b'\\' && digits.iter().all(|d| (b'0'..=b'7').contains(d)));
-        match digits {
-            Some(digits) => {
-                out.push(
-                    digits
-                        .iter()
-                        .fold(0u8, |n, d| n.wrapping_mul(8) + (d - b'0')),
-                );
-                i += 4;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    PathBuf::from(std::ffi::OsString::from_vec(out))
 }
 
 /// The mount points mounted or unmounted between two tables, counted, so a
@@ -1023,11 +997,6 @@ mod tests {
         changed.sort();
         assert_eq!(changed, [p("/media/b c"), p("/mnt/a")]);
         assert!(super::changed_mount_points(&before, &before).is_empty());
-        assert_eq!(
-            super::unescape_mount_point(r"/media/b\040c"),
-            p("/media/b c")
-        );
-        assert_eq!(super::unescape_mount_point(r"/a\134b\0"), p(r"/a\b\0"));
     }
 
     #[test]

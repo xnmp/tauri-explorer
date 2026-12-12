@@ -158,6 +158,10 @@
             # `#!/usr/bin/env ...` shebangs were never patched to nix store
             # paths. Do that now that it's copied into a normal derivation.
             patchShebangs ./node_modules
+            # Newer nixpkgs cargo hooks force system C libraries; build the
+            # vendored copies these crates ship instead.
+            unset AWS_LC_SYS_USE_SYSTEM LIBGIT2_NO_VENDOR LIBSQLITE3_SYS_USE_PKG_CONFIG \
+              LIBSSH2_SYS_USE_PKG_CONFIG ZSTD_SYS_USE_PKG_CONFIG
             export HOME="$TMPDIR"
           '';
 

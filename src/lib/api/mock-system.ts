@@ -10,6 +10,7 @@ import { mockDrivesFixture } from "./mock-fixtures";
 import type { CommandHandler } from "./mock-dispatch";
 import { MOCK_REPO_ROOT } from "./mock-git-state";
 import { terminalCommands } from "./mock-terminal";
+import { mergeConfigText, type ConfigChanges } from "$lib/domain/config-changes";
 
 
 const mockSlowLoads: SlowLoadRecord[] = [];
@@ -314,6 +315,16 @@ export const systemCommands: Record<string, CommandHandler> = {
     const filename = args.filename as string;
     const data = args.data as string;
     mockConfigFiles[filename] = data;
+  },
+
+  // Mirrors the platform merge writer (#2093): only the sent keys change, and
+  // a file that is not a JSON object is refused rather than replaced.
+  merge_config_file: (args) => {
+    const filename = args.filename as string;
+    const result = mergeConfigText(mockConfigFiles[filename] ?? null, args.changes as ConfigChanges);
+    if (!result.ok) throw new Error(`Failed to write config file '${filename}': ${result.error}`);
+    if (result.text !== "") mockConfigFiles[filename] = result.text;
+    return result.text;
   },
 
   // App-data open history (#1525): shared by the page's windows and reloads.

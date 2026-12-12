@@ -23,9 +23,11 @@
   interface Props {
     explorer: ExplorerInstance;
     paneId: string;
+    alwaysShowAddressBar?: boolean;
   }
 
-  let { explorer, paneId }: Props = $props();
+  let { explorer, paneId, alwaysShowAddressBar = false }: Props = $props();
+  const showAddressBar = $derived(alwaysShowAddressBar || settingsStore.showAddressBar);
 
   const navigationTitles = $derived.by(() => {
     const backShortcut = getCommandShortcut("navigation.goBack");
@@ -172,7 +174,7 @@
   $effect(() => {
     // Wait for the child window's initial path before mounting the autocomplete
     // input: BreadcrumbAutocomplete deliberately captures its initial value.
-    if (!addressBarFocusRequested || !settingsStore.showAddressBar || !explorer.currentPath) return;
+    if (!addressBarFocusRequested || !showAddressBar || !explorer.currentPath) return;
     addressBarFocusRequested = false;
     tick().then(startPathEdit);
   });
@@ -269,9 +271,9 @@
 
 </script>
 
-{#if settingsStore.showAddressBar || explorer.showFilter}
-<div class="navigation-bar" data-region="toolbar" class:address-bar-hidden={!settingsStore.showAddressBar}>
-  {#if settingsStore.showAddressBar}
+{#if showAddressBar || explorer.showFilter}
+<div class="navigation-bar" data-region="toolbar" class:address-bar-hidden={!showAddressBar}>
+  {#if showAddressBar}
   <!-- Navigation controls next to address bar -->
   <div class="nav-controls">
     {#if settingsStore.navBarButtons.back}

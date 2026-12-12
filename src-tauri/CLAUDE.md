@@ -5,8 +5,8 @@ in `src/`, so rules for some of them live with their feature:
 
 | Module | Rules |
 | --- | --- |
-| `git.rs`, `git_*.rs` (here and in the platform crate), `github.rs`, `git_avatar.rs` | `src/lib/components/git-graph/CLAUDE.md` |
-| `search_cache.rs`, `search.rs` (both in the platform crate), `files/fs_watcher.rs`, `system.rs` (`open_recycle_bin`) | `src-tauri/src/files/CLAUDE.md` |
+| `git.rs`, `git_*.rs`, `github.rs` (here and in the platform crate) | `src/lib/components/git-graph/CLAUDE.md` |
+| `search_cache.rs`, `search.rs` (both in the platform crate), `files/fs_watcher.rs`, `files/recycle_bin.rs` (platform crate; `system::open_recycle_bin` forwards) | `src-tauri/src/files/CLAUDE.md` |
 | `renderer_owner.rs` | `src-tauri/src/renderer_owner/CLAUDE.md` |
 | `user_report.rs`, `user_report_github.rs` | `website/api/CLAUDE.md` |
 | `main.rs` (`processEntryMs`), startup logging | `e2e-tauri/CLAUDE.md` § Native qualification |
@@ -128,8 +128,8 @@ the same name keep only the Tauri commands, which forward to the platform
 functions of the same name. `git_pull` takes a phase sink closure instead of an
 IPC `Channel`; the app adapts its channel in `git_actions::phase_sink` and
 tests that adapter. The raw-name status test stays in the app because its
-oracle is the app's directory listing. `github.rs` and `git_avatar.rs` stay in
-the app (#2023 defers them). The Windows contract loop in `e2e-tauri.yml`
+oracle is the app's directory listing. `github.rs` and `git_avatar.rs`
+followed in #2089 (below). The Windows contract loop in `e2e-tauri.yml`
 filters `explorer-platform:git::tests::…`.
 
 The terminal PTY core, the update-channel policy and the Details-column
@@ -144,6 +144,11 @@ signed self-update (`self_update.rs`: `tauri-plugin-updater`,
 `release_process_resources` on the Windows exit path), `gather_install_facts`
 (it maps Tauri's `BundleType`), both commands, the `tauri.conf.json`
 endpoint-pin test, and passes its own `CARGO_PKG_VERSION` to the notice.
+
+The shared recent-files and folder-frecency history (`shared_history`, #2043)
+owns its database path too (#2123): `store::default_path` is
+`<data_local_dir>/tauri-explorer/history.sqlite`, so the app's two commands
+forward to `store::access_default` and any other shell opens the same file.
 
 Settings, config watch, reports and load diagnostics moved too (#2044):
 `config` (persistence, theme and layout listing), `config_watch` (watcher,
@@ -221,7 +226,7 @@ has `id()` and `name()` accessors.
 
 Additional GPUI shared seams moved too (#2079): `github_remote`
 (`parse_github_remote`, `selected_remote`, `remote_url`,
-`git_issues_url_for_root`; `src/github.rs` re-exports them), crop capture
+`git_issues_url_for_root`), crop capture
 and `SavePlan` execution in `files::image_crop` (behind `native-codecs`,
 keeping `SourceRevision` and `verify_source` ungated for recovery;
 `src/files/image_crop.rs` keeps `capture_image_crop`), the
@@ -229,6 +234,26 @@ keeping `SourceRevision` and `verify_source` ungated for recovery;
 in `plugin_job` wired into `start_nano_banana_job` and `start_upscale_job`
 (with the `cancel_image_job` Tauri command), and `nano_banana::redact_cli_stderr`
 redacting secrets, tokens and paths from Gemini CLI exit errors.
+
+The GitHub PR services and the avatar cache moved too (#2089): `github`
+(PR reads over GraphQL/REST with the TTL cache and its revision, failed-check
+listing and logs through `gh`, PR mutations with cross-window admission and
+`PrContext`) and `git_avatar` (resolution, validation, disk cache and the
+fetch semaphore). The app's `github.rs` and `git_avatar.rs` keep only the
+commands, which forward to the platform functions of the same name; the PR
+subprocess tests and their `gh` launcher moved to the platform's
+`test_support/`. Pull, fetch and remote-branch delete were already cancellable
+by any shell through `git_actions::cancel_git_network_operation` with a
+caller-chosen id; the blocking worker now owns that id's `TaskRegistration`,
+so a shell that drops the operation's future can still cancel the orphaned
+child, and the id is released when the work ends.
+
+The Recycle Bin launcher moved too (#2112): `files::recycle_bin::open_recycle_bin`
+(Linux FileManager1 `trash:///` with the definite-unavailability graphical
+file-manager fallback, the Windows/macOS shell launcher with scrubbed child
+env and background reaping) runs on the platform executor, and the app's
+`system::open_recycle_bin` command only forwards to it; the #660/#757 tests
+moved to the platform's `test_support/`.
 
 ## Crate and test layout
 
@@ -321,6 +346,20 @@ their coverage on registration rollback. The return/failure contracts live in
 `src-tauri/crates/explorer-platform/test_support/config_watch_cleanup_return_test.rs` (#938, ADR 0004).
 The app's `src-tauri/src/config_watch.rs` only starts the watcher and emits
 `config-file-changed`; `bun run test:config-watch` runs both crates' tests.
+
+## Config merge writes (`crates/explorer-platform/src/config_merge.rs`, #2093)
+
+`settings.json` and `plugin.<id>.json` are written per key by every shell:
+`config::merge_config_file` takes the directory's `.config-merge.lock` (orders
+the shells; compare-and-retry alone lost keys between writers starting within
+one fsync), re-reads the file, applies only the changed keys, and renames
+through the canonical symlink target after a byte compare-and-retry (catches
+editors and sync tools, which take no lock). Send the writer's whole document
+as `seed` (used only for a missing or blank file); without one, an existing
+empty file is refused. A file that is not a JSON object is refused, never
+replaced. Whole-file writes use `config::write_atomic_at` (temp beside
+the target, fsync, rename, directory fsync). Tests inject a concurrent edit
+through `config_merge::hooks::set_before_commit`.
 
 ## GTK drag receiver acknowledgement
 

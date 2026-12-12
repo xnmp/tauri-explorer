@@ -130,7 +130,7 @@ for (const dock of ["right", "top", "bottom"]) {
 }
 test("fullscreen video covers an open terminal's resize handle", async ({ page }) => {
   const player = await openVideo(page);
-  await page.keyboard.press("Alt+m"); await page.keyboard.press("t");
+  await page.keyboard.press("Control+Backquote");
   await expect(page.locator(".terminal-panel")).toBeVisible();
   const resize = await page.locator(".terminal-panel .resize-handle").boundingBox();
   expect(resize).not.toBeNull();

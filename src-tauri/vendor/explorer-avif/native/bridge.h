@@ -26,6 +26,7 @@ typedef struct {
 } ExplorerAvifOutput;
 
 int explorer_avif_crop(const uint8_t * bytes, size_t size, const ExplorerAvifRect * crop, ExplorerAvifOutput * output);
+int explorer_avif_probe(const uint8_t * bytes, size_t size, ExplorerAvifOutput * output);
 int explorer_avif_decode_frame(const uint8_t * bytes, size_t size, uint32_t index, ExplorerAvifOutput * output);
 int explorer_avif_tone_map_frame(const uint8_t * bytes, size_t size, float headroom, ExplorerAvifOutput * output);
 void explorer_avif_free(ExplorerAvifOutput * output);

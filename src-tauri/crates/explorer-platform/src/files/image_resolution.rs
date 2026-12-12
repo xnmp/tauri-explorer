@@ -18,9 +18,13 @@ pub struct ImageResolution {
 // Bound metadata IO across all windows, and bound malformed/huge header input.
 static READ_SLOTS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(4)));
 const MAX_HEADER_BYTES: u64 = 1024 * 1024;
+/// An AVIF's item boxes may follow its media data, so its container is parsed
+/// from the whole file, which must not exceed this.
+#[cfg(feature = "native-codecs")]
+const MAX_AVIF_BYTES: u64 = 64 * 1024 * 1024;
 
 /// The width and height an image file's header declares, or `None` when the
-/// path is not a readable PNG, JPEG, GIF, WebP or BMP file.
+/// path is not a readable PNG, JPEG, GIF, WebP, BMP or AVIF file.
 pub async fn get_image_resolution(path: String) -> Option<ImageResolution> {
     let permit = Arc::clone(&READ_SLOTS).acquire_owned().await.ok()?;
     crate::executor::spawn_blocking(move || {
@@ -37,6 +41,10 @@ pub async fn get_image_resolution(path: String) -> Option<ImageResolution> {
             .take(MAX_HEADER_BYTES)
             .read_to_end(&mut bytes)
             .ok()?;
+        #[cfg(feature = "native-codecs")]
+        if explorer_avif::is_avif(&bytes) {
+            return avif_resolution(&path, metadata.len(), bytes);
+        }
         let reader = image::ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
             .ok()?;
@@ -58,6 +66,28 @@ pub async fn get_image_resolution(path: String) -> Option<ImageResolution> {
     .await
     .ok()
     .flatten()
+}
+
+/// An AVIF's displayed size, by parsing its container without decoding a
+/// frame (#2107): the clean aperture applied and the axes swapped by a 90/270
+/// degree rotation, as the Preview pane's rendition and the webview show it.
+#[cfg(feature = "native-codecs")]
+fn avif_resolution(
+    path: &std::path::Path,
+    file_len: u64,
+    mut bytes: Vec<u8>,
+) -> Option<ImageResolution> {
+    if file_len > MAX_AVIF_BYTES {
+        return None;
+    }
+    if file_len > bytes.len() as u64 {
+        bytes = std::fs::read(path).ok()?;
+    }
+    let metadata = explorer_avif::probe(&bytes).ok()?;
+    (metadata.width > 0 && metadata.height > 0).then_some(ImageResolution {
+        width: metadata.width,
+        height: metadata.height,
+    })
 }
 
 #[cfg(test)]

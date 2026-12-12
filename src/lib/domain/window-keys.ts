@@ -37,9 +37,10 @@ function letterOf(event: Pick<KeyboardEvent, "key" | "code">): string | undefine
  * Cmd (Windows AltGr types characters), IME composition, its editing keys and
  * anything it already handled.
  *
- * Trade-off: on macOS, bound Ctrl keys such as Ctrl+T/N/P/W run their command
- * instead of the emacs-style text bindings (Ctrl+A/E/K remain as long as they
- * are unbound or editing letters). */
+ * Trade-off: on macOS, bound Ctrl keys such as Ctrl+T/N/P/W/B/R run their
+ * command instead of the emacs-style text bindings, and the Ctrl+K chord
+ * prefix (VSCode's, #2104) replaces kill-line. Ctrl+A/E remain while they are
+ * unbound or editing letters. */
 export function isWindowShortcutInField(event: WindowKey): boolean {
   if (event.defaultPrevented || isComposingKey(event)) return false;
   if (!event.ctrlKey && !event.metaKey) return false;

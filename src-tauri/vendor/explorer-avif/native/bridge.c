@@ -144,11 +144,12 @@ cleanup:
     return ok;
 }
 
-static void metadata(const avifDecoder * decoder, const avifRGBImage * rgb, ExplorerAvifOutput * output)
+static void metadata_sized(const avifDecoder * decoder, uint32_t width, uint32_t height, uint32_t depth,
+                           ExplorerAvifOutput * output)
 {
-    output->metadata.width = rgb->width;
-    output->metadata.height = rgb->height;
-    output->metadata.depth = rgb->depth;
+    output->metadata.width = width;
+    output->metadata.height = height;
+    output->metadata.depth = depth;
     output->metadata.frame_count = (uint32_t)decoder->imageCount;
     output->metadata.repetitions = decoder->repetitionCount;
     output->metadata.timescale = decoder->timescale;
@@ -182,6 +183,28 @@ static void metadata(const avifDecoder * decoder, const avifRGBImage * rgb, Expl
         *p++ = gain->altDepth; *p++ = gain->altPlaneCount;
         *p++ = gain->altCLLI.maxCLL; *p++ = gain->altCLLI.maxPALL;
     }
+}
+
+static void metadata(const avifDecoder * decoder, const avifRGBImage * rgb, ExplorerAvifOutput * output)
+{
+    metadata_sized(decoder, rgb->width, rgb->height, rgb->depth, output);
+}
+
+// Parse only: no frame is decoded. Width and height are the presented size
+// (clean aperture applied, swapped by a 90/270 degree rotation) that
+// decode_frame would return; depth is the coded sample depth.
+int explorer_avif_probe(const uint8_t * bytes, size_t size, ExplorerAvifOutput * output)
+{
+    avifDecoder * decoder = open_decoder(bytes, size, output);
+    if (!decoder) return 0;
+    avifCropRect aperture;
+    uint32_t width, height;
+    uint8_t angle;
+    int mirror;
+    const int ok = geometry(decoder->image, &aperture, &width, &height, &angle, &mirror, output);
+    if (ok) metadata_sized(decoder, width, height, decoder->image->depth, output);
+    avifDecoderDestroy(decoder);
+    return ok;
 }
 
 int explorer_avif_decode_frame(const uint8_t * bytes, size_t size, uint32_t index, ExplorerAvifOutput * output)

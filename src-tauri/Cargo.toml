@@ -3,7 +3,7 @@ members = [".", "crates/explorer-core", "crates/explorer-platform"]
 
 [package]
 name = "tauri-explorer"
-version = "0.37.5"
+version = "0.38.0"
 description = "A keyboard-first file manager: fuzzy quick-open, ripgrep content search, a command palette for every action"
 authors = ["xnmp"]
 license = "MIT"
@@ -75,7 +75,6 @@ percent-encoding = "2.3"
 sha2 = "0.11"
 base64 = "0.23"
 hex = "0.4"
-md5 = "0.8"
 getrandom = "0.4"
 bytes = "1"
 futures-util = "0.3"
@@ -123,9 +122,6 @@ avif = ["image/avif-native"]
 # zbus/url: xdg-desktop-portal FileChooser backend (system file picker).
 # Pure-Rust (zbus) + no system deps, so safe to build everywhere Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
-gio = "0.22"
-# GDesktopAppInfo moved out of gio in gtk-rs 0.22.
-gio-unix = "0.22"
 linux-raw-sys = { version = "0.12.1", default-features = false, features = ["general", "no_std"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 webkit2gtk = { version = "2.0", features = ["v2_20"] }

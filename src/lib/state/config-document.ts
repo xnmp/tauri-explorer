@@ -2,7 +2,8 @@
  * A JSON config file mirrored into a localStorage cache: first-load with
  * migration, external-edit reload, and write-through.
  *
- * bookmarks.json and folder-views.json share this lifecycle. The document owns
+ * bookmarks.json uses this lifecycle (folder-views.json moved to per-folder
+ * merges, `keyed-config-document.ts`, #2130). The document owns
  * no value; the store keeps its rune state and hands accessors in, so reactivity
  * stays in the store. Everything that legitimately differs between files
  * (what shape is acceptable on first load vs. on reload, what counts as data

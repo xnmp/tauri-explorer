@@ -19,7 +19,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 const reloadSettings = vi.fn(async () => "unchanged");
 vi.mock("$lib/state/settings.svelte", () => ({
-  settingsStore: { reloadFromDisk: reloadSettings },
+  settingsStore: { reloadFromDisk: reloadSettings, onExternalChange: () => () => {} },
 }));
 vi.mock("$lib/state/bookmarks.svelte", () => ({ bookmarksStore: { reloadFromDisk: vi.fn() } }));
 vi.mock("$lib/state/folder-views.svelte", () => ({

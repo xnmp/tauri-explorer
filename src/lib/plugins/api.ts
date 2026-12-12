@@ -38,8 +38,7 @@ export type { DetailColumnMenuItem } from "./detail-column-menu-registry.svelte"
 import type { PluginJobs } from "./plugin-jobs-api";
 export type { JobCost, JobReveal, PluginJobs } from "./plugin-jobs-api";
 import { toastStore, type ToastType } from "$lib/state/toast.svelte";
-import { readConfigFile } from "$lib/api/config";
-import { writeConfigQueued } from "$lib/state/persisted";
+import { createPluginStorage, type PluginStorage } from "./plugin-storage";
 import { windowTabsManager } from "$lib/state/window-tabs.svelte";
 import { dialogStore } from "$lib/state/dialogs.svelte";
 import type { FileEntry } from "$lib/domain/file";
@@ -140,14 +139,7 @@ export interface SettingsSectionDescriptor {
 
 // ----- Storage -----
 
-/** Plugin-scoped JSON storage, persisted as `plugin.<id>.json`. */
-export interface PluginStorage {
-  get(): Promise<Record<string, unknown>>;
-  set(value: Record<string, unknown>): Promise<void>;
-  /** Acknowledged saves reject when native persistence fails. */
-  setChecked?(value: Record<string, unknown>): Promise<void>;
-  subscribe?(listener: (value: Record<string,unknown>)=>void): ()=>void;
-}
+export type { PluginStorage } from "./plugin-storage";
 
 export interface PluginToast {
   show(message: string, variant?: ToastType): void;
@@ -349,41 +341,6 @@ export interface Plugin {
   enabledByDefault?: boolean;
   activate(ctx: PluginContext): void | Promise<void>;
   deactivate?(): void;
-}
-
-/** Plugin-scoped storage backed by `plugin.<id>.json` via the config commands. */
-export function createPluginStorage(pluginId: string): PluginStorage {
-  const filename = `plugin.${pluginId}.json`;
-  const listeners = new Set<(value:Record<string,unknown>)=>void>();
-  let revision = 0;
-  function notify(value: Record<string,unknown>) { for(const listener of listeners) { try { listener(structuredClone(value)); } catch(error) { console.error("[plugins] storage subscriber failed",error); } } }
-  return {
-    async get(): Promise<Record<string, unknown>> {
-      const result = await readConfigFile(filename);
-      if (result.ok && result.data) {
-        try {
-          const parsed = JSON.parse(result.data);
-          if (parsed && typeof parsed === "object") return parsed as Record<string, unknown>;
-        } catch {
-          // Corrupt file — treat as empty.
-        }
-      }
-      return {};
-    },
-    async set(value: Record<string, unknown>): Promise<void> {
-      const current = ++revision;
-      const snapshot = JSON.stringify(value, null, 2);
-      await writeConfigQueued(filename, snapshot);
-      if (current === revision) notify(JSON.parse(snapshot));
-    },
-    async setChecked(value: Record<string, unknown>): Promise<void> {
-      const current = ++revision;
-      const snapshot = JSON.stringify(value, null, 2);
-      await writeConfigQueued(filename, snapshot, filename, true);
-      if (current === revision) notify(JSON.parse(snapshot));
-    },
-    subscribe(listener) { listeners.add(listener); return ()=>listeners.delete(listener); },
-  };
 }
 
 /**

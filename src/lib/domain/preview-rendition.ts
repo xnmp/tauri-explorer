@@ -58,10 +58,12 @@ export function renditionMaxEdge(surface: PreviewSurface): number {
 
 /**
  * Extensions the backend can make a rendition for (mirrors
- * `RENDITION_EXTENSIONS` in `thumbnails/preview_rendition.rs`). GIF, SVG,
- * AVIF and the rest are always their own original.
+ * `RENDITION_EXTENSIONS` in `thumbnails/preview_rendition.rs`). GIF, SVG and
+ * the rest are always their own original. A still AVIF always gets one, from
+ * the decoder its thumbnail uses, because the webview may not decode AVIF and
+ * the backend's full-frame fallback is capped (#2107).
  */
-const RENDITION_EXTENSIONS: ReadonlySet<string> = new Set(["jpg", "jpeg", "png", "webp", "bmp"]);
+const RENDITION_EXTENSIONS: ReadonlySet<string> = new Set(["jpg", "jpeg", "png", "webp", "bmp", "avif"]);
 
 /**
  * Whether asking the backend for a rendition of `path` can ever pay off. Other

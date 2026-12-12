@@ -1,14 +1,21 @@
 import { describe, it, expect, vi } from "vitest";
+import type { ConfigChanges } from "$lib/domain/config-changes";
 
-// Avoid the localStorage/config-file side effects; we only test key handling.
-vi.mock("$lib/state/persisted", () => ({
-  loadPersisted: () => ({}),
-  savePersisted: vi.fn(),
-  writeConfigQueued: vi.fn(),
-}));
-vi.mock("$lib/api/config", () => ({
-  readConfigFile: vi.fn().mockResolvedValue({ ok: false }),
-}));
+// Avoid the config-file side effects; we only test key handling. Merge
+// writes (#2130) are tested in folder-views-merge-writes.test.ts.
+vi.mock("$lib/api/config", async () => {
+  const { mergeConfigText } = await import("$lib/domain/config-changes");
+  let file: string | null = null;
+  return {
+    readConfigFile: vi.fn().mockResolvedValue({ ok: false }),
+    mergeConfigFile: vi.fn(async (_name: string, changes: ConfigChanges) => {
+      const merged = mergeConfigText(file, changes);
+      if (!merged.ok) return { ok: false, error: merged.error };
+      file = merged.text;
+      return { ok: true, data: merged.text };
+    }),
+  };
+});
 
 import { manualHiddenStore } from "$lib/state/manual-hidden.svelte";
 

@@ -57,10 +57,13 @@ hex = "0.4"
 dunce = "1"
 portable-pty = "0.9"
 base64 = "0.23"
+# Gravatar hashes for opted-in author avatars (git_avatar).
+md5 = "0.8"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "7"
 rayon = "1"
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "process"] }
+# 1.54: AsyncFd::register_with_interest (#2096).
+tokio = { version = "1.54", features = ["rt", "rt-multi-thread", "sync", "time", "macros", "net", "process"] }
 # Platform trash: macOS Trash, Windows Recycle Bin (files::trash, trash_inventory).
 trash = "5"
 # Config autoreload (config_watch) and recursive search-cache coverage
@@ -127,6 +130,11 @@ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # tests through `test-support` (clipboard/linux/test_compositor.rs).
 wayland-server = { version = "0.31", optional = true }
 
+# Private XDG homes before main for the unit-test process (test_sandbox.rs,
+# #2114); only Linux trashes through those variables.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ctor = "1"
+
 # An in-process test compositor for that owner (this crate's own tests).
 [target.'cfg(all(not(windows), not(target_os = "macos")))'.dev-dependencies]
 wayland-server = "0.31"
@@ -166,3 +174,5 @@ plist = "1.8"
 tokio = { version = "1", features = ["macros", "time"] }
 proptest = "1.11"
 tempfile = "3"
+# A bound, never-listening loopback socket: a port that stays refused (#2067).
+socket2 = "0.6"

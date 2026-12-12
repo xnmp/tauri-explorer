@@ -69,7 +69,13 @@ impl MountTableWatch {
         P: Fn(&str) -> T + Send + 'static,
         N: Fn() + Send + 'static,
     {
-        let fd = AsyncFd::with_interest(File::open(mountinfo)?, Interest::PRIORITY)?;
+        // SAFETY: the `File` is owned by the `AsyncFd` and never closed or
+        // replaced while registered, so its raw fd stays valid and refers to
+        // the same open file description until the `AsyncFd` drops it
+        // (`register_with_interest`'s contract; tokio#8587 deprecated the
+        // safe `with_interest`, #2096).
+        let fd =
+            unsafe { AsyncFd::register_with_interest(File::open(mountinfo)?, Interest::PRIORITY)? };
         let mut state = Derived::new(project(&read(fd.get_ref())?));
         Ok(Self(tokio::spawn(async move {
             loop {

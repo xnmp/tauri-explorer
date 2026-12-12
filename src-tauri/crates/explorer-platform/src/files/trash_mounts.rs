@@ -21,6 +21,8 @@ pub struct Mount {
 /// read-only virtual listing of backend mounts, and each backend directory is
 /// a different remote service, so no Freedesktop trash can exist for it (#1508).
 const GVFS_FUSE: &[u8] = b"fuse.gvfsd-fuse";
+/// `rclone mount` (Google Drive and other cloud remotes, #2109).
+const RCLONE_FUSE: &[u8] = b"fuse.rclone";
 
 impl Mount {
     /// Whether this mount can never hold a Freedesktop trash. GVfs reports
@@ -36,6 +38,15 @@ impl Mount {
     /// proves no object identity there (#1508).
     pub fn is_gvfs_fuse(&self) -> bool {
         self.filesystem.as_bytes() == GVFS_FUSE
+    }
+
+    /// A remote-storage FUSE mount where a staging capture proves no object
+    /// identity: GVfs (above) and rclone (#2109). rclone's VFS numbers inodes
+    /// per in-memory node, turns every folder creation and rename into a
+    /// remote call, and reports every directory with its fixed `--dir-perms`
+    /// (0755 by default), so a fresh staging folder can never look private.
+    pub fn is_remote_fuse(&self) -> bool {
+        self.is_gvfs_fuse() || self.filesystem.as_bytes() == RCLONE_FUSE
     }
 }
 

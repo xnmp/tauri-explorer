@@ -3,8 +3,8 @@
 //! Settings are a plain JSON file and user themes are plain CSS, so people
 //! edit them directly — with an editor, `sed`, or a dotfile manager. Before
 //! this module those edits only took effect on the next launch. Now a change
-//! to `settings.json`, `bookmarks.json`, `folder-views.json`, or user theme
-//! CSS is reported to the shell, which emits `config-file-changed` to every
+//! to `settings.json`, `bookmarks.json`, `folder-views.json`,
+//! `manual-hidden.json` (#2130), or user theme CSS is reported to the shell, which emits `config-file-changed` to every
 //! window; each re-reads the file and applies it live. The Tauri app keeps
 //! only that emission and its startup call (`src-tauri/src/config_watch.rs`,
 //! #2044).
@@ -43,6 +43,16 @@ const WATCH_PLAN_REFRESH_INTERVAL: Duration = Duration::from_secs(2);
 const SETTINGS_FILE: &str = "settings.json";
 const BOOKMARKS_FILE: &str = "bookmarks.json";
 const FOLDER_VIEWS_FILE: &str = "folder-views.json";
+/// Per-folder manually hidden entries. Another window or the native shell
+/// changes other folders' lists; the WebView re-reads them (#2130).
+const MANUAL_HIDDEN_FILE: &str = "manual-hidden.json";
+/// The JSON config files reported by name, also when symlinked elsewhere.
+const WATCHED_JSON_FILES: [&str; 4] = [
+    SETTINGS_FILE,
+    BOOKMARKS_FILE,
+    FOLDER_VIEWS_FILE,
+    MANUAL_HIDDEN_FILE,
+];
 pub const AI_CONNECTIONS_FILE: &str = "ai-connections.json";
 /// User theme CSS lives one level down, in `<config>/themes/`.
 const THEMES_DIR: &str = "themes";
@@ -160,7 +170,7 @@ impl WatchPlan {
 fn config_watch_plan(config_dir: &Path) -> WatchPlan {
     let mut external_roots = Vec::new();
     let mut external_files = HashMap::new();
-    for filename in [SETTINGS_FILE, BOOKMARKS_FILE, FOLDER_VIEWS_FILE] {
+    for filename in WATCHED_JSON_FILES {
         let configured = config_dir.join(filename);
         let Ok(target) = std::fs::canonicalize(&configured) else {
             continue;
@@ -485,12 +495,7 @@ pub fn watched_config_name(config_dir: &Path, changed: &Path) -> Option<String> 
         .collect::<Option<Vec<_>>>()?;
 
     match parts.as_slice() {
-        [name]
-            if *name == SETTINGS_FILE
-                || *name == BOOKMARKS_FILE
-                || *name == FOLDER_VIEWS_FILE
-                || *name == AI_CONNECTIONS_FILE =>
-        {
+        [name] if WATCHED_JSON_FILES.contains(name) || *name == AI_CONNECTIONS_FILE => {
             Some((*name).to_string())
         }
         [dir, css] if CSS_DIRS.contains(dir) && css.ends_with(".css") => {
@@ -498,7 +503,7 @@ pub fn watched_config_name(config_dir: &Path, changed: &Path) -> Option<String> 
         }
         _ => {
             let changed = std::fs::canonicalize(changed).ok()?;
-            for filename in [SETTINGS_FILE, BOOKMARKS_FILE, FOLDER_VIEWS_FILE] {
+            for filename in WATCHED_JSON_FILES {
                 if std::fs::canonicalize(config_dir.join(filename))
                     .ok()
                     .as_ref()
@@ -1284,6 +1289,10 @@ mod tests {
         assert_eq!(
             watched_config_name(dir, &dir.join("folder-views.json")),
             Some("folder-views.json".to_string())
+        );
+        assert_eq!(
+            watched_config_name(dir, &dir.join("manual-hidden.json")),
+            Some("manual-hidden.json".to_string())
         );
     }
 

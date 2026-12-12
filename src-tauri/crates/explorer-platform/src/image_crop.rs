@@ -313,50 +313,18 @@ pub fn avif_preview(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
         10 | 12 | 16 => png::BitDepth::Sixteen,
         _ => return Err(failure("Unsupported AVIF preview sample depth")),
     };
-    let mut output = Encoded::default();
-    let mut info = png::Info::with_size(metadata.width, metadata.height);
-    info.color_type = png::ColorType::Rgba;
-    info.bit_depth = depth;
-    if frame.icc_profile.is_empty() {
-        // PNG 3 gives cICP precedence over iCCP. As in libavif's own PNG
-        // converter, an authoritative ICC profile must be emitted alone.
-        info.coding_independent_code_points = Some(png::CodingIndependentCodePoints {
-            color_primaries: u8::try_from(metadata.color_primaries).map_err(failure)?,
-            transfer_function: u8::try_from(metadata.transfer_function).map_err(failure)?,
-            matrix_coefficients: 0,
-            is_video_full_range_image: true,
-        });
-    } else {
-        info.icc_profile = Some(std::borrow::Cow::Borrowed(&frame.icc_profile));
-    }
-    if metadata.max_cll != 0 || metadata.max_pall != 0 {
-        info.content_light_level = Some(png::ContentLightLevelInfo {
-            max_content_light_level: metadata.max_cll * 10_000,
-            max_frame_average_light_level: metadata.max_pall * 10_000,
-        });
-    }
-    let color_metadata = png_crop::ColorMetadata::from(&info);
-    let mut encoder = png::Encoder::with_info(&mut output, info).map_err(failure)?;
-    if frame.icc_profile.is_empty()
-        && metadata.color_primaries == 1
-        && metadata.transfer_function == 13
-    {
-        // Older PNG decoders also understand the exact sRGB case.
-        encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric);
-        encoder.set_source_gamma(png::ScaledFloat::from_scaled(45_455));
-        encoder.set_source_chromaticities(png::SourceChromaticities::new(
-            (0.3127, 0.3290),
-            (0.64, 0.33),
-            (0.30, 0.60),
-            (0.15, 0.06),
-        ));
-    }
-    let mut writer = encoder.write_header().map_err(failure)?;
-    png_crop::color_chunks(&color_metadata, &mut writer)?;
-    let mut stream = writer.stream_writer().map_err(failure)?;
-    if depth == png::BitDepth::Eight {
-        stream.write_all(&frame.pixels)?;
-    } else {
+    let format = AvifPng {
+        width: metadata.width,
+        height: metadata.height,
+        color_type: png::ColorType::Rgba,
+        bit_depth: depth,
+        compression: None,
+    };
+    encode_avif_png(&format, &metadata, &frame.icc_profile, |stream| {
+        if depth == png::BitDepth::Eight {
+            stream.write_all(&frame.pixels)?;
+            return Ok(());
+        }
         // PNG samples use network byte order and the full 16-bit range.
         // Scale 10/12-bit native samples before serializing each bounded row.
         let maximum = (1u32 << metadata.depth) - 1;
@@ -372,7 +340,83 @@ pub fn avif_preview(bytes: &[u8]) -> Result<Vec<u8>, AppError> {
                 .collect();
             stream.write_all(&scaled)?;
         }
+        Ok(())
+    })
+}
+
+/// Whether an AVIF's CICP colour signalling is sRGB or unspecified, so pixels
+/// written without any colour tag display as the source does. Without an ICC
+/// profile, anything else (Display P3, BT.2020, PQ/HLG HDR, BT.709 transfer)
+/// must travel as a PNG cICP chunk ([`encode_avif_png`]) or be lost (#2107).
+pub(crate) fn avif_cicp_is_srgb(metadata: &explorer_avif::Metadata) -> bool {
+    // 0 is reserved and 2 unspecified: libavif reports either when neither the
+    // container nor the AV1 sequence header says more; both mean sRGB to webviews.
+    matches!(metadata.color_primaries, 0..=2) && matches!(metadata.transfer_function, 0 | 2 | 13)
+}
+
+/// Pixel layout of a PNG written by [`encode_avif_png`].
+pub(crate) struct AvifPng {
+    pub width: u32,
+    pub height: u32,
+    pub color_type: png::ColorType,
+    pub bit_depth: png::BitDepth,
+    /// None keeps the encoder's defaults.
+    pub compression: Option<png::Compression>,
+}
+
+/// Writes decoded AVIF RGB(A) pixels as a PNG that keeps the source's colour
+/// signalling: its ICC profile when it has one, otherwise its CICP as a cICP
+/// chunk (plus sRGB/gAMA/cHRM for exact sRGB), and its CLLI. `write_pixels`
+/// streams the image data in PNG order (16-bit samples big-endian). Shared by
+/// the crop surface's first-frame preview and the Preview pane's rendition.
+pub(crate) fn encode_avif_png(
+    format: &AvifPng,
+    metadata: &explorer_avif::Metadata,
+    icc_profile: &[u8],
+    write_pixels: impl FnOnce(&mut dyn Write) -> Result<(), AppError>,
+) -> Result<Vec<u8>, AppError> {
+    let mut output = Encoded::default();
+    let mut info = png::Info::with_size(format.width, format.height);
+    info.color_type = format.color_type;
+    info.bit_depth = format.bit_depth;
+    if icc_profile.is_empty() {
+        // PNG 3 gives cICP precedence over iCCP. As in libavif's own PNG
+        // converter, an authoritative ICC profile must be emitted alone.
+        info.coding_independent_code_points = Some(png::CodingIndependentCodePoints {
+            color_primaries: u8::try_from(metadata.color_primaries).map_err(failure)?,
+            transfer_function: u8::try_from(metadata.transfer_function).map_err(failure)?,
+            matrix_coefficients: 0,
+            is_video_full_range_image: true,
+        });
+    } else {
+        info.icc_profile = Some(std::borrow::Cow::Borrowed(icc_profile));
     }
+    if metadata.max_cll != 0 || metadata.max_pall != 0 {
+        info.content_light_level = Some(png::ContentLightLevelInfo {
+            max_content_light_level: metadata.max_cll * 10_000,
+            max_frame_average_light_level: metadata.max_pall * 10_000,
+        });
+    }
+    let color_metadata = png_crop::ColorMetadata::from(&info);
+    let mut encoder = png::Encoder::with_info(&mut output, info).map_err(failure)?;
+    if let Some(compression) = format.compression {
+        encoder.set_compression(compression);
+    }
+    if icc_profile.is_empty() && metadata.color_primaries == 1 && metadata.transfer_function == 13 {
+        // Older PNG decoders also understand the exact sRGB case.
+        encoder.set_source_srgb(png::SrgbRenderingIntent::RelativeColorimetric);
+        encoder.set_source_gamma(png::ScaledFloat::from_scaled(45_455));
+        encoder.set_source_chromaticities(png::SourceChromaticities::new(
+            (0.3127, 0.3290),
+            (0.64, 0.33),
+            (0.30, 0.60),
+            (0.15, 0.06),
+        ));
+    }
+    let mut writer = encoder.write_header().map_err(failure)?;
+    png_crop::color_chunks(&color_metadata, &mut writer)?;
+    let mut stream = writer.stream_writer().map_err(failure)?;
+    write_pixels(&mut stream)?;
     stream.finish().map_err(failure)?;
     writer.finish().map_err(failure)?;
     Ok(output.into_bytes())

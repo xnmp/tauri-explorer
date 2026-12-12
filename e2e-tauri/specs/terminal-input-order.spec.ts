@@ -27,8 +27,7 @@ function burstPayload(lines: number, width: number): string {
 async function openTerminal(): Promise<TerminalInput> {
   await $(".file-list").waitForExist({ timeout: 15_000 });
   if (!(await $(".terminal-panel").isDisplayed())) {
-    await browser.keys(["Alt", "m"]);
-    await browser.keys("t");
+    await browser.keys(["Control", "`"]);
   }
   await $(".terminal-panel .xterm").waitForDisplayed({ timeout: 10_000 });
   const input = await $(".terminal-panel textarea.xterm-helper-textarea");

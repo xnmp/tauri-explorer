@@ -2,6 +2,61 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.38.0 — 2026-12-12
+
+v0.37.6 was prepared but never published; its changes ship in this release.
+
+### Added
+
+- The file picker reuses the Explorer's sidebar, with a one-level Miller
+  column and address-bar autocomplete (#2087). It has sidebar and Miller
+  column toggles and a List/Details/Tiles view switcher (#2090), starts with
+  the Miller column off (#2102), and remembers the sidebar and Miller column
+  expand/collapse state (#2103).
+- New installs get VS Code's default shortcuts for panel toggles: Ctrl+B
+  (sidebar), Ctrl+` (terminal), Ctrl+Shift+G (Source Control), Ctrl+Shift+E
+  (Miller columns), Ctrl+K Ctrl+S (keyboard shortcuts), Ctrl+K Ctrl+T (theme)
+  and Ctrl+R (open recent). Existing installs keep the shortcuts they had
+  (#2104).
+
+### Fixed
+
+- Still AVIF images show in the Preview pane on webviews without an AVIF
+  decoder, and large AVIF photos no longer fail to preview; the image keeps
+  its rotation, crop and colour space, and the pane shows its resolution
+  (#2107).
+- Toggling the Preview pane affects only the window it was toggled in
+  (#2110).
+- The Commit Graph's Date column fits dates that show the year, so the year
+  no longer wraps into the next row (#2101).
+- The **Confirm before deleting** row in Settings lines up with the other
+  rows again (#2111).
+- Set as wallpaper works with hyprpaper 0.8 over IPC instead of rewriting
+  its config and restarting it (#2088).
+- The file picker is no longer clipped when the app is zoomed (#2102).
+- Closing a view while a Git pull, fetch or remote-branch delete is still
+  running no longer leaves the operation registered forever; it can still be
+  cancelled, and its slot is released when it finishes (#2089).
+- Saving a setting, plugin storage, a folder's view settings or the
+  manually hidden items no longer overwrites a change another window, the
+  user or a sync tool made to the same file in the meantime: each save
+  merges only the keys or folders it changed (#2093, #2130).
+- **Create Symlink** names the link `name - Link.ext`, keeping the
+  extension; a link to a file shows its target's icon, and links to folders
+  get the link badge too, so a new link no longer looks like a copy (#2127,
+  #2128).
+- Copying folders shows byte progress while each folder copies, instead of
+  jumping from 0% to 100% per folder (#2086, #2106).
+- Deleting from an rclone-mounted Google Drive works; it was refused with
+  "Deletion staging directory is not a fresh private directory" (#2109).
+
+### Changed
+
+- GitHub pull-request services, the Git avatar cache, Git network task
+  ownership, the Recycle Bin launcher and the shared history database path
+  moved into the shared, Tauri-free crate, with no other change in behaviour
+  (#2089, #2112, #2123).
+
 ## v0.37.5 — 2026-12-07
 
 ### Fixed

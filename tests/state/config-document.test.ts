@@ -1,5 +1,5 @@
 /**
- * The shared config-file lifecycle behind bookmarks.json and folder-views.json:
+ * The shared config-file lifecycle behind bookmarks.json:
  * first load (with localStorage migration), external-edit reload, write-through.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";

@@ -20,7 +20,7 @@ export interface ToggleSettingMeta {
 }
 
 export const TOGGLE_SETTINGS: ToggleSettingMeta[] = [
-  { key: "showSidebar", id: "view.toggleSidebar", label: "Toggle Sidebar", shortcut: "Alt+M B" },
+  { key: "showSidebar", id: "view.toggleSidebar", label: "Toggle Sidebar", shortcut: "Ctrl+B" },
   { key: "showHidden", id: "view.toggleHidden", label: "Toggle Hidden Files", shortcut: "Ctrl+H" },
   { key: "showWindowControls", id: "view.toggleWindowControls", label: "Toggle Window Controls" },
   { key: "showAddressBar", id: "view.toggleAddressBar", label: "Toggle Address Bar", shortcut: "Alt+M D" },

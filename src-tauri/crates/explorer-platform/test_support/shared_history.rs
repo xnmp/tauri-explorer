@@ -246,3 +246,23 @@ fn stale_pruning_does_not_remove_reused_paths_even_with_the_same_timestamp() {
     .unwrap();
     assert!(snapshot.recent.is_empty());
 }
+#[test]
+fn database_path_lives_in_an_app_folder_that_access_creates() {
+    let data = tempfile::tempdir().unwrap();
+    let database = store::path_in(Some(data.path().join("missing").join("data"))).unwrap();
+    assert_eq!(
+        database,
+        data.path()
+            .join("missing")
+            .join("data")
+            .join("tauri-explorer")
+            .join("history.sqlite")
+    );
+    assert!(database.parent().unwrap().is_dir());
+    store::access(&database, None, Some(recent("/kept", 1.0))).unwrap();
+    assert_eq!(
+        store::access(&database, None, None).unwrap().recent[0].path,
+        "/kept"
+    );
+    assert!(store::path_in(None).is_err());
+}

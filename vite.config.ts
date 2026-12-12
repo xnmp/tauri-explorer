@@ -70,8 +70,8 @@ export default defineConfig(async ({ mode }) => ({
         }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      // 3. tell Vite to ignore watching `src-tauri` and archived test artifacts
+      ignored: ["**/src-tauri/**", "**/docs/archive/**"],
     },
     warmup: {
       clientFiles: [

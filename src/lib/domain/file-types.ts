@@ -3,6 +3,7 @@
  * Extracted from FileItem.svelte for reusability and maintainability.
  */
 
+import { iconEntry } from "./symlink";
 import type { FileEntry } from "./file";
 import { compactRelativeTime } from "./relative-time";
 import { isVirtualPath } from "./virtual-path";
@@ -269,7 +270,7 @@ export function getFileIconColor(entry: FileEntry): string {
     return ""; // Handled by folder-specific styling
   }
 
-  const ext = getExtension(entry.name);
+  const ext = getExtension(iconEntry(entry).name);
   return FILE_COLOR_MAP[ext]
     || (VIDEO_THUMBNAIL_EXTENSIONS.has(ext) ? FILE_COLOR_MAP.mp4
       : AUDIO_THUMBNAIL_EXTENSIONS.has(ext) ? FILE_COLOR_MAP.mp3

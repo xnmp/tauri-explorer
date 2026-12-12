@@ -7,10 +7,37 @@
  * update() must merge partially and persist.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { isConfigRead, queuedReadThrough } from "./config-read-through";
 import { darkIslandAlpha } from "$lib/domain/vibrancy-opacity";
+import { applyConfigChanges, type ConfigChanges } from "$lib/domain/config-changes";
 
 const readConfigFileMock = vi.fn();
-const writeConfigQueuedMock = vi.fn();
+// Settings writes are per-key merges (#2093). This fake applies them to the
+// file the store first read, as the platform writer would, refusing a file
+// that is not a JSON object; `fileOnDisk` is the outcome.
+const mergeConfigQueuedMock = vi.fn(async (..._args: unknown[]): Promise<string | null> => {
+  const file = await fileOnDisk();
+  return file === null ? null : JSON.stringify(file, null, 2);
+});
+
+/** settings.json after every merge so far, or null if it is not an object. */
+async function fileOnDisk(): Promise<Record<string, unknown> | null> {
+  let file: Record<string, unknown> = {};
+  try {
+    const first = (await readConfigFileMock.mock.results[0]?.value) as { ok: boolean; data?: string } | undefined;
+    if (first?.ok && first.data) {
+      const parsed: unknown = JSON.parse(first.data);
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+      file = parsed as Record<string, unknown>;
+    }
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+  }
+  for (const [name, changes] of mergeConfigQueuedMock.mock.calls) {
+    if (name === "settings.json") file = applyConfigChanges(file, changes as ConfigChanges);
+  }
+  return file;
+}
 
 vi.mock("$lib/api/config", async (importOriginal) => {
   const original = await importOriginal<Record<string, unknown>>();
@@ -24,7 +51,10 @@ vi.mock("$lib/state/persisted", async (importOriginal) => {
   const original = await importOriginal<Record<string, unknown>>();
   return {
     ...original,
-    writeConfigQueued: (...args: unknown[]) => writeConfigQueuedMock(...args),
+    mergeConfigQueued: async (...args: unknown[]) =>
+      isConfigRead(args[1] as ConfigChanges)
+        ? queuedReadThrough((await readConfigFileMock(args[0])) ?? { ok: false })
+        : mergeConfigQueuedMock(...(args as [])),
   };
 });
 
@@ -59,13 +89,14 @@ describe("settingsStore.init precedence (#280)", () => {
 
   it("without a config file, localStorage values survive and migrate to the file", async () => {
     localStorage.setItem("explorer-settings", JSON.stringify({ showHidden: true }));
-    readConfigFileMock.mockResolvedValue({ ok: false, error: "not found" });
+    // A missing file reads as "" (a failed read is not promoted over, #2130).
+    readConfigFileMock.mockResolvedValue({ ok: true, data: "" });
     const store = await freshStore();
 
     await store.init();
 
     expect(store.showHidden).toBe(true);
-    expect(writeConfigQueuedMock).toHaveBeenCalledWith("settings.json", expect.any(String));
+    expect(await fileOnDisk()).toMatchObject({ showHidden: true });
   });
 
   it("a corrupt config file falls back to localStorage instead of throwing", async () => {
@@ -119,7 +150,7 @@ describe("settingsStore.init precedence (#280)", () => {
     expect((store.state as unknown as Record<string, unknown>).futureSurface).toBeUndefined();
     store.update({ showSidebar: false });
 
-    const written = JSON.parse(writeConfigQueuedMock.mock.calls.at(-1)![1]);
+    const written = (await fileOnDisk())!;
     expect(written.futureSurface).toEqual({ mode: "spatial", enabled: true });
     expect(written.settingsVersion).toBe(999);
     expect(written.showSidebar).toBe(false);
@@ -195,7 +226,7 @@ describe("settingsStore.layoutTheme migration (#1306)", () => {
     await store.init();
 
     expect(store.layoutTheme).toBe(expected);
-    const written = JSON.parse(writeConfigQueuedMock.mock.calls.at(-1)![1] as string);
+    const written = (await fileOnDisk())!;
     expect(written.layoutTheme).toBe(expected);
   });
 
@@ -244,7 +275,7 @@ describe("settingsStore.translucency migration (#1757)", () => {
     await store.init();
 
     expect(store.translucency).toBe(expected);
-    const written = JSON.parse(writeConfigQueuedMock.mock.calls.at(-1)![1] as string);
+    const written = (await fileOnDisk())!;
     expect(written.translucency).toBe(expected);
     expect(written.settingsVersion).toBe(3);
   });
@@ -485,9 +516,8 @@ describe("settings writes before settings.json loads (#1986)", () => {
     return (value: unknown) => resolve(value);
   }
   const userFile = { theme: "my-theme", zoomLevel: 150, showHidden: true };
-  function lastWrite(): Record<string, unknown> {
-    const calls = writeConfigQueuedMock.mock.calls.filter(([name]) => name === "settings.json");
-    return JSON.parse(calls.at(-1)![1] as string);
+  async function lastWrite(): Promise<Record<string, unknown>> {
+    return (await fileOnDisk())!;
   }
 
   it("an early write with empty webview storage never overwrites the user's settings.json", async () => {
@@ -497,7 +527,7 @@ describe("settings writes before settings.json loads (#1986)", () => {
     const init = store.init();
 
     store.update({ showSidebar: false });
-    expect(writeConfigQueuedMock).not.toHaveBeenCalled();
+    expect(mergeConfigQueuedMock).not.toHaveBeenCalled();
 
     finishRead({ ok: true, data: JSON.stringify(userFile) });
     await init;
@@ -507,7 +537,7 @@ describe("settings writes before settings.json loads (#1986)", () => {
     expect(store.showHidden).toBe(true);
     // The pre-load write fills a key the file lacked and is persisted on top of it.
     expect(store.showSidebar).toBe(false);
-    expect(lastWrite()).toMatchObject({ ...userFile, showSidebar: false });
+    expect(await lastWrite()).toMatchObject({ ...userFile, showSidebar: false });
   });
 
   it("the file wins for keys it holds over writes computed against defaults", async () => {
@@ -522,10 +552,8 @@ describe("settings writes before settings.json loads (#1986)", () => {
 
     expect(store.theme).toBe("my-theme");
     expect(store.zoomLevel).toBe(150);
-    // Only the post-load migration stamp may write, and it carries the file's values.
-    for (const [, text] of writeConfigQueuedMock.mock.calls) {
-      expect(JSON.parse(text as string)).toMatchObject({ theme: "my-theme", zoomLevel: 150 });
-    }
+    // Only the post-load migration stamp may write, and the file keeps its values.
+    expect(await lastWrite()).toMatchObject({ theme: "my-theme", zoomLevel: 150 });
   });
 
   it("with no settings.json the pre-load write is persisted", async () => {
@@ -538,7 +566,7 @@ describe("settings writes before settings.json loads (#1986)", () => {
     await init;
 
     expect(store.showHidden).toBe(true);
-    expect(lastWrite()).toMatchObject({ showHidden: true });
+    expect(await lastWrite()).toMatchObject({ showHidden: true });
   });
 
   it("a failed load still lets later writes reach settings.json", async () => {
@@ -548,6 +576,6 @@ describe("settings writes before settings.json loads (#1986)", () => {
     await expect(store.init()).rejects.toThrow("ipc down");
     store.update({ showHidden: true });
 
-    expect(lastWrite()).toMatchObject({ showHidden: true });
+    expect(await lastWrite()).toMatchObject({ showHidden: true });
   });
 });

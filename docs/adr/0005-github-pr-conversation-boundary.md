@@ -2,7 +2,7 @@
 
 Status: Accepted
 
-Governs: `src-tauri/src/github.rs`, `src/lib/api/git-log.ts`, `src/lib/components/GitGraphView.svelte`
+Governs: `src-tauri/src/github.rs`, `src-tauri/crates/explorer-platform/src/github.rs`, `src/lib/api/git-log.ts`, `src/lib/components/GitGraphView.svelte`
 
 ## Context
 

@@ -6,11 +6,15 @@
  *  - The right-click "Hide" action adds an entry to a per-folder manual-hidden
  *    registry (`manual-hidden.svelte.ts`), which `displayEntries` filters out
  *    while the "Show Manually Hidden Items" setting is off. The registry
- *    persists to localStorage, so hides survive navigation and reload. Turning
+ *    persists to manual-hidden.json, so hides survive navigation and reload
+ *    (the mock keeps config files in memory, so the reload test relaunches
+ *    with the file as the app wrote it, #2130). Turning
  *    the setting on reveals hidden items dimmed so they can be unhidden.
  */
 import { test, expect, type Page } from "./fixtures";
 import { waitForEntries, pressShortcut } from "./helpers";
+import { MOCK_LOCAL_KEYS, type MockControl } from "../src/lib/api/mock-control";
+import { applyConfigChanges, type ConfigChanges } from "../src/lib/domain/config-changes";
 
 function entry(page: Page, name: string) {
   return page.locator(".entry-item", { hasText: name }).first();
@@ -41,6 +45,10 @@ test.describe("Empty-folder markers", () => {
 
 test.describe("Manually-hidden items", () => {
   test("hiding an item removes it from the listing and persists", async ({ page }) => {
+    await page.addInitScript(() => {
+      const control = ((window as unknown as { __mockControl?: MockControl }).__mockControl ??= {});
+      control.invokeArgs = { merge_config_file: [] };
+    });
     await page.goto("/?path=/home/user");
     await waitForEntries(page);
     await expect(entry(page, "readme.txt")).toBeVisible();
@@ -59,7 +67,17 @@ test.describe("Manually-hidden items", () => {
     await waitForEntries(page);
     await expect(page.locator(".entry-item .entry-name", { hasText: "readme.txt" })).toHaveCount(0);
 
-    // Persists across a full reload (registry is restored from localStorage).
+    // Persists across a full reload: relaunch with manual-hidden.json as the
+    // app wrote it (the sum of its merges), which the registry loads.
+    const merges = await page.evaluate(() =>
+      ((window as unknown as { __mockControl: MockControl }).__mockControl.invokeArgs?.merge_config_file ?? []) as
+        { filename: string; changes: ConfigChanges }[]);
+    const written = merges
+      .filter((merge) => merge.filename === "manual-hidden.json")
+      .reduce<Record<string, unknown>>((file, { changes }) => applyConfigChanges(file, changes), {});
+    expect(written).toEqual({ "/home/user": ["readme.txt"] });
+    await page.evaluate(({ key, data }) => localStorage.setItem(key, JSON.stringify({ "manual-hidden.json": data })),
+      { key: MOCK_LOCAL_KEYS.configSeed, data: JSON.stringify(written) });
     await page.reload();
     await waitForEntries(page);
     await expect(page.locator(".entry-item .entry-name", { hasText: "readme.txt" })).toHaveCount(0);

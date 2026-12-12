@@ -16,6 +16,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { settingsStore } from "./settings.svelte";
 import { bookmarksStore } from "./bookmarks.svelte";
 import { folderViewsStore } from "./folder-views.svelte";
+import { manualHiddenStore } from "./manual-hidden.svelte";
 import { themeStore } from "./theme.svelte";
 import { layoutStore } from "./layout.svelte";
 import { toastStore } from "./toast.svelte";
@@ -24,6 +25,7 @@ const CONFIG_CHANGED_EVENT = "config-file-changed";
 const SETTINGS_FILE = "settings.json";
 const BOOKMARKS_FILE = "bookmarks.json";
 const FOLDER_VIEWS_FILE = "folder-views.json";
+const MANUAL_HIDDEN_FILE = "manual-hidden.json";
 const THEME_PREFIX = "themes/";
 const LAYOUT_PREFIX = "layouts/";
 
@@ -81,6 +83,11 @@ export async function handleConfigFileChanged(filename: string): Promise<void> {
 
   if (filename === FOLDER_VIEWS_FILE) {
     await folderViewsStore.reloadFromDisk();
+    return;
+  }
+
+  if (filename === MANUAL_HIDDEN_FILE) {
+    await manualHiddenStore.reloadFromDisk();
   }
 }
 
@@ -94,6 +101,10 @@ export async function handleConfigFileChanged(filename: string): Promise<void> {
 export function startConfigWatch(): () => void {
   let unlisten: UnlistenFn | null = null;
   let stopped = false;
+  // A settings save can bring back another writer's keys (#2093): the store
+  // adopts them from the merge result, and the theme follows here as it does
+  // for a watcher reload.
+  const stopSettingsAdoption = settingsStore.onExternalChange(() => themeStore.syncFromSettings());
 
   void listen<unknown>(CONFIG_CHANGED_EVENT, (event) => {
     // The payload crosses IPC unchecked. A bare-string payload once threw here
@@ -116,6 +127,7 @@ export function startConfigWatch(): () => void {
 
   return () => {
     stopped = true;
+    stopSettingsAdoption();
     unlisten?.();
     unlisten = null;
   };

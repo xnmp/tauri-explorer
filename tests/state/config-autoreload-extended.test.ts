@@ -1,5 +1,7 @@
 /** Regression coverage for #605's config files and writer ownership. */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { isConfigRead, readThrough } from "./config-read-through";
+import { mergeConfigText, type ConfigChanges } from "$lib/domain/config-changes";
 
 const readConfigFileMock = vi.fn();
 const writeConfigFileMock = vi.fn();
@@ -8,6 +10,12 @@ vi.mock("$lib/api/config", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   readConfigFile: (...args: unknown[]) => readConfigFileMock(...args),
   writeConfigFile: (...args: unknown[]) => writeConfigFileMock(...args),
+  mergeConfigFile: async (filename: string, changes: ConfigChanges) => {
+    const read = readThrough(await readConfigFileMock(filename));
+    if (isConfigRead(changes) || !read.ok) return read;
+    const merged = mergeConfigText(read.data === "" ? null : read.data, changes);
+    return merged.ok ? { ok: true, data: merged.text } : { ok: false, error: merged.error };
+  },
 }));
 
 beforeEach(() => {
@@ -48,7 +56,7 @@ describe("externally edited config stores (#605)", () => {
       data: JSON.stringify({ "/work/photos": { thumbnailSize: "xlarge" } }),
     });
 
-    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
+    await folderViewsStore.reloadFromDisk();
     expect(folderViewsStore.getThumbnailSize("/work/photos", "small")).toBe("xlarge");
   });
 
@@ -87,12 +95,14 @@ describe("externally edited config stores (#605)", () => {
 });
 
 describe("config watcher routing (#605)", () => {
-  it("routes bookmark and folder-view events to their live stores", async () => {
+  it("routes bookmark, folder-view and manual-hidden events to their live stores", async () => {
     vi.resetModules();
     const reloadBookmarks = vi.fn();
     const reloadFolderViews = vi.fn();
+    const reloadManualHidden = vi.fn();
     vi.doMock("$lib/state/bookmarks.svelte", () => ({ bookmarksStore: { reloadFromDisk: reloadBookmarks } }));
     vi.doMock("$lib/state/folder-views.svelte", () => ({ folderViewsStore: { reloadFromDisk: reloadFolderViews } }));
+    vi.doMock("$lib/state/manual-hidden.svelte", () => ({ manualHiddenStore: { reloadFromDisk: reloadManualHidden } }));
     vi.doMock("$lib/state/settings.svelte", () => ({ settingsStore: { reloadFromDisk: vi.fn() } }));
     vi.doMock("$lib/state/theme.svelte", () => ({ themeStore: { syncFromSettings: vi.fn(), initTheme: vi.fn() } }));
     vi.doMock("$lib/state/toast.svelte", () => ({ toastStore: { show: vi.fn() } }));
@@ -102,5 +112,7 @@ describe("config watcher routing (#605)", () => {
     await handleConfigFileChanged("folder-views.json");
     expect(reloadBookmarks).toHaveBeenCalledOnce();
     expect(reloadFolderViews).toHaveBeenCalledOnce();
+    await handleConfigFileChanged("manual-hidden.json");
+    expect(reloadManualHidden).toHaveBeenCalledOnce();
   });
 });

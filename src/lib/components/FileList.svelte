@@ -50,13 +50,18 @@
     explorer: ExplorerInstance;
     presentation: FileViewPresentation;
     getListNavigation?: () => ListNavigationSnapshot | null;
-    /** Tiles spatial navigation while Folder Peek panels are open (#1241). */
     getTilesNavigation?: () => TileNavigationSnapshot | null;
-    /** Scroll a selected entry into view; bound by ExplorerPane's keyboard navigation. */
     scrollToEntry?: (entry: FileEntry, focusVisible?: boolean) => void;
+    onActivateFile?: (entry: FileEntry) => void;
+    onUserSelect?: (entry: FileEntry) => void;
+    singleSelect?: boolean;
+    disableContextMenu?: boolean;
   }
 
-  let { explorer, presentation, scrollToEntry = $bindable(), getListNavigation = $bindable(), getTilesNavigation = $bindable() }: Props = $props();
+  let {
+    explorer, presentation, scrollToEntry = $bindable(), getListNavigation = $bindable(), getTilesNavigation = $bindable(),
+    onActivateFile, onUserSelect, singleSelect = false, disableContextMenu = false,
+  }: Props = $props();
 
   const paneId = getPaneIdContext();
   // Start the renderer chunk as soon as the view is known, in parallel with the
@@ -194,14 +199,12 @@
     return () => explorer.endSelectionGesture();
   });
 
-  // Type-ahead selection composable
-  const typeAhead = useTypeAhead(
-    () => explorer.topLevelEntries,
-    (entry) => {
-      explorer.selectEntry(entry, {});
-      scrollToSelected(entry);
-    },
-  );
+  const typeAhead = useTypeAhead(() => explorer.topLevelEntries, (entry) => {
+    explorer.selectEntry(entry, {});
+    onUserSelect?.(entry);
+    scrollToSelected(entry);
+  });
+  $effect(() => { void explorer.currentPath; typeAhead.reset(); });
 
   /** Share one focus request across navigation, type-ahead and inline editing. */
   function beginFocusRequest(isCurrent: () => boolean = () => true): DeferredFocusRequest {
@@ -293,44 +296,32 @@
   function handleClick(entry: FileEntry, event: MouseEvent): void {
     const effect = clickSelectionEffect(event, paneId ?? "", windowTabsManager.activePaneId);
     retainCursorReveal(entry);
-    explorer.selectEntry(entry, effect.selectionModifiers, rowOccurrenceIndex((event.currentTarget as Element).closest<HTMLElement>(".entry-item")?.dataset, entry.path));
-    // Caret-less Folder Peek: the click also toggles (decided in the domain).
+    const mods = singleSelect ? { ctrlKey: false, shiftKey: false } : effect.selectionModifiers;
+    explorer.selectEntry(entry, mods, rowOccurrenceIndex((event.currentTarget as Element).closest<HTMLElement>(".entry-item")?.dataset, entry.path));
+    onUserSelect?.(entry);
     void explorer.toggleOnRowClick(entry, event, endedDrag(event));
-    // Windows/macOS pointer-drag acquisition prevents mousedown's default
-    // action, so those engines do not focus the clicked gridcell themselves.
-    // Keep DOM focus aligned with the cursor regardless of drag backend.
-    // Script focus inherits :focus-visible from a keyboard-focused row, which
-    // drew the full keyboard ring around clicked rows there (#1351).
+    // Keep DOM focus aligned with the cursor without forcing :focus-visible (#1351).
     if (effect.focusPane) (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true, focusVisible: false });
   }
 
   async function handleDoubleClick(entry: FileEntry): Promise<void> {
-    // Trashed items are not openable in place; Restore brings them back (#863).
-    if (entry.trash) {
-      explainTrashedOpen(entry);
-      return;
-    }
-    // Caret-less peek owns this folder's clicks; Open is the way in (#1298).
+    if (entry.trash) { explainTrashedOpen(entry); return; }
     if (explorer.rowClickOwnsPeek(entry)) {
       showCaretlessDoubleClickNotice(getCommandShortcut("file.openSelected"));
       return;
     }
-    // Follow Windows .lnk shortcuts to their target (no-op for other entries).
     const target = await resolveActivation(entry);
     if (target.kind === "directory") {
       explorer.navigateTo(target.path);
+    } else if (onActivateFile) {
+      onActivateFile(entry);
     } else {
       const asImage = isImageFile({ ...entry, kind: "file", name: target.name, path: target.path });
-      const result = asImage
-        ? await openImageWithSiblings(target.path)
-        : await openFile(target.path);
+      const result = asImage ? await openImageWithSiblings(target.path) : await openFile(target.path);
       if (result.ok) {
         recentFilesStore.add(target.path, target.name, "file");
-        // Opening a file marks its folder as actively worked-in for Recent ranking.
         frecencyStore.recordFileAction(target.path);
-      } else {
-        console.error("Failed to open file:", result.error);
-      }
+      } else console.error("Failed to open file:", result.error);
     }
   }
 
@@ -348,11 +339,7 @@
   }
 
   function handleBackgroundContextMenu(event: MouseEvent): void {
-    // File/folder items handle their own right-click (and stopPropagation),
-    // so anything reaching here that isn't an entry is "background" — including
-    // the empty-folder placeholder and the error state, which aren't in the
-    // marquee background-class allowlist. Guard on entry-item so the directory
-    // context menu still opens on empty folders.
+    if (disableContextMenu) { event.preventDefault(); return; }
     if ((event.target as HTMLElement).closest(".entry-item, [data-lineage-pending]")) return;
     event.preventDefault();
     explorer.clearSelection();
@@ -377,7 +364,7 @@
   }
 
   function handleMarqueeStart(event: MouseEvent): void {
-    if (pluginView || holdingView) return;
+    if (pluginView || holdingView || singleSelect) return;
     const rect = contentRef?.getBoundingClientRect();
     if (!rect) return;
     cachedDragRect = rect;

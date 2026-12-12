@@ -9,6 +9,9 @@ pub(crate) mod ai;
 mod ai_organize;
 mod ai_rename;
 mod archive;
+// Only the Linux WebKit renderer marker reads it since #2112 moved the
+// Recycle Bin launcher to the platform crate.
+#[cfg(target_os = "linux")]
 pub(crate) use explorer_platform::child_env;
 mod clipboard;
 mod config;
@@ -53,7 +56,6 @@ pub mod git_log;
 mod git_observation_probe;
 mod git_watch;
 mod github;
-pub(crate) use explorer_platform::http_timeouts;
 pub(crate) use explorer_platform::image_crop;
 mod installed_plugins;
 #[cfg(target_os = "linux")]
@@ -583,6 +585,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             open_history::write_open_history,
             os_recent::os_opened_times,
             config::write_config_file,
+            config::merge_config_file,
             config::list_user_layouts,
             config::ensure_layouts_dir,
             // Git status (legacy: per-file indicators for file list)

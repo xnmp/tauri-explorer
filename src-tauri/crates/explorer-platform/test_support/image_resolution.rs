@@ -47,3 +47,46 @@ fn image_resolution_unavailable_inputs_do_not_break_listing_consumers() {
         );
     }
 }
+
+/// #2107: a rendition-backed AVIF preview labels its resolution from this
+/// command, so AVIF must report its displayed size (after clean aperture and
+/// rotation) from the container alone.
+#[cfg(feature = "native-codecs")]
+#[test]
+fn image_resolution_reads_avif_displayed_size_without_decoding() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = tempfile::tempdir().unwrap();
+    for (fixture, expected) in [
+        ("tests/fixtures/gradient-4000x3000-10bit.avif", (4000, 3000)),
+        // Cropped to 12x8 by its clean aperture, then rotated by 90 degrees.
+        ("test_support/fixtures/image-crop-oriented.avif", (8, 12)),
+    ] {
+        let source = fixtures.join(fixture);
+        // An extension the header sniffing must not depend on.
+        let path = dir.path().join("photo.img");
+        std::fs::copy(&source, &path).unwrap();
+        assert_eq!(
+            crate::executor::block_on(get_image_resolution(path.to_string_lossy().into_owned())),
+            Some(ImageResolution {
+                width: expected.0,
+                height: expected.1,
+            }),
+            "{fixture}"
+        );
+    }
+}
+
+#[cfg(feature = "native-codecs")]
+#[test]
+fn image_resolution_rejects_a_corrupt_avif() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut bytes = std::fs::read(fixtures.join("tests/fixtures/red32.avif")).unwrap();
+    bytes.truncate(40);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("broken.avif");
+    std::fs::write(&path, bytes).unwrap();
+    assert_eq!(
+        crate::executor::block_on(get_image_resolution(path.to_string_lossy().into_owned())),
+        None
+    );
+}

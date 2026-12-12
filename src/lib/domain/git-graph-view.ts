@@ -55,6 +55,27 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
 });
 
+/** Row font size (`--font-size-body`) the Date column default is sized for. */
+const GRAPH_ROW_FONT_PX = 14;
+/** Widest glyph advance used for sizing: a monospaced font's ~0.6em (the
+ *  Hacker theme) bounds the bundled proportional font with tabular digits. */
+const GRAPH_WIDEST_GLYPH_EM = 0.6;
+
+/** Default Date column width (px at 100% zoom; root CSS zoom scales the row
+ *  font and the column together): fits the widest `dateFormatter` output,
+ *  year included, over every month with a two-digit day. A fixed 84px wrapped
+ *  "17 Nov 2026" so the year painted into the next row (#2101). */
+export function graphDateColumnDefault(format: (date: Date) => string = date => dateFormatter.format(date)): number {
+  let widest = 0;
+  for (let month = 0; month < 12; month++) widest = Math.max(widest, format(new Date(2026, month, 28)).length);
+  return Math.ceil(widest * GRAPH_ROW_FONT_PX * GRAPH_WIDEST_GLYPH_EM) + 4;
+}
+
+/** Date column resize model; the cell ellipsizes when narrowed below its text. */
+export function graphDateColumn(format?: (date: Date) => string) {
+  return { min: 56, max: 220, default: graphDateColumnDefault(format), invert: true };
+}
+
 /** Commit date cell text: today's commits read as an age ("5 minutes ago",
  *  #389); older ones keep the date. */
 export function formatGraphDate(unixSeconds: number, nowMs: number): string {

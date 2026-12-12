@@ -255,6 +255,7 @@ export const recentCommands: Command[] = [
     scope: "window",
     label: "Open Recent...",
     category: "general",
+    shortcut: "Ctrl+R",
     handler: () => {
       dialogStore.openQuickOpen();
     },
@@ -317,11 +318,11 @@ export const terminalCommands: Command[] = [
     scope: "pane",
     label: "Terminal Here",
     category: "general",
-    shortcut: "Alt+M T",
+    shortcut: "Ctrl+`",
     handler: () => {
       // With the integrated terminal enabled, "here" means the embedded panel
       // (it starts in the active explorer's directory) and the shortcut
-      // toggles it like Alt+M T (#250); otherwise fall back to the external
+      // toggles it like its shortcut (#250); otherwise fall back to the external
       // terminal app (#237).
       if (settingsStore.enableTerminal) {
         terminalPanelStore.toggle();
@@ -422,6 +423,7 @@ export const generalDialogCommands: Command[] = [
     scope: "window",
     label: "Keyboard Shortcuts",
     category: "general",
+    shortcut: "Ctrl+K Ctrl+S",
     handler: () => dialogStore.openKeybindings(),
   },
   {

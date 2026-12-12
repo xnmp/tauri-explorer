@@ -138,8 +138,8 @@ fn macos_outcome(
 
 /// Set wallpaper using hyprpaper.
 ///
-/// Prefers `hyprctl hyprpaper preload/wallpaper` IPC, which doesn't touch the
-/// user's config or restart hyprpaper. Falls back to rewriting
+/// Prefers `hyprctl hyprpaper` IPC, which doesn't touch the user's config or
+/// restart hyprpaper (see `set_hyprpaper_via_ipc` for the protocol detection). Falls back to rewriting
 /// hyprpaper.conf + restarting hyprpaper only if IPC fails (e.g. hyprpaper
 /// not running, or the Tauri process lacks the Hyprland socket env).
 #[cfg(not(windows))]
@@ -149,7 +149,9 @@ fn set_hyprpaper(path: &str) -> Result<(), AppError> {
         .to_string_lossy()
         .to_string();
 
-    match set_hyprpaper_via_ipc(&abs_path) {
+    match get_hyprland_monitors()
+        .and_then(|monitors| set_hyprpaper_via_ipc(&mut hyprctl_hyprpaper, &abs_path, &monitors))
+    {
         Ok(()) => return Ok(()),
         Err(e) => log::warn!(
             "hyprpaper IPC failed ({}), falling back to config rewrite",
@@ -196,16 +198,32 @@ fn hyprctl_hyprpaper(args: &[&str]) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Set the wallpaper on all monitors via hyprpaper IPC.
+/// Set the wallpaper on all monitors via hyprpaper IPC, through `hyprctl`
+/// (`hyprctl_hyprpaper` in production, a recorder in tests).
+///
+/// hyprpaper 0.8 dropped `preload` (wallpapers load on demand) and rejects it
+/// as an invalid request (#2088); before 0.8, `wallpaper` needs the image
+/// preloaded first. The protocol is detected at runtime, never by machine:
+/// send the 0.8 `wallpaper` request first, and only when hyprpaper rejects it
+/// preload and retry, the pre-0.8 sequence.
 #[cfg(not(windows))]
-fn set_hyprpaper_via_ipc(abs_path: &str) -> Result<(), AppError> {
-    hyprctl_hyprpaper(&["preload", abs_path])?;
-
-    let monitors = get_hyprland_monitors()?;
-    for monitor in &monitors {
-        hyprctl_hyprpaper(&["wallpaper", &format!("{},{}", monitor, abs_path)])?;
-    }
-    Ok(())
+fn set_hyprpaper_via_ipc(
+    hyprctl: &mut impl FnMut(&[&str]) -> Result<(), AppError>,
+    abs_path: &str,
+    monitors: &[String],
+) -> Result<(), AppError> {
+    let set_all = |hyprctl: &mut dyn FnMut(&[&str]) -> Result<(), AppError>| {
+        monitors
+            .iter()
+            .try_for_each(|monitor| hyprctl(&["wallpaper", &format!("{},{}", monitor, abs_path)]))
+    };
+    let Err(current) = set_all(hyprctl) else {
+        return Ok(());
+    };
+    hyprctl(&["preload", abs_path]).map_err(|legacy| {
+        AppError::Other(format!("{current}; pre-0.8 preload also failed: {legacy}"))
+    })?;
+    set_all(hyprctl)
 }
 
 /// Get list of active monitor names from Hyprland.
@@ -257,7 +275,8 @@ fn update_hyprpaper_conf(image_path: &str, monitors: &[String]) -> Result<(), Ap
             .map_err(|e| AppError::Other(format!("Failed to back up hyprpaper.conf: {}", e)))?;
     }
 
-    let mut content = format!("preload = {}\n\n", image_path);
+    // hyprpaper 0.8 block syntax, which has no `preload` step (#2088).
+    let mut content = String::new();
 
     for monitor in monitors {
         content.push_str(&format!(
@@ -530,6 +549,72 @@ mod tests {
             let path = std::path::Path::new(name);
             assert_eq!(is_wallpaper_image(path), expected, "Failed for: {}", name);
         }
+    }
+
+    /// Runs the IPC sequence against a fake `hyprctl hyprpaper` that records
+    /// each request and rejects the ones `reject` names (given the request and
+    /// how many `preload`s came before it), as hyprpaper does.
+    #[cfg(not(windows))]
+    fn hyprpaper_ipc(reject: impl Fn(&str, usize) -> bool) -> (Result<(), AppError>, Vec<String>) {
+        let mut calls: Vec<String> = Vec::new();
+        let monitors = vec!["DP-1".to_string(), "HDMI-A-1".to_string()];
+        let result = set_hyprpaper_via_ipc(
+            &mut |args: &[&str]| {
+                let request = args.join(" ");
+                let preloaded = calls.iter().filter(|c| c.starts_with("preload ")).count();
+                calls.push(request.clone());
+                if reject(&request, preloaded) {
+                    Err(AppError::Other(format!(
+                        "hyprctl hyprpaper {request} failed: error: invalid hyprpaper request"
+                    )))
+                } else {
+                    Ok(())
+                }
+            },
+            "/w/a.png",
+            &monitors,
+        );
+        (result, calls)
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn hyprpaper_0_8_gets_wallpaper_requests_without_preload() {
+        // hyprpaper 0.8 rejects `preload` (#2088).
+        let (result, calls) = hyprpaper_ipc(|r, _| r.starts_with("preload "));
+        result.unwrap();
+        assert_eq!(
+            calls,
+            ["wallpaper DP-1,/w/a.png", "wallpaper HDMI-A-1,/w/a.png"]
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn pre_0_8_hyprpaper_preloads_once_its_wallpaper_request_is_rejected() {
+        // Before 0.8, `wallpaper` fails until the image is preloaded.
+        let (result, calls) =
+            hyprpaper_ipc(|r, preloaded| r.starts_with("wallpaper ") && preloaded == 0);
+        result.unwrap();
+        assert_eq!(
+            calls,
+            [
+                "wallpaper DP-1,/w/a.png",
+                "preload /w/a.png",
+                "wallpaper DP-1,/w/a.png",
+                "wallpaper HDMI-A-1,/w/a.png",
+            ]
+        );
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn hyprpaper_ipc_reports_both_protocols_when_neither_is_accepted() {
+        let (result, calls) = hyprpaper_ipc(|_, _| true);
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("wallpaper DP-1,/w/a.png failed"), "{error}");
+        assert!(error.contains("pre-0.8 preload also failed"), "{error}");
+        assert_eq!(calls, ["wallpaper DP-1,/w/a.png", "preload /w/a.png"]);
     }
 
     #[test]

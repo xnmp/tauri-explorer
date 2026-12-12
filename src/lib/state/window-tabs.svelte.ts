@@ -379,20 +379,11 @@ function createWindowTabsManager(options: {
     SAVE_COALESCE_MS,
   );
 
-  /** Queue the current tab state for persistence. Coalesced — see above; the
-   *  write lands shortly after the last of a burst of interactions, or
-   *  immediately if the page is hidden/unloaded before then. */
-  function saveState(): void {
-    tabStatePersister.schedule(captureState());
-  }
-
-  /** Persist the current tab state right now, superseding any queued write.
-   *  For callers whose whole job is durability — the `beforeunload` handler
-   *  and the periodic safety save in use-window-lifecycle — which must not
-   *  hand back control before the state is stored. */
-  function saveStateNow(): void {
-    tabStatePersister.writeNow(captureState());
-  }
+  let persistent = true;
+  /** Queue the current tab state for persistence (no-op in ephemeral mode). */
+  function saveState(): void { if (persistent) tabStatePersister.schedule(captureState()); }
+  /** Persist immediately for durability hooks (no-op in ephemeral mode). */
+  function saveStateNow(): void { if (persistent) tabStatePersister.writeNow(captureState()); }
 
   /** Load tab state from localStorage (migrating older shapes) */
   function loadState(): PersistedTabState | null {
@@ -440,6 +431,7 @@ function createWindowTabsManager(options: {
     externalSeed?: ExternalSeed,
     track = true,
     initialPeeks: readonly string[] = [],
+    options?: { isFileListingSurface?: () => boolean; configure?: (explorer: ExplorerInstance) => void },
   ): void {
     requireOpenWindow();
     const canSeed = sourceExplorer && sourceExplorer.currentPath === path;
@@ -456,8 +448,9 @@ function createWindowTabsManager(options: {
         : undefined;
     // Seeded/restored panes must not record duplicate visits.
     sessions.create(paneId, () => {
-      const explorer = createExplorerState(seed, () => !getPaneGitGraph(paneId), initialPeeks);
+      const explorer = createExplorerState(seed, options?.isFileListingSurface ?? (() => !getPaneGitGraph(paneId)), initialPeeks);
       inheritPanePresentation(explorer, sourceExplorer);
+      options?.configure?.(explorer);
       return explorer;
     }, async (explorer) => {
       await (seed || !track ? explorer.initialLoad(path) : explorer.navigateTo(path));
@@ -470,9 +463,10 @@ function createWindowTabsManager(options: {
     sourceExplorer?: ExplorerInstance,
     externalSeed?: ExternalSeed,
     track = true,
+    options?: { isFileListingSurface?: () => boolean; configure?: (explorer: ExplorerInstance) => void },
   ): ManagedTab {
     const paneId = generateId("pane");
-    createAndRegisterExplorer(paneId, path, sourceExplorer, externalSeed, track);
+    createAndRegisterExplorer(paneId, path, sourceExplorer, externalSeed, track, [], options);
     return {
       [TAB_INSTANCE]: Symbol(),
       id: generateId("tab"),
@@ -651,14 +645,9 @@ function createWindowTabsManager(options: {
     activateTabResources(activeTabId);
   }
 
-  /** Initialize - restores from localStorage or creates a new tab.
-   *  @param skipRestore - When true, skip saved-state restoration and
-   *    create a fresh tab at initialPath. Used for child windows spawned
-   *    via Ctrl+N that receive their path via URL params.
-   *  @param overridePath - When set, the active tab navigates here instead
-   *    of its saved path. Used for CLI cwd so we don't race two navigations. */
+  /** Initialize - restores from localStorage or creates a fresh tab at initialPath. */
   function init(initialPath: string, skipRestore = false, overridePath?: string): WindowTab | null {
-    requireOpenWindow();
+    requireOpenWindow(); persistent = true;
     testManagerRegistry()?.add(manager);
     if (!skipRestore) {
       // Try to restore from localStorage (cold start / app relaunch)
@@ -724,6 +713,15 @@ function createWindowTabsManager(options: {
     const externalSeed = normalizeDirectorySeed(seed, targetPath, Date.now()) ?? undefined;
 
     return createTab(targetPath, externalSeed);
+  }
+
+  /** Ephemeral single-pane session (file picker): never reads or writes persisted tabs. */
+  function initEphemeral(initialPath: string, options?: { isFileListingSurface?: () => boolean; configure?: (explorer: ExplorerInstance) => void }): { tab: WindowTab; paneId: PaneId; clear(): void } {
+    const clear = () => { paneActivation.cancel(); transfers.clear(); sessions.clear(); tabs = []; activeTabId = null; };
+    requireOpenWindow(); persistent = false; clear();
+    const tab = createTabObject(initialPath, undefined, undefined, false, options);
+    insertTab(tab);
+    return { tab, paneId: tab.activePaneId, clear };
   }
 
   /** Snapshot a tab for Ctrl+Shift+T restoration */
@@ -1262,6 +1260,7 @@ function createWindowTabsManager(options: {
 
     // Tab operations
     init,
+    initEphemeral,
     createTab,
     getPaneGitGraph,
     setPaneGitGraph,

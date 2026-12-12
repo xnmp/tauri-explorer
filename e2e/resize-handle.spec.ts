@@ -20,7 +20,7 @@ async function openAll(page: Page, layoutTheme: string) {
   // A longer delay than the 250ms default keeps the "not yet" read clear of a
   // loaded runner's latency; the default itself is a Vitest contract.
   await page.evaluate(() => document.documentElement.style.setProperty("--resize-hover-delay", "800ms"));
-  await page.keyboard.press("Alt+m"); await page.keyboard.press("t");
+  await page.keyboard.press("Control+Backquote");
   await expect(page.locator(".terminal-panel")).toBeVisible();
   await runPaletteCommand(page, "Split Pane Right");
   const divider = page.locator(".pane-tree:not(.retained) .pane-divider");

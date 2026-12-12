@@ -67,6 +67,7 @@ pub mod prepared_selection;
 pub mod publication;
 #[cfg_attr(target_os = "macos", allow(dead_code, unused_imports))]
 pub mod recovery;
+pub mod recycle_bin;
 pub mod replacement;
 #[cfg(any(target_os = "windows", test))]
 pub mod restore_outcome;

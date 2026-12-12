@@ -608,24 +608,37 @@ pub fn write_trace_config(root: &Path, data: &str) -> Result<()> {
     if data.len() > MAX_CONFIG {
         return Err(ServiceError::invalid("Trace configuration is too large"));
     }
+    let incoming: Value = serde_json::from_str(data)
+        .map_err(|_| ServiceError::invalid("Malformed Trace configuration"))?;
+    update_trace_config(root, |_| Ok(incoming))
+}
+/// Replace `plugin.trace.json` with `build(current)` while holding the store
+/// lock, so a per-key merge (#2093) reads and writes the document in one
+/// critical section shared with other processes. `current` is `Some(None)`
+/// for a missing file and `None` for one that is not valid JSON.
+pub fn update_trace_config(
+    root: &Path,
+    build: impl FnOnce(Option<Option<Value>>) -> Result<Value>,
+) -> Result<()> {
     let store = Store::new(root.into());
     let _guard = store.lock()?;
     migrate_summary_locked(root)?;
     let target = root.join("plugin.trace.json");
     let resolved =
         crate::config_paths::resolve_write_target(&target).map_err(|_| storage_error())?;
-    let mut incoming: Value = serde_json::from_str(data)
-        .map_err(|_| ServiceError::invalid("Malformed Trace configuration"))?;
+    let current = parsed_or_malformed(read_value(&resolved))?;
+    let previous_summary = current
+        .as_ref()
+        .and_then(Option::as_ref)
+        .and_then(|v| v.get("summarizePrompts").cloned());
+    let mut incoming = build(current)?;
     if !incoming.is_object() {
         return Err(ServiceError::invalid(
             "Trace configuration must be an object",
         ));
     }
     if incoming.get("summarizePrompts").is_none() {
-        if let Some(summary) = parsed_or_malformed(read_value(&resolved))?
-            .flatten()
-            .and_then(|v| v.get("summarizePrompts").cloned())
-        {
+        if let Some(summary) = previous_summary {
             incoming["summarizePrompts"] = summary;
         }
     }

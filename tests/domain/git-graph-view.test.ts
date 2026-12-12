@@ -7,6 +7,8 @@ import type { BranchLine } from "$lib/domain/git-graph";
 import {
   clampMenuPosition,
   formatGraphDate,
+  graphDateColumn,
+  graphDateColumnDefault,
   inlineRowExpand,
   minimumGraphTableWidth,
   renderWindow,
@@ -185,5 +187,36 @@ describe("formatGraphDate", () => {
   it("formats a commit from another day as a date, not an age", () => {
     const text = formatGraphDate(0, Date.UTC(2026, 0, 1));
     expect(text).toMatch(/19(69|70)/);
+  });
+});
+
+describe("Date column width (#2101)", () => {
+  const formatterFor = (locale: string) => {
+    const format = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" });
+    return (date: Date) => format.format(date);
+  };
+
+  it("defaults wide enough for the longest date that shows its year", () => {
+    // 84px (the old default) wrapped "17 Nov 2026" at the 14px row font.
+    for (const locale of ["en-GB", "en-US", "en-AU", "de-DE", "fr-FR"]) {
+      const format = formatterFor(locale);
+      const widest = Math.max(...Array.from({ length: 12 }, (_, m) => format(new Date(2026, m, 28)).length));
+      const width = graphDateColumnDefault(format);
+      expect(width, locale).toBeGreaterThan(84);
+      // Every character gets at least a monospaced 0.6em advance at 14px.
+      expect(width, locale).toBeGreaterThanOrEqual(widest * 14 * 0.6);
+    }
+  });
+
+  it("sizes to the formatter rather than a fixed width", () => {
+    expect(graphDateColumnDefault(() => "x".repeat(20))).toBeGreaterThan(graphDateColumnDefault(() => "x".repeat(12)));
+    expect(graphDateColumnDefault()).toBeGreaterThan(84);
+  });
+
+  it("stays resizable around its default", () => {
+    const column = graphDateColumn(formatterFor("en-GB"));
+    expect(column.min).toBeLessThan(column.default);
+    expect(column.max).toBeGreaterThan(column.default);
+    expect(column.invert).toBe(true);
   });
 });

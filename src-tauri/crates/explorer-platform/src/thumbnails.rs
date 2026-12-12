@@ -572,13 +572,21 @@ fn is_avif(path: &Path) -> bool {
 /// enable image's dav1d-backed decoder, so `ImageReader` cannot open AVIF there.
 fn decode_avif(path: &Path) -> Result<image::DynamicImage, AppError> {
     let bytes = fs::read(path)?;
-    decode_avif_bytes(&bytes)
+    decode_avif_bytes(&bytes).map(|frame| frame.image)
 }
 
-fn decode_avif_bytes(bytes: &[u8]) -> Result<image::DynamicImage, AppError> {
+/// An AVIF's first frame as the thumbnail and preview-rendition paths see it.
+pub(crate) struct AvifFirstFrame {
+    pub image: image::DynamicImage,
+    /// Embedded ICC profile; empty when the file signals colour by CICP only.
+    pub icc_profile: Vec<u8>,
+}
+
+pub(crate) fn decode_avif_bytes(bytes: &[u8]) -> Result<AvifFirstFrame, AppError> {
     let failure = |e: String| AppError::Other(format!("Failed to decode AVIF: {e}"));
     let frame = explorer_avif::decode_frame(bytes, 0).map_err(failure)?;
     let meta = frame.metadata;
+    let icc_profile = frame.icc_profile;
     if meta.width == 0
         || meta.height == 0
         || meta.width > MAX_IMAGE_DIM
@@ -590,7 +598,7 @@ fn decode_avif_bytes(bytes: &[u8]) -> Result<image::DynamicImage, AppError> {
         )));
     }
     let invalid = || failure("decoded buffer does not match its dimensions".into());
-    match meta.depth {
+    let image = match meta.depth {
         8 => image::RgbaImage::from_raw(meta.width, meta.height, frame.pixels)
             .map(image::DynamicImage::ImageRgba8)
             .ok_or_else(invalid),
@@ -611,7 +619,8 @@ fn decode_avif_bytes(bytes: &[u8]) -> Result<image::DynamicImage, AppError> {
                 .ok_or_else(invalid)
         }
         depth => Err(failure(format!("unsupported sample depth {depth}"))),
-    }
+    }?;
+    Ok(AvifFirstFrame { image, icc_profile })
 }
 
 /// rust-icns classifies combined monochrome+alpha images as masks, excluding

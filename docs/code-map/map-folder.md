@@ -62,7 +62,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `TileSurface.svelte` — tile-grid root: publishes `domain/tile-layout.ts` as tile CSS variables and owns all `.tile-item` chrome (hover, selected underline, ghosted/cut/drop states, icon scaling) for TilesView and FileTiles.
 - `TileVisual.svelte` — one tile's icon block (image/video thumbnail, folder preview, FileIcon, video marker) and name; the name defaults to `EntryNameLabel`, TilesView passes `EntryName`.
 - `src/lib/components/FileTile.svelte` — SDK module `ui/file-tile` (capability `fileTile`): one standalone gridcell, shared TileSurface/TileVisual, pane rename and clipboard/hidden/empty-folder appearance; the plugin owns rows, grid and keyboard navigation.
-- `src/lib/components/EntrySymlinkBadge.svelte` — shared file symlink indicator for EntryCell and FileTile, hidden during rename.
+- `src/lib/components/EntrySymlinkBadge.svelte` — shared symlink indicator (files and folders, #2128) for EntryCell and FileTile, hidden during rename.
 - `FileTiles.svelte` — the SDK module `ui/file-tiles`: non-virtualized Tiles-view tiles for plugin sections, callbacks for select/open/menu, own-width columns, roving focus; size from the `size` prop, else the enclosing plugin view's context, else the global setting.
 - `VirtualList.svelte` — variable-height windowed scroller with persistent extent canvas; publishes scroll/layout settlement for marquee hit testing and cursor reveal. Perf-critical.
 - `MillerColumns.svelte` — column/Miller-columns browsing mode; owner identity and pane-content modality follow both inline and hoisted rendering.
@@ -118,6 +118,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `CommandPalette.svelte` — Ctrl+Shift+P command palette UI.
 - `QuickOpen.svelte` — Ctrl+P fuzzy file finder: rendering, keyboard handling and store wiring over `state/quick-open-session` (#1577).
 - `PickerQuickOpen.svelte` — Quick Open for the portal file-picker window (#190).
+- `PickerPane.svelte` — single-pane Explorer surface for the portal file picker (reuses `NavigationBar`, 1-layer `MillerColumns`, and `FileList`; #2087).
 - `ContentSearchDialog.svelte` — Ctrl+Shift+F grep-across-files dialog + streamed results.
 - `OptionPicker.svelte` — generic secondary list picker.
 - `ContextMenu.svelte` — right-click menu renderer (items from context-menu stores).
@@ -356,16 +357,18 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `acrylic-compensation.ts` — resolves the window body and island fills through a probe and sets the compensated `--acrylic-*-fill` colours on an acrylic window (#1966); driven by the material effect in `routes/+page.svelte`.
 - `workspaces.svelte.ts` — save/restore named workspaces.
 - `bookmarks.svelte.ts` — sidebar bookmarks store.
-- `config-document.ts` — `createConfigDocument`: shared init/migrate/reload/write-through lifecycle for bookmarks.json and folder-views.json (#1568); shape gates and the migration value are per-file options.
+- `config-document.ts` — `createConfigDocument`: shared init/migrate/reload/write-through lifecycle for bookmarks.json (#1568); shape gates and the migration value are per-file options.
+- `keyed-config-document.ts` — `createKeyedConfigDocument`: a JSON object config file written per key through `config-merge-sync`, unseeded (the file is the truth: deleting it is a reset), reads adopted with dirty keys kept; folder-views.json and manual-hidden.json, keyed by folder (#2130).
 - `recent-files.svelte.ts` — recent files store.
 - `shared-history.ts` — native history IPC FIFO, accepted-write flush, epoch-guarded refresh and store registration; browser fallback keeps local history.
 - `picker-search.ts` (state) — revision-owned delayed picker search; new input/close revoke stale results before the debounce.
+- `file-picker-prefs.ts` — persists the portal file picker's sidebar and Miller column expand/collapse state independently from main Explorer settings (#2103).
 - `frecency.svelte.ts` — zoxide-style frecency path ranking.
 - `drives.svelte.ts` — discovered volumes and mounted-root reactive store; refreshes on `drives-changed` pushes, polling slowly while the backend pushes and quickly otherwise; feeds start only through the page foreground gate (#931).
 - `drive-opening.ts` — coalesces mount requests; navigates only after mounting succeeds and reports failures.
 - `home.svelte.ts` — cached home directory (sync `.value`).
 - `sidebar-views.svelte.ts` — activity-bar sidebar view registry (#52).
-- `folder-views.svelte.ts` — per-folder view overrides (e.g. thumbnail size, #8762).
+- `folder-views.svelte.ts` — per-folder view overrides (e.g. thumbnail size, #8762); per-folder merge writes (#2130).
 - `folder-tile-size.ts` — a folder's effective tile size (valid override, else global `thumbnailSize`) for TilesView, the context menu, "Tile View: Set Size" and `FileViewPane.tileSize`.
 - `tile-size-context.ts` — Svelte context carrying the pane's tile size from PluginFileView to `ui/file-tiles` without `size`.
 - `empty-folders.svelte.ts` — lazy empty-folder resolver (avoids per-subdir read_dir, #129).
@@ -373,12 +376,14 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `batched-entry-resolver.svelte.ts` — generic lazy per-row metadata resolver (same-tick batching, bounded concurrency, size+mtime revision cache, abortable `dispose`, owner-tagged `requestAll`/`cancel` for folder-wide requests with per-batch abort); backs Length and plugin Details columns (#995, #1523, #1531).
 - `length-sort.svelte.ts` — Sort by Length (#1531), startup side: reactive `entryLengthSeconds`/`lengthRevision` and `trackLengthSort` (Explorer's folder-wide request effect), lazily importing `length-sort-requests.svelte.ts` on the first Length sort.
 - `length-sort-requests.svelte.ts` — Sort by Length resolver side (#1531): reads video durations else plugin `lengthSeconds`, and `createLengthSortRequests` requests every eligible listing entry per Explorer owner, withdrawing on leaving the sort or folder.
-- `manual-hidden.svelte.ts` — per-folder manually-hidden entry registry.
+- `manual-hidden.svelte.ts` — per-folder manually-hidden entry registry; per-folder merge writes (#2130).
 - `open-history-access.svelte.ts` — startup-light seam for the open history (#1525): registers the `api/open.ts` `onFileLaunched` listener, lazy-loads the store on first launch/mutation/read, reactive `lastOpenedAt` for FileItem and the "opened" sort.
 - `open-history.svelte.ts` — shared file open history for Details "Date opened" (#1525, loaded lazily): records successful launches, lazy tolerant load, BroadcastChannel publication, coalesced saves that replay unsaved changes over the stored document.
 - `open-history-combined.svelte.ts` — what Details "Date opened" reads (#1526, lazy): app history merged newest-wins with a batched, TTL-cached resolver for OS recent-file times (`api/os-opened.ts`); off when `osRecentSources` is disabled.
 - `settings.svelte.ts` — global settings store (toggles, defaults). Very hot for feature flags. `reloadFromDisk()` adopts external settings.json edits (#599).
-- `settings-input.ts` — Pure persisted-settings input contract: normalization against defaults, enum/numeric validation, unknown-key carry-through, size bound (split from settings.svelte.ts, #1679).
+- `settings-input.ts` — Pure persisted-settings input contract: normalization against defaults, enum/numeric validation, unknown-key carry-through, size bound (split from settings.svelte.ts, #1679); `parseSettingsBlob` (parse, migrate, migration diff) and `keepLocal` (a re-read file with this window's dirty keys and preview pane kept, #2093).
+- `settings-types.ts` — the `Settings` shape (`NavBarButtons`, `ColumnVisibility`, `PaneLayoutMode`), re-exported by `settings.svelte.ts` (split for the file-size budget, #2093).
+- `config-merge-sync.ts` — `createConfigMergeSync`: one config file's per-key merge writes, dirty keys tracked by revision until a write confirms them, the writer's document as `seed`, failed writes retried with backoff, one-off writes (#2093), reads as empty merges in the same queue and `seed` opt-in (#2130); settings.json's writer, and folder-views.json's and manual-hidden.json's through `keyed-config-document.ts` (#2130).
 - `settings-toggles.ts` — `TOGGLE_SETTINGS` metadata and `generateToggleCommands` for the command palette (split from settings.svelte.ts, #1523).
 - `update-request.svelte.ts` — manual "Check for Updates" request counter (#1901); `UpdateCheck` loads `UpdateNotice` past the throttle when it moves and the notice reports the outcome.
 - `icon-theme.svelte.ts` — transient icon-pack preview and reactive resolution against saved settings and applied color-theme CSS revisions; previews never persist.
@@ -401,7 +406,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `rename-suggestion.svelte.ts` — inline-rename autocomplete providers (#215).
 - `thumbnail-cache.ts` — client-side thumbnail cache + in-flight dedupe; keys carry `thumbnailVersion` (modified time to the nanosecond via `modified_nanos`, and size: #1937, #2046). Hot for preview perf.
 - `thumbnail-loads.ts` — thumbnail loads shared by cache key: micro/full pools, queued work only for an on-screen watcher (#136), responses that outlive their tile still reach the cache, and a remount joins the load in flight. Hot.
-- `persisted.ts` — localStorage-backed persistent-state utility (SSR/test guards); serialized config-file writer plus `isConfigWritePending`/`lastWrittenConfig`, the echo-suppression facts config autoreload reads (#599).
+- `persisted.ts` — localStorage-backed persistent-state utility (SSR/test guards); serialized config-file writer plus `isConfigWritePending`/`lastWrittenConfig`, the echo-suppression facts config autoreload reads (#599); `mergeConfigQueued`, the per-key merge queue settings and plugin storage write through (#2093).
 - `startup-timing.ts` — boot/list/settings/commands/readiness milestones; main-window report also records app-run-to-ready on the Rust monotonic clock. The main window also mirrors each mark (and a bounded heartbeat) to the native log as `Startup(webview-progress)` while startup is pending (#936).
 - `tab-display.svelte.ts` — computes tab titles/icons: git-root decoration, VS Code-style disambiguation, multi-pane title joining.
 - `git-warm.ts` — wires the pure git-warm scheduler to the repo-root probe + git-graph/SCM cache warmers.
@@ -566,6 +571,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src/lib/domain/peek-filter.ts` — Folder Peek filter subtree matching (#1510): `PEEK_FILTER_MAX_DEPTH` (3 levels below a top-level folder, nested folders get the remaining budget), scan caps, `peekFilterKeeps` (folders kept for a matching descendant) and `scanReaches`.
 - `src/lib/domain/folder-peek-pane.ts` — explorer-applied peek decisions: selection/cursor pruning after a projection hides peeked children, reopening a lineage reveal that grouping regrouped late (`lateRevealChain`, #1443), and spring-peek drop folders (#1242).
 - `src/lib/domain/explorer-entries.ts` — explorer entry-list helpers: multi-entry clipboard labels and merging a selected context-menu entry the listing lacks.
+- `src/lib/domain/symlink.ts` — symlink presentation (#2127, #2128): `symlinkName` names a new link `name - Link.ext`, keeping a file's extension; `iconEntry` gives a file link its target's icon and icon colour (used by `FileIcon` and `getFileIconColor`).
 - `src/lib/domain/file-operation-selection.ts` — Explorer recursive batch reduction, symlink-overlap admission, drag-primary remapping, and archive roots (same-basename refusal).
 - `src/lib/domain/file-drop.ts` — validated internal payloads, full path-set verification and explicit DOM/native transport authority.
 - `src/lib/domain/native-drop-paths.ts` — filesystem-only path admission for native drops; excludes blob URLs, relative paths and traversal before any transfer, bookmark or terminal action.
@@ -619,6 +625,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `breadcrumb-truncation.ts` — breadcrumb width/truncation math.
 - `content-search-flatten.ts` — flatten/paginate grep results.
 - `keyboard.ts` — keyboard shortcut normalization utils.
+- `keybinding-migration.ts` — versioned ledger of changed default shortcuts; pins previous defaults for existing installs (#2104).
 - `keybinding-parser.ts` — parse/format/capture keybinding chords with shared key identity.
 - `shortcut-conflicts.ts` — overlapping complete bindings and single-prefix ambiguity.
 - `shortcut-import.ts` — validate the prospective imported map, permitting swaps and rejecting final-state ambiguity.
@@ -674,6 +681,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `retained-tabs.ts` — which recently active tabs keep their pane tree mounted while hidden: stable render order plus LRU eviction (#1173).
 - `titlebar.ts` — title bar / tab strip visibility rules.
 - `config-reload.ts` — pure decision for whether an observed config-file change is an external edit or our own write echoing back (#599).
+- `config-changes.ts` — per-key config changes (`set`/`remove`/`fill`/`seed`) for settings and plugin storage merge writes: diff, combine, apply, canonical (key-sorted) JSON comparison, `mergeConfigText` (the platform merge contract for the mock and fakes), `migrationConfigChanges` (#2093).
 - `settings-migration.ts` — versioned one-shot migrations for the persisted settings blob; `migrateSettings` + the append-only ledger (#506).
 - `layout-theme.ts` — layout-theme catalog (#1306): built-ins, leading-comment metadata, user-file validation, resolution/fallback reasons, row-height parsing.
 - `layout-theme-ids.ts` — eager built-in layout ids, `tabOwnsWindow` (which bases draw the tab seam: Floating Islands, Default, Hairline Ledger), the legacy Floating Islands → `layoutTheme` mapping used by settings migration, and `foldLegacyCompactLayout` (the retired Compact layout → Default + `compact: true`, applied on every settings load, #1878).
@@ -744,6 +752,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 ## src/lib/plugins/ — plugin system + built-in plugins.
 
 - `api.ts` — plugin API surface exposed to plugins; the context reports a command or menu action failure under the plugin's name and logs it (#782).
+- `plugin-storage.ts` — `createPluginStorage`/`PluginStorage` (`ctx.storage`): `plugin.<id>.json` as per-key merges against the merged-file baseline, seeded with the plugin's document (#2093); type re-exported from `api.ts`.
 - `src/lib/plugins/plugin-jobs-api.ts` — type-only `ctx.jobs` contract (`PluginJobs`, `JobCost`, `JobReveal`), re-exported from `api.ts`.
 - `registry.svelte.ts` — built-in plugin lifecycle; published activation/shutdown drains, terminal admission and context-first reentrant teardown. Startup activations run together so one hung plugin blocks no other; contributions are placed by list position, not completion order (#782).
 - `dialog-registry.svelte.ts` — registry for plugin modal dialogs; PluginContext wiring injects the window-owned pane host.
@@ -824,7 +833,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `clipboard/` — clipboard Tauri commands over `src-tauri/crates/explorer-platform/src/clipboard/`; see the `src-tauri/src/clipboard/` section below.
 - `progress.rs` — the Tauri event bus as the platform progress tracker's `ProgressSink` (`AppEvents`).
 - `terminal.rs` — the six `terminal_*` Tauri commands (#139): thin wrappers over `src-tauri/crates/explorer-platform/src/terminal.rs` that pass the window label as owner and emit `terminal-output/exit/cwd-{id}` to that window; re-exports `on_window_destroyed` for the run loop and renderer recovery (#2040).
-- `system.rs` — native launch context, Recycle Bin launcher, window theme and log-path commands.
+- `system.rs` — native launch context, the Recycle Bin command (forwards to the platform's `files/recycle_bin.rs`, #2112), window theme and log-path commands.
 - `translucency.rs` — Tauri side of the Translucency setting (#1757): re-exports the material policy from `explorer_platform::translucency` (#2046) and maps a material onto `WindowEffect`s (`MACOS_VIBRANCY_MATERIAL`, the main window's effects), the `__TRANSLUCENCY_MATERIAL__`/`__WINDOW_MATERIAL__` init scripts every page reads, and `url_material` (a JS-created window's `material=` URL parameter).
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
 - `user_report.rs` — `submit_user_report` command: supplies the report window's scale factor and the app version to `src-tauri/crates/explorer-platform/src/user_report.rs` (#2044).
@@ -856,7 +865,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `git.rs` — SCM panel git Tauri commands (#53): thin forwards to the same-named functions in `explorer-platform/src/git.rs` (#2042), which hold status/stage/commit/diff and the WSL delegation.
 - `git_log.rs` — git history / commit-graph Tauri commands (#57): thin forwards to `explorer-platform/src/git_log.rs` (#2042); the log/refs/branch-author/commit-file logic lives in `explorer-platform/src/git_history.rs` and is re-exported here.
 - `git_branch_status.rs` — `git_branch_statuses` Tauri command (#1081), forwarding to `explorer-platform/src/git_branch_status.rs` (#2042).
-- `git_avatar.rs` — privacy-gated GitHub noreply/opt-in Gravatar resolution, bounded image validation, negative results, and restart-safe disk cache (#514).
+- `git_avatar.rs` — the `git_author_avatar` Tauri command, forwarding to `src-tauri/crates/explorer-platform/src/git_avatar.rs` (#514, #2089).
 - `src/lib/api/git-branch-status.ts` — lazy graph-only IPC wrapper for `git_branch_statuses` (#1081); kept out of the startup `git-log.ts` chunk.
 - `src/lib/api/git-avatar.ts` — mock-aware IPC wrapper for best-effort author-avatar data (#514).
 - `git_watch.rs` — lazy Git observation adapter using shared renderer ownership; native factory and process shutdown.
@@ -872,7 +881,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `git_watch/service.rs` — dedicated worker owns window-scoped leases, shared observers, cancellation/reclamation, coalesced event flags, debounce/recovery deadlines and invalidation delivery retries.
 - `git_watch/target.rs` — repository/private/shared-metadata discovery, non-overlapping watch roots, non-recursive parent coverage and metadata-only temporary-file filtering.
 - `git_actions.rs` — mutating git action Tauri commands for the commit-graph tab: thin forwards to the same-named functions in `explorer-platform/src/git_actions.rs` (#2042); `git_pull` adapts its IPC phase `Channel` to the platform's phase sink (`phase_sink`, tested here).
-- `github.rs` — `git_open_prs`: open GitHub PRs for the repo's remote, for graph PR badges (#449); TTL-cached, silent-degrade. `git_issues_url`: the remote's github.com issues page for the "Git: Open Issues in Browser" palette command (#1055); remote parsing/selection and issues-URL resolution live in `src-tauri/crates/explorer-platform/src/github_remote.rs` (#2079).
+- `github.rs` — the GitHub Tauri commands (`git_open_prs`, `git_issues_url`, `git_failed_ci_checks`, `git_failed_ci_check_log`, `git_pr_action`, `git_pr_context`), thin forwards to the same-named functions in `src-tauri/crates/explorer-platform/src/github.rs` (#2089).
 
 ## website/ — static Vercel site and serverless functions.
 
@@ -1251,6 +1260,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `lib.rs` — crate entry: `pub mod` for every moved service (`error`, `wire_path`, `process_ext`, `service_state`, `durable_dir`, `git_index_lock`, `search_cache`, ...).
 
 - `error.rs` — unified command error type.
+- `test_sandbox.rs` — Linux unit-test-only: a `ctor` before `main` points the XDG data/config/cache/state homes at a per-process dir in the temp dir (same filesystem as `tempfile` fixtures); `assert_trashed_privately` guards that a trashed fixture lands in that private home trash (#2114).
 - `search_cache.rs` — bounded five-second cache of completed recursive Quick Open listings for watched roots; per-root invalidation revisions prevent an in-flight cold walk from republishing stale entries without discarding unrelated roots, and incomplete/cancelled walks are never published (#651).
 - `wsl.rs` — WSL UNC path parsing (`\\wsl.localhost\<distro>\…` → distro + Linux path), shared by terminal/search/git delegation.
 - `platform.rs` — host capabilities that shape recorded history: `TRASH_RESTORE_SUPPORTED` and the `TrashRestore` value passed to history admission (macOS has no trash restore).
@@ -1265,7 +1275,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `git_history.rs` — commit-graph reads behind `git_log.rs`, shared with the GPUI graph: `build_log`/`load_log` (cursor paging, `STALE_CURSOR_CODE`, path filter, branch subset, woven stashes), refs, cached branch authors, merge base, commit files and per-file diff (#2022).
 - `git_graph_ops.rs` — local commit-graph mutations behind `git_actions.rs`, shared with the GPUI graph: checkout (incl. tracking), branch/tag create/delete/rename, cherry-pick, revert, merge, rebase, reset modes, stash apply/pop, fetch-all with cancellation, and `GitUndoAction` snapshots whose `undo` re-verifies refs/HEAD/worktree with CAS ref updates (#513, #2022).
 - `git.rs` — SCM service (#53, moved #2042): the async, `TaskRegistry`-cancellable `git_status`/`git_diff`/`git_stage`/`git_unstage`/`git_discard`/`git_commit`/`git_apply_patch` (one hunk over stdin)/`git_init`/`git_repo_root`/`git_directory_scope` (physical repo-relative scope)/`git_add_to_gitignore` (anchored, escaped, never through a symlink)/`git_archive_untracked`/`git_trash_untracked`, on the executor. For `\\wsl.localhost\…` repos, root/status/diff/apply delegate to native `wsl.exe git` (porcelain=v2 `-z` parser) without a libgit2 open, falling back to libgit2 (#398, #425). Tests include `mod contract` (`tests/contract/fixtures/git_*.json`) and `mod v2` (parser vs real git, #1619).
-- `git_actions.rs` — commit-graph mutation service (moved #2042): executor wrappers over `git_graph_ops`, the `cancel_git_network_operation` registry for fetch/pull/remote delete (ADR 0006), and `git_pull`'s phase sink (a closure; delivery failure stops the pull before the fast-forward). Returns undo snapshots for branch/tag delete, branch rename, merge, and pull, and re-verifies refs/HEAD/clean-tree state before inverses (#513). Local-branch sync fast-forwards other branches via `git fetch .` on git ≥ 2.36 (refuses branches checked out/rebased/bisected in any worktree), else a conservative worktree-list + CAS fallback (#1590).
+- `git_actions.rs` — commit-graph mutation service (moved #2042): executor wrappers over `git_graph_ops`, the `cancel_git_network_operation` registry for fetch/pull/remote delete (ADR 0006), and `git_pull`'s phase sink (a closure; delivery failure stops the pull before the fast-forward). The blocking worker owns each id's registration, so a dropped future stays cancellable and releases its id when the work ends (#2089). Returns undo snapshots for branch/tag delete, branch rename, merge, and pull, and re-verifies refs/HEAD/clean-tree state before inverses (#513). Local-branch sync fast-forwards other branches via `git fetch .` on git ≥ 2.36 (refuses branches checked out/rebased/bisected in any worktree), else a conservative worktree-list + CAS fallback (#1590).
 - `git_log.rs` — commit-graph history service (moved #2042): cancellable executor wrappers over `git_history` (`git_log`, refs, merge base, branch authors, commit files/diff); re-exports `git_history`.
 - `git_branch_status.rs` — `git_branch_statuses`: trunk-aware merged / squash-merged (patch-id) / stale classification with bounded searches, cached per repository (#1081, moved #2042). Temp-repo tests in `test_support/git_branch_status_tests.rs`.
 - `git_index_reset.rs` — `git_unstage` core: literal-path, exact-case index reset matching `git --literal-pathspecs reset` (only differing entries rewritten, skip-worktree kept, binary-searched index; #1589); `index_differs_from_tree` is discard's staged-change check. Moved from the Tauri crate (#2022).
@@ -1333,6 +1343,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `linux_volume_monitor.rs` — one long-lived UDisks2 subscription (ObjectManager + PropertiesChanged + NameOwnerChanged) feeding a cached snapshot, 30 s backstop resync, reconnect/fallback, and `drives-changed` notifications.
 - `external_apps.rs` — open files / image viewers / terminals externally.
 - `open_with.rs` — Linux suitable GIO application catalogue and revalidated desktop-ID launch for regular files, without association changes.
+- `recycle_bin.rs` — opens the OS Recycle Bin view (#2112): Linux FileManager1 `trash:///` with a graphical-file-manager fallback only on definite unavailability, Windows `shell:RecycleBinFolder`, macOS `~/.Trash`. #660/#757 tests in `src-tauri/crates/explorer-platform/test_support/issue_660_*.rs`.
 - `src-tauri/crates/explorer-platform/src/files/recovery/journal.rs` — bounded opaque SQLite records, recognized schema, unique global generations, atomic multi-record admission and transactional compare-and-swap writes.
 - `src-tauri/crates/explorer-platform/src/files/entry_version.rs` — shared bounded object/content/mode/ownership observations that survive link and rename operations; durable shape validation.
 - `src-tauri/crates/explorer-platform/src/files/object_id.rs` — pure native-platform identity codec, full-width Windows IDs and separate volume equality; rejects foreign/untagged authority.
@@ -1357,7 +1368,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/search.rs` — fuzzy search (nucleo). Two-pass walk: fast pass, then build-output trees (`target`, `node_modules`, …) deferred + score-penalized (#393); WSL UNC roots delegate the walk to the distro's `find` (#414); complete walks feed the shared listing cache (#651). Walks run on a dedicated bounded rayon pool, and any walk error (other than an unreadable directory) marks the walk incomplete and uncacheable (#1404, `test_support/issue_1404_walk_pool_test.rs`).
 - `src-tauri/crates/explorer-platform/src/content_search.rs` — grep-across-files (ripgrep/grep crate).
 - `src-tauri/crates/explorer-platform/src/thumbnails.rs` — image/video thumbnail generation + cache; `with_decode_gate` clamps concurrent decodes to `cores/4` (2-8, override `TAURI_EXPLORER_DECODE_PERMITS`, 0=off) and lowers decode-thread priority to avoid starving the webview compositor; `diag` module logs slow (`>100ms`) requests + rolling aggregates (#593); disk-cache pruning by write count or bytes written. Hot.
-- `src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs` — `get_preview_image`: bounded header-only check, then a cached display-sized JPEG (4:4:4) / PNG (premultiplied downscale) rendition of large still rasters, ICC profile kept, in the thumbnail cache's `previews/` subdirectory with its own 300 MB budget (namespaced key, inflight lock, decode gate); small/animated/CMYK/GIF/AVIF/SVG/rotated non-JPEG stay originals. `allow_rendition_assets` (called first in `lib.rs` setup) adds that directory to the asset scope, which `$HOME/**/*` misses on Unix (leading-dot rule) (#1054).
+- `src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs` — `get_preview_image`: bounded header-only check, then a cached display-sized JPEG (4:4:4) / PNG (premultiplied downscale) rendition of large still rasters, ICC profile kept, in the thumbnail cache's `previews/` subdirectory with its own 300 MB budget (namespaced key, inflight lock, decode gate); small/animated/CMYK/GIF/SVG/rotated non-JPEG stay originals; every still AVIF gets one from the thumbnails' bundled decoder (`generate_avif`), since the webview may lack AVIF and the full-frame PNG fallback is capped (#2107). `allow_rendition_assets` (called first in `lib.rs` setup) adds that directory to the asset scope, which `$HOME/**/*` misses on Unix (leading-dot rule) (#1054).
 - `src-tauri/crates/explorer-platform/src/wallpaper/mod.rs` — set desktop wallpaper (mac/Linux/Windows); returns `WallpaperOutcome { notice }` describing a partial result; `macos_outcome` logs every macOS result and passes only the short notice to the UI (#1731).
 - `src-tauri/crates/explorer-platform/src/wallpaper/macos.rs` — macOS: store snapshot, NSWorkspace per `NSScreen` (objc2 on the main dispatch queue via `bounded::hand_off`: 10 s to start, 20 s grace once started; typed `ScreenResult`s), then on macOS 14+ wait for macOS's own save, return the wallpaper store to all-Spaces mode, atomic replace, WallpaperAgent reload (kickstart → killall under SIP, each command time-bounded) and post-reload verify with diagnostics; returns `Option<Partial { user, detail }>`; OS behind the injected `MacWallpaperOs` seam, flow serialised by a mutex (#1441, #1731).
 - `src-tauri/crates/explorer-platform/src/wallpaper/macos_store.rs` — pure, fail-safe logic for the private `com.apple.wallpaper/Store/Index.plist`: image URLs from `Files` (14/15) or the nested `Configuration` plist (26), detect macOS's fresh entry for the image, rewrite to all-Spaces mode (`AllSpacesAndDisplays` ← that entry, `Spaces`/`Displays` emptied), `coverage` (incl. macOS 26's reloaded per-Space form), `kept_everywhere` (reloaded form must keep every Space/display recorded before the rewrite), rewrite keeps per-Space `Idle`, bounded `describe` for logs (#1441, #1731).
@@ -1421,7 +1432,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ### src-tauri/crates/explorer-platform/src/ — built-in image providers (#2076; the app keeps their Tauri commands and its `TauriJobEvents` sink).
 
-- `src-tauri/crates/explorer-platform/src/github_remote.rs` — pure GitHub remote URL parser (`parse_github_remote`), `origin`-first remote selection (`selected_remote`/`remote_url`) and `git_issues_url_for_root` shared with the GPUI shell (#2079); re-exported by `src-tauri/src/github.rs`.
+- `src-tauri/crates/explorer-platform/src/github_remote.rs` — pure GitHub remote URL parser (`parse_github_remote`), `origin`-first remote selection (`selected_remote`/`remote_url`) and `git_issues_url_for_root` shared with the GPUI shell (#2079); used by `github.rs`.
+- `src-tauri/crates/explorer-platform/src/github.rs` — GitHub PR services shared by every shell (moved #2089): `git_open_prs` (GraphQL with a token, REST otherwise; 120 s/60 s TTL cache with a revision that rejects pre-mutation fills; silent degrade, #449/#459), `git_issues_url` (#1055), failed Actions checks and logs through `gh` (`git_failed_ci_checks`, `git_failed_ci_check_log`), and confirmed PR mutations (`git_pr_action`: explicit `--repo github.com/owner/name`, cross-window admission, uncertain-outcome errors, badge eviction; `git_pr_context`; ADR 0005, ADR 0006). Tests: `src-tauri/crates/explorer-platform/test_support/github_pr_actions.rs`, `src-tauri/crates/explorer-platform/test_support/github_pr_mutation_repair.rs`.
+- `src-tauri/crates/explorer-platform/src/git_avatar.rs` — `git_author_avatar` (moved #2089): privacy-gated GitHub noreply/opt-in Gravatar resolution, bounded image validation with full decode, negative results, and restart-safe disk cache with pruning (#514, ADR 0027).
 - `src-tauri/crates/explorer-platform/src/nano_banana.rs` — Nano Banana image editing via the Gemini CLI: staged neutral-name source, `--allowed-tools edit_image`, cancellation kills and reaps the child, `redact_cli_stderr` strips API keys/Bearer tokens/query keys/local paths and bounds CLI error output (#2079), output staged through `plugin_job`.
 - `src-tauri/crates/explorer-platform/src/upscale.rs` — `start_upscale_job`: uploads the image, runs the SeedVR2 queue job via `fal.rs`, stages the result through `plugin_job`.
 - `src-tauri/crates/explorer-platform/src/fal.rs` — fal.ai REST helpers: API-key resolution (`FAL_KEY` fallback), CDN upload, queue submit/poll, result download, 30 s request bound.
@@ -1453,7 +1466,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 
 ### src-tauri/crates/explorer-platform/src/ — settings, config watch, reports and load diagnostics (#2044; the app keeps their Tauri commands, the crash/log folders, the panic hook and the emitters).
 
-- `src-tauri/crates/explorer-platform/src/config.rs` — JSON config file persistence (atomic, symlink-following writes), user theme and layout listing (#1595, #1306).
+- `src-tauri/crates/explorer-platform/src/config.rs` — JSON config file persistence (atomic, durable, symlink-following writes; `write_atomic_at`, `merge_config_file`), user theme and layout listing (#1595, #1306, #2093).
+- `src-tauri/crates/explorer-platform/src/config_merge.rs` — per-key merge writes of a JSON config object (`merge_write_at`): re-read, apply only the changed keys, compare-and-retry before the rename, refuse a file that is not a JSON object (#2093); tests in `src-tauri/crates/explorer-platform/test_support/config_merge_test.rs`.
 - `src-tauri/crates/explorer-platform/src/config_watch.rs` — watches the config dir (and symlink targets) and reports reloadable JSON / `themes/*.css` / `layouts/*.css` names after a debounce (`start_config_watcher`); `watched_config_name` is the allowlist. Symlink handover restores surviving descendant coverage after recursive ancestor retirement (#938, ADR 0004); contracts in `src-tauri/crates/explorer-platform/test_support/config_watch_nested_roots_test.rs` and siblings, public integration tests in `src-tauri/crates/explorer-platform/tests/config_watch_nested_root_test.rs` and `src-tauri/crates/explorer-platform/tests/config_watch_symlinks.rs`.
 - `src-tauri/crates/explorer-platform/src/plugin_job.rs` — plugin-job scaffolding: `JobControl` (one cancel/publish decision point), `ImageJobRegistry`/`ImageJobGuard`/`cancel_image_job` (panic-safe job-id cancellation registry for built-in image jobs, #2079), job ids, output-path validation, staging, timeout wrapper, complete/error events through `PluginJobEvents`, and the traced image commit (`CommitTraced`, #2076).
 - `src-tauri/crates/explorer-platform/src/user_report.rs` — report validation and submission (`submit_user_report`), full-description/environment body assembly without log tails, and ureq transport with uncertain-response handling.
@@ -1492,6 +1506,8 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/test_support/media_duration.rs` — MP4/MOV/Matroska header durations, unsupported/missing inputs and the real-ffmpeg fallback (#995).
 - `src-tauri/crates/explorer-platform/test_support/media_duration_bounds.rs` — parser and ffmpeg-probe bounds (Matroska sibling budget and element/segment boundaries, short `mvhd`, a fake ffmpeg killed at its deadline, `Duration:` text in paths/tags ignored; ADR 0028).
 - `src-tauri/crates/explorer-platform/test_support/watch_observation.rs` — native observation contracts over `NativeHarness` (moved from `src-tauri/test_support/`, #2046).
+- `src-tauri/crates/explorer-platform/test_support/issue_660_recycle_bin.rs` — Recycle Bin `Trash/files` resolution from an absolute `XDG_DATA_HOME` or home, and terminal handlers rejected as graphical file managers (#660, #757; moved from `src-tauri/test_support/`, #2112).
+- `src-tauri/crates/explorer-platform/test_support/issue_660_primary_launcher.rs` — FileManager1 fallback only after definite service unavailability, never on timeouts or denials (#757; moved from `src-tauri/test_support/`, #2112).
 - `src-tauri/crates/explorer-platform/test_support/search_watch.rs` — `SearchCacheWatch` contracts: covered roots reuse listings until a change, failed roots recover, faults drop listings, release and cancellation (#2046).
 - `src-tauri/crates/explorer-platform/test_support/save_file_copy_test.rs` — `save_file_copy` black-box contracts (#1588): no alias of the source can be the destination, special files never block, every other outcome is plain `fs::copy` (moved from `src-tauri/test_support/`, #2046).
 - `src-tauri/crates/explorer-platform/test_support/image_resolution.rs` — header dimensions per raster format, replaced files re-read, and unavailable inputs yielding `None`.
@@ -1514,3 +1530,5 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/test_support/clipboard_order.rs` — controlled native-worker write gates for ordered clipboard publication.
 - `src-tauri/crates/explorer-platform/test_support/image_crop.rs` — crop encoder contracts over the checked-in fixtures (formats, orientation, animation, bounds).
 - `src-tauri/crates/explorer-platform/test_support/image_crop_capture.rs` — crop capture, `SavePlan` validation, staged copy, confirmed replacement and AVIF/APNG/WebP/GIF animation contracts (moved from `src-tauri/test_support/`, #2079).
+- `src-tauri/crates/explorer-platform/test_support/github_pr_actions.rs` — `git_pr_action` subprocess contracts through the checked-in `test_support/fixtures/github-gh.sh` launcher: argv/cwd, explicit repo, branch and remote rechecks, CLI errors and badge-cache invalidation (moved from `src-tauri/test_support/`, #2089).
+- `src-tauri/crates/explorer-platform/test_support/github_pr_mutation_repair.rs` — PR mutation repair contracts: explicit host, cross-window admission until reap, lost acknowledgement stays uncertain and is never replayed (ADR 0006, #1626; moved #2089).

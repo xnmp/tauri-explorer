@@ -24,7 +24,8 @@ use crate::domain::sort_prefs::{SortKey, SortPref};
 use crate::domain::spring_load::{self, SpringEvent, SpringState};
 use crate::domain::status::KindCounts;
 use crate::domain::thumbnails::TileLayout;
-use crate::model::peek::{self, PeekLoad, PeekSession, Tree};
+use crate::model::folders::{FolderListings, FolderLoad};
+use crate::model::peek::{self, PeekSession, Tree};
 use crate::model::preview::{PaneSelection, PreviewSubject};
 
 /// Type-ahead buffer idle reset (`use-type-ahead.svelte.ts`).
@@ -117,6 +118,12 @@ impl EntryVisibility {
 pub struct PaneState {
     history: NavHistory,
     listing: Option<PaneModel>,
+    /// The listing was drawn from [`Self::folders`] on a return to its
+    /// folder and the folder's own read has not landed yet.
+    from_cache: bool,
+    /// The folder cache behind this pane's own folder, its peeks and its
+    /// Miller columns (`model::folders`, SUB-6).
+    pub folders: FolderListings,
     /// Visible position by entry name for the current projection.
     positions: HashMap<String, u32>,
     pending: Option<LoadRequest>,
@@ -189,6 +196,8 @@ impl PaneState {
         Self {
             history: NavHistory::new(path),
             listing: None,
+            from_cache: false,
+            folders: FolderListings::default(),
             positions: HashMap::new(),
             pending: None,
             reselect: None,
@@ -369,7 +378,7 @@ impl PaneState {
         self.peek.spring = SpringState::default();
         self.spring_epoch += 1;
         self.peek.drop_filter_scan();
-        self.peek.mark_all_stale();
+        self.peek.mark_open_stale(&mut self.folders);
         self.tree = None;
     }
 
@@ -384,14 +393,58 @@ impl PaneState {
         Some(self.reload())
     }
 
+    /// Draws the current folder's last listing from the folder cache while
+    /// its read runs (Back, Forward, a recent folder: USER-6); the read
+    /// reconciles it when it lands. Nothing to draw, a listing of this
+    /// folder already shown, or a last read that failed: false.
+    pub fn show_cached(&mut self) -> bool {
+        if !self.awaiting_first_listing() {
+            return false;
+        }
+        let Some(arena) = self.folders.cached(self.path()).cloned() else {
+            return false;
+        };
+        self.error = None;
+        self.install(PaneModel::new(
+            arena,
+            self.sort(),
+            self.show_hidden,
+            self.effective_filter(),
+        ));
+        self.from_cache = true;
+        self.rebuild_tree();
+        self.select_first_unless_chosen();
+        true
+    }
+
+    /// Whether the listing shown came from the folder cache and its read
+    /// has not landed yet.
+    pub fn drawn_from_cache(&self) -> bool {
+        self.from_cache
+    }
+
+    /// Bounds the folder cache, keeping this pane's folder, its open peeks
+    /// and whatever else `in_view` names (the Miller columns).
+    pub fn trim_folders(&mut self, in_view: impl Fn(&str) -> bool) {
+        let (here, peek) = (self.history.current(), &self.peek);
+        self.folders
+            .trim(|p| p == here || peek.is_open(p) || in_view(p));
+    }
+
+    /// Every open peek is read again (F5, a mutation).
+    pub fn mark_peeks_stale(&mut self) {
+        self.peek.mark_open_stale(&mut self.folders);
+    }
+
     /// Applies a finished scan. Returns false for a stale ticket (superseded
     /// by a later navigation or refresh) or a scan of another directory.
-    pub fn apply_load(&mut self, ticket: u64, result: Result<DirArena, LoadError>) -> bool {
+    pub fn apply_load(&mut self, ticket: u64, result: Result<Arc<DirArena>, LoadError>) -> bool {
         match &self.pending {
             Some(p) if p.ticket == ticket => {}
             _ => return false,
         }
         let request = self.pending.take().expect("checked above");
+        let was_cached = std::mem::take(&mut self.from_cache);
         match result {
             Err(e) => {
                 self.error = Some(e);
@@ -402,6 +455,7 @@ impl PaneState {
             Ok(arena) => {
                 if arena.dir_path_wire() != request.path {
                     self.pending = Some(request);
+                    self.from_cache = was_cached;
                     return false;
                 }
                 let reselect = self
@@ -409,7 +463,6 @@ impl PaneState {
                     .take()
                     .is_some_and(|(t, before)| t == request.ticket && before == self.selection);
                 self.error = None;
-                let arena = Arc::new(arena);
                 let same_dir = self
                     .listing
                     .as_ref()
@@ -435,7 +488,9 @@ impl PaneState {
                 if reselect {
                     self.selection.reset();
                 }
-                if !same_dir || reselect {
+                // A cached draw's selection may name an entry the read
+                // proved gone: the first entry is selected then.
+                if !same_dir || reselect || was_cached {
                     self.select_first_unless_chosen();
                 }
             }
@@ -918,6 +973,7 @@ impl PaneState {
                     listing,
                     self.shown.as_deref().or(self.meta_order.as_deref()),
                     &self.peek,
+                    &self.folders,
                     self.capability,
                     self.sort(),
                     self.show_hidden,
@@ -940,7 +996,7 @@ impl PaneState {
         if self.capability == PeekCapability::None {
             return false;
         }
-        let open = self.peek.toggle(path);
+        let open = self.peek.toggle(&mut self.folders, path);
         self.rebuild_tree();
         if !open
             && self
@@ -988,28 +1044,33 @@ impl PaneState {
     }
 
     /// Scans to start for reachable open folders.
-    pub fn peek_loads(&mut self, now: Instant) -> Vec<PeekLoad> {
+    pub fn peek_loads(&mut self, now: Instant) -> Vec<FolderLoad> {
         self.peek_now = now;
         let reachable = self
             .tree
             .as_ref()
             .map(|t| t.rows.open.clone())
             .unwrap_or_default();
-        let loads = self.peek.loads(&reachable, now);
+        let loads = self.peek.loads(&mut self.folders, &reachable, now);
         if !loads.is_empty() {
             self.rebuild_tree();
         }
         loads
     }
 
-    pub fn apply_peek_load(
+    /// Settles a read of a peek or a Miller column. Only the newest read of
+    /// a folder lands; a listing prunes the open peeks it proves gone.
+    pub fn folder_landed(
         &mut self,
-        ticket: u64,
-        path: &str,
-        result: Result<DirArena, String>,
+        load: &FolderLoad,
+        result: Result<Arc<DirArena>, String>,
     ) -> bool {
-        if !self.peek.apply_load(ticket, path, result) {
+        let arena = result.as_ref().ok().cloned();
+        if !self.folders.apply(load, result) {
             return false;
+        }
+        if let Some(arena) = arena {
+            self.peek.landed(&load.path, &arena);
         }
         self.rebuild_tree();
         true
@@ -1041,7 +1102,7 @@ impl PaneState {
             .unwrap_or_default();
         for path in reachable {
             if !watched.contains(&path) {
-                self.peek.mark_stale(&path);
+                self.folders.mark_stale(&path);
             }
         }
     }
@@ -1444,9 +1505,9 @@ mod tests {
         v
     }
 
-    fn scan(v: &MemoryVfs, path: &str) -> Result<DirArena, LoadError> {
+    fn scan(v: &MemoryVfs, path: &str) -> Result<Arc<DirArena>, LoadError> {
         v.scan_dir(path, &ScanOptions::default())
-            .map(|(a, _)| a)
+            .map(|(a, _)| Arc::new(a))
             .map_err(|_| LoadError::NotFound)
     }
 

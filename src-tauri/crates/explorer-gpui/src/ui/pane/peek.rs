@@ -19,13 +19,15 @@ use crate::domain::commands::CommandId;
 use crate::domain::folder_peek::{self, PeekCapability};
 use crate::domain::navigation::ViewMode;
 use crate::domain::wire::native;
+use crate::model::folders::FolderLoad;
 use crate::model::peek::filter_walk;
 use crate::model::trash;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 
-/// Debounce for a watched peek folder's rescan.
-const PEEK_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+/// Debounce for a watched peek's or Miller column's re-read (the WebView's
+/// 150 ms for both).
+const FOLDER_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 #[derive(Default)]
 pub(super) struct PanePeek {
@@ -35,6 +37,8 @@ pub(super) struct PanePeek {
     tick: Option<(std::time::Instant, Task<()>)>,
     /// The row under the pointer (caret-less rows show Open on hover).
     pub hovered: Option<String>,
+    /// The dwell before the hovered folder is read ahead (USER-6).
+    prefetch: Option<Task<()>>,
     /// The stacked Tiles panel whose ribbon is under the pointer: its
     /// outline is emphasized (`TilePanelOutlines.svelte`'s ribbon hit).
     pub ribbon_hot: Option<String>,
@@ -152,40 +156,7 @@ impl PaneView {
     pub(super) fn pump_peeks(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         for load in self.state.peek_loads(now) {
-            let path = load.path.clone();
-            let latency = AppState::get(cx).listing_latency;
-            let executor = cx.background_executor().clone();
-            let disk = AppState::spawn_blocking(cx, move || {
-                let options = ScanOptions {
-                    git_repo_validator: Some(std::sync::Arc::new(|p: &Path| {
-                        git2::Repository::open(p).is_ok()
-                    })),
-                    ..ScanOptions::default()
-                };
-                OsVfs
-                    .scan_dir(&path, &options)
-                    .map(|(arena, _)| arena)
-                    .map_err(|e| match load_error(e) {
-                        crate::model::pane::LoadError::NotFound => "Folder not found".to_string(),
-                        crate::model::pane::LoadError::Other(m) => m,
-                    })
-            });
-            cx.spawn(async move |this, cx| {
-                let result = disk.await;
-                if !latency.is_zero() {
-                    executor.timer(latency).await;
-                }
-                this.update(cx, |this, cx| {
-                    if this.state.apply_peek_load(load.ticket, &load.path, result) {
-                        this.resolve_pending_select();
-                        this.refresh_peek_git(&load.path, cx);
-                        this.pump_peeks(cx);
-                        cx.notify();
-                    }
-                })
-                .ok();
-            })
-            .detach();
+            self.spawn_folder_read(load, cx);
         }
         self.prune_peek_git();
         let state = &self.state;
@@ -195,11 +166,112 @@ impl PaneView {
         self.update_peek_watches(cx);
     }
 
+    /// Reads a folder into the pane's folder cache (`model::folders`): an
+    /// open peek or a Miller column. Whichever view asked, its landing
+    /// updates every view that shows the folder.
+    pub(super) fn spawn_folder_read(&mut self, load: FolderLoad, cx: &mut Context<Self>) {
+        let path = load.path.clone();
+        let latency = AppState::get(cx).listing_latency;
+        let executor = cx.background_executor().clone();
+        let disk = AppState::spawn_blocking(cx, move || {
+            let options = ScanOptions {
+                git_repo_validator: Some(std::sync::Arc::new(|p: &Path| {
+                    git2::Repository::open(p).is_ok()
+                })),
+                ..ScanOptions::default()
+            };
+            OsVfs
+                .scan_dir(&path, &options)
+                .map(|(arena, _)| std::sync::Arc::new(arena))
+                .map_err(|e| match load_error(e) {
+                    crate::model::pane::LoadError::NotFound => "Folder not found".to_string(),
+                    crate::model::pane::LoadError::Other(m) => m,
+                })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = disk.await;
+            if !latency.is_zero() {
+                executor.timer(latency).await;
+            }
+            this.update(cx, |this, cx| {
+                if this.state.folder_landed(&load, result) {
+                    this.resolve_pending_select();
+                    if this.state.peek.is_open(&load.path) {
+                        this.refresh_peek_git(&load.path, cx);
+                    }
+                    this.miller_landed(&load.path, cx);
+                    this.pump_peeks(cx);
+                    this.trim_folders();
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A folder row held under the pointer for the spring-load dwell (the
+    /// WebView's peek dwell, `SPRING_LOAD_DELAY`) is read into the folder
+    /// cache, so opening it draws at once (USER-6); its own read then
+    /// reconciles it. Moving off the row first cancels the read.
+    pub(super) fn prefetch_on_dwell(&mut self, cx: &mut Context<Self>) {
+        self.peek.prefetch = None;
+        let Some(path) = self.peek.hovered.clone() else {
+            return;
+        };
+        let is_dir = self
+            .state
+            .position_of(&path)
+            .and_then(|pos| self.state.row(pos))
+            .is_some_and(|r| r.is_dir());
+        if !is_dir || trash::is_location(&path) {
+            return;
+        }
+        let timer = cx
+            .background_executor()
+            .timer(crate::domain::spring_load::SPRING_LOAD_DELAY);
+        self.peek.prefetch = Some(cx.spawn(async move |this, cx| {
+            timer.await;
+            this.update(cx, |this, cx| {
+                if this.peek.hovered.as_deref() != Some(path.as_str()) {
+                    return;
+                }
+                let now = cx.background_executor().now();
+                if let Some(load) = this.state.folders.want(&path, now) {
+                    this.spawn_folder_read(load, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Forgets `path`'s cached listing (a change heard for it) unless a view
+    /// shows it: a folder nobody shows is never drawn from a known-stale
+    /// listing.
+    pub(super) fn release_folder(&mut self, path: &str) {
+        let in_view = path == self.state.path()
+            || self.state.peek.is_open(path)
+            || self.miller.listings.shown().iter().any(|c| c == path);
+        if !in_view {
+            self.state.folders.forget(path);
+        }
+    }
+
+    /// Bounds the pane's folder cache, keeping every folder in view.
+    pub(super) fn trim_folders(&mut self) {
+        let columns = self.miller.listings.shown().to_vec();
+        self.state.trim_folders(|p| columns.iter().any(|c| c == p));
+    }
+
     /// Wakes when the next pending scan's 150 ms delay ends, so its
     /// "Loading…" row appears then; re-arms while others are still quiet.
     fn arm_loading_tick(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let Some(due) = self.state.peek.next_loading_reveal(now) else {
+        let Some(due) = self
+            .state
+            .peek
+            .next_loading_reveal(&self.state.folders, now)
+        else {
             return;
         };
         if self.peek.tick.as_ref().is_some_and(|(at, _)| *at <= due) {
@@ -255,7 +327,6 @@ impl PaneView {
         self.peek
             .watches
             .retain(|p, slot| wanted.contains(p) && !slot.refused());
-        self.peek.refreshes.retain(|p, _| wanted.contains(p));
         let watcher = AppState::get(cx).watcher.clone();
         for path in wanted {
             if self.peek.watches.contains_key(&path) {
@@ -268,7 +339,7 @@ impl PaneView {
                 cx.spawn(async move |this, cx| {
                     // Landed: the folder is scanned again (`watch_slot::landed`).
                     let Some((_guard, mut rx, Ok(()))) = reg
-                        .watch(|| this.update(cx, |this, cx| this.peek_changed(&watched, cx)))
+                        .watch(|| this.update(cx, |this, cx| this.folder_changed(&watched, cx)))
                         .await
                     else {
                         return;
@@ -276,7 +347,7 @@ impl PaneView {
                     while rx.next().await.is_some() {
                         while rx.try_recv().is_ok() {}
                         if this
-                            .update(cx, |this, cx| this.peek_changed(&watched, cx))
+                            .update(cx, |this, cx| this.folder_changed(&watched, cx))
                             .is_err()
                         {
                             break;
@@ -288,18 +359,22 @@ impl PaneView {
         }
     }
 
-    /// A watched peek folder changed on disk: rescan it shortly.
-    pub(super) fn peek_changed(&mut self, path: &str, cx: &mut Context<Self>) {
+    /// A watched peek or Miller column changed on disk (or, for a peek, in
+    /// this app): it is read again shortly. One debounce for both views;
+    /// by the time it runs the folder may have left view, and then it is
+    /// forgotten instead.
+    pub(super) fn folder_changed(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.peek.refreshes.contains_key(path) {
             return;
         }
-        let timer = cx.background_executor().timer(PEEK_REFRESH_DELAY);
+        let timer = cx.background_executor().timer(FOLDER_REFRESH_DELAY);
         let owned = path.to_string();
         let task = cx.spawn(async move |this, cx| {
             timer.await;
             this.update(cx, |this, cx| {
                 this.peek.refreshes.remove(&owned);
-                this.state.peek.mark_stale(&owned);
+                this.state.folders.mark_stale(&owned);
+                this.miller_changed(&owned, cx);
                 this.pump_peeks(cx);
             })
             .ok();

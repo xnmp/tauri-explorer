@@ -6,7 +6,6 @@
 use std::collections::HashMap;
 
 use crate::ui::tooltip::TooltipExt as _;
-use explorer_core::{OsVfs, ScanMode, ScanOptions, Vfs};
 use explorer_platform::files::emptiness::directory_is_empty;
 use futures::StreamExt as _;
 use gpui_kit::base::{HandleEdge, TestTextExt as _};
@@ -19,14 +18,11 @@ use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::commands::CommandId;
 use crate::domain::miller::{self, ColumnEntry, ColumnSpec};
 use crate::domain::wire::native;
-use crate::model::miller::{Load, MillerListings, Probe};
+use crate::model::miller::{MillerListings, Probe};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::theme::Tokens;
 use crate::ui::watch_slot::WatchSlot;
-
-/// Debounce for a watched column's re-read (the WebView's 150 ms).
-const REFRESH_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// Payload while dragging the panel's right edge.
 #[derive(Clone)]
@@ -36,7 +32,6 @@ pub struct MillerResize;
 pub(super) struct PaneMiller {
     pub listings: MillerListings,
     watches: HashMap<String, WatchSlot>,
-    refreshes: HashMap<String, Task<()>>,
     /// The last [`AppState::dir_changes`] entry this pane applied.
     changes_seen: u64,
     /// The panel width while its edge is dragged (saved on release).
@@ -75,24 +70,6 @@ impl PaneMiller {
 struct Column {
     spec: ColumnSpec,
     entries: Option<Vec<ColumnEntry>>,
-}
-
-/// Lists `path`'s folders (names only: no stat beyond symlinks).
-fn read_folders(path: &str) -> Result<Vec<ColumnEntry>, String> {
-    let options = ScanOptions {
-        mode: ScanMode::LazyName,
-        probe_git_repos: false,
-        ..ScanOptions::default()
-    };
-    let (arena, _) = OsVfs.scan_dir(path, &options).map_err(|e| e.to_string())?;
-    Ok((0..arena.len() as u32)
-        .filter_map(|i| arena.row(i))
-        .filter(|r| r.is_dir())
-        .map(|r| ColumnEntry {
-            name: r.name_wire().into_owned(),
-            path: r.path_wire(),
-        })
-        .collect())
 }
 
 impl PaneView {
@@ -142,34 +119,25 @@ impl PaneView {
     pub(super) fn sync_miller(&mut self, cx: &mut Context<Self>) {
         let paths: Vec<String> = self.miller_specs(cx).into_iter().map(|c| c.path).collect();
         if paths.as_slice() != self.miller.listings.shown() {
-            let loads = self.miller.listings.show(&paths);
+            let now = cx.background_executor().now();
+            let loads = self
+                .miller
+                .listings
+                .show(&paths, &mut self.state.folders, now);
             for load in loads {
-                self.spawn_miller_load(load, cx);
+                self.spawn_folder_read(load, cx);
             }
             self.update_miller_watches(cx);
         }
         self.probe_miller(cx);
     }
 
-    fn spawn_miller_load(&mut self, load: Load, cx: &mut Context<Self>) {
-        let path = load.path.clone();
-        let latency = AppState::get(cx).listing_latency;
-        let executor = cx.background_executor().clone();
-        let disk = AppState::spawn_blocking(cx, move || read_folders(&path));
-        cx.spawn(async move |this, cx| {
-            let result = disk.await;
-            if !latency.is_zero() {
-                executor.timer(latency).await;
-            }
-            this.update(cx, |this, cx| {
-                if this.miller.listings.apply(&load, result) {
-                    this.probe_miller(cx);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+    /// A folder read landed in the pane's folder cache: a column showing it
+    /// takes its folders, and asks about their emptiness.
+    pub(super) fn miller_landed(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.miller.listings.landed(path, &self.state.folders) {
+            self.probe_miller(cx);
+        }
     }
 
     /// Asks which folders of each shown column are empty under the current
@@ -216,7 +184,6 @@ impl PaneView {
         self.miller
             .watches
             .retain(|p, slot| wanted.contains(p) && !slot.refused());
-        self.miller.refreshes.retain(|p, _| wanted.contains(p));
         let watcher = AppState::get(cx).watcher.clone();
         for path in wanted {
             if self.miller.watches.contains_key(&path) {
@@ -250,28 +217,24 @@ impl PaneView {
         }
     }
 
-    /// A watched column changed on disk: re-read it shortly.
+    /// A watched column changed on disk: re-read it shortly
+    /// ([`PaneView::folder_changed`]).
     fn miller_watch_event(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.miller.listings.mark_dirty(path);
-        if self.miller.refreshes.contains_key(path) {
-            return;
+        if self.miller.listings.mark_dirty(path) {
+            self.release_folder(path);
         }
-        let timer = cx.background_executor().timer(REFRESH_DELAY);
-        let owned = path.to_string();
-        let task = cx.spawn(async move |this, cx| {
-            timer.await;
-            this.update(cx, |this, cx| {
-                this.miller.refreshes.remove(&owned);
-                this.miller_changed(&owned, cx);
-            })
-            .ok();
-        });
-        self.miller.refreshes.insert(path.to_string(), task);
+        self.folder_changed(path, cx);
     }
 
-    fn miller_changed(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Some(load) = self.miller.listings.changed(path) {
-            self.spawn_miller_load(load, cx);
+    pub(super) fn miller_changed(&mut self, path: &str, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        match self
+            .miller
+            .listings
+            .changed(path, &mut self.state.folders, now)
+        {
+            Some(load) => self.spawn_folder_read(load, cx),
+            None => self.release_folder(path),
         }
         self.probe_miller(cx);
         cx.notify();
@@ -302,7 +265,7 @@ impl PaneView {
             .iter()
             .filter(|d| *d != &here && crate::domain::paths::is_within(d, &here))
         {
-            self.peek_changed(dir, cx);
+            self.folder_changed(dir, cx);
         }
         for dir in fresh {
             self.miller_changed(&dir, cx);

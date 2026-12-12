@@ -1399,6 +1399,19 @@ fn quick_open_debug_lines_scale_with_the_zoom_unrounded(cx: &mut TestAppContext)
         cx.simulate_input(fx.handle, "o");
         cx.executor().advance_clock(Duration::from_millis(400));
         settle(cx, &fx);
+        // The walk runs on a worker thread, off the test clock: wait for
+        // its final snapshot, not for a pause, or a loaded machine ranks a
+        // partial index.
+        for _ in 0..4000 {
+            let searching = cx.read_entity(&fx.ws, |ws, cx| {
+                ws.picker().is_some_and(|p| p.read(cx).searching)
+            });
+            if !searching {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            settle(cx, &fx);
+        }
         let lines = debug_lines(cx, &fx, "quick-open-debug-0".into());
         assert!(lines.len() >= 2, "{zoom}%: {lines:?}");
         widths.push(lines);

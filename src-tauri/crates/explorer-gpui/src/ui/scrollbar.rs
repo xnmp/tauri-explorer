@@ -129,21 +129,100 @@ pub fn with_horizontal<H: ScrollbarHandle + Clone>(
         .into_any_element()
 }
 
-/// Repaints once layout disagrees with the gutter this frame reserved: the
-/// overflow it reads is the previous frame's, so a folder that starts to
-/// overflow would otherwise wait for the next input to make room. Place it
-/// after the scroller, so its prepaint sees the scroller's new layout.
-pub fn gutter_watch(reserved: bool, overflows: impl Fn() -> bool + 'static) -> impl IntoElement {
-    canvas(
-        move |_, window, _| {
-            if overflows() != reserved {
-                window.refresh();
+/// A scroller with CSS `overflow-y: auto`'s gutter: `plain` (the scroller
+/// tracking `handle`, without the gutter) is laid out; if its content
+/// overflows, it is discarded and `guttered` (the same scroller leaving
+/// room for the bar) is laid out in its box instead, as a browser lays an
+/// auto scroller out twice. The overflow read is this frame's own, so the
+/// first frame already shows the settled gutter (USER-5b).
+pub fn auto_gutter(
+    handle: &ScrollHandle,
+    plain: impl IntoElement,
+    guttered: impl IntoElement,
+) -> AutoGutter {
+    AutoGutter {
+        handle: handle.clone(),
+        plain: Some(plain.into_any_element()),
+        guttered: Some(guttered.into_any_element()),
+    }
+}
+
+pub struct AutoGutter {
+    handle: ScrollHandle,
+    plain: Option<AnyElement>,
+    guttered: Option<AnyElement>,
+}
+
+impl Element for AutoGutter {
+    type RequestLayoutState = ();
+    type PrepaintState = Option<AnyElement>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let plain = self.plain.as_mut().expect("laid out once");
+        (plain.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        let mut plain = self.plain.take()?;
+        let fits = window.transact(|window| {
+            plain.prepaint(window, cx);
+            if shows(&self.handle, true) {
+                Err(())
+            } else {
+                Ok(())
             }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_0()
+        });
+        if fits.is_ok() {
+            return Some(plain);
+        }
+        // The guttered scroller in the box layout gave the plain one.
+        let mut guttered = div()
+            .flex()
+            .flex_col()
+            .w(bounds.size.width)
+            .h(bounds.size.height)
+            .children(self.guttered.take())
+            .into_any_element();
+        guttered.prepaint_as_root(bounds.origin, bounds.size.map(Into::into), window, cx);
+        Some(guttered)
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        body: &mut Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(body) = body {
+            body.paint(window, cx);
+        }
+    }
 }
 
 /// Which gutters a two-way scroller reserves, from its content and viewport

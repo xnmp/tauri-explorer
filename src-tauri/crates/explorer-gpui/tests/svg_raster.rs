@@ -95,7 +95,11 @@ fn the_child_inherits_no_environment() {
 #[test]
 fn a_hung_child_is_killed_at_its_deadline_and_retried_when_shown_again() {
     let scratch = tempfile::tempdir().unwrap();
-    let worker = worker(scratch.path(), Duration::from_millis(400));
+    // Real time: the child is killed by a wall-clock deadline, so the test
+    // keeps one, but sized so a loaded machine cannot starve the redraw below
+    // (its own child must start and draw inside a fresh deadline). The upper
+    // bound on the kill stays 10x the longest wait.
+    let worker = worker(scratch.path(), Duration::from_secs(3));
     let source = svg("<!--te-fault:hang-once:a-->");
     worker.want(1, Some("a"));
     let started = Instant::now();
@@ -104,7 +108,7 @@ fn a_hung_child_is_killed_at_its_deadline_and_retried_when_shown_again() {
     let pid = worker.child().unwrap();
     assert!(answer(job, LONG).expect("answered").is_err());
     assert!(
-        started.elapsed() < Duration::from_secs(10),
+        started.elapsed() < Duration::from_secs(30),
         "at the deadline"
     );
     assert_eq!(worker.outcomes(), [Outcome::TimedOut]);

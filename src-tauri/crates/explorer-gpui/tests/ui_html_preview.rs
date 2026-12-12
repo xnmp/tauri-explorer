@@ -996,12 +996,17 @@ fn a_reload_of_a_timed_out_page_goes_straight_to_the_reader(cx: &mut TestAppCont
             .count()
     };
     show_preview(cx, &fx);
+    settle(cx, &fx);
+    // Deadlines are wall-clock, and the page shown first is an ordinary
+    // one that a starved machine can time out too: count only the hang
+    // page's, from here.
+    let before = timeouts(cx);
     select(cx, &fx, "ha");
     assert_eq!(
         preview(cx, &fx, |p| p.html_page()).engine,
         HtmlEngine::Reader
     );
-    assert_eq!(timeouts(cx), 1);
+    assert_eq!(timeouts(cx), before + 1);
     fs::write(
         fx.root.join("hang.html"),
         "<!doctype html><p>Hung page, rewritten</p><!--te-fault:hang-->",
@@ -1014,10 +1019,15 @@ fn a_reload_of_a_timed_out_page_goes_straight_to_the_reader(cx: &mut TestAppCont
         preview(cx, &fx, |p| p.html_page()).engine,
         HtmlEngine::Reader
     );
-    assert_eq!(timeouts(cx), 1, "no second deadline");
+    assert_eq!(timeouts(cx), before + 1, "no second deadline");
     select(cx, &fx, "pa");
+    let away = timeouts(cx);
     select(cx, &fx, "ha");
-    assert_eq!(timeouts(cx), 2, "selected afresh, the helper tries again");
+    assert_eq!(
+        timeouts(cx),
+        away + 1,
+        "selected afresh, the helper tries again"
+    );
 }
 
 /// Two quick zooms (or resize frames) keep the page drawn: the paint

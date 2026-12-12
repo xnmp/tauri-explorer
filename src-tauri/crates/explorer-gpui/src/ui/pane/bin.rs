@@ -114,7 +114,10 @@ impl PaneView {
             this.update(cx, |this, cx| {
                 let entered =
                     this.state.listing().map(|l| l.path_wire().to_string()) != Some(path.clone());
-                if !this.state.apply_load(ticket, Ok(DirArena::empty(path))) {
+                if !this
+                    .state
+                    .apply_load(ticket, Ok(std::sync::Arc::new(DirArena::empty(path))))
+                {
                     return;
                 }
                 this.follow_graph(None, cx);

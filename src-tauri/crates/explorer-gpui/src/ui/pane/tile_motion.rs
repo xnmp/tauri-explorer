@@ -244,7 +244,7 @@ impl PaneView {
             &self.tile_motion.arm,
             change.as_ref(),
             now,
-            |p| state.peek.is_loading(p),
+            |p| state.folders.is_loading(p),
             |p| model.panels.contains_key(p).then(|| p.to_string()),
             carried.as_deref(),
         );

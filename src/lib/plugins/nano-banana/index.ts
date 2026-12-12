@@ -22,7 +22,7 @@ import type { Plugin, PluginContext } from "../api";
 import { isImageFile } from "$lib/domain/file-types";
 import { isVirtualPath } from "$lib/domain/virtual-path";
 import { readConfigFile } from "$lib/api/config";
-import { writeConfigQueued } from "$lib/state/persisted";
+import { mergeConfigQueued } from "$lib/state/persisted";
 import type { FileEntry } from "$lib/domain/file";
 import NanoBananaDialog from "./NanoBananaDialog.svelte";
 
@@ -59,9 +59,9 @@ async function migrateLegacyApiKey(ctx: PluginContext): Promise<void> {
     if (typeof legacy === "string" && legacy.length > 0) {
       await ctx.storage.set({ ...stored, [API_KEY_STORAGE_KEY]: legacy });
       // Remove the migrated secret from settings.json so it can't linger
-      // (or be re-imported by a future migration run).
-      delete parsed.geminiApiKey;
-      await writeConfigQueued("settings.json", JSON.stringify(parsed, null, 2), PLUGIN_ID);
+      // (or be re-imported by a future migration run). Only that key: the
+      // rest of the file may have changed since it was read (#2093).
+      await mergeConfigQueued("settings.json", { set: {}, remove: ["geminiApiKey"] }, PLUGIN_ID);
     }
   } catch {
     // Corrupt settings file — nothing to migrate.

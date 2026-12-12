@@ -15,23 +15,24 @@ import {
   lastWrittenConfig,
   loadPersisted,
   savePersisted,
-  writeConfigQueued,
 } from "./persisted";
+import { canonicalJson, changedConfigKeys, migrationConfigChanges } from "$lib/domain/config-changes";
+import { createConfigMergeSync } from "./config-merge-sync";
 import { decideConfigReload, type ConfigReloadReason } from "$lib/domain/config-reload";
 import { readConfigFile } from "$lib/api/config";
 import { NUMERIC_SETTINGS, clampNumericSetting } from "$lib/domain/settings-numbers";
 import {
   boundedPersistedInput,
-  isRecord,
-  MAX_PERSISTED_SETTINGS_BYTES,
+  keepLocal,
   normalizeSettingsInput as normalizeInput,
   type NumericSettingsKey,
+  type ParsedSettingsBlob,
+  parseSettingsBlob as parseBlob,
   persistedExtras,
   persistedSettings,
 } from "./settings-input";
 import type { ViewMode } from "./types";
 import {
-  type PreviewPanePositionMode,
   normalizePreviewPanePositionMode,
   cyclePreviewPanePositionMode,
   resolveEffectivePreviewPanePosition,
@@ -39,106 +40,15 @@ import {
 import { windowSizeStore } from "./window-size.svelte";
 import { DEFAULT_LAYOUT_ID, foldLegacyCompactLayout, legacyLayoutThemeId, withLegacyLayoutMirror } from "$lib/domain/layout-theme-ids";
 import { legacyTranslucency } from "$lib/domain/translucency";
-import {
-  CURRENT_SETTINGS_VERSION,
-  SETTINGS_VERSION_KEY,
-  migrateSettings,
-} from "$lib/domain/settings-migration";
-
-/** Which navigation bar buttons to display */
-export interface NavBarButtons {
-  back: boolean;
-  forward: boolean;
-  up: boolean;
-  refresh: boolean;
-}
+import { CURRENT_SETTINGS_VERSION, SETTINGS_VERSION_KEY } from "$lib/domain/settings-migration";
 
 export type { IconTheme } from '$lib/domain/icon-themes';
-import type { IconTheme } from '$lib/domain/icon-themes';
+export type { ColumnVisibility, NavBarButtons, PaneLayoutMode, Settings } from "./settings-types";
+import type { ColumnVisibility, NavBarButtons, PaneLayoutMode, Settings } from "./settings-types";
 
 // Tile sizes are pure layout data shared by every tile grid; re-exported here
 // for existing importers.
 export { THUMBNAIL_SIZE_CONFIG, type ThumbnailSize, type ThumbnailSizeConfig };
-
-/** Which columns are visible in details view (name is always shown). Prompt
- * applies only while a lineage provider supplies labels (#1449). */
-export interface ColumnVisibility { prompt: boolean; date: boolean; type: boolean; size: boolean; length: boolean; resolution: boolean; opened: boolean }
-
-export interface Settings {
-  showSidebar: boolean;
-  showHidden: boolean;
-  showWindowControls: boolean;
-  showAddressBar: boolean;
-  showPreviewPane: boolean;
-  confirmDelete: boolean;
-  zoomLevel: number; // percentage, e.g. 100 = 100%
-  terminalApp: string; // terminal emulator command, empty = auto-detect
-  backgroundOpacity: number; // 0-100, percentage of background opacity
-  navBarButtons: NavBarButtons;
-  showStatusBar: boolean;
-  iconTheme: IconTheme;
-  backgroundImage: string; // absolute path to wallpaper image, empty = none
-  backgroundBlur: number; // 0-20, blur in px for custom wallpaper
-  columnVisibility: ColumnVisibility;
-  pluginColumnVisibility: Record<string, boolean>; // plugin Details column id → shown; absent id is shown (#1523)
-  listViewColumns: number; // List column count (0 = auto, 1-6 fixed); classic List only, i.e. when folderPeek is off
-  listColumnMaxWidth: number; // max width per column in px (auto mode); classic List only, i.e. when folderPeek is off
-  viewMode: ViewMode; // default view mode for new panes
-  defaultFileView: string; // plugin file view id for new panes, "" = built-in view mode
-  previewPaneWidth: number; // width in px when docked right, 0 = default (280px)
-  previewPaneHeight: number; // height in px when docked top/bottom, 0 = default (240px)
-  previewPanePosition: PreviewPanePositionMode; // preview pane dock edge: right (default), bottom, top, or auto (#467, picks the edge from window size)
-  terminalPanelHeight: number; // embedded terminal panel height in px
-  // Terminal line-editing shortcuts (#375): action id → binding string
-  // ("Alt+Backspace"). Empty/missing = disabled (native key behavior).
-  terminalShortcuts: Record<string, string>;
-  theme: string; // active theme id, e.g. "dark", "golden-hour"
-  premiumTheme: boolean; // opt-in "premium/aurora" surface treatment (accent-tinted hairlines, glow shadows, breadcrumb pills, translucent surfaces, static depth backdrop). Off = flatter/high-contrast look (#437)
-  thumbnailSize: ThumbnailSize; // tile thumbnail size tier
-  rowThumbnails: boolean; // Details/List rows show 48px image/video thumbnails in taller rows (#1465)
-  showGitStatus: boolean; // show git indicators on files
-  recentItemsCount: number; // number of recent locations in sidebar (0 = hidden)
-  showRecycleBin: boolean; // show the native recycle-bin launcher in the sidebar
-  millerLayers: number; // 0-3, number of ancestor columns in miller view
-  millerLayersPreferred: number; // 1-3, remembered layer count for toggle
-  millerHideEmpty: boolean; // hide folders containing no visible entries from miller columns
-  showManuallyHidden: boolean; // reveal manually-hidden entries (dimmed)
-  showScmPanel: boolean; // show SCM panel (independent of sidebar)
-  enableTerminal: boolean; // feature flag: integrated terminal panel (Ctrl+`)
-  enableGitGraph: boolean; // feature flag: git commit graph tab
-  f5SyncsLocalBranches: boolean; // graph F5 also fetches + fast-forwards local branches behind their upstream (#432)
-  scmTreeView: boolean; // group SCM file rows by folder hierarchy
-  quickOpenDebug: boolean; // show score breakdown in QuickOpen results
-  integratedTitleBar: boolean; // macOS: render tabs in title bar with overlay traffic lights
-  translucency: boolean; // window material (macOS vibrancy, Windows acrylic/Mica) where the platform has one; applies to new windows (#1757)
-  /** @deprecated Superseded by `layoutTheme` (#1306): read by the migration,
-   *  mirrored from built-in layout choices for downgraded builds. */
-  floatingIslands: boolean;
-  layoutTheme: string; // layout theme id: a built-in ("default", "floating-islands", "hairline-ledger", "soft-cards") or a `<config>/layouts/*.css` file name (#1306)
-  compact: boolean; // compact density on any layout: tighter title bar, toolbar, status bar, rows and tile spacing (#1878; was the Compact layout, #1548)
-  translucencyOpacity: number; // how much of the window material surfaces hide, 20-100 (%), see domain/vibrancy-opacity
-  yaziNavigation: boolean; // left/right arrows navigate up/into folders in Details view (and List when folderPeek is off)
-  folderPeek: boolean; // folder peek (inline expansion, List column flow); off = classic views (#1238)
-  osRecentSources: boolean; // Date opened also reads the OS's own recent-files record (#1526)
-  folderPeekCarets: boolean; // expand carets beside folders; off = a plain click on a folder toggles its peek (#1248)
-  previewFontSize: number; // base font size (px) for text/code/markdown previews
-  showPreviewInfo: boolean; // preview pane chrome: file name, type badge, size and modified rows (off = content only, #494)
-  autoEnterSingleSubdir: boolean; // when entering a dir with exactly one visible subdir (and nothing else), descend into it recursively
-  ffmpegPath: string; // explicit path to ffmpeg binary for video/audio thumbnails (empty = auto-detect)
-  tabTitleGitRoot: boolean; // when the folder is inside a git repo, show the repo root name + git icon in the tab title (default on, #471)
-  autoUpdate: boolean; // download signed updates in the background and offer a restart; off = notify only (default on, #1679)
-  settingsVersion: number; // schema stamp on the persisted blob; drives one-shot migrations when a default flips (#506)
-  warmWindow: boolean; // keep a hidden pre-warmed window pooled so Ctrl+N is near-instant
-  terminalFollowsExplorer: boolean; // auto-cd the embedded terminal when the active pane navigates (#149)
-  explorerFollowsTerminal: boolean; // navigate the active pane when the terminal's shell changes cwd (OSC 7) (#149)
-  pluginsEnabled: Record<string, boolean>; // per-plugin enable state (id → enabled); absent id falls back to the plugin's default (#142)
-  defaultPaneLayout: PaneLayoutMode; // how the generic "New Pane" command splits (#228)
-}
-
-/** How the generic "New Pane" command places new panes (#228):
- *  dwindle = split the focused pane along its longer axis (Hyprland-style);
- *  right/down = always split that way. */
-export type PaneLayoutMode = "dwindle" | "right" | "down";
 
 const MIN_ZOOM = NUMERIC_SETTINGS.zoomLevel.min;
 const MAX_ZOOM = NUMERIC_SETTINGS.zoomLevel.max;
@@ -243,12 +153,49 @@ function createSettingsStore() {
   // folded into the loaded file by `settlePreLoadWrites`.
   let loaded = false;
   let preLoadPatch: Partial<Settings> = {};
+  // settings.json has other writers (other windows, the native shell, the
+  // user's editor), so a save sends only the keys this window changed; they
+  // stay dirty until a write confirms them, and a re-read of the file never
+  // reverts a change still on its way to disk (#2093, `config-merge-sync`).
+  const sync = createConfigMergeSync({ filename: CONFIG_FILENAME, document: persistedNow, adopt: adoptWritten });
+  const externalChangeListeners = new Set<() => void>();
 
-  function saveSettings(next: Settings): void {
-    const persisted = persistedSettings(next, extras);
+  function persistedNow(): Record<string, unknown> {
+    return persistedSettings(settings, extras);
+  }
+
+  /** Persist the change from `before` to the live settings. */
+  function saveSettings(before: Record<string, unknown>, alsoWrite: Iterable<string> = []): void {
+    const persisted = persistedNow();
     savePersisted(STORAGE_KEY, persisted);
     if (!loaded) return;
-    writeConfigQueued(CONFIG_FILENAME, JSON.stringify(persisted, null, 2));
+    sync.markDirty([...changedConfigKeys(before, persisted), ...alsoWrite]);
+    sync.flush();
+  }
+
+  /** The file as read, with this window's dirty keys and preview pane kept. */
+  function keepLocalOf(file: { settings: Settings; extras: Record<string, unknown> }) {
+    return keepLocal(file, { settings, extras }, sync.dirtyKeys());
+  }
+
+  /**
+   * Adopt the file text a merge wrote. It holds every other writer's keys as
+   * of the write, which this window would otherwise only learn from a watcher
+   * event that the write itself may have hidden (a read overlapping the
+   * write is refused, and the write's own echo matches what was written).
+   */
+  function adoptWritten(content: string): void {
+    // As written, without migrating: the live settings already went through
+    // the load's migration, and a written file that still wants one is either
+    // the cache promotion's deliberate stamp 0 (the next launch migrates it,
+    // see `loadFromDisk`) or an older build's write. Migrating it here would
+    // change settings in memory that no write records.
+    const parsed = parseBlob(content, DEFAULT_SETTINGS, []);
+    if (!parsed) return;
+    const next = keepLocalOf(parsed);
+    if (changedConfigKeys(persistedSettings(next.settings, next.extras), persistedNow()).length === 0) return;
+    adoptSettings(next.settings, next.extras, null);
+    for (const listener of externalChangeListeners) listener();
   }
 
   /**
@@ -264,59 +211,34 @@ function createSettingsStore() {
     loaded = true;
     const gaps = Object.fromEntries(Object.entries(patch).filter(([key]) => !fileKeys.has(key)));
     if (Object.keys(gaps).length === 0) return;
+    const before = persistedNow();
     settings = { ...settings, ...gaps };
-    saveSettings(settings);
+    saveSettings(before, Object.keys(gaps));
+  }
+
+  function parseSettingsBlob(raw: string): ParsedSettingsBlob | null {
+    return parseBlob(raw, DEFAULT_SETTINGS);
   }
 
   /**
-   * Parse and migrate a settings.json blob. Returns null when the text is not
-   * a usable settings object, so callers can distinguish "nothing to adopt"
-   * from "adopted".
+   * Adopt a parsed blob as the live settings and refresh the localStorage
+   * cache. `migration` is the file object a migration changed and the
+   * migrated object, if a migration ran.
    */
-  function parseSettingsBlob(
-    raw: string,
-  ): {
-    settings: Settings;
-    extras: Record<string, unknown>;
-    migrationChanged: boolean;
-    fileKeys: ReadonlySet<string>;
-  } | null {
-    try {
-      if (raw.length > MAX_PERSISTED_SETTINGS_BYTES) return null;
-      const parsed = JSON.parse(raw) as unknown;
-      if (!isRecord(parsed)) return null;
-      const loaded = normalizeSettingsInput(parsed);
-      const { settings: migrated, changed } = migrateSettings(loaded, DEFAULT_SETTINGS, undefined, parsed);
-      // The Compact layout became the compact setting (#1878). Not a ledger
-      // entry: a downgraded build can write the old id under a newer stamp.
-      const folded = foldLegacyCompactLayout(migrated);
-      return {
-        settings: folded,
-        extras: persistedExtras(parsed, DEFAULT_SETTINGS),
-        migrationChanged: changed || folded !== migrated,
-        fileKeys: new Set(Object.keys(loaded)),
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  /** Adopt a parsed blob as the live settings and refresh the localStorage cache. */
   function adoptSettings(
     next: Settings,
     nextExtras: Record<string, unknown>,
-    migrationChanged: boolean,
+    migration: { from: Record<string, unknown>; to: Record<string, unknown> } | null,
   ): void {
     settings = next;
     extras = nextExtras;
-    const persisted = persistedSettings(settings, extras);
-    savePersisted(STORAGE_KEY, persisted);
-    // Write the migrated blob (and its version stamp) straight back, so
+    savePersisted(STORAGE_KEY, persistedSettings(settings, extras));
+    // Write the migrated keys (and the version stamp) straight back, so
     // the migration applies once rather than on every launch — that is
     // what lets a user switch the setting off again afterwards (#506).
-    if (migrationChanged) {
-      writeConfigQueued(CONFIG_FILENAME, JSON.stringify(persisted, null, 2));
-    }
+    // Only what the migration changed: never this window's own values
+    // (`keepLocal`), which a reload adopts on top of the file.
+    if (migration) sync.writeOnce(migrationConfigChanges(migration.from, migration.to));
   }
 
   /**
@@ -342,9 +264,13 @@ function createSettingsStore() {
     const result = await readConfigFile(CONFIG_FILENAME);
     const blob = result.ok && result.data ? parseSettingsBlob(result.data) : null;
     if (blob) {
-      adoptSettings(blob.settings, blob.extras, blob.migrationChanged);
+      adoptSettings(blob.settings, blob.extras, blob.migration);
       return blob.fileKeys;
     }
+    // settings.json exists but is not usable here (corrupt, not an object,
+    // too large): leave it for the user to fix rather than promote the cache
+    // into it (#2093). Memory keeps the cache; a reload adopts the fix.
+    if (result.ok && typeof result.data === "string" && result.data.trim() !== "") return new Set();
 
     // settings.json is missing or unreadable, so promote the localStorage
     // cache into it. This blob has never been through the ledger, but
@@ -365,7 +291,10 @@ function createSettingsStore() {
       const cached = (saved as Record<string, unknown>)[SETTINGS_VERSION_KEY];
       const stamp = typeof cached === "number" && Number.isFinite(cached) ? cached : 0;
       settings = { ...settings, [SETTINGS_VERSION_KEY]: stamp };
-      writeConfigQueued(CONFIG_FILENAME, JSON.stringify(persistedSettings(settings, extras), null, 2));
+      // Fill-only: another writer (a warm window, the native shell) may
+      // create settings.json between our read and this write, and its keys
+      // win. An unreadable file is refused by the platform (#2093).
+      sync.writeOnce({ set: {}, remove: [], fill: persistedNow() });
     }
     return new Set();
   }
@@ -389,23 +318,35 @@ function createSettingsStore() {
     if (!result.ok) return "unusable";
     const raw = result.data;
     const parsed = parseSettingsBlob(raw);
+    // Preview pane visibility is per-window (#2110): every window writes the
+    // shared file, so another window's toggle must not open or close this
+    // one's. The file value only seeds new windows through `init`. Keys this
+    // window changed that the file does not confirm yet are kept too (#2093).
+    const next = parsed ? keepLocalOf(parsed) : null;
     const decision = decideConfigReload({
       raw,
-      normalized: parsed ? JSON.stringify(persistedSettings(parsed.settings, parsed.extras)) : null,
-      currentNormalized: JSON.stringify(persistedSettings(settings, extras)),
+      normalized: next ? canonicalJson(persistedSettings(next.settings, next.extras)) : null,
+      currentNormalized: canonicalJson(persistedNow()),
       lastWritten: lastWrittenConfig(CONFIG_FILENAME),
       selfWriteRaced: configWriteRaced(CONFIG_FILENAME, beforeRead),
     });
-    if (!decision.apply || !parsed) return decision.reason;
-    adoptSettings(parsed.settings, parsed.extras, parsed.migrationChanged);
+    if (!decision.apply || !parsed || !next) {
+      // A readable file, even one this window already matches: a change whose
+      // write failed (say, while the file was corrupt) goes out again now.
+      if (decision.reason !== "unusable") sync.flushIfIdle();
+      return decision.reason;
+    }
+    adoptSettings(next.settings, next.extras, parsed.migration);
+    sync.flushIfIdle();
     return decision.reason;
   }
 
   function update(partial: Partial<Settings>): void {
     const normalized = withLegacyLayoutMirror(normalizeSettingsInput(partial));
     if (!loaded) preLoadPatch = { ...preLoadPatch, ...normalized };
+    const before = persistedNow();
     settings = { ...settings, ...normalized };
-    saveSettings(settings);
+    saveSettings(before);
   }
 
   function updateNumber(key: NumericSettingsKey, value: number): void {
@@ -455,8 +396,21 @@ function createSettingsStore() {
 
   function reset(): void {
     if (!loaded) preLoadPatch = { ...DEFAULT_SETTINGS };
+    const before = persistedNow();
     settings = { ...DEFAULT_SETTINGS };
-    saveSettings(settings);
+    // Every key, not only those that differ here: another writer may have
+    // changed one this window has not adopted yet.
+    saveSettings(before, Object.keys(DEFAULT_SETTINGS));
+  }
+
+  /**
+   * Call `listener` when a settings write brought back another writer's
+   * changes and the live settings adopted them. Watcher reloads report the
+   * same through `reloadFromDisk`'s result. Returns an unsubscribe function.
+   */
+  function onExternalChange(listener: () => void): () => void {
+    externalChangeListeners.add(listener);
+    return () => externalChangeListeners.delete(listener);
   }
 
   return {
@@ -775,6 +729,7 @@ function createSettingsStore() {
     },
     init,
     reloadFromDisk,
+    onExternalChange,
     update,
     toggleSidebar,
     toggleHidden,

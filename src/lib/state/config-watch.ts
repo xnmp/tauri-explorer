@@ -94,6 +94,10 @@ export async function handleConfigFileChanged(filename: string): Promise<void> {
 export function startConfigWatch(): () => void {
   let unlisten: UnlistenFn | null = null;
   let stopped = false;
+  // A settings save can bring back another writer's keys (#2093): the store
+  // adopts them from the merge result, and the theme follows here as it does
+  // for a watcher reload.
+  const stopSettingsAdoption = settingsStore.onExternalChange(() => themeStore.syncFromSettings());
 
   void listen<unknown>(CONFIG_CHANGED_EVENT, (event) => {
     // The payload crosses IPC unchecked. A bare-string payload once threw here
@@ -116,6 +120,7 @@ export function startConfigWatch(): () => void {
 
   return () => {
     stopped = true;
+    stopSettingsAdoption();
     unlisten?.();
     unlisten = null;
   };

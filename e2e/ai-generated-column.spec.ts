@@ -26,7 +26,7 @@ test.beforeEach(async ({ page }) => {
       name, path: `${folder}/${name}`, kind: name === "Archive" ? "directory" as const : "file" as const,
       size: 1000 * (i + 1), modified: "2026-03-01T10:00:00Z",
     })) : [];
-    control.invokeArgs = { write_config_file: [], ai_agent_run: [] };
+    control.invokeArgs = { merge_config_file: [], ai_agent_run: [] };
   }, { folder: FOLDER, names: Object.keys(FILES) });
 });
 
@@ -36,7 +36,7 @@ const control = (page: Page) => page.evaluate(() => {
   const c = (window as unknown as { __mockControl: MockControl }).__mockControl;
   return {
     counts: c.invokeCounts ?? {},
-    writes: (c.invokeArgs?.write_config_file ?? []) as { filename: string; data: string }[],
+    merges: (c.invokeArgs?.merge_config_file ?? []) as { filename: string; changes: { set: Record<string, unknown>; remove: string[] } }[],
     jobs: (c.invokeArgs?.ai_agent_run ?? []) as { folder: string; input: string }[],
   };
 });
@@ -87,10 +87,16 @@ test("an AI column fills from a description, survives a relaunch and can be remo
   await page.screenshot({ path: `${SHOTS}/column-filled.png`, animations: "disabled" });
 
   // The definition and the answers reach plugin storage (values on a debounce).
+  // Storage writes are per-key merges (#2093): the file is their sum.
   let saved = "";
   await expect.poll(async () => {
-    const writes = (await control(page)).writes.filter((write) => write.filename === "plugin.ai-columns.json");
-    saved = writes.at(-1)?.data ?? "";
+    const merges = (await control(page)).merges.filter((merge) => merge.filename === "plugin.ai-columns.json");
+    const file = merges.reduce<Record<string, unknown>>((doc, { changes }) => {
+      const next = { ...doc };
+      for (const key of changes.remove) delete next[key];
+      return Object.assign(next, changes.set);
+    }, {});
+    saved = JSON.stringify(file);
     return saved.includes('"PDF"') && saved.includes(LABEL);
   }, { timeout: 8000 }).toBe(true);
 

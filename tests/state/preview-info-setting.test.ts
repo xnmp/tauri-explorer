@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const readConfigFileMock = vi.fn();
-const writeConfigQueuedMock = vi.fn();
+const mergeConfigQueuedMock = vi.fn(async () => null);
 
 vi.mock("$lib/api/config", async (importOriginal) => {
   const original = await importOriginal<Record<string, unknown>>();
@@ -25,7 +25,7 @@ vi.mock("$lib/state/persisted", async (importOriginal) => {
   const original = await importOriginal<Record<string, unknown>>();
   return {
     ...original,
-    writeConfigQueued: (...args: unknown[]) => writeConfigQueuedMock(...args),
+    mergeConfigQueued: (...args: unknown[]) => mergeConfigQueuedMock(...(args as [])),
   };
 });
 

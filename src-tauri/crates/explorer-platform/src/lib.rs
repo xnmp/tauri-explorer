@@ -16,6 +16,7 @@ pub mod archive;
 pub mod child_env;
 pub mod clipboard;
 pub mod config;
+pub mod config_merge;
 pub mod config_paths;
 pub mod config_watch;
 pub mod content_search;
@@ -47,6 +48,8 @@ pub mod git_scm;
 pub mod github;
 pub mod github_remote;
 pub mod http_timeouts;
+#[cfg(all(test, target_os = "linux"))]
+mod test_sandbox;
 // Crop encoding and thumbnails link the native JPEG/AVIF codecs (C, built
 // with CMake); `native-codecs` is a default feature so only a host without a
 // C toolchain for the target (cross-checks) leaves them out.

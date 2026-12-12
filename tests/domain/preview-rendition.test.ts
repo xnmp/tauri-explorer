@@ -70,8 +70,13 @@ describe("mayHaveRendition", () => {
     }
   });
 
+  it("is true for AVIF, which the webview may not decode (#2107)", () => {
+    expect(mayHaveRendition("/w/photo.avif")).toBe(true);
+    expect(mayHaveRendition("/w/PHOTO.AVIF")).toBe(true);
+  });
+
   it("is false for formats the webview must render and for odd names", () => {
-    for (const path of ["/w/a.gif", "/w/b.svg", "/w/c.avif", "/w/d.icns", "/w/.png", "/w/png", "/w.png/readme", ""]) {
+    for (const path of ["/w/a.gif", "/w/b.svg", "/w/d.icns", "/w/.png", "/w/png", "/w.png/readme", ""]) {
       expect(mayHaveRendition(path), path).toBe(false);
     }
   });

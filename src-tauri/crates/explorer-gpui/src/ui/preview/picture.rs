@@ -26,7 +26,7 @@ use gpui_kit::{
 use crate::domain::image_budget::{DocumentBudget, RGBA};
 use crate::domain::preview::{classify, data_url_bytes, is_data_url, PreviewKind};
 use crate::domain::wire;
-use crate::model::picture::{self, Loaded, NoPicture};
+use crate::model::picture::{self, contained, Loaded, NoPicture};
 use crate::model::svg_worker::SvgWorker;
 use crate::ui::app_state::AppState;
 
@@ -34,12 +34,6 @@ type Drawn = Result<Arc<RenderImage>, ImageCacheError>;
 
 fn cannot_preview(_: NoPicture) -> ImageCacheError {
     ImageCacheError::Asset("Cannot preview image".into())
-}
-
-/// `decode`, a codec's panic in it failing this picture alone, with no
-/// crash report (`model::crash::contained`).
-fn contained<T>(decode: impl FnOnce() -> Result<T, NoPicture>) -> Result<T, NoPicture> {
-    crate::model::crash::contained(decode).unwrap_or(Err(NoPicture))
 }
 
 /// The frames `loaded` draws: a raster's own, or its SVG rasterised on the
@@ -84,7 +78,7 @@ impl Asset for PreviewPicture {
                     None => Err(NoPicture),
                 }
             } else {
-                contained(|| picture::load_file(&path))
+                picture::load_file_or_rendition(source.clone()).await
             };
             let drawn = match loaded {
                 Ok(loaded) => frames(loaded, svg, Some(source.clone())).await,

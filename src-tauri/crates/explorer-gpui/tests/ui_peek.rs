@@ -1513,6 +1513,60 @@ fn the_newest_sixteen_peeks_are_watched_and_a_root_change_refreshes_the_rest(
     }
 }
 
+/// SUB-2: a peek that takes a watch another peek let go (past the cap
+/// until then) is read again once watched, so a change it could not hear
+/// shows.
+#[gpui_kit::test]
+fn a_peek_taking_a_released_watch_reads_what_it_missed(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        for i in 0..17 {
+            fs::create_dir(root.join(format!("folder-{i:02}"))).unwrap();
+        }
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    let folder = |i: usize| fx.root.join(format!("folder-{i:02}"));
+    for i in 0..17 {
+        toggle(cx, &fx, &folder(i));
+    }
+    assert_eq!(fx.watcher.live(&folder(0)), 0, "past the cap");
+    fs::write(folder(0).join("missed.txt"), "").unwrap();
+    toggle(cx, &fx, &folder(16));
+    advance(cx, &fx, 500);
+    assert_eq!(fx.watcher.live(&folder(0)), 1, "it took the watch");
+    assert!(
+        rows(cx, &fx).contains(&"folder-00/missed.txt".to_string()),
+        "{:?}",
+        rows(cx, &fx)
+    );
+}
+
+/// SUB-2: a refused peek watch asked for again reads its folder when it
+/// then registers, so a change made while it was refused shows.
+#[gpui_kit::test]
+fn a_refused_peek_watch_reads_again_once_it_registers(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        fs::create_dir(root.join("slow")).unwrap();
+        fs::write(root.join("slow/inner.txt"), "").unwrap();
+        fs::create_dir(root.join("other")).unwrap();
+    });
+    run(cx, &fx, CommandId::ViewDetails);
+    let slow = fx.root.join("slow");
+    fx.watcher.refuse(&slow, true);
+    toggle(cx, &fx, &slow);
+    advance(cx, &fx, 500);
+    assert!(rows(cx, &fx).contains(&"slow/inner.txt".to_string()));
+    fs::write(slow.join("unheard.txt"), "").unwrap();
+    fx.watcher.refuse(&slow, false);
+    toggle(cx, &fx, &fx.root.join("other"));
+    advance(cx, &fx, 500);
+    assert_eq!(fx.watcher.live(&slow), 1);
+    assert!(
+        rows(cx, &fx).contains(&"slow/unheard.txt".to_string()),
+        "{:?}",
+        rows(cx, &fx)
+    );
+}
+
 fn ctrl_click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) {
     let at = bounds(cx, fx, id).center();
     let ctrl = Modifiers {
@@ -3039,9 +3093,10 @@ fn a_navigation_that_keeps_the_source_listed_restarts_the_spring_delay(cx: &mut 
 }
 
 /// A peek folder's watch registers on the blocking pool, never the UI
-/// thread (PV-a2-W1): while it hangs the peek still opens and lists, a
-/// registration for a peek closed meanwhile is dropped when it lands, and
-/// reopening it watches it.
+/// thread (PV-a2-W1): while it hangs the peek still opens, and lists once
+/// watched (SUB-2, the WebView's `pane-peek-watch` reads after
+/// `owner.update`), a registration for a peek closed meanwhile is dropped
+/// when it lands, and reopening it watches it.
 #[gpui_kit::test]
 fn a_hung_peek_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, |root| {
@@ -3053,8 +3108,8 @@ fn a_hung_peek_watch_registration_leaves_the_window_working(cx: &mut TestAppCont
     fx.watcher.stall(&slow);
     toggle(cx, &fx, &slow);
     assert!(
-        rows(cx, &fx).contains(&"slow/inner.txt".to_string()),
-        "the peek lists while its watch registers: {:?}",
+        !rows(cx, &fx).contains(&"slow/inner.txt".to_string()),
+        "the peek is read once its watch registered: {:?}",
         rows(cx, &fx)
     );
     assert_eq!(fx.watcher.changed(&slow), 0, "not registered yet");
@@ -3070,8 +3125,8 @@ fn a_hung_peek_watch_registration_leaves_the_window_working(cx: &mut TestAppCont
     assert_eq!(fx.watcher.live(&slow), 1, "reopened, it is watched");
 }
 
-/// Watch-before-list (DV2 review): a peek lists its folder before its watch
-/// registers; a file made in between shows once the watch lands.
+/// Watch-before-list (SUB-2): a peek reads its folder once its watch
+/// registered, so a file made while it registers shows.
 #[gpui_kit::test]
 fn a_file_made_while_a_peeks_watch_registers_shows(cx: &mut TestAppContext) {
     let fx = fixture_with(cx, |root| {
@@ -3082,7 +3137,7 @@ fn a_file_made_while_a_peeks_watch_registers_shows(cx: &mut TestAppContext) {
     let slow = fx.root.join("slow");
     fx.watcher.stall(&slow);
     toggle(cx, &fx, &slow);
-    assert!(rows(cx, &fx).contains(&"slow/inner.txt".to_string()));
+    assert!(!rows(cx, &fx).contains(&"slow/inner.txt".to_string()));
     fs::write(slow.join("zz-new.txt"), "").unwrap();
     fx.watcher.release(&slow);
     advance(cx, &fx, 500);

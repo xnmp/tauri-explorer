@@ -531,9 +531,10 @@ fn manually_hidden_folders_leave_their_column(cx: &mut TestAppContext) {
 }
 
 /// A column's watch registers on the blocking pool, never the UI thread
-/// (PV-a2-W1): while it hangs (a hung mount) the columns still draw and
-/// the panel still toggles, a registration for a column hidden meanwhile
-/// is dropped when it lands, and showing the column again watches it.
+/// (PV-a2-W1): while it hangs (a hung mount) the panel still toggles, the
+/// column is read only once watched (SUB-2, the WebView's `load` awaits
+/// `watching.ready`), a registration for a column hidden meanwhile is
+/// dropped when it lands, and showing the column again watches it.
 #[gpui_kit::test]
 fn a_hung_column_watch_registration_leaves_the_window_working(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -541,8 +542,8 @@ fn a_hung_column_watch_registration_leaves_the_window_working(cx: &mut TestAppCo
     fx.watcher.stall(&a);
     run(cx, &fx, CommandId::MillerLayers2);
     assert!(
-        column_texts(cx, &fx, 0).contains(&"b".into()),
-        "the column lists while its watch registers"
+        !column_texts(cx, &fx, 0).contains(&"b".into()),
+        "the column is read once its watch registered"
     );
     assert_eq!(fx.watcher.changed(&a), 0, "not registered yet");
     run(cx, &fx, CommandId::MillerLayers1);
@@ -691,15 +692,18 @@ fn enter_or_space_on_a_focused_column_folder_navigates_without_previewing(cx: &m
     }
 }
 
-/// DV2 review (watch-before-list): a column is listed before its watch
-/// registers; a folder made in between shows once the watch lands.
+/// Watch-before-list (SUB-2): a column is read once its watch registered,
+/// so a folder made while it registers shows.
 #[gpui_kit::test]
 fn a_folder_made_while_a_columns_watch_registers_shows(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let a = fx.root.join("a");
     fx.watcher.stall(&a);
     run(cx, &fx, CommandId::MillerLayers2);
-    assert!(column_texts(cx, &fx, 0).contains(&"b".into()), "listed");
+    assert!(
+        !column_texts(cx, &fx, 0).contains(&"b".into()),
+        "not read yet"
+    );
     fs::create_dir(a.join("zz-new")).unwrap();
     fx.watcher.release(&a);
     cx.executor().advance_clock(Duration::from_millis(500));

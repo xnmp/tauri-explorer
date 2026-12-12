@@ -109,29 +109,39 @@ pub async fn change_floor(
     }
 }
 
-/// Keeps one repository watch per root the snapshot cache holds and lets
-/// go of the others (#505, `git-cache-lifetime`): a cached graph owns its
-/// invalidation, so a remount may paint it without reloading. A change
-/// evicts every snapshot of that repository.
+/// Keeps one repository watch (a lease) per root the snapshot cache holds
+/// or an open graph shows, and lets go of the others (#505,
+/// `git-cache-lifetime`): a cached graph owns its invalidation, so a
+/// remount may paint it without reloading. A change evicts every snapshot
+/// of that repository. A graph's lease registers when it opens, ahead of
+/// the graph's own watch, which its read awaits; a snapshot cached before
+/// its lease listened (the lease slower, or refused and asked for again
+/// here) is evicted when the lease lands, since it heard nothing before.
 pub fn lease_cached_repos(cx: &mut App) {
-    let roots = AppState::get(cx).git_graph_cache.roots();
+    lease_repos(None, cx);
+}
+
+/// [`lease_cached_repos`], with `opened`'s graph opening.
+fn lease_repos(opened: Option<&str>, cx: &mut App) {
+    let state = AppState::get(cx);
+    let mut roots: Vec<String> = state.git_graph_cache.roots().into_iter().collect();
+    let shown = state.git_graph_leases.keys().filter(|root| {
+        // An open graph holds its root's lease (`git_pr::show`).
+        crate::ui::git_pr::shown(root, cx)
+    });
+    for root in shown.map(String::as_str).chain(opened) {
+        if !roots.iter().any(|r| r == root) {
+            roots.push(root.to_string());
+        }
+    }
     let watcher = AppState::get(cx).watcher.clone();
-    let leases = &mut cx.global_mut::<AppState>().git_graph_leases;
-    leases.retain(|root, slot| roots.contains(root) && !slot.refused());
-    let missing: Vec<String> = roots
-        .into_iter()
-        .filter(|root| !leases.contains_key(root))
-        .collect();
-    for root in missing {
-        // Registered off the UI thread (PV-a2-W1); a snapshot counts as
-        // leased only once its lease listens (`GitGraphView::new`).
+    let mut leases = std::mem::take(&mut cx.global_mut::<AppState>().git_graph_leases);
+    crate::ui::watch_slot::reconcile(&mut leases, roots, |root| {
+        // Registered off the UI thread (PV-a2-W1).
         let registration =
-            AppState::spawn_registration(cx, watcher.repo_registration(&native(&root)));
-        let watched = root.clone();
-        // Who covers the root while the lease registers: unless one of them
-        // still listens when it lands, a change in between went unheard.
-        let mark = cx.global_mut::<AppState>().repo_coverage.mark(&root);
-        let slot = WatchSlot::new(registration, |reg| {
+            AppState::spawn_registration(cx, watcher.repo_registration(&native(root)));
+        let watched = root.to_string();
+        WatchSlot::new(registration, |reg| {
             cx.spawn(async move |cx| {
                 let evict = |cx: &mut App| {
                     cx.global_mut::<AppState>()
@@ -139,31 +149,23 @@ pub fn lease_cached_repos(cx: &mut App) {
                         .evict_repo(&watched);
                     cx.defer(lease_cached_repos);
                 };
-                // Landed (`watch_slot::landed`): the snapshots read before
-                // it listened go, unless a watch covered the whole gap.
-                let landed = reg
-                    .watch(|| {
-                        cx.update(|cx| {
-                            let gap = !mark.held();
-                            if gap {
-                                evict(cx);
-                            }
-                            gap
-                        })
-                    })
-                    .await;
-                let Some((_guard, mut rx, false)) = landed else {
+                let Some((_guard, mut rx)) = reg.watch().await else {
                     return;
                 };
-                if rx.next().await.is_some() {
+                // What the cache holds of the root now was read before
+                // this lease listened.
+                cx.update(|cx| {
+                    if AppState::get(cx).git_graph_cache.roots().contains(&watched) {
+                        evict(cx);
+                    }
+                });
+                while rx.next().await.is_some() {
                     cx.update(evict);
                 }
             })
-        });
-        cx.global_mut::<AppState>()
-            .git_graph_leases
-            .insert(root, slot);
-    }
+        })
+    });
+    cx.global_mut::<AppState>().git_graph_leases = leases;
 }
 
 #[derive(Debug, Clone)]
@@ -493,6 +495,8 @@ impl GitGraphView {
                 cx.on_release(move |_, cx| {
                     crate::ui::avatars::forget(viewer, cx);
                     crate::ui::git_pr::hide(&shown, cx);
+                    // Its lease goes unless the cache or another graph keeps it.
+                    cx.defer(lease_cached_repos);
                 })
             },
             modal: None,
@@ -525,6 +529,7 @@ impl GitGraphView {
             .git_graph_leases
             .get(root)
             .is_some_and(WatchSlot::listening);
+        lease_repos(Some(root), cx);
         let reload = !hydrated || !leased;
         if !reload {
             view.reload_pr_badges(cx);
@@ -799,29 +804,23 @@ impl GitGraphView {
                         || cache.changed_since(this.graph.root(), painted_at)
                         || !cache.holds(this.graph.root(), &this.graph.filter)
                 };
-                // Landed (`watch_slot::landed`): read when stale, and cover
-                // the root for leases while this watch listens.
-                let landed = reg
-                    .watch(|| {
-                        this.update(cx, |this, cx| {
-                            let cover = cx
-                                .global_mut::<AppState>()
-                                .repo_coverage
-                                .cover(this.graph.root());
-                            if stale(this, cx) {
-                                this.reload(cx);
-                            }
-                            cover
-                        })
-                    })
-                    .await;
-                let Some((_guard, mut rx, Ok(_cover))) = landed else {
+                let Some((_guard, mut rx)) = reg.watch().await else {
                     // Refused: no watch, so whatever the cache holds is read.
                     if reload {
                         this.update(cx, |this, cx| this.reload(cx)).ok();
                     }
                     return;
                 };
+                // A graph painted from the cache reads if its root changed
+                // since it painted: only the lease heard that.
+                let read = this.update(cx, |this, cx| {
+                    if stale(this, cx) {
+                        this.reload(cx);
+                    }
+                });
+                if read.is_err() {
+                    return;
+                }
                 while rx.next().await.is_some() {
                     // Each change invalidates as it is heard (see
                     // `change_floor`): a load in flight must not cache what it

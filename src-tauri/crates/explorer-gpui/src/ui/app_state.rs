@@ -79,12 +79,10 @@ pub struct AppState {
     pub git_undo: UndoLedger,
     /// Session-wide LRU git graph snapshot cache (#505).
     pub git_graph_cache: crate::model::git_graph::GraphSnapshotCache,
-    /// The repository roots a listening watch covers now, for a lease
-    /// that registered slowly (`model::git_graph::RepoCoverage`).
-    pub repo_coverage: crate::model::git_graph::RepoCoverage,
-    /// One repository watch per root `git_graph_cache` holds, so a change
-    /// while no graph of it is shown still evicts its snapshots (the hidden
-    /// graph's watch lease, #505; `ui::git_graph::lease_cached_repos`).
+    /// One repository watch per root `git_graph_cache` holds or a graph
+    /// shows, so a change while no graph of it is shown still evicts its
+    /// snapshots (the hidden graph's watch lease, #505;
+    /// `ui::git_graph::lease_cached_repos`).
     pub git_graph_leases: std::collections::HashMap<String, crate::ui::watch_slot::WatchSlot>,
     /// The working-tree status scans the graph and the SCM panel share
     /// (A:203, `model::status_scan`).
@@ -556,7 +554,6 @@ impl AppState {
             transfers: Rc::new(futures::lock::Mutex::new(())),
             git_undo: UndoLedger::default(),
             git_graph_cache: crate::model::git_graph::GraphSnapshotCache::default(),
-            repo_coverage: Default::default(),
             git_graph_leases: Default::default(),
             status_scans: Arc::default(),
             git_commit_files: Default::default(),

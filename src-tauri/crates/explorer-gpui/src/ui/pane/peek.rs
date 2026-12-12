@@ -8,7 +8,6 @@ use std::path::Path;
 
 use crate::ui::tooltip::TooltipExt as _;
 use explorer_core::{OsVfs, ScanOptions, Vfs};
-use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -24,6 +23,7 @@ use crate::model::peek::filter_walk;
 use crate::model::trash;
 use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
+use crate::ui::watch_slot::{self, WatchSlot};
 
 /// Debounce for a watched peek's or Miller column's re-read (the WebView's
 /// 150 ms for both).
@@ -31,7 +31,9 @@ const FOLDER_REFRESH_DELAY: std::time::Duration = std::time::Duration::from_mill
 
 #[derive(Default)]
 pub(super) struct PanePeek {
-    watches: HashMap<String, crate::ui::watch_slot::WatchSlot>,
+    /// Watches of the folders the open peeks (up to the watch cap) and the
+    /// Miller columns show: one set, so a folder both show is watched once.
+    watches: HashMap<String, WatchSlot>,
     refreshes: HashMap<String, Task<()>>,
     /// The pending "Loading…" wake-up and when it is due.
     tick: Option<(std::time::Instant, Task<()>)>,
@@ -153,7 +155,9 @@ impl PaneView {
     /// keeps watches on the newest open folders.
     pub(super) fn pump_peeks(&mut self, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        for load in self.state.peek_loads(now) {
+        let loads = self.state.peek_loads(now);
+        // Watched before read (`update_folder_watches`).
+        for load in self.update_folder_watches(loads, cx) {
             self.spawn_folder_read(load, cx);
         }
         self.prune_peek_git();
@@ -161,17 +165,20 @@ impl PaneView {
         self.peek.retain_grips(|p| state.is_expanded(p));
         self.arm_loading_tick(cx);
         self.request_filter_scan(cx);
-        self.update_peek_watches(cx);
     }
 
     /// Reads a folder into the pane's folder cache (`model::folders`): an
     /// open peek or a Miller column. Whichever view asked, its landing
-    /// updates every view that shows the folder.
+    /// updates every view that shows the folder. A watched folder is read
+    /// once its watch registered (or was refused), so a change after the
+    /// read starts is heard (the WebView's `miller-columns` awaits
+    /// `watching.ready`, `pane-peek-watch` reads after `owner.update`).
     pub(super) fn spawn_folder_read(&mut self, load: FolderLoad, cx: &mut Context<Self>) {
         let path = load.path.clone();
         let latency = AppState::get(cx).listing_latency;
         let executor = cx.background_executor().clone();
-        let disk = AppState::spawn_blocking(cx, move || {
+        let watched = self.peek.watches.get(&path).map(WatchSlot::landed);
+        let disk = move || {
             let options = ScanOptions {
                 git_repo_validator: Some(std::sync::Arc::new(|p: &Path| {
                     git2::Repository::open(p).is_ok()
@@ -185,8 +192,14 @@ impl PaneView {
                     crate::model::pane::LoadError::NotFound => "Folder not found".to_string(),
                     crate::model::pane::LoadError::Other(m) => m,
                 })
-        });
+        };
         cx.spawn(async move |this, cx| {
+            if let Some(watched) = watched {
+                watched.await;
+            }
+            let Ok(disk) = this.update(cx, |_, cx| AppState::spawn_blocking(cx, disk)) else {
+                return;
+            };
             let result = disk.await;
             if !latency.is_zero() {
                 executor.timer(latency).await;
@@ -309,44 +322,55 @@ impl PaneView {
         .detach();
     }
 
-    fn update_peek_watches(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.state.peek_watch_targets();
-        // Registered off the UI thread; a closed folder's watch, or its
-        // registration still running, is dropped, and a refused one asked
-        // for again (PV-a2-W1).
-        self.peek
-            .watches
-            .retain(|p, slot| wanted.contains(p) && !slot.refused());
-        let watcher = AppState::get(cx).watcher.clone();
-        for path in wanted {
-            if self.peek.watches.contains_key(&path) {
-                continue;
+    /// Watches exactly the folders the Miller columns (A:056) and the
+    /// watched peeks show, and returns `loads` with a read of every folder
+    /// watched anew that `loads` does not read: a read started before its
+    /// folder's watch could miss a change (a peek taking a watch another
+    /// peek let go, a column whose folder a peek was reading). The caller
+    /// spawns them all after this, so each awaits its watch
+    /// (`spawn_folder_read`). A refused watch is asked for again at every
+    /// update; it is read again only if it then registers, so a watch the
+    /// platform keeps refusing never loops with its own read landing.
+    pub(super) fn update_folder_watches(
+        &mut self,
+        mut loads: Vec<FolderLoad>,
+        cx: &mut Context<Self>,
+    ) -> Vec<FolderLoad> {
+        let mut wanted = self.miller.listings.shown().to_vec();
+        for path in self.state.peek_watch_targets() {
+            if !wanted.contains(&path) {
+                wanted.push(path);
             }
-            let watched = path.clone();
-            let registration =
-                AppState::spawn_registration(cx, watcher.registration(&native(&path)));
-            let slot = crate::ui::watch_slot::WatchSlot::new(registration, |reg| {
-                cx.spawn(async move |this, cx| {
-                    // Landed: the folder is scanned again (`watch_slot::landed`).
-                    let Some((_guard, mut rx, Ok(()))) = reg
-                        .watch(|| this.update(cx, |this, cx| this.folder_changed(&watched, cx)))
-                        .await
-                    else {
-                        return;
-                    };
-                    while rx.next().await.is_some() {
-                        while rx.try_recv().is_ok() {}
-                        if this
-                            .update(cx, |this, cx| this.folder_changed(&watched, cx))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                })
-            });
-            self.peek.watches.insert(path, slot);
         }
+        let refused: Vec<String> = (self.peek.watches.iter())
+            .filter(|(_, slot)| slot.refused())
+            .map(|(path, _)| path.clone())
+            .collect();
+        let watcher = AppState::get(cx).watcher.clone();
+        let made = watch_slot::reconcile(&mut self.peek.watches, wanted, |path| {
+            let registration =
+                AppState::spawn_registration(cx, watcher.registration(&native(path)));
+            let landing = match refused.iter().any(|p| p == path) {
+                true => watch_slot::Landing::Changed,
+                false => watch_slot::Landing::Quiet,
+            };
+            let path = path.to_string();
+            let debounce = std::time::Duration::ZERO;
+            WatchSlot::listen(registration, debounce, landing, cx, move |this, cx| {
+                if this.miller.listings.shown().contains(&path) {
+                    this.miller_watch_event(&path, cx);
+                } else {
+                    this.folder_changed(&path, cx);
+                }
+            })
+        });
+        let now = cx.background_executor().now();
+        for path in made {
+            if !refused.contains(&path) && !loads.iter().any(|l| l.path == path) {
+                loads.push(self.state.folders.read(&path, now));
+            }
+        }
+        loads
     }
 
     /// A watched peek or Miller column changed on disk (or, for a peek, in

@@ -168,39 +168,32 @@ impl PaneView {
         let (path, drawn) = (folder.clone(), listed.clone());
         let slot = WatchSlot::new(registration, |reg| {
             cx.spawn(async move |pane, cx| {
-                // Landed (`watch_slot::landed`): a change before it went
-                // unheard, so the folder is read again. Only an answer
-                // that differs from what is drawn starts a new epoch, so
-                // an unchanged folder costs no repaint. What is drawn is
-                // compared, not the folder's modified time, which a
-                // filesystem with coarse timestamps (FAT, exFAT, HFS+,
-                // SMB) leaves unchanged by an entry added in the listing's
-                // own tick: whether the folder is empty (its ghosting,
-                // through the platform's emptiness probe) and its preview
-                // (a photo rewritten in place).
-                let Some((_guard, mut changes, read)) = reg
-                    .watch(|| {
-                        cx.update(|cx| {
-                            let hidden = pane
-                                .read_with(cx, |pane, _| pane.state.show_hidden())
-                                .unwrap_or(false);
-                            let native = crate::domain::wire::native(&path);
-                            let empty = AppState::spawn_blocking(cx, move || {
-                                explorer_platform::files::emptiness::directory_is_empty(
-                                    &native, hidden,
-                                )
-                            });
-                            let preview = crate::ui::mutations::tracked(
-                                crate::model::thumbnails::folder_preview(path.clone()),
-                                cx,
-                            );
-                            async move { (hidden, empty.await, preview.await) }
-                        })
-                    })
-                    .await
-                else {
+                let Some((_guard, mut changes)) = reg.watch().await else {
                     return;
                 };
+                // Landed: a change before it went unheard, so the folder is
+                // read again. Only an answer that differs from what is
+                // drawn starts a new epoch, so an unchanged folder costs no
+                // repaint. What is drawn is compared, not the folder's
+                // modified time, which a filesystem with coarse timestamps
+                // (FAT, exFAT, HFS+, SMB) leaves unchanged by an entry added
+                // in the listing's own tick: whether the folder is empty
+                // (its ghosting, through the platform's emptiness probe)
+                // and its preview (a photo rewritten in place).
+                let read = cx.update(|cx| {
+                    let hidden = pane
+                        .read_with(cx, |pane, _| pane.state.show_hidden())
+                        .unwrap_or(false);
+                    let native = crate::domain::wire::native(&path);
+                    let empty = AppState::spawn_blocking(cx, move || {
+                        explorer_platform::files::emptiness::directory_is_empty(&native, hidden)
+                    });
+                    let preview = crate::ui::mutations::tracked(
+                        crate::model::thumbnails::folder_preview(path.clone()),
+                        cx,
+                    );
+                    async move { (hidden, empty.await, preview.await) }
+                });
                 let (hidden, empty, fresh) = read.await;
                 cx.update(|cx| {
                     let listed = drawn.get();

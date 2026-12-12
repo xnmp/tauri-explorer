@@ -204,22 +204,19 @@ fn watch_settings(cx: &mut App) {
     let pending = AppState::get(cx).config_watcher.registration(&dir);
     let registration = AppState::spawn_registration(cx, pending);
     cx.spawn(async move |cx| {
-        // Landed (`watch_slot::landed`): settings, themes, layouts, folder
-        // views and hidden entries are read again, for an edit made while it
-        // registered.
-        let landed = crate::ui::watch_slot::landed(registration, || {
-            cx.update(|cx| {
-                AppState::reload_settings(cx);
-                AppState::reload_user_themes(cx);
-                AppState::reload_user_layouts(cx);
-                AppState::reload_folder_views(cx);
-                AppState::reload_manual_hidden(cx);
-            })
-        })
-        .await;
-        let Some(((_guard, mut changes), ())) = landed else {
+        let Some((_guard, mut changes)) = registration.await else {
             return;
         };
+        // Settings, themes, layouts, folder views and hidden entries were
+        // read for the first frame, before the watch: they are read again,
+        // for an edit made while it registered.
+        cx.update(|cx| {
+            AppState::reload_settings(cx);
+            AppState::reload_user_themes(cx);
+            AppState::reload_user_layouts(cx);
+            AppState::reload_folder_views(cx);
+            AppState::reload_manual_hidden(cx);
+        });
         while let Some(name) = changes.next().await {
             let mut kinds = vec![config_watch::reload_for(&name)];
             cx.background_executor()

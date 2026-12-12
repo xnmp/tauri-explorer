@@ -8,7 +8,7 @@
 import { isFileViewId } from "$lib/domain/file-view-id";
 import { NUMERIC_SETTINGS, isValidNumericSetting, type NumericSettingRule } from "$lib/domain/settings-numbers";
 import { foldLegacyCompactLayout } from "$lib/domain/layout-theme-ids";
-import { migrateSettings } from "$lib/domain/settings-migration";
+import { migrateSettings, type SettingsMigration } from "$lib/domain/settings-migration";
 import type { Settings } from "./settings-types";
 
 export const MAX_PERSISTED_SETTINGS_BYTES = 1024 * 1024;
@@ -109,16 +109,21 @@ export interface ParsedSettingsBlob {
 /**
  * Parse and migrate a settings.json blob. Returns null when the text is not
  * a usable settings object, so callers can distinguish "nothing to adopt"
- * from "adopted".
+ * from "adopted". `migrations` is empty for a blob that must be taken as
+ * written, its stamp included.
  */
-export function parseSettingsBlob(raw: string, defaults: Settings): ParsedSettingsBlob | null {
+export function parseSettingsBlob(
+  raw: string,
+  defaults: Settings,
+  migrations?: readonly SettingsMigration[],
+): ParsedSettingsBlob | null {
   try {
     if (raw.length > MAX_PERSISTED_SETTINGS_BYTES) return null;
     // A Windows editor's UTF-8 BOM; the merge writer drops it on rewrite.
     const parsed = JSON.parse(raw.replace(/^\uFEFF/, "")) as unknown;
     if (!isRecord(parsed)) return null;
     const loaded = normalizeSettingsInput(parsed, defaults);
-    const { settings: migrated, changed } = migrateSettings(loaded, defaults, undefined, parsed);
+    const { settings: migrated, changed } = migrateSettings(loaded, defaults, migrations, parsed);
     // The Compact layout became the compact setting (#1878). Not a ledger
     // entry: a downgraded build can write the old id under a newer stamp.
     const settings = foldLegacyCompactLayout(migrated);

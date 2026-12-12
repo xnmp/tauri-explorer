@@ -57,6 +57,10 @@ migration's rewrite of `settings.json`.
   outside key could be missed: the watcher read overlapping our write is
   refused as `self-write-overlap`, and the echo of our own rename matches
   `lastWrittenConfig` (now the merged text) and is skipped.
+  The text is adopted **as written, never migrated**: promoting a legacy
+  localStorage cache writes stamp 0 so the *next* launch migrates it, and
+  migrating the returned text in memory ran v1's `tabTitleGitRoot` reset on
+  the first launch (`e2e/tab-title-git-root.spec.ts` "explicitly turned off").
 - **Policy files** (`plugin.trace.json`, `plugin.openai-image.json`) merge
   inside their owner's cross-process store lock (`ai::update_trace_config`,
   `ai::image_migration::update_source`), so two shells cannot interleave there

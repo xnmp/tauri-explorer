@@ -193,6 +193,22 @@ describe("settings saves merge per key (#2093)", () => {
     await vi.waitFor(() => expect(settingsStore.theme).toBe("light"));
   });
 
+  it("adopting the promoted cache's write does not run the migration it defers to the next launch", async () => {
+    // A legacy cache (no stamp) is promoted with stamp 0 so the NEXT launch
+    // migrates it; the merge's returned text must not apply v1's reset of
+    // tabTitleGitRoot in memory now (e2e/tab-title-git-root.spec.ts).
+    localStorage.setItem("explorer-settings", JSON.stringify({ tabTitleGitRoot: false }));
+    disk = "";
+    const { settingsStore, settled } = await freshSettings();
+
+    await settingsStore.init();
+    await settled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(onDisk()).toMatchObject({ tabTitleGitRoot: false, settingsVersion: 0 });
+    expect(settingsStore.tabTitleGitRoot).toBe(false);
+  });
+
   it("leaves a corrupt settings.json alone at startup and keeps the cache in memory", async () => {
     localStorage.setItem("explorer-settings", JSON.stringify({ theme: "nord" }));
     disk = "{ \"theme\": ";

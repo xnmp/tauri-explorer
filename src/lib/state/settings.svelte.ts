@@ -185,7 +185,12 @@ function createSettingsStore() {
    * write is refused, and the write's own echo matches what was written).
    */
   function adoptWritten(content: string): void {
-    const parsed = parseSettingsBlob(content);
+    // As written, without migrating: the live settings already went through
+    // the load's migration, and a written file that still wants one is either
+    // the cache promotion's deliberate stamp 0 (the next launch migrates it,
+    // see `loadFromDisk`) or an older build's write. Migrating it here would
+    // change settings in memory that no write records.
+    const parsed = parseBlob(content, DEFAULT_SETTINGS, []);
     if (!parsed) return;
     const next = keepLocalOf(parsed);
     if (changedConfigKeys(persistedSettings(next.settings, next.extras), persistedNow()).length === 0) return;

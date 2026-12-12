@@ -65,6 +65,27 @@ describe("createConfigMergeSync", () => {
     await vi.waitFor(() => expect([...sync.dirtyKeys()]).toEqual([]));
   });
 
+  it("a retry that falls due while a one-off write is in flight still sends the dirty key (#2130 review)", async () => {
+    vi.useFakeTimers();
+    const { sync } = await freshSync(() => ({ a: 1, b: 2 }));
+    fail = true;
+    sync.markDirty(["a"]);
+    sync.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    // A cache promotion goes out and is still in flight when the retry fires.
+    fail = false;
+    hold = true;
+    sync.writeOnce({ set: {}, remove: [], fill: { b: 2 } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sent).toHaveLength(2);
+    hold = false;
+    held.shift()!();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(sent.at(-1)?.set).toEqual({ a: 1 });
+    expect([...sync.dirtyKeys()]).toEqual([]);
+  });
+
   it("retries a failed write with backoff until it lands", async () => {
     vi.useFakeTimers();
     const { sync, adopted } = await freshSync(() => ({ a: 1 }));

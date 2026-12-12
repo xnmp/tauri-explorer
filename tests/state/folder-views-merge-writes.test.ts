@@ -276,6 +276,57 @@ describe("folder-views.json saves merge per folder (#2130)", () => {
     expect(onDisk(FOLDER_VIEWS)).toEqual({ "/a": { thumbnailSize: "small" }, "/b": { thumbnailSize: "large" } });
   });
 
+  it("a reload adopts another writer's file even when its bytes equal this window's last write (#2130 review)", async () => {
+    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
+    const { folderViewsStore, settled } = await fresh();
+    await folderViewsStore.init();
+
+    folderViewsStore.set("/a", { thumbnailSize: "large" });
+    await settled(FOLDER_VIEWS);
+    const ours = disk.get(FOLDER_VIEWS)!;
+    editOutside(FOLDER_VIEWS, { "/a": { thumbnailSize: "medium" } });
+    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
+    // The other writer sets it back: the same bytes as our last write.
+    disk.set(FOLDER_VIEWS, ours);
+
+    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
+    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "large" });
+  });
+
+  it("a startup read that finishes after a newer reload does not apply its older text (#2130 review)", async () => {
+    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
+    const { folderViewsStore } = await fresh();
+    holdReads = true;
+    const loading = folderViewsStore.init();
+    await vi.waitFor(() => expect(heldReads).toHaveLength(1));
+    holdReads = false;
+
+    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "large" } });
+    expect(await folderViewsStore.reloadFromDisk()).toBe("external-change");
+    heldReads.shift()!();
+    await loading;
+
+    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "large" });
+  });
+
+  it("a startup read that finishes after a reload that found nothing new does not apply its older text", async () => {
+    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "small" } });
+    localStorage.setItem("explorer-folder-views", JSON.stringify({ "/a": { thumbnailSize: "large" } }));
+    const { folderViewsStore } = await fresh();
+    holdReads = true;
+    const loading = folderViewsStore.init();
+    await vi.waitFor(() => expect(heldReads).toHaveLength(1));
+    holdReads = false;
+
+    // The file now matches what this window shows (its cache).
+    put(FOLDER_VIEWS, { "/a": { thumbnailSize: "large" } });
+    expect(await folderViewsStore.reloadFromDisk()).toBe("unchanged");
+    heldReads.shift()!();
+    await loading;
+
+    expect(folderViewsStore.get("/a")).toEqual({ thumbnailSize: "large" });
+  });
+
   it("leaves a corrupt file alone at startup and keeps the cache in memory", async () => {
     localStorage.setItem("explorer-folder-views", JSON.stringify({ "/a": { thumbnailSize: "large" } }));
     disk.set(FOLDER_VIEWS, "[1, 2");
@@ -347,6 +398,23 @@ describe("manual-hidden.json saves merge per folder (#2130)", () => {
 
     expect(onDisk(MANUAL_HIDDEN)).toEqual({ "/a": ["one"], "/b": ["two"], "/c": ["three"] });
     expect(manualHiddenStore.isHidden("/c", "three")).toBe(true);
+  });
+
+  it("a watcher reload adopts another window's hide and keeps this window's unsaved one (#2130 review)", async () => {
+    put(MANUAL_HIDDEN, { "/a": ["one"] });
+    const { manualHiddenStore, settled } = await fresh();
+    await manualHiddenStore.init();
+
+    disk.set(MANUAL_HIDDEN, "not json");
+    manualHiddenStore.hide("/b", ["mine"]);
+    await settled(MANUAL_HIDDEN);
+    put(MANUAL_HIDDEN, { "/a": ["one", "two"] });
+
+    expect(await manualHiddenStore.reloadFromDisk()).toBe("external-change");
+    expect(manualHiddenStore.isHidden("/a", "two")).toBe(true);
+    expect(manualHiddenStore.isHidden("/b", "mine")).toBe(true);
+    await settled(MANUAL_HIDDEN);
+    expect(onDisk(MANUAL_HIDDEN)).toEqual({ "/a": ["one", "two"], "/b": ["mine"] });
   });
 
   it("first launch with no file writes the first hidden entry", async () => {

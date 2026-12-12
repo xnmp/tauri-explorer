@@ -96,6 +96,9 @@ export function createConfigMergeSync(options: ConfigMergeSyncOptions): ConfigMe
       if (isEmptyConfigChanges(changes)) return;
       void merge(changes).then((content) => {
         if (content !== null) adopt(content);
+        // A retry that fell due while this write was in flight found the file
+        // busy and did nothing; send what it would have sent (#2130 review).
+        flushIfIdle();
       });
     },
     dirtyKeys: () => dirty.keys(),

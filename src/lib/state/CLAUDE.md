@@ -31,7 +31,7 @@ Re-reads keep dirty keys (`settings-input.keepLocal`), a merge's returned text i
 backoff and after every readable reload. Details:
 `docs/lessons/2093-settings-merge-writes.md`. `folder-views.json` and
 `manual-hidden.json` merge per folder the same way through
-`keyed-config-document.ts` (#2130, `docs/lessons/2130-folder-views-merge-writes.md`).
+`keyed-config-document.ts`, and the config watcher reports both (#2130, `docs/lessons/2130-folder-views-merge-writes.md`).
 
 ## Quick Open (#600, #651, #1007)
 

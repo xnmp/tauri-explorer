@@ -43,6 +43,9 @@ function createManualHiddenStore() {
 
   const init = configDoc.init;
 
+  /** Re-read another writer's hides without reverting this window's unsaved ones. */
+  const reloadFromDisk = configDoc.reload;
+
   function namesIn(folderPath: string): Set<string> {
     return new Set(raw[folderKey(folderPath)] ?? []);
   }
@@ -74,6 +77,7 @@ function createManualHiddenStore() {
   return {
     get state() { return raw; },
     init,
+    reloadFromDisk,
     namesIn,
     isHidden,
     hide,

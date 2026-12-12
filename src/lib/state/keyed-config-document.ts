@@ -27,7 +27,7 @@ import {
 } from "$lib/domain/config-changes";
 import { decideConfigReload, type ConfigReloadReason } from "$lib/domain/config-reload";
 import { createConfigMergeSync } from "./config-merge-sync";
-import { configWriteActivity, configWriteRaced, lastWrittenConfig, savePersisted } from "./persisted";
+import { configWriteActivity, configWriteRaced, savePersisted } from "./persisted";
 
 type ConfigObject = Record<string, unknown>;
 
@@ -54,7 +54,7 @@ export interface KeyedConfigDocument<T> {
  *  UTF-8 BOM is accepted, as the platform writer accepts it. */
 function parseConfigObject(text: string): ConfigObject | null {
   try {
-    const parsed: unknown = JSON.parse(text.replace(/^﻿/, ""));
+    const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/, ""));
     return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as ConfigObject) : null;
   } catch {
     return null;
@@ -66,6 +66,18 @@ export function createKeyedConfigDocument<T extends ConfigObject>(
 ): KeyedConfigDocument<T> {
   const { file, key } = o;
   const sync = createConfigMergeSync({ filename: file, document: () => o.get(), adopt });
+  // Reads in start order. One that finishes after a later read was applied
+  // holds older text and is dropped (a slow startup read behind a watcher
+  // reload, #2130 review).
+  let readsStarted = 0;
+  let readApplied = 0;
+
+  /** Whether the read numbered `read` is newer than any read applied; marks it applied. */
+  function claimRead(read: number): boolean {
+    if (read < readApplied) return false;
+    readApplied = read;
+    return true;
+  }
 
   /** The file's document with this window's unconfirmed keys at their live values. */
   function withDirty(fileDocument: ConfigObject): T {
@@ -96,6 +108,7 @@ export function createKeyedConfigDocument<T extends ConfigObject>(
     },
 
     async init() {
+      const read = ++readsStarted;
       const beforeRead = configWriteActivity(file);
       const result = await readConfigFile(file);
       if (result.ok && result.data.trim() !== "") {
@@ -106,7 +119,7 @@ export function createKeyedConfigDocument<T extends ConfigObject>(
         // A write of ours overlapped the read, so the text may predate it. The
         // merge's own result, adopted when it lands, is newer; a failed merge
         // is retried and adopted then.
-        if (!configWriteRaced(file, beforeRead)) replace(withDirty(parsed));
+        if (!configWriteRaced(file, beforeRead) && claimRead(read)) replace(withDirty(parsed));
         sync.flushIfIdle();
         return;
       }
@@ -120,19 +133,29 @@ export function createKeyedConfigDocument<T extends ConfigObject>(
     async reload() {
       // Sampled before the read so a write that starts and finishes inside the
       // read window is still detected.
+      const read = ++readsStarted;
       const beforeRead = configWriteActivity(file);
       const result = await readConfigFile(file);
       if (!result.ok) return "unusable";
+      if (read < readApplied) return "unchanged";
       const parsed = parseConfigObject(result.data);
       const next = parsed ? withDirty(parsed) : null;
       const decision = decideConfigReload({
         raw: result.data,
         normalized: next ? canonicalJson(next) : null,
         currentNormalized: canonicalJson(o.get()),
-        lastWritten: lastWrittenConfig(file),
+        // No byte-echo check: another writer can write exactly the bytes of
+        // our last merge (the native shell serializes the same way) after a
+        // different value in between (#2130 review). Our own echo compares
+        // equal to memory, which adopted the merge's text, and a read that
+        // overlaps our write is refused as raced.
+        lastWritten: null,
         selfWriteRaced: configWriteRaced(file, beforeRead),
       });
-      if (decision.apply && next) replace(next);
+      // A read that reflects the file now (adopted, or already matching
+      // memory) supersedes every read started before it.
+      const current = decision.reason === "external-change" || decision.reason === "unchanged";
+      if (current && claimRead(read) && decision.apply && next) replace(next);
       // A readable file, even one this window already matches: a change whose
       // write failed (say, while the file was corrupt) goes out again now.
       if (decision.reason !== "unusable") sync.flushIfIdle();

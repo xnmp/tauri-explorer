@@ -1123,15 +1123,13 @@ impl ScmPanel {
                 this.state.toggle_section(section);
                 cx.notify();
             }))
-            .child(
-                Icon::new(if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .with_size(tk.px(10.))
-                .text_color(tk.c(|t| t.text_tertiary)),
-            )
+            .child(crate::ui::motion::chevron(
+                "scm-chevron",
+                expanded,
+                tk.px(10.),
+                1.5,
+                tk.c(|t| t.text_tertiary),
+            ))
             .child(div().flex_1().child(section.label().to_uppercase()))
             .child(
                 div()
@@ -1241,15 +1239,13 @@ impl ScmPanel {
                 }
             }))
             .children(Self::depth_guides(depth, tk))
-            .child(
-                Icon::new(if expanded {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .with_size(tk.px(10.))
-                .text_color(tk.c(|t| t.text_tertiary)),
-            )
+            .child(crate::ui::motion::chevron(
+                "scm-chevron",
+                expanded,
+                tk.px(10.),
+                1.5,
+                tk.c(|t| t.text_tertiary),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -1633,7 +1629,9 @@ impl ScmPanel {
             .into_any_element()
     }
 
-    /// `.loading-state`: four pulsing bars with a letter stub, 10px apart.
+    /// `.loading-state`: four bars with a letter stub, 10px apart, each
+    /// row pulsing 0.45 to 1 every 1.2s, 120ms after the one above
+    /// (`skeleton-pulse`, `--delay: i * 120ms`).
     fn skeleton(tk: &Tokens) -> AnyElement {
         let fill = tk.c(|t| t.hover);
         div()
@@ -1644,28 +1642,43 @@ impl ScmPanel {
             .gap(tk.px(10.))
             .py(tk.px(12.))
             .px(tk.px(10.))
-            .children([62., 44., 71., 53.].into_iter().map(|pct| {
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(tk.px(8.))
-                    .child(
-                        div()
-                            .h(tk.px(10.))
-                            .w(relative(pct / 100.))
-                            .rounded(tk.px(5.))
-                            .bg(fill),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .h(tk.px(10.))
-                            .w(tk.px(10.))
-                            .rounded(tk.px(5.))
-                            .bg(fill),
-                    )
-            }))
+            .children(
+                [62., 44., 71., 53.]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, pct)| {
+                        let row = div()
+                            .id(("scm-skeleton", i))
+                            .test_support()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(tk.px(8.))
+                            .child(
+                                div()
+                                    .h(tk.px(10.))
+                                    .w(relative(pct / 100.))
+                                    .rounded(tk.px(5.))
+                                    .bg(fill),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h(tk.px(10.))
+                                    .w(tk.px(10.))
+                                    .rounded(tk.px(5.))
+                                    .bg(fill),
+                            );
+                        crate::ui::motion::pulse(
+                            row,
+                            ("skeleton-pulse", i),
+                            std::time::Duration::from_millis(1200),
+                            std::time::Duration::from_millis(120 * i as u64),
+                            0.45,
+                            1.,
+                        )
+                    }),
+            )
             .into_any_element()
     }
 

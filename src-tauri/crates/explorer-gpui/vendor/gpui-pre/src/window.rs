@@ -3308,6 +3308,15 @@ impl Window {
         self.rendered_frame.scene.polychrome_sprites.clone()
     }
 
+    /// explorer-gpui patch: returns the one-colour sprites (glyphs and
+    /// `svg()` icons) in the most recently rendered frame's scene, with the
+    /// colour (its alpha scaled by the element opacity) and transformation
+    /// each was painted with.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_monochrome_sprites(&self) -> Vec<MonochromeSprite> {
+        self.rendered_frame.scene.monochrome_sprites.clone()
+    }
+
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
         self.platform_window.resize(size);

@@ -2002,6 +2002,60 @@ fn the_premium_theme_switch_is_a_complete_switch_that_slides_on(cx: &mut TestApp
     assert_eq!((on.size.width, on.size.height), (px(18.), px(18.)));
 }
 
+/// AUD-7b (`SettingToggle.svelte:36-57`, `--transition-fast`): turning a
+/// switch on slides its knob and blends the track to the accent over 80ms;
+/// the knob's colour changes at once.
+#[gpui_kit::test]
+fn a_switch_slides_and_blends_as_it_turns_on(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    filter_settings(cx, &fx, "Premium Theme Effects");
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let id = "setting-toggle-premium-theme";
+    // The knob's offset in the track and the track's fill, `ms` later.
+    let at = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let track = w.find(id).bounds();
+            let knob = w.find(format!("{id}-knob")).bounds();
+            let scale = w.scale_factor();
+            let fill = w
+                .painted_quads()
+                .into_iter()
+                .find(|q| {
+                    (q.bounds.origin.x.0 / scale - f32::from(track.origin.x)).abs() < 0.5
+                        && (q.bounds.size.width.0 / scale - 44.).abs() < 0.5
+                })
+                .and_then(|q| q.background.as_solid())
+                .expect("the track's fill");
+            (f32::from(knob.origin.x - track.origin.x), fill)
+        })
+        .unwrap()
+    };
+    let (off_x, off_fill) = at(cx, 0);
+    click(cx, &fx, id);
+    let (start_x, start_fill) = at(cx, 0);
+    let (mid_x, mid_fill) = at(cx, 40);
+    let (end_x, end_fill) = at(cx, 200);
+    assert_eq!(
+        (start_x, start_fill),
+        (off_x, off_fill),
+        "it starts where it was"
+    );
+    assert!(
+        mid_x > off_x + 5. && mid_x < off_x + 19.5,
+        "sliding: {mid_x}"
+    );
+    assert_eq!(end_x, off_x + 20.);
+    assert!(
+        mid_fill != off_fill && mid_fill != end_fill,
+        "blending: {mid_fill:?}"
+    );
+    assert_ne!(end_fill, off_fill);
+}
+
 /// LB:separate-shortcut-settings, LB:custom-chord-recording
 /// (`separate-shortcut-settings.spec.ts` "export, import and reset",
 /// `custom-chord-recording.spec.ts` "exported binding swaps import after

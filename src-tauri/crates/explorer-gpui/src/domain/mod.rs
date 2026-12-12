@@ -18,6 +18,7 @@ pub mod dialog;
 pub mod diff;
 pub mod dock_resize;
 pub mod drag_ghost;
+pub mod easing;
 pub mod file_icons;
 pub mod file_types;
 pub mod focus_ring;

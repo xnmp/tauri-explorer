@@ -1209,6 +1209,79 @@ fn the_panel_shows_a_skeleton_until_the_first_status(cx: &mut TestAppContext) {
     settle(cx, &fx);
 }
 
+/// The largest fill alpha painted inside `id` this frame, after moving the
+/// clock on `ms` without running a task (`advance_clock` would run them,
+/// landing the status load).
+fn fill_alpha_in(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>, ms: u64) -> f32 {
+    let id = id.into();
+    let dispatcher = cx.executor().dispatcher().clone();
+    let test = dispatcher.as_test().expect("the test dispatcher");
+    test.scheduler().clock().advance(Duration::from_millis(ms));
+    cx.update_window(fx.handle, |_, w, cx| {
+        // The platform's next frame answers the pulse's frame request.
+        w.simulate_next_frame(cx);
+        w.render_frame(cx);
+        let own = w.find(id).bounds();
+        let scale = w.scale_factor();
+        w.painted_quads()
+            .into_iter()
+            .filter(|q| {
+                let at = gpui_kit::point(
+                    gpui_kit::px(q.bounds.origin.x.0 / scale + 0.5),
+                    gpui_kit::px(q.bounds.origin.y.0 / scale + 0.5),
+                );
+                own.contains(&at)
+            })
+            .filter_map(|q| q.background.as_solid())
+            .map(|c| c.a)
+            .fold(0., f32::max)
+    })
+    .unwrap()
+}
+
+/// AUD-7b (`ScmSidebarView.svelte:598-613`, `skeleton-pulse`): each
+/// skeleton row pulses 0.45 to 1 and back every 1.2s on `ease-in-out`,
+/// each row 120ms after the one above; under reduced motion it holds.
+#[gpui_kit::test]
+fn the_skeleton_rows_pulse_one_after_another(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    let (_other_dir, other) = repo();
+    let path = s(&other);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&path, cx));
+    let row = |i: usize| ("scm-skeleton", i);
+    // t = 0: row 0 rests at 0.45; row 1 waits whole for its 120ms delay.
+    let r0 = fill_alpha_in(cx, &fx, row(0), 0);
+    let r1 = fill_alpha_in(cx, &fx, row(1), 0);
+    assert!(r0 > 0. && (r0 / r1 - 0.45).abs() < 0.02, "{r0} {r1}");
+    // Row 1's beat starts at the first frame after its 120ms delay (whole
+    // until then).
+    let waiting = fill_alpha_in(cx, &fx, row(1), 121);
+    assert_eq!(waiting, r1);
+    // Row 0 is halfway up at 300ms; row 1 is too, 120ms later.
+    let up = fill_alpha_in(cx, &fx, row(0), 179);
+    let up1 = fill_alpha_in(cx, &fx, row(1), 121);
+    assert!((up / r1 - 0.725).abs() < 0.02, "{up} of {r1}");
+    assert!((up1 / r1 - 0.725).abs() < 0.02, "{up1} of {r1}");
+    // Row 0 peaks at the bar's own fill at 600ms and is back down at 1200ms.
+    let peak = fill_alpha_in(cx, &fx, row(0), 179);
+    assert!((peak - r1).abs() < 1e-3, "{peak} of {r1}");
+    let down = fill_alpha_in(cx, &fx, row(0), 600);
+    assert!((down / r1 - 0.45).abs() < 0.02, "{down} of {r1}");
+    assert!(exists(cx, &fx, "scm-loading"), "still loading");
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let held = fill_alpha_in(cx, &fx, row(0), 300);
+    assert!(
+        (held / r1 - 0.45).abs() < 0.02,
+        "reduced motion holds: {held}"
+    );
+    settle(cx, &fx);
+    assert!(
+        !exists(cx, &fx, "scm-loading"),
+        "the pulse ends with the load"
+    );
+}
+
 /// "a failed unstage shows an error toast": a held index lock makes git
 /// refuse; the toast says so and the row stays staged.
 #[gpui_kit::test]

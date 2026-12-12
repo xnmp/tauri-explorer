@@ -94,7 +94,7 @@ pub fn shake_offset(t: f32) -> f32 {
     }
     let at = t * 5.;
     let step = (at.floor() as usize).min(4);
-    let local = crate::domain::video_player::ease_out(at - step as f32);
+    let local = crate::domain::easing::ease_out(at - step as f32);
     STOPS[step] + (STOPS[step + 1] - STOPS[step]) * local
 }
 
@@ -141,6 +141,119 @@ pub fn fade_in_after<E: Styled + IntoElement + 'static>(
     } else {
         fade_in(el, id, duration).into_any_element()
     }
+}
+
+/// `ThumbnailImage.svelte`'s `.thumbnail-full { transition: opacity 150ms
+/// ease }`.
+pub const THUMB_FADE: Duration = Duration::from_millis(150);
+
+/// A thumbnail that landed `landed_ago`: one that has just loaded fades in
+/// on CSS `ease`; one drawn again later (a cache hit, a tab shown again, a
+/// row scrolled back) is whole at once, as the WebView skips the fade for
+/// a cached thumbnail (#259).
+pub fn thumbnail_in<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    landed_ago: Duration,
+) -> AnyElement {
+    if landed_ago >= THUMB_FADE {
+        return el.into_any_element();
+    }
+    el.with_animation(
+        id,
+        Animation::new(THUMB_FADE).with_easing(crate::domain::easing::ease),
+        |el, t| el.opacity(t),
+    )
+    .into_any_element()
+}
+
+/// A repeating keyframe pulse on opacity: `rest` at 0% and 100%, `peak` at
+/// 50%, each half on CSS `ease-in-out`, every `period`. It starts after
+/// `delay`, drawn whole until then (`animation-delay` without a fill
+/// mode). Under reduced motion it holds at `rest`. It requests frames only
+/// while it is drawn.
+pub fn pulse<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    period: Duration,
+    delay: Duration,
+    rest: f32,
+    peak: f32,
+) -> AnimationElement<E> {
+    let half =
+        |t: f32| crate::domain::easing::ease_in_out(if t < 0.5 { t * 2. } else { (1. - t) * 2. });
+    let beat = Animation::new(period).repeat().with_easing(half);
+    let delayed = !delay.is_zero();
+    let chain = if delayed {
+        vec![Animation::new(delay), beat]
+    } else {
+        vec![beat]
+    };
+    el.with_animations(id, chain, move |el, ix, v| {
+        if delayed && ix == 0 {
+            el
+        } else {
+            el.opacity(rest + (peak - rest) * v)
+        }
+    })
+}
+
+/// `--transition-fast` (`80ms cubic-bezier(0.25, 0.1, 0.25, 1)`) as a
+/// critically damped spring that settles (to 1%) in 80ms and is about 84%
+/// of the way at 40ms (CSS `ease`: 80%).
+const TRANSITION_FAST: SpringConfig = SpringConfig::new(83. * 83., 2. * 83., 1.);
+
+/// A CSS transition between two states: `animate` gets 0 (off) to 1 (on).
+/// Unlike [`enter`], it does not play when the element is first drawn (a
+/// tab shown again, a panel opened): a change of `on` while it is drawn
+/// moves it there over `--transition-fast`, and a change mid-way turns
+/// back from where it stands, as CSS does. GPUI's spring element
+/// (`with_spring`, the vendored animation module's retargetable
+/// counterpart of `with_animation`) keeps that state under `id` and snaps
+/// under reduced motion.
+pub fn transition<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    on: bool,
+    animate: impl FnOnce(E, f32) -> E + 'static,
+) -> SpringAnimationElement<E> {
+    el.with_spring(
+        id,
+        SpringAnimation::new(TRANSITION_FAST)
+            .to(on)
+            .with_epsilon(0.01),
+        move |el, phase| animate(el, phase.0.clamp(0., 1.)),
+    )
+}
+
+/// `FilesSidebarView.svelte`'s and `ScmSection.svelte`'s `.chevron`: the
+/// WebView's right chevron (`M4 3L7 6L4 9` in a 12-unit box, `stroke`
+/// wide) drawn `side` square in `color`, turned 90° to point down while
+/// `open` (`.chevron.expanded { transform: rotate(90deg) }`), turning over
+/// `--transition-fast` when it changes ([`transition`]). An `svg()` turns
+/// its painted sprite without changing layout or hit testing, as a CSS
+/// transform does.
+pub fn chevron(
+    id: impl Into<ElementId>,
+    open: bool,
+    side: Pixels,
+    stroke: f32,
+    color: Hsla,
+) -> AnyElement {
+    let markup = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M4 3L7 6L4 9" stroke="black" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
+    );
+    let glyph = svg()
+        .data(markup.as_bytes())
+        .flex_none()
+        .size(side)
+        .text_color(color);
+    transition(glyph, id, open, |glyph, t| {
+        glyph.with_transformation(Transformation::rotate(radians(
+            t * std::f32::consts::FRAC_PI_2,
+        )))
+    })
+    .into_any_element()
 }
 
 #[cfg(test)]

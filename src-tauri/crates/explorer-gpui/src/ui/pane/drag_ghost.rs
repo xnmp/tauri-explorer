@@ -192,10 +192,9 @@ fn picture_box(
     window: &mut Window,
     cx: &mut App,
 ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
-    let thumb = p
-        .thumb
-        .as_ref()
-        .and_then(|key| crate::ui::thumbnails::request(key, viewer, cx).map(|i| (i, key.size)));
+    let thumb = p.thumb.as_ref().and_then(|key| {
+        crate::ui::thumbnails::request(key, viewer, cx).map(|t| (t.image, key.size))
+    });
     let frame = div()
         .id(id)
         .test_support()
@@ -206,8 +205,10 @@ fn picture_box(
         .justify_center();
     if deg == 0.0 {
         return frame.child(match thumb {
+            // The dragged tile's thumbnail is already shown: no fade.
             Some((image, size)) => super::thumbnail::thumbnail_box(
                 image,
+                std::time::Duration::MAX,
                 size,
                 "drag-ghost-thumb",
                 "drag-ghost-thumb-img",

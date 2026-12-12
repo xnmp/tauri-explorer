@@ -473,3 +473,63 @@ fn wait_drawn(cx: &mut TestAppContext, fx: &Fixture, path: &str) -> Arc<RenderIm
     }
     panic!("the cover never drew");
 }
+
+/// The largest opacity of the images painted inside `id` this frame, after
+/// moving the clock on `ms`.
+fn image_alpha(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>, ms: u64) -> f32 {
+    let id = id.into();
+    cx.executor().advance_clock(Duration::from_millis(ms));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        let own = w.find(id).bounds();
+        let scale = w.scale_factor();
+        w.painted_images()
+            .into_iter()
+            .filter(|s| {
+                let at = gpui_kit::point(
+                    px(s.bounds.origin.x.0 / scale + 1.),
+                    px(s.bounds.origin.y.0 / scale + 1.),
+                );
+                own.contains(&at)
+            })
+            .map(|s| s.opacity)
+            .fold(0., f32::max)
+    })
+    .unwrap()
+}
+
+/// AUD-7b (`ThumbnailImage.svelte:270`, `.thumbnail-full { transition:
+/// opacity 150ms ease }`): a thumbnail that has just loaded fades in; one
+/// drawn again from the cache (a folder revisited) is whole at once, as
+/// the WebView skips the fade for a cache hit (#259).
+#[gpui_kit::test]
+fn a_loaded_thumbnail_fades_in_and_a_cached_one_does_not(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    wait_for(cx, &fx, "the red thumbnail", |cx| {
+        bounds(cx, &fx, ("tile-thumb", 1usize)).is_some()
+    });
+    let red = entry(&wire(&fx.root.join("red.png")));
+    let thumb = || red.clone();
+    let first = image_alpha(cx, &fx, thumb(), 0);
+    let mid = image_alpha(cx, &fx, thumb(), 60);
+    let whole = image_alpha(cx, &fx, thumb(), 300);
+    assert!((whole - 1.).abs() < 1e-3, "{whole}");
+    assert!(first < 0.05, "it starts unseen: {first}");
+    assert!(mid > 0.3 && mid < 0.95, "on its way (ease): {mid}");
+    // A revisit draws the cached bitmap whole on its first frame.
+    let sub = fx.root.join("sub");
+    fs::create_dir(&sub).unwrap();
+    for path in [&sub, &fx.root] {
+        let to = wire(path);
+        fx.ws.update(cx, |ws, cx| {
+            ws.active_pane().update(cx, |p, cx| p.navigate(&to, cx))
+        });
+        settle(cx, &fx);
+    }
+    assert_eq!(
+        image_alpha(cx, &fx, thumb(), 0),
+        1.,
+        "no refade on a revisit"
+    );
+}

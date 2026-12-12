@@ -29,7 +29,9 @@ missing or blank file takes, so a fresh install keeps its migration stamp.
 Re-reads keep dirty keys (`settings-input.keepLocal`), a merge's returned text is adopted
 (its echo is skipped as our own write), and a failed write is retried with
 backoff and after every readable reload. Details:
-`docs/lessons/2093-settings-merge-writes.md`.
+`docs/lessons/2093-settings-merge-writes.md`. `folder-views.json` and
+`manual-hidden.json` merge per folder the same way through
+`keyed-config-document.ts` (#2130, `docs/lessons/2130-folder-views-merge-writes.md`).
 
 ## Quick Open (#600, #651, #1007)
 

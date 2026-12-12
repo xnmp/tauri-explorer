@@ -1217,14 +1217,18 @@ impl GitGraphView {
             .clone()
             .or(self.pr.context_error.clone())
         {
+            // `.modal-card .error-message`'s `modal-shake` (AUD-7).
             fields.push(
-                div()
-                    .id("graph-pr-error")
-                    .test_support()
-                    .mt(tk.px(8.))
-                    .text_color(tk.c(|t| t.status_text.critical))
-                    .child(error.clone().test_text(error))
-                    .into_any_element(),
+                crate::ui::motion::shake(
+                    div()
+                        .id("graph-pr-error")
+                        .test_support()
+                        .mt(tk.px(8.))
+                        .text_color(tk.c(|t| t.status_text.critical))
+                        .child(error.clone().test_text(error)),
+                    "graph-pr-error-shake",
+                )
+                .into_any_element(),
             );
         }
         if repo.mutation.uncertain {

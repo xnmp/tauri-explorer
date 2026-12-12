@@ -526,10 +526,16 @@ fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext
         .unwrap();
     settle(cx, &fx);
     assert_eq!(bounds_of(cx, &fx, ("job-spinner", 1usize)), None);
-    assert!(bounds_of(cx, &fx, ("job-complete", 1usize)).is_some(), "the check");
+    assert!(
+        bounds_of(cx, &fx, ("job-complete", 1usize)).is_some(),
+        "the check"
+    );
     assert_eq!(bounds_of(cx, &fx, ("job-cancel", 1usize)), None);
     let dismiss = bounds_of(cx, &fx, ("job-dismiss", 1usize)).expect("dismiss button");
-    assert_eq!((dismiss.size.width, dismiss.size.height), (px(20.), px(20.)));
+    assert_eq!(
+        (dismiss.size.width, dismiss.size.height),
+        (px(20.), px(20.))
+    );
     cx.update_window(fx.handle, |_, w, cx| w.click(("job-dismiss", 1usize), cx))
         .unwrap();
     settle(cx, &fx);
@@ -1087,4 +1093,40 @@ fn ctrl_z_undoes_in_every_view(cx: &mut TestAppContext) {
             "{view:?}: and in the listing"
         );
     }
+}
+
+/// AUD-7 (`ProgressDialog.svelte:287`, `slideUp`): the panel rises 20px
+/// into place over 200 ms as it appears.
+#[gpui_kit::test]
+fn the_jobs_panel_rises_into_place(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    paused_copy(cx, &fx);
+    // The panel first draws on the jobs ticker's beat past the gate (every
+    // 250 ms); a longer step would run its animation on with the clock.
+    for _ in 0..60 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        if bounds_of(cx, &fx, "jobs-panel").is_some() {
+            break;
+        }
+    }
+    let at = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        bounds_of(cx, &fx, "jobs-panel")
+            .expect("the panel")
+            .bottom()
+    };
+    let first = at(cx, 0);
+    let mid = at(cx, 50);
+    let rest = at(cx, 200);
+    assert_eq!(first - rest, px(20.), "it starts 20px low");
+    assert!(mid < first && mid > rest, "{first:?} {mid:?} {rest:?}");
+    assert_eq!(at(cx, 100), rest);
+    cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
+        .unwrap();
+    settle(cx, &fx);
 }

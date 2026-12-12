@@ -1,0 +1,175 @@
+//! Entrance and state animations (backlog `AUD-7`), the WebView's CSS
+//! keyframes over GPUI's `with_animation`, the one mechanism the shell
+//! animates with (the toasts, `ui::spinner`). It holds a one-shot
+//! animation at its end state under reduced motion (`App::reduce_motion`),
+//! as the WebView's `prefers-reduced-motion` rules drop theirs. GPUI has no
+//! element transforms, so moves go through offsets (`top`, `left`, a
+//! margin) and a `scale()` is left out.
+
+use std::time::Duration;
+
+use gpui_kit::*;
+
+/// `cubic-bezier(0, 0, 0, 1)`, the WebView's entrance curve (`toastIn`,
+/// `menuReveal`, `slideUp`, `fadeIn`, `filterIn`): a quint ease-out.
+pub fn entrance() -> impl Fn(f32) -> f32 {
+    ease_out_quint()
+}
+
+/// Runs `animate` once over `duration` on the entrance curve, `id` unique
+/// among its siblings; the element starts again when it is drawn anew.
+pub fn enter<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    duration: Duration,
+    animate: impl Fn(E, f32) -> E + 'static,
+) -> AnimationElement<E> {
+    el.with_animation(
+        id,
+        Animation::new(duration).with_easing(entrance()),
+        animate,
+    )
+}
+
+/// `ContextMenu.svelte`'s `menuReveal`: 140ms.
+pub const MENU_REVEAL: Duration = Duration::from_millis(140);
+/// `menuReveal`'s `margin-top: -6px` at its start.
+pub const MENU_DROP: f32 = 6.;
+/// `menuReveal` ends at `clip-path: inset(-40px)`, outset so the flyout
+/// shadow is not clipped in its last frames.
+const MENU_REVEAL_OUTSET: f32 = 40.;
+
+/// The part of `bounds` `menuReveal` shows at `t` (0..1, eased): its
+/// `clip-path` runs from `inset(0 0 100% 0)` to `inset(-40px)`, each edge
+/// interpolated, so the box opens downward from its top edge while the
+/// clip grows out to the shadow. `None` once it is done (no clip).
+pub fn reveal_mask(bounds: Bounds<Pixels>, t: f32) -> Option<Bounds<Pixels>> {
+    if !t.is_finite() || t >= 1. {
+        return None;
+    }
+    let t = t.max(0.);
+    let out = px(MENU_REVEAL_OUTSET * t);
+    let height = bounds.size.height * t + out * 2.;
+    Some(Bounds {
+        origin: point(bounds.origin.x - out, bounds.origin.y - out),
+        size: size(bounds.size.width + out * 2., height),
+    })
+}
+
+/// The context menu (or its submenu) entering: the box opens downward
+/// from its top edge ([`reveal_mask`]) while it drops `drop` (6px at the
+/// window's zoom) into place. `key` tells one opening from the next.
+pub fn reveal<E: Styled + IntoElement + 'static>(
+    menu: E,
+    key: impl Into<ElementId>,
+    drop: Pixels,
+) -> AnyElement {
+    // Inside the reveal's own element, so its id need not differ.
+    let dropping = enter(menu, "menu-drop", MENU_REVEAL, move |d, t| {
+        d.mt(drop * -(1. - t))
+    });
+    let clipped = crate::ui::clip::Clipped {
+        child: dropping.into_any_element(),
+        mask: Default::default(),
+        painted: Default::default(),
+        shift: None,
+        reveal: Some(0.),
+    };
+    enter(clipped, key, MENU_REVEAL, |mut c, t| {
+        c.reveal = Some(t);
+        c
+    })
+    .into_any_element()
+}
+
+/// `modal.css`'s `modal-shake`: 300ms `ease-out`.
+pub const SHAKE: Duration = Duration::from_millis(300);
+
+/// `modal-shake`'s offset at `t` (0..1, linear time): 0, -4, 4, -4, 4, 0
+/// px at 0, 20, 40, 60, 80 and 100%, each step on CSS `ease-out`, which
+/// a keyframe animation applies per step.
+pub fn shake_offset(t: f32) -> f32 {
+    const STOPS: [f32; 6] = [0., -4., 4., -4., 4., 0.];
+    if !t.is_finite() || t <= 0. || t >= 1. {
+        return 0.;
+    }
+    let at = t * 5.;
+    let step = (at.floor() as usize).min(4);
+    let local = crate::domain::video_player::ease_out(at - step as f32);
+    STOPS[step] + (STOPS[step + 1] - STOPS[step]) * local
+}
+
+/// An error message's shake as it appears (`.modal-card .error-message`).
+pub fn shake<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+) -> AnimationElement<E> {
+    el.with_animation(id, Animation::new(SHAKE), |el, t| {
+        el.relative().left(px(shake_offset(t)))
+    })
+}
+
+/// `FileList.svelte`'s `fadeIn` on the empty, error and drive-gone states:
+/// 300ms (its `scale(0.95)` start has no GPUI counterpart).
+pub const STATUS_FADE: Duration = Duration::from_millis(300);
+/// `ProgressDialog.svelte`'s `slideUp`: 200ms, rising 20px.
+pub const PANEL_RISE: Duration = Duration::from_millis(200);
+pub const PANEL_RISE_BY: f32 = 20.;
+/// `FilterBar.svelte`'s `filterIn`: a 150ms fade.
+pub const FILTER_FADE: Duration = Duration::from_millis(150);
+
+/// Fades `el` in over `duration`.
+pub fn fade_in<E: Styled + IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    duration: Duration,
+) -> AnimationElement<E> {
+    enter(el, id, duration, |el, t| el.opacity(t))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{reveal_mask, shake_offset};
+    use gpui_kit::{point, px, size, Bounds};
+
+    #[test]
+    fn the_reveal_opens_downward_and_ends_unclipped() {
+        let b = Bounds {
+            origin: point(px(100.), px(50.)),
+            size: size(px(220.), px(300.)),
+        };
+        assert_eq!(
+            reveal_mask(b, 0.),
+            Some(Bounds {
+                origin: b.origin,
+                size: size(px(220.), px(0.)),
+            })
+        );
+        let half = reveal_mask(b, 0.5).unwrap();
+        assert_eq!(half.origin, point(px(80.), px(30.)));
+        assert_eq!(half.size, size(px(260.), px(190.)));
+        assert_eq!(reveal_mask(b, 1.), None);
+        assert_eq!(reveal_mask(b, f32::NAN), None);
+        assert_eq!(reveal_mask(b, -1.), reveal_mask(b, 0.));
+    }
+
+    #[test]
+    fn the_shake_swings_four_px_each_way_and_settles() {
+        let near = |t: f32, want: f32| {
+            let got = shake_offset(t);
+            assert!((got - want).abs() < 0.01, "{t}: {got}");
+        };
+        near(0., 0.);
+        near(0.2, -4.);
+        near(0.4, 4.);
+        near(0.6, -4.);
+        near(0.8, 4.);
+        near(1., 0.);
+        assert_eq!(shake_offset(f32::NAN), 0.);
+        let mid = shake_offset(0.1);
+        assert!(mid < 0. && mid > -4., "{mid}");
+        for i in 0..=100 {
+            assert!(shake_offset(i as f32 / 100.).abs() <= 4.);
+        }
+    }
+}

@@ -6440,3 +6440,74 @@ fn a_breadcrumb_caret_lists_the_child_folders_and_a_row_opens_one(cx: &mut TestA
         "min-width scales: {menu:?}"
     );
 }
+
+/// After `ms` more of the clock, the most opaque fill painted over `id`'s
+/// own box (an element's opacity scales its fill's alpha).
+fn fill_alpha(cx: &mut TestAppContext, fx: &Fixture, id: &'static str, ms: u64) -> f32 {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        let own = w.find(id).bounds();
+        let scale = w.scale_factor();
+        w.painted_quads()
+            .into_iter()
+            .filter(|q| {
+                let b = q.bounds;
+                (b.origin.x.0 / scale - f32::from(own.origin.x)).abs() < 0.5
+                    && (b.origin.y.0 / scale - f32::from(own.origin.y)).abs() < 0.5
+                    && (b.size.width.0 / scale - f32::from(own.size.width)).abs() < 0.5
+            })
+            .filter_map(|q| q.background.as_solid())
+            .map(|c| c.a)
+            .fold(0., f32::max)
+    })
+    .unwrap()
+}
+
+/// AUD-7 (`FileList.svelte:758-768`, `fadeIn`): the empty state fades in
+/// over 300 ms; under reduced motion it is whole at once.
+#[gpui_kit::test]
+fn the_empty_state_fades_in(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let empty = fx.root.join("beta").join("void");
+    fs::create_dir(&empty).unwrap();
+    let typed = s(&empty);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&typed, cx))
+    });
+    settle(cx, &fx);
+    let first = fill_alpha(cx, &fx, "go-back", 0);
+    let mid = fill_alpha(cx, &fx, "go-back", 30);
+    let whole = fill_alpha(cx, &fx, "go-back", 400);
+    assert!(whole > 0.1, "{whole}");
+    assert!(first < 0.01, "it starts unseen: {first}");
+    assert!(mid > first && mid < whole, "{first} {mid} {whole}");
+    run(cx, &fx, CommandId::GoBack);
+    settle(cx, &fx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    run(cx, &fx, CommandId::GoForward);
+    settle(cx, &fx);
+    assert_eq!(
+        fill_alpha(cx, &fx, "go-back", 0),
+        whole,
+        "reduced motion: whole at once"
+    );
+}
+
+/// AUD-7 (`FilterBar.svelte:139,158`, `filterIn`): Ctrl+F's pill fades in
+/// over 150 ms.
+#[gpui_kit::test]
+fn the_filter_bar_fades_in(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    keys(cx, &fx, "ctrl-f");
+    assert!(filter_open(cx, &fx));
+    let first = fill_alpha(cx, &fx, "filter-bar", 0);
+    let mid = fill_alpha(cx, &fx, "filter-bar", 20);
+    let whole = fill_alpha(cx, &fx, "filter-bar", 300);
+    assert!(whole > 0.01, "{whole}");
+    assert!(first < whole * 0.05, "it starts unseen: {first} of {whole}");
+    assert!(mid > first && mid < whole, "{first} {mid} {whole}");
+}

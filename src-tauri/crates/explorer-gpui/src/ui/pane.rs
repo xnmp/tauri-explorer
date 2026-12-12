@@ -430,7 +430,7 @@ pub struct PaneView {
     /// around it: below the Details header, inside the pane), recorded by
     /// [`PaneView::scroller_probe`]: the floating rename box is clipped
     /// there, as the WebView's is, not by its name cell. And the clip the
-    /// box was last painted in (`edit_field::Clipped`).
+    /// box was last painted in (`ui::clip::Clipped`).
     edit_clip: Rc<Cell<Option<Bounds<Pixels>>>>,
     edit_painted_clip: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// AI Rename's suggestion for the open rename editor (#215): the
@@ -1805,12 +1805,8 @@ impl PaneView {
         let work = AppState::get(cx)
             .mutations
             .delete(session.client, wire_paths, permanent);
-        let job = crate::ui::jobs::start(
-            crate::model::jobs::JobKind::Delete,
-            label.clone(),
-            None,
-            cx,
-        );
+        let job =
+            crate::ui::jobs::start(crate::model::jobs::JobKind::Delete, label.clone(), None, cx);
         let work = crate::ui::mutations::in_turn(work, cx);
         let app = cx.to_async();
         let parents: Vec<String> = entries
@@ -2670,11 +2666,12 @@ impl PaneView {
         let styled = move |d| look.apply(d);
         // Drawn after the list, clipped by the list's scroller (the
         // WebView lifts the name cell's overflow while renaming).
-        let clipped = |child: AnyElement, shift| edit_field::Clipped {
+        let clipped = |child: AnyElement, shift| crate::ui::clip::Clipped {
             child,
             mask: self.edit_clip.clone(),
             painted: self.edit_painted_clip.clone(),
             shift,
+            reveal: None,
         };
         match placement {
             // `.details-inline-new-folder .new-folder-input` and the List
@@ -4913,8 +4910,17 @@ impl PaneView {
         };
         // The drive-gone state wins over a listing error or a load still
         // pending on the vanished drive (`FileList.svelte`'s first branch).
+        // `fadeIn` (AUD-7) on the drive-gone, error and empty states.
+        let fade = |el: AnyElement, id: &'static str| {
+            crate::ui::motion::fade_in(
+                div().size_full().child(el),
+                id,
+                crate::ui::motion::STATUS_FADE,
+            )
+            .into_any_element()
+        };
         if self.drive_gone {
-            return Some(self.drive_gone_state(tk, cx));
+            return Some(fade(self.drive_gone_state(tk, cx), "drive-gone-in"));
         }
         if let Some(err) = self.state.error() {
             let body = match err {
@@ -4924,7 +4930,10 @@ impl PaneView {
                 LoadError::NotFound => format!("Path not found: {}", self.state.path()),
                 LoadError::Other(m) => m.clone(),
             };
-            return Some(msg(err.title(), Some(body), true, cx));
+            return Some(fade(
+                msg(err.title(), Some(body), true, cx),
+                "error-state-in",
+            ));
         }
         if self.loading_reveal.1 {
             return Some(self.loading_state(tk));
@@ -4935,9 +4944,12 @@ impl PaneView {
         }
         if self.state.is_empty() && self.state.edit.is_none() {
             if !self.state.filter().is_empty() {
-                return Some(msg("No items match the filter", None, false, cx));
+                return Some(fade(
+                    msg("No items match the filter", None, false, cx),
+                    "empty-state-in",
+                ));
             }
-            return Some(self.empty_state(tk, cx));
+            return Some(fade(self.empty_state(tk, cx), "empty-state-in"));
         }
         None
     }

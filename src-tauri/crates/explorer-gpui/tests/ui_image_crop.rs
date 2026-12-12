@@ -1300,3 +1300,37 @@ fn a_space_armed_on_a_blurred_editor_button_presses_nothing(cx: &mut TestAppCont
     key_event(cx, &fx, false, "space", false);
     assert_eq!(zoom(cx), start, "the blur disarmed it");
 }
+
+/// AUD-7 (`modal.css:119-135`, `modal-shake`): the error message shakes
+/// as it appears, 4px left, right, left, right over 300 ms, then rests;
+/// under reduced motion it never moves.
+#[gpui_kit::test]
+fn the_error_message_shakes_as_it_appears(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("screenshot.png"), b"not a png").unwrap();
+    cx.update(|cx| cx.set_reduce_motion(false));
+    open(cx, &fx);
+    let at = |cx: &mut TestAppContext, ms: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+        f32::from(
+            bounds(cx, &fx, name("crop-error"))
+                .expect("the error")
+                .left(),
+        )
+    };
+    let rest = at(cx, 0);
+    let left = at(cx, 60) - rest;
+    let right = at(cx, 60) - rest;
+    assert!((left + 4.).abs() < 0.1, "20%: {left}");
+    assert!((right - 4.).abs() < 0.1, "40%: {right}");
+    assert_eq!(at(cx, 300), rest, "it rests");
+    click(cx, &fx, "crop-cancel");
+    settle(cx, &fx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    open(cx, &fx);
+    assert_eq!(at(cx, 0), rest);
+    assert_eq!(at(cx, 60), rest, "reduced motion: still");
+}

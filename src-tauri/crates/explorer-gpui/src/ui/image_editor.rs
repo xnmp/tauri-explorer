@@ -1729,7 +1729,8 @@ impl Render for ImageEditorView {
             }
         }
         if let Some(error) = &self.session.error {
-            card = card.child(
+            // `.modal-card .error-message`'s `modal-shake` (AUD-7).
+            card = card.child(crate::ui::motion::shake(
                 div()
                     .id("crop-error")
                     .mt(tk.px(12.))
@@ -1737,7 +1738,8 @@ impl Render for ImageEditorView {
                     .text_size(tk.text_px(11.))
                     .text_color(tk.c(|t| t.critical))
                     .child(error.clone().test_text(error.clone())),
-            );
+                "crop-error-shake",
+            ));
         }
         card = card.child(
             div()

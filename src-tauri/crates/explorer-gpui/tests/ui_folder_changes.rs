@@ -605,7 +605,10 @@ fn a_folder_renamed_by_the_app_while_away_is_not_drawn(cx: &mut TestAppContext) 
 
 /// The folder-load spinner's box (`FileList.svelte`'s `.status .spinner`),
 /// when one is drawn.
-fn folder_spinner(cx: &mut TestAppContext, handle: AnyWindowHandle) -> Option<Bounds<gpui_kit::Pixels>> {
+fn folder_spinner(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+) -> Option<Bounds<gpui_kit::Pixels>> {
     let id = gpui_kit::SharedString::from("folder-loading-spinner");
     cx.update_window(handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
         .unwrap()
@@ -631,7 +634,10 @@ fn the_folder_spinner_turns_only_for_a_slow_first_visit(cx: &mut TestAppContext)
         frame(cx, &fx);
         let drawn = texts(cx, &fx);
         assert!(drawn.iter().any(|t| t == "inside.txt"), "{drawn:?}");
-        assert!(!shows_loading(cx, &fx), "a revisit flashed Loading: {drawn:?}");
+        assert!(
+            !shows_loading(cx, &fx),
+            "a revisit flashed Loading: {drawn:?}"
+        );
         assert_eq!(folder_spinner(cx, fx.handle), None);
     }
     fx.watcher.release(&alpha);
@@ -653,7 +659,10 @@ fn the_folder_spinner_turns_only_for_a_slow_first_visit(cx: &mut TestAppContext)
     frame(cx, &fx);
     assert!(shows_loading(cx, &fx), "{:?}", texts(cx, &fx));
     let spinner = folder_spinner(cx, fx.handle).expect("the spinner turns");
-    assert_eq!((spinner.size.width, spinner.size.height), (px(24.), px(24.)));
+    assert_eq!(
+        (spinner.size.width, spinner.size.height),
+        (px(24.), px(24.))
+    );
     fx.watcher.release(&beta);
     common::settle(cx, fx.handle, 3);
     assert!(!shows_loading(cx, &fx));
@@ -678,12 +687,14 @@ fn the_folder_spinner_turns_only_for_a_slow_first_visit(cx: &mut TestAppContext)
         .expect("window")
     });
     advance(cx, 100);
-    cx.update_window(second, |_, w, cx| w.render_frame(cx)).unwrap();
+    cx.update_window(second, |_, w, cx| w.render_frame(cx))
+        .unwrap();
     let drawn = window_texts(cx, second);
     assert!(!drawn.iter().any(|t| t == "Loading..."), "{drawn:?}");
     assert_eq!(folder_spinner(cx, second), None);
     advance(cx, 100);
-    cx.update_window(second, |_, w, cx| w.render_frame(cx)).unwrap();
+    cx.update_window(second, |_, w, cx| w.render_frame(cx))
+        .unwrap();
     let drawn = window_texts(cx, second);
     assert!(drawn.iter().any(|t| t == "Loading..."), "{drawn:?}");
     assert!(folder_spinner(cx, second).is_some());

@@ -11,10 +11,10 @@ use gpui_kit::base::TestTextExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::theme::Rgba;
 use crate::model::jobs::{JobKind, JobStatus};
 use crate::model::mutations::Control;
 use crate::ui::app_state::AppState;
-use crate::domain::theme::Rgba;
 use crate::ui::icons::{artwork_image, glyph as glyph_art};
 use crate::ui::theme::{hsla, Tokens};
 
@@ -37,12 +37,7 @@ pub fn session_canceller(
 }
 
 /// Starts a job and keeps the panel's clock running while any job exists.
-pub fn start(
-    kind: JobKind,
-    label: String,
-    control: Option<Canceller>,
-    cx: &mut App,
-) -> u64 {
+pub fn start(kind: JobKind, label: String, control: Option<Canceller>, cx: &mut App) -> u64 {
     let now = cx.background_executor().now();
     let state = cx.global_mut::<AppState>();
     let id = state.jobs.start(kind, label, now);
@@ -141,39 +136,47 @@ pub fn render(
             })
     });
     let rows = jobs.iter().map(|job| operation_row(job, tk));
+    let (bottom, rise) = (tk.px(16.), tk.px(crate::ui::motion::PANEL_RISE_BY));
+    let panel = div()
+        .id("jobs-panel")
+        .test_support()
+        .absolute()
+        .bottom(bottom)
+        .right(tk.px(16.))
+        .w(tk.px(360.))
+        .p(tk.px(12.))
+        .flex()
+        .flex_col()
+        .gap(tk.px(10.))
+        .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
+        .text_size(tk.text_px(12.))
+        .occlude()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .id("jobs-panel-heading")
+                        .test_support()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_primary))
+                        .child(title.test_text(title)),
+                )
+                .children(close),
+        )
+        .children(rows)
+        .children(images);
+    // `slideUp` (AUD-7): it rises 20px into place as it fades in.
     Some(
-        div()
-            .id("jobs-panel")
-            .test_support()
-            .absolute()
-            .bottom(tk.px(16.))
-            .right(tk.px(16.))
-            .w(tk.px(360.))
-            .p(tk.px(12.))
-            .flex()
-            .flex_col()
-            .gap(tk.px(10.))
-            .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
-            .text_size(tk.text_px(12.))
-            .occlude()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .id("jobs-panel-heading")
-                            .test_support()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(title.test_text(title)),
-                    )
-                    .children(close),
-            )
-            .children(rows)
-            .children(images)
-            .into_any_element(),
+        crate::ui::motion::enter(
+            panel,
+            "jobs-panel-in",
+            crate::ui::motion::PANEL_RISE,
+            move |d, t| d.opacity(t).bottom(bottom - rise * (1. - t)),
+        )
+        .into_any_element(),
     )
 }
 
@@ -194,7 +197,10 @@ fn operation_row(job: &crate::model::jobs::Job, tk: &Tokens) -> impl IntoElement
         div()
             .id((slot, id))
             .test_support()
-            .child(artwork_image(glyph_art(glyph, color), f32::from(tk.px(14.))))
+            .child(artwork_image(
+                glyph_art(glyph, color),
+                f32::from(tk.px(14.)),
+            ))
             .into_any_element()
     };
     let status_mark = match &job.status {
@@ -252,11 +258,11 @@ fn operation_row(job: &crate::model::jobs::Job, tk: &Tokens) -> impl IntoElement
         )),
         JobStatus::Running => None,
         _ => Some((
-                "job-dismiss",
-                Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                    cx.global_mut::<AppState>().jobs.clear(job_id);
-                    cx.refresh_windows();
-                }) as Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
+            "job-dismiss",
+            Box::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                cx.global_mut::<AppState>().jobs.clear(job_id);
+                cx.refresh_windows();
+            }) as Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
         )),
     };
     div()
@@ -308,9 +314,11 @@ fn operation_row(job: &crate::model::jobs::Job, tk: &Tokens) -> impl IntoElement
                 )
                 .children(outcome),
         )
-        .children(
-            action.map(|(slot, on_click)| icon_button((slot, id), tk).test_support().on_click(on_click)),
-        )
+        .children(action.map(|(slot, on_click)| {
+            icon_button((slot, id), tk)
+                .test_support()
+                .on_click(on_click)
+        }))
 }
 
 /// `.action-btn`: 20px, the small radius, a 12px cross on

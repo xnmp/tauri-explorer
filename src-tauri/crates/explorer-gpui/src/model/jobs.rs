@@ -64,12 +64,7 @@ pub struct Jobs {
 }
 
 impl Jobs {
-    pub fn start(
-        &mut self,
-        kind: JobKind,
-        label: String,
-        now: Instant,
-    ) -> u64 {
+    pub fn start(&mut self, kind: JobKind, label: String, now: Instant) -> u64 {
         self.next += 1;
         self.jobs.push(Job {
             id: self.next,

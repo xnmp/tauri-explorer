@@ -454,7 +454,7 @@ impl Render for ImageJobView {
                                 .test_support()
                                 .bg(tk.c(|t| t.accent))
                                 .text_color(tk.c(|t| t.text_on_accent))
-                                .unavailable(!ready, 0.5)
+                                .unavailable_over(!ready, 0.5, tk.t.background)
                                 .on_click(cx.listener(|this, _, w, cx| this.generate(w, cx))),
                         )
                         .into_any_element(),

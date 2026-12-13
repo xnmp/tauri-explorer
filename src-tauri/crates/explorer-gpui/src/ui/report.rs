@@ -1216,7 +1216,7 @@ impl Render for ReportView {
                     &tk,
                 )
                 .test_support()
-                .unavailable(!can_submit, 0.5)
+                .unavailable_over(!can_submit, 0.5, crate::ui::modal::dialog_pane(&tk.t))
                 .child(submit_label.test_text(if can_submit {
                     submit_label.to_string()
                 } else {

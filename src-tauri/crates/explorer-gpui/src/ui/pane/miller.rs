@@ -371,12 +371,13 @@ impl PaneView {
             .flex_none()
             .px(tk.px(8.))
             .py(tk.px(6.))
-            .text_size(tk.text_px(10.))
-            // `.col-header { letter-spacing: var(--letter-spacing-wide) }`
-            // at `--font-size-caption` (11px; see `MILLER-T1`).
+            // `.col-header { font-size: var(--font-size-caption) }`, 11px
+            // (`+page.svelte`), on the body's 1.5 line (`<div>`s inherit
+            // it): 6px + 16.5px + 6px = 28.5px tall. 10px on a 1.2 line made
+            // it 24px and every entry 4.5px high (PIX-1213 e, `MILLER-T1`).
+            .text_size(tk.text_px(11.))
             .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
-            // CSS `line-height: normal` (about 1.2), not GPUI's default.
-            .line_height(relative(1.2))
+            .line_height(relative(1.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(tk.c(|t| t.text_tertiary))
             .whitespace_nowrap()

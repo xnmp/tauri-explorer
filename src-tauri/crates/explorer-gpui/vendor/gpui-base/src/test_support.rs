@@ -143,8 +143,13 @@ pub struct TextSnapshot {
     bounds: Bounds<Pixels>,
     visible: bool,
     alternative: bool,
+    color: gpui::Hsla,
 }
 impl TextSnapshot {
+    /// The text colour in force where it was painted (explorer-gpui patch).
+    pub fn color(&self) -> gpui::Hsla {
+        self.color
+    }
     /// The GPUI path of the identified elements that contain the text.
     pub fn path(&self) -> &[ElementId] {
         &self.path
@@ -274,6 +279,7 @@ pub(crate) fn record_text(
         bounds,
         visible: clipped.size.width > px(0.) && clipped.size.height > px(0.),
         alternative,
+        color: window.text_style().color,
     };
     TEXTS.with(|texts| {
         texts

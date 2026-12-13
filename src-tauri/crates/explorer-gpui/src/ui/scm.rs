@@ -1598,29 +1598,16 @@ impl ScmPanel {
                             .text_size(tk.text_px(12.))
                             .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                             .font_weight(FontWeight::MEDIUM)
-                            .map(|d| {
-                                if enabled {
-                                    d.bg(accent)
-                                        .text_color(tk.c(|t| t.text_on_accent))
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(commit_hover))
-                                        .on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
-                                            this.commit(false, w, cx)
-                                        }))
-                                } else {
-                                    // `.commit-btn:disabled { opacity: .4 }`
-                                    // fades the fill and the label as one
-                                    // group, so the label keeps its contrast
-                                    // with the fill. GPUI's `opacity` fades
-                                    // each paint on its own (the label over
-                                    // an already faded fill), so the group's
-                                    // result is drawn directly.
-                                    let (fill, label) = tk.t.disabled_commit_button();
-                                    d.bg(crate::ui::theme::hsla(fill))
-                                        .text_color(crate::ui::theme::hsla(label))
-                                        .cursor_not_allowed()
-                                }
+                            .bg(accent)
+                            .text_color(tk.c(|t| t.text_on_accent))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(commit_hover))
+                            .when(enabled, |d| {
+                                d.on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
+                                    this.commit(false, w, cx)
+                                }))
                             })
+                            .unavailable_over(!enabled, 0.4, tk.t.card.over(tk.t.background))
                             .child(Icon::new(IconName::Check).with_size(tk.px(12.)))
                             .child(if amend { "Commit (Amend)" } else { "Commit" }),
                     ),

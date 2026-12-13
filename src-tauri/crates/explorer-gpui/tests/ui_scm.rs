@@ -735,7 +735,12 @@ fn the_commit_panel_header_and_message_box_match_the_css_heights(cx: &mut TestAp
 fn the_disabled_commit_button_fades_fill_and_label_as_one_group(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let commit = bounds_of(cx, &fx, "scm-commit").expect("commit");
-    let (fill, _) = cx.update(|cx| ui::theme::Tokens::get(cx).t.disabled_commit_button());
+    let (accent, pane) = cx.update(|cx| {
+        let t = ui::theme::Tokens::get(cx).t;
+        (t.accent, t.card.over(t.background))
+    });
+    // 40% of the accent over the pane behind the panel, as CSS composites.
+    let fill = accent.mix(pane, 40.0);
     let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
     // Left of the icon and label, a pixel clear of the rounded corner.
     let at = gpui_kit::point(
@@ -743,11 +748,18 @@ fn the_disabled_commit_button_fades_fill_and_label_as_one_group(cx: &mut TestApp
         f32::from(commit.center().y),
     );
     let paint = common::paint::top_paint(&quads, scale, at);
-    assert_eq!(
-        paint,
-        Some(common::paint::Paint::Solid(ui::theme::hsla(fill))),
-        "the disabled fill is the faded accent over the pane, opaque"
+    let Some(common::paint::Paint::Solid(got)) = paint else {
+        panic!("a solid fill, got {paint:?}");
+    };
+    // Within a channel's rounding: the helper composites in 8 bits.
+    let (got, want) = (got.to_rgb(), ui::theme::hsla(fill).to_rgb());
+    assert!(
+        (got.r - want.r).abs() < 0.01
+            && (got.g - want.g).abs() < 0.01
+            && (got.b - want.b).abs() < 0.01,
+        "the disabled fill is the faded accent over the pane, opaque: {got:?} vs {want:?}"
     );
+    assert_eq!(got.a, 1.0, "opaque");
 }
 
 /// KIT-B-R11 review: a press holds the element pressed whatever its

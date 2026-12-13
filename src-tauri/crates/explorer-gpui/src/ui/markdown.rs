@@ -524,6 +524,30 @@ const TASK_BOX: f32 = 13.0;
 /// `ul, ol { padding-left: 22px }`: the marker hangs in this gutter.
 const LIST_INDENT: f32 = 22.0;
 
+/// A task item's checkbox is the native one `marked` emits `disabled`, which
+/// the engine draws at half opacity (measured in the WebView capture of
+/// 2026-12-13 on selenized-light: checked #91b3d8 and unchecked #f6f1e6 over
+/// a #ece3cc page, border #d5cdb8; a #0072d4 accent).
+const TASK_BOX_OPACITY: f32 = 0.5;
+
+/// The (fill, border) a task checkbox is drawn in before its half opacity.
+/// Light: a checked box is the accent lightened by 21% (the engine's
+/// disabled accent), an unchecked one white with a grey 40% border. A dark
+/// colour scheme (`color-scheme: dark`, as the dark themes declare) draws
+/// the engine's dark native control; with no capture of it, the theme's own
+/// equivalents stand in (the accent; the control fill and stroke).
+pub fn task_box_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
+    match (t.dark, checked) {
+        (false, true) => {
+            let fill = t.accent.mix(Rgba::hex(0xffffff), 79.);
+            (fill, fill)
+        }
+        (false, false) => (Rgba::hex(0xffffff), Rgba(118, 118, 118, 102)),
+        (true, true) => (t.accent, t.accent),
+        (true, false) => (t.control_fill.over(t.background), t.control_stroke),
+    }
+}
+
 /// A list holding task items (`ul` with `li > input[type=checkbox]`):
 /// every item keeps its bullet or number in the 22px gutter, and a task
 /// item shows its 13px box, 6px before its text, in the item's colour
@@ -537,6 +561,9 @@ fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
         .w_full()
         .flex()
         .flex_col()
+        // `li { margin: 2px 0 }`: sibling margins collapse to one 2px gap,
+        // and the first and last margins collapse into the list's own.
+        .gap(tk.px(2.))
         .children(list.items.iter().enumerate().map(|(i, item)| {
             let marker = if list.ordered {
                 format!("{}.", list.start as usize + i)
@@ -559,25 +586,25 @@ fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
                             .id(("md-task-box", task))
                             .test_support()
                             .size(tk.px(TASK_BOX))
+                            .opacity(TASK_BOX_OPACITY)
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded(tk.px(3.))
                             .border_1()
                             .map(|d| {
+                                let (fill, stroke) = task_box_colors(&tk.t, checked);
+                                let d = d.bg(hsla(fill)).border_color(hsla(stroke));
                                 if checked {
-                                    d.bg(tk.c(|t| t.accent))
-                                        .border_color(tk.c(|t| t.accent))
-                                        .child(
-                                            gpui_kit::component::Icon::new(
-                                                gpui_kit::assets::IconName::Check,
-                                            )
-                                            .size(tk.px(TASK_BOX - 3.))
-                                            .text_color(tk.c(|t| t.background)),
+                                    d.child(
+                                        gpui_kit::component::Icon::new(
+                                            gpui_kit::assets::IconName::Check,
                                         )
+                                        .size(tk.px(TASK_BOX - 3.))
+                                        .text_color(hsla(Rgba::hex(0xffffff))),
+                                    )
                                 } else {
-                                    d.bg(tk.c(|t| t.control_fill.over(t.background)))
-                                        .border_color(tk.c(|t| t.control_stroke))
+                                    d
                                 }
                             }),
                     )
@@ -587,7 +614,6 @@ fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
                 .id(("md-task-item", i))
                 .test_support()
                 .w_full()
-                .my(tk.px(2.))
                 .flex()
                 .items_start()
                 .child(
@@ -641,22 +667,28 @@ pub fn open_link(url: &str, click: &ClickEvent, cx: &mut App) {
 }
 
 /// The rich-text style the preview's Markdown is drawn in.
-fn text_style(cx: &App) -> TextViewStyle {
-    let tk = Tokens::get(cx);
-    let inline_code = HighlightStyle {
-        background_color: Some(tk.c(|t| t.hover)),
-        ..Default::default()
-    };
-    TextViewStyle::default()
-        .paragraph_gap(rems(BLOCK_GAP / 16.0))
-        .inline_code(inline_code)
+fn text_style() -> TextViewStyle {
+    TextViewStyle::default().paragraph_gap(rems(BLOCK_GAP / 16.0))
 }
 
-/// The colour the preview's Markdown paragraphs are drawn in (an explicit
-/// style resolves over the component theme's foreground): its math is
+/// `.preview-markdown code { font-family: <mono>; font-size: 1em;
+/// background: var(--subtle-fill-secondary); padding: 1px 4px;
+/// border-radius: 3px }` (`PreviewTextDocument.svelte`).
+fn inline_code_style(cx: &App) -> StyleRefinement {
+    let tk = Tokens::get(cx);
+    StyleRefinement::default()
+        .font_family(mono_font(cx))
+        .bg(tk.c(|t| t.hover))
+        .px(tk.px(4.))
+        .py(tk.px(1.))
+        .rounded(tk.px(3.))
+}
+
+/// The colour the preview's Markdown paragraphs are drawn in
+/// (`.preview-markdown { color: var(--text-secondary) }`): its math is
 /// typeset in it, as KaTeX inherits the text colour.
 pub fn foreground(cx: &App) -> Hsla {
-    gpui_kit::component::ActiveTheme::theme(cx).foreground
+    Tokens::get(cx).c(|t| t.text_secondary)
 }
 
 /// The Markdown document `source` as a `TextView` keyed by `id`, with the
@@ -672,7 +704,9 @@ pub fn view(
     // no file or network read, and no decode outside the budget.
     links(TextView::markdown(id, source))
         .image_source(|_| crate::ui::preview::picture::refused())
-        .style(text_style(cx))
+        .style(text_style())
+        .inline_code_style(inline_code_style(cx))
+        .text_color(foreground(cx))
         .markdown_block_parser(|node, ctx| parse_block(node, ctx.source()))
         .markdown_block_renderer(HEADING, move |node, _, cx| {
             node.data::<Heading>()

@@ -871,6 +871,108 @@ fn markdown_tables_quotes_and_task_lists_draw_like_the_webview(cx: &mut TestAppC
     layout::assert_clean(&surface, "markdown preview");
 }
 
+/// PIX-1213 (c), `preview-markdown` of parity run 2026-12-13: paragraphs are
+/// `--text-secondary` (GPUI drew the theme's darker foreground), inline code
+/// is a mono chip, a task item's box is the engine's half-opaque disabled
+/// checkbox, list items sit at one collapsed 2px gap (`li { margin: 2px 0 }`:
+/// 21.8px pitch, GPUI's 4px gaps made it 23.8px) and the properties panel's
+/// rows take the 1.65 line height (`3px + 19.8px + 3px`).
+#[gpui_kit::test]
+fn markdown_paragraph_colour_code_chip_checkbox_and_rhythm_follow_the_webview(
+    cx: &mut TestAppContext,
+) {
+    use common::paint::{paint_at, painted_quads, same, Paint};
+    use explorer_gpui::ui::theme::hsla;
+    let fx = fixture(cx);
+    let source = "---\ntitle: Parity notes\ntags: [gpui, webview]\n---\n\
+        Both shells should render this.\n\n\
+        - [x] Done\n- [ ] Open\n- Inline `code` text\n";
+    fs::write(fx.root.join("zz-m.md"), source).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-m");
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+
+    // Paragraph colour.
+    let paragraph = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|x| x.text().contains("Both shells"))
+            .map(|x| x.color())
+    })
+    .expect("the paragraph is drawn");
+    assert!(
+        same(paragraph, hsla(t.text_secondary)),
+        "paragraphs are --text-secondary, not the foreground: {paragraph:?}"
+    );
+
+    // List rhythm: one 2px gap between items.
+    let items: Vec<_> = (0..3usize)
+        .map(|i| with_window(cx, &fx, |w, _| w.find(("md-task-item", i)).bounds()))
+        .collect();
+    for pair in items.windows(2) {
+        let pitch = f32::from(pair[1].top() - pair[0].top());
+        assert!(
+            (pitch - (12. * 1.65 + 2.)).abs() <= 0.3,
+            "item pitch {pitch}"
+        );
+    }
+
+    // Task boxes: half opacity; unchecked white, checked the lightened accent.
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let mut inside = |i: usize| {
+        let b = with_window(cx, &fx, |w, _| w.find(("md-task-box", i)).bounds());
+        gpui_kit::point(f32::from(b.left()) + 3.5, f32::from(b.center().y))
+    };
+    let mut fill = |i: usize| match quads
+        .iter()
+        .rev()
+        .find_map(|q| paint_at(q, scale, inside(i)))
+    {
+        Some(Paint::Solid(c)) => c.to_rgb(),
+        other => panic!("task box {i}: {other:?}"),
+    };
+    let (checked, open) = (fill(0), fill(1));
+    assert!((checked.a - 0.5).abs() < 0.01 && (open.a - 0.5).abs() < 0.01);
+    // Selenized-light capture: the open box is white, the checked one the
+    // accent lightened (#91b3d8 over #ece3cc at half opacity).
+    assert!(
+        (open.r - 1.0).abs() < 0.01 && (open.g - 1.0).abs() < 0.01 && (open.b - 1.0).abs() < 0.01,
+        "an open box is white: {open:?}"
+    );
+    let accent = hsla(t.accent).to_rgb();
+    assert!(
+        checked.r > accent.r && checked.b > accent.b - 0.01 && open.r > checked.r,
+        "lighter than the accent, and the open box whitest"
+    );
+    // A dark scheme draws a dark control, not the white one.
+    let dark = cx.read(|cx| AppState::get(cx).themes.tokens("dark", true));
+    let (open_fill, _) = explorer_gpui::ui::markdown::task_box_colors(&dark, false);
+    assert!(
+        hsla(open_fill).l < 0.5,
+        "an open box in a dark theme is dark: {open_fill:?}"
+    );
+
+    // Properties rows: 3px + a 1.65 line + 3px; the second holds 1px-padded
+    // tag pills (2px taller) under a 1px rule.
+    let rows: Vec<_> = (0..2usize)
+        .map(|i| with_window(cx, &fx, |w, _| w.find(("preview-property", i)).bounds()))
+        .collect();
+    let line = 12. * 1.65;
+    assert!(
+        (f32::from(rows[0].size.height) - (line + 6.)).abs() <= 0.5,
+        "first row {:?}",
+        rows[0]
+    );
+    assert!(
+        (f32::from(rows[1].size.height) - (line + 9.)).abs() <= 0.5,
+        "second row {:?}",
+        rows[1]
+    );
+}
+
 /// `.preview-info` docked right: 11px rows with 8px/16px padding, a
 /// divider under each but the last (a 34px pitch), spanning the pane, with
 /// labels at the left and values flush right.

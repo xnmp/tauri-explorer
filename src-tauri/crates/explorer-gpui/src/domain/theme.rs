@@ -232,17 +232,6 @@ impl ThemeTokens {
         }
     }
 
-    /// The disabled SCM Commit button (`.commit-btn:disabled { opacity: .4 }`,
-    /// `ScmCommitPanel.svelte`) as (fill, label): CSS fades the button as one
-    /// group, so each colour is its own 40% over the pane behind the panel.
-    pub fn disabled_commit_button(&self) -> (Rgba, Rgba) {
-        let pane = self.card.over(self.background);
-        (
-            self.accent.mix(pane, 40.0),
-            self.text_on_accent.mix(pane, 40.0),
-        )
-    }
-
     /// The title row's strip shade (`--default-strip-shade`, `default.css`)
     /// composited over the pane colour, which the active tab is cut out of.
     /// Light: `text-primary` 75% mixed with the accent, at 10%; dark: black
@@ -284,6 +273,11 @@ pub struct ScrollbarSpec {
     pub gutter: f32,
     pub rest_width: f32,
     pub rest_color: Rgba,
+    /// `:hover::-webkit-scrollbar-thumb` (the pointer anywhere over the
+    /// scroller, `+page.svelte`): a 2px border (a 4px thumb) in the accent
+    /// at 60%.
+    pub scroller_width: f32,
+    pub scroller_color: Rgba,
     pub hover_width: f32,
     pub hover_color: Rgba,
 }
@@ -294,6 +288,8 @@ impl ThemeTokens {
             gutter: 8.0,
             rest_width: 8.0 - 2.0 * 3.0,
             rest_color: self.text_tertiary.mix_transparent(55.0),
+            scroller_width: 8.0 - 2.0 * 2.0,
+            scroller_color: self.accent.mix_transparent(60.0),
             hover_width: 8.0 - 2.0 * 1.0,
             hover_color: self.accent,
         }
@@ -662,25 +658,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn a_disabled_commit_button_keeps_its_labels_contrast_with_its_fill() {
-        // Fading fill and label as one group (CSS `opacity`) keeps their
-        // spread at 40% of the enabled one; fading the label over the
-        // already faded fill (GPUI's per-paint opacity) leaves 16%.
-        for t in [LIGHT, DARK] {
-            let (fill, label) = t.disabled_commit_button();
-            let spread = |a: Rgba, b: Rgba| a.0.abs_diff(b.0) as f32;
-            let enabled = spread(t.accent, t.text_on_accent);
-            let faded = spread(fill, label);
-            assert!(
-                (faded - 0.4 * enabled).abs() <= 1.5,
-                "dark {}: {faded} vs 40% of {enabled}",
-                t.dark
-            );
-            assert_eq!((fill.3, label.3), (255, 255), "opaque");
-        }
-    }
 
     #[test]
     fn theme_ids_resolve_to_light_or_dark() {

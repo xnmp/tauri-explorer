@@ -2824,10 +2824,12 @@ impl WorkspaceView {
                 first,
                 second,
             } => {
-                // `--layout-gap` between split panes (`PaneContainer.svelte`'s
-                // gap): half on each side of the divider, so nested splits
-                // keep the same gap.
-                let half = tk.px(lt.gap / 2.0);
+                // `--pane-divider-size` between split panes
+                // (`PaneContainer.svelte`, `LayoutTokens::pane_divider`): half
+                // on each side of the divider, so nested splits keep the same
+                // gutter. It is not `--layout-gap`, which Default sets to 0
+                // (PIX-1213 g: the panes met 6px early).
+                let half = tk.px(lt.pane_divider / 2.0);
                 let row = *axis == Axis::Row;
                 let first_el = div()
                     .size_full()

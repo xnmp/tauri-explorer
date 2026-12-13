@@ -2296,6 +2296,14 @@ pub struct Interactivity {
 }
 
 impl Interactivity {
+    /// Drop the hover and active styles set so far (explorer-gpui patch: a
+    /// disabled button ignores the pointer, `:hover:not(:disabled)`; `hover`
+    /// and `active` assert against being set twice).
+    pub fn clear_pointer_styles(&mut self) {
+        self.hover_style = None;
+        self.active_style = None;
+    }
+
     /// Layout this element according to this interactivity state's configured styles
     pub fn request_layout(
         &mut self,

@@ -1357,18 +1357,70 @@ impl Render for SettingsView {
         );
         let error = state.settings_error.clone();
         let n = sections.len();
-        let body: Vec<AnyElement> = sections
-            .iter()
-            .enumerate()
-            .map(|(i, (section, rows))| {
-                div()
-                    .w_full()
-                    .when(i + 1 < n, |d| d.mb(tk.px(24.)))
-                    .child(self.render_section(*section, rows, &tk, window, cx))
-                    .into_any_element()
-            })
-            .collect();
-        let empty = body.is_empty();
+        let empty = n == 0;
+        let reset_all = self.query.trim().is_empty();
+        // `.dialog-content { overflow: auto; padding: 20px }`: an overflowing
+        // body keeps its 8px scrollbar gutter inside the padding, so the
+        // rows end 28px short of the card's edge. Built with and without the
+        // gutter; the scroller lays out the one its overflow calls for
+        // (`ui::scrollbar::auto_gutter`, PIX-1213 i: the toggles sat 8px
+        // too far right).
+        let build_body = |gutter: bool, window: &mut Window, cx: &mut Context<Self>| {
+            let body: Vec<AnyElement> = sections
+                .iter()
+                .enumerate()
+                .map(|(i, (section, rows))| {
+                    div()
+                        .w_full()
+                        .when(i + 1 < n, |d| d.mb(tk.px(24.)))
+                        .child(self.render_section(*section, rows, &tk, window, cx))
+                        .into_any_element()
+                })
+                .collect();
+            div()
+                .id("settings-body")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .flex()
+                .flex_col()
+                .p(tk.px(20.))
+                .when(gutter, |d| d.pr(tk.px(20. + tk.t.scrollbar().gutter)))
+                .children(body)
+                // Reset All Settings (`RM-27`, the shell's own: the WebView
+                // has none), after the last section as one more (`.settings-
+                // section` 24px apart), scrolling with the rows: the
+                // WebView's card has no footer.
+                .when(reset_all, |d| {
+                    d.child(
+                        div().mt(tk.px(24.)).flex().child(
+                            text_button("settings-reset-all", "Reset All Settings", &tk)
+                                .test_support()
+                                .px(tk.px(12.))
+                                .py(tk.px(8.))
+                                .font_weight(FontWeight::NORMAL)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm_reset_all(window, cx)
+                                })),
+                        ),
+                    )
+                })
+                .when(empty, |d| {
+                    d.child(
+                        div()
+                            .text_size(tk.text_px(13.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child("No settings match".test_text("No settings match")),
+                    )
+                })
+        };
+        let body = crate::ui::scrollbar::auto_gutter(
+            &self.scroll,
+            build_body(false, window, cx),
+            build_body(true, window, cx),
+        );
         backdrop("settings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
             card("settings", 600., crate::ui::modal::Card::Settings, &tk)
                 .test_support()
@@ -1427,54 +1479,7 @@ impl Render for SettingsView {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .child(
-                            div()
-                                .id("settings-body")
-                                .test_support()
-                                .flex_1()
-                                .min_h_0()
-                                .overflow_y_scroll()
-                                .track_scroll(&self.scroll)
-                                .flex()
-                                .flex_col()
-                                .p(tk.px(20.))
-                                .children(body)
-                                // Reset All Settings (`RM-27`, the shell's
-                                // own: the WebView has none), after the
-                                // last section as one more (`.settings-
-                                // section` 24px apart), scrolling with the
-                                // rows: the WebView's card has no footer.
-                                .when(self.query.trim().is_empty(), |d| {
-                                    d.child(
-                                        div().mt(tk.px(24.)).flex().child(
-                                            text_button(
-                                                "settings-reset-all",
-                                                "Reset All Settings",
-                                                &tk,
-                                            )
-                                            .test_support()
-                                            .px(tk.px(12.))
-                                            .py(tk.px(8.))
-                                            .font_weight(FontWeight::NORMAL)
-                                            .on_click(
-                                                cx.listener(|this, _, window, cx| {
-                                                    this.confirm_reset_all(window, cx)
-                                                }),
-                                            ),
-                                        ),
-                                    )
-                                })
-                                .when(empty, |d| {
-                                    d.child(
-                                        div()
-                                            .text_size(tk.text_px(13.))
-                                            .text_color(tk.c(|t| t.text_secondary))
-                                            .child(
-                                                "No settings match".test_text("No settings match"),
-                                            ),
-                                    )
-                                }),
-                        )
+                        .child(body)
                         .child(crate::ui::scrollbar::vertical(
                             "settings-vbar",
                             &self.scroll,

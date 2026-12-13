@@ -1020,6 +1020,11 @@ impl ModalView {
 
 pub(crate) use crate::ui::button::Size as ButtonSize;
 
+/// The surface behind a `Card::Modal` dialog's buttons.
+pub(crate) fn dialog_pane(t: &ThemeTokens) -> Rgba {
+    Card::Modal.fill_rgba(t)
+}
+
 /// A `modal.css` `.btn` in a `Card::Modal` dialog (Report Issue): `kind`
 /// is `.secondary` or `.primary`. The caller adds the label and handlers.
 pub(crate) fn dialog_button(
@@ -1028,14 +1033,7 @@ pub(crate) fn dialog_button(
     size: ButtonSize,
     tk: &Tokens,
 ) -> Stateful<Div> {
-    crate::ui::button::sized_frame(
-        id,
-        Buttons::Modal,
-        kind,
-        size,
-        Card::Modal.fill_rgba(&tk.t),
-        tk,
-    )
+    crate::ui::button::sized_frame(id, Buttons::Modal, kind, size, dialog_pane(&tk.t), tk)
 }
 
 impl Render for ModalView {

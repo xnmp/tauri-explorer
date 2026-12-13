@@ -929,6 +929,30 @@ fn an_overflowing_strip_fades_only_the_ends_with_more_tabs(cx: &mut TestAppConte
     assert!((end.right() - viewport(cx, &fx).right()).abs() < px(1.));
 }
 
+/// PIX-1213 (f), `tabs-overflow-fade-start` of parity run 2026-12-13: with
+/// motion on, each new tab slides in from its 34px seed, so a reveal made
+/// at the first frame scrolled only to the strip's painted end and left the
+/// grown newest tab clipped under the right arrow. `WindowTabBar.svelte`'s
+/// `onintroend` reveals the active tab again once its slide ends
+/// (`revealActiveTab`): the newest tab sits fully in view at the end, with
+/// no right arrow.
+#[gpui_kit::test]
+fn the_newest_tab_is_revealed_again_once_its_slide_in_ends(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    for _ in 0..30 {
+        run(cx, &fx, CommandId::NewTab);
+        // Real-time pacing: past the slide, as the harness's 0.4s waits are.
+        frame(cx, &fx, 400);
+    }
+    assert!(active_visible(cx, &fx), "the newest tab, grown, in view");
+    assert!(
+        find(cx, &fx, "tab-scroll-right").is_none(),
+        "at the end of the strip: no right arrow"
+    );
+    assert!(find(cx, &fx, "tab-fade-end").is_none(), "and no end fade");
+}
+
 /// `tab-overflow.spec.ts` "scroll arrows and wheel browse tabs without
 /// changing selection".
 #[gpui_kit::test]

@@ -61,8 +61,10 @@ fn overlay(
     let gutter = tk.px(spec.gutter);
     let rest = tk.px(spec.rest_width);
     let wide = tk.px(spec.hover_width);
+    let mid = tk.px(spec.scroller_width);
     let inset = |w: Pixels| (gutter - w) / 2.;
     let (rest_bg, hover_bg) = (hsla(spec.rest_color), hsla(spec.hover_color));
+    let scroller_bg = hsla(spec.scroller_color);
     // The strip the bar owns while it shows. Content must stay out of it;
     // the layout-invariant tests find it as `scrollbar-strip`.
     let strip = showing.then(|| {
@@ -89,6 +91,14 @@ fn overlay(
                             t.bg(transparent_black()).border_color(transparent_black())
                         })
                         .thumb(|t| t.bg(rest_bg).width(rest).inset(inset(rest)).radius(gutter))
+                        // The pointer anywhere over the scroller (not on the
+                        // thumb): `:hover::-webkit-scrollbar-thumb`.
+                        .thumb_scroller_hover(|t| {
+                            t.bg(scroller_bg)
+                                .width(mid)
+                                .inset(inset(mid))
+                                .radius(gutter)
+                        })
                         .thumb_hover(|t| {
                             t.bg(hover_bg).width(wide).inset(inset(wide)).radius(gutter)
                         })

@@ -612,6 +612,11 @@ pub struct LayoutTokens {
     pub base: Base,
     /// `--layout-gap` between the sidebar, Miller island, panes, preview.
     pub gap: f32,
+    /// The gutter between split panes (`--pane-divider-size`,
+    /// `layoutStore.paneDividerSize`): 8px where panes float apart
+    /// (Floating Islands), 6px everywhere else; it is not `--layout-gap`,
+    /// which is 0 in Default (`pane-viewport.ts` `paneDividerSize`).
+    pub pane_divider: f32,
     /// `.main-content`'s padding: top, right, bottom, left.
     pub inset: [f32; 4],
     /// `--layout-radius`.
@@ -2439,6 +2444,11 @@ impl LayoutTokens {
             id: def.id.clone(),
             base: def.base,
             gap,
+            pane_divider: if def.base == Base::FloatingIslands {
+                8.0
+            } else {
+                6.0
+            },
             inset,
             radius: r.var_px("layout-radius").unwrap_or(0.0),
             app,

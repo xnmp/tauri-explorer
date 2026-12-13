@@ -40,6 +40,7 @@ use crate::domain::wire;
 use crate::model::image_crop::{Capture, PreviewFormat, SaveRequest};
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
+use crate::ui::button::{self, Family, Kind, Unavailable as _};
 use crate::ui::preview::fit::fit_to_bounds;
 use crate::ui::settings::{DialogEvent, RADIUS_LG, RADIUS_SM};
 use crate::ui::theme::{hsla, Tokens};
@@ -842,28 +843,22 @@ fn bounds_f32(b: Bounds<Pixels>) -> (f32, f32, f32, f32) {
 
 // ── Rendering ────────────────────────────────────────────────────────────
 
-#[derive(Clone, Copy)]
-enum Variant {
-    Secondary,
-    Primary,
-    Danger,
-}
-
 impl ImageEditorView {
-    /// `.btn` in the crop editor's compact size: 32px tall, caption text.
+    /// `.crop-actions .btn`: `modal.css`'s `.btn` in the crop editor's
+    /// compact size.
     #[allow(clippy::too_many_arguments)]
     fn button(
         &self,
         target: Target,
         id: &'static str,
         label: &'static str,
-        variant: Variant,
+        kind: Kind,
         enabled: bool,
         tk: &Tokens,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        self.button_base(target, id, label, variant, enabled, tk, window, cx)
+        self.button_base(target, id, label, kind, enabled, tk, window, cx)
             .test_support()
     }
 
@@ -875,64 +870,32 @@ impl ImageEditorView {
         target: Target,
         id: &'static str,
         label: &'static str,
-        variant: Variant,
+        kind: Kind,
         enabled: bool,
         tk: &Tokens,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let focused = enabled && self.handles[&target].is_focused(window);
-        let (bg, fg, border) = match variant {
-            Variant::Secondary => (
-                tk.c(|t| t.control_fill.over(t.background)),
-                tk.c(|t| t.text_primary),
-                tk.c(|t| t.control_stroke.over(t.background)),
-            ),
-            Variant::Primary => (
-                tk.c(|t| t.accent),
-                tk.c(|t| t.text_on_accent),
-                hsla(crate::domain::theme::Rgba(0, 0, 0, 0)),
-            ),
-            Variant::Danger => (
-                tk.c(|t| t.critical),
-                white(),
-                hsla(crate::domain::theme::Rgba(0, 0, 0, 0)),
-            ),
-        };
-        let hover = match variant {
-            Variant::Secondary => tk.c(|t| t.control_fill_secondary.over(t.background)),
-            _ => bg.opacity(0.9),
-        };
-        div()
-            .id(id)
-            .track_focus(&self.handles[&target])
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .h(tk.px(32.))
-            .px(tk.px(12.))
-            .rounded(tk.px(RADIUS_SM))
-            .border_1()
-            .border_color(border)
-            .bg(bg)
-            .text_size(tk.text_px(11.))
-            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(fg)
-            .whitespace_nowrap()
-            .when(focused, |d| focus_outline(d, tk))
-            .when(!enabled, |d| d.opacity(0.5))
-            .when(enabled, |d| {
-                d.cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
-                        if crate::ui::pointer_click(e) {
-                            this.activate(target, w, cx)
-                        }
-                    }))
-            })
-            .child(label.test_text(label))
+        button::sized_frame(
+            id,
+            Family::Modal,
+            kind,
+            button::Size::Crop,
+            tk.t.background,
+            tk,
+        )
+        .track_focus(&self.handles[&target])
+        .when(enabled, |d| {
+            d.on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
+                if crate::ui::pointer_click(e) {
+                    this.activate(target, w, cx)
+                }
+            }))
+        })
+        .when(!label.is_empty(), |d| d.child(label.test_text(label)))
+        .when(focused, |d| d.child(button::focus_ring(Family::Modal, tk)))
+        .unavailable_over(!enabled, 0.5, tk.t.background)
     }
 
     fn render_header(&self, tk: &Tokens, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -941,7 +904,6 @@ impl ImageEditorView {
             None => format!("{} ", self.name),
         };
         let closable = self.session.can_close();
-        let focused = closable && self.handles[&Target::Close].is_focused(window);
         div()
             .flex()
             .items_center()
@@ -973,32 +935,23 @@ impl ImageEditorView {
                             .child(subtitle.clone().test_text(subtitle)),
                     ),
             )
+            // `.crop-close`: 28px square, no padding.
             .child(
-                div()
-                    .id("crop-close")
-                    .test_support()
-                    .track_focus(&self.handles[&Target::Close])
-                    .flex_none()
-                    .size(tk.px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(tk.px(RADIUS_SM))
-                    .border_1()
-                    .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-                    .bg(tk.c(|t| t.control_fill.over(t.background)))
-                    .text_color(tk.c(|t| t.text_primary))
-                    .when(focused, |d| focus_outline(d, tk))
-                    .when(!closable, |d| d.opacity(0.5))
-                    .when(closable, |d| {
-                        d.cursor_pointer()
-                            .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
-                                if crate::ui::pointer_click(e) {
-                                    this.close(cx)
-                                }
-                            }))
-                    })
-                    .child(Icon::new(IconName::X).with_size(tk.px(16.))),
+                self.button_base(
+                    Target::Close,
+                    "crop-close",
+                    "",
+                    Kind::Secondary,
+                    closable,
+                    tk,
+                    window,
+                    cx,
+                )
+                .size(tk.px(28.))
+                .px_0()
+                .py_0()
+                .child(Icon::new(IconName::X).with_size(tk.px(16.)))
+                .test_support(),
             )
     }
 
@@ -1382,7 +1335,7 @@ impl ImageEditorView {
                       icon: IconName,
                       enabled: bool,
                       cx: &mut Context<Self>| {
-            this.button_base(target, id, "", Variant::Secondary, enabled, tk, window, cx)
+            this.button_base(target, id, "", Kind::Secondary, enabled, tk, window, cx)
                 .w(tk.px(28.))
                 .h(tk.px(28.))
                 .px_0()
@@ -1428,7 +1381,7 @@ impl ImageEditorView {
                             Target::Fit,
                             "crop-fit",
                             "Fit",
-                            Variant::Secondary,
+                            Kind::Secondary,
                             view,
                             tk,
                             window,
@@ -1497,7 +1450,7 @@ impl ImageEditorView {
                     Target::Reset,
                     "crop-reset",
                     "Reset",
-                    Variant::Secondary,
+                    Kind::Secondary,
                     editable,
                     tk,
                     window,
@@ -1549,7 +1502,7 @@ impl ImageEditorView {
                             Target::KeepEditing,
                             "crop-keep-editing",
                             "Keep editing",
-                            Variant::Secondary,
+                            Kind::Secondary,
                             !busy,
                             tk,
                             window,
@@ -1559,7 +1512,7 @@ impl ImageEditorView {
                             Target::Confirm,
                             "crop-confirm",
                             "Confirm replacement",
-                            Variant::Danger,
+                            Kind::Danger,
                             !busy,
                             tk,
                             window,
@@ -1607,7 +1560,7 @@ impl ImageEditorView {
                         Target::Cancel,
                         "crop-cancel",
                         "Cancel",
-                        Variant::Secondary,
+                        Kind::Secondary,
                         self.session.can_close(),
                         tk,
                         window,
@@ -1617,7 +1570,7 @@ impl ImageEditorView {
                         Target::Replace,
                         "crop-replace",
                         "Replace original\u{2026}",
-                        Variant::Secondary,
+                        Kind::Secondary,
                         can_save,
                         tk,
                         window,
@@ -1627,7 +1580,7 @@ impl ImageEditorView {
                         Target::Save,
                         "crop-save",
                         "Save copy",
-                        Variant::Primary,
+                        Kind::Primary,
                         can_save && !name.trim().is_empty(),
                         tk,
                         window,

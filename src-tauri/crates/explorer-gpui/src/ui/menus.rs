@@ -30,7 +30,7 @@ use crate::domain::thumbnails::ThumbnailSize;
 use crate::ui::actions::{self, Run};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, glyph};
-use crate::ui::pane::PaneView;
+use crate::ui::pane::{BinAction, PaneView};
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
 use gpui_kit::base::ElementExt as _;
@@ -229,6 +229,9 @@ pub struct MenuModel {
     pub list_columns: Option<usize>,
     /// The size this folder's tiles show at (`folderTileSize`).
     pub tile_size: ThumbnailSize,
+    /// In the Recycle Bin: whether every selected item knows where it came
+    /// from (Restore is offered); `None` elsewhere.
+    pub bin_restorable: Option<bool>,
 }
 
 impl MenuModel {
@@ -253,7 +256,7 @@ impl MenuModel {
             entries.iter().map(|(f, n)| (f.as_str(), n.as_str())),
         );
         // Plugin actions never apply to the Recycle Bin's virtual rows.
-        let in_bin = crate::model::trash::is_location(pane.state.path());
+        let in_bin = pane.in_bin();
         let (ai_actions, plugin_actions) = if in_bin {
             (Vec::new(), Vec::new())
         } else {
@@ -277,6 +280,11 @@ impl MenuModel {
             plugin_actions,
             list_columns: (!state.settings.folder_peek).then_some(state.settings.list_view_columns),
             tile_size: pane.wanted_tile_size(cx),
+            bin_restorable: in_bin.then(|| {
+                pane.bin_selected()
+                    .iter()
+                    .all(|e| e.original_path.is_some())
+            }),
         }
     }
 }
@@ -373,16 +381,8 @@ pub fn file_menu_entries(
             .icon(icon)
     };
     let selected = model.selected.as_slice();
-    if selected.is_empty() {
-        return menu::tidy(vec![
-            Item(cmd("Paste", CommandId::Paste, "menu-paste").disabled(!model.can_paste)),
-            Separator,
-            Item(cmd("New folder", CommandId::NewFolder, "menu-new-folder")),
-            Item(cmd("New file", CommandId::NewFile, "menu-new-file")),
-            Item(
-                MenuItem::new("Open in Terminal", MenuCommand::OpenTerminal).icon("menu-terminal"),
-            ),
-            Separator,
+    let view = || {
+        [
             Label("View".into()),
             Item(
                 cmd("Details", CommandId::ViewDetails, "menu-details")
@@ -394,7 +394,52 @@ pub fn file_menu_entries(
                 cmd("Show hidden files", CommandId::ToggleHidden, "menu-eye")
                     .checked(model.show_hidden),
             ),
-        ]);
+        ]
+    };
+    // The Recycle Bin (`ContextMenu.svelte` with `inTrash`) lists only the
+    // Trash's own actions (`state/trash-location.ts`): for a selection
+    // Restore, when every item knows where it came from, and Permanently
+    // Delete…; off the rows the View section, then "Open in System File
+    // Manager".
+    if let Some(restorable) = model.bin_restorable {
+        let bin = |label: &str, action: BinAction, icon: &'static str| {
+            Item(MenuItem::new(label, MenuCommand::Dispatch(Dispatch::new(action))).icon(icon))
+        };
+        if selected.is_empty() {
+            let mut out = view().to_vec();
+            out.extend([
+                Separator,
+                bin(
+                    "Open in System File Manager",
+                    BinAction::OpenSystemView,
+                    "menu-trash-open-system",
+                ),
+            ]);
+            return menu::tidy(out);
+        }
+        return restorable
+            .then(|| bin("Restore", BinAction::Restore, "menu-trash-restore"))
+            .into_iter()
+            .chain([bin(
+                "Permanently Delete\u{2026}",
+                BinAction::DeletePermanently,
+                "menu-trash-delete",
+            )])
+            .collect();
+    }
+    if selected.is_empty() {
+        let mut out = vec![
+            Item(cmd("Paste", CommandId::Paste, "menu-paste").disabled(!model.can_paste)),
+            Separator,
+            Item(cmd("New folder", CommandId::NewFolder, "menu-new-folder")),
+            Item(cmd("New file", CommandId::NewFile, "menu-new-file")),
+            Item(
+                MenuItem::new("Open in Terminal", MenuCommand::OpenTerminal).icon("menu-terminal"),
+            ),
+            Separator,
+        ];
+        out.extend(view());
+        return menu::tidy(out);
     }
     let single = match selected {
         [one] => Some(one),
@@ -1131,8 +1176,17 @@ impl Render for FileMenu {
                             .submenu_bounds
                             .get()
                             .is_some_and(|b| b.contains(&e.position));
-                    if !in_submenu {
-                        this.close(w, cx)
+                    if in_submenu {
+                        return;
+                    }
+                    this.close(w, cx);
+                    // The backdrop's `contextmenu` closes the menu and hands
+                    // the press, a frame later, to what is under it.
+                    if e.button == MouseButton::Right {
+                        let press = e.clone();
+                        w.on_next_frame(move |w, cx| {
+                            w.dispatch_event(PlatformInput::MouseDown(press), cx);
+                        });
                     }
                 },
             )))
@@ -1171,13 +1225,30 @@ impl Render for FileMenu {
             );
         // `ContextMenu.svelte`'s `menuReveal` (AUD-7); the other menus
         // appear at once.
-        if self.style == MenuStyle::Context {
+        let menu = if self.style == MenuStyle::Context {
             let key = ("context-menu-reveal", cx.entity_id().as_u64() as usize);
             crate::ui::motion::reveal(menu, key, tk.px(crate::ui::motion::MENU_DROP))
         } else {
             menu.into_any_element()
-        }
+        };
+        div().child(backdrop()).child(menu)
     }
+}
+
+/// The menus' window-wide backdrop (`.context-menu-backdrop`, `position:
+/// fixed; inset: 0` under the card, KIT-C1-R4): while a menu is open
+/// nothing under it is hovered, lit or pressed. A press on it is the
+/// menu's press outside.
+fn backdrop() -> impl IntoElement {
+    canvas(
+        |_, window, _| {
+            let window_box = Bounds::new(Point::default(), window.viewport_size());
+            window.insert_hitbox(window_box, HitboxBehavior::BlockMouse);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0()
 }
 
 impl FileMenu {
@@ -1541,7 +1612,50 @@ mod tests {
             plugin_actions: Vec::new(),
             list_columns: Some(0),
             tile_size: crate::domain::thumbnails::ThumbnailSize::Small,
+            bin_restorable: None,
         }
+    }
+
+    /// `ContextMenu.svelte` in the Trash (`state/trash-location.ts`): for a
+    /// selection only the Trash's actions, Restore when every selected item
+    /// knows where it came from and Permanently Delete… always; off the
+    /// rows (PX6-N9) the View section the file list's background menu has,
+    /// a rule, then "Open in System File Manager"; never Paste, New, Open in
+    /// Terminal or the AI actions.
+    #[test]
+    fn the_bins_menu_offers_its_own_actions_and_the_view_section() {
+        use super::{BinAction, Dispatch};
+        let bin = |selected: &[(&str, bool)], restorable| MenuModel {
+            bin_restorable: Some(restorable),
+            ..model(selected)
+        };
+        let dispatch = |a| MenuCommand::Dispatch(Dispatch::new(a));
+        let one = file_menu_entries(&bin(&[("trash://1", false)], true), |_| None);
+        assert_eq!(labels(&one), ["Restore", "Permanently Delete\u{2026}"]);
+        assert_eq!(item(&one, "Restore").command, dispatch(BinAction::Restore));
+        assert_eq!(
+            item(&one, "Permanently Delete\u{2026}").command,
+            dispatch(BinAction::DeletePermanently)
+        );
+        let unknown = file_menu_entries(&bin(&[("trash://1", false)], false), |_| None);
+        assert_eq!(labels(&unknown), ["Permanently Delete\u{2026}"]);
+        let off = file_menu_entries(&bin(&[], true), |_| None);
+        assert_eq!(
+            labels(&off),
+            [
+                "[View]",
+                "Details",
+                "List",
+                "Tiles",
+                "Show hidden files",
+                "-",
+                "Open in System File Manager"
+            ]
+        );
+        assert_eq!(
+            item(&off, "Open in System File Manager").command,
+            dispatch(BinAction::OpenSystemView)
+        );
     }
 
     fn labels(entries: &[MenuEntry<MenuCommand>]) -> Vec<String> {

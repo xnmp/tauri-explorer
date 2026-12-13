@@ -238,6 +238,11 @@ pub fn frame(
 pub enum Size {
     Regular,
     Compact,
+    /// `ImageCropEditor.svelte`'s `.crop-actions .btn`: `min-width: 0;
+    /// height: 32px; padding: 4px 12px; font-size: 11px` (callers narrow
+    /// the padding or square the box, as `.crop-reset` and `.crop-zoom
+    /// .btn` do).
+    Crop,
 }
 
 /// `frame` in `size`.
@@ -251,10 +256,19 @@ pub fn sized_frame(
 ) -> Stateful<Div> {
     let p = paint(family, kind, base, &tk.t);
     let mut m = metrics(family);
-    if size == Size::Compact {
-        m.py = 6.;
-        m.px = 10.;
-        m.size = 12.;
+    match size {
+        Size::Regular => {}
+        Size::Compact => {
+            m.py = 6.;
+            m.px = 10.;
+            m.size = 12.;
+        }
+        Size::Crop => {
+            m.py = 4.;
+            m.px = 12.;
+            m.size = 11.;
+            m.min_w = 0.;
+        }
     }
     div()
         .id(id)
@@ -282,6 +296,7 @@ pub fn sized_frame(
         .when_some(p.hover, |d, h| d.hover(move |s| s.bg(h)))
         .when_some(p.hover_opacity, |d, o| d.hover(move |s| s.opacity(o)))
         .when_some(p.active, |d, a| d.active(move |s| s.bg(a)))
+        .when(size == Size::Crop, |d| d.h(tk.px(32.)))
 }
 
 /// A `<button>` whose stylesheet declares `:disabled { opacity: <o>;

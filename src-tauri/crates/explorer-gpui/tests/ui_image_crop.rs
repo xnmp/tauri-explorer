@@ -1334,3 +1334,49 @@ fn the_error_message_shakes_as_it_appears(cx: &mut TestAppContext) {
     assert_eq!(at(cx, 0), rest);
     assert_eq!(at(cx, 60), rest, "reduced motion: still");
 }
+
+/// KIT-B-R4: the editor's buttons are `modal.css`'s `.btn` in the crop
+/// sizes (`ImageCropEditor.svelte`): a primary button hovers to
+/// `--accent-dark`, and a focused one shows the `:focus-visible` outline
+/// 1px outside its border, not a border drawn inside it.
+#[gpui_kit::test]
+fn the_editor_buttons_are_the_dialog_buttons(cx: &mut TestAppContext) {
+    use common::paint::{painted_quads, same, top_paint, Paint};
+    use explorer_gpui::ui::theme::{hsla, Tokens};
+    let fx = fixture(cx);
+    open(cx, &fx);
+    let t = cx.update(|cx| Tokens::get(cx).t);
+    let save = bounds(cx, &fx, name("crop-save")).unwrap();
+    assert_eq!(
+        save.size.height,
+        px(32.),
+        "`.crop-actions .btn` is 32px tall"
+    );
+    let fill_at = |cx: &mut TestAppContext, p: Point<Pixels>| {
+        let (quads, scale) = painted_quads(cx, fx.handle);
+        top_paint(&quads, scale, point(f32::from(p.x), f32::from(p.y)))
+    };
+    let inside = point(save.origin.x + px(6.), save.center().y);
+    cx.update_window(fx.handle, |_, w, cx| w.hover(name("crop-save"), cx))
+        .unwrap();
+    settle(cx, &fx);
+    let hovered = match fill_at(cx, inside) {
+        Some(Paint::Solid(c)) => c,
+        other => panic!("the hovered Save is a solid fill: {other:?}"),
+    };
+    assert!(
+        same(hovered, hsla(t.accent_dark.over(t.background))),
+        "Save hovers to --accent-dark: {hovered:?}"
+    );
+    focus_on(cx, &fx, Target::Save);
+    settle(cx, &fx);
+    let save = bounds(cx, &fx, name("crop-save")).unwrap();
+    let ring = point(save.origin.x - px(2.), save.center().y);
+    match fill_at(cx, ring) {
+        Some(Paint::Solid(c)) => assert!(
+            same(c, hsla(t.focus_stroke)),
+            "the ring sits 1px outside the border: {c:?}"
+        ),
+        other => panic!("the focused Save shows its ring: {other:?}"),
+    }
+}

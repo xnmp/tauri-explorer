@@ -1063,6 +1063,109 @@ fn a_tiles_rename_hides_the_selected_tiles_bottom_bar(cx: &mut TestAppContext) {
     assert!(bar_is_accent(cx), "after Escape the bar is back");
 }
 
+/// PX6-N11 (`PX6-N6a`): a hovered tile keeps its hover fill while keys
+/// are typed, as WebKit's `:hover` follows the pointer whatever the last
+/// input was; GPUI dropped it after any key until the mouse moved.
+#[gpui_kit::test]
+fn a_tiles_hover_fill_survives_typing(cx: &mut TestAppContext) {
+    use common::paint::{same, top_paint, Paint};
+    let fx = fixture(cx, 12, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewTiles);
+    select_name(cx, &fx, &name(0));
+    let hover = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).c(|t| t.hover));
+    let tile = entry(cx, &fx, &name(2)).expect("the tile");
+    with_window(cx, &fx, |w, cx| {
+        w.dispatch_event(
+            gpui_kit::MouseMoveEvent {
+                position: tile.center(),
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+    settle(cx, &fx);
+    let lit = |cx: &mut TestAppContext| -> bool {
+        // Inside the tile's box, clear of its icon and name.
+        let p = point(f32::from(tile.left()) + 4., f32::from(tile.top()) + 4.);
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        matches!(top_paint(&quads, scale, p), Some(Paint::Solid(c)) if same(c, hover))
+    };
+    assert!(lit(cx), "the pointer's tile takes the hover fill");
+    // Type-ahead to another tile: keys, no pointer move.
+    keys(cx, &fx, "f i l e");
+    assert!(lit(cx), "the hover fill stays while typing");
+    keys(cx, &fx, "down");
+    assert!(lit(cx), "and after an arrow key");
+}
+
+/// KIT-C1-R4: an open menu lays a window-wide backdrop
+/// (`.context-menu-backdrop`, `position: fixed; inset: 0`): a row under
+/// the pointer outside the card takes no hover fill; a left press there
+/// only closes the menu, selecting nothing; a right press there closes it
+/// and opens the menu again for that row (`oncontextmenu` re-dispatches
+/// the press a frame later), and with no menu open the row lights again.
+#[gpui_kit::test]
+fn an_open_menus_backdrop_keeps_the_list_under_it_unlit_and_unpressed(cx: &mut TestAppContext) {
+    use common::paint::{same, top_paint, Paint};
+    let fx = fixture(cx, 20, (1100., 700.), |_| {});
+    select_name(cx, &fx, &name(0));
+    let hover = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).c(|t| t.hover));
+    let row = entry(cx, &fx, &name(12)).expect("a row far below the menu");
+    // Left of the menu, which opens at the press in row 0's middle.
+    let probe = point(row.left() + px(40.), row.center().y);
+    let move_to = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        mouse(
+            cx,
+            &fx,
+            gpui_kit::MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        )
+    };
+    let lit_row = |cx: &mut TestAppContext, row: Bounds<Pixels>| -> bool {
+        let p = point(f32::from(row.left()) + 8., f32::from(row.top()) + 3.);
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        matches!(top_paint(&quads, scale, p), Some(Paint::Solid(c)) if same(c, hover))
+    };
+    let lit = |cx: &mut TestAppContext| lit_row(cx, row);
+    move_to(cx, probe);
+    assert!(lit(cx), "with no menu the row takes the hover fill");
+    let first = entry(cx, &fx, &name(0)).unwrap().center();
+    right_click_at(cx, &fx, first);
+    let menu = find(cx, &fx, "popup-menu").expect("the menu");
+    assert!(
+        !menu.contains(&probe),
+        "the probe is off the card: {menu:?}"
+    );
+    move_to(cx, probe);
+    assert!(!lit(cx), "under an open menu the row is not hovered");
+    click(cx, &fx, probe);
+    assert!(find(cx, &fx, "popup-menu").is_none(), "the press closed it");
+    assert_eq!(
+        selected_paths(cx, &fx),
+        [s(&fx.root.join(name(0)))],
+        "and selected nothing"
+    );
+    right_click_at(cx, &fx, first);
+    assert!(find(cx, &fx, "popup-menu").is_some());
+    right_click_at(cx, &fx, probe);
+    let again = find(cx, &fx, "popup-menu").expect("a menu for the pressed row");
+    assert!(
+        (again.left() - probe.x).abs() <= px(1.),
+        "opened at the press: {again:?}"
+    );
+    assert_eq!(selected_paths(cx, &fx), [s(&fx.root.join(name(12)))]);
+    keys(cx, &fx, "escape");
+    let next = entry(cx, &fx, &name(14)).unwrap();
+    move_to(cx, point(next.left() + px(40.), next.center().y));
+    assert!(lit_row(cx, next), "rows light again once the menu is gone");
+}
+
 /// The pane's layout invariants hold with the rename box open over it.
 fn clean_while_renaming(cx: &mut TestAppContext, fx: &Fixture, tag: &str) {
     let p = pane(cx, fx);

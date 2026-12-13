@@ -2127,11 +2127,7 @@ impl WorkspaceView {
             can_go_back: pane.state.can_go_back(),
             can_go_forward: pane.state.can_go_forward(),
             can_go_up: pane.state.can_go_up(),
-            has_selection: if pane.in_bin() {
-                pane.bin_counts().1.total() > 0
-            } else {
-                !pane.state.selection.is_empty()
-            },
+            has_selection: !pane.state.selection.is_empty(),
             several_tabs: self.model.tabs().len() > 1,
             can_restore_tab: self.has_live_closed_pane()
                 || !AppState::get(cx).closed_tabs.is_empty(),
@@ -3739,11 +3735,7 @@ impl WorkspaceView {
         let pane = self.active_pane();
         let view = pane.read(cx);
         let s = &view.state;
-        let (listed, chosen) = if view.in_bin() {
-            view.bin_counts()
-        } else {
-            (s.listing_counts(), s.selection_counts())
-        };
+        let (listed, chosen) = (s.listing_counts(), s.selection_counts());
         let listing = listing_summary(&listed);
         let selected = selection_summary(&chosen);
         let path = s.path().to_string();

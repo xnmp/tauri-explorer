@@ -17,7 +17,7 @@ use std::time::Duration;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, AppContext as _, TestAppContext};
 
-/// Runs the test scheduler and draws `rounds` times, then, while a file
+/// Runs the test scheduler and draws `rounds` frames, then, while a file
 /// mutation or a blocking job (a listing, a watch registration) started by
 /// the app is still running on the platform runtime (off GPUI's test
 /// scheduler, `ui::mutations::settled`), keeps doing so for up to 20 s of
@@ -30,8 +30,13 @@ pub fn settle(cx: &mut TestAppContext, handle: AnyWindowHandle, rounds: usize) {
     let pass = |cx: &mut TestAppContext| {
         for _ in 0..rounds {
             cx.run_until_parked();
-            cx.update_window(handle, |_, w, cx| w.render_frame(cx))
-                .unwrap();
+            // A frame runs the callbacks queued for it, then draws, as
+            // the platform's frame source does.
+            cx.update_window(handle, |_, w, cx| {
+                w.simulate_next_frame(cx);
+                w.render_frame(cx)
+            })
+            .unwrap();
         }
     };
     pass(cx);

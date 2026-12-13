@@ -4595,6 +4595,68 @@ fn an_svg_render_past_its_deadline_is_killed_and_retried_on_return(cx: &mut Test
     });
 }
 
+/// A PNG, BMP or WebP too large to decode whole here (its RGBA frame past
+/// the budget) whose own decode fits the platform's limits draws the
+/// platform's display-sized rendition, docked and fullscreen, as the
+/// WebView previews it: never "Cannot preview image" (USER-4b).
+#[gpui_kit::test]
+fn a_picture_too_large_to_decode_whole_draws_its_rendition(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // One RGBA frame of 8192×8200 passes the 256 MiB budget; its RGB (and
+    // grey) decode does not.
+    let (w, h) = (8192u32, 8200u32);
+    {
+        let mut rgb = image::RgbImage::from_pixel(w, h, image::Rgb([250, 250, 250]));
+        for row in rgb.chunks_mut(w as usize * 3) {
+            row[..w as usize / 2 * 3].fill(10);
+        }
+        rgb.save(fx.root.join("vast.png")).unwrap();
+        rgb.save(fx.root.join("wave.webp")).unwrap();
+        drop(rgb);
+        let mut grey = image::GrayImage::from_pixel(w, h, image::Luma([250]));
+        for row in grey.chunks_mut(w as usize) {
+            row[..w as usize / 2].fill(10);
+        }
+        grey.save(fx.root.join("wall.bmp")).unwrap();
+    }
+    refresh(cx, &fx);
+    show_preview(cx, &fx);
+    for (prefix, name) in [
+        ("vas", "vast.png"),
+        ("wal", "wall.bmp"),
+        ("wav", "wave.webp"),
+    ] {
+        select(cx, &fx, prefix);
+        assert!(
+            matches!(content(cx, &fx), PreviewContent::Image { .. }),
+            "{name}: {:?}",
+            content(cx, &fx)
+        );
+        assert_eq!(
+            pixels_row(cx, &fx).as_deref(),
+            Some("8192 \u{d7} 8200"),
+            "{name}: the source's size"
+        );
+        wait_for(
+            cx,
+            &fx,
+            name,
+            |cx| matches!(decoded_now(cx, &fx), Some(Ok(((pw, ph), 1))) if (pw as u32) < w && (ph as u32) < h),
+        );
+        assert!(shown(cx, &fx, "preview-image"), "{name} paints");
+        assert!(!labelled(cx, &fx, "Cannot preview image"), "{name}");
+
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        settle(cx, &fx);
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{name}");
+        wait_for(cx, &fx, "fullscreen", |cx| {
+            decoded_now(cx, &fx) == Some(Ok(((4092, 4096), 1)))
+        });
+        assert!(!labelled(cx, &fx, "Cannot preview image"), "{name}");
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// A GIF its decoder could not hold (it keeps a canvas and a partial frame
 /// beside the frame it yields) is refused at its header, and one whose
 /// body fails after its header passed gives way to "Cannot preview image":

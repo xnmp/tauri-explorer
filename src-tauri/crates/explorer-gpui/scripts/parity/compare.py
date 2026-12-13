@@ -136,8 +136,9 @@ def best_shift(a: np.ndarray, b: np.ndarray) -> tuple[int, int]:
                  key=lambda d: _mad(sa, sb, *d))
     cands = [(coarse[0] * 4 + ex, coarse[1] * 4 + ey) for ex in range(-4, 5) for ey in range(-4, 5)]
     best = min(cands, key=lambda d: _mad(la, lb, *d))
-    # Keep the identity unless shifting is clearly better.
-    return best if _mad(la, lb, *best) < 0.9 * _mad(la, lb, 0, 0) else (0, 0)
+    # Always the best shift: a bar for "clearly better" made a scene's score
+    # jump when a theme change moved its MAD across it (PIX-H1).
+    return best
 
 
 def crop_aligned(a: np.ndarray, b: np.ndarray, dx: int, dy: int) -> tuple[np.ndarray, np.ndarray]:
@@ -261,6 +262,7 @@ def main() -> None:
         skipped = {app: r.get("skipped") or r.get("error") for app, r in runs.items() if r.get("skipped") or r.get("error")}
         if res:
             res["title"] = s["title"]
+            res["theme"] = meta.get("theme")
             scores.append(res)
         single = [] if res else keep_single(raw, img, name)
         body = [f'<h2 id="{name}">{html.escape(s["title"])} <span class="meta">({name}, {s["size"][0]}x{s["size"][1]})</span></h2>']
@@ -339,7 +341,9 @@ def delta_table(before: list[dict], after: list[dict], label: Path | str = "befo
     first; scenes in only one run are listed as such."""
     old = {r["scene"]: r for r in before}
     new = {r["scene"]: r for r in after}
-    lines = [f"vs {label}:", f'{"scene":<22} {"ssim":>17} {"delta":>7}   {"changed %":>15} {"delta":>7}']
+    themes = {r.get("theme") for r in before} | {r.get("theme") for r in after}
+    lines = ([f"WARNING: themes differ ({sorted(map(str, themes))}): deltas mix theme and code changes"]
+             if len(themes) > 1 else []) + [f"vs {label}:", f'{"scene":<22} {"ssim":>17} {"delta":>7}   {"changed %":>15} {"delta":>7}']
     rows = []
     for name in sorted(set(old) | set(new)):
         a, b = old.get(name), new.get(name)

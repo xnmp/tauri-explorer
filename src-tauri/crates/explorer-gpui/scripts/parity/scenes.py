@@ -275,7 +275,7 @@ scene("dialog-conflict", "Paste conflict prompt",
                                # pointer must be over before the stability probe: park the
                                # pointer on the empty top edge, then wait the animation out.
                                ("pointer", "move", 5, 5), ("wait", 2.0)],
-      final_wait=3.0,
+      final_wait=3.0, mask=[(1070, 780, 520, 220)],  # the job card's spinner, bottom right
       notes="ConflictDialog.svelte: caution triangle beside the title, the name in bold, the "
             "Source/Existing comparison, Replace and Skip, Cancel focused on its own row.")
 
@@ -483,9 +483,12 @@ for _mode in ("details", "list", "tiles"):
 # scales its 15vh top (DV-P3's file menu is the existing `context-menu`
 # scene); DV-P4: the empty folder's state alone.
 scene("cut-details", "A cut entry's badge, Details view",
-      steps=view("details") + select("notes") + [("key", "ctrl+x"), ("key", "Escape"), ("wait", 0.6)],
+      steps=None, why_webview="Cut needs Wayland clipboard data-control, which cage lacks: both apps refuse with "
+                              "'Could not verify native Cut clipboard ownership' (a toast, no badge, no dimming)",
+      why_gpui="Same refusal as the WebView (the shared clipboard worker's cage fallback); the badge and the "
+               "dimming are covered by tests/ui_clipboard.rs",
       notes="DV-P2: the 16px .clipboard-badge at the end of the name cell, --system-caution with the cut glyph; "
-            "the row dimmed.")
+            "the row dimmed. Unreachable in the cage (PIX-H1 4).")
 scene("picker-tile-size-zoomed", "Tile View: Set Size option picker at 125%",
       settings={"zoomLevel": 125}, steps=palette("Tile View: Set Size"),
       notes="DV-P1: the picker's top at the palette's offset (15vh scaled by the zoom); the CURRENT pill.")
@@ -671,11 +674,9 @@ scene("sidebar-menu", "Sidebar: Bookmarks header menu", settings=KIT_B,
             "--background-card, 1px --divider, 12px radius, 0 4px 16px shadow; Restore default folders "
             "6px/10px at 13px, disabled (tertiary) while no folder is hidden.")
 scene("sidebar-row-menu", "Sidebar: a Bookmarks row's menu", settings=KIT_B,
-      webview=None,
-      gpui=[("pointer", "move", "122", "87", "click", "right"), ("wait", 1.0)],
-      why_webview="The WebView's sidebar rows have no context menu (hover x buttons); GPUI-only, drawn "
-                  "as the file menu.",
-      notes="KIT-5: the row's one action in the file menu's chrome.")
+      steps=[("pointer", "move", "122", "87", "click", "right"), ("wait", 1.0)],
+      notes="KIT-5: the row's one action in the file menu's chrome. The WebView's sidebar rows have no "
+            "context menu (hover x buttons), so its capture shows the plain sidebar: the delta is the menu.")
 # The bin's trash is the sandbox's home trash (XDG_DATA_HOME/Trash), reset
 # for every launch; a scene's `trash` names entries seeded into it (never
 # the fixture's files, which stay where they are). The apps run in the

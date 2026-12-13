@@ -15,6 +15,7 @@ belongs to this tree or looks like ours.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -196,8 +197,19 @@ def caret_on(comp: Compositor, scratch: Path, shot: Path, span: float = 1.3, ste
     return chosen
 
 
+def masked_digest(path: Path, mask: list[tuple]) -> str:
+    """The capture's digest with the (x, y, w, h) regions blanked: a scene's
+    animated corner (a job card's spinner) must not stop it settling."""
+    if not mask:
+        return capture_digest(path)
+    img = load(path).copy()
+    for x, y, w, h in mask:
+        img[y:y + h, x:x + w] = 0
+    return hashlib.sha1(img.tobytes()).hexdigest()
+
+
 def wait_stable(comp: Compositor, scratch: Path, min_wait: float, timeout: float,
-                interval: float = 0.6) -> tuple[Path, bool]:
+                interval: float = 0.6, mask: list[tuple] = ()) -> tuple[Path, bool]:
     """Capture until two captures in a row match (or differ only by a
     blinking caret) and are not blank.
 
@@ -211,8 +223,8 @@ def wait_stable(comp: Compositor, scratch: Path, min_wait: float, timeout: float
         shot = scratch / f"probe-{i % 2}.png"
         i += 1
         comp.capture(shot)
-        digest = capture_digest(shot)
-        if prev is not None and not is_blank(shot) and (digest == prev_digest or caret_only(prev, shot)):
+        digest = masked_digest(shot, mask)
+        if prev is not None and not is_blank(shot) and (digest == prev_digest or (not mask and caret_only(prev, shot))):
             return shot, True
         prev, prev_digest = shot, digest
         if time.time() - start > timeout:
@@ -253,8 +265,9 @@ class Targets:
     """Click targets found in the app's own captures (`locate`), and the
     checks that the click landed where both apps were sent."""
 
-    def __init__(self, colours: list[tuple[int, int, int]]):
+    def __init__(self, colours: list[tuple[int, int, int]], failure_png: Path):
         self.colours = colours
+        self.failure_png = failure_png  # the probe image a failed lookup leaves behind
         self.found: list[dict] = []
         self.problems: list[str] = []
 
@@ -272,7 +285,8 @@ class Targets:
         # Tiles: the selected tile's bottom bar; click its name, just above.
         tile = locate.tile_bar(img, self.colours, 0, int(img.shape[1] * 0.6))
         if tile is None:
-            self.problems.append("no selected row to click (no selection bar in the probe capture)")
+            shutil.copyfile(shot, self.failure_png)
+            self.problems.append(f"no selected row to click (no selection bar in the probe capture; saved as {self.failure_png.name})")
             return None
         x, y, w = tile
         at = (x, y - 16)
@@ -285,7 +299,8 @@ class Targets:
         img = load(shot)
         box = locate.largest_colourful(img, int(img.shape[1] * 0.55))
         if box is None:
-            self.problems.append("no preview image to click (no saturated region in the preview pane)")
+            shutil.copyfile(shot, self.failure_png)
+            self.problems.append(f"no preview image to click (no saturated region in the preview pane; saved as {self.failure_png.name})")
             return None
         x, y, w, h = box
         at = (x + w // 2, y + h // 2)
@@ -367,7 +382,7 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
     scratch.mkdir(exist_ok=True)
     theme, theme_vars = theme_of(settings, sb)
     colours = [c for c in (locate.hex_rgb((theme_vars or {}).get(k, "")) for k in ("--accent", "--focus-stroke-outer")) if c]
-    targets = Targets(colours)
+    targets = Targets(colours, out_dir.parent / f"{scene['name']}--{app}--probe-failed.png")
     with Compositor(sb, parityctl, w, h) as comp:
         argv, extra = app_command(app, binary, sb, start)
         launch = uuid.uuid4().hex
@@ -385,9 +400,10 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
             else:
                 theme_ok, theme_detail = locate.check_theme(load(boot), theme, theme_vars)
             result["theme"] = theme_detail
+            result["theme_name"] = theme
             for step in steps:
                 run_step(comp, step, scratch, targets)
-            shot, settled = wait_stable(comp, scratch, scene.get("final_wait", 1.0), 12)
+            shot, settled = wait_stable(comp, scratch, scene.get("final_wait", 1.0), 12, mask=scene.get("mask", ()))
             if settled:
                 shot = caret_on(comp, scratch, shot)
             monitor.check()
@@ -507,7 +523,7 @@ def main() -> int:
                     print(json.dumps(r), flush=True)
                     results.append(r)
             meta = {"scenes": scene_defs.describe(), "results": results,
-                    "zoom": base.get("zoomLevel", 100)}
+                    "zoom": base.get("zoomLevel", 100), "theme": base.get("theme", "dark")}
             prev = args.out / "runs.json"
             if prev.exists():
                 # Merge with the earlier run by (scene, app), so a partial

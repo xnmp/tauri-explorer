@@ -150,7 +150,8 @@ def selection_bar(img: np.ndarray, colours: list[tuple[int, int, int]], x_from: 
     best = None
     for x in range(mask.shape[1]):
         col = mask[:, x]
-        if col.sum() < min_height:
+        # A rounded bar (the WebView's List pill) is shorter at its edge column.
+        if col.sum() < min_height * 0.6:
             continue
         # Longest run in this column.
         y, run_start, best_run = 0, 0, (0, 0)
@@ -163,13 +164,17 @@ def selection_bar(img: np.ndarray, colours: list[tuple[int, int, int]], x_from: 
                     best_run = (run_start, y)
             y += 1
         top, bottom = best_run
-        if bottom - top < min_height:
+        if bottom - top < min_height * 0.6:
             continue
-        # Its width: neighbouring columns with the same run.
+        # Its width: neighbouring columns with the same run (judged on the
+        # middle half, clear of a rounded end).
+        quarter = (bottom - top) // 4
+        mid = slice(top + quarter, bottom - quarter)
         width = 1
-        while x + width < mask.shape[1] and mask[top:bottom, x + width].mean() > 0.8:
+        while x + width < mask.shape[1] and mask[mid, x + width].mean() > 0.8:
             width += 1
-        if 2 <= width <= 8 and _row_fill_beside(img, x_from + x + width, top, bottom):
+        tall = max(int(mask[:, x + i].sum()) for i in range(width))
+        if 2 <= width <= 8 and tall >= min_height and _row_fill_beside(img, x_from + x + width, top, bottom):
             best = (x_from + x + width, (top + bottom) // 2, bottom - top)
             break
     return best

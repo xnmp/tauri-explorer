@@ -1389,9 +1389,9 @@ pub struct Availability {
 
 /// The commands a file picker window runs: the keys `FilePicker.svelte`,
 /// `PickerPane.svelte` and its `FileList`/`NavigationBar` handle
-/// (navigation, opening, selection, views and sorts, the address bar, the
-/// filter and Quick Open). Nothing that changes files, settings, tabs or
-/// windows.
+/// (navigation, opening, clearing the selection, views and sorts, the
+/// address bar, the filter and Quick Open). Nothing that changes files,
+/// settings, tabs or windows, and no Select All (none binds Ctrl+A).
 pub fn runs_in_picker(id: CommandId) -> bool {
     use CommandId::*;
     matches!(
@@ -1403,7 +1403,6 @@ pub fn runs_in_picker(id: CommandId) -> bool {
             | Refresh
             | FocusAddressBar
             | OpenSelected
-            | SelectAll
             | ClearSelection
             | ViewDetails
             | ViewList
@@ -2485,6 +2484,7 @@ mod tests {
             CommandId::OpenSettings,
             CommandId::ToggleSidebar,
             CommandId::ToggleHidden,
+            CommandId::SelectAll,
         ] {
             assert!(!available(id, picking), "{id:?} does not run in a picker");
             assert!(

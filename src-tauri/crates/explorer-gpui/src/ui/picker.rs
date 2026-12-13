@@ -12,6 +12,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::commands::{self, spec, Availability, CommandId, Hit};
+use crate::domain::file_picker::PickerRequest;
 use crate::domain::git_graph::{PaletteAction, PaletteTarget};
 use crate::domain::keybindings;
 use crate::domain::pointer_intent::PointerIntent;
@@ -99,6 +100,9 @@ pub struct Picker {
     search_task: Option<Task<()>>,
     /// The active pane, read live.
     pane: PaneSource,
+    /// A file picker's request: Quick Open offers only what it can choose
+    /// (`PickerQuickOpen.svelte`'s `extensions` and `directoriesOnly`).
+    scope: Option<Rc<PickerRequest>>,
     /// The list's scroller. Rows are laid out in fractions of a pixel as
     /// WebKit does (`PX2-N4`), which `uniform_list` cannot (it rounds its
     /// item height), so the list scrolls a plain column.
@@ -187,6 +191,7 @@ impl Picker {
             raw: Vec::new(),
             search_task: None,
             pane: Rc::new(|_| None),
+            scope: None,
             scroll: ScrollHandle::new(),
             available,
             git_targets,
@@ -308,6 +313,26 @@ impl Picker {
         self.pane = pane;
     }
 
+    /// Quick Open in a file picker: searches from `root` (`searchRoot`)
+    /// and offers only what `request` can choose.
+    pub fn restrict_to(&mut self, request: PickerRequest, root: String, cx: &mut Context<Self>) {
+        self.cwd = root.clone();
+        self.pane = Rc::new(move |_| Some((root.clone(), Vec::new())));
+        self.scope = Some(Rc::new(request));
+        self.requery(cx);
+    }
+
+    /// The rows the scope lets through.
+    fn admitted(&self, hits: Vec<ranking::Hit>) -> Vec<ranking::Hit> {
+        match &self.scope {
+            Some(request) => hits
+                .into_iter()
+                .filter(|hit| request.lists(&hit.name, hit.is_dir))
+                .collect(),
+            None => hits,
+        }
+    }
+
     /// Recent, frecent and pane-entry matches (`localQuickOpenMatches`).
     fn local_matches(&self, q: &str, cx: &App) -> Vec<ranking::Hit> {
         let store = &AppState::get(cx).store;
@@ -326,7 +351,7 @@ impl Picker {
         if let Some((_, entries)) = (self.pane)(cx) {
             local.extend(ranking::match_pane_entries(q, &entries));
         }
-        local
+        self.admitted(local)
     }
 
     /// Publishes the backend snapshot merged with the local matches. The
@@ -336,7 +361,9 @@ impl Picker {
     fn publish(&mut self, q: &str, cx: &App) {
         let store = &AppState::get(cx).store;
         let now = AppState::now_ms();
-        let backend = ranking::rank_backend(&self.raw, q, |p| store.frecency_of(p, now));
+        let backend = self.admitted(ranking::rank_backend(&self.raw, q, |p| {
+            store.frecency_of(p, now)
+        }));
         self.items = ranking::merge(backend, self.local_matches(q, cx), ranking::RESULT_LIMIT)
             .into_iter()
             .map(Item::Path)
@@ -364,10 +391,8 @@ impl Picker {
                     is_dir: e.is_dir,
                 })
                 .collect();
-            self.items = ranking::recent_results(&recents, |p| store.frecency_of(p, now))
-                .into_iter()
-                .map(Item::Path)
-                .collect();
+            let recent = ranking::recent_results(&recents, |p| store.frecency_of(p, now));
+            self.items = self.admitted(recent).into_iter().map(Item::Path).collect();
             self.searching = false;
             return;
         }
@@ -377,6 +402,10 @@ impl Picker {
             .collect();
         self.searching = true;
         let query = q.to_string();
+        let filter = self
+            .scope
+            .as_ref()
+            .map(|r| (r.extensions.clone(), r.directory));
         let executor = cx.background_executor().clone();
         self.search_task = Some(cx.spawn(async move |this, cx| {
             executor.timer(ranking::SEARCH_DEBOUNCE).await;
@@ -392,6 +421,20 @@ impl Picker {
             }) else {
                 return;
             };
+            if let Some((extensions, directories_only)) = filter {
+                let found =
+                    quick_open::picker_search(query.clone(), root, extensions, directories_only);
+                let found = found.await.unwrap_or_default();
+                this.update(cx, |this, cx| {
+                    this.raw = found;
+                    this.publish(&query, cx);
+                    this.pointer.reset();
+                    this.searching = false;
+                    cx.notify();
+                })
+                .ok();
+                return;
+            }
             let mut stream = match quick_open::start(query.clone(), root).await {
                 Ok(stream) => stream,
                 Err(_) => {

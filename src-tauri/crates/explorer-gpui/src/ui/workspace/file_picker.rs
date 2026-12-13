@@ -25,7 +25,7 @@ use crate::domain::file_picker::{PickerMode, PickerPrefs, PickerRequest};
 use crate::domain::navigation::ViewMode;
 use crate::domain::paths;
 use crate::domain::toast::ToastKind;
-use crate::model::history::Op;
+use crate::model::history;
 use crate::model::pane::PaneState;
 use crate::ui::app_state::AppState;
 use crate::ui::field;
@@ -44,6 +44,12 @@ pub(crate) struct FilePicker {
     /// The requester's end; taken by the one answer, so a later attempt
     /// (a second confirm, a check landing after Cancel) answers nothing.
     answer: Option<oneshot::Sender<Answer>>,
+    /// `intentRevision`: each navigation, selection and answer attempt
+    /// moves it, so a check started before one answers nothing (#1003).
+    intent: u64,
+    /// Where the picker started: Quick Open searches from here
+    /// (`searchRoot`).
+    pub(super) root: String,
     _closed: Subscription,
 }
 
@@ -82,6 +88,20 @@ impl WorkspaceView {
         self.file_picker.as_ref().map(|p| &p.request)
     }
 
+    /// The settings this window draws and loads by: a picker has its own
+    /// sidebar switch, always its address bar, and no status bar or
+    /// preview (`FilePicker.svelte`).
+    pub(super) fn effective_settings(&self, cx: &App) -> crate::domain::settings::Settings {
+        let mut settings = AppState::get(cx).settings.clone();
+        if let Some(prefs) = self.picker_prefs() {
+            settings.show_sidebar = prefs.show_sidebar;
+            settings.show_address_bar = true;
+            settings.show_status_bar = false;
+            settings.show_preview_pane = false;
+        }
+        settings
+    }
+
     /// The picker's panel switches as drawn.
     pub fn picker_prefs(&self) -> Option<PickerPrefs> {
         self.file_picker.as_ref().map(|p| p.prefs)
@@ -104,6 +124,7 @@ impl WorkspaceView {
     /// Makes this window a picker answering on `answer`.
     pub(super) fn start_picker(
         &mut self,
+        root: String,
         request: PickerRequest,
         prefs: PickerPrefs,
         answer: oneshot::Sender<Answer>,
@@ -117,8 +138,11 @@ impl WorkspaceView {
         let me = cx.entity().downgrade();
         // Closing the window without choosing cancels, even while a strong
         // handle elsewhere keeps this view alive.
+        cx.global_mut::<AppState>().open_pickers += 1;
         let closed = cx.on_window_closed(move |cx, closed| {
             if closed == window_id {
+                let state = cx.global_mut::<AppState>();
+                state.open_pickers = state.open_pickers.saturating_sub(1);
                 me.update(cx, |ws, _| {
                     if let Some(tx) = ws.file_picker.as_mut().and_then(|p| p.answer.take()) {
                         let _ = tx.send(None);
@@ -151,6 +175,8 @@ impl WorkspaceView {
             prefs,
             name,
             answer: Some(answer),
+            intent: 0,
+            root,
             _closed: closed,
         });
     }
@@ -175,26 +201,24 @@ impl WorkspaceView {
     /// Answers with `paths` once an open request's choice is checked to
     /// still exist as that kind (`respond`).
     fn picker_respond(&mut self, paths: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(picker) = self.file_picker.as_mut() else {
+        let Some(asked) = self.picker_intent() else {
             return;
         };
-        if !picker.request.answers_with(&paths) {
+        let Some(picker) = self.file_picker.as_ref() else {
             return;
-        }
+        };
         let check = (picker.request.mode == PickerMode::Open).then(|| {
             let (paths, directory) = (paths.clone(), picker.request.directory);
             AppState::spawn_blocking(cx, move || still_there(&paths, directory))
         });
-        // The check yields to a newer intention (#1003): it answers only
-        // while the pane shows what it showed when the choice was made.
-        let asked = self.picker_view_of_choice(cx);
         cx.spawn_in(window, async move |this, cx| {
             let present = match check {
                 Some(check) => check.await,
                 None => true,
             };
             this.update_in(cx, |this, window, cx| {
-                if this.picker_view_of_choice(cx) != asked {
+                // A newer intention since the choice drops it (#1003).
+                if this.file_picker.as_ref().map(|p| p.intent) != Some(asked) {
                     return;
                 }
                 if present {
@@ -212,10 +236,12 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// The folder and selection a choice was made in.
-    fn picker_view_of_choice(&self, cx: &App) -> (String, Vec<(String, bool)>) {
-        let state = &self.active_pane().read(cx).state;
-        (state.path().to_string(), state.selected_entries())
+    /// `noteUserIntent`: the user moved on; a choice still being checked
+    /// answers nothing. Returns the new revision.
+    pub(super) fn picker_intent(&mut self) -> Option<u64> {
+        let picker = self.file_picker.as_mut()?;
+        picker.intent += 1;
+        Some(picker.intent)
     }
 
     /// Cancel, Escape and the close button.
@@ -233,18 +259,11 @@ impl WorkspaceView {
         let Some(tx) = picker.answer.take() else {
             return;
         };
-        if let Some(paths) = &answer {
-            let ops = paths.iter().flat_map(|path| {
-                let visit = Op::Visit {
-                    path: path.clone(),
-                    is_dir: directory,
-                };
-                if directory {
-                    vec![visit]
-                } else {
-                    vec![Op::FileAction { file: path.clone() }, visit]
-                }
-            });
+        // An answer nobody waits for any more is no use of the file.
+        if let Some(paths) = answer.as_ref().filter(|_| !tx.is_canceled()) {
+            let ops = paths
+                .iter()
+                .flat_map(|path| history::opened(path, directory));
             AppState::update_history(cx, ops.collect::<Vec<_>>());
         }
         let _ = tx.send(answer);
@@ -285,7 +304,42 @@ impl WorkspaceView {
         } else {
             vec![path]
         };
-        self.picker_respond(paths, window, cx);
+        if request.answers_with(&paths) {
+            self.picker_respond(paths, window, cx);
+        }
+    }
+
+    /// `handleUserSelect`: the user selected a row. Save mode takes a
+    /// file's name.
+    pub(super) fn picker_selected(
+        &mut self,
+        path: &str,
+        is_dir: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.picker_intent();
+        let name = self.file_picker.as_ref().and_then(|p| p.name.as_ref());
+        if let (Some((input, _)), false) = (name, is_dir) {
+            let name = paths::basename(path).to_string();
+            input.update(cx, |s, cx| s.set_value(name, window, cx));
+            cx.notify();
+        }
+    }
+
+    /// Enter in the list (`PickerPane.svelte`'s keydown): the folder under
+    /// the cursor opens, else the picker confirms its choice.
+    pub(super) fn picker_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let state = &self.active_pane().read(cx).state;
+        let folder = state
+            .selection
+            .cursor()
+            .filter(|c| state.place_of(c).is_some_and(|p| p.is_dir))
+            .map(str::to_string);
+        match folder {
+            Some(folder) => self.navigate_active(&folder, cx),
+            None => self.picker_confirm(window, cx),
+        }
     }
 
     /// Escape: closes the filter first, else cancels (`handleKeydown`).

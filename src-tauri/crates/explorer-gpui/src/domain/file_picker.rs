@@ -107,6 +107,11 @@ impl PickerRequest {
         (!paths.is_empty() && self.answers_with(&paths)).then_some(paths)
     }
 
+    /// `singleSelect`: an open request for one file selects one row.
+    pub fn single_select(&self) -> bool {
+        self.mode == PickerMode::Open && !self.multiple && !self.directory
+    }
+
     /// `respond`'s guard: no virtual path, and every file has an allowed
     /// extension.
     pub fn answers_with(&self, paths: &[String]) -> bool {

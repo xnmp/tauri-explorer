@@ -128,6 +128,25 @@ pub enum Op {
     Prune { missing: Vec<String>, seen: Lists },
 }
 
+/// What opening `path` records: a folder is a recent visit; a file is
+/// also worked on, so its folder gains frecency.
+pub fn opened(path: &str, is_dir: bool) -> Vec<Op> {
+    let visit = Op::Visit {
+        path: path.to_string(),
+        is_dir,
+    };
+    if is_dir {
+        vec![visit]
+    } else {
+        vec![
+            Op::FileAction {
+                file: path.to_string(),
+            },
+            visit,
+        ]
+    }
+}
+
 /// Most keys a removal names (`Document::apply`'s limit).
 const MAX_OBSERVED: usize = 200;
 

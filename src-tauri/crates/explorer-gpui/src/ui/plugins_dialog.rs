@@ -199,15 +199,18 @@ impl PluginsView {
         if self.busy {
             return;
         }
-        let picked = crate::ui::open_file_picker(
-            crate::domain::file_picker::PickerRequest {
-                title: "Install plugin package".into(),
-                extensions: vec!["teplugin".into()],
-                ..Default::default()
-            },
-            Some(window.bounds()),
-            cx,
-        );
+        let request = crate::domain::file_picker::PickerRequest {
+            title: "Install plugin package".into(),
+            extensions: vec!["teplugin".into()],
+            ..Default::default()
+        };
+        let picked = match crate::ui::open_file_picker(request, Some(window.bounds()), cx) {
+            Ok(picked) => picked,
+            Err(error) => {
+                self.error = Some(error);
+                return cx.notify();
+            }
+        };
         cx.spawn(async move |this, cx| {
             if let Ok(Some(mut paths)) = picked.await {
                 if !paths.is_empty() {

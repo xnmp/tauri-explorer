@@ -1173,6 +1173,24 @@ fn download_asks_where_with_the_titled_picker_and_cancel_saves_nothing(cx: &mut 
     assert_eq!(video(cx, &fx, |v| v.save_error().map(String::from)), None);
 }
 
+/// Review finding: the save outlives the player's next action. Open
+/// pressed while the picker is up (or another Download, another file)
+/// left the answer with nobody to act on it; `saveVideoCopy`'s promise
+/// survives its component, so the copy is still saved.
+#[gpui_kit::test]
+fn a_download_still_saves_after_the_player_moves_on(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let copies = fx.root.join("zz-later");
+    fs::create_dir(&copies).unwrap();
+    open(cx, &fx, "br");
+    let picker = download(cx, &fx);
+    picker_open(cx, picker, &copies);
+    click(cx, &fx, "video-open");
+    picker_click(cx, picker, "picker-confirm");
+    settle(cx, &fx);
+    assert!(copies.join("broken.webm").is_file());
+}
+
 /// PV-b-P1: an unsupported video keeps the stage's full height above the
 /// controls (`.video-stage { flex: 1 }`), its message and buttons centred
 /// in it (`.video-message`), and the buttons are the player's borderless

@@ -942,17 +942,22 @@ impl VideoPlayer {
     }
 
     /// `saveVideoCopy`: the picker named after the file, then the
-    /// platform's copy.
+    /// platform's copy. Detached, as its promise outlives the component:
+    /// the player's next action (or the next file) never drops a save the
+    /// user asked for.
     fn download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_error = None;
         let directory = crate::domain::paths::parent(&self.path).unwrap_or_else(|| "/".into());
-        let chosen = crate::ui::open_file_picker(
-            save_request(directory, &self.name),
-            Some(window.bounds()),
-            cx,
-        );
+        let request = save_request(directory, &self.name);
+        let chosen = match crate::ui::open_file_picker(request, Some(window.bounds()), cx) {
+            Ok(chosen) => chosen,
+            Err(error) => {
+                self.save_error = Some(format!("Cannot save copy: {error}"));
+                return cx.notify();
+            }
+        };
         let source = self.path.clone();
-        self.action_task = Some(cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let Ok(Some(mut chosen)) = chosen.await else {
                 return;
             };
@@ -970,7 +975,8 @@ impl VideoPlayer {
                 })
                 .ok();
             }
-        }));
+        })
+        .detach();
     }
 
     // ── Drawing ──────────────────────────────────────────────────────────

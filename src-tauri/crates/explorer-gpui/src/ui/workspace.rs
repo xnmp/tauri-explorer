@@ -496,7 +496,7 @@ impl WorkspaceView {
         };
         if let Some((request, answer)) = picker {
             let prefs = AppState::get(cx).store.file_picker;
-            view.start_picker(request, prefs, answer, window, cx);
+            view.start_picker(start.clone(), request, prefs, answer, window, cx);
         } else {
             view.load_crash_notice(cx);
             // An unreadable gpui-state.json was kept aside at start (W-R1).
@@ -561,7 +561,7 @@ impl WorkspaceView {
         // takes its place), so a torn-off graph tab keeps keyboard focus in
         // the graph instead of an address field nobody can see.
         if request.focus_address
-            && AppState::get(cx).settings.show_address_bar
+            && view.effective_settings(cx).show_address_bar
             && view.active_pane().read(cx).graph().is_none()
         {
             view.begin_address_edit(window, cx);
@@ -1022,7 +1022,7 @@ impl WorkspaceView {
             }
             self.preview.update(cx, |p, cx| p.close_diff(cx));
         }
-        let subject = if AppState::get(cx).settings.show_preview_pane {
+        let subject = if self.effective_settings(cx).show_preview_pane {
             let pane = self.active_pane();
             let state = &pane.read(cx).state;
             let shown = self.preview.read(cx).subject().cloned();
@@ -1190,7 +1190,9 @@ impl WorkspaceView {
             // `navigateTo` records the startup load and every new tab's.
             PaneEvent::Visited(path) => record_visit(path, cx),
             PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
+            PaneEvent::Selected(path, is_dir) => self.picker_selected(path, *is_dir, window, cx),
             PaneEvent::Navigated(path) => {
+                self.picker_intent();
                 let in_bin = crate::model::trash::is_location(path);
                 if self.model.active_pane() == id {
                     let title = if in_bin {
@@ -2187,8 +2189,7 @@ impl WorkspaceView {
         Availability {
             graph_active: pane.graph().is_some(),
             git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
-            address_bar_hidden: !AppState::get(cx).settings.show_address_bar
-                && self.file_picker.is_none(),
+            address_bar_hidden: !self.effective_settings(cx).show_address_bar,
             peek_enabled: pane.state.capability()
                 != crate::domain::folder_peek::PeekCapability::None,
             peek_target: pane.state.peek_command_target().is_some(),
@@ -2749,6 +2750,12 @@ impl WorkspaceView {
                     Some((state.path().to_string(), state.own_entries()))
                 }))
             });
+            // A file picker's: from where it started, only what it takes.
+            if let Some(picking) = self.file_picker.as_mut() {
+                let scope = (picking.request.clone(), picking.root.clone());
+                picker.update(cx, |p, cx| p.restrict_to(scope.0, scope.1, cx));
+                self.picker_intent();
+            }
             // Vanished paths leave the history, and the open list follows.
             let prune = AppState::prune_history(cx);
             let weak = picker.downgrade();
@@ -4019,13 +4026,7 @@ impl Focusable for WorkspaceView {
 /// Bin is not a folder to revisit (L:1893).
 fn record_visit(path: &str, cx: &mut App) {
     if !crate::model::trash::is_location(path) {
-        AppState::update_history(
-            cx,
-            [crate::model::history::Op::Visit {
-                path: path.to_string(),
-                is_dir: true,
-            }],
-        );
+        AppState::update_history(cx, crate::model::history::opened(path, true));
     }
 }
 
@@ -4082,15 +4083,7 @@ impl Render for WorkspaceView {
         let tk = Tokens::in_window(window, cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);
-        let mut settings = AppState::get(cx).settings.clone();
-        // A picker has its own sidebar switch, always its address bar, and
-        // no status bar or preview (`FilePicker.svelte`).
-        if let Some(prefs) = self.picker_prefs() {
-            settings.show_sidebar = prefs.show_sidebar;
-            settings.show_address_bar = true;
-            settings.show_status_bar = false;
-            settings.show_preview_pane = false;
-        }
+        let settings = self.effective_settings(cx);
         if !settings.show_preview_pane {
             // A hidden preview does not render: drop the pictures it let go.
             self.preview.update(cx, |p, cx| p.evict_images(window, cx));
@@ -4305,6 +4298,11 @@ impl Render for WorkspaceView {
                 if a.0 == CommandId::ClearSelection && this.file_picker.is_some() {
                     cx.stop_propagation();
                     this.picker_escape(window, cx);
+                    return;
+                }
+                if a.0 == CommandId::OpenSelected && this.file_picker.is_some() {
+                    cx.stop_propagation();
+                    this.picker_enter(window, cx);
                     return;
                 }
                 if !this.admits(a.0, cx) {

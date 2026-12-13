@@ -13,7 +13,9 @@ use common::layout::{self, Axis, Rect, Role};
 use explorer_gpui::domain::file_picker::{PickerMode, PickerPrefs, PickerRequest};
 use explorer_gpui::domain::navigation::ViewMode;
 use explorer_gpui::domain::wire;
+use explorer_gpui::model::history::Op;
 use explorer_gpui::ui::app_state::AppState;
+use explorer_gpui::ui::picker::Item;
 use explorer_gpui::ui::workspace::{PickerAnswer, WorkspaceView};
 use futures::channel::oneshot;
 use gpui_kit::test::TestWindowExt as _;
@@ -66,7 +68,9 @@ struct Picker {
 
 fn open(cx: &mut TestAppContext, request: PickerRequest) -> Picker {
     let before = cx.windows();
-    let answer = cx.update(|cx| explorer_gpui::ui::open_file_picker(request, None, cx));
+    let answer = cx
+        .update(|cx| explorer_gpui::ui::open_file_picker(request, None, cx))
+        .expect("a picker opens");
     let handle = *cx
         .windows()
         .iter()
@@ -153,6 +157,71 @@ fn texts_in(cx: &mut TestAppContext, p: &Picker, scope: &str) -> Vec<String> {
             .collect()
     })
     .unwrap()
+}
+
+fn entry(home: &Root, rel: &str) -> String {
+    format!("entry-{}", home.path(rel))
+}
+
+fn ctrl_click(cx: &mut TestAppContext, p: &Picker, id: String) {
+    cx.update_window(p.handle, |_, w, cx| {
+        w.click_with_modifiers(id, gpui_kit::Modifiers::control(), cx)
+    })
+    .unwrap();
+    settle(cx, p);
+}
+
+fn selected(cx: &mut TestAppContext, p: &Picker) -> Vec<String> {
+    p.ws.read_with(cx, |ws, cx| {
+        let state = &ws.active_pane().read(cx).state;
+        state
+            .selected_entries()
+            .into_iter()
+            .map(|(path, _)| path)
+            .collect()
+    })
+}
+
+fn name(cx: &mut TestAppContext, p: &Picker) -> Option<String> {
+    p.ws.read_with(cx, |ws, cx| ws.picker_name(cx))
+}
+
+/// Quick Open's rows, as paths.
+fn quick_open_rows(cx: &mut TestAppContext, p: &Picker) -> Vec<String> {
+    p.ws.read_with(cx, |ws, cx| {
+        let Some(quick_open) = ws.picker() else {
+            return Vec::new();
+        };
+        quick_open
+            .read(cx)
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Path(hit) => Some(hit.path.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Types `query` into Quick Open and lets its search finish (the walk
+/// runs on a real thread, slow under load).
+fn quick_open_query(cx: &mut TestAppContext, p: &Picker, query: &str) {
+    cx.update_window(p.handle, |_, w, cx| w.input(query, cx))
+        .unwrap();
+    for _ in 0..1000 {
+        cx.executor()
+            .advance_clock(explorer_gpui::domain::quick_open::SEARCH_DEBOUNCE);
+        settle(cx, p);
+        let searching = p.ws.read_with(cx, |ws, cx| {
+            ws.picker().is_some_and(|q| q.read(cx).searching)
+        });
+        if !searching {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("Quick Open's search never finished");
 }
 
 fn shown(cx: &mut TestAppContext, p: &Picker, id: &str) -> bool {
@@ -395,7 +464,10 @@ fn a_multiple_picker_answers_with_every_selected_file(cx: &mut TestAppContext) {
             ..request_in(&home.root)
         },
     );
-    keys(cx, &p, "ctrl-a");
+    click(cx, &p, entry(&home, "demo.teplugin"));
+    for name in ["notes.md", "readme.txt"] {
+        ctrl_click(cx, &p, entry(&home, name));
+    }
     assert_eq!(
         texts_in(cx, &p, "picker-hint"),
         ["demo.teplugin, notes.md, readme.txt"]
@@ -669,6 +741,24 @@ fn enter_in_a_multiple_selection_answers_with_every_selected_file(cx: &mut TestA
     );
 }
 
+/// `PickerPane.svelte`'s Enter goes by the cursor row: on a file it
+/// confirms the selected files, though a folder is selected too.
+#[gpui_kit::test]
+fn enter_on_a_file_confirms_though_a_folder_is_selected(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let mut p = open(
+        cx,
+        PickerRequest {
+            multiple: true,
+            ..request_in(&home.root)
+        },
+    );
+    click(cx, &p, entry(&home, "Documents"));
+    ctrl_click(cx, &p, entry(&home, "notes.md"));
+    keys(cx, &p, "enter");
+    assert_eq!(answered(&mut p), Some(Some(vec![home.path("notes.md")])));
+}
+
 /// `a delayed history folder pick cannot undo newer navigation` (#1003):
 /// a choice still being checked yields to a navigation made meanwhile.
 #[gpui_kit::test]
@@ -687,4 +777,292 @@ fn a_choice_still_being_checked_yields_to_a_newer_navigation(cx: &mut TestAppCon
     settle(cx, &p);
     assert_eq!(answered(&mut p), None, "the older choice was dropped");
     assert_eq!(folder(cx, &p), home.path("Documents"));
+}
+
+/// `intentRevision`: navigating away and back while the choice is checked
+/// still drops it, though the pane shows what it showed.
+#[gpui_kit::test]
+fn a_choice_still_being_checked_yields_to_a_navigation_away_and_back(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let mut p = open(cx, request_in(&home.root));
+    keys(cx, &p, "n");
+    let (documents, here) = (home.path("Documents"), home.path(""));
+    let here = here.trim_end_matches('/').to_string();
+    let ws = p.ws.clone();
+    cx.update_window(p.handle, |_, w, cx| {
+        w.click("picker-confirm", cx);
+        ws.update(cx, |ws, cx| {
+            ws.navigate_active(&documents, cx);
+            ws.navigate_active(&here, cx);
+        });
+    })
+    .unwrap();
+    settle(cx, &p);
+    assert_eq!(folder(cx, &p), here);
+    assert_eq!(answered(&mut p), None, "the older choice was dropped");
+}
+
+/// Review finding: a picker shows no preview (`FilePicker.svelte` mounts
+/// none), so selecting a file there loads none, even while the Explorer's
+/// preview pane is on.
+#[gpui_kit::test]
+fn a_picker_loads_no_preview_while_the_explorer_shows_one(cx: &mut TestAppContext) {
+    let home = app(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.show_preview_pane = true));
+    let p = open(cx, request_in(&home.root));
+    click(cx, &p, entry(&home, "notes.md"));
+    assert_eq!(selected(cx, &p), [home.path("notes.md")]);
+    assert!(
+        p.ws.read_with(cx, |ws, cx| ws.preview().read(cx).subject().is_none()),
+        "nothing loads behind the picker"
+    );
+}
+
+/// Review finding: an answer nobody waits for any more (the requester
+/// went away) is no use of the file, so it records no history.
+#[gpui_kit::test]
+fn an_answer_nobody_waits_for_records_no_history(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let mut p = open(cx, request_in(&home.root));
+    p.answer = oneshot::channel().1;
+    double_click(cx, &p, &home.path("notes.md"));
+    assert!(!is_open(cx, &p), "the picker still closes");
+    let recent = cx.update(|cx| AppState::get(cx).store.recent.clone());
+    assert!(
+        recent.iter().all(|e| e.path != home.path("notes.md")),
+        "{recent:?}"
+    );
+}
+
+/// `PickerQuickOpen.svelte` (`rankPickerResults`, `fuzzySearch(…,
+/// { extensions })`): Quick Open offers only files the request accepts,
+/// from the history as from the search.
+#[gpui_kit::test]
+fn quick_open_offers_only_files_the_request_accepts(cx: &mut TestAppContext) {
+    let home = app(cx);
+    cx.update(|cx| {
+        AppState::update_history(
+            cx,
+            [Op::Visit {
+                path: home.path("notes.md"),
+                is_dir: false,
+            }],
+        )
+    });
+    let p = open(
+        cx,
+        PickerRequest {
+            extensions: vec!["teplugin".into()],
+            ..request_in(&home.root)
+        },
+    );
+    keys(cx, &p, "ctrl-p");
+    let recent = quick_open_rows(cx, &p);
+    assert!(!recent.contains(&home.path("notes.md")), "{recent:?}");
+    quick_open_query(cx, &p, "e");
+    let rows = quick_open_rows(cx, &p);
+    assert!(rows.contains(&home.path("demo.teplugin")), "{rows:?}");
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.ends_with(".md") || r.ends_with(".txt")),
+        "{rows:?}"
+    );
+}
+
+/// `directoriesOnly` and `root={searchRoot}`: a folder picker's Quick
+/// Open offers folders only, searched from where the picker started.
+#[gpui_kit::test]
+fn quick_open_in_a_folder_picker_offers_folders_from_where_it_started(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let p = open(
+        cx,
+        PickerRequest {
+            directory: true,
+            ..request_in(&home.root)
+        },
+    );
+    double_click(cx, &p, &home.path("Documents"));
+    keys(cx, &p, "ctrl-p");
+    quick_open_query(cx, &p, "o");
+    let rows = quick_open_rows(cx, &p);
+    assert!(rows.contains(&home.path("Downloads")), "{rows:?}");
+    assert!(
+        rows.iter().all(|r| Path::new(r).is_dir()),
+        "folders only: {rows:?}"
+    );
+}
+
+/// `handleUserSelect`: in save mode, selecting a file (click, arrows,
+/// type-ahead) takes its name; a folder leaves the name.
+#[gpui_kit::test]
+fn selecting_a_file_in_save_mode_takes_its_name(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let p = open(
+        cx,
+        PickerRequest {
+            mode: PickerMode::Save,
+            name: "new.txt".into(),
+            ..request_in(&home.root)
+        },
+    );
+    click(cx, &p, entry(&home, "Documents"));
+    assert_eq!(name(cx, &p).as_deref(), Some("new.txt"));
+    click(cx, &p, entry(&home, "notes.md"));
+    assert_eq!(name(cx, &p).as_deref(), Some("notes.md"));
+    keys(cx, &p, "down");
+    assert_eq!(name(cx, &p).as_deref(), Some("readme.txt"));
+    keys(cx, &p, "d e");
+    assert_eq!(name(cx, &p).as_deref(), Some("demo.teplugin"));
+    assert_eq!(folder(cx, &p), home.path("").trim_end_matches('/'));
+}
+
+/// `singleSelect`: a one-file picker never selects more than one row:
+/// Ctrl and Shift clicks and Shift+arrows select the row alone.
+#[gpui_kit::test]
+fn a_one_file_picker_selects_one_row_at_a_time(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let p = open(cx, request_in(&home.root));
+    click(cx, &p, entry(&home, "notes.md"));
+    ctrl_click(cx, &p, entry(&home, "readme.txt"));
+    assert_eq!(selected(cx, &p), [home.path("readme.txt")]);
+    keys(cx, &p, "shift-up");
+    assert_eq!(selected(cx, &p), [home.path("notes.md")]);
+    cx.update_window(p.handle, |_, w, cx| {
+        w.click_with_modifiers(
+            entry(&home, "demo.teplugin"),
+            gpui_kit::Modifiers::shift(),
+            cx,
+        )
+    })
+    .unwrap();
+    settle(cx, &p);
+    assert_eq!(selected(cx, &p), [home.path("demo.teplugin")]);
+}
+
+/// `singleSelect` (`FileList.svelte`'s marquee returns early): a one-file
+/// picker draws no selection band over its rows.
+#[gpui_kit::test]
+fn a_one_file_picker_draws_no_selection_band(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        point, px, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+        MouseUpEvent, PlatformInput,
+    };
+    let home = app(cx);
+    let p = open(cx, request_in(&home.root));
+    let (first, last) = cx
+        .update_window(p.handle, |_, w, _| {
+            (
+                w.find(entry(&home, "demo.teplugin")).bounds(),
+                w.find(entry(&home, "readme.txt")).bounds(),
+            )
+        })
+        .unwrap();
+    let from = point(last.right() - px(20.), last.bottom() + px(40.));
+    let to = point(first.left() + px(20.), first.top() + px(2.));
+    let send = |cx: &mut TestAppContext, event: PlatformInput| {
+        cx.update_window(p.handle, |_, w, cx| {
+            w.dispatch_event(event, cx);
+        })
+        .unwrap();
+        settle(cx, &p);
+    };
+    let moved = |at, button| {
+        MouseMoveEvent {
+            position: at,
+            pressed_button: button,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    send(cx, moved(from, None));
+    send(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=4 {
+        let f = step as f32 / 4.0;
+        let at = point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        send(cx, moved(at, Some(MouseButton::Left)));
+    }
+    send(
+        cx,
+        MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+        .to_platform_input(),
+    );
+    assert!(selected(cx, &p).len() <= 1, "{:?}", selected(cx, &p));
+}
+
+/// The picker binds no Select All (`PickerPane.svelte` has none and the
+/// command registry is not mounted), even when it takes several files.
+#[gpui_kit::test]
+fn select_all_selects_nothing_in_a_picker(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let p = open(
+        cx,
+        PickerRequest {
+            multiple: true,
+            ..request_in(&home.root)
+        },
+    );
+    let before = selected(cx, &p);
+    keys(cx, &p, "ctrl-a");
+    assert_eq!(selected(cx, &p), before);
+    assert_eq!(texts_in(cx, &p, "picker-hint"), ["No file selected"]);
+}
+
+/// The picker window takes no drop from other apps (its session mounts no
+/// native drop handler).
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+fn a_drop_from_another_app_changes_nothing_in_a_picker(cx: &mut TestAppContext) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    let home = app(cx);
+    let outside = tempfile::tempdir().unwrap();
+    let file = std::fs::canonicalize(outside.path())
+        .unwrap()
+        .join("ext.txt");
+    std::fs::write(&file, "x").unwrap();
+    let p = open(cx, request_in(&home.root));
+    for target in [entry(&home, "Documents"), entry(&home, "notes.md")] {
+        let at = cx
+            .update_window(p.handle, |_, w, _| w.find(target).bounds().center())
+            .unwrap();
+        let mut vcx = gpui_kit::VisualTestContext::from_window(p.handle, cx);
+        vcx.simulate_event(FileDropEvent::Entered {
+            position: at,
+            paths: ExternalPaths([file.clone()].into_iter().collect()),
+        });
+        vcx.simulate_event(FileDropEvent::Submit { position: at });
+        settle(cx, &p);
+    }
+    assert!(!home.root.join("Documents/ext.txt").exists());
+    assert!(!home.root.join("ext.txt").exists());
+}
+
+/// `pick_file` refuses a ninth picker ("Too many file pickers are open");
+/// one closing frees its place.
+#[gpui_kit::test]
+fn at_most_eight_pickers_are_open_at_once(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let pickers: Vec<Picker> = (0..8).map(|_| open(cx, request_in(&home.root))).collect();
+    let refused =
+        cx.update(|cx| explorer_gpui::ui::open_file_picker(request_in(&home.root), None, cx).err());
+    assert_eq!(refused.as_deref(), Some("Too many file pickers are open"));
+    click(cx, &pickers[0], "picker-cancel");
+    let again =
+        cx.update(|cx| explorer_gpui::ui::open_file_picker(request_in(&home.root), None, cx));
+    assert!(again.is_ok());
 }

@@ -323,6 +323,9 @@ pub enum PaneEvent {
     /// A file picker's file was opened (double click, Enter, Quick Open):
     /// the picker answers or takes its name instead of launching it.
     Choose(String),
+    /// In a file picker, the user selected this row (wire path, is folder)
+    /// by click, arrow or type-ahead (`onUserSelect`).
+    Selected(String, bool),
 }
 
 pub use crate::domain::toast::ToastKind;
@@ -1352,16 +1355,7 @@ impl PaneView {
         if self.state.picking().is_some() {
             return cx.emit(PaneEvent::Choose(path));
         }
-        AppState::update_history(
-            cx,
-            [
-                crate::model::history::Op::FileAction { file: path.clone() },
-                crate::model::history::Op::Visit {
-                    path: path.clone(),
-                    is_dir: false,
-                },
-            ],
-        );
+        AppState::update_history(cx, crate::model::history::opened(&path, false));
         let launch = AppState::get(cx).launcher.clone();
         let task = AppState::spawn_blocking(cx, {
             let path = path.clone();
@@ -1786,6 +1780,11 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A picker takes no drop from other apps (its WebView session
+        // mounts no native drop handler).
+        if self.state.picking().is_some() {
+            return crate::ui::mutations::drag_ended(cx);
+        }
         let claimed = crate::ui::mutations::claim_app_drag(&sources, cx);
         let origin = claimed.and_then(|origin| self.foreign_origin(origin));
         // Our own drag dropped back into its folder (out of the window and
@@ -3205,9 +3204,14 @@ impl PaneView {
                 }
             }
             _ => {
-                let mods = ClickModifiers {
-                    toggle: e.modifiers.control || e.modifiers.platform,
-                    range: e.modifiers.shift,
+                // A one-file picker selects the row alone (`singleSelect`).
+                let mods = if self.single_select() {
+                    ClickModifiers::default()
+                } else {
+                    ClickModifiers {
+                        toggle: e.modifiers.control || e.modifiers.platform,
+                        range: e.modifiers.shift,
+                    }
                 };
                 // Caret-less peek gives a folder row's clicks to its peek
                 // (#1248): a double-click is two toggles and never
@@ -3235,12 +3239,27 @@ impl PaneView {
                 if !(sel.is_selected(&path) && !mods.toggle && !mods.range && sel.count() > 1) {
                     sel.click(&rows, pos, mods);
                 }
+                self.user_selected(&path, cx);
                 // A plain click toggles a caret-less folder's peek on release
                 // (`row_click`), so a press that starts a drag never does.
             }
         }
         self.state.selection = sel;
         cx.notify();
+    }
+
+    /// A one-file picker's list (`singleSelect`): no Ctrl, Shift or band
+    /// selection.
+    pub(super) fn single_select(&self) -> bool {
+        self.state.picking().is_some_and(|r| r.single_select())
+    }
+
+    /// Tells a file picker the user selected `path` (`onUserSelect`).
+    fn user_selected(&self, path: &str, cx: &mut Context<Self>) {
+        if self.state.picking().is_some() {
+            let is_dir = self.state.place_of(path).is_some_and(|p| p.is_dir);
+            cx.emit(PaneEvent::Selected(path.to_string(), is_dir));
+        }
     }
 
     /// A completed left click (GPUI drops it when the press became a drag):
@@ -3404,7 +3423,7 @@ impl PaneView {
         let ks = &e.keystroke;
         let mods = NavModifiers {
             ctrl: ks.modifiers.control || ks.modifiers.platform,
-            shift: ks.modifiers.shift,
+            shift: ks.modifiers.shift && !self.single_select(),
             alt: ks.modifiers.alt,
         };
         let key = match ks.key.as_str() {
@@ -3422,6 +3441,10 @@ impl PaneView {
             if self.handle_nav(key, mods, cx) {
                 self.keys_on_list = false;
                 FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
+                // Ctrl+arrows move the cursor alone (`selection: "preserve"`).
+                if let (false, Some(cursor)) = (mods.ctrl, self.state.selection.cursor()) {
+                    self.user_selected(cursor, cx);
+                }
                 cx.stop_propagation();
             }
             return;
@@ -3446,6 +3469,9 @@ impl PaneView {
             {
                 FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
                 self.reveal_cursor_by_keyboard();
+                if let Some(cursor) = self.state.selection.cursor() {
+                    self.user_selected(cursor, cx);
+                }
                 cx.notify();
             }
             cx.stop_propagation();

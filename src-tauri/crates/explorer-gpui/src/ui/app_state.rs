@@ -193,6 +193,8 @@ pub struct AppState {
     /// An entry drag in flight, as other windows may receive it
     /// (`ui::mutations::AppDrag`).
     pub(crate) app_drag: Option<crate::ui::mutations::AppDrag>,
+    /// File picker windows open now (`pick_file`'s pending pickers).
+    pub(crate) open_pickers: usize,
     /// Window id -> the lifetime that window's sessions follow.
     pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
     /// Platform mutations and blocking jobs in flight from this process,
@@ -576,6 +578,7 @@ impl AppState {
             mutations: crate::model::mutations::Mutations::new(runtime),
             sessions: Default::default(),
             app_drag: None,
+            open_pickers: 0,
             report: Default::default(),
             report_draft_file: None,
             report_writer: Default::default(),

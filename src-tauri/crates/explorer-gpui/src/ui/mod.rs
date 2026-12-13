@@ -489,12 +489,16 @@ pub fn open_workspace_window(
 /// WebView's `pick_file` and portal windows: 900x560, centred, over
 /// `parent` when given) in its folder, else home. The receiver gets the
 /// one answer: the chosen wire paths, or `None` when the picker is
-/// cancelled, closed or could not open.
+/// cancelled, closed or could not open. Refused while eight are open.
 pub fn open_file_picker(
     request: crate::domain::file_picker::PickerRequest,
     parent: Option<Bounds<Pixels>>,
     cx: &mut App,
-) -> futures::channel::oneshot::Receiver<crate::ui::workspace::PickerAnswer> {
+) -> Result<futures::channel::oneshot::Receiver<crate::ui::workspace::PickerAnswer>, String> {
+    // `pick_file`'s `MAX_PENDING_PICKERS`.
+    if AppState::get(cx).open_pickers >= 8 {
+        return Err("Too many file pickers are open".into());
+    }
     let (tx, rx) = futures::channel::oneshot::channel();
     let start = request
         .folder
@@ -503,13 +507,7 @@ pub fn open_file_picker(
     let picker_size = size(px(900.), px(560.));
     let mut opts = window_options(cx);
     opts.window_bounds = Some(WindowBounds::Windowed(match parent {
-        Some(parent) => Bounds {
-            origin: point(
-                parent.origin.x + (parent.size.width - picker_size.width) / 2.,
-                parent.origin.y + (parent.size.height - picker_size.height) / 2.,
-            ),
-            size: picker_size,
-        },
+        Some(parent) => Bounds::centered_at(parent.center(), picker_size),
         None => Bounds::centered(None, picker_size, cx),
     }));
     if let Err(e) = open_window(opts, cx, move |window, cx| {
@@ -518,7 +516,7 @@ pub fn open_file_picker(
         // The sender went with the closure: the receiver reads a cancel.
         log::warn!("file picker could not open: {e}");
     }
-    rx
+    Ok(rx)
 }
 
 /// Transfers `tab_index` from `source` to the explorer window `target_client`

@@ -2424,6 +2424,35 @@ fn the_tab_scroll_arrows_are_tab_stops_around_the_tabs(cx: &mut TestAppContext) 
     assert_eq!(ringed(cx, &fx).as_deref(), Some(left), "it keeps the ring");
 }
 
+/// PIX-3(g) residual (`tabs-crowded`: the active title faded out one
+/// letter early, 'parity-fix' against 'parity-fixt'): `.tab-close {
+/// margin-left: -4px }` (`window-tab-bar.css`) pulls the active tab's
+/// close button 4px into the 8px gap, so its title takes those 4px. The
+/// shell kept the whole gap. No layout overrides the margin.
+#[gpui_kit::test]
+fn the_active_close_button_sits_4px_from_its_title(cx: &mut TestAppContext) {
+    for zoom in [100f32, 140.] {
+        let fx = fixture(cx, 900.);
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        open_tabs(cx, &fx, 10);
+        let active = active_index(cx, &fx);
+        let z = zoom / 100.;
+        let tab_a = tab(cx, &fx, active);
+        let title = find(cx, &fx, ("tab-title", active)).expect("active title");
+        let close = find(cx, &fx, ("tab-close", active)).expect("active close");
+        let gap = f32::from(close.left() - title.right()) / z;
+        assert!(
+            (gap - 4.).abs() <= 0.75,
+            "{zoom}%: close {gap} design px after the title"
+        );
+        let end = f32::from(tab_a.right() - close.right()) / z;
+        assert!(
+            (end - 5.).abs() <= 0.75,
+            "{zoom}%: close {end}px from the end"
+        );
+    }
+}
+
 /// PIX-3(g) (`tabs-crowded`, run 2026-12-14-041742: ten tabs at 900px and
 /// 140%). `tabRoomAtFloor` gives the tabs the room box less the spacer's
 /// 32px, the strip's 12px padding, New tab's share (`.tab-area`'s 1px gap,

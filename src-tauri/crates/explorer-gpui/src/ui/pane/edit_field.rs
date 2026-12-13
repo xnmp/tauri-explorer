@@ -12,6 +12,7 @@ use gpui_kit::component::input::{
 use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
+use crate::domain::word_boundary::{self, Outcome, WordEdit};
 use crate::ui::field::{Field, TextField};
 
 pub(super) enum EditField {
@@ -87,6 +88,30 @@ impl EditField {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         each!(self, e => e.update(cx, |st, cx| st.focus(window, cx)))
+    }
+
+    /// Applies a word command with the WebView's boundaries
+    /// (`domain::word_boundary`, #1746) instead of the kit's.
+    pub fn word_edit(&self, command: WordEdit, extend: bool, window: &mut Window, cx: &mut App) {
+        each!(self, e => e.update(cx, |st, cx| {
+            let text = st.value();
+            match word_boundary::apply(
+                &text,
+                st.selected_range(),
+                st.is_selection_reversed(),
+                command,
+                extend,
+            ) {
+                Outcome::Select { range, reversed } => {
+                    st.set_selected_range_with_direction(range, reversed, cx)
+                }
+                Outcome::Delete(range) if !range.is_empty() => {
+                    st.set_selected_range(range, cx);
+                    st.replace("", window, cx);
+                }
+                Outcome::Delete(_) => {}
+            }
+        }))
     }
 
     pub fn set_value(&self, value: SharedString, window: &mut Window, cx: &mut App) {

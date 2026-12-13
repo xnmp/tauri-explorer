@@ -1556,3 +1556,24 @@ fn the_disabled_submit_is_faded_once_and_ignores_the_pointer(cx: &mut TestAppCon
         near(rgb(fill), half(accent), "fill");
     }
 }
+
+/// `ade07b3ca`: the app's browser fallback is host-pinned, as the app's
+/// `open_external_url`: it opens github.com's issue form and nothing else.
+#[gpui_kit::test]
+fn the_apps_url_opener_opens_github_and_nothing_else(cx: &mut TestAppContext) {
+    let open = ui::report::app_opener();
+    cx.update(|cx| {
+        for refused in [
+            "https://evil.example/issues/new",
+            "http://github.com/xnmp/tauri-explorer/issues/new",
+            "https://github.com.evil.example/x",
+            "file:///etc/passwd",
+        ] {
+            assert!(open(refused, cx).is_err(), "{refused}");
+        }
+        assert_eq!(
+            open("https://github.com/xnmp/tauri-explorer/issues/new", cx),
+            Ok(())
+        );
+    });
+}

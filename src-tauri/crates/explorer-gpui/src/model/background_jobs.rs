@@ -725,6 +725,37 @@ mod tests {
         })
     }
 
+    /// TraceExplorer #32: a package job's estimate trains on when earlier
+    /// jobs settled (`settledAtMs`), never on `updatedAtMs`, which later
+    /// presentation writes (an acknowledgement, a dismissal) keep moving.
+    #[test]
+    fn package_estimates_train_on_settled_times_not_updates() {
+        let job = |i: u64, state: &str, settled: Option<u64>| {
+            let mut r = record(1, state);
+            r["jobKey"] = json!(format!("{i:048x}"));
+            r["jobId"] = json!(i);
+            r["operationId"] = json!(format!("op-{i}"));
+            r["createdAtMs"] = json!(1_000);
+            r["updatedAtMs"] = json!(900_000);
+            if let Some(at) = settled {
+                r["settledAtMs"] = json!(at);
+            }
+            r
+        };
+        let now = 1_000_000;
+        let mut records: Vec<_> = (1..=3).map(|i| job(i, "completed", Some(41_000))).collect();
+        let mut running = job(4, "running", None);
+        running["createdAtMs"] = json!(now - 20_000);
+        records.push(running);
+        let mut jobs = BackgroundJobs::default();
+        jobs.adopt_snapshot(&json!({"originWindow": "w", "watermark": 1, "jobs": records}));
+        let p = jobs
+            .progress(&JobRef::Native(format!("{:048x}", 4)), now)
+            .unwrap();
+        assert_eq!(p.expected_ms, 40_000, "the settled cohort's median");
+        assert_eq!(native_jobs::estimate_label(&p), "Estimate · ~20s remaining");
+    }
+
     #[test]
     fn package_controls_wait_for_the_bridge_and_dismiss_only_settled_jobs() {
         let mut jobs = BackgroundJobs::default();

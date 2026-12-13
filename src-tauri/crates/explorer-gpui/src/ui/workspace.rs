@@ -24,7 +24,7 @@ use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::LayoutTokens;
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::settings::Settings;
-use crate::domain::status::{listing_summary, selection_summary};
+use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
     prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedAxis,
@@ -3715,7 +3715,7 @@ impl WorkspaceView {
                 div()
                     .flex()
                     .gap(tk.px(8.))
-                    .child(div().child(listing.clone().test_text(listing)))
+                    .child(status_item(listing, tk.c(|t| t.text_tertiary)))
                     .flex_none()
                     .whitespace_nowrap()
                     .children(selected.map(|sel| {
@@ -3729,9 +3729,10 @@ impl WorkspaceView {
                                     .child("|"),
                             )
                             .child(
-                                div()
-                                    .text_color(tk.c(|t| t.accent))
-                                    .child(sel.clone().test_text(sel)),
+                                // `.selected-info`: accent; its details stay
+                                // `.status-detail` tertiary.
+                                status_item(sel, tk.c(|t| t.text_tertiary))
+                                    .text_color(tk.c(|t| t.accent)),
                             )
                     }))
                     // `FileRecoveryNotice.svelte`: opens File recovery.
@@ -3772,6 +3773,18 @@ impl WorkspaceView {
             )
             .into_any_element()
     }
+}
+
+/// A status-bar item: its head in the inherited colour, its details in
+/// `.status-detail`'s `detail` colour, on one line as the inline spans run.
+fn status_item(item: StatusItem, detail: Hsla) -> Div {
+    let StatusItem { head, detail: rest } = item;
+    div()
+        .flex()
+        .child(div().child(head.clone().test_text(head)))
+        .when(!rest.is_empty(), |d| {
+            d.child(div().text_color(detail).child(rest.clone().test_text(rest)))
+        })
 }
 
 impl WorkspaceView {

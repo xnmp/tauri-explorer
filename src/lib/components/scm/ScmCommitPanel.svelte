@@ -166,6 +166,8 @@
     font-family: inherit;
     font-size: 13px;
     resize: vertical;
+    /* WebKit lays the placeholder out too wide at root zoom != 100% (#2172). */
+    overflow-x: hidden;
     transition: border-color var(--transition-fast);
   }
 

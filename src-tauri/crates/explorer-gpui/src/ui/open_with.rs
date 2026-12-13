@@ -199,7 +199,7 @@ impl Render for OpenWithView {
         backdrop("open-with-backdrop", cx, |this: &mut Self, cx| {
             this.close(cx)
         })
-        .child(
+        .child(crate::ui::motion::reveal(
             card("open-with", WIDTH, crate::ui::modal::Card::ModalSolid, &tk)
                 .test_support()
                 .track_focus(&self.focus)
@@ -288,6 +288,9 @@ impl Render for OpenWithView {
                             ),
                         ),
                 ),
-        )
+            "open-with-reveal",
+            tk.px(1.),
+            crate::ui::motion::MODAL_CARD_IN,
+        ))
     }
 }

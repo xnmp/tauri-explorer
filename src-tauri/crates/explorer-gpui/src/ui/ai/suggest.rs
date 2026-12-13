@@ -472,7 +472,7 @@ impl Render for SuggestView {
         backdrop("ai-suggest-backdrop", cx, |this: &mut Self, cx| {
             this.close(cx)
         })
-        .child(
+        .child(crate::ui::motion::reveal(
             card("ai-suggest", WIDTH, crate::ui::modal::Card::Panel, &tk)
                 .test_support()
                 .track_focus(&self.focus)
@@ -523,7 +523,10 @@ impl Render for SuggestView {
                             ),
                         ),
                 ),
-        )
+            "ai-suggest-reveal",
+            tk.px(1.),
+            crate::ui::motion::MODAL_CARD_QUICK,
+        ))
     }
 }
 

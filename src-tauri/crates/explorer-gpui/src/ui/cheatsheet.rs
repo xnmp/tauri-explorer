@@ -160,7 +160,7 @@ impl Render for CheatsheetView {
         backdrop("cheatsheet-backdrop", cx, |_, cx| {
             cx.emit(DialogEvent::Close)
         })
-        .child(
+        .child(crate::ui::motion::reveal(
             card("cheatsheet", width, crate::ui::modal::Card::Panel, &tk)
                 // `max-height: 80vh`, and the app zoom scales viewport
                 // units too, so the WebView's card is 80% of the window
@@ -257,7 +257,10 @@ impl Render for CheatsheetView {
                             &tk,
                         )),
                 ),
-        )
+            "cheatsheet-reveal",
+            tk.px(1.),
+            crate::ui::motion::MODAL_CARD_IN,
+        ))
     }
 }
 

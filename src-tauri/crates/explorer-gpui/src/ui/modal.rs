@@ -1230,7 +1230,17 @@ impl Render for ModalView {
                     this.dismiss(window, cx);
                 }
             }))
-            .child(card_el)
+            .child(match card {
+                // `.modal-card`'s `modal-card-in`; the conflict and SCM
+                // cards have no entrance.
+                Card::Modal | Card::ModalSolid | Card::Delete => crate::ui::motion::reveal(
+                    card_el,
+                    "modal-reveal",
+                    tk.px(1.),
+                    crate::ui::motion::MODAL_CARD_IN,
+                ),
+                _ => card_el.into_any_element(),
+            })
     }
 }
 

@@ -318,70 +318,75 @@ impl Render for RecoveryView {
             .map(|(ix, item)| self.render_item(ix, item, &tk, cx))
             .collect();
         backdrop("recovery-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("file-recovery", WIDTH, crate::ui::modal::Card::Modal, &tk)
-                .test_support()
-                .track_focus(&self.focus)
-                .on_key_down(cx.listener(Self::key))
-                .child(
-                    div()
-                        .id("file-recovery-body")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.scroll)
-                        .px(tk.px(24.))
-                        .py(tk.px(20.))
-                        .flex()
-                        .flex_col()
-                        .gap(tk.px(12.))
-                        .child(
-                            div()
-                                .text_size(tk.text_px(16.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(tk.c(|t| t.text_primary))
-                                .child("File recovery".test_text("File recovery")),
-                        )
-                        .child(
-                            div()
-                                .text_size(tk.text_px(12.))
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .child("Review file operations that need your attention."),
-                        )
-                        .children(error.map(|e| {
-                            div()
-                                .text_size(tk.text_px(12.))
-                                .text_color(tk.c(|t| t.critical))
-                                .child(e.clone().test_text(e))
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(tk.px(8.))
-                                .child(Self::button(
-                                    "recovery-reclaim",
-                                    "Reclaim space",
-                                    false,
-                                    idle,
-                                    &tk,
-                                    |cx| refresh(true, cx),
-                                ))
-                                .child(Self::button(
-                                    "recovery-refresh",
-                                    "Refresh",
-                                    false,
-                                    idle,
-                                    &tk,
-                                    |cx| refresh(false, cx),
-                                )),
-                        )
-                        .children(status.map(|s| {
-                            div()
-                                .text_size(tk.text_px(13.))
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .child(s.test_text(s))
-                        }))
-                        .children(rows),
-                ),
+            crate::ui::motion::reveal(
+                card("file-recovery", WIDTH, crate::ui::modal::Card::Modal, &tk)
+                    .test_support()
+                    .track_focus(&self.focus)
+                    .on_key_down(cx.listener(Self::key))
+                    .child(
+                        div()
+                            .id("file-recovery-body")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .px(tk.px(24.))
+                            .py(tk.px(20.))
+                            .flex()
+                            .flex_col()
+                            .gap(tk.px(12.))
+                            .child(
+                                div()
+                                    .text_size(tk.text_px(16.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(tk.c(|t| t.text_primary))
+                                    .child("File recovery".test_text("File recovery")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(tk.text_px(12.))
+                                    .text_color(tk.c(|t| t.text_secondary))
+                                    .child("Review file operations that need your attention."),
+                            )
+                            .children(error.map(|e| {
+                                div()
+                                    .text_size(tk.text_px(12.))
+                                    .text_color(tk.c(|t| t.critical))
+                                    .child(e.clone().test_text(e))
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(tk.px(8.))
+                                    .child(Self::button(
+                                        "recovery-reclaim",
+                                        "Reclaim space",
+                                        false,
+                                        idle,
+                                        &tk,
+                                        |cx| refresh(true, cx),
+                                    ))
+                                    .child(Self::button(
+                                        "recovery-refresh",
+                                        "Refresh",
+                                        false,
+                                        idle,
+                                        &tk,
+                                        |cx| refresh(false, cx),
+                                    )),
+                            )
+                            .children(status.map(|s| {
+                                div()
+                                    .text_size(tk.text_px(13.))
+                                    .text_color(tk.c(|t| t.text_secondary))
+                                    .child(s.test_text(s))
+                            }))
+                            .children(rows),
+                    ),
+                "recovery-reveal",
+                tk.px(1.),
+                crate::ui::motion::MODAL_CARD_IN,
+            ),
         )
     }
 }

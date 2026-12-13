@@ -6,9 +6,12 @@
 -->
 <script lang="ts">
   import type { GitGraphViewPrefs, GraphColumnId } from "$lib/state/git-graph-view-prefs.svelte";
+  import { onMount } from "svelte";
   import { windowOverlay } from "$lib/composables/window-overlay";
+  import { fixedMenuPosition, getZoomFactor, probeSingleScaleFixedOffset } from "$lib/domain/zoom";
 
   interface Props {
+    /** The pointer in client coordinates; the mounted menu converts it (#1945, #2146). */
     x: number;
     y: number;
     prefs: GitGraphViewPrefs;
@@ -16,6 +19,15 @@
   }
 
   const { x, y, prefs, onClose }: Props = $props();
+  let menu: HTMLDivElement;
+
+  // Runs before first paint: place the menu from its own rendered size.
+  onMount(() => {
+    const point = fixedMenuPosition({ x, y }, { width: window.innerWidth, height: window.innerHeight },
+      { width: menu.offsetWidth, height: menu.offsetHeight }, getZoomFactor(), probeSingleScaleFixedOffset(menu));
+    menu.style.left = `${point.x}px`;
+    menu.style.top = `${point.y}px`;
+  });
 
   const COLUMN_ITEMS: readonly (readonly [GraphColumnId, string])[] = [
     ["author", "Author"], ["date", "Date"], ["commit", "Commit"], ["parent", "Parent"],
@@ -34,7 +46,7 @@
   data-testid="git-graph-column-menu"
   role="menu"
   tabindex="-1"
-  style="left: {x}px; top: {y}px;"
+  bind:this={menu}
 >
   {#each COLUMN_ITEMS as [id, label] (id)}
     <button

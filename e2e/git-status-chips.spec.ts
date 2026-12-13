@@ -103,3 +103,25 @@ test("[details] Git decorations disappear when the setting is off", async ({ pag
   await expect(page.locator(".git-indicator")).toHaveCount(0);
   await expect(page.locator(".entry-name.git-tinted")).toHaveCount(0);
 });
+
+// Folder Peek's Tiles panels (#2146): a peeked repository's tiles take its
+// statuses, keyed by the panel's folder rather than the pane's.
+test("[tiles] a peeked folder's panel tiles show its Git status", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("explorer-settings", JSON.stringify({ theme: "light", viewMode: "tiles", showGitStatus: true, showHidden: true, folderPeek: true }));
+  });
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.goto(`/?path=${encodeURIComponent("/home/user/Documents")}`);
+  await waitForEntries(page);
+  const folder = page.locator(`.pane-tree:not(.retained) .tile-row .entry-item[data-path="${PROJECT}"]`);
+  await folder.locator(".peek-caret").click();
+  const tile = (name: string) => page.locator(`.pane-tree:not(.retained) .tile-panel .entry-item[data-path="${PROJECT}/${name}"]`);
+  await tile("CHANGELOG.md").scrollIntoViewIfNeeded();
+  const modified = await resolved(page, "var(--git-modified)");
+  await expect(tile("CHANGELOG.md").locator(".git-indicator")).toHaveText("M");
+  await expect(tile("CHANGELOG.md").locator(".git-indicator")).toHaveCSS("color", modified);
+  await expect.poll(() => tile("CHANGELOG.md").locator(".entry-name").evaluate((el) => getComputedStyle(el).color)).toBe(modified);
+  await expect(tile("package.json").locator(".git-indicator")).toHaveCount(0);
+  await page.locator(".pane-tree:not(.retained) .tile-panel").first()
+    .screenshot({ path: "screenshots/fix/webview-parity-bugs/peeked-tiles-git-status.png", animations: "disabled" });
+});

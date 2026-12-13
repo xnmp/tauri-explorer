@@ -18,6 +18,8 @@ import { sameDirectory } from "$lib/domain/path";
 export interface PluginAgent {
   describe(): Promise<AgentDescription>;
   run(request: AgentRequest, signal?: AbortSignal): Promise<AgentResult>;
+  /** Whether `run` takes a job in `folder` now: it is open in a pane of this window. Reactive. */
+  accepts(folder: string): boolean;
 }
 
 export function createPluginAgent(
@@ -32,6 +34,7 @@ export function createPluginAgent(
   let sequence = 0;
   const cancel = (requestId: string) => { void cancelAgent(requestId).catch(reportCancelFailure); };
   const refuseDisposed = () => { if (isDisposed()) throw new Error("Plugin caller was disposed"); };
+  const accepts = (folder: string) => openFolders().some((path) => sameDirectory(path, folder));
   return {
     agent: {
       async describe() {
@@ -41,7 +44,7 @@ export function createPluginAgent(
       async run(request, signal) {
         refuseDisposed();
         signal?.throwIfAborted();
-        if (!openFolders().some((path) => sameDirectory(path, request.folder))) {
+        if (!accepts(request.folder)) {
           throw { code: "folder_not_open", message: "Agent jobs run only in a folder open in a pane of this window" };
         }
         const requestId = agentRequestId(pluginId, incarnation, ++sequence);
@@ -55,6 +58,7 @@ export function createPluginAgent(
           running.delete(requestId);
         }
       },
+      accepts,
     },
     cancelAll() {
       for (const requestId of running) cancel(requestId);

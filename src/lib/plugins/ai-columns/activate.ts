@@ -28,7 +28,8 @@ import type { PluginContext } from "../api";
 import { fetchDirectory } from "$lib/api/files";
 import type { AiColumnDefinition } from "$lib/domain/ai-column";
 import { parentDir, sameDirectory } from "$lib/domain/path";
-import { AI_COLUMN_VALUE_KEY, aiColumnApplies, createColumnLoader, createOnceReporter, type AiColumnLoader } from "./column-loader";
+import { createPool } from "$lib/state/thumbnail-loads";
+import { AI_COLUMN_VALUE_KEY, aiColumnApplies, createColumnLoader, createOnceReporter, type AiColumnLoader, type AiColumnLoaderDeps } from "./column-loader";
 import { createAiColumnStore } from "./column-store";
 import AiColumnDialog from "./AiColumnDialog.svelte";
 
@@ -62,11 +63,21 @@ export async function activateAiColumns(ctx: PluginContext): Promise<() => Promi
   await store.load();
   const reportOnce = createOnceReporter((message) => ctx.toast.error(message));
   const mounted = new Map<string, Mounted>();
+  // Native runs AGENT_MAX_CONCURRENT (2) jobs per window, queues 4 and refuses
+  // the rest, so every column's jobs share two slots here: a job starts only
+  // when one is free, and each completion starts the next (#2146).
+  const slots = createPool(2);
+  const runAgent: AiColumnLoaderDeps["runAgent"] = async (request, signal) => {
+    await slots.acquire();
+    try { return await agent.run(request, signal); } finally { slots.release(); }
+  };
 
   const registerProvider = (column: AiColumnDefinition, loader: AiColumnLoader) => registerColumns({
     id: `${PLUGIN_ID}.${column.id}`,
     columns: [{ key: AI_COLUMN_VALUE_KEY, label: column.label, width: 200 }],
-    applies: aiColumnApplies,
+    // Rows of a folder no pane has open (a Folder Peek child) wait unasked
+    // until it is opened: a settled empty value would stay cached (#2146).
+    applies: (entry) => aiColumnApplies(entry) && agent.accepts(parentDir(entry.path)),
     // Never run the agent for the Length column or the Length sort.
     suppliesLength: false,
     load: (entries, signal) => loader.load(entries, signal),
@@ -92,7 +103,7 @@ export async function activateAiColumns(ctx: PluginContext): Promise<() => Promi
 
   const mount = (column: AiColumnDefinition) => {
     const loader = createColumnLoader(column, {
-      runAgent: (request, signal) => agent.run(request, signal),
+      runAgent,
       listFolder,
       lookup: (key) => store.lookup(column.id, key),
       store: (pairs) => store.store(column.id, pairs),

@@ -4138,3 +4138,26 @@ fn the_column_menu_takes_the_webviews_14px_type(cx: &mut TestAppContext) {
         press(cx, &fx, "escape");
     }
 }
+
+/// PIX-2(e) (`GitGraphCommitDetail.svelte`): `.file-status` colours only
+/// A, M, D, R/C and T (`.s-A` ...); an untracked file's `U` has no rule and
+/// inherits the row's text colour (`.detail-file { color: inherit }`), the
+/// primary text (parity git-graph-uncommitted: #53676d in selenized-light,
+/// where the shell drew it in the accent).
+#[gpui_kit::test]
+fn an_untracked_files_status_letter_takes_the_rows_text_colour(cx: &mut TestAppContext) {
+    let (fx, _) = commit_panel(cx);
+    let want = ElementId::from(SharedString::from("graph-file-new.txt"));
+    let colour = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.path().contains(&want) && t.text() == "U")
+                .map(|t| t.color())
+        })
+        .unwrap()
+        .expect("the U letter");
+    use explorer_gpui::ui::theme::Tokens;
+    let primary = cx.read(|cx| Tokens::get(cx).c(|t| t.text_primary));
+    assert_eq!(colour, primary);
+}

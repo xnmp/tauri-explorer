@@ -239,10 +239,24 @@ pub fn transition<E: IntoElement + 'static>(
     on: bool,
     animate: impl FnOnce(E, f32) -> E + 'static,
 ) -> SpringAnimationElement<E> {
+    transition_from(el, id, on, on, animate)
+}
+
+/// [`transition`] for an element first drawn in state `from`, which its
+/// state stood in before it was drawn (a pane that was lit before its
+/// split put a frame around it): it moves to `on` at once.
+pub fn transition_from<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    on: bool,
+    from: bool,
+    animate: impl FnOnce(E, f32) -> E + 'static,
+) -> SpringAnimationElement<E> {
     el.with_spring(
         id,
         SpringAnimation::new(TRANSITION_FAST)
             .to(on)
+            .from(from)
             .with_epsilon(0.01),
         move |el, phase| animate(el, phase.0.clamp(0., 1.)),
     )

@@ -213,6 +213,10 @@ struct SplitOwner {
 
 pub struct WorkspaceView {
     model: Workspace,
+    /// The pane a split just framed: it was the lit lone pane, so its
+    /// frame's activation starts lit and dims (`.explorer-pane.inactive`'s
+    /// transition), where a frame drawn anew starts where it is.
+    dimming: std::cell::Cell<Option<PaneId>>,
     /// Bumped when the window loses focus, dropping any split divider drag
     /// (`PaneSplit.svelte` cancels on `blur`).
     split_epoch: u64,
@@ -447,6 +451,7 @@ impl WorkspaceView {
             nav_measures: HashMap::new(),
             nav_keys: ButtonKeys::default(),
             split_epoch: 0,
+            dimming: Default::default(),
             preview,
             _preview_sub: preview_sub,
             overlay: None,
@@ -1565,6 +1570,7 @@ impl WorkspaceView {
         let id = self.alloc_pane();
         self.insert_pane(id, state, true, window, cx);
         self.model.split(source_id, id, side);
+        self.dimming.set(Some(source_id));
         self.focus_active(window, cx);
         self.persist_session(cx);
     }
@@ -2872,10 +2878,15 @@ impl WorkspaceView {
                     let h = &lt.split_hover;
                     let (lift, edge) = (h.opacity, h.border.map(|b| theme::hsla(b.color)));
                     let (under, tk) = (lt.app.color, *tk);
-                    crate::ui::motion::transition(
+                    let was_lit = active || self.dimming.get() == Some(*id);
+                    if self.dimming.get() == Some(*id) {
+                        self.dimming.set(None);
+                    }
+                    crate::ui::motion::transition_from(
                         frame,
                         SharedString::from(format!("pane-activation-{id}")),
                         active,
+                        was_lit,
                         move |frame, t| {
                             let p = inactive.mix(&lit, t);
                             layout::panel(frame, &p, under, &tk)

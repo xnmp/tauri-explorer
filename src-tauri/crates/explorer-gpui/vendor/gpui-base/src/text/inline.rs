@@ -1657,8 +1657,11 @@ fn glyph_boxes(text_layout: &TextLayout, align: TextAlign, align_width: Pixels) 
     let mut boxes = Vec::new();
     let mut row = 0;
     let mut line_start = 0;
+    let text = text_layout.text();
+    let mut texts = text.split('\n');
     for line in text_layout.line_layouts() {
         let layout = &line.unwrapped_layout;
+        let line_text = texts.next().unwrap_or_default();
         let glyphs = layout
             .runs
             .iter()
@@ -1688,9 +1691,11 @@ fn glyph_boxes(text_layout: &TextLayout, align: TextAlign, align_width: Pixels) 
             } else {
                 glyphs[from].position.x
             };
-            let end_x = glyphs
-                .get(to)
-                .map_or(layout.width, |glyph| glyph.position.x);
+            // A row ends before the spaces that hang past it.
+            let end_x = line
+                .wrap_boundaries
+                .get(row_in_line)
+                .map_or(layout.width, |b| layout.content_end(line_text, b));
             let shift = aligned_row_left(align, align_width, end_x - start_x) - start_x;
             for ix in from..to {
                 let glyph = glyphs[ix];
@@ -1702,8 +1707,8 @@ fn glyph_boxes(text_layout: &TextLayout, align: TextAlign, align_width: Pixels) 
                 boxes.push(GlyphBox {
                     text: line_start + glyph.index..line_start + glyph.index,
                     row: row + row_in_line,
-                    left: shift + glyph.position.x,
-                    right: shift + right,
+                    left: shift + glyph.position.x.min(end_x),
+                    right: shift + right.min(end_x),
                 });
             }
             from = to;

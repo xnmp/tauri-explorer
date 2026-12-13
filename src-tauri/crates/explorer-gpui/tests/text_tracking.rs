@@ -387,3 +387,139 @@ fn truncation_keeps_the_longest_prefix_that_fits_when_shaped() {
         "kerning let at least one room keep a glyph more"
     );
 }
+
+/// CSS hangs the space at a line's end: it never pushes the word before it
+/// down. Both at 140% (12px is 16.8, the body's tracking -0.196), from
+/// parity run 2026-12-13-093229 (PIX-1213b):
+///
+/// - Report Issue's footnote (PX6-N4, `report-field-focused`) in the
+///   WebView's 590px box (text x500, field edge x1089) ends its first line
+///   "2 MiB each and"; GPUI counted the space after "and" and moved it down.
+/// - AI Organize's description (PX5-N1, `placeholder-plugins-dialog`) in
+///   its 798.6px column (text x353, the switch at x1174 less the row's 16px
+///   gap) ends its first line "filename, candidate".
+#[test]
+fn a_space_at_a_lines_end_hangs_as_in_css() {
+    let ts = text_system();
+    let (size, spacing) = (16.8, -0.196);
+    let cases = [
+        (
+            "PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.",
+            590.,
+            "3 MiB",
+        ),
+        (
+            "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to Gemini only when you invoke the action.",
+            798.6,
+            "folder",
+        ),
+    ];
+    for (text, room, second) in cases {
+        // The box sits between the first line with and without its space.
+        let head = text.find(&format!(" {second}")).unwrap();
+        assert!(width(&ts, &text[..head], size, spacing) < room);
+        assert!(width(&ts, &text[..head + 1], size, spacing) > room);
+        let lines = ts
+            .shape_text_with_spacing(
+                SharedString::from(text),
+                px(size),
+                &[run(text.len())],
+                Some(px(room)),
+                None,
+                px(spacing),
+            )
+            .unwrap();
+        let line = &lines[0];
+        let first = line.wrap_boundaries()[0];
+        let glyph = line.unwrapped_layout.runs[first.run_ix].glyphs[first.glyph_ix].index;
+        assert!(
+            text[glyph..].starts_with(second),
+            "the second line starts at {:?}",
+            &text[glyph..]
+        );
+    }
+}
+
+/// F5: the hanging space takes no part in a row's alignment or decoration.
+/// Centred text in a box that the first row fits only without its trailing
+/// space (as CSS's `text-align: center` hangs that space past the row) is
+/// painted inside its box: the row's underline starts and ends within it.
+#[test]
+fn a_centred_wrapped_row_stays_inside_its_box() {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        div, prelude::*, Context, HighlightStyle, StyledText, TestAppContext, UnderlineStyle,
+        Window,
+    };
+    struct Centred {
+        room: f32,
+    }
+    impl Render for Centred {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let underline = HighlightStyle {
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            div().pl(px(LEFT)).child(
+                div()
+                    .w(px(self.room))
+                    .font_family("Inter")
+                    .text_size(px(SIZE))
+                    .text_center()
+                    .child(StyledText::new(FOX).with_highlights([(0..FOX.len(), underline)])),
+            )
+        }
+    }
+    const LEFT: f32 = 20.;
+    const SIZE: f32 = 16.;
+    let ts = text_system();
+    let head = "The quick brown fox";
+    let (bare, spaced) = (
+        width(&ts, head, SIZE, 0.),
+        width(&ts, &format!("{head} "), SIZE, 0.),
+    );
+    let room = (bare + spaced) / 2.;
+    let platform = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+        "Inter",
+    ));
+    let cx = &mut TestAppContext::build_with_text_system(
+        gpui_kit::TestDispatcher::new(0),
+        None,
+        platform,
+    );
+    cx.text_system()
+        .add_fonts(vec![std::borrow::Cow::Borrowed(INTER)])
+        .unwrap();
+    let (_, vcx) = cx.add_window_view(|_, _| Centred { room });
+    let (underlines, scale) = vcx.update(|w, cx| {
+        w.render_frame(cx);
+        (w.painted_underlines(), w.scale_factor())
+    });
+    let rows: Vec<(f32, f32)> = underlines
+        .iter()
+        .map(|u| {
+            let b = u.bounds;
+            (
+                b.origin.x.0 / scale,
+                (b.origin.x.0 + b.size.width.0) / scale,
+            )
+        })
+        .collect();
+    assert!(rows.len() >= 2, "the text wraps: {rows:?}");
+    let (left, right) = rows[0];
+    assert!(
+        left >= LEFT - 0.01 && right <= LEFT + room + 0.01,
+        "the first row {left}..{right} lies in its box {LEFT}..{}",
+        LEFT + room
+    );
+    // Centred on what it draws, the space left out (to the device pixel
+    // the underline snaps to).
+    assert!(
+        ((left - LEFT) - (LEFT + room - right)).abs() < 0.5,
+        "the row {left}..{right} is centred in {LEFT}..{}",
+        LEFT + room
+    );
+}

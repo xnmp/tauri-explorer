@@ -5,10 +5,14 @@
 //! restore rule (`state/row-focus-ring.ts`): restore-type row focus (a new
 //! tab's or split's first load) keeps the ring state the last focused row
 //! had. What that adds up to, as the parity captures show it
-//! (`scripts/parity`, 2026-12-07):
+//! (`scripts/parity`, 2026-12-07, and since the harness holds a keyboard
+//! on the seat, 2026-12-11):
 //!
-//! - A fresh window has no ring: its first row focus is script focus with no
-//!   keyboard interaction yet (every scene without input, e.g. `miller`).
+//! - A fresh window has the ring: WebKit makes script focus `:focus-visible`
+//!   unless the last focus came from a click, and its first row focus is
+//!   script focus before any click (`miller`, PIX-1213b). The 2026-12-07
+//!   captures showed none only because the cage then had no keyboard, so
+//!   the page never held focus and `:focus` itself failed.
 //! - Moving the cursor from the keyboard (arrows, Home/End, pages,
 //!   type-ahead) shows it (`preview-*`: type-ahead, then the ring).
 //! - A pointer press hides it (#1351).
@@ -20,7 +24,7 @@
 //!   (`main-list`, `main-tiles`, `peek-list`: type-ahead, List View, then
 //!   Peek into Folder from the palette, all without a ring).
 //! - A new tab's or split's first focus is a restore: it keeps the ring as
-//!   it was (`tabs-3`: Ctrl+T twice after start-up, no ring).
+//!   it was (`tabs-3`: Ctrl+T twice after start-up keeps the load's ring).
 //! - Opening a folder or committing a rename focuses a row by script, as
 //!   navigation does in the WebView (`ExplorerPane.svelte` keeps the
 //!   browser's heuristic there): the ring follows the last input.
@@ -33,7 +37,9 @@
 /// [`shown`]: RowFocusRing::shown
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RowFocusRing {
-    /// The last input was a key press (the browser's modality).
+    /// No pointer press since the last key press, or none at all (the
+    /// browser's modality: WebKit's script focus is visible unless the last
+    /// focus came from a click).
     keyboard: bool,
     /// The focused row matches `:focus-visible`.
     visible: bool,
@@ -46,11 +52,12 @@ pub struct RowFocusRing {
 }
 
 impl Default for RowFocusRing {
-    /// A fresh window: a row focused by script, no ring.
+    /// A fresh window: a row focused by script before any click, so with
+    /// the ring.
     fn default() -> Self {
         Self {
-            keyboard: false,
-            visible: false,
+            keyboard: true,
+            visible: true,
             row_focused: true,
             click_start: false,
         }
@@ -187,14 +194,16 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_window_shows_no_ring_until_the_keyboard_moves_the_cursor() {
-        assert!(!start().shown());
-        assert!(start().key_press().keyboard_move().shown());
+    fn a_fresh_window_shows_the_ring_until_a_pointer_press() {
+        assert!(start().shown());
+        assert!(start().keyboard_modality());
+        assert!(!start().pointer_press().shown());
+        assert!(start().pointer_press().keyboard_move().shown());
     }
 
     #[test]
     fn keys_typed_elsewhere_show_it_once_focus_returns() {
-        let palette = start().key_press();
+        let palette = start().pointer_press().key_press();
         assert!(!palette.shown(), "the palette has focus, not the row");
         assert!(palette.focus_returned().shown());
     }
@@ -242,7 +251,8 @@ mod tests {
     #[test]
     fn a_restore_keeps_what_the_last_row_showed() {
         // `tabs-3`: Ctrl+T is a key press, but the new tab's row restores.
-        assert!(!start().key_press().shown());
+        assert!(!start().pointer_press().key_press().shown());
+        assert!(start().key_press().shown(), "the load's ring");
         assert!(start().keyboard_move().key_press().shown());
     }
 

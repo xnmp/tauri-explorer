@@ -4839,3 +4839,84 @@ fn a_paragraph_with_inline_code_places_its_runs_where_they_paint(cx: &mut TestAp
         "the code starts {gap}px past the link's painted end ({underline:?}, {code:?})"
     );
 }
+
+/// PS-11 / PIX-1213b: the docked text preview scrolls under the shell's
+/// bar, laid out beside it (`.preview-content { overflow: auto }`). Parity
+/// `preview-markdown` and `preview-code` (run 2026-12-13-093229, 140%): the
+/// WebView's bar sits at the pane's right edge and the content ends 34px
+/// (24 design px: 16 padding + the 8px gutter) inside it; GPUI drew no bar
+/// and ran the content to 22px (16 padding). A document that fits keeps
+/// the 16px and shows no bar.
+#[gpui_kit::test]
+fn the_docked_text_preview_scrolls_under_a_bar_beside_its_content(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let long: String = (0..80).map(|i| format!("Paragraph {i}.\n\n")).collect();
+    fs::write(
+        fx.root.join("zz-long.md"),
+        format!("---\ntitle: Parity notes\n---\n{long}"),
+    )
+    .unwrap();
+    fs::write(
+        fx.root.join("zz-short.md"),
+        "---\ntitle: Short\n---\nOne line.\n",
+    )
+    .unwrap();
+    fs::write(fx.root.join("zz-long.txt"), long.clone()).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    for zoom in [100f32, 140.] {
+        update_settings(cx, &fx, |s| s.zoom_level = f64::from(zoom));
+        let scale = zoom / 100.;
+        let context = format!("at {zoom}%");
+
+        select(cx, &fx, "zz-lo");
+        assert_eq!(selected_name(cx, &fx), ["zz-long.md"], "{context}");
+        settle(cx, &fx);
+        let doc = bounds(cx, &fx, "preview-document");
+        let panel = bounds(cx, &fx, "preview-properties");
+        let inset = f32::from(doc.right() - panel.right()) / scale;
+        assert!(
+            (inset - 24.).abs() <= 0.6,
+            "{context}: long Markdown ends 24px inside: {inset}"
+        );
+        let thumb = text_thumb(cx, &fx).unwrap_or_else(|| panic!("{context}: a thumb"));
+        assert!(
+            thumb.left() >= panel.right(),
+            "{context}: the bar is beside the content: {thumb:?} {panel:?}"
+        );
+        let surface = with_window(cx, &fx, |w, _| {
+            common::layout::collect(
+                w,
+                "docked Markdown",
+                &["preview-document"],
+                common::layout::Rect::of(doc),
+                common::layout::Axis::Y,
+                |id| {
+                    matches!(id, "preview-properties" | "preview-property")
+                        .then_some(common::layout::Role::Item)
+                },
+            )
+        });
+        common::layout::assert_clean(&surface, &context);
+
+        select(cx, &fx, "zz-s");
+        settle(cx, &fx);
+        let doc = bounds(cx, &fx, "preview-document");
+        let panel = bounds(cx, &fx, "preview-properties");
+        let inset = f32::from(doc.right() - panel.right()) / scale;
+        assert!(
+            (inset - 16.).abs() <= 0.6,
+            "{context}: a fitting document keeps 16px: {inset}"
+        );
+        assert!(
+            text_thumb(cx, &fx).is_none(),
+            "{context}: no bar when it fits"
+        );
+    }
+    // Plain text scrolls the same way.
+    select(cx, &fx, "zz-long.t");
+    settle(cx, &fx);
+    assert!(text_thumb(cx, &fx).is_some(), "long text: a thumb");
+}

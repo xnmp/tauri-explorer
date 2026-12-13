@@ -17,6 +17,8 @@
 //!    CSS `repeat(n, minmax(0, 1fr))` lays them out.
 //! 4. **Gutter**: nothing sits under a scrollbar that shows (the
 //!    `scrollbar-strip` that `ui::scrollbar` draws while its bar shows).
+//!    A box the bar is drawn inside of is the scroller's frame, as CSS's
+//!    `overflow: auto` box holds its own bar, not something under it.
 //! 5. **Text**: a label is laid out inside the item or part that owns it,
 //!    so it is wrapped or ellipsised, never painted past its cell.
 //! 6. **Image**: a picture (a thumbnail's bitmap) is painted inside the
@@ -171,6 +173,9 @@ pub struct Surface {
     pub sideways: bool,
     /// The strips of the scrollbars that show.
     pub bars: Vec<Rect>,
+    /// The ids of the boxes a bar is drawn inside of: its scrollers'
+    /// frames, which hold the bar rather than sit under it.
+    pub bar_owners: Vec<String>,
     pub nodes: Vec<Node>,
     pub texts: Vec<Text>,
     pub spans: Vec<Span>,
@@ -185,6 +190,7 @@ impl Surface {
             scroll,
             sideways: false,
             bars: Vec::new(),
+            bar_owners: Vec::new(),
             nodes: Vec::new(),
             texts: Vec::new(),
             spans: Vec::new(),
@@ -409,6 +415,9 @@ pub fn check(s: &Surface) -> Vec<Violation> {
     for bar in &s.bars {
         for &i in &boxes {
             let Some(v) = visible[i] else { continue };
+            if s.bar_owners.contains(&s.nodes[i].id) {
+                continue;
+            }
             if let Some(o) = v.intersect(bar) {
                 if o.width() > TOLERANCE && o.height() > TOLERANCE {
                     push(
@@ -697,11 +706,15 @@ pub fn collect(
         .collect();
     // Parents before children.
     els.sort_by_key(|(o, _)| o.path.len());
-    s.bars = scopes
+    let strips: Vec<Observed> = scopes
         .iter()
         .flat_map(|scope| observed(window, scope))
         .filter(|o| o.id() == "scrollbar-strip")
-        .map(|o| o.rect)
+        .collect();
+    s.bars = strips.iter().map(|o| o.rect).collect();
+    s.bar_owners = strips
+        .iter()
+        .flat_map(|o| o.path.iter().filter(|p| classify(p).is_some()).cloned())
         .collect();
     let mut index: std::collections::HashMap<Vec<String>, usize> = Default::default();
     for (o, role) in els {
@@ -807,6 +820,7 @@ pub fn pane_surface(window: &Window, pane: &PaneView, cx: &App) -> Surface {
         let columns = collect(window, "miller", &[&miller], m, Axis::Y, pane_role);
         let base = s.nodes.len();
         s.bars.extend(columns.bars);
+        s.bar_owners.extend(columns.bar_owners);
         for n in columns.nodes {
             s.nodes.push(Node {
                 parent: n.parent.map(|p| p + base),

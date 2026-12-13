@@ -102,7 +102,8 @@ pub(super) fn visit(
 
     // Whole paragraphs need only the existing wrap boundaries, even for bidi text.
     let mut base = 0;
-    for line in lines {
+    let text = layout.text();
+    for (line, line_text) in lines.iter().zip(text.split('\n')) {
         if base >= limit {
             break;
         }
@@ -113,7 +114,10 @@ pub(super) fn visit(
             let start = row
                 .checked_sub(1)
                 .map_or(Pixels::ZERO, |prev| x(&breaks[prev]));
-            let width = breaks.get(row).map_or(shaped.width, x) - start;
+            let width = breaks
+                .get(row)
+                .map_or(shaped.width, |b| shaped.content_end(line_text, b))
+                - start;
             let left = aligned_row_left(align, bounds.size.width, width);
             emit(base + row, left, left + width);
         }

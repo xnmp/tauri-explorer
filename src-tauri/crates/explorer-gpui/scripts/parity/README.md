@@ -74,10 +74,13 @@ used to shrink the report images when present. Linux only.
    run (exit 3) unless it is in its own namespace with a tmpfs `/tmp` and
    only the jail's mounts. GPUI renders through lavapipe; WebKitGTK runs
    with the DMA-BUF renderer off.
-4. Input: once the app has mapped, `parityctl hold` keeps one virtual
+4. Input: from before the app launches, `parityctl hold` keeps one virtual
    keyboard and one virtual pointer on the seat until the app is killed
    (TILES-R1; it carries the app's launch token and is killed by PID with
-   it). The cage has no devices of its own, so before this each one-shot
+   it). The window thus has keyboard focus as it maps, as in a real
+   session: with the keyboard arriving only after the WebView's load-time
+   row focus, that row matched `:focus` late and its new tab restored no
+   ring (PIX-1213b). The cage has no devices of its own, so before this each one-shot
    `wtype` or `parityctl pointer` was the seat's only keyboard or pointer:
    when it exited, wlroots sent `wl_keyboard.leave` / `wl_pointer.leave`,
    GPUI's window went inactive (no caret, TXT-R5) and dropped motion until

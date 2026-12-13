@@ -846,6 +846,25 @@ fn the_thumb_widens_while_the_pointer_is_over_the_scroller(cx: &mut TestAppConte
     assert!(bar.contains(&thumb));
     hover(cx, thumb);
     assert_eq!(thumb_width(cx, spec.hover_color), Some(spec.hover_width));
+    // PIX-1213b: the pointer leaving the window from over the scroller (no
+    // move follows) ends `:hover`, as the WebView's does: the resting thumb.
+    hover(cx, row.center());
+    assert_eq!(
+        thumb_width(cx, spec.scroller_color),
+        Some(spec.scroller_width)
+    );
+    mouse(
+        cx,
+        &fx,
+        gpui_kit::MouseExitEvent {
+            position: row.center(),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input(),
+    );
+    assert_eq!(thumb_width(cx, spec.rest_color), Some(spec.rest_width));
+    assert_eq!(thumb_width(cx, spec.scroller_color), None);
 }
 
 /// `::-webkit-scrollbar` reserves its gutter: with the list overflowing,

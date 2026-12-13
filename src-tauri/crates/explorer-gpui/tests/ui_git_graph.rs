@@ -3380,6 +3380,22 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
     let m = common::paint::f32_bounds(message);
     let box_fill = paint_at(cx, &fx, Point::new(m.origin.x + 3., m.center().y)).unwrap();
     assert!(common::paint::same(box_fill, background), "{box_fill:?}");
+    // PIX-1213b: the empty box's placeholder starts on the first row, inside
+    // the 1px border and 6px 8px padding (parity `git-graph-uncommitted`,
+    // run 2026-12-13-093229: its glyphs 12px under the border at 140%,
+    // GPUI's 21px, centred).
+    let input = g
+        .read_with(cx, |g, _| g.commit_message_input())
+        .expect("commit textarea");
+    let row = cx.read(|cx| input.read(cx).row_bounds(0).expect("the placeholder row"));
+    assert!(
+        (row.top() - message.top() - px(7.)).abs() < px(0.6),
+        "the placeholder's row starts at the top padding: {row:?} in {message:?}"
+    );
+    assert!(
+        (row.size.height - px(17.)).abs() < px(0.6),
+        "Inter 14px's normal 17px line: {row:?}"
+    );
     let grip = bounds_of(cx, &fx, "graph-commit-grip");
     assert!(
         grip.right() <= message.right() && grip.bottom() <= message.bottom(),

@@ -144,7 +144,10 @@ pub fn with_horizontal<H: ScrollbarHandle + Clone>(
 /// overflows, it is discarded and `guttered` (the same scroller leaving
 /// room for the bar) is laid out in its box instead, as a browser lays an
 /// auto scroller out twice. The overflow read is this frame's own, so the
-/// first frame already shows the settled gutter (USER-5b).
+/// first frame already shows the settled gutter (USER-5b). A scroller that
+/// overflowed last frame tries `guttered` first, so an unchanged one is
+/// laid out once; if that fits, `plain`, whose wider content is no taller,
+/// fits too and is laid out instead.
 pub fn auto_gutter(
     handle: &ScrollHandle,
     plain: impl IntoElement,
@@ -154,6 +157,7 @@ pub fn auto_gutter(
         handle: handle.clone(),
         plain: Some(plain.into_any_element()),
         guttered: Some(guttered.into_any_element()),
+        guttered_first: false,
     }
 }
 
@@ -161,6 +165,19 @@ pub struct AutoGutter {
     handle: ScrollHandle,
     plain: Option<AnyElement>,
     guttered: Option<AnyElement>,
+    guttered_first: bool,
+}
+
+impl AutoGutter {
+    /// The build laid out first, and the other.
+    fn builds(&mut self) -> (Option<AnyElement>, Option<AnyElement>) {
+        let (plain, guttered) = (self.plain.take(), self.guttered.take());
+        if self.guttered_first {
+            (guttered, plain)
+        } else {
+            (plain, guttered)
+        }
+    }
 }
 
 impl Element for AutoGutter {
@@ -182,8 +199,14 @@ impl Element for AutoGutter {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let plain = self.plain.as_mut().expect("laid out once");
-        (plain.request_layout(window, cx), ())
+        self.guttered_first = shows(&self.handle, true);
+        let first = if self.guttered_first {
+            &mut self.guttered
+        } else {
+            &mut self.plain
+        };
+        let first = first.as_mut().expect("laid out once");
+        (first.request_layout(window, cx), ())
     }
 
     fn prepaint(
@@ -195,28 +218,32 @@ impl Element for AutoGutter {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        let mut plain = self.plain.take()?;
-        let fits = window.transact(|window| {
-            plain.prepaint(window, cx);
-            if shows(&self.handle, true) {
-                Err(())
-            } else {
+        // The first build stays if it is the one this frame's overflow
+        // asks for.
+        let guttered_first = self.guttered_first;
+        let (first, second) = self.builds();
+        let mut first = first?;
+        let kept = window.transact(|window| {
+            first.prepaint(window, cx);
+            if shows(&self.handle, true) == guttered_first {
                 Ok(())
+            } else {
+                Err(())
             }
         });
-        if fits.is_ok() {
-            return Some(plain);
+        if kept.is_ok() {
+            return Some(first);
         }
-        // The guttered scroller in the box layout gave the plain one.
-        let mut guttered = div()
+        // The other build in the box layout gave the first.
+        let mut other = div()
             .flex()
             .flex_col()
             .w(bounds.size.width)
             .h(bounds.size.height)
-            .children(self.guttered.take())
+            .children(second)
             .into_any_element();
-        guttered.prepaint_as_root(bounds.origin, bounds.size.map(Into::into), window, cx);
-        Some(guttered)
+        other.prepaint_as_root(bounds.origin, bounds.size.map(Into::into), window, cx);
+        Some(other)
     }
 
     fn paint(

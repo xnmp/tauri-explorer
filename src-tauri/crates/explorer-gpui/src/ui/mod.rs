@@ -486,6 +486,40 @@ pub fn open_workspace_window(
     }
 }
 
+/// Opens a file picker window for `request` (`FilePicker.svelte`; the
+/// WebView's `pick_file` and portal windows: 900x560, centred, over
+/// `parent` when given) in its folder, else home. The receiver gets the
+/// one answer: the chosen wire paths, or `None` when the picker is
+/// cancelled, closed or could not open. Refused while eight are open.
+pub fn open_file_picker(
+    request: crate::domain::file_picker::PickerRequest,
+    parent: Option<Bounds<Pixels>>,
+    cx: &mut App,
+) -> Result<futures::channel::oneshot::Receiver<crate::ui::workspace::PickerAnswer>, String> {
+    // `pick_file`'s `MAX_PENDING_PICKERS`.
+    if AppState::get(cx).open_pickers >= 8 {
+        return Err("Too many file pickers are open".into());
+    }
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let start = request
+        .folder
+        .clone()
+        .unwrap_or_else(|| AppState::get(cx).home.clone());
+    let picker_size = size(px(900.), px(560.));
+    let mut opts = window_options(cx);
+    opts.window_bounds = Some(WindowBounds::Windowed(match parent {
+        Some(parent) => Bounds::centered_at(parent.center(), picker_size),
+        None => Bounds::centered(None, picker_size, cx),
+    }));
+    if let Err(e) = open_window(opts, cx, move |window, cx| {
+        cx.new(|cx| WorkspaceView::file_picker_window(start, request, tx, window, cx))
+    }) {
+        // The sender went with the closure: the receiver reads a cancel.
+        log::warn!("file picker could not open: {e}");
+    }
+    Ok(rx)
+}
+
 /// Transfers `tab_index` from `source` to the explorer window `target_client`
 /// (#2007): the target adopts the tab, then the source removes it. Returns
 /// `true` iff the target adopted it; otherwise `source` keeps the tab
@@ -588,6 +622,8 @@ pub fn route_launch(request: crate::domain::launch_routing::LaunchRequest, cx: &
         let candidates: Vec<Candidate> = state
             .window_order
             .iter()
+            // A file picker is never in `window_order` (it is no part of
+            // the session), so it takes no launches.
             .filter(|id| state.workspaces.contains_key(id))
             .filter_map(|&id| {
                 let entry = state.windows.get(&id)?;
@@ -728,12 +764,6 @@ pub fn run(launch: Launch) {
             state.video_decoder =
                 std::sync::Arc::new(crate::model::video::ffmpeg::Ffmpeg::platform());
             state.audio_sink = std::sync::Arc::new(crate::model::video::speaker::Speaker);
-            #[cfg(target_os = "linux")]
-            {
-                state.save_dialog = crate::model::save_dialog::SaveDialog::Titled(
-                    std::sync::Arc::new(crate::model::save_dialog::FileChooser),
-                );
-            }
             state.recent_errors = report::app_errors();
             state.report_clipboard = report::app_clipboard();
             state.wallpaper = file_actions::app_wallpaper();

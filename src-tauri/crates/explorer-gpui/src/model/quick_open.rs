@@ -177,6 +177,35 @@ pub fn start(query: String, root: String) -> impl Future<Output = Result<Stream,
     }
 }
 
+/// A file picker's search (`PickerQuickOpen.svelte`: `fuzzySearch(query,
+/// root, 30, { extensions, directoriesOnly })`): one answer, filtered
+/// before its cap.
+pub fn picker_search(
+    query: String,
+    root: String,
+    extensions: Vec<String>,
+    directories_only: bool,
+) -> impl Future<Output = Result<Vec<BackendHit>, String>> {
+    // The platform takes the filter as the WebView sends it.
+    let filter = serde_json::from_value::<search::SearchFilter>(serde_json::json!({
+        "extensions": extensions,
+        "directoriesOnly": directories_only,
+    }))
+    .ok();
+    crate::model::platform::spawn(async move {
+        let found = search::fuzzy_search(query, root, 30, filter, &*COVERAGE).await;
+        found.map_err(|e| e.to_string()).map(|response| {
+            let hits = response.results.into_iter().map(|r| BackendHit {
+                is_dir: r.kind == "directory",
+                path: r.path,
+                name: r.name,
+                score: r.score,
+            });
+            hits.collect()
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

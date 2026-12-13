@@ -1,6 +1,6 @@
 id	source	heading	mechanism	triggers	class	status	severity	feature
 L:1000-tau-aperture-icns	lesson	Render every ICNS representation from the canonical artwork	Pillow ICNS generator enlarged 16px for retina entry	icon,blurry,retina,macOS	N/A-INFRA	-	-	macos
-L:1003-picker-source-navigation	lesson	Picker source window and keyboard ownership	Portal parent handle, type-ahead, modal focus restore, localStorage cache	picker,focus,wayland,type-ahead	N/A-WEBVIEW	-	-	linux-desktop-integration
+L:1003-picker-source-navigation	lesson	Picker source window and keyboard ownership	Portal parent handle, type-ahead, modal focus restore, localStorage cache	picker,focus,wayland,type-ahead	RULE	HONOURED-TESTED	-	linux-desktop-integration
 L:1006-tab-address-focus	lesson	#1006 — Launch address-bar focus replayed on tab activation	Launch URL param re-read on each component mount	address bar,focus,new tab,launch	RULE	HONOURED-TESTED	-	startup-session
 L:1007-quick-open-watch-cancellation	lesson	Quick Open watch cancellation and navigation (#1007)	Cancellation flag not passed to recursive watch admission	quick open,cancel,watch,stall	RULE	HONOURED-TESTED	-	quick-open
 L:1010-fullscreen-pdf-arrows	lesson	#1010: fullscreen PDF arrows select rendered pages	PdfPreview owns keys; fullscreen controller delegation	pdf,fullscreen,arrow keys,page	RULE	HONOURED-TESTED	-	preview

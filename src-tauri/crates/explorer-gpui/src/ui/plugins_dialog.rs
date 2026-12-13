@@ -192,32 +192,32 @@ impl PluginsView {
         self.act(work, None, cx);
     }
 
-    /// Install plugin…: a file picker, then the shared installer.
-    pub fn install(&mut self, cx: &mut Context<Self>) {
+    /// Install plugin…: the app's own file picker over package files
+    /// (`installed.ts`: `pick_file` with `extensions: ["teplugin"]`), then
+    /// the shared installer.
+    pub fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Install plugin package".into()),
-        });
+        let request = crate::domain::file_picker::PickerRequest {
+            title: "Install plugin package".into(),
+            extensions: vec!["teplugin".into()],
+            ..Default::default()
+        };
+        let picked = match crate::ui::open_file_picker(request, Some(window.bounds()), cx) {
+            Ok(picked) => picked,
+            Err(error) => {
+                self.error = Some(error);
+                return cx.notify();
+            }
+        };
         cx.spawn(async move |this, cx| {
-            let path = match picked.await {
-                Ok(Ok(Some(mut paths))) if !paths.is_empty() => paths.remove(0),
-                Ok(Ok(_)) => return,
-                Ok(Err(e)) => {
-                    this.update(cx, |this, cx| {
-                        this.error = Some(format!("Could not open plugin package picker: {e}"));
-                        cx.notify();
-                    })
-                    .ok();
-                    return;
+            if let Ok(Some(mut paths)) = picked.await {
+                if !paths.is_empty() {
+                    let path = crate::domain::wire::native(&paths.remove(0));
+                    this.update(cx, |this, cx| this.install_path(path, cx)).ok();
                 }
-                Err(_) => return,
-            };
-            this.update(cx, |this, cx| this.install_path(path, cx)).ok();
+            }
         })
         .detach();
     }
@@ -288,7 +288,7 @@ impl PluginsView {
             text_button("install-plugin", "Install plugin\u{2026}", tk)
                 .test_support()
                 .unavailable(busy, 0.5)
-                .on_click(cx.listener(|this, _, _, cx| this.install(cx))),
+                .on_click(cx.listener(|this, _, w, cx| this.install(w, cx))),
         )
         .into_any_element()];
         if let Some(e) = &self.error {

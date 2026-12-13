@@ -18,7 +18,6 @@
 //! unscaled pixels fullscreen.
 
 use std::cell::Cell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -195,13 +194,15 @@ enum Drag {
     Volume,
 }
 
-/// The Download dialog: `pick_file({ mode: "save", title: "Save a copy of
-/// video", filename })`, opening in the video's folder.
-pub fn save_request(directory: PathBuf, name: &str) -> crate::model::save_dialog::SaveRequest {
-    crate::model::save_dialog::SaveRequest {
-        title: "Save a copy of video",
-        directory,
+/// The Download dialog: the app's own picker, `pick_file({ mode: "save",
+/// title: "Save a copy of video", filename })`, in the video's folder.
+pub fn save_request(directory: String, name: &str) -> crate::domain::file_picker::PickerRequest {
+    crate::domain::file_picker::PickerRequest {
+        mode: crate::domain::file_picker::PickerMode::Save,
+        title: "Save a copy of video".into(),
+        folder: Some(directory),
         name: name.to_string(),
+        ..Default::default()
     }
 }
 
@@ -940,40 +941,31 @@ impl VideoPlayer {
         }));
     }
 
-    /// `saveVideoCopy`: a save dialog named after the file, then the
-    /// platform's copy.
+    /// `saveVideoCopy`: the picker named after the file, then the
+    /// platform's copy. Detached, as its promise outlives the component:
+    /// the player's next action (or the next file) never drops a save the
+    /// user asked for.
     fn download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_error = None;
-        let native = wire::native(&self.path);
-        let directory = native
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/"));
-        let chosen = crate::model::save_dialog::prompt(
-            &AppState::get(cx).save_dialog.clone(),
-            save_request(directory, &self.name),
-            window,
-            cx,
-        );
+        let directory = crate::domain::paths::parent(&self.path).unwrap_or_else(|| "/".into());
+        let request = save_request(directory, &self.name);
+        let chosen = match crate::ui::open_file_picker(request, Some(window.bounds()), cx) {
+            Ok(chosen) => chosen,
+            Err(error) => {
+                self.save_error = Some(format!("Cannot save copy: {error}"));
+                return cx.notify();
+            }
+        };
         let source = self.path.clone();
-        self.action_task = Some(cx.spawn(async move |this, cx| {
-            let destination = match chosen.await {
-                Ok(Some(destination)) => destination,
-                Ok(None) => return,
-                Err(error) => {
-                    this.update(cx, |this, cx| {
-                        this.save_error = Some(format!("Cannot save copy: {error}"));
-                        cx.notify();
-                    })
-                    .ok();
-                    return;
-                }
+        cx.spawn(async move |this, cx| {
+            let Ok(Some(mut chosen)) = chosen.await else {
+                return;
+            };
+            let Some(destination) = chosen.pop() else {
+                return;
             };
             let saved = crate::model::platform::spawn(
-                explorer_platform::files::video_info::save_file_copy(
-                    source,
-                    wire::to_wire(&destination),
-                ),
+                explorer_platform::files::video_info::save_file_copy(source, destination),
             )
             .await;
             if let Err(error) = saved {
@@ -983,7 +975,8 @@ impl VideoPlayer {
                 })
                 .ok();
             }
-        }));
+        })
+        .detach();
     }
 
     // ── Drawing ──────────────────────────────────────────────────────────

@@ -193,6 +193,8 @@ pub struct AppState {
     /// An entry drag in flight, as other windows may receive it
     /// (`ui::mutations::AppDrag`).
     pub(crate) app_drag: Option<crate::ui::mutations::AppDrag>,
+    /// File picker windows open now (`pick_file`'s pending pickers).
+    pub(crate) open_pickers: usize,
     /// Window id -> the lifetime that window's sessions follow.
     pub(crate) sessions: std::collections::HashMap<u64, explorer_platform::lifetime::Owner>,
     /// Platform mutations and blocking jobs in flight from this process,
@@ -325,9 +327,6 @@ pub struct AppState {
     /// The monotonic clock a silent video plays on (tests install
     /// `model::video::testing::ManualClock`).
     pub media_clock: Arc<dyn crate::model::video::MediaClock>,
-    /// The video copy's save dialog: GPUI's untitled one here (tests answer
-    /// it), the portal with its title in the app (`ui::run`).
-    pub save_dialog: crate::model::save_dialog::SaveDialog,
     /// The wall clock at the executor instant it was read: job times are
     /// epoch milliseconds that follow the executor's clock (tests advance it).
     pub(crate) clock_base: std::cell::Cell<Option<(u64, std::time::Instant)>>,
@@ -579,6 +578,7 @@ impl AppState {
             mutations: crate::model::mutations::Mutations::new(runtime),
             sessions: Default::default(),
             app_drag: None,
+            open_pickers: 0,
             report: Default::default(),
             report_draft_file: None,
             report_writer: Default::default(),
@@ -643,7 +643,6 @@ impl AppState {
             video_decoder: Arc::new(crate::model::video::NoDecoder),
             audio_sink: Arc::new(crate::model::video::NoSpeaker),
             media_clock: Arc::new(crate::model::video::Monotonic::default()),
-            save_dialog: crate::model::save_dialog::SaveDialog::Gpui,
             clock_base: Default::default(),
         }
     }

@@ -1188,6 +1188,49 @@ fn the_card_is_capped_at_480_and_its_controls_take_the_webviews_sizes(cx: &mut T
 /// edge, and the header is the title's 27px line (`h2 { font-size: 18px }`
 /// on the page's 1.5; the button's `normal` line is 26.6px). GPUI kept the
 /// UA padding: the glyph 6px in (9px at 140%) and the header 39px at 140%.
+/// PIX-2(h) (`UserReportDialog.svelte`): "Add images and videos" is a
+/// `<label class="btn secondary compact file-picker">`, so it takes the
+/// page's 1.5 line (`label { font-size: 13px }` loses to `.compact`'s 12px:
+/// an 18px line), not a `<button>`'s normal one: 6px padding round 18px
+/// and its 1px borders, 44px at 140% where "Attach from clipboard" is 38
+/// (parity report-field-focused: 764-807 and 715-752). As a button-tall
+/// box it made the heading row 7px shorter and the footnote 10px higher.
+#[gpui_kit::test]
+fn add_images_is_a_label_as_tall_as_the_webviews(cx: &mut TestAppContext) {
+    for zoom in [100f32, 140.] {
+        let fx = fixture_with(
+            cx,
+            Options {
+                window: (1600., 1000.),
+                ..Default::default()
+            },
+        );
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        open(cx, &fx);
+        let z = zoom / 100.;
+        let (add, attach) = cx
+            .update_window(fx.handle, |_, w, cx| {
+                w.render_frame(cx);
+                (
+                    w.find("report-add-files").bounds(),
+                    w.find("report-attach-clipboard").bounds(),
+                )
+            })
+            .unwrap();
+        let add_h = f32::from(add.size.height);
+        assert!(
+            (add_h - (2. + 30. * z)).abs() <= 0.75,
+            "{zoom}%: Add images {add_h}px, WebView {}",
+            2. + 30. * z
+        );
+        assert!(
+            add.top() - attach.bottom() >= px(8. * z - 0.75),
+            "{zoom}%: the 8px gap between the stacked buttons"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn the_close_glyph_ends_at_the_cards_padding_edge(cx: &mut TestAppContext) {
     use common::layout::Rect;

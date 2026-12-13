@@ -1030,6 +1030,11 @@ impl Render for ReportView {
                                         &tk,
                                     )
                                     .test_support()
+                                    // A `<label class="btn compact">`: the
+                                    // page's 1.5 line, not a button's, in its
+                                    // 1px borders and 6px padding, zoomed
+                                    // unrounded as WebKit's (PIX-2(h)).
+                                    .h(px(2. + (12. + 12. * LINE) * tk.scale))
                                     .child("Add images and videos".test_text("Add images and videos"))
                                     .when(!submitting, |b| {
                                         b.on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))

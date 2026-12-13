@@ -1476,3 +1476,95 @@ fn a_legacy_settings_file_still_shows_the_git_tab_icon(cx: &mut TestAppContext) 
     assert!(!exists(cx, &fx, "tab-icon-git"), "the user's own opt-out");
     assert_eq!(texts_in(cx, &fx, "tab-strip"), ["sub"]);
 }
+
+// ── Fix-history rules (batch SCAR2) ────────────────────────────────────────
+
+/// The prompt the empty message box shows (its placeholder).
+fn message_prompt(cx: &mut TestAppContext, fx: &Fixture) -> String {
+    fx.ws.read_with(cx, |ws, cx| {
+        let panel = ws.active_pane().read(cx).scm_panel(cx).expect("panel");
+        let panel = panel.read(cx);
+        let input = panel.message_input().read(cx);
+        input.presentation().placeholder().to_string()
+    })
+}
+
+fn commit_count(root: &Path) -> String {
+    git(root, &["rev-list", "--count", "HEAD"])
+}
+
+/// A:038: the empty message box says how to amend, where the user is
+/// about to act; Ctrl+Enter with no message then amends the previous
+/// commit with what is staged, and the Amend toggle changes the prompt.
+#[gpui_kit::test]
+fn the_message_prompt_offers_amend_and_ctrl_enter_amends(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_scm(cx, &fx);
+    assert_eq!(
+        message_prompt(cx, &fx),
+        "Message (Enter to commit, Ctrl+Enter to amend)"
+    );
+    click(cx, &fx, "scm-stage-changes-tracked.txt");
+    let id = message_input_id(cx, &fx);
+    click(cx, &fx, id);
+    press(cx, &fx, "ctrl-enter");
+    assert_eq!(commit_count(&fx.root), "1\n", "no new commit");
+    assert_eq!(git(&fx.root, &["log", "-1", "--format=%s"]), "init\n");
+    assert_eq!(git(&fx.root, &["show", "HEAD:tracked.txt"]), "v2 edited\n");
+    click(cx, &fx, "scm-amend");
+    assert_eq!(message_prompt(cx, &fx), "Amend commit message (optional)");
+}
+
+/// `97e3383cc`: one commit at a time: Enter pressed again while a commit
+/// is still running makes no second commit and reports no failure.
+#[gpui_kit::test]
+fn a_second_enter_while_committing_makes_no_second_commit(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_scm(cx, &fx);
+    click(cx, &fx, "scm-stage-changes-tracked.txt");
+    type_message(cx, &fx, "once");
+    // Both presses land before the first commit runs.
+    cx.simulate_keystrokes(fx.handle, "enter enter");
+    settle(cx, &fx);
+    assert_eq!(commit_count(&fx.root), "2\n", "exactly one new commit");
+    assert_eq!(git(&fx.root, &["log", "-1", "--format=%s"]), "once\n");
+    assert_eq!(
+        texts_in(cx, &fx, "scm-commit-error"),
+        Vec::<String>::new(),
+        "and no failure shown"
+    );
+}
+
+/// `a51964d28`: Enter in the commit message commits and nothing else: the
+/// file list's selection is not opened (the panel sits outside the list's
+/// keys).
+#[gpui_kit::test]
+fn enter_in_the_message_box_never_opens_the_lists_selection(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_scm(cx, &fx);
+    click(cx, &fx, format!("entry-{}", s(&fx.root.join("sub"))));
+    let selected = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane()
+            .read(cx)
+            .state
+            .selection
+            .cursor()
+            .map(str::to_string)
+    });
+    assert_eq!(
+        selected,
+        Some(s(&fx.root.join("sub"))),
+        "the folder is selected"
+    );
+    click(cx, &fx, "scm-stage-changes-tracked.txt");
+    type_message(cx, &fx, "only commit");
+    press(cx, &fx, "enter");
+    assert_eq!(
+        git(&fx.root, &["log", "-1", "--format=%s"]),
+        "only commit\n"
+    );
+    let path = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    assert_eq!(path, s(&fx.root), "the selected folder was not opened");
+}

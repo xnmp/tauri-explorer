@@ -8168,3 +8168,285 @@ fn a_scroll_during_the_split_glide_puts_entries_in_their_places(cx: &mut TestApp
         "in place from the scroll on"
     );
 }
+
+// ── Fix-history rules (batch SCAR2) ────────────────────────────────────────
+
+/// `c44d33e22`: Quick Open walks from the active pane's folder, not from
+/// home, so what sits under the folder being browsed is always found.
+#[gpui_kit::test]
+fn quick_open_walks_from_the_panes_folder_not_home(cx: &mut TestAppContext) {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let home = s(&fs::canonicalize(elsewhere.path()).unwrap());
+    let fx = fixture_with(cx, move |state| state.home = home);
+    cx.executor().allow_parking();
+    fs::create_dir_all(fx.root.join("alpha/deep")).unwrap();
+    fs::write(fx.root.join("alpha/deep/needle-cwd.txt"), "x").unwrap();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "needle-cwd");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| !quick_open_searching(cx, fx));
+    assert_eq!(quick_open_labels(cx, &fx), ["needle-cwd.txt"]);
+}
+
+/// L:1593: a folder written without pause (build output, a download)
+/// still refreshes: the first pending change fixes the rescan's deadline,
+/// so a stream of changes cannot hold it off for as long as it lasts.
+#[gpui_kit::test]
+fn a_folder_written_continuously_still_refreshes(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("growing.log"), "x").unwrap();
+    // A change every 100 ms, for longer than the debounce many times over.
+    for _ in 0..10 {
+        fx.watcher.changed(&fx.root);
+        cx.executor().advance_clock(Duration::from_millis(100));
+        settle(cx, &fx);
+    }
+    assert!(
+        names(cx, &fx).contains(&"growing.log".to_string()),
+        "listed while the writes go on: {:?}",
+        names(cx, &fx)
+    );
+}
+
+/// `1b8c576d0`: a refresh keeps the rows on screen until the new listing
+/// lands; it never blanks the list or shows "Loading..." over it.
+#[gpui_kit::test]
+fn a_refresh_keeps_the_rows_until_the_new_listing_lands(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.global_mut::<AppState>().listing_latency = Duration::from_millis(1000));
+    fs::write(fx.root.join("fresh.txt"), "x").unwrap();
+    keys(cx, &fx, "f5");
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx, &fx);
+    assert!(pane(cx, &fx, |st| st.is_loading()), "the read is in flight");
+    assert!(
+        drawn(cx, &fx, entry_id(&fx.root.join("notes.txt"))),
+        "the old rows stay drawn"
+    );
+    assert!(
+        !all_texts(cx, &fx).iter().any(|t| t == "Loading..."),
+        "no loading message over them"
+    );
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"fresh.txt".to_string()));
+}
+
+/// R:state-07: a folder's refresh cadence is its own. After a watcher
+/// rescan of the folder just left, the new folder's first change is
+/// listed after the debounce, not held for the old folder's minimum
+/// interval.
+#[gpui_kit::test]
+fn a_new_folders_first_change_is_not_held_by_the_last_folders_cadence(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("one.log"), "x").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).contains(&"one.log".to_string()));
+    let alpha = fx.root.join("alpha");
+    let target = s(&alpha);
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&target, cx))
+    });
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&alpha));
+    fs::write(alpha.join("two.log"), "x").unwrap();
+    fx.watcher.changed(&alpha);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(names(cx, &fx), ["two.log"]);
+}
+
+/// A:046, `3c3860740`: a tab that is not shown keeps following its folder.
+/// An outside change there is listed while another tab is shown, and a
+/// paste in the shown tab that moves a file cut in the hidden one drops it
+/// from the hidden tab's listing (and its cut mark with it).
+#[gpui_kit::test]
+fn a_tab_in_the_background_follows_its_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let first = fx
+        .ws
+        .read_with(cx, |ws, _| ws.workspace().active_tab().panes()[0]);
+    let hidden_names = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            let st = &ws.pane(first).expect("the first tab's pane").read(cx).state;
+            (0..st.len())
+                .map(|i| explorer_gpui::domain::paths::basename(&st.path_at(i)).to_string())
+                .collect::<Vec<_>>()
+        })
+    };
+    select(cx, &fx, "n");
+    keys(cx, &fx, "ctrl-x");
+    assert!(is_cut(cx, &fx.root.join("notes.txt")));
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), 2);
+    let alpha = s(&fx.root.join("alpha"));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&alpha, cx))
+    });
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), alpha);
+
+    fs::write(fx.root.join("outside.log"), "x").unwrap();
+    assert_eq!(
+        fx.watcher.changed(&fx.root),
+        1,
+        "the hidden tab still watches its folder"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert!(
+        hidden_names(cx).contains(&"outside.log".to_string()),
+        "{:?}",
+        hidden_names(cx)
+    );
+
+    keys(cx, &fx, "ctrl-v");
+    assert!(fx.root.join("alpha/notes.txt").is_file());
+    assert!(
+        !hidden_names(cx).contains(&"notes.txt".to_string()),
+        "the hidden tab re-read its folder: {:?}",
+        hidden_names(cx)
+    );
+    assert!(!is_cut(cx, &fx.root.join("notes.txt")));
+}
+
+/// A:146: the file menu opens for the right-clicked row in every view,
+/// and a second right-click on another row opens it again for that row
+/// (its Copy Path copies that row's path).
+#[gpui_kit::test]
+fn the_context_menu_opens_for_the_right_clicked_row_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        for name in ["notes.txt", "zeta.md"] {
+            // Open, Open with…, ─, Cut, Copy, Copy Path
+            menu_item(cx, &fx, name, 5);
+            settle(cx, &fx);
+            let text = cx.read_from_clipboard().and_then(|c| c.text());
+            assert_eq!(
+                text.as_deref(),
+                Some(s(&fx.root.join(name)).as_str()),
+                "{view:?}: {name}"
+            );
+            assert!(!menu_open(cx, &fx), "{view:?}: the menu closed");
+        }
+    }
+}
+
+/// A:210, `0feffaecc`: a large folder draws only the rows in view, in
+/// every view (the Details grid once drew every row, #469).
+#[gpui_kit::test]
+fn every_view_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let many = fx.root.join("many");
+    fs::create_dir(&many).unwrap();
+    for i in 0..3000 {
+        fs::write(many.join(format!("f{i:04}.txt")), "").unwrap();
+    }
+    let target = s(&many);
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&target, cx))
+    });
+    settle(cx, &fx);
+    assert_eq!(names(cx, &fx).len(), 3000);
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        let shown = with_window(cx, &fx, |w, _| {
+            (0..3000)
+                .filter(|i| {
+                    w.try_find(SharedString::from(entry_id(
+                        &many.join(format!("f{i:04}.txt")),
+                    )))
+                    .is_some()
+                })
+                .count()
+        });
+        assert!(shown > 0 && shown < 300, "{view:?} drew {shown} rows");
+    }
+}
+
+/// R:comp-03: pointer hover on a file row, a sidebar row and a tab is
+/// full strength on the frame the pointer arrives, never eased in.
+#[gpui_kit::test]
+fn hover_feedback_is_full_strength_on_its_first_frame(cx: &mut TestAppContext) {
+    use gpui_kit::InputEvent as _;
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-t");
+    let away = point(px(1100.), px(780.));
+    let move_to = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        with_window(cx, &fx, |w, cx| {
+            w.dispatch_event(
+                gpui_kit::MouseMoveEvent {
+                    position: at,
+                    pressed_button: None,
+                    modifiers: gpui_kit::Modifiers::default(),
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.render_frame(cx);
+        });
+    };
+    let targets: [(&str, ElementId); 3] = [
+        (
+            "file row",
+            SharedString::from(entry_id(&fx.root.join("notes.txt"))).into(),
+        ),
+        ("sidebar row", SharedString::from("side-Bookmarks-0").into()),
+        ("tab", ("tab", 0usize).into()),
+    ];
+    for (what, id) in targets {
+        move_to(cx, away);
+        settle(cx, &fx);
+        let b = find_bounds(cx, &fx, id);
+        let probe = (f32::from(b.left()) + 6., f32::from(b.center().y));
+        let rest = top_colour(cx, &fx, probe);
+        move_to(cx, point(px(probe.0), px(probe.1)));
+        let first = top_colour(cx, &fx, probe);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx, &fx);
+        let settled = top_colour(cx, &fx, probe);
+        assert_ne!(first, rest, "{what}: the hover shows on the first frame");
+        assert_eq!(first, settled, "{what}: at full strength at once");
+    }
+}
+
+/// A:052, `a44bdfc30`: an inserted or ejected drive shows in the sidebar
+/// when the platform reports the change, not at the next backstop poll.
+#[gpui_kit::test]
+fn a_drive_change_reaches_the_sidebar_without_waiting_for_the_poll(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let listed: Arc<Mutex<Vec<explorer_platform::files::drives::Drive>>> = Arc::default();
+    let source = listed.clone();
+    let changed = cx.update(|cx| {
+        ui::drives::follow(
+            cx,
+            || Duration::from_secs(3600),
+            move || {
+                let now = source.lock().unwrap().clone();
+                async move { Ok::<_, String>(now) }
+            },
+        )
+    });
+    settle(cx, &fx);
+    let usb = "side-Removable Drives-0".to_string();
+    assert!(!drawn(cx, &fx, usb.clone()));
+    *listed.lock().unwrap() = vec![removable(Some(&fx.root.join("alpha")))];
+    changed.unbounded_send(()).unwrap();
+    settle(cx, &fx);
+    assert!(drawn(cx, &fx, usb.clone()), "inserted");
+    listed.lock().unwrap().clear();
+    changed.unbounded_send(()).unwrap();
+    settle(cx, &fx);
+    assert!(!drawn(cx, &fx, usb.clone()), "ejected");
+}

@@ -21,24 +21,23 @@ pub fn extension(name: &str) -> String {
     }
 }
 
-const VIDEO: &[&str] = &[
-    "mp4", "mov", "mkv", "webm", "avi", "wmv", "flv", "m4v", "mpg", "mpeg",
-];
-const AUDIO: &[&str] = &[
-    "m4a", "mp3", "flac", "ogg", "opus", "aac", "wma", "m4b", "aiff", "alac",
-];
-const THUMBNAIL_IMAGES: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "bmp", "icns", "avif"];
+// The media and image sets are the thumbnail backend's own (L:1597): a
+// second copy here would drift, labelling a file the backend thumbnails
+// as an "EXT File".
+fn named(ext: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("f.{ext}"))
+}
 
 pub fn is_video(ext: &str) -> bool {
-    VIDEO.contains(&ext)
+    explorer_platform::thumbnails::is_supported_video(&named(ext))
 }
 
 pub fn is_audio(ext: &str) -> bool {
-    AUDIO.contains(&ext)
+    explorer_platform::thumbnails::is_supported_audio(&named(ext))
 }
 
 pub fn is_thumbnail_image(ext: &str) -> bool {
-    THUMBNAIL_IMAGES.contains(&ext)
+    explorer_platform::thumbnails::is_supported_image(&named(ext))
 }
 
 fn mapped_type(ext: &str) -> Option<&'static str> {
@@ -345,14 +344,10 @@ pub fn icon_color(name: &str, is_dir: bool) -> Option<&'static str> {
     }))
 }
 
-/// `THUMBNAIL_EXTENSIONS` (`file-types.ts`): raster images the thumbnail
-/// backend decodes (`isImageFile`).
-const THUMBNAIL_EXTENSIONS: [&str; 8] =
-    ["jpg", "jpeg", "png", "gif", "webp", "bmp", "icns", "avif"];
-
-/// `isImageFile` for a file name.
+/// `isImageFile` for a file name: a raster image the thumbnail backend
+/// decodes (`THUMBNAIL_EXTENSIONS`).
 pub fn is_image_name(name: &str) -> bool {
-    THUMBNAIL_EXTENSIONS.contains(&extension(name).as_str())
+    is_thumbnail_image(&extension(name))
 }
 
 pub fn icon_category(name: &str, is_dir: bool) -> IconCategory {
@@ -482,6 +477,39 @@ mod tests {
         assert_eq!(type_label("data.xyz", false), "XYZ File");
         assert_eq!(type_label(".bashrc", false), "File");
         assert_eq!(type_label("Makefile", false), "File");
+    }
+
+    /// L:1597, `57b78535b`: every extension the thumbnail backend makes a
+    /// media thumbnail for is labelled, coloured and categorised as media,
+    /// and every image it decodes counts as an image file.
+    #[test]
+    fn every_thumbnailed_media_extension_reads_as_media() {
+        use crate::domain::thumbnails;
+        let candidates = [
+            "mp4", "mov", "mkv", "webm", "avi", "wmv", "flv", "m4v", "mpg", "mpeg", "m4a", "mp3",
+            "flac", "ogg", "opus", "aac", "wma", "m4b", "aiff", "alac", "wav", "3gp", "ts", "jpg",
+            "jpeg", "png", "gif", "webp", "bmp", "icns", "avif", "svg", "txt",
+        ];
+        let mut media = 0;
+        for ext in candidates {
+            let name = format!("clip.{ext}");
+            if thumbnails::is_media(&name) {
+                media += 1;
+                let label = type_label(&name, false);
+                assert!(
+                    label.contains("Video") || label.contains("Audio") || label.contains("Movie"),
+                    "{ext}: {label}"
+                );
+                assert_ne!(icon_color(&name, false), Some("#6d6d6d"), "{ext}");
+                assert_eq!(icon_category(&name, false), IconCategory::Media, "{ext}");
+            }
+            assert_eq!(
+                is_image_name(&name),
+                thumbnails::is_thumbnailable(&name),
+                "{ext}"
+            );
+        }
+        assert!(media >= 20, "the backend's media set: {media}");
     }
 
     #[test]

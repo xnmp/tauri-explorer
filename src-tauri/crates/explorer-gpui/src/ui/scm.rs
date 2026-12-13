@@ -141,6 +141,8 @@ pub struct ScmPanel {
     filter: Entity<InputState>,
     _filter_sub: Subscription,
     load_task: Option<Task<()>>,
+    /// The commit in flight: another Enter meanwhile does nothing (`97e3383cc`).
+    commit_task: Option<Task<()>>,
     /// Held by the running mutation; the next one waits for it.
     ops: Rc<futures::lock::Mutex<()>>,
     scroll: ScrollHandle,
@@ -200,6 +202,7 @@ impl ScmPanel {
             filter,
             _filter_sub: filter_sub,
             load_task: None,
+            commit_task: None,
             ops: Rc::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -860,6 +863,9 @@ impl ScmPanel {
         ) else {
             return;
         };
+        if self.commit_task.is_some() {
+            return;
+        }
         let message = self.message.read(cx).value().to_string();
         let request = match commit_request(&summary, &message, self.state.amend, force_amend) {
             Ok(r) => r,
@@ -872,7 +878,7 @@ impl ScmPanel {
         self.state.commit_error = None;
         let ops = self.ops.clone();
         let background = cx.background_executor().clone();
-        cx.spawn_in(window, async move |this, cx| {
+        self.commit_task = Some(cx.spawn_in(window, async move |this, cx| {
             let _turn = ops.lock().await;
             let amend = request.amend;
             let op_root = root.clone();
@@ -902,12 +908,12 @@ impl ScmPanel {
                     }
                     Err(e) => this.state.commit_error = Some(e),
                 }
+                this.commit_task = None;
                 cx.emit(ScmEvent::RepoChanged);
                 this.refresh(cx);
             })
             .ok();
-        })
-        .detach();
+        }));
         cx.notify();
     }
 

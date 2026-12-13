@@ -6477,3 +6477,40 @@ fn the_context_menu_reveals_downward_and_drops_into_place(cx: &mut TestAppContex
     assert_eq!(end, settled, "in place");
     assert_eq!(clip, Some(whole), "the whole card shows");
 }
+
+/// #1746, `8b8cb3cd5` (`domain/word-boundary.ts`): Ctrl+Arrow and
+/// Ctrl+Backspace in the rename box stop at every punctuation character
+/// and at letter/digit changes, in the one-line box and Tiles' wrapping
+/// one alike. The kit's own word motion (Unicode word segmentation) took
+/// `notes_v2.txt` as one word.
+#[gpui_kit::test]
+fn rename_word_motion_stops_at_every_punctuation_character(cx: &mut TestAppContext) {
+    for view in [CommandId::ViewDetails, CommandId::ViewTiles] {
+        let fx = fixture_with(
+            cx,
+            |root| fs::write(root.join("notes_v2.txt"), "x").unwrap(),
+            (1100., 700.),
+            |_| {},
+        );
+        run(cx, &fx, view);
+        select_name(cx, &fx, "notes_v2.txt");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        let selection = |cx: &mut TestAppContext| p.read_with(cx, |p, cx| p.edit_selection(cx));
+        keys(cx, &fx, "end");
+        assert_eq!(selection(cx), Some(12..12), "{view:?}");
+        for stop in [9, 8, 7, 6] {
+            keys(cx, &fx, "ctrl-left");
+            assert_eq!(selection(cx), Some(stop..stop), "{view:?}: ctrl-left");
+        }
+        keys(cx, &fx, "ctrl-backspace");
+        assert_eq!(draft(cx, &p).as_deref(), Some("notesv2.txt"), "{view:?}");
+        assert_eq!(selection(cx), Some(5..5));
+        keys(cx, &fx, "ctrl-shift-right");
+        assert_eq!(selection(cx), Some(5..6), "{view:?}: shift extends");
+        keys(cx, &fx, "ctrl-right");
+        assert_eq!(selection(cx), Some(7..7), "{view:?}: past the digit");
+        keys(cx, &fx, "ctrl-delete");
+        assert_eq!(draft(cx, &p).as_deref(), Some("notesv2txt"), "{view:?}");
+    }
+}

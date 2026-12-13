@@ -1870,3 +1870,40 @@ fn a_tree_folders_stage_and_unstage_take_every_file_under_it(cx: &mut TestAppCon
     assert_eq!(staged(&fx.root), Vec::<String>::new());
     assert!(has_row(cx, &fx, "changes", "src/lib/util.ts"));
 }
+
+/// L:1099: the preview's diff actions belong to the pane that opened them,
+/// so a dialog that blocks that pane blocks them too: with Remove's
+/// confirmation open, a press on the diff's Stage stages nothing. Once
+/// the dialog is gone the same press stages.
+#[gpui_kit::test]
+fn an_open_dialog_blocks_the_diffs_actions(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    click(cx, &fx, "scm-row-untracked-notes.txt");
+    let stage = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.find("diff-stage").bounds().center()
+        })
+        .unwrap();
+    click(cx, &fx, "diff-discard");
+    assert!(has_dialog(cx, &fx));
+    cx.update_window(fx.handle, |_, w, cx| w.drag(stage, stage, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        !has_row(cx, &fx, "staged", "notes.txt"),
+        "the dialog's backdrop takes the press"
+    );
+    assert!(fx.root.join("notes.txt").exists());
+    if has_dialog(cx, &fx) {
+        keys(cx, &fx, "escape");
+    }
+    assert!(!has_dialog(cx, &fx));
+    cx.update_window(fx.handle, |_, w, cx| w.drag(stage, stage, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        has_row(cx, &fx, "staged", "notes.txt"),
+        "unblocked, it stages"
+    );
+}

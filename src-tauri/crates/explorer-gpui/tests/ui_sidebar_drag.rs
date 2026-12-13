@@ -756,3 +756,35 @@ fn the_recent_cross_dismisses_the_folder_without_opening_it(cx: &mut TestAppCont
     assert!(recent.is_empty(), "recent is gone from Recent: {recent:?}");
     assert_eq!(active_path(cx, &fx), from, "the folder was not opened");
 }
+
+/// `c45ffa6ec`, `a191fe490`: Miller columns are drag sources for Bookmarks
+/// like the file list: a Miller folder dropped on the section pins it
+/// (the columns list folders only).
+#[gpui_kit::test]
+fn a_miller_folder_dropped_on_bookmarks_is_pinned(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 240., 100.);
+    // In Delta, whose column is the Miller parent column's open folder.
+    let delta = entry(&fx, "delta");
+    cx.update_window(fx.handle, |_, w, cx| w.double_click(delta, cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.dispatch_action(
+        fx.handle,
+        explorer_gpui::ui::actions::Run::keys(
+            explorer_gpui::domain::commands::CommandId::MillerLayers2,
+        ),
+    );
+    settle(cx, &fx);
+    let miller = |name: &str| format!("miller-entry-{}", wire(&fx.root.join(name)));
+    let delta = at(cx, &fx, &miller("delta")).center();
+    let header = at(cx, &fx, "side-header-Bookmarks");
+    hold(cx, &fx, delta, header.center());
+    assert_eq!(hint(cx, &fx).as_deref(), Some("DROP TO PIN"));
+    release(cx, &fx, header.center());
+    assert_eq!(
+        bookmarks(cx),
+        names(&fx, &["alpha", "beta", "gamma", "delta"]),
+        "pinned from Miller"
+    );
+    assert!(fx.root.join("delta").is_dir(), "pinning moves nothing");
+}

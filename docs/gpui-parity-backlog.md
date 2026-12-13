@@ -523,10 +523,10 @@ Scar rows (4):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1014-preview-revisit-reload` | UNCLEAR | preview | #1014: going back to a large image showed the spinner again |
-| `L:1099-preview-actions-pane-admission` | FEATURE-NOT-PORTED | preview | 1099: shared Preview actions must be admitted against the owning pane |
-| `C:9e0a71f9c` | UNCLEAR | preview | fix: security audit Tier 1 — decode limits, selection contract, hardening (#208) |
-| `C:479e8c2c7` | FEATURE-NOT-PORTED | preview | fix: adapt syntax highlighting colors to light/dark theme (#fix/light-theme-preview) |
+| `L:1014-preview-revisit-reload` | HONOURED-TESTED (batch NP1) | preview | #1014: going back to a large image showed the spinner again |
+| `L:1099-preview-actions-pane-admission` | HONOURED-TESTED (batch NP1) | preview | 1099: shared Preview actions must be admitted against the owning pane |
+| `C:9e0a71f9c` | HONOURED-TESTED (batch NP1) | preview | fix: security audit Tier 1 — decode limits, selection contract, hardening (#208) |
+| `C:479e8c2c7` | HONOURED-TESTED (batch NP1) | preview | fix: adapt syntax highlighting colors to light/dark theme (#fix/light-theme-preview) |
 
 ### Batch FP: Folder Peek extras
 
@@ -646,20 +646,20 @@ Scar rows (21):
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
 | `L:1100-wayland-drag-intent` | FEATURE-NOT-PORTED | dnd | GNOME Wayland drag intent needs a fresh source snapshot |
-| `L:1704-native-drop-position-scale` | FEATURE-NOT-PORTED | dnd | #1704: native drag targets resolved at cursor ÷ scale on HiDPI displays |
-| `L:1806-gtk-delayed-selection-ack` | UNCLEAR | dnd | Acknowledge GTK file data without another pointer motion |
-| `L:29-drop-policy-differential` | UNCLEAR | dnd | #29: differential drop policy and gesture identity |
+| `L:1704-native-drop-position-scale` | N/A-WEBVIEW (batch NP1) | dnd | #1704: native drag targets resolved at cursor ÷ scale on HiDPI displays |
+| `L:1806-gtk-delayed-selection-ack` | N/A-WEBVIEW (batch NP1) | dnd | Acknowledge GTK file data without another pointer motion |
+| `L:29-drop-policy-differential` | HONOURED-TESTED (batch NP1) | dnd | #29: differential drop policy and gesture identity |
 | `L:675-bookmark-file-drop-destination` | FEATURE-NOT-PORTED | dnd | Bookmark file-drop destinations |
 | `L:722-clipboard-image-progress` | HONOURED-TESTED (batch IE) | clipboard | Clipboard-image paste must own its progress lifetime (#722) |
 | `A:067` | FEATURE-NOT-PORTED | dnd | feat/drag-recent-bookmarks: Reuse existing Quick-Access drop target |
 | `A:115` | HONOURED-TESTED (batch NV2: a breadcrumb drop is always a move (PaneView::drop_on_breadcrumb); ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it fails when it follows the copy modifier) | dnd | fix/breadcrumb-drop-move: Breadcrumb Drop Always Moves |
-| `C:d9bb4389d` | FEATURE-NOT-PORTED | dnd | fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707) |
+| `C:d9bb4389d` | N/A-WEBVIEW (batch NP1) | dnd | fix: native drop positions are CSS viewport pixels on every platform (#1704) (#1707) |
 | `C:70f5c0b81` | HONOURED-TESTED (batch IE) | clipboard | fix: show immediate progress while pasting clipboard images (#722) (#961) |
 | `C:703ec8222` | FEATURE-NOT-PORTED | dnd | fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161) |
-| `C:3036c54bb` | FEATURE-NOT-PORTED | dnd | fix: show not-allowed cursor when dragging Recent items outside Bookmarks |
-| `C:c45ffa6ec` | FEATURE-NOT-PORTED | dnd | fix: restore drag-and-drop from Miller columns and Recent into Bookmarks on macOS |
+| `C:3036c54bb` | HONOURED-TESTED (batch NP1) | dnd | fix: show not-allowed cursor when dragging Recent items outside Bookmarks |
+| `C:c45ffa6ec` | HONOURED-TESTED (batch NP1) | dnd | fix: restore drag-and-drop from Miller columns and Recent into Bookmarks on macOS |
 | `C:503ba7e55` | FEATURE-NOT-PORTED | dnd | fix: drag-and-drop into bookmarks from Miller columns, Recent items, and file views on all platforms |
-| `C:a191fe490` | FEATURE-NOT-PORTED | dnd | fix: drag and drop into bookmarks from all sources on all platforms |
+| `C:a191fe490` | HONOURED-TESTED (batch NP1) | dnd | fix: drag and drop into bookmarks from all sources on all platforms |
 | `C:f1576f961` | FEATURE-NOT-PORTED | dnd | fix: drag folders to bookmarks works again (#fix/drag-to-bookmarks) |
 | `C:33343e527` | HONOURED-TESTED (batch NV2: a breadcrumb drop is always a move (PaneView::drop_on_breadcrumb); ui_workspace::dropping_an_entry_on_an_ancestor_breadcrumb_always_moves_it fails when it follows the copy modifier) | dnd | fix: breadcrumb drop should move not copy (#fix/breadcrumb-drop-move) |
 | `R:comp-25` | FEATURE-NOT-PORTED | dnd | Drag and drop: - Bookmarks have two drop surfaces: a specific `.bookmark-drop-target[data-path]` preserves boo |
@@ -812,15 +812,15 @@ Scar rows (9):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:797-keyboard-traversal` | UNCLEAR | keyboard-focus | 797 — Keyboard traversal: measure the ring the user sees |
-| `C:9ca896d5f` | FEATURE-NOT-PORTED | sidebar-bookmarks | fix: discover and mount Linux removable volumes before opening Thunar (#726) |
-| `C:ea256aafe` | FEATURE-NOT-PORTED | sidebar-bookmarks | fix: move files onto bookmarked folders (#676) |
-| `C:bbff4cd1d` | FEATURE-NOT-PORTED | sidebar-bookmarks | fix: reload bookmark and folder-view config changes (#613) |
-| `C:14c3e2162` | FEATURE-NOT-PORTED | other | fix: restore macOS support for set as desktop background |
-| `C:93db9546b` | FEATURE-NOT-PORTED | other | fix: add macOS support for set as desktop background |
-| `C:1ae317f46` | FEATURE-NOT-PORTED | other | fix: pass terminalApp setting from command palette, use open -a on macOS |
+| `L:797-keyboard-traversal` | HONOURED-TESTED (batch NP1) | keyboard-focus | 797 — Keyboard traversal: measure the ring the user sees |
+| `C:9ca896d5f` | SHARED (batch NP1) | sidebar-bookmarks | fix: discover and mount Linux removable volumes before opening Thunar (#726) |
+| `C:ea256aafe` | HONOURED-TESTED (batch NP1) | sidebar-bookmarks | fix: move files onto bookmarked folders (#676) |
+| `C:bbff4cd1d` | HONOURED-TESTED (batch NP1) | sidebar-bookmarks | fix: reload bookmark and folder-view config changes (#613) |
+| `C:14c3e2162` | SHARED (batch NP1) | other | fix: restore macOS support for set as desktop background |
+| `C:93db9546b` | SHARED (batch NP1) | other | fix: add macOS support for set as desktop background |
+| `C:1ae317f46` | HONOURED-TESTED (batch NP1) | other | fix: pass terminalApp setting from command palette, use open -a on macOS |
 | `C:441c1658d` | FEATURE-NOT-PORTED | sidebar-bookmarks | fix: add native drop handler for drag-to-quick-access bookmarking |
-| `R:comp-23` | FEATURE-NOT-PORTED | other | About command (#755): The About surface uses the existing `AppInfo` contract and `getAppInfo()` bridge (`get_a |
+| `R:comp-23` | HONOURED-TESTED (batch NP1) | other | About command (#755): The About surface uses the existing `AppInfo` contract and `getAppInfo()` bridge (`get_a |
 
 ### Batch FO: File operations, jobs, trash and undo
 
@@ -847,21 +847,21 @@ Scar rows (15):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1208-recycle-bin-hidden-extensions` | FEATURE-NOT-PORTED | trash | 1208: Recycle Bin display names are not restore filenames |
-| `L:1746-rename-word-punctuation` | UNCLEAR | file-ops | #1746 Rename word movement stopped only at a few separators |
-| `L:686-archive-admission-coverage` | FEATURE-NOT-PORTED | file-ops | 686 — Extending admission is mostly an inventory problem |
-| `C:8aefcc39b` | UNCLEAR | file-ops | fix: rename word movement stops at every punctuation character (#1746) (#1761) |
-| `C:ebd351f3f` | FEATURE-NOT-PORTED | trash | fix: restore Linux drag/drop and add Trash actions (#1218) |
-| `C:3c1a121ad` | FEATURE-NOT-PORTED | trash | fix: open Linux recycle bin without trash URI (#673) |
-| `C:cbfeb3b48` | FEATURE-NOT-PORTED | trash | fix: fall back when Linux Recycle Bin URI is unavailable (#662) |
-| `C:f40004d61` | FEATURE-NOT-PORTED | file-ops | fix: pre-release security hardening residuals (#303) |
-| `C:ba0bcff2b` | FEATURE-NOT-PORTED | file-ops | fix(security): harden ZIP extraction against symlink zip-slip and zip bombs |
-| `C:8b8cb3cd5` | UNCLEAR | file-ops | fix: details view name overflow + custom word-nav in rename input |
-| `R:state-09` | FEATURE-NOT-PORTED | trash | Watchers and listings: - The sidebar Recycle Bin opens the in-app `trash://` location (#863), served by the bu |
-| `R:files-07` | FEATURE-NOT-PORTED | trash | Trash and Recycle Bin (ADR 0019): In-app `trash://` listing and restore: `src/lib/state/CLAUDE.md`. |
-| `R:files-08` | FEATURE-NOT-PORTED | trash | Trash and Recycle Bin (ADR 0019): - The external Recycle Bin launch (Trash view → "Open in System File Manager |
-| `R:files-09` | FEATURE-NOT-PORTED | trash | Trash and Recycle Bin (ADR 0019): - Do not use generic `gio open trash:///` or `xdg-open` on `Trash/files` as  |
-| `R:files-10` | FEATURE-NOT-PORTED | trash | Trash and Recycle Bin (ADR 0019): Windows Recycle Bin inventory must read `System.FileName` (`PKEY_FileName`)  |
+| `L:1208-recycle-bin-hidden-extensions` | SHARED (batch NP1) | trash | 1208: Recycle Bin display names are not restore filenames |
+| `L:1746-rename-word-punctuation` | HONOURED-TESTED (batch NP1) | file-ops | #1746 Rename word movement stopped only at a few separators |
+| `L:686-archive-admission-coverage` | SHARED (batch NP1) | file-ops | 686 — Extending admission is mostly an inventory problem |
+| `C:8aefcc39b` | HONOURED-TESTED (batch NP1) | file-ops | fix: rename word movement stops at every punctuation character (#1746) (#1761) |
+| `C:ebd351f3f` | HONOURED-TESTED (batch NP1) | trash | fix: restore Linux drag/drop and add Trash actions (#1218) |
+| `C:3c1a121ad` | SHARED (batch NP1) | trash | fix: open Linux recycle bin without trash URI (#673) |
+| `C:cbfeb3b48` | SHARED (batch NP1) | trash | fix: fall back when Linux Recycle Bin URI is unavailable (#662) |
+| `C:f40004d61` | SHARED (batch NP1) | file-ops | fix: pre-release security hardening residuals (#303) |
+| `C:ba0bcff2b` | SHARED (batch NP1) | file-ops | fix(security): harden ZIP extraction against symlink zip-slip and zip bombs |
+| `C:8b8cb3cd5` | HONOURED-TESTED (batch NP1) | file-ops | fix: details view name overflow + custom word-nav in rename input |
+| `R:state-09` | HONOURED-TESTED (batch NP1) | trash | Watchers and listings: - The sidebar Recycle Bin opens the in-app `trash://` location (#863), served by the bu |
+| `R:files-07` | HONOURED-TESTED (batch NP1) | trash | Trash and Recycle Bin (ADR 0019): In-app `trash://` listing and restore: `src/lib/state/CLAUDE.md`. |
+| `R:files-08` | SHARED (batch NP1) | trash | Trash and Recycle Bin (ADR 0019): - The external Recycle Bin launch (Trash view → "Open in System File Manager |
+| `R:files-09` | SHARED (batch NP1) | trash | Trash and Recycle Bin (ADR 0019): - Do not use generic `gio open trash:///` or `xdg-open` on `Trash/files` as  |
+| `R:files-10` | SHARED (batch NP1) | trash | Trash and Recycle Bin (ADR 0019): Windows Recycle Bin inventory must read `System.FileName` (`PKEY_FileName`)  |
 
 ### Batch FO2: Recovery, listing and watcher lifetimes
 
@@ -883,14 +883,15 @@ File recovery, durable moves, listing errors, watch recovery and coalescing. Ite
 | `LN:move-retirement` | `e2e-tauri/specs/move-retirement.spec.ts` | Gap | Discard and Reclaim space exist in File recovery, but cross-volume durable move records need the opt-in `durable-recovery` feature; untested | Ported; T |
 | `LN:search-watch-isolation` | `e2e-tauri/specs/search-watch-isolation.spec.ts` | Partial | Quick Open now covers its last searched root with `explorer_platform::files::search_watch::SearchCacheWatch` and releases it when another root is searched (`model::quick_open` coverage tests: an external change invalidates the cached listing; a retarget releases the old root); isolation from the directory watches under load is … (full note in ledger) | Gaps in note Ported; T |
 | `LN:watcher-refresh-coalescing` | `e2e-tauri/specs/watcher-refresh-coalescing.spec.ts` | Partial | 150 ms debounce exists; slow-listing backoff untested | Gaps in note Ported; T |
+| `FO2-NP1` | Return transient listing memory (#1416; scar `L:1416-large-folder-memory`) | Open | Found in batch NP1: the shell lists through explorer-core on the blocking pool like the app, but the app's `memory_release.rs` (fixed glibc mmap/trim thresholds at startup, `malloc_trim(0)` after large listings) is Tauri-only and never runs here. Extract it to explorer-platform in a dev PR (#2023), call it from the shell, then measure PSS over repeated 100k opens. | PSS returns to its plateau after repeated 100k opens; T+M |
 
 Scar rows (3):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1416-large-folder-memory` | UNCLEAR | listing-backend | #1416 — large-folder memory: what the 2.37 GB was, and what held it |
-| `L:1417-large-folder-pipeline` | UNCLEAR | listing-backend | #1417 — large-folder pipeline: where a 100k-500k open spent its time |
-| `C:62370dd2b` | FEATURE-NOT-PORTED | undo-redo | fix: enable undo for cross-window drag-and-drop operations |
+| `L:1416-large-folder-memory` | VIOLATED (batch NP1) | listing-backend | #1416 — large-folder memory: what the 2.37 GB was, and what held it |
+| `L:1417-large-folder-pipeline` | SHARED (batch NP1) | listing-backend | #1417 — large-folder pipeline: where a 100k-500k open spent its time |
+| `C:62370dd2b` | HONOURED-TESTED (batch NP1) | undo-redo | fix: enable undo for cross-window drag-and-drop operations |
 
 ### Batch TM: Terminal
 
@@ -948,19 +949,19 @@ Scar rows (13):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1172-process-custody-inference` | FEATURE-NOT-PORTED | plugins | Process custody must be explicit, never inferred from unreleased admissions |
-| `L:881-plugin-move-ordered-session` | FEATURE-NOT-PORTED | plugins | #881: Plugin moves must preserve admission and worker cancellation |
-| `L:ai-ops-auto-settle-review` | FEATURE-NOT-PORTED | ai | Automatic AI settlement must reconcile custody before releasing claims |
-| `L:ai-ops-bound-spool-sweep` | FEATURE-NOT-PORTED | ai | Acquisition release cancels a pending bound host spool |
-| `L:ai-ops-custody-tenth-review` | FEATURE-NOT-PORTED | ai | AI custody must follow OS completion and artifact authority |
-| `L:ai-ops-durable-completion-ordering` | FEATURE-NOT-PORTED | ai | AI success commits through the sealed completion sidecar |
-| `L:ai-ops-released-preparation-settlement` | FEATURE-NOT-PORTED | ai | Released preparation custody does not settle presentation |
-| `L:trace-32-image-estimates` | FEATURE-NOT-PORTED | plugins | TraceExplorer #32: image timing cohorts |
-| `L:view-eligibility-barrier-lifetimes` | FEATURE-NOT-PORTED | plugins | File-view eligibility barrier lifetimes |
-| `C:3a9d03de7` | FEATURE-NOT-PORTED | plugins | fix: host.process.run never infers operation custody (#1172) (#1177) |
-| `C:6958d3d3d` | FEATURE-NOT-PORTED | ai | fix: move Create Theme from Image into AI submenu (#1041) |
-| `C:6732c4e8f` | FEATURE-NOT-PORTED | plugins | fix: fullscreen for plugin Preview target images (#1033) (#1034) |
-| `R:comp-19` | FEATURE-NOT-PORTED | ai | Overlays, menus and dialogs: - The Theme from Image context-menu action also belongs in that shared AI submenu |
+| `L:1172-process-custody-inference` | SHARED (batch NP1) | plugins | Process custody must be explicit, never inferred from unreleased admissions |
+| `L:881-plugin-move-ordered-session` | SHARED (batch NP1) | plugins | #881: Plugin moves must preserve admission and worker cancellation |
+| `L:ai-ops-auto-settle-review` | SHARED (batch NP1) | ai | Automatic AI settlement must reconcile custody before releasing claims |
+| `L:ai-ops-bound-spool-sweep` | SHARED (batch NP1) | ai | Acquisition release cancels a pending bound host spool |
+| `L:ai-ops-custody-tenth-review` | SHARED (batch NP1) | ai | AI custody must follow OS completion and artifact authority |
+| `L:ai-ops-durable-completion-ordering` | SHARED (batch NP1) | ai | AI success commits through the sealed completion sidecar |
+| `L:ai-ops-released-preparation-settlement` | SHARED (batch NP1) | ai | Released preparation custody does not settle presentation |
+| `L:trace-32-image-estimates` | HONOURED-TESTED (batch NP1) | plugins | TraceExplorer #32: image timing cohorts |
+| `L:view-eligibility-barrier-lifetimes` | N/A-WEBVIEW (batch NP1) | plugins | File-view eligibility barrier lifetimes |
+| `C:3a9d03de7` | SHARED (batch NP1) | plugins | fix: host.process.run never infers operation custody (#1172) (#1177) |
+| `C:6958d3d3d` | HONOURED-TESTED (batch NP1) | ai | fix: move Create Theme from Image into AI submenu (#1041) |
+| `C:6732c4e8f` | N/A-WEBVIEW (batch NP1) | plugins | fix: fullscreen for plugin Preview target images (#1033) (#1034) |
+| `R:comp-19` | HONOURED-TESTED (batch NP1) | ai | Overlays, menus and dialogs: - The Theme from Image context-menu action also belongs in that shared AI submenu |
 
 ### Batch RD: Reports, diagnostics, crash and updater
 
@@ -983,26 +984,27 @@ Report Issue residuals, slow-load diagnostics, crash notice, and the auto-update
 | `PS-50` | Report attachments (polish #50) | Open | The dialog does not re-probe the clipboard while it stays open (the WebView probes on open too). | T |
 | `RM-32` | Reports (README not-ported) | Open | GitHub-token route and Open Logs Folder. | T |
 | `RM-33` | Reports (README not-ported) | Open | Image thumbnails in the attachment list. | T |
-| `RD-R1` | App log file (`tauri_plugin_log`, `<app log dir>/tauri-explorer.log`) | Open | Found in batch W2 (2026-12-09): the GPUI shell has no persistent log. Its only logger is the in-memory Report Issue ring, installed inside `ui::run`, so early messages (the single-instance stuck-owner error) reach stderr only, and nothing survives for Report Issue, crash notices or slow-load diagnostics after exit. Port the WebView's log file: same directory, rotation and levels as the app's `tauri_plugin_log` setup, installed before anything logs; the ring keeps chaining. | Log file written from process start; T |
+| `RD-R1` | App log file (`tauri_plugin_log`, `<app log dir>/tauri-explorer.log`) | Open | Found in batch W2 (2026-12-09): the GPUI shell has no persistent log. Its only logger is the in-memory Report Issue ring, installed inside `ui::run`, so early messages (the single-instance stuck-owner error) reach stderr only, and nothing survives for Report Issue, crash notices or slow-load diagnostics after exit. Scar `L:497-preview-navigation-diagnostics` (failed previews and navigations logged with path, operation, error and elapsed time) needs it too. Port the WebView's log file: same directory, rotation and levels as the app's `tauri_plugin_log` setup, installed before anything logs; the ring keeps chaining. | Log file written from process start; T |
+| `RD-NP1` | Unclean-exit session marker (`session_marker`, #1686; scar `R:tauri-04`) | Open | Found in batch NP1: the shell never arms explorer-platform's `session_marker`, so a crash or kill is never reported at the next launch, and no exit path disarms one. Arm it after the portal branch in a release build's main process, disarm on every orderly exit (window close, quit, signals), and offer the report as the WebView does. | A killed shell is reported once at the next launch, an orderly exit is not; T |
 
 Scar rows (15):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1059-report-video-attachments` | FEATURE-NOT-PORTED | reports-diagnostics | 1059-report-video-attachments.md |
+| `L:1059-report-video-attachments` | HONOURED-TESTED (batch NP1) | reports-diagnostics | 1059-report-video-attachments.md |
 | `L:497-preview-navigation-diagnostics` | FEATURE-NOT-PORTED | reports-diagnostics | Preview and navigation diagnostics |
-| `L:595-remove-recent-logs-from-user-reports` | FEATURE-NOT-PORTED | reports-diagnostics | #595 — "Recent logs" made every in-app report worse |
-| `L:596-in-flight-report-toast` | FEATURE-NOT-PORTED | reports-diagnostics | #596 — an optimistic close needs an in-flight signal |
-| `L:661-user-report-draft-persistence` | FEATURE-NOT-PORTED | reports-diagnostics | Keep unsent report text outside the dialog |
-| `L:851-pending-report-draft-ownership` | FEATURE-NOT-PORTED | reports-diagnostics | Report submission outlives the dialog |
-| `C:1becff3b2` | FEATURE-NOT-PORTED | reports-diagnostics | fix: allow videos in issue report attachments (#1074) |
-| `C:7167ded7a` | FEATURE-NOT-PORTED | reports-diagnostics | fix: preserve report submission and draft ownership (#852) |
-| `C:a96550529` | FEATURE-NOT-PORTED | reports-diagnostics | fix: persist unsent report text (#663) |
-| `C:d4520600a` | FEATURE-NOT-PORTED | reports-diagnostics | fix: keep the in-flight report toast from being displaced or overlapped (#596) |
-| `C:e33d92462` | FEATURE-NOT-PORTED | reports-diagnostics | fix: announce an in-flight issue report with a toast (#596) |
-| `C:2442dadd9` | FEATURE-NOT-PORTED | reports-diagnostics | fix: drop the "Recent logs" section from in-app issue reports (#595) |
-| `C:3823962ef` | FEATURE-NOT-PORTED | reports-diagnostics | fix: upload report images through gh-image (#587) |
-| `C:ade07b3ca` | FEATURE-NOT-PORTED | reports-diagnostics | fix(security): host-pin open_external_url and randomize AI job temp dirs |
+| `L:595-remove-recent-logs-from-user-reports` | HONOURED-TESTED (batch NP1) | reports-diagnostics | #595 — "Recent logs" made every in-app report worse |
+| `L:596-in-flight-report-toast` | HONOURED-TESTED (batch NP1) | reports-diagnostics | #596 — an optimistic close needs an in-flight signal |
+| `L:661-user-report-draft-persistence` | HONOURED-TESTED (batch NP1) | reports-diagnostics | Keep unsent report text outside the dialog |
+| `L:851-pending-report-draft-ownership` | HONOURED-TESTED (batch NP1) | reports-diagnostics | Report submission outlives the dialog |
+| `C:1becff3b2` | HONOURED-TESTED (batch NP1) | reports-diagnostics | fix: allow videos in issue report attachments (#1074) |
+| `C:7167ded7a` | HONOURED-TESTED (batch NP1) | reports-diagnostics | fix: preserve report submission and draft ownership (#852) |
+| `C:a96550529` | HONOURED-TESTED (batch NP1) | reports-diagnostics | fix: persist unsent report text (#663) |
+| `C:d4520600a` | HONOURED-TESTED (batch NP1) | reports-diagnostics | fix: keep the in-flight report toast from being displaced or overlapped (#596) |
+| `C:e33d92462` | HONOURED-TESTED (batch NP1) | reports-diagnostics | fix: announce an in-flight issue report with a toast (#596) |
+| `C:2442dadd9` | HONOURED-TESTED (batch NP1) | reports-diagnostics | fix: drop the "Recent logs" section from in-app issue reports (#595) |
+| `C:3823962ef` | SHARED (batch NP1) | reports-diagnostics | fix: upload report images through gh-image (#587) |
+| `C:ade07b3ca` | HONOURED-TESTED (batch NP1) | reports-diagnostics | fix(security): host-pin open_external_url and randomize AI job temp dirs |
 | `R:tauri-04` | FEATURE-NOT-PORTED | reports-diagnostics | Unclean-exit marker (`session_marker.rs`, #1686): Every orderly exit path must run `release_process_resources` |
 
 ### Batch OS: OS integration: volumes, Google Drive, Open with, macOS
@@ -1025,58 +1027,62 @@ Scar rows (16):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:1441-macos-wallpaper-all-spaces` | FEATURE-NOT-PORTED | macos | #1441 — macOS "Set as Wallpaper" on every display and Space |
-| `L:1660-udisks-auth-message` | FEATURE-NOT-PORTED | linux-desktop-integration | #1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain` |
-| `L:1731-macos-wallpaper-all-spaces` | FEATURE-NOT-PORTED | macos | #1731 — Set as Wallpaper on macOS 26 (Tahoe) displays and Spaces |
-| `L:1733-macos-vibrancy-material` | FEATURE-NOT-PORTED | macos | macOS vibrancy: material, every window, and a theme tint (#1733) |
-| `L:1995-portal-login-deadlock` | HONOURED-UNTESTED | linux-desktop-integration | Portal backend must own its name before GTK starts |
-| `L:677-linux-unmounted-volumes` | FEATURE-NOT-PORTED | linux-desktop-integration | Linux removable volumes before mounting (#677) |
-| `L:888-linux-volume-dbus-subscription` | FEATURE-NOT-PORTED | linux-desktop-integration | Subscribe to UDisks2 once; do not reconnect per poll (#888) |
-| `A:093` | FEATURE-NOT-PORTED | linux-desktop-integration | fix/hyprpaper-fill-mode: Hyprpaper Wallpaper Fit Mode |
-| `C:03c98b5ed` | HONOURED-UNTESTED | linux-desktop-integration | fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997) |
-| `C:9274a0284` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: explain UDisks polkit refusals when mounting a drive (#1660) (#1822) |
-| `C:3abf67bda` | FEATURE-NOT-PORTED | macos | fix: re-land Set as Wallpaper on macOS 26 displays and Spaces (#1731) (#1782) |
-| `C:2b6288874` | FEATURE-NOT-PORTED | macos | fix: Set as Wallpaper reaches macOS 26 displays and Spaces (#1731) (#1745) |
-| `C:bc54a2cf3` | FEATURE-NOT-PORTED | macos | fix: macOS Set as Wallpaper reaches every display and Space (#1441) (#1442) |
-| `C:5be3712e8` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: use fill fit_mode for hyprpaper wallpaper (#fix/hyprpaper-fill-mode) |
-| `C:bbe1ee481` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: suppress hyprpaper stdout/stderr when restarting |
-| `C:da3141f5f` | FEATURE-NOT-PORTED | linux-desktop-integration | fix: restart hyprpaper instead of IPC for reliable wallpaper changes |
+| `L:1441-macos-wallpaper-all-spaces` | SHARED (batch NP1) | macos | #1441 — macOS "Set as Wallpaper" on every display and Space |
+| `L:1660-udisks-auth-message` | SHARED (batch NP1) | linux-desktop-integration | #1660 — "can't mount external hdd": UDisks `NotAuthorizedCanObtain` |
+| `L:1731-macos-wallpaper-all-spaces` | SHARED (batch NP1) | macos | #1731 — Set as Wallpaper on macOS 26 (Tahoe) displays and Spaces |
+| `L:1733-macos-vibrancy-material` | HONOURED-UNTESTED-PLATFORM (batch NP1) | macos | macOS vibrancy: material, every window, and a theme tint (#1733) |
+| `L:1995-portal-login-deadlock` | UNCLEAR (batch NP1: no deterministic test seam) | linux-desktop-integration | Portal backend must own its name before GTK starts |
+| `L:677-linux-unmounted-volumes` | SHARED (batch NP1) | linux-desktop-integration | Linux removable volumes before mounting (#677) |
+| `L:888-linux-volume-dbus-subscription` | SHARED (batch NP1) | linux-desktop-integration | Subscribe to UDisks2 once; do not reconnect per poll (#888) |
+| `A:093` | SHARED (batch NP1) | linux-desktop-integration | fix/hyprpaper-fill-mode: Hyprpaper Wallpaper Fit Mode |
+| `C:03c98b5ed` | UNCLEAR (batch NP1: no deterministic test seam) | linux-desktop-integration | fix: portal-login-deadlock — own the FileChooser bus name before GTK starts (#1995) (#1997) |
+| `C:9274a0284` | SHARED (batch NP1) | linux-desktop-integration | fix: explain UDisks polkit refusals when mounting a drive (#1660) (#1822) |
+| `C:3abf67bda` | SHARED (batch NP1) | macos | fix: re-land Set as Wallpaper on macOS 26 displays and Spaces (#1731) (#1782) |
+| `C:2b6288874` | SHARED (batch NP1) | macos | fix: Set as Wallpaper reaches macOS 26 displays and Spaces (#1731) (#1745) |
+| `C:bc54a2cf3` | SHARED (batch NP1) | macos | fix: macOS Set as Wallpaper reaches every display and Space (#1441) (#1442) |
+| `C:5be3712e8` | SHARED (batch NP1) | linux-desktop-integration | fix: use fill fit_mode for hyprpaper wallpaper (#fix/hyprpaper-fill-mode) |
+| `C:bbe1ee481` | SHARED (batch NP1) | linux-desktop-integration | fix: suppress hyprpaper stdout/stderr when restarting |
+| `C:da3141f5f` | SHARED (batch NP1) | linux-desktop-integration | fix: restart hyprpaper instead of IPC for reliable wallpaper changes |
 
 ### Batch WP: Windows, WSL and path portability
 
 Scar rows for Windows, WSL and non-UTF-8 paths (the shell is unverified on Windows). Items: 0 ledger, 0 polish/README/other, 27 scar. Default proof: **T+R**.
 
+| ID | Spec / ref | Status | Current note | Done when |
+|---|---|---|---|---|
+| `WP-1` | Windows path model (scar `A:070`, `C:51d4a6e47`, `C:8e8b3d6e7`, `C:834237fa4`, `C:84ae52ca6`, `C:03cea04e8`, `C:aebf309f7`, `A:002`, `L:480-slow-mount-git-repo-probes`, `L:799-windows-native-identity`) | Open | Found in batch NP1 (VIOLATED, unfixed: the shell is unverified on Windows). `domain::paths` parses `/` only: `normalize_input("e:")` is `/e:`, `breadcrumbs("C:/Users/me")` has crumbs `/C:`…, `parent("C:/Users")` is `C:`, UNC roots lose `//` and a share root has a parent, the anchor is always `/` and the home collapse needs `home + "/"`, `join` mixes separators, `is_within` folds neither case nor `\`. Quick Open's `key()` folds neither, so one folder is listed twice. On UNC/WSL roots `model/git.rs` (`scope`, `load_scm`), `status_scan` and `git_graph` open libgit2 instead of the platform's delegating `git`, and listings probe every child for `.git`. Case-only spellings get separate watch leases. Needs a drive/UNC-aware path model in `domain::paths` (Linux-testable with forward-slash spellings), then the git and watch call sites. | Each scar row's rule tested (pure ones on Linux, the rest on Windows); T+W |
+
 Scar rows (27):
 
 | Scar row | Status | Feature | Rule or fix |
 |---|---|---|---|
-| `L:480-slow-mount-git-repo-probes` | FEATURE-NOT-PORTED | wsl-windows-paths | Issue 480: Keep optional Git folder decoration off slow listings |
-| `L:793-windows-directory-reopen-fat32` | FEATURE-NOT-PORTED | wsl-windows-paths | #793: reopening a Windows directory must not depend on file IDs |
-| `L:799-windows-native-identity` | FEATURE-NOT-PORTED | wsl-windows-paths | 799 — Directory spellings converge before listing and watch ownership |
-| `A:001` | FEATURE-NOT-PORTED | wsl-windows-paths | 2026-07-18 fix/touro-usb-hdd-removable: external USB hard drives report DriveType 3 (fixed), not 2 (#430) |
-| `A:002` | FEATURE-NOT-PORTED | wsl-windows-paths | 2026-07-18 fix/wsl-git-badge-delegation: delegate ALL git over `\\wsl.localhost` to native git; never open lib |
-| `A:005` | FEATURE-NOT-PORTED | wsl-windows-paths | 2026-07-17 fix/quickfind-wsl-deep-folders: `wsl.exe -- cmd` runs through the distro user's login shell |
-| `A:009` | FEATURE-NOT-PORTED | wsl-windows-paths | 2026-07-13 fix/windows-git-panel-no-changes: never raw-compare pane paths against git2 paths |
-| `A:070` | FEATURE-NOT-PORTED | wsl-windows-paths | fix/normalize-bare-drive-letter: Drive root must carry a separator |
-| `C:00a02b13f` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: classify USB hard drives as removable, not fixed (#430) |
-| `C:c98441bad` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: quickfind WSL deep folders - use wsl.exe --exec for find delegation (#423) |
-| `C:f79c12042` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: Quick Open delegates WSL UNC walks to the distro's find (#414) |
-| `C:6d8ead01f` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): allow deleting files on WSL/UNC paths |
-| `C:aebf309f7` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): standardize path separators to fix Ctrl+P duplicates |
-| `C:ed335689d` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): batch of explorer UX fixes |
-| `C:ba7810715` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): suppress console windows from drive enumeration |
-| `C:8f9e017a0` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): address feedback — terminal cwd, fullscreen zoom, folder-in-icon, audio thumbs, miller hidden, G |
-| `C:7e8f89040` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): hide system folders by default + preview on removable/Google Drive/WSL |
-| `C:b76e26494` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): suppress console-window flash from spawned CLI processes |
-| `C:11ce212e4` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): manual hide failed due to mixed path separators |
-| `C:51b75c1af` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows dnd): separator-agnostic path equality for no-op drops |
-| `C:03cea04e8` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): resolve deferred Windows issues + marquee zoom offset |
+| `L:480-slow-mount-git-repo-probes` | VIOLATED (batch NP1) | wsl-windows-paths | Issue 480: Keep optional Git folder decoration off slow listings |
+| `L:793-windows-directory-reopen-fat32` | SHARED (batch NP1) | wsl-windows-paths | #793: reopening a Windows directory must not depend on file IDs |
+| `L:799-windows-native-identity` | VIOLATED (batch NP1) | wsl-windows-paths | 799 — Directory spellings converge before listing and watch ownership |
+| `A:001` | SHARED (batch NP1) | wsl-windows-paths | 2026-07-18 fix/touro-usb-hdd-removable: external USB hard drives report DriveType 3 (fixed), not 2 (#430) |
+| `A:002` | VIOLATED (batch NP1) | wsl-windows-paths | 2026-07-18 fix/wsl-git-badge-delegation: delegate ALL git over `\\wsl.localhost` to native git; never open lib |
+| `A:005` | SHARED (batch NP1) | wsl-windows-paths | 2026-07-17 fix/quickfind-wsl-deep-folders: `wsl.exe -- cmd` runs through the distro user's login shell |
+| `A:009` | HONOURED-UNTESTED-PLATFORM (batch NP1) | wsl-windows-paths | 2026-07-13 fix/windows-git-panel-no-changes: never raw-compare pane paths against git2 paths |
+| `A:070` | VIOLATED (batch NP1) | wsl-windows-paths | fix/normalize-bare-drive-letter: Drive root must carry a separator |
+| `C:00a02b13f` | SHARED (batch NP1) | wsl-windows-paths | fix: classify USB hard drives as removable, not fixed (#430) |
+| `C:c98441bad` | SHARED (batch NP1) | wsl-windows-paths | fix: quickfind WSL deep folders - use wsl.exe --exec for find delegation (#423) |
+| `C:f79c12042` | SHARED (batch NP1) | wsl-windows-paths | fix: Quick Open delegates WSL UNC walks to the distro's find (#414) |
+| `C:6d8ead01f` | SHARED (batch NP1) | wsl-windows-paths | fix(windows): allow deleting files on WSL/UNC paths |
+| `C:aebf309f7` | VIOLATED (batch NP1) | wsl-windows-paths | fix(windows): standardize path separators to fix Ctrl+P duplicates |
+| `C:ed335689d` | HONOURED-UNTESTED-PLATFORM (batch NP1) | wsl-windows-paths | fix(windows): batch of explorer UX fixes |
+| `C:ba7810715` | SHARED (batch NP1) | wsl-windows-paths | fix(windows): suppress console windows from drive enumeration |
+| `C:8f9e017a0` | HONOURED-UNTESTED-PLATFORM (batch NP1) | wsl-windows-paths | fix(windows): address feedback — terminal cwd, fullscreen zoom, folder-in-icon, audio thumbs, miller hidden, G |
+| `C:7e8f89040` | SHARED (batch NP1) | wsl-windows-paths | fix(windows): hide system folders by default + preview on removable/Google Drive/WSL |
+| `C:b76e26494` | SHARED (batch NP1) | wsl-windows-paths | fix(windows): suppress console-window flash from spawned CLI processes |
+| `C:11ce212e4` | HONOURED-TESTED (batch NP1) | wsl-windows-paths | fix(windows): manual hide failed due to mixed path separators |
+| `C:51b75c1af` | HONOURED-UNTESTED-PLATFORM (batch NP1) | wsl-windows-paths | fix(windows dnd): separator-agnostic path equality for no-op drops |
+| `C:03cea04e8` | VIOLATED (batch NP1) | wsl-windows-paths | fix(windows): resolve deferred Windows issues + marquee zoom offset |
 | `C:de435b529` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): UNC paths now drag through the plugin |
 | `C:00579f8f7` | FEATURE-NOT-PORTED | wsl-windows-paths | fix(windows): engage native OLE drag and avoid UNC-path panics |
-| `C:834237fa4` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: handle UNC paths in breadcrumb/parent-path navigation |
-| `C:51d4a6e47` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: normalize bare drive letters in address bar (#33) |
-| `C:84ae52ca6` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: show home icon and resolve "Root" button on Windows paths |
-| `C:8e8b3d6e7` | FEATURE-NOT-PORTED | wsl-windows-paths | fix: handle Windows drive-letter paths in breadcrumb navigation |
+| `C:834237fa4` | VIOLATED (batch NP1) | wsl-windows-paths | fix: handle UNC paths in breadcrumb/parent-path navigation |
+| `C:51d4a6e47` | VIOLATED (batch NP1) | wsl-windows-paths | fix: normalize bare drive letters in address bar (#33) |
+| `C:84ae52ca6` | VIOLATED (batch NP1) | wsl-windows-paths | fix: show home icon and resolve "Root" button on Windows paths |
+| `C:8e8b3d6e7` | VIOLATED (batch NP1) | wsl-windows-paths | fix: handle Windows drive-letter paths in breadcrumb navigation |
 
 ### Batch PX: Polish residuals and the pixel-check pass
 
@@ -1345,7 +1351,7 @@ The user's theme was catppuccin-latte for this run; earlier runs used catppuccin
 | `AUD-3` | Drop files onto a window tab | Done (batch DRAG). A file, Recycle Bin or OS drag over a tab gives it the accent border, 15% accent fill, 1px ring and 40% glow and lifts it 1px (`tabs.rs` `file_drop_target`, from recorded tab boxes since `drag_over` cannot move layout; the strip takes the drop by the same boxes and the tab's id, so the lifted tab's bottom edge still drops, and a tab already holding every dragged entry does not light); the drop moves (Ctrl/Alt copies) into that tab's active-pane folder through the pane's shared `folder_drop`, skipping entries already there. T: `ui_tabs::files_dropped_on_a_tab_go_into_its_folder`, `ui_tabs::a_lit_tab_takes_the_drop_at_its_bottom_edge` | WebView `WindowTabBar.svelte:600-625,675-677`, `window-tab-bar.css:277-287`: accent border, 15% accent fill, glow, 1px lift; the files move into that tab's folder. GPUI `ui/workspace/tabs.rs` has reorder and tear-off only | T+P |
 | `AUD-4` | Breadcrumb caret picker | Done (each separator before a crumb is a button: 3px radius, `--subtle-fill-secondary` hover and `-tertiary` while its picker is open, the chevron in `--text-primary` then. A click lists the child folders of the folder before it (the anchor's for the first), hidden ones included, in `list_directory`'s `Intl.Collator` order, through the shared menu's new `MenuStyle::Caret` (`--background-solid`, `--surface-stroke`, `--shadow-flyout`, 180px min, 300px max with scroll, 5/8px 12px rows, a 14px `--icon-folder` folder at 0.8), 4px under the separator, scaled with the zoom; a row opens that folder without auto-enter (`NavigateExact`). Escape and a press outside close it; a press on a separator while one is open only closes it, as the WebView's backdrop takes that press. The history popup now shares `menus::flyout_shadow`. Differences: Up/Down/Enter work (the shared menu's); the card is kept inside the window; a folder with no subfolders opens nothing (the WebView shows an invisible backdrop and lights the caret until the next click); the shadow is the bundled light/dark values, not each theme's. T: `ui_workspace::a_breadcrumb_caret_lists_the_child_folders_and_a_row_opens_one` (revert-checked: without the separator's close the press reopens it), `caret_picker::tests::rows_are_the_folders_by_name_each_opening_its_path`) | WebView `NavigationBar.svelte:200-235,436,679-692` + `CaretPicker.svelte`: each separator is a button with hover and active states that opens a dropdown of child folders. GPUI `ui/workspace.rs:3478-3487` draws a static chevron | T+P |
 | `AUD-5` | Outbound OS drag to other apps | Done (batch OSDRAG, Wayland; the rest is `AUD-5b`). Upstream gpui-pre already promoted a row or Miller drag that leaves the window to an OS drag on Wayland and macOS; the shell now hands it the drag's paths and the ghost as its image (`drag_ghost::os_payload`), and the vendored patch (README § Third-party code) serves `text/uri-list` encoded byte for byte as `g_filename_to_uri` (`703ec8222`) from a non-blocking writer (a 64 KiB+ list no longer stalls the UI on a slow reader), shows the image as the Wayland icon surface, and draws no second ghost when the OS drag comes back (only where the OS shows our image). Review: `osdrag-review.md`, fixed in the second commit. Only `text/uri-list` is offered, as the WebView's external receivers see it (its `text/html` and `_NETSCAPE_URL` markers are blanked, `58b108705`); actions Copy and Move, the receiver moves the files itself. An OS drag that ends (dropped elsewhere, refused, cancelled) clears the app's drag record (`FileDropEvent::Ended`), so a later drop of the same files is another app's; one that comes back into its window drops in-app (move). `R:tauri-16` is the WebView's GTK receiver (N/A). Tests `tests/ui_os_drag.rs` (11, revert-checked), gpui-pre-linux `clipboard::send_tests` and `domain::drag_ghost` sheet/label tests; real-compositor check pending (notes `docs/handoffs/gpui-2026-12-13/osdrag-notes.md`) | T |
-| `AUD-5b` | Outbound OS drag gaps left by AUD-5 | Open | Platform facts: Wayland starts the OS drag with the ghost as its icon; macOS starts it upstream (`NSDraggingSession`, file URLs) with system file icons, the shell draws no image for it (`can_show_external_drag_image` is false), and an out-and-back drag keeps the window's ghost over the system icons, as upstream; X11 and Windows start none, so the drag stays the window's and a release outside drops nothing. Gaps: (1) X11 cannot start an OS drag (no XDND source in gpui-pre-linux: needs XdndSelection ownership, XdndAware lookup under the pointer, Enter/Position/Leave/Drop, Status/Finished and SelectionRequest serving); the drag stays in-window. (2) Windows cannot start one (`DoDragDrop` with an `IDataObject` offering `CF_HDROP` and an `IDropSource`, run from the move that leaves the window, re-entering GPUI's window proc during its modal loop). (3) macOS draws its system file icons, not the ghost (`NSDraggingItem` contents from the `DragImage`, then report `can_show_external_drag_image`). (4) `R:nfd-01`: an OS drag back into its own window drops with the window's last modifiers; on GNOME Mutter keyboard events are swallowed during the grab, so Ctrl pressed outside the window is missed (the WebView reads the first `wl_keyboard` restoration after the grab and cancels when it is missing). (5) The ghost image is drawn with the SVG renderer's fonts (Inter if bundled), without the thumbnail box's fill, and a Tiles folder preview (`GhostPicture::folder`, USER-3b) shows as the folder icon in it. (6) Not yet run on a real compositor: verify per the notes | T+P |
+| `AUD-5b` | Outbound OS drag gaps left by AUD-5 | Open | Platform facts: Wayland starts the OS drag with the ghost as its icon; macOS starts it upstream (`NSDraggingSession`, file URLs) with system file icons, the shell draws no image for it (`can_show_external_drag_image` is false), and an out-and-back drag keeps the window's ghost over the system icons, as upstream; X11 and Windows start none, so the drag stays the window's and a release outside drops nothing. Gaps: (1) X11 cannot start an OS drag (no XDND source in gpui-pre-linux: needs XdndSelection ownership, XdndAware lookup under the pointer, Enter/Position/Leave/Drop, Status/Finished and SelectionRequest serving); the drag stays in-window. (2) Windows cannot start one (scar `C:de435b529`, `C:00579f8f7`; `DoDragDrop` with an `IDataObject` offering `CF_HDROP` and an `IDropSource`, run from the move that leaves the window, re-entering GPUI's window proc during its modal loop). (3) macOS draws its system file icons, not the ghost (`NSDraggingItem` contents from the `DragImage`, then report `can_show_external_drag_image`). (4) `R:nfd-01`, `L:1100-wayland-drag-intent`: an OS drag back into its own window drops with the window's last modifiers; on GNOME Mutter keyboard events are swallowed during the grab, so Ctrl pressed outside the window is missed (the WebView reads the first `wl_keyboard` restoration after the grab and cancels when it is missing). (5) The ghost image is drawn with the SVG renderer's fonts (Inter if bundled), without the thumbnail box's fill, and a Tiles folder preview (`GhostPicture::folder`, USER-3b) shows as the folder icon in it. (6) Not yet run on a real compositor: verify per the notes | T+P |
 | `AUD-6` | Cursors | Done (`button::Unavailable` draws a `:disabled { opacity; cursor: not-allowed }` button, used where the WebView's stylesheet says `not-allowed`: Back/Forward/Up (`.nav-btn`), Search in Files' Search (`.search-btn`), the SCM rebase Continue (`.op-banner-btn`) and Commit (`.commit-btn`), the report dialog's Attach and Submit (`modal.css .btn`), the Nano Banana/Upscale Cancel and Generate (`plugin-dialog.css .btn`; Generate showed `default`), and the `.settings-button`s of the plugin and language-model settings; buttons whose stylesheet keeps `cursor: default` (preview toolbars, `.clear-btn`, `.settings-switch`) only fade. Text fields: `Field::cursor` puts the I-beam over every `TextField`'s whole box (padding too), `not-allowed` on a disabled `Modal` field (`.form-field input:disabled`), the arrow on other disabled ones; the settings `.text-input`, the SCM commit message, the graph commit box and the crop editor's inputs take the I-beam on their frame too (the kit input already had it over its own line). Crop corners: nwse/nesw-resize (`ImageCropCanvas.svelte:203-204`). The breadcrumb anchor is a pointer (`.crumb`). Not done: `zoom-in`/`zoom-out` (preview image, fullscreen backdrop) and `move` (crop selection, drawn as grabbing): gpui-pre's `CursorStyle` has no such variant, the platforms were not patched; the sidebar drag's cursor is done: `copy` over Bookmarks for a pin, `move` for a reorder and `not-allowed` elsewhere (`ui/sidebar/drop.rs` `drag_cursor`, `ui_sidebar_drag`); no GPUI surface has the remaining rules (`WorkspaceDialog` `.btn-primary`, `FilePicker` `.btn-select`; the sidebar's `.nav-item:disabled` never matches, it uses `aria-disabled`; AI Rename hides its suggestions while applying). The harness does not expose the platform cursor (`TestPlatform::cursor_style` is `cfg(test)` inside gpui), so tests cover the style choice. T: `button::tests::a_disabled_button_fades_and_shows_not_allowed`, `field::tests::fields_show_the_i_beam_and_disabled_ones_their_stylesheets_cursor`, `image_editor::cursor_tests::crop_corners_show_their_diagonal_resize_cursor`) | No row covered cursors. `not-allowed` on disabled controls (12 places: `modal.css:104,204`, `settings-button.css:41`, `plugin-dialog.css:225`, `NavigationBar.svelte:538`, `ScmCommitPanel.svelte:236`, ...); `zoom-in`/`zoom-out` on the preview image and fullscreen backdrop (`PreviewImageSurface.svelte:82,97,103`; GPUI sets only grab when zoomed, `ui/preview.rs:1365`); crop corner handles nwse/nesw-resize (`ImageCropCanvas.svelte:203-204`; GPUI uses pointer, `ui/image_editor.rs:1237`); I-beam over every text field (GPUI has it only on the terminal and address bar; check `ui/field.rs`) | T |
 | `AUD-6b` | Cursors GPUI cannot express yet; caret picker edge | Done (the vendored gpui-pre `CursorStyle` gains `ZoomIn`, `ZoomOut` and `Move`, mapped in vendored gpui-pre-linux/-macos/-windows (README § Third-party code: Wayland cursor shapes, theme names `zoom-in`/`zoom-out`/`move`+`fleur`, WebKit's private `NSCursor` selectors behind `respondsToSelector:`, Windows `IDC_SIZEALL` for move and the arrow for zoom, which it lacks). `preview::image_cursors`: the docked picture `zoom-in`; fullscreen the backdrop `zoom-out` and the picture `zoom-in` at fit, `grab` zoomed, both `grabbing` while panning; a clean click on the fullscreen backdrop at fit now exits, as the WebView's does (`ui_preview::a_click_on_the_fullscreen_backdrop_exits`). `.crop-move` takes `move`. A caret over a folder without subfolders opens with no card, its separator shown open and its backdrop taking the next press, as `CaretPicker.svelte` (`ui_workspace::a_caret_over_a_folder_without_subfolders_opens_with_no_card`) | GPUI's `CursorStyle` has no zoom-in, zoom-out or move, so the preview image (`zoom-in`), the fullscreen backdrop (`zoom-out`) and move cursors (`PreviewImageSurface.svelte:82,97,103`) are missing. Wayland's cursor-shape protocol and X11 cursor themes name all three, so add them to the vendored gpui-pre `CursorStyle` and its Linux/macOS/Windows mappings, then set them. Also check AUD-4's 'a folder with no subfolders opens nothing' against `CaretPicker.svelte` (the WebView may show an empty card) | T |
 | `AUD-7` | Missing entrance and state animations | Done (batch MOTION; the rest is `AUD-7b`). `ui::motion` puts the WebView keyframes on GPUI's `with_animation`, the toasts' mechanism (now shared), which holds each at its end state under reduced motion: the context menu and its submenu take `menuReveal`, a 140ms clip opening downward from the top edge (`ui::clip::Clipped`, the rename box's clip element, moved and taught the reveal; it clips paint only, since GPUI hit-tests the last frame) while the card drops 6px into place (`ui_file_views::the_context_menu_reveals_downward_and_drops_into_place`); the image editor's and PR dialog's `.error-message` shake 4px each way over 300ms (`ui_image_crop::the_error_message_shakes_as_it_appears`); the drive-gone, error and empty states fade in over 300ms (`ui_workspace::the_empty_state_fades_in`; `scale(0.95)` has no GPUI counterpart, so it is left out), once per state and path: a hidden tab is not drawn, which drops GPUI's animation state, so the pane keeps when its state first showed and a tab shown again draws it whole, as the WebView's retained tabs do (`ui_workspace::returning_to_a_tab_does_not_refade_the_empty_state`, revert-checked; the filter bar cannot replay, since any pane or tab switch closes it); the progress panel rises 20px over 200ms (`ui_history::the_jobs_panel_rises_into_place`); the filter bar fades in over 150ms (`ui_workspace::the_filter_bar_fades_in`). All revert-checked; the reduced-motion halves are asserted in the menu, shake and empty-state tests | Each honours reduced motion: context menu 140ms clip-reveal + 6px slide (`ContextMenu.svelte:903-918`); modal error shake 300ms (`modal.css:119-122`); empty/error/drive-gone states 300ms fade + scale from 0.95 (`FileList.svelte:758-768`); progress card 200ms slide-up (`ProgressDialog.svelte:287`); filter bar fade (`FilterBar.svelte:158`); the rest moved to `AUD-7b` | T+P |

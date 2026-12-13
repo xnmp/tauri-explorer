@@ -114,3 +114,4 @@ pub mod wallpaper;
 pub mod window_keys;
 pub mod window_session;
 pub mod wire;
+pub mod word_boundary;

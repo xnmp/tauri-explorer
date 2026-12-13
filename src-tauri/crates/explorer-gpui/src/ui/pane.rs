@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::domain::word_boundary::WordEdit;
 use crate::ui::tooltip::TooltipExt as _;
 use edit_field::{EditField, FieldLook};
 use explorer_core::{CoreError, OsVfs, ScanOptions, SortDirection, SortField, Vfs};
 use futures::StreamExt as _;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::ElementExt as _;
-use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::input::{self, InputEvent};
 use gpui_kit::component::menu::ShowContextMenu;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -2207,6 +2208,23 @@ impl PaneView {
         } else {
             self.rows_scroll.scroll_to_item(0, ScrollStrategy::Top);
             self.peek.tiles_scroll.set_offset(point(px(0.), px(0.)));
+        }
+    }
+
+    /// A word key in the focused rename or create box.
+    fn word_command(
+        &mut self,
+        command: WordEdit,
+        extend: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((field, _)) = &self.edit_input else {
+            return;
+        };
+        if field.focus_handle(cx).is_focused(window) {
+            field.word_edit(command, extend, window, cx);
+            cx.stop_propagation();
         }
     }
 
@@ -6073,6 +6091,30 @@ impl Render for PaneView {
             .size_full()
             .relative()
             .on_key_down(cx.listener(Self::key_down))
+            // The rename box's word keys take the WebView's boundaries
+            // (#1746), ahead of the kit's own.
+            .capture_action(cx.listener(|this, _: &input::MoveToPreviousWord, w, cx| {
+                this.word_command(WordEdit::Move { forward: false }, false, w, cx)
+            }))
+            .capture_action(cx.listener(|this, _: &input::MoveToNextWord, w, cx| {
+                this.word_command(WordEdit::Move { forward: true }, false, w, cx)
+            }))
+            .capture_action(
+                cx.listener(|this, _: &input::SelectToPreviousWordStart, w, cx| {
+                    this.word_command(WordEdit::Move { forward: false }, true, w, cx)
+                }),
+            )
+            .capture_action(cx.listener(|this, _: &input::SelectToNextWordEnd, w, cx| {
+                this.word_command(WordEdit::Move { forward: true }, true, w, cx)
+            }))
+            .capture_action(
+                cx.listener(|this, _: &input::DeleteToPreviousWordStart, w, cx| {
+                    this.word_command(WordEdit::Delete { forward: false }, false, w, cx)
+                }),
+            )
+            .capture_action(cx.listener(|this, _: &input::DeleteToNextWordEnd, w, cx| {
+                this.word_command(WordEdit::Delete { forward: true }, false, w, cx)
+            }))
             // The Enter that pressed the Go back pill is released.
             .on_key_up(cx.listener(|this, e: &KeyUpEvent, _, _| {
                 if e.keystroke.key == "enter" {

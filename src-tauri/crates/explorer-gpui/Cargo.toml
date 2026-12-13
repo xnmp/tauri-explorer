@@ -55,9 +55,7 @@ gpui-kit = "=0.12.0"
 anyhow = "1"
 # The runtime for explorer-platform's async services and blocking pool
 # (model::platform).
-# `signal` and `macros`: the orderly exit on SIGTERM, SIGINT and SIGHUP
-# (`model::termination_signals`).
-tokio = { version = "1", features = ["rt-multi-thread", "time", "signal", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 serde = { version = "1", features = ["derive"] }
 # `preserve_order`: JSON objects keep their key order, which AI Columns'
 # shared answer cache uses for oldest-first eviction (`domain::ai_column`);

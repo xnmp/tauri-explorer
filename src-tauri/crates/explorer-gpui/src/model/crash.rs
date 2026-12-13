@@ -21,8 +21,12 @@ pub fn default_dir() -> Option<PathBuf> {
 /// `AppState::app_quitting` disarms it.
 pub fn start_session(log_dir: PathBuf, request_exit: impl Fn() + Send + 'static) {
     #[cfg(unix)]
-    if let Err(error) = super::termination_signals::install(request_exit) {
-        log::warn!("Termination signal handling is unavailable: {error}");
+    {
+        // The platform registers the signals on its installed runtime.
+        super::platform::install();
+        if let Err(error) = explorer_platform::termination_signals::install(request_exit) {
+            log::warn!("Termination signal handling is unavailable: {error}");
+        }
     }
     #[cfg(not(unix))]
     drop(request_exit);

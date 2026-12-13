@@ -114,6 +114,27 @@ pub fn listing_scan_options(dir: &str) -> ScanOptions {
     }
 }
 
+/// Lists `dir` from disk for a pane, a peek or a Miller column
+/// (blocking), with [`listing_scan_options`].
+pub fn read_listing(dir: &str) -> Result<DirArena, explorer_core::CoreError> {
+    use explorer_core::{OsVfs, Vfs as _};
+    let (arena, _) = OsVfs.scan_dir(dir, &listing_scan_options(dir))?;
+    listing_read(arena.len());
+    Ok(arena)
+}
+
+/// Reports a listing of `entries` entries read from disk, on the thread that
+/// read it, so a large one's transient scan memory goes back to the OS
+/// (L:1416). The app reports each encoded listing reply (`directory_wire`);
+/// this shell has no reply, so the read is the point it is consumed.
+/// glibc only, as `explorer_platform::memory_release` is.
+pub fn listing_read(entries: usize) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    explorer_platform::memory_release::listing_encoded(entries);
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = entries;
+}
+
 /// A scan the view layer must run and report back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadRequest {

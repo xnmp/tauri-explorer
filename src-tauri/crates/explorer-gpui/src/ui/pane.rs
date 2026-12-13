@@ -764,6 +764,7 @@ fn record_actioned(selected: &[String], cx: &mut App) {
 /// a folder that cannot be read ends the descent. Blocking.
 fn lone_subfolder(dir: &str, visibility: &EntryVisibility) -> Option<String> {
     let (arena, _) = OsVfs.scan_dir(dir, &ScanOptions::default()).ok()?;
+    crate::model::pane::listing_read(arena.len());
     auto_enter::only_subfolder(
         arena
             .filter_indices(visibility.show_hidden, "")
@@ -1073,12 +1074,8 @@ impl PaneView {
             // (`repoRootCache`); each load re-resolves it, so a watcher
             // reload after `git init` or a removed `.git` updates the tab.
             let root = crate::model::git::scope(&scan_path).map(|s| s.root);
-            let listing = OsVfs
-                .scan_dir(
-                    &scan_path,
-                    &crate::model::pane::listing_scan_options(&scan_path),
-                )
-                .map(|(arena, _)| std::sync::Arc::new(arena))
+            let listing = crate::model::pane::read_listing(&scan_path)
+                .map(std::sync::Arc::new)
                 .map_err(load_error);
             // A refresh or history step to a folder that is gone moves to
             // its nearest existing ancestor (A:153); a typed path does not.

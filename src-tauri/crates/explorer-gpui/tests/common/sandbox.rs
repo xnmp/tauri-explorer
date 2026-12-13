@@ -85,6 +85,7 @@ fn try_enter() -> Result<(), String> {
             return Err("the temp directory and the data home are on different filesystems".into());
         }
     }
+    explorer_gpui::ui::file_actions::set_default_trash_lister(private_trash_lister);
     SANDBOX
         .set(Sandbox {
             data,
@@ -199,4 +200,38 @@ fn mount_top(path: &Path) -> Option<PathBuf> {
         top = parent.to_path_buf();
     }
     Some(top)
+}
+
+/// The Recycle Bin as every suite's `AppState` lists it: only the private
+/// home trash (Linux), nothing elsewhere. The platform lists every mount's
+/// trash, the user's included (`/tmp/.Trash-$UID`, removable and network
+/// drives); a test that opened the bin would show, select and could
+/// restore or purge the user's items. The listing registers its IDs as the
+/// platform's does, so restore and purge work on what it shows.
+fn private_trash_lister() -> explorer_gpui::ui::file_actions::TrashLister {
+    std::rc::Rc::new(|| {
+        Box::pin(async {
+            #[cfg(target_os = "linux")]
+            {
+                use explorer_platform::files::freedesktop_trash::inventory::{
+                    scan_sources, Source,
+                };
+                use explorer_platform::files::trash_inventory::{publish, Inventory};
+                let source = Source {
+                    root: home_trash(),
+                    topdir: None,
+                };
+                let mut inventory = Inventory::default();
+                scan_sources(&[source], &mut inventory);
+                Ok(publish(inventory))
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                Ok(explorer_gpui::model::trash::TrashListing {
+                    entries: Vec::new(),
+                    issues: Vec::new(),
+                })
+            }
+        })
+    })
 }

@@ -59,21 +59,20 @@ fn take_the_trash() -> MutexGuard<'static, ()> {
     turn
 }
 
-/// The platform's listing narrowed to the items trashed from `root`: other
-/// mounts' trashes (the user's own included) never reach the rows, so no
-/// test can select, restore or purge them, and an empty bin is empty.
-/// Restore and purge still go through the platform's ID registry, which the
-/// unfiltered listing filled.
-fn own_items_only(root: String) -> explorer_gpui::ui::file_actions::TrashLister {
-    let platform = explorer_gpui::ui::file_actions::platform_trash_lister();
+/// The sandbox's listing (its private trash, `common::sandbox`) narrowed to
+/// the items trashed from `root`, so an empty bin is empty whatever another
+/// test left. Restore and purge still go through the ID registry the
+/// listing filled.
+fn own_items_only(root: PathBuf) -> explorer_gpui::ui::file_actions::TrashLister {
+    let sandbox = explorer_gpui::ui::file_actions::default_trash_lister();
     Rc::new(move || {
-        let (listed, root) = (platform(), root.clone());
+        let (listed, root) = (sandbox(), root.clone());
         Box::pin(async move {
             let mut listing = listed.await?;
             listing.entries.retain(|e| {
                 e.original_path
                     .as_deref()
-                    .is_some_and(|p| p.starts_with(&root))
+                    .is_some_and(|p| Path::new(p).starts_with(&root))
             });
             Ok(listing)
         })
@@ -105,7 +104,7 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         state.home = start.clone();
         state.watcher = Rc::new(watcher.clone());
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
-        state.trash_lister = own_items_only(start.clone());
+        state.trash_lister = own_items_only(root.clone());
         ui::init(state, cx);
         cx.set_reduce_motion(true);
         let bounds = Bounds {
@@ -1360,4 +1359,111 @@ fn a_bin_row_drags_with_its_icon_over_its_name(cx: &mut TestAppContext) {
     assert_eq!(drawn, ["zeta.md"]);
     cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
         .unwrap();
+}
+
+/// Batch BIN review: what the pane lists decides bin-ness, not where its
+/// history points. Leaving the bin for a folder not yet listed keeps the
+/// bin's rows drawn until the folder lands; meanwhile they stay bin rows:
+/// the bin's headers, a drag that restores by ID (`TrashDrag`, never a
+/// transfer of `trash://` paths).
+#[gpui_kit::test]
+fn bin_rows_stay_bin_rows_until_the_next_folder_lands(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("notes.txt"));
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    let alpha = s(&fx.root.join("alpha"));
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| p.navigate(&alpha, cx))
+    });
+    assert!(
+        rendered(cx, &fx, &bin_row(&entry)),
+        "the bin's row is drawn until alpha lands"
+    );
+    let painted: Vec<String> = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect()
+        })
+        .unwrap();
+    assert!(
+        painted.iter().any(|t| t == "DATE DELETED"),
+        "the bin's headers over its rows: {painted:?}"
+    );
+    let in_bin = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).in_bin());
+    assert!(in_bin, "the listed bin is the bin");
+    settle(cx, &fx);
+    let in_bin = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).in_bin());
+    assert!(!in_bin, "alpha landed");
+    assert!(rendered(
+        cx,
+        &fx,
+        &format!("entry-{}", s(&fx.root.join("alpha/inner.txt")))
+    ));
+}
+
+/// Batch BIN review: the bin is no folder. A file row dragged from the
+/// other pane and dropped on the bin's background is refused: nothing
+/// moves, no transfer targets `trash://` (the session refused it with an
+/// "Invalid path" error toast).
+#[gpui_kit::test]
+fn a_drop_on_the_bins_background_moves_nothing(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-d");
+    run(cx, &fx, CommandId::OpenRecycleBin);
+    wait_for(cx, &fx, "the empty bin", |cx, fx| {
+        fx.ws
+            .read_with(cx, |ws, cx| ws.active_pane().read(cx).in_bin())
+    });
+    let scope = pane_scope(cx, &fx);
+    let zeta = fx.root.join("zeta.md");
+    let (from, to) = cx
+        .update_window(fx.handle, |_, w, _| {
+            let row = w.find(format!("entry-{}", s(&zeta))).bounds();
+            let body = w.find(scope.clone()).bounds();
+            (
+                gpui_kit::point(row.origin.x + px(40.), row.center().y),
+                gpui_kit::point(body.center().x, body.bottom() - px(40.)),
+            )
+        })
+        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.drag(from, to, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(zeta.exists(), "the file stays where it was");
+    assert!(
+        ws_toasts(cx, &fx).is_empty(),
+        "refused quietly, as a drop the bin does not take: {:?}",
+        ws_toasts(cx, &fx)
+    );
+    assert!(
+        !Path::new("trash:").exists(),
+        "nothing lands in a relative trash: folder"
+    );
+}
+
+/// Batch BIN review: every suite's `AppState` lists only the sandbox's
+/// private trash (`common::sandbox`), never another mount's trash, where
+/// the user's own items live (`/tmp/.Trash-$UID` on this kind of host).
+#[test]
+fn the_sandbox_lists_only_its_private_trash() {
+    let _serial = take_the_trash();
+    let listing =
+        futures::executor::block_on(explorer_gpui::ui::file_actions::default_trash_lister()())
+            .expect("the private trash lists");
+    assert_eq!(
+        listing
+            .entries
+            .iter()
+            .map(|e| e.original_path.clone())
+            .collect::<Vec<_>>(),
+        Vec::<Option<String>>::new(),
+        "an emptied private trash lists nothing"
+    );
 }

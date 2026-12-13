@@ -462,6 +462,8 @@ impl PaneState {
             return false;
         };
         self.error = None;
+        // A cached folder is never labeled: the bin is not cached.
+        self.labels = None;
         self.install(PaneModel::new(
             arena,
             self.sort(),
@@ -1690,6 +1692,27 @@ mod tests {
         let req = p.navigate("/root");
         load(&mut p, &v, req);
         assert_eq!(shown(&p), ["docs", "src", ".hidden", "a.txt", "b.txt"]);
+
+        // Back to the bin, then to the cached folder: shown from the cache
+        // before its read lands, it is read by its own names (and filtered
+        // by them) at once.
+        let req = p.navigate("trash://");
+        let arena = {
+            let mut b = explorer_core::DirArenaBuilder::with_capacity("trash://".into(), 1);
+            // An identity that is also a name in /root.
+            b.push(b"a.txt", false, false, false, true, None, 5, None, 0, None);
+            b.build()
+        };
+        let labels: Labels = [("a.txt".to_string(), "zeta.md".to_string())].into();
+        assert!(p.apply_labeled_load(req.ticket, Arc::new(arena), Arc::new(labels)));
+        // As a peek or a Miller column caches it.
+        let cached = p.folders.begin("/root");
+        let arena = v.scan_dir("/root", &ScanOptions::default()).unwrap().0;
+        assert!(p.folders.apply(&cached, Ok(Arc::new(arena))));
+        p.navigate("/root");
+        assert!(p.show_cached(), "the folder is cached");
+        p.set_filter("a.");
+        assert_eq!(shown(&p), ["a.txt"]);
     }
 
     #[test]

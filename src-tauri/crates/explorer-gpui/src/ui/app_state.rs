@@ -238,7 +238,9 @@ pub struct AppState {
     /// (`file_actions::app_recycle_bin`), one that refuses otherwise; tests
     /// record.
     pub recycle_bin: crate::ui::file_actions::RecycleBinOpener,
-    /// Lists the Recycle Bin: the platform's trash sources everywhere.
+    /// Lists the Recycle Bin: the platform's trash sources everywhere
+    /// (`file_actions::default_trash_lister`; the test sandbox lists only
+    /// its private trash).
     pub trash_lister: crate::ui::file_actions::TrashLister,
     pub(crate) job_controls: crate::ui::jobs::Controls,
     pub(crate) jobs_ticking: bool,
@@ -610,7 +612,7 @@ impl AppState {
             wallpaper: crate::ui::file_actions::refusing_wallpaper(),
             terminal: crate::ui::file_actions::refusing_terminal(),
             recycle_bin: crate::ui::file_actions::refusing_recycle_bin(),
-            trash_lister: crate::ui::file_actions::platform_trash_lister(),
+            trash_lister: crate::ui::file_actions::default_trash_lister(),
             job_controls: Default::default(),
             jobs_ticking: false,
             themes: Default::default(),

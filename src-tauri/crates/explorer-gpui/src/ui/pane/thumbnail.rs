@@ -18,7 +18,7 @@ use crate::domain::folder_preview::{self, PreviewPaint};
 use crate::domain::lazy_cache::Lookup;
 use crate::domain::row_thumbnails::{self, ROW_THUMBNAIL_TILE};
 use crate::domain::theme::Rgba;
-use crate::domain::thumbnails::{ThumbKey, TileSize};
+use crate::domain::thumbnails::{ThumbForm, ThumbKey, TileSize};
 use crate::ui::app_state::AppState;
 use crate::ui::icons::{artwork_image, rgb_hex, Artwork};
 use crate::ui::theme::Tokens;
@@ -224,15 +224,42 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        use crate::ui::thumbnails as thumbs;
         let key = self.thumb_key(pos, texts, size)?;
-        let image = crate::ui::thumbnails::request(&key, cx.entity_id(), cx)?;
-        Some(thumbnail_box(
-            image,
-            size,
-            (id, pos),
-            ("thumb-img", pos),
-            tk,
-        ))
+        let viewer = cx.entity_id();
+        // `ThumbnailImage.svelte`: a still image loads its micro thumbnail
+        // first and draws it pixelated; the full one is asked for once the
+        // micro settles (its load warms the full one's cache), then fades
+        // in over it, so the box is never blank. A bitmap already in the
+        // cache paints at once (#259).
+        let micro = (!crate::domain::thumbnails::is_media(&texts.name)).then(|| key.micro());
+        let layers = match micro {
+            Some(micro) if !thumbs::settled(&key, cx) => {
+                let shown = thumbs::request(&micro, viewer, cx);
+                if thumbs::settled(&micro, cx) {
+                    thumbs::request(&key, viewer, cx);
+                }
+                Layers {
+                    micro: Some(shown?),
+                    full: None,
+                }
+            }
+            micro => {
+                let (image, landed) = thumbs::request_landed(&key, viewer, cx)?;
+                let since = cx
+                    .background_executor()
+                    .now()
+                    .saturating_duration_since(landed);
+                // Only a load that just ended fades, and only over its micro
+                // layer: with nothing under it, it would fade from a blank.
+                let micro = micro.filter(|_| since < crate::ui::motion::THUMBNAIL_FADE);
+                Layers {
+                    micro: micro.and_then(|m| thumbs::peek(&m, cx)),
+                    full: Some((image, since)),
+                }
+            }
+        };
+        Some(layers.element(size, (id, pos), ("thumb-img", pos), tk))
     }
 
     /// The thumbnail cache's key for the entry at `pos` at `size`: its
@@ -252,7 +279,7 @@ impl PaneView {
             path: texts.path.clone(),
             version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
             size,
-            tilt: None,
+            form: ThumbForm::Full,
         })
     }
 
@@ -414,7 +441,7 @@ impl FolderPreview {
                     .top(tk.px(b.top))
                     .size(tk.px(b.side));
                 let img_id = SharedString::from(format!("{prefix}thumb-img-folder-{path}-{i}"));
-                if let Some(tilt) = key.tilt {
+                if let ThumbForm::Tilted(tilt) = key.form {
                     return photo
                         .child(tilted_photo(tilt, image, img_id, tk))
                         .into_any_element();
@@ -485,21 +512,68 @@ pub(super) fn thumbnail_box(
     img_id: impl Into<ElementId>,
     tk: &Tokens,
 ) -> AnyElement {
-    div()
-        .id(id)
-        .test_support()
-        .size(tk.px(size.display as f32))
-        .flex_none()
-        .rounded(tk.px(crate::ui::settings::RADIUS_SM))
-        .bg(tk.c(|t| t.hover.over(t.card)))
-        .child(cover_image(
-            image,
-            size.display as f32,
-            crate::ui::settings::RADIUS_SM,
-            img_id,
-            tk,
-        ))
-        .into_any_element()
+    Layers {
+        micro: None,
+        full: Some((image, crate::ui::motion::THUMBNAIL_FADE)),
+    }
+    .element(size, id, img_id, tk)
+}
+
+/// `ThumbnailImage.svelte`'s two layers: the pixelated micro thumbnail
+/// underneath (`.thumbnail-micro`) and the full one over it, fading in for
+/// 150ms when it landed that recently over a micro layer
+/// (`.thumbnail-full.loaded`); otherwise it is painted whole.
+struct Layers {
+    micro: Option<std::sync::Arc<RenderImage>>,
+    /// The full bitmap and how long ago it landed.
+    full: Option<(std::sync::Arc<RenderImage>, std::time::Duration)>,
+}
+
+impl Layers {
+    fn element(
+        self,
+        size: TileSize,
+        id: impl Into<ElementId>,
+        img_id: impl Into<ElementId>,
+        tk: &Tokens,
+    ) -> AnyElement {
+        let (side, radius) = (size.display as f32, crate::ui::settings::RADIUS_SM);
+        let img_id: ElementId = img_id.into();
+        let micro_id = ElementId::from(SharedString::from(format!("micro-{img_id}")));
+        let full = self.full.map(|(image, since)| {
+            let el = div().absolute().top_0().left_0().child(cover_image(
+                image,
+                side,
+                radius,
+                img_id.clone(),
+                tk,
+            ));
+            let fade = crate::ui::motion::THUMBNAIL_FADE;
+            if since >= fade || self.micro.is_none() {
+                return el.into_any_element();
+            }
+            el.with_animation(
+                ElementId::from(SharedString::from(format!("fade-{img_id}"))),
+                Animation::new(fade).with_easing(crate::domain::easing::ease),
+                |el, t| el.opacity(t),
+            )
+            .into_any_element()
+        });
+        div()
+            .id(id)
+            .test_support()
+            .relative()
+            .size(tk.px(side))
+            .flex_none()
+            .rounded(tk.px(radius))
+            .bg(tk.c(|t| t.hover.over(t.card)))
+            .children(
+                self.micro
+                    .map(|image| cover_image(image, side, radius, micro_id, tk)),
+            )
+            .children(full)
+            .into_any_element()
+    }
 }
 
 /// A back photo turned (`folder_preview::Tilt`): its bitmap, which holds

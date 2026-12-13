@@ -5,7 +5,7 @@
 //! the glyph's two layers and where the photos sit. Pure.
 
 use crate::domain::file_icons::{emblem_svg, FolderDecoration, RepositoryGlyph, FOLDER_BACK};
-use crate::domain::thumbnails::ThumbKey;
+use crate::domain::thumbnails::{ThumbForm, ThumbKey};
 
 /// How a preview folder is painted (`FolderThumbnail.svelte`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -288,7 +288,7 @@ impl PreviewImage {
             path: self.path.clone(),
             version: self.version,
             size,
-            tilt,
+            form: tilt.map_or(ThumbForm::Full, ThumbForm::Tilted),
         }
     }
 }

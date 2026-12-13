@@ -225,9 +225,31 @@ pub struct ThumbKey {
     /// size: an edit changes the key, even within one second (#2046).
     pub version: (Option<i64>, u32, u64),
     pub size: TileSize,
-    /// A folder preview's back photo is drawn turned
+    pub form: ThumbForm,
+}
+
+/// Which bitmap of the file a key loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ThumbForm {
+    /// The thumbnail at the tier's size.
+    #[default]
+    Full,
+    /// `ThumbnailImage.svelte`'s micro thumbnail: 16px, drawn pixelated
+    /// while the full one loads, its load warming the full one's cache.
+    Micro,
+    /// A folder preview's back photo, drawn turned
     /// (`domain::folder_preview::Tilt`).
-    pub tilt: Option<crate::domain::folder_preview::Tilt>,
+    Tilted(crate::domain::folder_preview::Tilt),
+}
+
+impl ThumbKey {
+    /// The same file's micro thumbnail.
+    pub fn micro(&self) -> Self {
+        Self {
+            form: ThumbForm::Micro,
+            ..self.clone()
+        }
+    }
 }
 
 /// Image extensions the backend makes thumbnails for (its
@@ -430,12 +452,13 @@ impl<T: Clone, V: Eq + Hash> ThumbCache<T, V> {
         self.slots.get(key)
     }
 
-    /// The ready bitmap for `path` at any version (tests, diagnostics).
+    /// The ready bitmaps for `path` at any version, micro thumbnails
+    /// aside (tests, diagnostics).
     pub fn ready_for_path(&self, path: &str) -> Vec<(&ThumbKey, &T)> {
         self.slots
             .iter()
             .filter_map(|(k, s)| match s {
-                Slot::Ready(v) if k.path == path => Some((k, v)),
+                Slot::Ready(v) if k.path == path && k.form != ThumbForm::Micro => Some((k, v)),
                 _ => None,
             })
             .collect()
@@ -463,7 +486,7 @@ mod tests {
             path: format!("/p/{name}"),
             version: (Some(mtime), 0, 10),
             size: SMALL,
-            tilt: None,
+            form: ThumbForm::Full,
         }
     }
 

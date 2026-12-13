@@ -162,6 +162,9 @@ pub const PANEL_RISE_BY: f32 = 20.;
 /// `FilterBar.svelte`'s `filterIn`: a 150ms fade.
 pub const FILTER_FADE: Duration = Duration::from_millis(150);
 
+/// `ThumbnailImage.svelte`'s `.thumbnail-full` fade: `opacity 150ms ease`.
+pub const THUMBNAIL_FADE: Duration = Duration::from_millis(150);
+
 /// Fades `el` in over `duration`.
 pub fn fade_in<E: Styled + IntoElement + 'static>(
     el: E,

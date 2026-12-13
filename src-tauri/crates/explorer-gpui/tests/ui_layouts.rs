@@ -953,6 +953,45 @@ fn hairline_ledger_draws_its_ruled_square_components(cx: &mut TestAppContext) {
     );
 }
 
+/// PIX-3(l), `ledger-tabs-3` (run 2026-12-14-041742): an inactive ledger
+/// tab pads 16px before its icon, the active keeps `.tab.active`'s 12px;
+/// the active title is medium (`[aria-selected]`), not `.tab.active`'s
+/// semibold, which drew bold. Default keeps 12px and semibold.
+#[gpui_kit::test]
+fn ledger_tabs_take_its_padding_and_a_medium_active_title(cx: &mut TestAppContext) {
+    for (layout, inactive_pad, weight) in [
+        ("hairline-ledger", 16., gpui_kit::FontWeight::MEDIUM),
+        (DEFAULT_ID, 12., gpui_kit::FontWeight::SEMIBOLD),
+    ] {
+        let fx = fixture_with(cx, 1200., layout, |s| {
+            s.show_window_controls = true;
+            s.zoom_level = 140.;
+        });
+        run(cx, &fx, CommandId::NewTab);
+        let texts = cx
+            .update_window(fx.handle, |_, w, _| gpui_kit::base::test_support::texts(w))
+            .unwrap();
+        for (i, pad) in [(0usize, inactive_pad), (1, 12.)] {
+            let tab = get_tab(cx, &fx, i);
+            let id = ElementId::from(("tab", i));
+            let title = texts
+                .iter()
+                .find(|t| t.path().contains(&id) && !t.text().is_empty())
+                .unwrap_or_else(|| panic!("{layout}: tab {i}'s title"));
+            // The padding, the 16px icon and the 8px gap.
+            let start = f32::from(title.bounds().left() - tab.left()) / 1.4;
+            assert!(
+                (start - (pad + 24.)).abs() <= 1.,
+                "{layout}: tab {i}'s title starts {start} in, want {}",
+                pad + 24.
+            );
+            if i == 1 {
+                assert_eq!(title.font_weight(), weight, "{layout}: the active title");
+            }
+        }
+    }
+}
+
 fn get_id(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Bounds<Pixels> {
     find(cx, fx, SharedString::from(id.to_string())).unwrap_or_else(|| panic!("{id} drawn"))
 }

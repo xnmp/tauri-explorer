@@ -711,7 +711,7 @@ fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
     click(cx, &fx, &row("*"));
     assert_eq!(
         texts_in(cx, &fx, "graph-detail"),
-        ["CHANGES", "M", "M a.txt"]
+        ["Commit", "CHANGES", "M", "M a.txt"]
     );
 }
 
@@ -3425,12 +3425,13 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
         );
     }
 
-    // Rows: 25px each, 28px apart.
+    // Rows: 25px, plus a root file's 5.4px letter drop
+    // (`a_root_files_status_letter_drops_below_its_name`), 3px apart.
     let a = bounds_of(cx, &fx, "graph-file-a.txt");
     let b = bounds_of(cx, &fx, "graph-file-b.txt");
-    assert!((a.size.height - px(25.)).abs() < px(0.6), "{a:?}");
+    assert!((a.size.height - px(30.4)).abs() < px(0.6), "{a:?}");
     assert!(
-        (b.top() - a.top() - px(28.)).abs() < px(0.6),
+        (b.top() - a.top() - a.size.height - px(3.)).abs() < px(0.6),
         "rows 3px apart: {a:?} {b:?}"
     );
     // Groups: 8px below the last row; heads 2px around the Stage all
@@ -3513,9 +3514,34 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
         "Commit (1)"
     );
     assert_eq!(snapshot(cx, &fx, "graph-commit-btn").1, Some(true));
+    // PIX-3(e): `.commit-box-btn:disabled { opacity: .5 }` fades the button
+    // as one group: fill and label are each half themselves over the panel
+    // (the WebView's label (134,136,139) under aurora). GPUI's per-paint
+    // opacity faded the white label over the faded fill, (154,189,187).
+    let (accent, panel_fill) = cx.read(|cx| {
+        let tk = explorer_gpui::ui::theme::Tokens::get(cx);
+        (tk.c(|t| t.accent), tk.c(|t| t.background))
+    });
+    let half = |c: gpui_kit::Hsla| panel_fill.blend(c.opacity(0.5));
     let btn = common::paint::f32_bounds(bounds_of(cx, &fx, "graph-commit-btn"));
     let dimmed = paint_at(cx, &fx, Point::new(btn.origin.x + 3., btn.center().y)).unwrap();
-    assert!((dimmed.a - 0.5).abs() < 0.02, "dimmed: {dimmed:?}");
+    assert!(
+        common::paint::same(dimmed, half(accent)),
+        "dimmed: {dimmed:?}"
+    );
+    let label = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == "Commit (1)")
+                .map(|t| t.color())
+        })
+        .unwrap()
+        .expect("the Commit label");
+    assert!(
+        common::paint::same(label, half(gpui_kit::white())),
+        "the label is half white over the panel, once: {label:?}"
+    );
     let input = g
         .read_with(cx, |g, _| g.commit_message_input())
         .expect("commit textarea");
@@ -3526,7 +3552,7 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert_ne!(snapshot(cx, &fx, "graph-commit-btn").1, Some(true));
     let lit = paint_at(cx, &fx, Point::new(btn.origin.x + 3., btn.center().y)).unwrap();
-    assert!((lit.a - 1.).abs() < 0.02, "enabled: {lit:?}");
+    assert!(common::paint::same(lit, accent), "enabled: {lit:?}");
 
     for zoom in [100, 140] {
         set_zoom(cx, &fx, zoom);
@@ -4261,4 +4287,131 @@ fn an_untracked_files_status_letter_takes_the_rows_text_colour(cx: &mut TestAppC
     use explorer_gpui::ui::theme::Tokens;
     let primary = cx.read(|cx| Tokens::get(cx).c(|t| t.text_primary));
     assert_eq!(colour, primary);
+}
+
+/// PIX-3(d): `.git-graph-view` paints no background of its own
+/// (`GitGraphView.svelte`): the pane's surface shows under the graph, as
+/// under the file list (#13171f under aurora, where the graph painted the
+/// window's #0d1117).
+#[gpui_kit::test]
+fn the_graph_body_shows_the_panes_surface(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.theme = "aurora".into()));
+    settle(cx, &fx);
+    let pane = bounds_of(cx, &fx, "explorer-pane");
+    let probe = gpui_kit::point(f32::from(pane.center().x), f32::from(pane.bottom()) - 40.);
+    let list = paint_at(cx, &fx, probe).expect("the list's surface");
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"), "graph shown");
+    let graph = paint_at(cx, &fx, probe).expect("the graph's body");
+    assert!(
+        common::paint::same(graph, list),
+        "the graph's body {graph:?} is the pane's {list:?}"
+    );
+}
+
+/// PIX-3(e) (`git-graph-uncommitted`, run 2026-12-14-041742): `.detail-file`
+/// aligns its cells' baselines, and `.file-path`'s baseline is its first
+/// item's. A file at the repository's root has an empty `.file-dir`, which
+/// has no line box, so its baseline is synthesized at its bottom edge: the
+/// status letter drops by the part of its line under the baseline (8px at
+/// 140%) and the row grows by as much, so UNTRACKED sat 8px and the rows
+/// below it 16px lower in the WebView. A file in a folder keeps the letter
+/// level with its name on a 25px row.
+#[gpui_kit::test]
+fn a_root_files_status_letter_drops_below_its_name(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    fs::create_dir(fx.root.join("src")).unwrap();
+    commit(&fx.root, "src/d.txt", "d\n", "dir file", T0 + 300);
+    fs::write(fx.root.join("src/d.txt"), "d\nchanged\n").unwrap();
+    fs::write(fx.root.join("a.txt"), "a\nchanged\n").unwrap();
+    repo_changed(cx, &fx);
+    click(
+        cx,
+        &fx,
+        &row(explorer_gpui::domain::git_graph::UNCOMMITTED_OID),
+    );
+    settle(cx, &fx);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.;
+        let cell = |cx: &mut TestAppContext, path: &str| {
+            (
+                bounds_of(cx, &fx, &format!("graph-file-{path}")),
+                bounds_of(cx, &fx, &format!("graph-file-status-{path}")),
+                bounds_of(cx, &fx, &format!("graph-file-name-{path}")),
+            )
+        };
+        let (row, status, name) = cell(cx, "src/d.txt");
+        assert!(
+            (row.size.height - px(25. * z)).abs() <= px(1.),
+            "{zoom}%: a folder's file keeps the 25px row: {row:?}"
+        );
+        assert!(
+            (status.top() - name.top()).abs() <= px(0.5),
+            "{zoom}%: its letter is level with its name: {status:?} {name:?}"
+        );
+        let (row, status, name) = cell(cx, "a.txt");
+        let drop = f32::from(status.top() - name.top()) / z;
+        // Inter 14px on a 21px line: 2px half-leading plus a 3.4px descent.
+        assert!(
+            (4.9..=6.).contains(&drop),
+            "{zoom}%: a root file's letter drops {drop}px below its name"
+        );
+        assert!(
+            (f32::from(row.size.height) / z - 25. - drop).abs() <= 1.,
+            "{zoom}%: and its row grows by as much: {row:?}"
+        );
+    }
+}
+
+/// PIX-3(e): `.commit-box-input` types (and shows its placeholder) at
+/// `--font-size-body`, 14px; the kit's extra-small textarea drew 12px
+/// (the placeholder ~15px tall at 140% where the WebView's is ~18px).
+#[gpui_kit::test]
+fn the_commit_message_types_at_the_body_size(cx: &mut TestAppContext) {
+    let (fx, g) = commit_panel(cx);
+    let input = g
+        .read_with(cx, |g, _| g.commit_message_input())
+        .expect("commit textarea");
+    cx.update_window(fx.handle, |_, w, cx| {
+        input.update(cx, |s, cx| s.set_value("MMMMMMMMMM", w, cx));
+    })
+    .unwrap();
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.;
+        // Where a click starts placing the caret after the tenth M: half
+        // way across it.
+        let row = cx.read(|cx| input.read(cx).row_bounds(0).expect("laid out"));
+        let y = row.center().y;
+        let start = f32::from(row.left());
+        let width = (0..2400)
+            .map(|k| start + k as f32 * 0.25)
+            .find(|&x| {
+                cx.read(|cx| {
+                    matches!(
+                        input
+                            .read(cx)
+                            .hit_test(gpui_kit::point(px(x), y))
+                            .map(|h| h.area),
+                        Some(gpui_kit::component::input::InputHitArea::Text { offset: 10, .. })
+                    )
+                })
+            })
+            .expect("the text ends")
+            - start;
+        let advance = cx.read(|cx| {
+            let ts = cx.text_system();
+            let id = ts.resolve_font(&gpui_kit::font(explorer_gpui::ui::theme::UI_FONT));
+            f32::from(ts.advance(id, px(14. * z), 'M').unwrap().width)
+        });
+        // The row starts at the box's inner edge, a few px before the text.
+        let over = width - 9.5 * advance;
+        assert!(
+            (0.0..=6. * z).contains(&over),
+            "{zoom}%: nine and a half Ms span {width}px, at 14px {}px",
+            9.5 * advance
+        );
+    }
 }

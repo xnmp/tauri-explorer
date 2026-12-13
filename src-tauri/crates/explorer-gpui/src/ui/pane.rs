@@ -1471,7 +1471,9 @@ impl PaneView {
     pub(crate) fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
         self.release_reveal();
         if view != self.state.view {
-            FocusRing::apply(self.client, RowFocusRing::view_switched, cx);
+            // The switch unmounts the focused row and the WebView re-seats
+            // focus on the cursor entry by script (dev #2145).
+            FocusRing::apply(self.client, RowFocusRing::focus_returned, cx);
         }
         if self.state.view == ViewMode::Details && view != ViewMode::Details {
             // Leaving Details retires a column drag, and its widths are the
@@ -4508,7 +4510,11 @@ impl PaneView {
                 let name_size = row_style.map_or(13.0, |rs| rs.details_font_size);
                 let cell_size = row_style.map_or(11.0, |rs| rs.cell_font_size);
                 let cell_mono = row_style.is_some_and(|rs| rs.cell_mono);
-                let mono = cell_mono.then(|| crate::ui::theme::mono_font(cx));
+                let mono = self
+                    .layout
+                    .as_ref()
+                    .filter(|_| cell_mono)
+                    .map(|lt| crate::ui::layout::mono_font(lt, cx));
                 deco.fg_override = sel_fg;
                 deco.chip_at_end = true;
                 let indent = deco.indent;
@@ -4520,10 +4526,11 @@ impl PaneView {
                 };
                 let row = self
                     .row_shell(pos, &texts, selected, &tk, cx)
-                    // `.file-item`: the whole list width, `row_h` (32px, 28px
-                    // Ledger, 22px Compact, 58px with row thumbnails).
+                    // `.file-item`: the whole list width, the list's pitched
+                    // `row_h` (32px, 28px Ledger, 22px Compact, 58px with row
+                    // thumbnails).
                     .w_full()
-                    .h(tk.px(row_h))
+                    .h_full()
                     .flex()
                     .items_center()
                     .pl(tk.px(DETAILS_INSET))
@@ -4598,7 +4605,7 @@ impl PaneView {
                     // The inset gutter resolves like the row it frames under
                     // a drag (`spring-rows.ts`' Details row wrapper).
                     let target = self.gutter_drop_target(pos, cx);
-                    let wrapper = div().w_full().px(tk.px(row_inset)).child(row);
+                    let wrapper = div().size_full().px(tk.px(row_inset)).child(row);
                     self.spring_gutter(wrapper, texts.path.clone(), target, cx)
                         .into_any_element()
                 } else {
@@ -4776,7 +4783,7 @@ impl PaneView {
             .map_or(13.0, |lt| lt.row_style.details_font_size);
         let cell = self.create_cell(peek::CaretGeometry::DETAILS, false, tk, cx);
         self.create_shell(tk)
-            .h(tk.px(self.state.row_metrics.details_row))
+            .h_full()
             .pl(tk.px(DETAILS_INSET))
             .pr(tk.px(DETAILS_INSET))
             .child(
@@ -4829,9 +4836,11 @@ impl PaneView {
         let btn_pad_y = ch.map_or(4.0, |c| c.button_pad_y);
         let btn_radius = ch.map_or(3.0, |c| c.button_radius);
         let btn_bold = ch.is_none_or(|c| c.bold);
-        let hdr_mono = ch
-            .is_some_and(|c| c.mono)
-            .then(|| crate::ui::theme::mono_font(cx));
+        let hdr_mono = self
+            .layout
+            .as_ref()
+            .filter(|lt| lt.column_header.mono)
+            .map(|lt| crate::ui::layout::mono_font(lt, cx));
         let hdr_bg = ch
             .and_then(|c| c.fill)
             .map(hsla)
@@ -5242,13 +5251,21 @@ impl PaneView {
                                 // grid's horizontal scroller; unrestricted,
                                 // GPUI turns it into a vertical scroll of
                                 // the rows.
-                                axis_locked(uniform_list(
-                                    "details-rows",
-                                    count,
-                                    cx.processor(|this, range, window, cx| {
-                                        this.render_details_rows(range, window, cx)
-                                    }),
-                                ))
+                                // Rows on WebKit's fractional pitch, each on
+                                // its snapped edges (44.8px at 140%, PIX-3(a)).
+                                axis_locked(
+                                    uniform_list(
+                                        "details-rows",
+                                        count,
+                                        cx.processor(|this, range, window, cx| {
+                                            this.render_details_rows(range, window, cx)
+                                        }),
+                                    )
+                                    .item_pitch(
+                                        px(0.),
+                                        px(self.state.row_metrics.details_row * tk.scale),
+                                    ),
+                                )
                                 .track_scroll(&self.rows_scroll)
                                 .size_full(),
                             ),

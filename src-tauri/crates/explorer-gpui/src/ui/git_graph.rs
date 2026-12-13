@@ -3521,7 +3521,8 @@ impl Render for GitGraphView {
             .relative()
             .flex()
             .flex_col()
-            .bg(tk.c(|t| t.background))
+            // No fill of its own: the pane's surface shows through
+            // (`.git-graph-view`, PIX-3(d)).
             .on_key_down(cx.listener(Self::key_down))
             .on_action(cx.listener(|this, a: &GraphMenu, w, cx| this.on_menu(&a.0, w, cx)))
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {

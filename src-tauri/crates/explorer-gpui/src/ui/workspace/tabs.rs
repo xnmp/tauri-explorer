@@ -35,10 +35,11 @@ use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
 use crate::ui::window_chrome;
 
-/// New tab: 30px and its 4px gap.
-const NEW_TAB_WIDTH: f32 = 34.;
-/// The tab search button: 30px and its 4px gap.
-const SEARCH_WIDTH: f32 = 34.;
+/// New tab: `.tab-area`'s 1px gap, its 4px margin and 30px
+/// (`tabRoomAtFloor`'s buttons).
+const NEW_TAB_WIDTH: f32 = 35.;
+/// The tab search button: the area's 1px gap and 30px (`searchWidth`).
+const SEARCH_WIDTH: f32 = 31.;
 /// Title bar left free to drag the window by, however crowded the tabs
 /// (`TitleBar.svelte`: `.spacer { min-width: 32px }`, 16px in a window at
 /// most 500px wide, PIX-2(g)).
@@ -182,26 +183,20 @@ impl Geometry {
         self.lead + self.layout.total_width + self.trail
     }
 
-    /// The tab viewport's width.
+    /// The tab viewport's width: its slot, and once the strip overflows
+    /// the bleed it overhangs New tab by, where the scroll extent's
+    /// `trail` shows (`.tab-viewport`'s padding and negative margin hold
+    /// in both states, #1734).
     fn view(&self) -> f32 {
-        self.content().min(self.room)
+        if self.layout.overflowing {
+            self.room + TAB_BLEED
+        } else {
+            self.content().min(self.room)
+        }
     }
 
     fn max_scroll(&self) -> f32 {
         (self.content() - self.view()).max(0.)
-    }
-
-    /// How far the scroller overhangs the buttons after it, unseen by the
-    /// layout. A scroller clips at its own box, and while the strip fits
-    /// that box ends at the last tab's edge, where the active tab's right
-    /// foot and ring hang outside it (#1734's bleed). Overflowing, the
-    /// scroll extent's `trail` holds them instead.
-    fn overhang(&self) -> f32 {
-        if self.layout.overflowing {
-            0.
-        } else {
-            TAB_BLEED
-        }
     }
 
     /// Room kept beside a revealed tab.
@@ -370,7 +365,8 @@ impl WorkspaceView {
                 (lead, crate::domain::island_seam::TAB_STRIP_PADDING)
             }
         };
-        let at_floor = room - floor - TAB_BLEED;
+        // The strip's bleed overhangs New tab and takes no room.
+        let at_floor = room - floor;
         let start =
             |room: f32| tab_strip::strip_start(aligned, floor, room, count, TAB_ACTIVE_MIN_WIDTH);
         // Judged on the room without the button, so showing it cannot
@@ -1232,8 +1228,16 @@ impl WorkspaceView {
         let active_top_width = lt.tab.active_top_width;
         let active_shadows = lt.tab.active_shadows.clone();
         let right_rule = lt.tab.right_rule;
+        let inactive_pad = lt.tab.pad;
+        let active_weight = if lt.tab.active_semibold {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
         let show_separator = lt.tab.show_separator;
-        let mono_font = lt.chrome_mono.then(|| crate::ui::theme::mono_font(cx));
+        let mono_font = lt
+            .chrome_mono
+            .then(|| crate::ui::layout::mono_font(&lt, cx));
         let area_left = if self.integrated_title_bar {
             crate::domain::titlebar::TRAFFIC_LIGHT_INSET
         } else {
@@ -1348,14 +1352,16 @@ impl WorkspaceView {
                     .group("tab")
                     .relative()
                     .left(tk.px(shifts.get(i).copied().unwrap_or(0.)))
-                    .w(tk.px(width))
+                    .map(|d| strip_share(d, width, tk.scale))
                     // An icon-only tab keeps its icon where it was, and
                     // centres it only once too narrow for the padding.
                     .map(|d| {
                         if icon_only && width < ICON_ONLY_PADDED {
                             d.justify_center()
                         } else {
-                            d.pl(tk.px(12.)).pr(tk.px(5.))
+                            // `.tab.active` keeps `--tab-pad-l`/`-r`.
+                            let [l, r] = if selected { [12., 5.] } else { inactive_pad };
+                            d.pl(tk.px(l)).pr(tk.px(r))
                         }
                     })
                     // `--rt`: the layout's radius, never more than half
@@ -1391,7 +1397,7 @@ impl WorkspaceView {
                                 .when(!active_shadows.is_empty(), |d| {
                                     d.shadow(crate::ui::layout::shadows(tk, &active_shadows))
                                 })
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(active_weight)
                                 .text_color(primary)
                         } else {
                             // `.tab:hover::before`: a pill inset 4/2/3/2px
@@ -1639,8 +1645,17 @@ impl WorkspaceView {
             // Its width and the strip's 1px gap before it (held until it
             // leaves, as the WebView's outro element keeps it), in design
             // pixels.
-            excess += c.width * t + 1. / tk.scale;
-            let ghost = closing_tab(c, t, tab_h, inactive_text, mono_font.clone(), tk, cx);
+            excess += c.width * t + tab_strip::TAB_GAP;
+            let ghost = closing_tab(
+                c,
+                t,
+                tab_h,
+                inactive_pad,
+                inactive_text,
+                mono_font.clone(),
+                tk,
+                cx,
+            );
             tabs.insert(c.index.min(tabs.len()), ghost);
         }
         let deficit = deficit - excess;
@@ -1758,8 +1773,16 @@ impl WorkspaceView {
             // A strip that fits is exactly its tabs: sliding ones narrow it
             // and closing ones widen it past its settled width, never past
             // its room (a closing tab that made it overflow still clips).
-            .w(tk.px((g.content() - deficit).min(g.room) + g.overhang()))
-            .mr(-tk.px(g.overhang()))
+            // The scroller overhangs New tab by the bleed, unseen by the
+            // layout: the active tab's right foot and ring hang there while
+            // the strip fits, the scroll extent's `trail` once it overflows.
+            // On the device grid, not whole CSS pixels, as the tabs it
+            // holds (a sliding tab's width is fractional and New tab rides
+            // behind it).
+            .w(px(
+                ((g.content() - deficit).min(g.room) + TAB_BLEED) * tk.scale
+            ))
+            .mr(-px(TAB_BLEED * tk.scale))
             .h_full()
             .children(start_stop)
             .child(
@@ -1775,14 +1798,23 @@ impl WorkspaceView {
                 .overflow_x_scroll()
                 .track_scroll(&self.tabs.scroll)
                 .flex()
-                .items_end()
                 // The strip ends a row above the bar's base, where the
                 // outline runs (`default.css`: `padding-bottom: 1px`).
                 .pb(tk.px(base_row))
                 .pl(tk.px(g.lead))
-                .pr(tk.px(g.trail + g.overhang()))
-                .gap(px(1.))
-                .children(tabs),
+                .pr(tk.px(TAB_BLEED))
+                .child(
+                    // The list is as wide as its tabs draw (`--tab-list-width`)
+                    // and shares that among them (`strip_share`).
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_end()
+                        .h_full()
+                        .w(px((g.layout.total_width - deficit) * tk.scale))
+                        .gap(px(tab_strip::TAB_GAP * tk.scale))
+                        .children(tabs),
+                ),
             )
             .when(fade_start, |d| d.child(edge_fade("tab-fade-start", true)))
             .when(fade_end, |d| d.child(edge_fade("tab-fade-end", false)))
@@ -1790,13 +1822,14 @@ impl WorkspaceView {
             .children(end_arrow);
 
         let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
-        let button = |id: &'static str| {
+        // `.new-tab-btn { margin-left: 4px }`; the search button has none.
+        let button = |id: &'static str, margin: f32| {
             div()
                 .id(id)
                 .test_support()
                 .flex_none()
                 .size(tk.px(btn_h))
-                .ml(tk.px(4.))
+                .ml(tk.px(margin))
                 .mb(tk.px(2. + base_row))
                 .flex()
                 .items_center()
@@ -1815,7 +1848,7 @@ impl WorkspaceView {
             keys: keyed::Keys::Button,
             click: true,
         };
-        let new_tab = button("new-tab")
+        let new_tab = button("new-tab", 4.)
             .gtk_tooltip(match actions::shortcut(cx, CommandId::NewTab) {
                 Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
                 None => "New Tab".to_string(),
@@ -1833,7 +1866,7 @@ impl WorkspaceView {
         let search_open = self.tabs.search.is_some();
         let anchor = self.tabs.search_button.clone();
         let search_button = g.search.then(|| {
-            let el = button("tab-search-button")
+            let el = button("tab-search-button", 0.)
                 .when(search_open, |d| d.bg(pill).text_color(primary))
                 .gtk_tooltip("Search open tabs")
                 .child(
@@ -1879,6 +1912,8 @@ impl WorkspaceView {
                     .inset_0()
                     .flex()
                     .items_end()
+                    // `.tab-area { gap: 1px }`.
+                    .gap(tk.px(1.))
                     .child(viewport)
                     .child(new_tab)
                     .children(search_button),
@@ -2074,19 +2109,21 @@ fn file_drop_target<E: Styled>(s: E, tk: &Tokens) -> E {
 /// A closed tab shrinking out (`tabSlide`'s outro, `sized`): drawn
 /// unselected (`showUnselected`), `t` of its width and padding, its content
 /// fading first; it takes no input.
+#[allow(clippy::too_many_arguments)]
 fn closing_tab(
     c: &Closing,
     t: f32,
     tab_h: f32,
+    pad: [f32; 2],
     text: Hsla,
     mono: Option<SharedString>,
     tk: &Tokens,
     cx: &App,
 ) -> AnyElement {
     tab_face(("tab-closing", c.id as usize), tab_h, mono, tk)
-        .w(tk.px(c.width * t))
-        .pl(tk.px(12. * t))
-        .pr(tk.px(5. * t))
+        .map(|d| strip_share(d, c.width * t, tk.scale))
+        .pl(tk.px(pad[0] * t))
+        .pr(tk.px(pad[1] * t))
         .overflow_hidden()
         .opacity(tab_slide::content_alpha(t))
         .font_weight(FontWeight::MEDIUM)
@@ -2100,6 +2137,18 @@ fn closing_tab(
                 .child(c.label.text()),
         )
         .into_any_element()
+}
+
+/// A tab in the strip's list: `width` design pixels at `scale`, with its
+/// edges where the WebView's fractional `--tab-px` puts them. An authored
+/// width is snapped to the device grid, so forty 44.8px tabs drew 46.5px
+/// apart and the newest overran New tab by 11px (PIX-3(g)); the list's one
+/// width shares out what the snapping gained or lost.
+fn strip_share<S: Styled>(d: S, width: f32, scale: f32) -> S {
+    d.flex_basis(px(width * scale))
+        .flex_grow_1()
+        .flex_shrink_1()
+        .min_w(px(0.))
 }
 
 /// A tab's box and type, shared by the tabs and the closing ghosts:

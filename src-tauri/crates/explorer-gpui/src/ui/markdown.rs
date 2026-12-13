@@ -172,7 +172,7 @@ impl Inline {
                         thickness: px(1.),
                         ..Default::default()
                     }),
-                    color: m.link.then(|| tk.c(|t| t.accent)),
+                    color: m.link.then(|| tk.c(|t| t.status_text.accent)),
                     background_color: m.code.then(|| tk.c(|t| t.hover)),
                     ..Default::default()
                 };
@@ -681,8 +681,8 @@ const TASK_BOX_OPACITY: f32 = 0.5;
 /// Light: a checked box is the accent lightened by 21% (the engine's
 /// disabled accent), an unchecked one white with a grey 40% border. A dark
 /// colour scheme (`color-scheme: dark`, as the dark themes declare) draws
-/// the engine's dark native control; with no capture of it, the theme's own
-/// equivalents stand in (the accent; the control fill and stroke).
+/// WebKitGTK's dark native control, whatever the theme's accent (measured
+/// under aurora, run 2026-12-14-041742, PIX-3(f)).
 pub fn task_box_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
     match (t.dark, checked) {
         (false, true) => {
@@ -690,8 +690,8 @@ pub fn task_box_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
             (fill, fill)
         }
         (false, false) => (Rgba::hex(0xffffff), Rgba(118, 118, 118, 102)),
-        (true, true) => (t.accent, t.accent),
-        (true, false) => (t.control_fill.over(t.background), t.control_stroke),
+        (true, true) => (Rgba(22, 84, 157, 255), Rgba(22, 84, 157, 255)),
+        (true, false) => (Rgba(46, 46, 45, 255), Rgba(62, 66, 71, 255)),
     }
 }
 

@@ -343,6 +343,9 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
         theme.colors.primary = c(t.accent);
         theme.colors.primary_foreground = c(t.text_on_accent);
         theme.colors.ring = c(t.accent);
+        // `.preview-markdown a`: `var(--accent-text, var(--accent))`.
+        theme.colors.link = c(t.status_text.accent);
+        theme.colors.link_hover = c(t.status_text.accent);
         theme.colors.selection = c(t.accent).opacity(0.25);
         theme.colors.border = c(t.divider.over(t.background));
         theme.colors.input = c(t.control_stroke.over(t.background)).opacity(1.0);

@@ -329,6 +329,12 @@ fn hovered_link_highlights(
         if part.start >= range.start && part.end <= range.end {
             let alpha = highlight.style.color.map_or(1., |color| color.a);
             highlight.style.color = Some(color.opacity(alpha));
+            // explorer-gpui patch: a link is underlined only under the
+            // pointer (`a { text-decoration: none }`, `a:hover { underline }`).
+            highlight.style.underline = Some(gpui::UnderlineStyle {
+                thickness: gpui::px(1.),
+                ..Default::default()
+            });
         }
     }
     highlights
@@ -1373,10 +1379,11 @@ impl Element for Inline {
         let link_hover = if self.links.is_empty() {
             None
         } else {
-            GlobalState::global(cx).text_view_state().and_then(|view| {
-                let style = &view.read(cx).text_view_style;
-                (style.link_hover() != style.link()).then(|| style.link_hover())
-            })
+            // explorer-gpui patch: restyled even in the same colour, for
+            // the hover underline.
+            GlobalState::global(cx)
+                .text_view_state()
+                .map(|view| view.read(cx).text_view_style.link_hover())
         };
         // `state` is already locked for this paint; locking `self.state`
         // again here would deadlock.

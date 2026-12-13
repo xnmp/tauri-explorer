@@ -44,10 +44,17 @@ pub fn horizontal<H: ScrollbarHandle + Clone>(
 pub fn shows<H: ScrollbarHandle>(handle: &H, vertical: bool) -> bool {
     let (content, viewport) = (handle.content_size(), handle.viewport_bounds().size);
     if vertical {
-        content.height > viewport.height
+        overflows(content.height.into(), viewport.height.into())
     } else {
-        content.width > viewport.width
+        overflows(content.width.into(), viewport.width.into())
     }
+}
+
+/// WebKit compares a scroller's `scrollHeight` with its `clientHeight`,
+/// both snapped to whole pixels, so content a fraction of a pixel past
+/// the box (19 rows at 44.8px in 851px, PIX-3(b)) does not overflow.
+fn overflows(content: f32, viewport: f32) -> bool {
+    content.round() > viewport.round()
 }
 
 fn overlay(
@@ -292,10 +299,10 @@ impl Element for AutoGutter {
 pub fn gutters(content: (f32, f32), viewport: (f32, f32), gutter: f32) -> (bool, bool) {
     let (cw, ch) = content;
     let (vw, vh) = viewport;
-    let mut vertical = ch > vh;
-    let horizontal = cw > vw - if vertical { gutter } else { 0.0 };
+    let mut vertical = overflows(ch, vh);
+    let horizontal = overflows(cw, vw - if vertical { gutter } else { 0.0 });
     if horizontal && !vertical {
-        vertical = ch > vh - gutter;
+        vertical = overflows(ch, vh - gutter);
     }
     (vertical, horizontal)
 }
@@ -316,5 +323,8 @@ mod tests {
         // The same inputs give the same answer: nothing to oscillate.
         let once = gutters((199., 201.), (200., 200.), 8.);
         assert_eq!(gutters((199., 201.), (200., 200.), 8.), once);
+        // Snapped as WebKit's scroll sizes are: 851.2px of rows in 851px.
+        assert_eq!(gutters((100., 851.2), (200., 851.), 8.), (false, false));
+        assert_eq!(gutters((100., 851.6), (200., 851.), 8.), (true, false));
     }
 }

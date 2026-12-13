@@ -112,6 +112,20 @@ pub fn preview(id: Option<String>, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The chrome's monospace family: the first installed family of the
+/// layout's stack (Hairline Ledger's `--ledger-mono`), as WebKit walks a
+/// `font-family` list, else the theme's mono. GPUI's own mono stood in
+/// before, so a semibold title drew in Liberation Mono's Bold (PIX-3(l)).
+pub fn mono_font(lt: &LayoutTokens, cx: &App) -> SharedString {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let names = NAMES.get_or_init(|| cx.text_system().all_font_names());
+    lt.mono_stack
+        .iter()
+        .find(|f| names.contains(f))
+        .map(|f| SharedString::from(f.clone()))
+        .unwrap_or_else(|| crate::ui::theme::mono_font(cx))
+}
+
 /// The resolved tokens for `window`.
 pub fn tokens(window: &Window, cx: &App) -> Rc<LayoutTokens> {
     let state = AppState::get(cx);

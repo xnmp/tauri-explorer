@@ -177,23 +177,6 @@ enum FocusReturn {
     Stay,
 }
 
-/// Commands whose new row's focus is a restore (#1729: a new tab, split
-/// or restored tab).
-fn restores_row_focus(id: CommandId) -> bool {
-    use CommandId::*;
-    matches!(
-        id,
-        NewTab
-            | RestoreClosedTab
-            | NewPane
-            | SplitLeft
-            | SplitRight
-            | SplitUp
-            | SplitDown
-            | ToggleDualPane
-    )
-}
-
 /// What heads a split pane's box: its section stop, the stop's focus ring
 /// (laid over the box, which clips its own children inside its border) and
 /// its navigation bar.
@@ -2817,14 +2800,10 @@ impl WorkspaceView {
             match ev {
                 PickerEvent::Dismissed => this.focus_active(window, cx),
                 PickerEvent::RunCommand(id) => {
-                    // A command that opens a tab or a pane restores its new
-                    // row's ring (#1729); the palette's keys do not light it.
-                    let how = if restores_row_focus(*id) {
-                        FocusReturn::Restore
-                    } else {
-                        FocusReturn::Ordinary
-                    };
-                    this.focus_active_as(how, window, cx);
+                    // The palette hands focus back to the row before the
+                    // command runs, so a new tab or pane restores (#1729)
+                    // the ring that return lit (`split-pane-hover`).
+                    this.focus_active(window, cx);
                     window.dispatch_action(Box::new(Run::palette(*id)), cx);
                 }
                 PickerEvent::RunPlugin(key) => {
@@ -3462,7 +3441,9 @@ impl WorkspaceView {
                 .when_some(highlight, |d, c| {
                     d.child(field::top_highlight(c, ab.radius, tk))
                 })
-                .when(ab.mono, |d| d.font_family(theme::mono_font(cx)))
+                .when(ab.mono, |d| {
+                    d.font_family(crate::ui::layout::mono_font(lt, cx))
+                })
                 .key_context(tab_keys::FIELD)
                 .on_action(cx.listener(Self::address_tab))
                 .capture_key_down(cx.listener(Self::address_key))
@@ -3633,7 +3614,7 @@ impl WorkspaceView {
                 .border
                 .map(|b| theme::hsla(b.color))
                 .unwrap_or_else(|| tk.c(|t| t.address_bar_stroke));
-            let bar_mono = ab.mono.then(|| theme::mono_font(cx));
+            let bar_mono = ab.mono.then(|| crate::ui::layout::mono_font(lt, cx));
             div()
                 .id("breadcrumbs")
                 .test_support()
@@ -3870,7 +3851,10 @@ impl WorkspaceView {
         let path = s.path().to_string();
         let recovery = AppState::get(cx).recovery.notice();
         let caution = tk.c(|t| t.caution);
-        let status_mono = lt.status_bar.mono.then(|| theme::mono_font(cx));
+        let status_mono = lt
+            .status_bar
+            .mono
+            .then(|| crate::ui::layout::mono_font(lt, cx));
         div()
             .id("status-bar")
             .test_support()

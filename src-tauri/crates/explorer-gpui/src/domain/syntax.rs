@@ -243,9 +243,61 @@ pub fn highlight(code: &str, lang: Option<&str>) -> Option<Vec<LineTokens>> {
             }
         }
         push(at..line.len(), classify(stack.as_slice(), &line[at..]));
+        if syntax.name == "Rust" {
+            rust_bindings(line, &mut tokens);
+        }
         out.push(tokens);
     }
     Some(out)
+}
+
+/// highlight.js's Rust grammar classes the name after `let` (or `let mut`)
+/// and a `for` loop's name before `in` as `variable`; syntect leaves them
+/// plain. The keywords are already tokens, so strings and comments stay
+/// out of it.
+fn rust_bindings(line: &str, tokens: &mut LineTokens) {
+    let mut k = 0;
+    while k < tokens.len() {
+        let text = |k: usize| tokens.get(k).map(|(r, kind)| (&line[r.clone()], *kind));
+        let name_at = match text(k) {
+            Some(("let", TokenKind::Keyword)) => match (text(k + 1), text(k + 2)) {
+                (Some((gap, TokenKind::Plain)), Some(("mut", TokenKind::Keyword)))
+                    if gap.trim().is_empty() =>
+                {
+                    Some(k + 3)
+                }
+                _ => Some(k + 1),
+            },
+            Some(("for", TokenKind::Keyword)) => {
+                matches!(text(k + 2), Some(("in", TokenKind::Keyword))).then_some(k + 1)
+            }
+            _ => None,
+        };
+        if let Some(n) = name_at.filter(|&n| matches!(text(n), Some((_, TokenKind::Plain)))) {
+            let range = tokens[n].0.clone();
+            let gap = &line[range.clone()];
+            let start = range.start + (gap.len() - gap.trim_start().len());
+            let len = line[start..range.end]
+                .char_indices()
+                .find(|&(i, c)| !(c == '_' || c.is_alphanumeric()) || (i == 0 && c.is_numeric()))
+                .map_or(range.end - start, |(i, _)| i);
+            if start > range.start && len > 0 {
+                let name = start..start + len;
+                let after =
+                    (name.end < range.end).then_some((name.end..range.end, TokenKind::Plain));
+                tokens.splice(
+                    n..=n,
+                    [
+                        (range.start..start, TokenKind::Plain),
+                        (name, TokenKind::Literal),
+                    ]
+                    .into_iter()
+                    .chain(after),
+                );
+            }
+        }
+        k += 1;
+    }
 }
 
 #[cfg(test)]
@@ -298,6 +350,31 @@ mod tests {
         assert_eq!(kind(&tokens, "println!"), TokenKind::BuiltIn);
         let py = kinds_of("x = a and not b", "python");
         assert_eq!(kind(&py, "and"), TokenKind::Keyword, "{py:?}");
+    }
+
+    /// PIX-3(f), preview-markdown of parity run 2026-12-14-041742: hljs's
+    /// Rust grammar classes the name a `let` (or `let mut`) binds, and a
+    /// `for` loop's, as `variable` (light blue); syntect leaves them plain.
+    #[test]
+    fn rust_bindings_take_the_variable_class() {
+        let tokens = kinds_of(
+            "let greeting = 1;\nlet mut n = 2;\nfor item in v {}\n// let note = 3;\nlet s = \"let x\";",
+            "rust",
+        );
+        let exact = |text: &str| {
+            tokens
+                .iter()
+                .find(|(t, _)| t.trim() == text)
+                .unwrap_or_else(|| panic!("{text} alone in {tokens:?}"))
+                .1
+        };
+        assert_eq!(exact("greeting"), TokenKind::Literal, "{tokens:?}");
+        assert_eq!(exact("n"), TokenKind::Literal);
+        assert_eq!(exact("item"), TokenKind::Literal);
+        assert_eq!(exact("s"), TokenKind::Literal);
+        assert_eq!(kind(&tokens, "let note"), TokenKind::Comment);
+        assert_eq!(kind(&tokens, "let x"), TokenKind::String);
+        assert_eq!(kind(&tokens, "v {}"), TokenKind::Plain);
     }
 
     #[test]

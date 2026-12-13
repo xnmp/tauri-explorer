@@ -12,9 +12,9 @@ The site runs a working copy of the app. Press `Ctrl+P`.
 
 ⭐ **If it's useful to you, please star the repo.** It's how other people find it.
 
-![Details view with sidebar](screenshots/readme/details-view.png)
+![Ctrl+P quick-open, Ctrl+Shift+F content search, and the command palette switching to Tiles view](screenshots/readme/demo.gif)
 
-> **Early alpha.** It's the author's daily file manager, but expect rough edges, especially outside Linux.
+> **Early alpha.** It's the author's daily file manager, but expect rough edges, especially outside Linux. **[Join the alpha](https://github.com/xnmp/tauri-explorer/discussions/2150)**: testers are invited in small batches, one platform at a time.
 
 ## Install
 

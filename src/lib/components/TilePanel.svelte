@@ -46,7 +46,8 @@
     ongripkey: (key: string) => boolean;
     onclose: () => void;
     onlabel: () => void;
-    tile: Snippet<[FileEntry, number]>;
+    /** A tile: its entry, display index and the folder its Git status is keyed by. */
+    tile: Snippet<[FileEntry, number, string]>;
     pendingTile: Snippet<[PendingPeekRow]>;
   }
   let {
@@ -140,7 +141,7 @@
                 {#if "pending" in item}
                   {@render pendingTile(item.pending)}
                 {:else if item.entry}
-                  {@render tile(item.entry, item.index)}
+                  {@render tile(item.entry, item.index, folder.path)}
                 {/if}
               </div>
             {/each}

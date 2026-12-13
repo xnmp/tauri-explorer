@@ -143,12 +143,12 @@
      aria-colindex (the panel's columns are not the grid's). The grid's own
      tiles are written inline in the row, so a row costs what a classic row
      does plus the caret: no snippet block per tile. -->
-{#snippet panelTile(entry: FileEntry, index: number)}
+{#snippet panelTile(entry: FileEntry, index: number, directory: string)}
   <EntryCell class="tile-item tile-panel-item" {index} {entry} {explorer} {interactions} {pointerDrag} {onitemclick} {onitemdblclick}>
     <TileVisual {entry} {layout} videoUnavailable={thumbs.has(entry.path)} onvideounavailable={() => thumbs.mark(entry.path)}>
-      {#snippet name()}<EntryName {entry} {index} {explorer} variant="tiles" />{/snippet}
+      {#snippet name()}<EntryName {entry} {index} {explorer} {directory} variant="tiles" />{/snippet}
     </TileVisual>
-    <GitStatusBadge entryName={entry.name} />
+    <GitStatusBadge {directory} entryName={entry.name} />
   </EntryCell>
 {/snippet}
 

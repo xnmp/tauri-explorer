@@ -87,6 +87,7 @@ fn root_modification_received_before_activation_is_delivered_if_activation_wins(
         let received = Arc::clone(&notices);
         let source = Source::new(
             HashSet::from([root.clone()]),
+            Spelled::default(),
             mode,
             Arc::new(move |notice| received.lock().unwrap().push(notice)),
         );
@@ -709,6 +710,7 @@ fn native_receipts_acknowledge_only_paths_whose_invalidation_was_delivered() {
     let slot = source_slot.clone();
     let source = Source::new(
         HashSet::from([root]),
+        Spelled::default(),
         Mode::Recursive,
         Arc::new(move |notice| {
             if let Notice::Changed { path, .. } = notice {
@@ -825,4 +827,201 @@ fn recursive_failed_install_rebuild_respects_retry_deadline() {
     fixture.observation.maintain(now + Duration::from_secs(60));
     assert!(fixture.observation.healthy(&failed));
     assert_eq!(fixture.native.watch_count(&failed), 2);
+}
+
+/// PLAT-2: inotify keeps one watch per inode in an instance. A folder and a
+/// symlink to it, registered as two spellings, shared one watch: only the
+/// spelling added last heard, and removing either ended the other's watch.
+#[cfg(target_os = "linux")]
+mod aliased_spellings {
+    use super::*;
+
+    fn real_watcher() -> Factory {
+        Box::new(|callback| {
+            Ok(Box::new(notify::recommended_watcher(callback)?) as Box<dyn notify::Watcher + Send>)
+        })
+    }
+
+    /// Waits until every `spelling` hears a change.
+    fn heard(changes: &mpsc::Receiver<PathBuf>, spellings: &[&Path], what: &str) {
+        let mut waiting: HashSet<&Path> = spellings.iter().copied().collect();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !waiting.is_empty() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match changes.recv_timeout(left) {
+                Ok(path) => {
+                    waiting.remove(path.as_path());
+                }
+                Err(_) => panic!("{what}: {waiting:?} heard nothing"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_folder_and_a_symlink_to_it_both_hear_changes_and_outlive_each_other() {
+        for drop_link_first in [true, false] {
+            let base = tempfile::tempdir().unwrap();
+            let real = base.path().join("real");
+            std::fs::create_dir(&real).unwrap();
+            let link = base.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let (sender, changes) = mpsc::channel();
+            let sender = Mutex::new(sender);
+            let notify: Notify = Arc::new(move |notice| {
+                if let Notice::Changed { path, .. } = notice {
+                    let _ = sender.lock().unwrap().send(path);
+                }
+            });
+            let mut observation = Observation::new(Mode::Direct, real_watcher(), notify);
+            observation.add(&real, false).unwrap();
+            observation.add(&link, false).unwrap();
+            assert!(observation.healthy(&real) && observation.healthy(&link));
+
+            std::fs::write(real.join("first"), b"1").unwrap();
+            heard(&changes, &[&real, &link], "both spellings");
+
+            let (dropped, kept) = if drop_link_first {
+                (&link, &real)
+            } else {
+                (&real, &link)
+            };
+            observation.remove(dropped).unwrap();
+            assert!(!observation.healthy(dropped) && observation.healthy(kept));
+            while changes.try_recv().is_ok() {}
+            std::fs::write(real.join("second"), b"2").unwrap();
+            heard(&changes, &[kept.as_path()], "the spelling still registered");
+        }
+    }
+
+    /// The symlink's own name lives in its parent, not at its target: its
+    /// removal must still be reported for the spelling through it.
+    #[test]
+    fn removing_a_symlink_root_is_reported_for_its_spelling() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = base.path().join("elsewhere").join("link");
+        std::fs::create_dir(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (sender, lost) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        let notify: Notify = Arc::new(move |notice| {
+            if let Notice::Lost(roots) = notice {
+                let _ = sender.lock().unwrap().send(roots);
+            }
+        });
+        let mut observation = Observation::new(Mode::Direct, real_watcher(), notify);
+        observation.add(&real, false).unwrap();
+        observation.add(&link, false).unwrap();
+
+        std::fs::remove_file(&link).unwrap();
+        let roots = lost
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the symlink's removal was not reported");
+        assert!(roots.contains(&link), "{roots:?}");
+    }
+
+    enum Heard {
+        Changed(PathBuf),
+        Lost(Vec<PathBuf>),
+        Restored(Vec<PathBuf>),
+        Other,
+    }
+
+    fn observe_direct(root: &Path) -> (Observation, mpsc::Receiver<Heard>) {
+        let (sender, heard) = mpsc::channel();
+        let sender = Mutex::new(sender);
+        let notify: Notify = Arc::new(move |notice| {
+            let heard = match notice {
+                Notice::Changed { path, .. } => Heard::Changed(path),
+                Notice::Restored { roots, .. } => Heard::Restored(roots),
+                Notice::Lost(roots) => Heard::Lost(roots),
+                _ => Heard::Other,
+            };
+            let _ = sender.lock().unwrap().send(heard);
+        });
+        let mut observation = Observation::new(Mode::Direct, real_watcher(), notify);
+        observation.add(root, false).unwrap();
+        while heard.try_recv().is_ok() {} // the registration's own notices
+        (observation, heard)
+    }
+
+    /// Drives `maintain` (the app's flush thread does on Wake) until the
+    /// fault raised by the link's own entry has been rebuilt.
+    fn recover(observation: &mut Observation, heard: &mpsc::Receiver<Heard>, root: &Path) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut lost = false;
+        loop {
+            observation.maintain(Instant::now());
+            while let Ok(notice) = heard.try_recv() {
+                match notice {
+                    Heard::Lost(roots) => lost |= roots.iter().any(|r| r == root),
+                    Heard::Restored(roots) if lost && roots.iter().any(|r| r == root) => {
+                        std::thread::sleep(Duration::from_millis(200));
+                        while heard.try_recv().is_ok() {}
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no rebuild after the link changed"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// #2140: the key was resolved once, so a retargeted link kept watching
+    /// its old target.
+    #[test]
+    fn a_retargeted_symlink_root_hears_its_new_target() {
+        let base = tempfile::tempdir().unwrap();
+        let (old, new) = (base.path().join("old"), base.path().join("new"));
+        std::fs::create_dir(&old).unwrap();
+        std::fs::create_dir(&new).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&old, &link).unwrap();
+        let (mut observation, heard) = observe_direct(&link);
+
+        // `ln -sfn new link`: a new link renamed over the old one.
+        let staged = base.path().join("link.tmp");
+        std::os::unix::fs::symlink(&new, &staged).unwrap();
+        std::fs::rename(&staged, &link).unwrap();
+        recover(&mut observation, &heard, &link);
+
+        std::fs::write(new.join("file"), b"1").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match heard.recv_timeout(left) {
+                Ok(Heard::Changed(path)) if path == link => return,
+                Ok(_) => {}
+                Err(_) => panic!("a change in the link's new target was never reported"),
+            }
+        }
+    }
+
+    /// #2140: the frozen key (the still-existing target) was installed again,
+    /// so a deleted link stayed covered.
+    #[test]
+    fn a_deleted_symlink_root_is_not_still_covered_after_rebuild() {
+        let base = tempfile::tempdir().unwrap();
+        let real = base.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = base.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (mut observation, heard) = observe_direct(&link);
+        std::fs::remove_file(&link).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            observation.maintain(Instant::now());
+            while heard.try_recv().is_ok() {}
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            !observation.healthy(&link),
+            "a deleted symlink root is still reported healthy"
+        );
+    }
 }

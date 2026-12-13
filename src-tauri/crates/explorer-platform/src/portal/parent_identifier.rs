@@ -1,13 +1,14 @@
-//! Pure validation of exported Linux portal parent identifiers.
+//! Pure validation of exported Linux portal parent identifiers. The shell
+//! attaches its picker window to the parsed parent with native calls.
 use std::ffi::CString;
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Parent {
+pub enum Parent {
     Wayland(CString),
     X11(u32),
 }
 
-pub(super) fn parse(identifier: &str) -> Option<Parent> {
+pub fn parse(identifier: &str) -> Option<Parent> {
     if identifier.len() > 4096 {
         return None;
     }

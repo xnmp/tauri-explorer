@@ -253,13 +253,30 @@ test.describe("Layout themes (#1306)", () => {
     const tab = await rect(page, '[data-region="tab"][aria-selected="true"]:visible');
     const sidebar = await rect(page, ".sidebar-container");
     const panes = await rect(page, '[data-region="panes"]:visible');
-    // The tab sits 6px from the window's top and left edges, so it lines up
-    // with the sidebar card, and the cards sit 6px below it, 6px apart and
-    // 6px from the window's right edge.
-    expect(tab.top - app.top).toBe(6);
-    expect(tab.left - app.left).toBe(6);
+    // The tabs are one segmented control (#2137): a 28px track, 6px from the
+    // window's top and left edges so it lines up with the sidebar card, with
+    // the active tab a segment inset 3px inside it. The cards sit 6px below
+    // the track, 6px apart and 6px from the window's right edge.
+    const track = await page.locator('[data-region="tab-list"]:visible').evaluate((list) => {
+      const box = list.getBoundingClientRect();
+      const style = getComputedStyle(list, "::before");
+      const height = parseFloat(style.height);
+      const left = box.left + parseFloat(style.left);
+      return {
+        top: box.bottom - height, bottom: box.bottom, left, right: box.right - parseFloat(style.right),
+        height, background: style.backgroundColor, radius: parseFloat(style.borderTopLeftRadius),
+      };
+    });
+    expect(track.height).toBe(28);
+    expect(track.radius).toBe(8);
+    expect(track.background).not.toBe("rgba(0, 0, 0, 0)");
+    expect(track.top - app.top).toBe(6);
+    expect(track.left - app.left).toBe(6);
+    expect(tab.top - track.top).toBe(3);
+    expect(track.bottom - tab.bottom).toBe(3);
+    expect(tab.left - track.left).toBe(3);
     expect(sidebar.left - app.left).toBe(6);
-    for (const card of [sidebar, panes]) expect(card.top - tab.bottom).toBe(6);
+    for (const card of [sidebar, panes]) expect(card.top - track.bottom).toBe(6);
     expect(panes.left - sidebar.right).toBe(6);
     expect(app.right - panes.right).toBe(6);
     expect((await rect(page, '[data-region="status-bar"]')).top).toBeGreaterThanOrEqual(panes.bottom);
@@ -284,6 +301,57 @@ test.describe("Layout themes (#1306)", () => {
     await page.mouse.move(600, 650);
     await page.screenshot({ path: "screenshots/feat/soft-cards-polish/soft-cards-dark.png" });
   });
+
+  for (const theme of ["dark", "light"] as const) {
+    test(`Soft Cards draws the tabs as one segmented control (${theme}, #2137)`, async ({ page }) => {
+      await page.setViewportSize({ width: 1100, height: 700 });
+      await seedSettings(page, { layoutTheme: "soft-cards", theme });
+      await page.goto(HOME_URL);
+      await waitForEntries(page);
+      await expect(page.locator("html")).toHaveAttribute("data-layout", "soft-cards");
+      const newTab = page.getByRole("button", { name: "New tab", exact: true });
+      await newTab.click();
+      await newTab.click();
+      const tabs = page.locator('[data-region="tab"]:visible');
+      await expect(tabs).toHaveCount(3);
+      await tabs.nth(1).click();
+      await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+      // Let the opening slides settle before measuring.
+      await expect.poll(() => tabs.last().evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(60);
+      await page.mouse.move(600, 650);
+
+      const geometry = await page.evaluate(() => {
+        const list = [...document.querySelectorAll<HTMLElement>('[data-region="tab-list"]')].find((el) => el.getClientRects().length)!;
+        const box = list.getBoundingClientRect();
+        const style = getComputedStyle(list, "::before");
+        const track = {
+          top: box.bottom - parseFloat(style.height), bottom: box.bottom,
+          left: box.left + parseFloat(style.left), right: box.right - parseFloat(style.right),
+        };
+        const tabs = [...list.querySelectorAll<HTMLElement>('[data-region="tab"]')].map((tab) => {
+          const r = tab.getBoundingClientRect();
+          const s = getComputedStyle(tab);
+          return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, background: s.backgroundColor, selected: tab.getAttribute("aria-selected") === "true" };
+        });
+        return { track, tabs };
+      });
+      const { track, tabs: segments } = geometry;
+      // Every tab is a segment inset 3px from the track's top and bottom, and
+      // the track spans them all, 3px past the first and the last.
+      for (const segment of segments) {
+        expect(segment.top - track.top).toBe(3);
+        expect(track.bottom - segment.bottom).toBe(3);
+      }
+      expect(segments[0].left - track.left).toBe(3);
+      expect(track.right - segments[segments.length - 1].right).toBe(3);
+      // Only the active segment is raised; the others show the track.
+      expect(segments.map((s) => s.selected)).toEqual([false, true, false]);
+      expect(segments[1].background).not.toBe("rgba(0, 0, 0, 0)");
+      expect(segments[0].background).toBe("rgba(0, 0, 0, 0)");
+      expect(segments[2].background).toBe("rgba(0, 0, 0, 0)");
+      await page.screenshot({ path: `screenshots/feat/soft-cards-segmented-tabs/soft-cards-tabs-${theme}.png`, clip: { x: 0, y: 0, width: 1100, height: 120 } });
+    });
+  }
 
   test("Soft Cards gives light themes a cool light backdrop and no top highlight (#1854)", async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 700 });

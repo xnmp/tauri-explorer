@@ -601,8 +601,9 @@ pub fn seam(
             };
             let device = window.scale_factor();
             let scale = zoom * device;
-            // One device pixel, as the WebView's marks paint it.
-            let stroke = 1.0 / scale;
+            // A 1px border on the device grid, as the WebView's marks
+            // paint it.
+            let stroke = island_seam::painted_stroke(scale);
             let full = (seam.width * scale).ceil().max(0.0) as usize;
             let device_px = |x: usize| px(x as f32 / device);
             let paint = |window: &mut Window, image: Option<Arc<RenderImage>>, x: usize| {

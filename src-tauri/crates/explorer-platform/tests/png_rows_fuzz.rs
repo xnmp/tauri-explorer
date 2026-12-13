@@ -5,8 +5,8 @@
 //! header, applies random byte and chunk mutations (re-checksummed most of the
 //! time so they reach the decoder), and decodes it at a random size. A case
 //! fails on a panic, on an allocation peak beyond the output plus a few bands,
-//! or on a successful decode that differs from the whole decode reduced the
-//! same way. This binary counts every allocation, so its tests run one at a
+//! or when both decodes succeed and differ (the whole decode reduced the same
+//! way). This binary counts every allocation, so its tests run one at a
 //! time.
 //!
 //! `PNG_FUZZ_CASES` (default 10 000) and `PNG_FUZZ_SEED` scale a local run
@@ -309,7 +309,7 @@ fn mutate(input: &mut Vec<u8>, rng: &mut Rng) {
 }
 
 /// One case: no panic, allocation within the allowance, and a successful
-/// decode equal to the whole decode reduced the same way.
+/// decode, when the whole decode succeeds too, equal to it reduced the same way.
 fn check(input: &[u8], max_edge: u32) -> Result<bool, String> {
     let (result, peak) = peak_during(|| decode(input, max_edge));
     let allowance = allowance(input, max_edge);
@@ -321,9 +321,11 @@ fn check(input: &[u8], max_edge: u32) -> Result<bool, String> {
     };
     let mut reader = image::ImageReader::with_format(Cursor::new(input), image::ImageFormat::Png);
     reader.limits(limits());
-    let whole = reader
-        .decode()
-        .map_err(|e| format!("the whole decode failed after the scaled one passed: {e}"))?;
+    // The row decode never reads past the last row, so a damaged tail that
+    // the whole decode refuses (no IEND, say) still scales.
+    let Ok(whole) = reader.decode() else {
+        return Ok(true);
+    };
     let (width, height) = fitted(whole.width(), whole.height(), max_edge);
     let expected = reduce(whole, width, height);
     if expected.color() != scaled.color()

@@ -21,17 +21,21 @@ the original; the GPUI shell has no such fallback.
 - **Adam7 cannot stream.** Each pass spans the whole frame, so interlaced
   PNGs keep the whole decode (and are refused past the budget, as before).
 - **png 0.18 panics on a PLTE that is not whole RGB entries.** It accepts any
-  PLTE of 3–768 bytes and then indexes past a 10-byte one while expanding it.
-  The fuzz harness found it in its first 25 000 cases. The row decode refuses
-  such a palette before either decode reaches a row; the tile-thumbnail whole
-  decode (`decode_image_ungated`) still reaches the panic (a caught unwind in
-  the WebView's `spawn_blocking`).
+  PLTE of 3–768 bytes and then indexes past a 10-byte one while expanding an
+  indexed image. The fuzz harness found it in its first 25 000 cases.
+  `png_rows::palette_ok` refuses such a palette for indexed images only (a
+  truecolour image's suggested PLTE is never expanded, and the whole decode
+  accepts it); the row decode checks it before either decode reaches a row,
+  and the tile thumbnails' whole decode (`decode_image_ungated`) runs a
+  `read_info` pre-pass (chunks up to IDAT, no pixels) for PNGs.
 - **Count allocations, not just crashes.** `tests/png_rows_fuzz.rs` installs a
   tracking global allocator (an integration test is its own binary, so it does
   not affect the lib tests) and asserts each case's peak against the output
   plus a few bands. Its first failure was the harness itself: it parsed the
   header through a chunk splitter that gave up on trailing junk the decoder
   never reads. Parse what the decoder parses (the leading IHDR).
-- **Strictness beyond `image`.** The row decode verifies Adler-32 (`image`
-  leaves the `png` default, ignored) and reads through IEND, so a damaged file
-  is an error, never a partial rendition.
+- **Judge damage as the whole decode does.** A first version verified
+  Adler-32 and read through IEND. Both refuse files the whole decode renders
+  (a bad Adler-32, a chunk cut off after the image data), and the GPUI shell
+  has no original to fall back on, so that was a regression, not hardening.
+  Every row is still decoded, so leniency never yields a partial rendition.

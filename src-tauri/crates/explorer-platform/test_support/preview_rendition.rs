@@ -838,19 +838,20 @@ fn png_chunks() -> Vec<([u8; 4], Vec<u8>)> {
     split_chunks(&bytes).unwrap()
 }
 
-#[test]
-fn a_png_missing_its_end_is_an_error_not_a_rendition() {
-    let fx = Fixture::new();
-    let mut chunks = png_chunks();
-    assert_eq!(&chunks.pop().unwrap().0, b"IEND");
-    fs::write(fx.path("no-end.png"), assemble(&chunks)).unwrap();
-
-    assert!(resolve_preview_image(&fx.path("no-end.png"), 256, fx.cache.path()).is_err());
-    assert!(fx.cache_entries().is_empty());
+/// Damage the whole decode tolerates renders row by row too (the GPUI shell
+/// has no original to fall back on).
+fn assert_renders_like_the_whole_decode(fx: &Fixture, name: &str) {
+    let path = fx.path(name);
+    assert!(
+        decode_image_ungated(&path, 256).is_ok(),
+        "the whole decode takes it"
+    );
+    let rendition = image::open(rendition_path(&fx.resolve(name, 256).0)).unwrap();
+    assert_eq!((rendition.width(), rendition.height()), (256, 171));
 }
 
 #[test]
-fn a_png_with_a_wrong_zlib_checksum_is_an_error_not_a_rendition() {
+fn a_png_with_a_wrong_zlib_checksum_renders_as_the_whole_decode_does() {
     let fx = Fixture::new();
     let mut chunks = png_chunks();
     // The Adler-32 closing the image data; every chunk CRC stays valid.
@@ -862,8 +863,32 @@ fn a_png_with_a_wrong_zlib_checksum_is_an_error_not_a_rendition() {
     *idat.1.last_mut().unwrap() ^= 0x55;
     fs::write(fx.path("adler.png"), assemble(&chunks)).unwrap();
 
-    assert!(resolve_preview_image(&fx.path("adler.png"), 256, fx.cache.path()).is_err());
-    assert!(fx.cache_entries().is_empty());
+    assert_renders_like_the_whole_decode(&fx, "adler.png");
+}
+
+#[test]
+fn a_png_cut_off_in_a_chunk_after_its_image_data_renders_as_the_whole_decode_does() {
+    let fx = Fixture::new();
+    let mut chunks = png_chunks();
+    assert_eq!(&chunks.pop().unwrap().0, b"IEND");
+    let mut bytes = assemble(&chunks);
+    // A tEXt chunk announcing 100 bytes, cut off after 11.
+    bytes.extend_from_slice(&100u32.to_be_bytes());
+    bytes.extend_from_slice(b"tEXtComment\0abc");
+    fs::write(fx.path("cut.png"), bytes).unwrap();
+
+    assert_renders_like_the_whole_decode(&fx, "cut.png");
+}
+
+#[test]
+fn a_truecolour_png_with_a_ragged_suggested_palette_renders() {
+    let fx = Fixture::new();
+    let mut chunks = png_chunks();
+    // A suggested PLTE (never expanded for truecolour) of 10 bytes.
+    chunks.insert(1, (*b"PLTE", vec![7; 10]));
+    fs::write(fx.path("suggested.png"), assemble(&chunks)).unwrap();
+
+    assert_renders_like_the_whole_decode(&fx, "suggested.png");
 }
 
 /// Past the decode budget as a whole frame (5800² × 8 B = 257 MiB > 256 MiB),
@@ -924,4 +949,6 @@ fn a_png_whose_palette_is_not_whole_entries_is_an_error_not_a_panic() {
 
     assert!(resolve_preview_image(&fx.path("palette.png"), 256, fx.cache.path()).is_err());
     assert!(fx.cache_entries().is_empty());
+    // The tile thumbnails' whole decode refuses it too.
+    assert!(decode_image_ungated(&fx.path("palette.png"), 128).is_err());
 }

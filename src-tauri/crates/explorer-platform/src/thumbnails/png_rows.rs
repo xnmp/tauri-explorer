@@ -10,11 +10,11 @@
 //! one band (about source/output rows), never the frame.
 //!
 //! The file is hostile input: its dimensions are checked before anything is
-//! sized from them, every buffer is sized by checked arithmetic against the
-//! decode budget before it is allocated, checksums are verified, and the file
-//! must be complete through IEND.
+//! sized from them, and the band is sized by checked arithmetic before it is
+//! allocated (the caller's `fit` bounds the output). Damage is judged as the
+//! whole decode judges it, so the two paths accept the same files.
 
-use image::error::{DecodingError, LimitError, LimitErrorKind};
+use image::error::DecodingError;
 use image::{ColorType, DynamicImage, ImageDecoder, ImageError, ImageFormat, ImageResult, Limits};
 use std::io::{BufRead, Seek};
 
@@ -30,14 +30,7 @@ pub fn decode_scaled<R: BufRead + Seek>(
     fit: impl FnOnce(u32, u32) -> (u32, u32),
     reduce: Reduce<'_>,
 ) -> ImageResult<Option<DynamicImage>> {
-    let budget = limits.max_alloc.unwrap_or(u64::MAX);
-    let mut decoder = png::Decoder::new_with_limits(
-        source,
-        png::Limits {
-            bytes: usize::try_from(budget).unwrap_or(usize::MAX),
-        },
-    );
-    decoder.ignore_checksums(false);
+    let mut decoder = png::Decoder::new_with_limits(source, png_limits(limits));
     let info = decoder.read_header_info().map_err(png_error)?;
     let (width, height) = (info.width, info.height);
     limits.check_dimensions(width, height)?;
@@ -45,15 +38,8 @@ pub fn decode_scaled<R: BufRead + Seek>(
     // 8-bit grey/RGB(A), 16-bit samples stay 16-bit.
     decoder.set_transformations(png::Transformations::EXPAND);
     let reader = decoder.read_info().map_err(png_error)?;
-    // png 0.18 accepts a PLTE of any length from 3 to 768 bytes, then panics
-    // expanding one that is not whole RGB entries; checked before either
-    // decode (the interlaced one included) reaches a row.
-    if reader
-        .info()
-        .palette
-        .as_ref()
-        .is_some_and(|palette| palette.len() % 3 != 0)
-    {
+    // Before either decode (the interlaced one included) reaches a row.
+    if !palette_ok(reader.info()) {
         return Err(malformed("palette is not whole RGB entries"));
     }
     if reader.info().interlaced {
@@ -71,28 +57,11 @@ pub fn decode_scaled<R: BufRead + Seek>(
         .checked_mul(usize::from(color.bytes_per_pixel()))
         .filter(|&bytes| Some(bytes) == reader.output_line_size(width))
         .ok_or_else(|| malformed("row size disagrees with the header"))?;
-    let band_rows = (0..output.1)
-        .map(|y| band(y, height, output.1))
-        .map(|(bottom, top)| top - bottom)
-        .max()
-        .unwrap_or(0);
+    // `band`'s rows: ceil(ratio), plus one for the f32 sum's rounding.
+    let band_rows = height.div_ceil(output.1) as usize + 1;
     let band_bytes = row_bytes
-        .checked_mul(band_rows as usize)
-        .ok_or_else(over_budget)?;
-    // A band is held three times at most (its rows, their image, the
-    // reduction's RGBA copy), beside the output.
-    let needed = (band_bytes as u64)
-        .checked_mul(3)
-        .and_then(|bands| {
-            u64::from(output.0)
-                .checked_mul(u64::from(output.1))?
-                .checked_mul(u64::from(output_color.bytes_per_pixel()))?
-                .checked_add(bands)
-        })
-        .ok_or_else(over_budget)?;
-    if needed > budget {
-        return Err(over_budget());
-    }
+        .checked_mul(band_rows)
+        .ok_or_else(|| malformed("band size overflows"))?;
     DynamicImage::from_decoder(ScaledRows {
         reader,
         color,
@@ -114,6 +83,26 @@ fn band(y: u32, height: u32, out_height: u32) -> (u32, u32) {
     let bottom = (bottomf.ceil() as u32).clamp(0, height - 1);
     let top = (topf.ceil() as u32).clamp(bottom, height);
     (bottom, top)
+}
+
+/// The png crate's allocation limit, as `image`'s PngDecoder sets it.
+pub fn png_limits(limits: &Limits) -> png::Limits {
+    let bytes = limits.max_alloc.unwrap_or(u64::MAX);
+    png::Limits {
+        bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
+    }
+}
+
+/// Whether png 0.18 can expand this image's palette: it accepts a PLTE of any
+/// length from 3 to 768 bytes, then panics (index out of bounds) expanding an
+/// indexed image whose PLTE is not whole RGB entries. A truecolour image's
+/// suggested PLTE is never expanded.
+pub fn palette_ok(info: &png::Info) -> bool {
+    info.color_type != png::ColorType::Indexed
+        || info
+            .palette
+            .as_ref()
+            .is_none_or(|palette| palette.len() % 3 == 0)
 }
 
 fn color_type((color, depth): (png::ColorType, png::BitDepth)) -> ImageResult<ColorType> {
@@ -138,10 +127,6 @@ fn png_error(error: png::DecodingError) -> ImageError {
 
 fn malformed(message: &'static str) -> ImageError {
     ImageError::Decoding(DecodingError::new(ImageFormat::Png.into(), message))
-}
-
-fn over_budget() -> ImageError {
-    ImageError::Limits(LimitError::from_kind(LimitErrorKind::InsufficientMemory))
 }
 
 /// The scaled image as an `ImageDecoder`, so `DynamicImage::from_decoder`
@@ -237,8 +222,7 @@ impl<R: BufRead + Seek> ImageDecoder for ScaledRows<'_, R> {
         if out_y != out_height {
             return Err(malformed("rows missing from the output"));
         }
-        // Reads through IEND: a truncated or corrupt tail is an error too.
-        self.reader.finish().map_err(png_error)
+        Ok(())
     }
 
     fn read_image_boxed(self: Box<Self>, buf: &mut [u8]) -> ImageResult<()> {

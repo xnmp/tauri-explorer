@@ -119,11 +119,8 @@ e2e-renderer-recovery = ["explorer-platform/e2e-renderer-recovery"]
 # gated on `#[cfg(feature = "avif")]`.
 avif = ["image/avif-native"]
 
-# zbus/url: xdg-desktop-portal FileChooser backend (system file picker).
-# Pure-Rust (zbus) + no system deps, so safe to build everywhere Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-raw-sys = { version = "0.12.1", default-features = false, features = ["general", "no_std"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
 webkit2gtk = { version = "2.0", features = ["v2_20"] }
 gtk = "0.18"
 gdkwayland-sys = "0.18"
@@ -135,6 +132,12 @@ tauri-plugin-single-instance = "2.5.2"
 # The clipboard's Wayland Cut owner is the platform crate's.
 [target.'cfg(all(not(windows), not(target_os = "macos")))'.dependencies]
 wayland-client = { version = "0.31", features = ["system"] }
+
+# Private session-bus clients for the portal lifecycle and GVfs watch
+# integration tests (tests/portal_lifecycle.rs, tests/linux_gvfs_watch.rs);
+# the portal backend itself is the platform crate's.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 # An in-process test compositor for the drag-intent observer.
 [target.'cfg(all(not(windows), not(target_os = "macos")))'.dev-dependencies]

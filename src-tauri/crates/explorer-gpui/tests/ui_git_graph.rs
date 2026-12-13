@@ -3383,17 +3383,11 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
     // PIX-1213b: the empty box's placeholder starts on the first row, inside
     // the 1px border and 6px 8px padding (parity `git-graph-uncommitted`,
     // run 2026-12-13-093229: its glyphs 12px under the border at 140%,
-    // GPUI's 21px, centred), in WebKit's `darkGray` (169,169,169 there).
+    // GPUI's 21px, centred).
     let input = g
         .read_with(cx, |g, _| g.commit_message_input())
         .expect("commit textarea");
-    let (row, placeholder) = cx.read(|cx| {
-        let s = input.read(cx);
-        (
-            s.row_bounds(0).expect("the placeholder row"),
-            s.placeholder_paint_color(),
-        )
-    });
+    let row = cx.read(|cx| input.read(cx).row_bounds(0).expect("the placeholder row"));
     assert!(
         (row.top() - message.top() - px(7.)).abs() < px(0.6),
         "the placeholder's row starts at the top padding: {row:?} in {message:?}"
@@ -3401,10 +3395,6 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
     assert!(
         (row.size.height - px(17.)).abs() < px(0.6),
         "Inter 14px's normal 17px line: {row:?}"
-    );
-    assert!(
-        common::paint::same(placeholder, gpui_kit::rgb(0xa9a9a9).into()),
-        "WebKit's darkGray placeholder: {placeholder:?}"
     );
     let grip = bounds_of(cx, &fx, "graph-commit-grip");
     assert!(

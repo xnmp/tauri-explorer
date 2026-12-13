@@ -1204,24 +1204,14 @@ impl PreviewView {
             }));
         let width = self.markdown_width.clone();
         let scale = tk.scale.max(0.01);
-        // The content box is the body's width, less the bar's strip while
-        // the last frame overflowed. Only the plain build records it: both
-        // builds prepaint when it overflows, and two widths either side of
-        // the breakpoint would refresh every frame. Measured on the body,
-        // not the scroller, whose full-size probe would overflow it.
-        let overflowed = !self.fullscreen && crate::ui::scrollbar::shows(&self.text_scroll, true);
-        let strip = if overflowed {
-            tk.t.scrollbar().gutter
-        } else {
-            0.
-        };
-        let view = view.when(!gutter, |d| {
-            d.on_prepaint(move |bounds, window, _| {
-                let now = f32::from(bounds.size.width) / scale - strip;
-                if frontmatter::stacks(now) != frontmatter::stacks(width.replace(now)) {
-                    window.refresh();
-                }
-            })
+        // The body's width. Whichever build is kept prepaints last, so its
+        // width is the one recorded. Measured on the body, not the
+        // scroller, whose full-size probe would overflow it.
+        let view = view.on_prepaint(move |bounds, window, _| {
+            let now = f32::from(bounds.size.width) / scale;
+            if frontmatter::stacks(now) != frontmatter::stacks(width.replace(now)) {
+                window.refresh();
+            }
         });
         div()
             .id("preview-document")
@@ -1804,45 +1794,39 @@ impl PreviewView {
         // What it let go of leaves the atlas now, whatever is shown next
         // (PV-a-R2).
         math_cache.drop_retired(window, cx);
-        let text_body = |this: &mut Self,
-                         gutter: bool,
-                         window: &mut Window,
-                         cx: &mut Context<Self>| {
-            match &content {
-                PreviewContent::Markdown {
-                    properties,
-                    source,
-                    math,
-                    ..
-                } => {
-                    let view = match math {
-                        Some(document) => {
-                            let view = markdown::view(
-                                id.clone(),
-                                document.source.clone(),
-                                font * text_zoom,
-                                cx,
-                            );
-                            let body = math::Params::new(
-                                tk.px(font),
-                                window.scale_factor(),
-                                markdown::foreground(cx),
-                            );
-                            this.with_math(view, document, body, window, cx)
-                        }
-                        None => markdown::view(id.clone(), source.clone(), font * text_zoom, cx),
-                    };
-                    this.render_markdown(properties, view, gutter, font, tk)
+        // The Markdown view is built once a frame, for either layout.
+        let markdown = match &content {
+            PreviewContent::Markdown {
+                math: Some(document),
+                ..
+            } => {
+                let view =
+                    markdown::view(id.clone(), document.source.clone(), font * text_zoom, cx);
+                let body =
+                    math::Params::new(tk.px(font), window.scale_factor(), markdown::foreground(cx));
+                Some(self.with_math(view, document, body, window, cx))
+            }
+            PreviewContent::Markdown { source, .. } => Some(markdown::view(
+                id.clone(),
+                source.clone(),
+                font * text_zoom,
+                cx,
+            )),
+            _ => None,
+        };
+        let text_body =
+            |this: &Self, gutter: bool, cx: &mut Context<Self>| match (&content, &markdown) {
+                (PreviewContent::Markdown { properties, .. }, Some(view)) => {
+                    this.render_markdown(properties, view.clone(), gutter, font, tk)
                 }
-                PreviewContent::Text { text, .. } => {
+                (PreviewContent::Text { text, .. }, _) => {
                     this.render_text(text, None, false, gutter, font, tk, cx)
                 }
-                PreviewContent::Code { text, tokens, .. } => {
+                (PreviewContent::Code { text, tokens, .. }, _) => {
                     this.render_text(text, tokens.as_deref(), true, gutter, font, tk, cx)
                 }
                 _ => Empty.into_any_element(),
-            }
-        };
+            };
         let body = match &content {
             PreviewContent::Empty => self.render_empty("Select a file to preview", tk),
             PreviewContent::Loading {
@@ -1891,20 +1875,24 @@ impl PreviewView {
             PreviewContent::Markdown { .. }
             | PreviewContent::Text { .. }
             | PreviewContent::Code { .. } => {
-                // The docked text scrolls under the shell's bar, laid out
-                // beside it once it overflows (`overflow: auto`).
-                if self.fullscreen {
-                    text_body(self, false, window, cx)
+                // Text scrolls under the shell's bar. Docked, it is laid
+                // out beside the bar once it overflows (`overflow: auto`);
+                // fullscreen keeps the bar over it (the wheel zooms) and no
+                // horizontal one (`overflow-x: hidden`).
+                let body = if self.fullscreen {
+                    text_body(self, false, cx)
                 } else {
-                    let plain = text_body(self, false, window, cx);
-                    let guttered = text_body(self, true, window, cx);
-                    crate::ui::scrollbar::with_vertical(
-                        crate::ui::scrollbar::auto_gutter(&self.text_scroll, plain, guttered),
-                        "preview-text-vbar",
-                        &self.text_scroll,
-                        app_tk,
-                    )
-                }
+                    let plain = text_body(self, false, cx);
+                    let guttered = text_body(self, true, cx);
+                    crate::ui::scrollbar::auto_gutter(&self.text_scroll, plain, guttered)
+                        .into_any_element()
+                };
+                crate::ui::scrollbar::with_vertical(
+                    body,
+                    "preview-text-vbar",
+                    &self.text_scroll,
+                    app_tk,
+                )
             }
             PreviewContent::Html { source } => {
                 let document = self.document();
@@ -1917,18 +1905,6 @@ impl PreviewView {
             }
             PreviewContent::Pdf { path } => self.render_pdf(path, tk, window, cx),
             PreviewContent::Video { path } => self.render_video(path, tk, window, cx),
-        };
-        // The WebView's fullscreen text keeps its vertical scrollbar (the
-        // wheel zooms); the horizontal one is hidden (`overflow-x: hidden`).
-        let body = if fullscreen_text {
-            crate::ui::scrollbar::with_vertical(
-                body,
-                "preview-text-vbar",
-                &self.text_scroll,
-                app_tk,
-            )
-        } else {
-            body
         };
         let truncated = content.truncated().map(|t| t.note());
         let is_video = kind == Some(PreviewKind::Video);

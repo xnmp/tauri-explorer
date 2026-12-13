@@ -112,8 +112,9 @@ def app_command(app: str, binary: Path, sb: Sandbox, start: Path) -> tuple[list[
 
 
 def check_jail(sb: Sandbox, launch: str, binary: Path) -> None:
-    """Every process of this launch but bwrap itself runs in the jail."""
-    pids = [pid for pid in tagged("PARITY_LAUNCH", launch) if _comm(pid) != "bwrap"]
+    """Every process of this launch but bwrap itself and the input hold
+    (the harness's own `parityctl`, started before the app) runs in the jail."""
+    pids = [pid for pid in tagged("PARITY_LAUNCH", launch) if _comm(pid) not in ("bwrap", "parityctl")]
     assert_jailed(pids, sb.root.resolve(), [binary.resolve()])
 
 

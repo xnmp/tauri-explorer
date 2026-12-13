@@ -76,11 +76,20 @@ fn the_checker_catches_sideways_overflow_overlap_and_the_gutter() {
     assert!(found.contains(&Rule::Contained), "{found:?}");
     assert!(found.contains(&Rule::Overlap), "{found:?}");
     assert!(found.contains(&Rule::Gutter), "{found:?}");
-    // The scroller's own frame holds its whole bar: not under it.
+    // The scroller's own frame holds its bar: not under it. Content as
+    // tall as the frame, which the bar is not drawn inside of, is.
     let mut framed = surface();
-    framed.node("frame", Role::Item, Rect::new(0., 0., 300., 400.), None);
+    let frame = framed.node("frame", Role::Item, Rect::new(0., 0., 300., 400.), None);
     framed.bars.push(Rect::new(292., 0., 300., 400.));
+    framed.bar_owners.push("frame".into());
     assert_eq!(rules(&framed), vec![]);
+    framed.node(
+        "tall",
+        Role::Item,
+        Rect::new(0., 0., 300., 400.),
+        Some(frame),
+    );
+    assert_eq!(rules(&framed), vec![Rule::Gutter]);
     // Sideways scrolling (Details wider than its pane) allows the overflow.
     let mut wide = surface();
     wide.sideways = true;

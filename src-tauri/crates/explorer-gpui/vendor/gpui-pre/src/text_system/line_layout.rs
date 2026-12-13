@@ -200,6 +200,31 @@ impl LineLayout {
         (left, right)
     }
 
+    /// Where the content of the row that wraps at `boundary` ends: at the
+    /// next row's first glyph, less the spaces before it. Those hang past
+    /// the row, as CSS's do, and take no part in its alignment, decorations
+    /// or selection. `text` is the text this layout was shaped from.
+    pub fn content_end(&self, text: &str, boundary: &WrapBoundary) -> Pixels {
+        let (mut run_ix, mut glyph_ix) = (boundary.run_ix, boundary.glyph_ix);
+        let mut x = self.runs[run_ix].glyphs[glyph_ix].position.x;
+        loop {
+            if glyph_ix == 0 {
+                let Some(prev) = run_ix.checked_sub(1) else {
+                    return x;
+                };
+                run_ix = prev;
+                glyph_ix = self.runs[run_ix].glyphs.len();
+                continue;
+            }
+            glyph_ix -= 1;
+            let glyph = &self.runs[run_ix].glyphs[glyph_ix];
+            if text.as_bytes().get(glyph.index) != Some(&b' ') {
+                return x;
+            }
+            x = glyph.position.x;
+        }
+    }
+
     fn compute_wrap_boundaries(
         &self,
         text: &str,

@@ -439,3 +439,87 @@ fn a_space_at_a_lines_end_hangs_as_in_css() {
         );
     }
 }
+
+/// F5: the hanging space takes no part in a row's alignment or decoration.
+/// Centred text in a box that the first row fits only without its trailing
+/// space (as CSS's `text-align: center` hangs that space past the row) is
+/// painted inside its box: the row's underline starts and ends within it.
+#[test]
+fn a_centred_wrapped_row_stays_inside_its_box() {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{
+        div, prelude::*, Context, HighlightStyle, StyledText, TestAppContext, UnderlineStyle,
+        Window,
+    };
+    struct Centred {
+        room: f32,
+    }
+    impl Render for Centred {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let underline = HighlightStyle {
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            div().pl(px(LEFT)).child(
+                div()
+                    .w(px(self.room))
+                    .font_family("Inter")
+                    .text_size(px(SIZE))
+                    .text_center()
+                    .child(StyledText::new(FOX).with_highlights([(0..FOX.len(), underline)])),
+            )
+        }
+    }
+    const LEFT: f32 = 20.;
+    const SIZE: f32 = 16.;
+    let ts = text_system();
+    let head = "The quick brown fox";
+    let (bare, spaced) = (
+        width(&ts, head, SIZE, 0.),
+        width(&ts, &format!("{head} "), SIZE, 0.),
+    );
+    let room = (bare + spaced) / 2.;
+    let platform = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
+        "Inter",
+    ));
+    let cx = &mut TestAppContext::build_with_text_system(
+        gpui_kit::TestDispatcher::new(0),
+        None,
+        platform,
+    );
+    cx.text_system()
+        .add_fonts(vec![std::borrow::Cow::Borrowed(INTER)])
+        .unwrap();
+    let (_, vcx) = cx.add_window_view(|_, _| Centred { room });
+    let (underlines, scale) = vcx.update(|w, cx| {
+        w.render_frame(cx);
+        (w.painted_underlines(), w.scale_factor())
+    });
+    let rows: Vec<(f32, f32)> = underlines
+        .iter()
+        .map(|u| {
+            let b = u.bounds;
+            (
+                b.origin.x.0 / scale,
+                (b.origin.x.0 + b.size.width.0) / scale,
+            )
+        })
+        .collect();
+    assert!(rows.len() >= 2, "the text wraps: {rows:?}");
+    let (left, right) = rows[0];
+    assert!(
+        left >= LEFT - 0.01 && right <= LEFT + room + 0.01,
+        "the first row {left}..{right} lies in its box {LEFT}..{}",
+        LEFT + room
+    );
+    // Centred on what it draws, the space left out (to the device pixel
+    // the underline snaps to).
+    assert!(
+        ((left - LEFT) - (LEFT + room - right)).abs() < 0.5,
+        "the row {left}..{right} is centred in {LEFT}..{}",
+        LEFT + room
+    );
+}

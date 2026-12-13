@@ -1228,8 +1228,16 @@ impl WorkspaceView {
         let active_top_width = lt.tab.active_top_width;
         let active_shadows = lt.tab.active_shadows.clone();
         let right_rule = lt.tab.right_rule;
+        let inactive_pad = lt.tab.pad;
+        let active_weight = if lt.tab.active_semibold {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        };
         let show_separator = lt.tab.show_separator;
-        let mono_font = lt.chrome_mono.then(|| crate::ui::theme::mono_font(cx));
+        let mono_font = lt
+            .chrome_mono
+            .then(|| crate::ui::layout::mono_font(&lt, cx));
         let area_left = if self.integrated_title_bar {
             crate::domain::titlebar::TRAFFIC_LIGHT_INSET
         } else {
@@ -1351,7 +1359,9 @@ impl WorkspaceView {
                         if icon_only && width < ICON_ONLY_PADDED {
                             d.justify_center()
                         } else {
-                            d.pl(tk.px(12.)).pr(tk.px(5.))
+                            // `.tab.active` keeps `--tab-pad-l`/`-r`.
+                            let [l, r] = if selected { [12., 5.] } else { inactive_pad };
+                            d.pl(tk.px(l)).pr(tk.px(r))
                         }
                     })
                     // `--rt`: the layout's radius, never more than half
@@ -1387,7 +1397,7 @@ impl WorkspaceView {
                                 .when(!active_shadows.is_empty(), |d| {
                                     d.shadow(crate::ui::layout::shadows(tk, &active_shadows))
                                 })
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(active_weight)
                                 .text_color(primary)
                         } else {
                             // `.tab:hover::before`: a pill inset 4/2/3/2px
@@ -1636,7 +1646,16 @@ impl WorkspaceView {
             // leaves, as the WebView's outro element keeps it), in design
             // pixels.
             excess += c.width * t + tab_strip::TAB_GAP;
-            let ghost = closing_tab(c, t, tab_h, inactive_text, mono_font.clone(), tk, cx);
+            let ghost = closing_tab(
+                c,
+                t,
+                tab_h,
+                inactive_pad,
+                inactive_text,
+                mono_font.clone(),
+                tk,
+                cx,
+            );
             tabs.insert(c.index.min(tabs.len()), ghost);
         }
         let deficit = deficit - excess;
@@ -2090,10 +2109,12 @@ fn file_drop_target<E: Styled>(s: E, tk: &Tokens) -> E {
 /// A closed tab shrinking out (`tabSlide`'s outro, `sized`): drawn
 /// unselected (`showUnselected`), `t` of its width and padding, its content
 /// fading first; it takes no input.
+#[allow(clippy::too_many_arguments)]
 fn closing_tab(
     c: &Closing,
     t: f32,
     tab_h: f32,
+    pad: [f32; 2],
     text: Hsla,
     mono: Option<SharedString>,
     tk: &Tokens,
@@ -2101,8 +2122,8 @@ fn closing_tab(
 ) -> AnyElement {
     tab_face(("tab-closing", c.id as usize), tab_h, mono, tk)
         .map(|d| strip_share(d, c.width * t, tk.scale))
-        .pl(tk.px(12. * t))
-        .pr(tk.px(5. * t))
+        .pl(tk.px(pad[0] * t))
+        .pr(tk.px(pad[1] * t))
         .overflow_hidden()
         .opacity(tab_slide::content_alpha(t))
         .font_weight(FontWeight::MEDIUM)

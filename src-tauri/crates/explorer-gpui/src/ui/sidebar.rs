@@ -349,7 +349,7 @@ pub fn render(
     // box: Default's pane surface, Floating Islands' structural island),
     // so a rounded island's corners are not squared by this scroller.
     let style = &lt.sidebar_style;
-    let mono = style.mono.then(|| crate::ui::theme::mono_font(cx));
+    let mono = style.mono.then(|| crate::ui::layout::mono_font(&lt, cx));
     let seen = window
         .use_keyed_state("sidebar-drop-seen", cx, |_, _| drop::Seen::default())
         .read(cx)

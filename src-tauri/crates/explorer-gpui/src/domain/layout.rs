@@ -604,6 +604,13 @@ pub struct TabSeam {
     /// (`default.css`: `padding-bottom: 1px`; 0 where the strip ends at the
     /// bar's bottom).
     pub base_row: f32,
+    /// An inactive tab's left and right padding (`--tab-pad-l`/`-r`, 12 and
+    /// 5; Hairline Ledger 16 and 8). The active tab keeps 12 and 5:
+    /// `.tab-area .tab.active` (0,3,0) outranks a layout's tab rule.
+    pub pad: [f32; 2],
+    /// The active title's weight is semibold (`.tab.active`); Hairline
+    /// Ledger's `[aria-selected]` rule sets medium.
+    pub active_semibold: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -672,6 +679,10 @@ pub struct LayoutTokens {
     pub row_height: f32,
     /// Whether `body` uses a monospace typeface (Hairline Ledger chrome).
     pub chrome_mono: bool,
+    /// The named families of the chrome's monospace stack, in order
+    /// (Hairline Ledger's `--ledger-mono`; generic names dropped), which a
+    /// shell walks as WebKit does; empty without one.
+    pub mono_stack: Vec<String>,
     /// What shows under the window body: the wallpaper and the theme's
     /// animation (AUD-1).
     pub backdrop: Backdrop,
@@ -1454,6 +1465,33 @@ pub fn px(value: &str) -> Option<f32> {
 }
 
 /// Splits at top-level whitespace (not inside parentheses).
+/// The family names of a CSS `font-family` list, unquoted, without the
+/// generic keywords (`monospace`, `ui-monospace`, ...), which name no
+/// installed family.
+fn font_stack(value: &str) -> Vec<String> {
+    const GENERIC: &[&str] = &[
+        "serif",
+        "sans-serif",
+        "monospace",
+        "cursive",
+        "fantasy",
+        "system-ui",
+        "ui-serif",
+        "ui-sans-serif",
+        "ui-monospace",
+        "ui-rounded",
+        "emoji",
+        "math",
+        "fangsong",
+    ];
+    value
+        .split(',')
+        .map(|f| f.trim().trim_matches(|c| c == '"' || c == '\'').trim())
+        .filter(|f| !f.is_empty() && !GENERIC.contains(&f.to_ascii_lowercase().as_str()))
+        .map(str::to_string)
+        .collect()
+}
+
 fn words(value: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut depth = 0i32;
@@ -1962,6 +2000,12 @@ impl LayoutTokens {
                 _ => None,
             };
         let chrome_mono = r.is_mono(&["body"]);
+        let mono_stack = ["body", "[data-region=\"status-bar\"]"]
+            .iter()
+            .filter(|t| r.is_mono(&[t]))
+            .find_map(|t| r.value(&[t], "font-family"))
+            .map(|v| font_stack(&v))
+            .unwrap_or_default();
         let status_bar = {
             let t = &["[data-region=\"status-bar\"]"][..];
             let rule = r
@@ -2344,6 +2388,11 @@ impl LayoutTokens {
                     .value(&["[data-region=\"titlebar\"]"], "padding-bottom")
                     .and_then(|v| px(&v))
                     .unwrap_or(0.0),
+                pad: {
+                    let p = r.padding(tab_sel, [0.0, 5.0, 0.0, 12.0]);
+                    [p[3], p[1]]
+                },
+                active_semibold: r.semibold(active_sel),
             }
         };
         let preview_rule = r
@@ -2479,6 +2528,7 @@ impl LayoutTokens {
             split_divider,
             row_height,
             chrome_mono,
+            mono_stack,
             backdrop,
         }
     }
@@ -3252,6 +3302,21 @@ mod tests {
         let hairline = theme.text_primary.mix_transparent(16.0);
         assert!(t.chrome_mono && t.status_bar.mono && t.address_bar.mono);
         assert!(t.sidebar_style.mono && t.column_header.mono);
+        // PIX-3(l): `--ledger-mono`'s families, walked as WebKit does
+        // (GPUI's own mono stood in: Liberation Mono's Bold for semibold).
+        assert_eq!(
+            t.mono_stack,
+            [
+                "IBM Plex Mono",
+                "JetBrains Mono",
+                "SF Mono",
+                "Menlo",
+                "Consolas"
+            ]
+        );
+        // Inactive tabs pad 16/8; the active title is medium, not semibold.
+        assert_eq!(t.tab.pad, [16.0, 8.0]);
+        assert!(!t.tab.active_semibold);
         // Tabs: 34px, square, flat, ruled on the right, no accent bar.
         assert_eq!(
             (t.tab.tab_height, t.tab.tab_radius, t.tab.bottom_radius),
@@ -3326,7 +3391,9 @@ mod tests {
         let themes = ThemeCatalog::default();
         let theme = themes.tokens("dark", false);
         let t = tokens("soft-cards", "dark", CTX);
-        assert!(!t.chrome_mono);
+        assert!(!t.chrome_mono && t.mono_stack.is_empty());
+        assert_eq!(t.tab.pad, [12.0, 5.0]);
+        assert!(t.tab.active_semibold);
         // The cards are painted by children inside their borders.
         assert!(t.sidebar.edge_fill.is_some() && t.panes.edge_fill.is_some());
         let fi = tokens(FLOATING_ISLANDS_ID, "dark", CTX);

@@ -4492,7 +4492,11 @@ impl PaneView {
                 let name_size = row_style.map_or(13.0, |rs| rs.details_font_size);
                 let cell_size = row_style.map_or(11.0, |rs| rs.cell_font_size);
                 let cell_mono = row_style.is_some_and(|rs| rs.cell_mono);
-                let mono = cell_mono.then(|| crate::ui::theme::mono_font(cx));
+                let mono = self
+                    .layout
+                    .as_ref()
+                    .filter(|_| cell_mono)
+                    .map(|lt| crate::ui::layout::mono_font(lt, cx));
                 deco.fg_override = sel_fg;
                 deco.chip_at_end = true;
                 let indent = deco.indent;
@@ -4814,9 +4818,11 @@ impl PaneView {
         let btn_pad_y = ch.map_or(4.0, |c| c.button_pad_y);
         let btn_radius = ch.map_or(3.0, |c| c.button_radius);
         let btn_bold = ch.is_none_or(|c| c.bold);
-        let hdr_mono = ch
-            .is_some_and(|c| c.mono)
-            .then(|| crate::ui::theme::mono_font(cx));
+        let hdr_mono = self
+            .layout
+            .as_ref()
+            .filter(|lt| lt.column_header.mono)
+            .map(|lt| crate::ui::layout::mono_font(lt, cx));
         let hdr_bg = ch
             .and_then(|c| c.fill)
             .map(hsla)

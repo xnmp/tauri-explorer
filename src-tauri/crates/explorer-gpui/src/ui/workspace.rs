@@ -3441,7 +3441,9 @@ impl WorkspaceView {
                 .when_some(highlight, |d, c| {
                     d.child(field::top_highlight(c, ab.radius, tk))
                 })
-                .when(ab.mono, |d| d.font_family(theme::mono_font(cx)))
+                .when(ab.mono, |d| {
+                    d.font_family(crate::ui::layout::mono_font(&lt, cx))
+                })
                 .key_context(tab_keys::FIELD)
                 .on_action(cx.listener(Self::address_tab))
                 .capture_key_down(cx.listener(Self::address_key))
@@ -3612,7 +3614,7 @@ impl WorkspaceView {
                 .border
                 .map(|b| theme::hsla(b.color))
                 .unwrap_or_else(|| tk.c(|t| t.address_bar_stroke));
-            let bar_mono = ab.mono.then(|| theme::mono_font(cx));
+            let bar_mono = ab.mono.then(|| crate::ui::layout::mono_font(&lt, cx));
             div()
                 .id("breadcrumbs")
                 .test_support()
@@ -3849,7 +3851,10 @@ impl WorkspaceView {
         let path = s.path().to_string();
         let recovery = AppState::get(cx).recovery.notice();
         let caution = tk.c(|t| t.caution);
-        let status_mono = lt.status_bar.mono.then(|| theme::mono_font(cx));
+        let status_mono = lt
+            .status_bar
+            .mono
+            .then(|| crate::ui::layout::mono_font(&lt, cx));
         div()
             .id("status-bar")
             .test_support()

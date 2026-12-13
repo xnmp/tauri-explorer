@@ -524,7 +524,13 @@ fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext
         .unwrap();
     assert_eq!(
         listed,
-        ["File Operations", "Cancel All", "Copying", "notes.txt", "0%"]
+        [
+            "File Operations",
+            "Cancel All",
+            "Copying",
+            "notes.txt",
+            "0%"
+        ]
     );
     cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
         .unwrap();

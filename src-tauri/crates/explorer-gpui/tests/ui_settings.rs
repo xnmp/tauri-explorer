@@ -2051,10 +2051,39 @@ fn a_missing_layout_explains_its_fallback_and_resets_to_default(cx: &mut TestApp
     );
     click(cx, &fx, "setting-layout-reset");
     assert_eq!(settings_file(&fx)["layoutTheme"], Value::from("default"));
+}
+
+/// PIX-2(q), PX-S1 (`LayoutThemeSetting.svelte`): the Layout row always
+/// shows "Open folder" and "Reset to Default" in a line under its control,
+/// right-aligned 6px below it; Reset is disabled on Default; Open folder
+/// creates the layouts folder, closes Settings and goes there.
+#[gpui_kit::test]
+fn the_layout_row_offers_open_folder_and_reset_under_its_control(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "layout");
+    let row = bounds(cx, &fx, "setting-layout").expect("the Layout row");
+    let control = bounds(cx, &fx, "setting-control-layout").expect("its control");
+    let open = bounds(cx, &fx, "setting-layout-open-folder").expect("Open folder");
+    let reset = bounds(cx, &fx, "setting-layout-reset").expect("Reset to Default");
+    assert!(open.right() < reset.left(), "{open:?} then {reset:?}");
+    assert_eq!(reset.right(), control.right(), "right-aligned");
+    assert!(reset.right() <= row.right(), "{reset:?} in {row:?}");
+    let picker = bounds(cx, &fx, "setting-select-layout").expect("the picker");
+    assert_eq!(open.top() - picker.bottom(), px(6.), "6px under the picker");
+    click(cx, &fx, "setting-layout-reset");
     assert!(
-        !exists(cx, &fx, "setting-layout-reset"),
-        "nothing left to reset"
+        settings_file_or_empty(&fx).get("layoutTheme").is_none(),
+        "disabled on Default"
     );
+    click(cx, &fx, "setting-layout-open-folder");
+    let layouts = fx.config.join("layouts");
+    assert!(layouts.is_dir(), "the folder was made");
+    assert!(!exists(cx, &fx, "setting-layout"), "Settings closed");
+    let at = fx.ws.read_with(cx, |ws, cx| {
+        ws.active_pane().read(cx).state.path().to_string()
+    });
+    assert_eq!(at, s(&layouts));
 }
 
 /// LB:settings-toggle-styling (`settings-toggle-styling.spec.ts`): the

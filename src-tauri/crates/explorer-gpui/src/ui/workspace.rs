@@ -2180,6 +2180,7 @@ impl WorkspaceView {
                 }
                 DialogEvent::OpenSettings => this.open_overlay(OverlayKind::Settings, window, cx),
                 DialogEvent::OpenPlugins => this.open_overlay(OverlayKind::Plugins, window, cx),
+                DialogEvent::OpenLayoutsFolder => this.open_layouts_folder(window, cx),
             }
             cx.notify();
         };
@@ -2375,6 +2376,30 @@ impl WorkspaceView {
             Some((Overlay::ContentSearch(v), _)) => Some(v.clone()),
             _ => None,
         }
+    }
+
+    /// Settings' Layout "Open folder" (`LayoutThemeSetting.svelte`,
+    /// `ensure_layouts_dir`): makes the folder if it is missing and goes
+    /// there; a failure is a toast.
+    fn open_layouts_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let made = AppState::get(cx)
+            .layouts_dir
+            .clone()
+            .ok_or_else(|| "no settings folder".to_string())
+            .and_then(|dir| {
+                std::fs::create_dir_all(&dir)
+                    .map(|_| dir)
+                    .map_err(|e| e.to_string())
+            });
+        match made {
+            Ok(dir) => self.navigate_active(&crate::domain::wire::to_wire(&dir), cx),
+            Err(e) => self.show_toast(
+                crate::domain::toast::ToastKind::Error,
+                format!("Could not open the layouts folder: {e}"),
+                cx,
+            ),
+        }
+        self.focus_active(window, cx);
     }
 
     pub fn navigate_active(&mut self, path: &str, cx: &mut Context<Self>) {

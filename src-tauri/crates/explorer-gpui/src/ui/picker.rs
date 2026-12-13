@@ -315,7 +315,16 @@ impl Picker {
 
     /// Quick Open in a file picker: searches from `root` (`searchRoot`)
     /// and offers only what `request` can choose.
-    pub fn restrict_to(&mut self, request: PickerRequest, root: String, cx: &mut Context<Self>) {
+    pub fn restrict_to(
+        &mut self,
+        request: PickerRequest,
+        root: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let prompt = request.quick_open_placeholder();
+        self.input
+            .update(cx, |s, cx| s.set_placeholder(prompt, window, cx));
         self.cwd = root.clone();
         self.pane = Rc::new(move |_| Some((root.clone(), Vec::new())));
         self.scope = Some(Rc::new(request));

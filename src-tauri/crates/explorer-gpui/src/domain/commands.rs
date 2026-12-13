@@ -1407,11 +1407,12 @@ pub struct Availability {
     pub picking: bool,
 }
 
-/// The commands a file picker window runs: the keys `FilePicker.svelte`,
-/// `PickerPane.svelte` and its `FileList`/`NavigationBar` handle
-/// (navigation, opening, clearing the selection, views and sorts, the
-/// address bar, the filter and Quick Open). Nothing that changes files,
-/// settings, tabs or windows, and no Select All (none binds Ctrl+A).
+/// The commands a file picker window runs: the keys `FilePicker.svelte`
+/// and `PickerPane.svelte` handle themselves (back, forward and up, the
+/// address bar, opening, Escape, the filter and Quick Open). The picker
+/// mounts no command registry, so no view, sort, peek, Refresh or Go Home
+/// binding runs there, nothing that changes files, settings, tabs or
+/// windows, and no Select All.
 pub fn runs_in_picker(id: CommandId) -> bool {
     use CommandId::*;
     matches!(
@@ -1419,21 +1420,9 @@ pub fn runs_in_picker(id: CommandId) -> bool {
         GoBack
             | GoForward
             | GoUp
-            | GoHome
-            | Refresh
             | FocusAddressBar
             | OpenSelected
             | ClearSelection
-            | ViewDetails
-            | ViewList
-            | ViewTiles
-            | SortByName
-            | SortByModified
-            | SortBySize
-            | SortByType
-            | SortByLength
-            | PeekFolder
-            | CollapseAllPeeks
             | QuickOpen
             | FilterCurrentDir
     )
@@ -2478,7 +2467,7 @@ mod tests {
     }
 
     #[test]
-    fn a_picker_window_runs_only_navigation_selection_and_view_commands() {
+    fn a_picker_window_runs_only_the_keys_its_webview_window_binds() {
         let picking = Availability {
             picking: true,
             has_selection: true,
@@ -2488,7 +2477,6 @@ mod tests {
         for id in [
             CommandId::GoUp,
             CommandId::OpenSelected,
-            CommandId::ViewTiles,
             CommandId::QuickOpen,
             CommandId::FilterCurrentDir,
             CommandId::FocusAddressBar,
@@ -2507,6 +2495,10 @@ mod tests {
             CommandId::ToggleSidebar,
             CommandId::ToggleHidden,
             CommandId::SelectAll,
+            CommandId::ViewTiles,
+            CommandId::SortBySize,
+            CommandId::Refresh,
+            CommandId::GoHome,
         ] {
             assert!(!available(id, picking), "{id:?} does not run in a picker");
             assert!(

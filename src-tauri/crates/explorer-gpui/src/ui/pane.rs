@@ -4604,8 +4604,16 @@ impl PaneView {
         let tint = |s: StyleRefinement, cx: &App| {
             s.bg(Tokens::get(cx).c(|t| t.accent.mix_transparent(18.0)))
         };
+        // A folder dragged over its own row cannot drop into itself.
+        let native = crate::domain::wire::native(&target);
         let el = el
-            .drag_over::<EntryDrag>(move |s, _, _, cx| tint(s, cx))
+            .drag_over::<EntryDrag>(move |s, drag, _, cx| {
+                if drag.paths.contains(&native) {
+                    s
+                } else {
+                    tint(s, cx)
+                }
+            })
             .drag_over::<bin::TrashDrag>(move |s, _, _, cx| tint(s, cx))
             .drag_over::<ExternalPaths>(move |s, _, _, cx| tint(s, cx));
         let pane = cx.weak_entity();

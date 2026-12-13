@@ -2171,6 +2171,20 @@ impl WorkspaceView {
             alt: m.alt,
             shift: m.shift,
         };
+        // A picker's own keys, ahead of bindings that share them (Alt+Right
+        // is Focus Next Pane's).
+        let own = crate::domain::file_picker::own_key(
+            key.key,
+            key.alt,
+            key.ctrl || key.platform,
+            scope.input,
+        );
+        if let Some(id) = own.filter(|_| self.file_picker.is_some() && !scope.modal) {
+            if self.admits(id, cx) {
+                self.run(id, window, cx);
+            }
+            return true;
+        }
         let command = match surface_key(key, scope) {
             // `explorer.closeFilter()`: the bar closes and the full listing
             // returns; the keyboard stays where it was.
@@ -2785,7 +2799,7 @@ impl WorkspaceView {
             // A file picker's: from where it started, only what it takes.
             if let Some(picking) = self.file_picker.as_mut() {
                 let scope = (picking.request.clone(), picking.root.clone());
-                picker.update(cx, |p, cx| p.restrict_to(scope.0, scope.1, cx));
+                picker.update(cx, |p, cx| p.restrict_to(scope.0, scope.1, window, cx));
                 self.picker_intent();
             }
             // Vanished paths leave the history, and the open list follows.

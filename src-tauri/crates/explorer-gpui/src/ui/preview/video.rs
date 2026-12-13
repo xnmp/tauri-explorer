@@ -950,7 +950,7 @@ impl VideoPlayer {
         let directory = crate::domain::paths::parent(&self.path).unwrap_or_else(|| "/".into());
         let request = save_request(directory, &self.name);
         let chosen = match crate::ui::open_file_picker(request, Some(window.bounds()), cx) {
-            Ok(chosen) => chosen,
+            Ok((chosen, _)) => chosen,
             Err(error) => {
                 self.save_error = Some(format!("Cannot save copy: {error}"));
                 return cx.notify();

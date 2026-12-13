@@ -1969,6 +1969,43 @@ fn the_drop_tint_holds_over_a_folder_and_skips_a_no_op_drop(cx: &mut TestAppCont
         .unwrap();
 }
 
+/// `781670d86`'s no-op rule on a row: a folder dragged over its own row
+/// takes no drop tint (it cannot drop into itself), while another folder
+/// under the same drag does.
+#[gpui_kit::test]
+fn a_folder_dragged_over_its_own_row_takes_no_drop_tint(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let alpha = find_bounds(cx, &fx, entry_id(&fx.root.join("alpha")));
+    let beta = find_bounds(cx, &fx, entry_id(&fx.root.join("beta")));
+    let grab = point(alpha.left() + alpha.size.width * 0.3, alpha.center().y);
+    let spot = |row: Bounds<Pixels>| point(row.left() + px(4.), row.center().y);
+    let over = |row: Bounds<Pixels>| point(row.left() + row.size.width * 0.8, row.center().y);
+    // Every paint under `at`, not just the top one.
+    let paints_at = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        with_window(cx, &fx, |w, cx| w.render_frame(cx));
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let at = point(f32::from(at.x), f32::from(at.y));
+        quads
+            .iter()
+            .filter_map(|q| common::paint::paint_at(q, scale, at))
+            .collect::<Vec<_>>()
+    };
+    hold_drag_over(cx, &fx, grab, &[over(beta)]);
+    let tint = paint_at(cx, &fx, spot(beta)).expect("beta takes the drop tint");
+    cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
+        .unwrap();
+    settle(cx, &fx);
+    hold_drag_over(cx, &fx, grab, &[over(beta), over(alpha)]);
+    let own = paints_at(cx, spot(alpha));
+    assert!(
+        !own.contains(&tint),
+        "no tint over the dragged folder's own row: {own:?}"
+    );
+    cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
+        .unwrap();
+}
+
 /// A:061, A:200: files dropped from another app are handled in the app:
 /// every dropped path is copied into the listed folder (not one joined
 /// path), the originals stay, and the pane stays where it was.

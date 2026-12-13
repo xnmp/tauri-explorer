@@ -7256,3 +7256,61 @@ fn tab_walks_the_filter_and_its_clear_button(cx: &mut TestAppContext) {
         "Enter closes the bar"
     );
 }
+
+/// RN-7: Enter or Space on a window tab activates it and the tab keeps the
+/// keyboard (`WindowTabBar.svelte`'s `handleTabKeydown` only sets the
+/// active tab; nothing focuses the new tab's list), its ring still drawn.
+/// Enter on a crumb opens its folder and the list takes the keyboard
+/// (`ExplorerPane.svelte`'s navigation focus request, accepted while the
+/// crumb still has focus).
+#[gpui_kit::test]
+fn a_window_tab_keeps_the_keyboard_and_a_crumb_hands_it_to_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "ctrl-t");
+    let active =
+        |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, _| ws.workspace().active_index());
+    let on_list = |cx: &mut TestAppContext| {
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        with_window(cx, &fx, |w, cx| {
+            pane.read(cx).focus_handle_ref().is_focused(w)
+        })
+    };
+    assert_eq!(active(cx), 1);
+    let tab0 = r#"NamedInteger("tab", 0)"#;
+    assert!(
+        tab_to(cx, &fx, "shift-tab", tab0),
+        "Shift+Tab reaches the first tab"
+    );
+    keys(cx, &fx, "enter");
+    assert_eq!(active(cx), 0, "Enter activates it");
+    assert_eq!(
+        ringed_stop(cx, &fx).map(|(at, _)| at),
+        Some(tab0.to_string()),
+        "the tab keeps the keyboard and its ring"
+    );
+    assert!(!on_list(cx), "the list does not take the keyboard");
+    keys(cx, &fx, "tab");
+    let tab1 = r#"NamedInteger("tab", 1)"#;
+    assert_eq!(
+        ringed_stop(cx, &fx).map(|(at, _)| at),
+        Some(tab1.to_string())
+    );
+    keys(cx, &fx, "space");
+    assert_eq!(active(cx), 1, "Space activates it too");
+    assert_eq!(
+        ringed_stop(cx, &fx).map(|(at, _)| at),
+        Some(tab1.to_string()),
+        "and the tab keeps the keyboard"
+    );
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert!(
+        tab_to(cx, &fx, "shift-tab", r#"Name("crumb-anchor")"#),
+        "Shift+Tab reaches the anchor"
+    );
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root), "Enter on the anchor opens home");
+    assert!(on_list(cx), "the list takes the keyboard after a crumb");
+}

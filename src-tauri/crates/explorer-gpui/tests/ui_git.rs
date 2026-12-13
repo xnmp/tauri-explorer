@@ -1170,7 +1170,7 @@ fn tab_walks_through_the_scm_panel_and_back_to_the_list(cx: &mut TestAppContext)
         for key in ["tab", "shift-tab"] {
             let mut seen_scm = false;
             let mut back = false;
-            for step in 0..60 {
+            for step in 0..150 {
                 let before = focused(cx, &fx);
                 keys(cx, &fx, key);
                 let now = focused(cx, &fx);

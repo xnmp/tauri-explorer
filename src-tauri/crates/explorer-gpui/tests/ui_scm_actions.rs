@@ -1476,3 +1476,163 @@ mod trash {
         );
     }
 }
+
+/// The control drawing the keyboard ring now (`ui::keyed`'s
+/// `control-ring`), by its element id, and the ids it sits within.
+fn ringed(cx: &mut TestAppContext, fx: &Fixture) -> Option<(String, Vec<String>)> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        let rings: Vec<Vec<String>> = w
+            .elements()
+            .into_iter()
+            .filter(|e| format!("{:?}", e.path().last()) == r#"Some(Name("control-ring"))"#)
+            .map(|e| e.path().iter().map(|id| format!("{id:?}")).collect())
+            .collect();
+        assert!(rings.len() <= 1, "one ring at a time: {rings:?}");
+        let path = rings.into_iter().next()?;
+        Some((path[path.len() - 2].clone(), path))
+    })
+    .unwrap()
+}
+
+fn name(id: &str) -> String {
+    format!("Name({id:?})")
+}
+
+fn press_space(cx: &mut TestAppContext, fx: &Fixture) {
+    let keystroke = gpui_kit::Keystroke::parse("space").unwrap();
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(
+            gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+        w.dispatch_event(
+            gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke }),
+            cx,
+        );
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+/// RN-7 / DV-TAB-1 (`ScmCommitPanel.svelte`, `ScmSection.svelte`): the
+/// panel's controls are Tab stops in the page's order, each drawing its
+/// ring: the view toggle, the message box, Amend's checkbox (Commit, a
+/// disabled `<button>` with no message, is none), the filter, then each
+/// section's header and its rows (`tabindex="0"`), a focused row showing
+/// its buttons as the stops after it (`.row:focus-within .row-actions`).
+/// Their keys press them as the page's elements take them: Space ticks
+/// Amend and Enter does not, Enter folds a header, the arrows move the
+/// selection and the keyboard with it (`moveSelection`), and Enter opens
+/// the focused row's diff.
+#[gpui_kit::test]
+fn tab_walks_the_scm_panels_controls_and_their_keys_press_them(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let at = |cx: &mut TestAppContext| ringed(cx, &fx).map(|(id, _)| id);
+    let mut steps = 0;
+    while at(cx) != Some(name("scm-view-toggle")) {
+        steps += 1;
+        assert!(steps < 80, "Tab never reached the view toggle");
+        keys(cx, &fx, "tab");
+    }
+    use gpui_kit::Focusable as _;
+    let field = |cx: &mut TestAppContext, message: bool| {
+        let p = panel(cx, &fx);
+        cx.update_window(fx.handle, |_, w, cx| {
+            let p = p.read(cx);
+            let handle = if message {
+                p.message_input().read(cx).focus_handle(cx)
+            } else {
+                p.filter_input().read(cx).focus_handle(cx)
+            };
+            handle.is_focused(w)
+        })
+        .unwrap()
+    };
+    keys(cx, &fx, "tab");
+    assert!(field(cx, true), "then the message box");
+    keys(cx, &fx, "tab");
+    assert_eq!(at(cx), Some(name("scm-amend-box")), "then Amend");
+    keys(cx, &fx, "tab");
+    assert!(field(cx, false), "a disabled Commit is passed: the filter");
+    let row = "scm-row-staged-src/App.tsx";
+    for want in ["scm-section-staged", row] {
+        keys(cx, &fx, "tab");
+        assert_eq!(at(cx), Some(name(want)));
+    }
+    let mut buttons = 0;
+    loop {
+        keys(cx, &fx, "tab");
+        let (id, path) = ringed(cx, &fx).expect("a ringed stop");
+        if !path.contains(&name("scm-actions-staged-src/App.tsx")) {
+            assert_eq!(id, name("scm-section-changes"), "past the row's buttons");
+            break;
+        }
+        buttons += 1;
+    }
+    assert_eq!(buttons, 2, "history and unstage, after their row");
+    // A row without focus or selection hides its buttons, out of the order.
+    keys(cx, &fx, "shift-tab");
+    assert_eq!(
+        at(cx),
+        Some(name(row)),
+        "Shift+Tab passes its hidden buttons"
+    );
+    for _ in 0..3 {
+        keys(cx, &fx, "tab");
+    }
+    assert_eq!(at(cx), Some(name("scm-section-changes")));
+    // Enter folds the section and unfolds it.
+    let readme = "scm-row-changes-README.md";
+    assert!(exists(cx, &fx, readme));
+    keys(cx, &fx, "enter");
+    assert!(!exists(cx, &fx, readme), "Enter folds it");
+    keys(cx, &fx, "enter");
+    assert!(exists(cx, &fx, readme));
+    keys(cx, &fx, "tab");
+    assert!(at(cx).is_some_and(|id| id.contains("scm-row-changes-")));
+    // Focus is not selection: the arrows step from the selection, none yet,
+    // so the first row (`nextScmSelection`), and the keyboard goes there.
+    let order = rows(cx, &fx);
+    for (i, key) in ["down", "down"].into_iter().enumerate() {
+        keys(cx, &fx, key);
+        assert_eq!(selected(cx, &fx), Some(order[i].clone()), "{i}");
+        let (section, path) = &order[i];
+        assert_eq!(
+            at(cx),
+            Some(name(&format!("scm-row-{section}-{path}"))),
+            "{i}: the keyboard follows the selection"
+        );
+    }
+    let moved = order[1].clone();
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        shown_diff(cx, &fx).map(|d| d.0),
+        Some(moved.1),
+        "Enter opens it"
+    );
+    // Back to Amend: Enter leaves it, Space ticks it.
+    let amend = |cx: &mut TestAppContext| panel(cx, &fx).read_with(cx, |p, _| p.state().amend);
+    let mut steps = 0;
+    while at(cx) != Some(name("scm-amend-box")) {
+        steps += 1;
+        assert!(steps < 40, "Shift+Tab never reached Amend");
+        keys(cx, &fx, "shift-tab");
+    }
+    keys(cx, &fx, "enter");
+    assert!(!amend(cx), "Enter does not tick a checkbox");
+    press_space(cx, &fx);
+    assert!(amend(cx), "Space ticks it");
+    assert_eq!(
+        at(cx),
+        Some(name("scm-amend-box")),
+        "and it keeps the keyboard"
+    );
+}

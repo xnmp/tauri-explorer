@@ -8,25 +8,22 @@
 
 use explorer_core::is_hidden_name;
 
+use crate::domain::panel_resize::ResizeSize;
+
 use crate::domain::paths;
 
 /// `millerLayers` bounds (`settings-numbers.ts`).
 pub const MAX_LAYERS: u8 = 3;
-/// `MILLER_WIDTH` (`domain/inline-panels.ts`): the panel's width preference.
-pub const WIDTH_MIN: f32 = 120.0;
-pub const WIDTH_MAX: f32 = 600.0;
-pub const WIDTH_DEFAULT: f32 = 200.0;
+/// `MILLER_WIDTH` (`domain/inline-panels.ts`): the panel's width
+/// preference, dragged or stepped by its separator's keys.
+pub const WIDTH: ResizeSize = ResizeSize {
+    min: 120.0,
+    max: 600.0,
+    default: 200.0,
+};
 
 pub fn clamp_layers(n: i64) -> u8 {
     n.clamp(0, MAX_LAYERS as i64) as u8
-}
-
-pub fn clamp_width(width: f32) -> f32 {
-    if width.is_finite() {
-        width.clamp(WIDTH_MIN, WIDTH_MAX)
-    } else {
-        WIDTH_DEFAULT
-    }
 }
 
 /// The layers a pane shows: its choice, else the Settings count.
@@ -165,9 +162,9 @@ mod tests {
     fn bounds() {
         assert_eq!(clamp_layers(-1), 0);
         assert_eq!(clamp_layers(7), 3);
-        assert_eq!(clamp_width(50.0), WIDTH_MIN);
-        assert_eq!(clamp_width(f32::NAN), WIDTH_DEFAULT);
-        assert_eq!(clamp_width(900.0), WIDTH_MAX);
+        assert_eq!(WIDTH.clamp(50.0), 120.0);
+        assert_eq!(WIDTH.clamp(f32::NAN), 200.0);
+        assert_eq!(WIDTH.clamp(900.0), 600.0);
     }
 
     #[test]

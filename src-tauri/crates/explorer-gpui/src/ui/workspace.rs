@@ -169,6 +169,9 @@ enum FocusReturn {
     Ordinary,
     /// A new tab's or pane's first focus: the ring stays as it was.
     Restore,
+    /// No focus at all: the keyboard stays on the control that switched
+    /// (a window tab's Enter, `handleTabKeydown`).
+    Stay,
 }
 
 /// Commands whose new row's focus is a restore (#1729: a new tab, split
@@ -1110,7 +1113,7 @@ impl WorkspaceView {
         let pane = self.active_pane();
         // An open dialog or palette keeps the keyboard: the list behind it
         // must not take keys (it gets focus back when the dialog closes).
-        if !self.modal_open(cx) {
+        if how != FocusReturn::Stay && !self.modal_open(cx) {
             let from_outside = !self
                 .panes
                 .values()
@@ -2989,17 +2992,6 @@ impl WorkspaceView {
         (stop, ring)
     }
 
-    /// A keyed control's press (`ui::keyed`) that runs `f` on the workspace.
-    pub(super) fn keyed_press(
-        cx: &Context<Self>,
-        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-    ) -> crate::ui::keyed::Press {
-        let ws = cx.weak_entity();
-        std::rc::Rc::new(move |w, cx| {
-            ws.update(cx, |this, cx| f(this, w, cx)).ok();
-        })
-    }
-
     /// A navigation button's key outcome: the button's keys stop here.
     fn nav_key(
         &mut self,
@@ -3294,7 +3286,7 @@ impl WorkspaceView {
                         keys: keyed::Keys::Button,
                         click: true,
                     };
-                    let close = Self::keyed_press(cx, |this, w, cx| {
+                    let close = keyed::press(cx, |this, w, cx| {
                         this.close_filter(cx);
                         this.focus_active(w, cx);
                     });
@@ -3436,7 +3428,7 @@ impl WorkspaceView {
             };
             // Activates the pane and opens `target` there.
             let open_crumb = |target: String, cx: &Context<Self>| {
-                Self::keyed_press(cx, move |this, w, cx| {
+                keyed::press(cx, move |this, w, cx| {
                     this.activate_pane(pane_id, w, cx);
                     this.navigate_active_exact(&target, cx);
                     this.focus_active(w, cx);
@@ -3628,7 +3620,7 @@ impl WorkspaceView {
                                         }
                                     }))
                                     .child(Icon::new(IconName::ChevronRight).with_size(tk.px(12.)));
-                                let press = Self::keyed_press(cx, move |this, w, cx| {
+                                let press = keyed::press(cx, move |this, w, cx| {
                                     if let Some(at) = bounds.get() {
                                         this.open_caret_picker(pane_id, parent.clone(), at, w, cx);
                                     }
@@ -3830,7 +3822,7 @@ impl WorkspaceView {
                             keys: keyed::Keys::Button,
                             click: true,
                         };
-                        let open = Self::keyed_press(cx, |this, window, cx| {
+                        let open = keyed::press(cx, |this, window, cx| {
                             this.run(CommandId::FileRecovery, window, cx)
                         });
                         keyed::control(el, stop, open, tk, window, cx)
@@ -4092,7 +4084,7 @@ impl Render for WorkspaceView {
         for id in &pane_ids {
             let pane = self.panes[id].clone();
             let el = pane.update(cx, |p, cx| {
-                p.hoisted_miller(hoist && *id == active_id, &tk, &lt, cx)
+                p.hoisted_miller(hoist && *id == active_id, &tk, &lt, window, cx)
             });
             if *id == active_id {
                 hoisted = el;

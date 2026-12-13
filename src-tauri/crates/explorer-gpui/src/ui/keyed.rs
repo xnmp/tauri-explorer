@@ -25,6 +25,11 @@ pub enum Keys {
     /// A `tabindex="0"` element whose `onkeydown` presses on either key's
     /// press (a sidebar location, a window tab).
     KeyDown,
+    /// A `tabindex="0"` element whose `onkeydown` presses on Enter only
+    /// (an SCM file row).
+    Enter,
+    /// An `<input type="checkbox">`: a button's Space, and no Enter.
+    Checkbox,
 }
 
 /// A control's Tab stop: its element id (unique in the window), its ring's
@@ -55,6 +60,17 @@ fn act(outcome: KeyOutcome, press: &Press, window: &mut Window, cx: &mut App) {
     }
 }
 
+/// A view's method as a control's [`Press`].
+pub fn press<V: 'static>(
+    cx: &Context<V>,
+    f: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Press {
+    let view = cx.weak_entity();
+    Rc::new(move |w, cx| {
+        view.update(cx, |this, cx| f(this, w, cx)).ok();
+    })
+}
+
 /// Makes `el` the control `stop`, running `press` on its keys and, with
 /// `stop.click`, on a pointer click (a click stops there: a crumb's must not
 /// reach the bar).
@@ -66,12 +82,28 @@ pub fn control<E: StatefulInteractiveElement + ParentElement>(
     window: &mut Window,
     cx: &mut App,
 ) -> E {
+    control_on(el, None, stop, press, tk, window, cx)
+}
+
+/// [`control`] on a Tab stop its view keeps (`handle`), so the view can
+/// focus it itself (an SCM row the arrows select).
+pub fn control_on<E: StatefulInteractiveElement + ParentElement>(
+    el: E,
+    handle: Option<&FocusHandle>,
+    stop: Stop,
+    press: Press,
+    tk: &Tokens,
+    window: &mut Window,
+    cx: &mut App,
+) -> E {
     let key = SharedString::from(format!("keyed-stop-{}", stop.id));
     let state = window.use_keyed_state(ElementId::Name(key), cx, |_, cx| State {
         handle: cx.focus_handle().tab_stop(true),
         keys: ButtonKeys::default(),
     });
-    let handle = state.read(cx).handle.clone();
+    let handle = handle
+        .cloned()
+        .unwrap_or_else(|| state.read(cx).handle.clone());
     // An armed Space drops when the control loses focus.
     let focused = handle.is_focused(window);
     state.update(cx, |s, _| {
@@ -100,8 +132,10 @@ pub fn control<E: StatefulInteractiveElement + ParentElement>(
                 Keys::KeyDown if matches!(k.key.as_str(), "enter" | "space") && !modified => {
                     KeyOutcome::Press
                 }
-                Keys::KeyDown => KeyOutcome::Pass,
-                Keys::Button => down_state.update(cx, |s, _| {
+                Keys::Enter if k.key == "enter" && !modified => KeyOutcome::Press,
+                Keys::KeyDown | Keys::Enter => KeyOutcome::Pass,
+                Keys::Checkbox if k.key == "enter" => KeyOutcome::Pass,
+                Keys::Button | Keys::Checkbox => down_state.update(cx, |s, _| {
                     let (next, outcome) =
                         std::mem::take(&mut s.keys).key_down((), &k.key, modified, e.is_held);
                     s.keys = next;
@@ -111,7 +145,7 @@ pub fn control<E: StatefulInteractiveElement + ParentElement>(
             act(outcome, &on_down, window, cx);
         })
         .on_key_up(move |e: &KeyUpEvent, window, cx| {
-            if keys == Keys::Button {
+            if matches!(keys, Keys::Button | Keys::Checkbox) {
                 let outcome = up_state.update(cx, |s, _| {
                     let (next, outcome) = std::mem::take(&mut s.keys).key_up((), &e.keystroke.key);
                     s.keys = next;

@@ -38,8 +38,14 @@ use crate::ui::window_chrome;
 const NEW_TAB_WIDTH: f32 = 34.;
 /// The tab search button: 30px and its 4px gap.
 const SEARCH_WIDTH: f32 = 34.;
-/// Title bar left free to drag the window by, however crowded the tabs.
-const DRAG_RESERVE: f32 = 16.;
+/// Title bar left free to drag the window by, however crowded the tabs
+/// (`TitleBar.svelte`: `.spacer { min-width: 32px }`, 16px in a window at
+/// most 500px wide, PIX-2(g)).
+const DRAG_RESERVE: f32 = 32.;
+const DRAG_RESERVE_NARROW: f32 = 16.;
+/// `@media (max-width: 500px)`: the window's width, which the app zoom
+/// does not scale.
+const NARROW_WINDOW: f32 = 500.;
 /// The scroll arrows overlaid on each end of an overflowing strip.
 const SCROLL_BUTTON_WIDTH: f32 = 24.;
 /// Room an overflowing strip keeps beside a revealed tab for the arrow and
@@ -74,6 +80,8 @@ pub(super) struct TabStrip {
     search: Option<(Entity<TabSearch>, Subscription)>,
     /// The layout's lead before the first tab this frame.
     lead: Cell<crate::ui::layout::StripLead>,
+    /// The window is at most [`NARROW_WINDOW`] wide this frame.
+    narrow: Cell<bool>,
     /// The active tab and the tab viewport as this frame's prepaint laid
     /// them out, for the island seam painted under them.
     active_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -368,8 +376,12 @@ impl WorkspaceView {
 
     fn strip_geometry(&self, scale: f32) -> Geometry {
         let count = self.model.tabs().len();
-        let room =
-            f32::from(self.tabs.area.get().size.width) / scale - NEW_TAB_WIDTH - DRAG_RESERVE;
+        let reserve = if self.tabs.narrow.get() {
+            DRAG_RESERVE_NARROW
+        } else {
+            DRAG_RESERVE
+        };
+        let room = f32::from(self.tabs.area.get().size.width) / scale - NEW_TAB_WIDTH - reserve;
         // `WindowTabBar.svelte`'s `layoutFor`: the tabs' room with the
         // strip at its floor, and the start it can afford in that room.
         let (aligned, floor) = match self.tabs.lead.get() {
@@ -1248,6 +1260,9 @@ impl WorkspaceView {
         self.tabs
             .lead
             .set(crate::ui::layout::strip_lead(&lt, area_left));
+        self.tabs
+            .narrow
+            .set(f32::from(window.viewport_size().width) <= NARROW_WINDOW);
         let g = self.strip_geometry(scale);
         self.reveal_active_tab(&g, slides.iter().all(|p| *p >= 1.0), scale);
         let labels = self.tab_labels(cx);

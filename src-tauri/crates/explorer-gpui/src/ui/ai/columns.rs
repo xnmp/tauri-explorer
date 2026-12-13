@@ -43,6 +43,7 @@ use crate::ui::plugins::{command, Handler, Invocation};
 use crate::ui::settings::{backdrop, card, close_button, text_button, DialogEvent};
 use crate::ui::theme::Tokens;
 use crate::ui::workspace::ShowToast;
+use explorer_platform::ai::domain::AGENT_MAX_CONCURRENT;
 
 pub const PLUGIN_ID: &str = "ai-columns";
 /// Values are written on a debounce, never once per answer.
@@ -369,6 +370,7 @@ pub struct CellRequest<'a> {
 /// no job asked about yet start one job per column for the pane's folder.
 pub fn cells(req: &CellRequest<'_>, cx: &mut App) -> Vec<Vec<Option<String>>> {
     let folder = directory_key(req.folder);
+    let caller = agent_caller(req.window.window_id().as_u64());
     let mut out = vec![vec![None; req.columns.len()]; req.rows.len()];
     let mut listed: Option<Vec<Entry>> = None;
     for (j, key) in req.columns.iter().enumerate() {
@@ -401,8 +403,18 @@ pub fn cells(req: &CellRequest<'_>, cx: &mut App) -> Vec<Vec<Option<String>>> {
                 None => {}
             }
         }
-        let running = state(cx).folders.get(&key).is_some_and(|f| f.job.is_some());
-        if !misses.is_empty() && !running {
+        let s = state(cx);
+        let running = s.folders.get(&key).is_some_and(|f| f.job.is_some());
+        // The service runs AGENT_MAX_CONCURRENT jobs per window and queues a
+        // few more, refusing the rest: a job waits its turn here instead, and
+        // the redraw after each completion starts the next.
+        let busy = s
+            .folders
+            .values()
+            .filter(|f| f.job.as_ref().is_some_and(|j| j.caller == caller))
+            .count()
+            >= AGENT_MAX_CONCURRENT;
+        if !misses.is_empty() && !running && !busy {
             let listed = listed.get_or_insert_with(|| (req.listing)());
             start_job(&column, req.folder, &misses, listed, req.window, cx);
         }

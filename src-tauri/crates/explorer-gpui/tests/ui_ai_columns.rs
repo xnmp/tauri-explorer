@@ -35,7 +35,19 @@ const LABEL: &str = "File extension in caps";
 const COLUMN: &str = "ai-columns.file-extension-in-caps:value";
 
 fn columns_fixture(cx: &mut TestAppContext, ai: Scripted) -> (Fixture, MemoryKeys) {
+    columns_fixture_with(cx, ai, serde_json::json!(null))
+}
+
+/// [`columns_fixture`] whose `plugin.ai-columns.json` holds `doc` at launch.
+fn columns_fixture_with(
+    cx: &mut TestAppContext,
+    ai: Scripted,
+    doc: serde_json::Value,
+) -> (Fixture, MemoryKeys) {
     let keys = MemoryKeys::default();
+    if let serde_json::Value::Object(doc) = doc {
+        keys.1.lock().unwrap().insert("ai-columns".into(), doc);
+    }
     let storage = keys.clone();
     let fx = fixture(cx, ai, &FILES, &DIRS, move |s| {
         s.plugin_keys = Arc::new(storage);
@@ -326,6 +338,46 @@ fn a_peeked_folders_rows_are_asked_once_it_is_opened(cx: &mut TestAppContext) {
     assert_eq!(asked(&ran[1].request.input), ["inside.txt"]);
     assert_eq!(ran[1].request.folder, archive);
     assert_eq!(cell(cx, &fx, "Archive/inside.txt").as_deref(), Some("TXT"));
+}
+
+/// More columns than the agent service runs and queues for a window: the
+/// jobs take turns rather than be refused, and every column fills.
+#[gpui_kit::test]
+fn columns_beyond_the_agent_quota_take_turns(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.lock().hold = true;
+    let columns: Vec<serde_json::Value> = (0..7)
+        .map(|n| serde_json::json!({"id": format!("c{n}"), "label": format!("C{n}"), "description": format!("property {n}")}))
+        .collect();
+    let doc = serde_json::json!({"version": 1, "columns": columns, "values": {}});
+    let (fx, _) = columns_fixture_with(cx, ai, doc);
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(px(2600.), px(800.)));
+    fx.settle(cx);
+    for _ in 0..20 {
+        if fx.ai.lock().held.is_empty() {
+            break;
+        }
+        fx.ai.release(Ok(REPLY.into()));
+        fx.settle(cx);
+    }
+    assert_eq!(fx.ai.ran().len(), 7, "one job per column");
+    assert!(
+        fx.toasts(cx).iter().all(|(k, _)| *k != ToastKind::Error),
+        "{:?}",
+        fx.toasts(cx)
+    );
+    for n in 0..7 {
+        let id = format!(
+            "plugin-cell-ai-columns.c{n}:value-{}",
+            fx.path("report.pdf")
+        );
+        assert_eq!(
+            fx.texts_in(cx, SharedString::from(id)).concat(),
+            "PDF",
+            "column c{n} filled"
+        );
+    }
 }
 
 /// Switching the plugin off takes its column away; on again, the stored

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use explorer_gpui::model::ai::{
     AgentRequest, AiError, Check, Described, OwnerCheck, Reply, Secret, TextRequest, TextService,
 };
+use explorer_platform::ai::domain::AGENT_MAX_CONCURRENT;
 use futures::channel::oneshot;
 use serde_json::{json, Value};
 
@@ -158,6 +159,13 @@ impl TextService for Scripted {
             request,
             owner,
         });
+        // The platform's per-caller limit: 2 running plus 4 queued.
+        if inner.hold && inner.held.len() >= AGENT_MAX_CONCURRENT + 4 {
+            return ready(Err(AiError::new(
+                "capacity_reached",
+                "Text service queue is full for this caller",
+            )));
+        }
         if inner.hold {
             let (tx, rx) = oneshot::channel();
             inner.held.push(tx);

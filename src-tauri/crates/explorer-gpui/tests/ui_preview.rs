@@ -5366,7 +5366,7 @@ fn a_document_evicted_before_its_pictures_load_leaves_none_behind(cx: &mut TestA
 /// (`InlineFlow`); each fragment paints with the body's letter spacing, so
 /// it must be measured with it too, or the next fragment starts where the
 /// unspaced text would have ended, a gap after every spaced run (batch
-/// TEXT). The link's underline is the painted extent of its glyphs.
+/// TEXT). The hovered link's underline is the painted extent of its glyphs.
 #[gpui_kit::test]
 fn a_paragraph_with_inline_code_places_its_runs_where_they_paint(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -5380,7 +5380,27 @@ fn a_paragraph_with_inline_code_places_its_runs_where_they_paint(cx: &mut TestAp
     settle(cx, &fx);
     show_preview(cx, &fx);
     select(cx, &fx, "li");
-    let (link, code, underlines, scale) = with_window(cx, &fx, |w, _| {
+    // A link is underlined under the pointer (`a:hover`).
+    let at = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text() == "a link with words")
+            .map(|t| t.bounds().center())
+            .expect("the link drawn")
+    });
+    input(
+        cx,
+        &fx,
+        gpui_kit::MouseMoveEvent {
+            position: at,
+            pressed_button: None,
+            modifiers: Default::default(),
+        }
+        .to_platform_input(),
+    );
+    settle(cx, &fx);
+    let (link, code, underlines, scale) = with_window(cx, &fx, |w, cx| {
+        w.render_frame(cx);
         let texts = gpui_kit::base::test_support::texts(w);
         let bounds = |text: &str| {
             texts
@@ -5653,5 +5673,107 @@ fn the_fullscreen_exits_ring_ignores_the_app_zoom(cx: &mut TestAppContext) {
         );
         keys(cx, &fx, "escape");
         assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "at {zoom}%: left");
+    }
+}
+
+/// PIX-3(f) (`preview-markdown`, run 2026-12-14-041742): `.preview-markdown
+/// a { color: var(--accent-text, var(--accent)); text-decoration: none }`,
+/// underlined only under the pointer. GPUI drew the kit's link: the text
+/// colour with a hairline underline.
+#[gpui_kit::test]
+fn markdown_links_take_the_accent_text_and_underline_only_on_hover(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Inline code splits the paragraph into runs, so the link is its own.
+    fs::write(
+        fx.root.join("linked.md"),
+        "[example](https://example.com)`code` after.\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "li");
+    let link = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| t.text() == "example")
+            .map(|t| t.bounds())
+            .expect("the link's own run")
+    });
+    let accent = cx.read(|cx| ui::theme::hsla(ui::theme::Tokens::get(cx).t.status_text.accent));
+    // The underline takes the run's colour, so it shows the link's.
+    let underline = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            let scale = w.scale_factor();
+            w.painted_underlines()
+                .iter()
+                .find(|u| {
+                    let y = u.bounds.origin.y.0 / scale;
+                    y > f32::from(link.top()) && y < f32::from(link.bottom()) + 2.
+                })
+                .map(|u| u.color)
+        })
+    };
+    assert_eq!(underline(cx), None, "no underline at rest");
+    input(
+        cx,
+        &fx,
+        gpui_kit::MouseMoveEvent {
+            position: link.center(),
+            pressed_button: None,
+            modifiers: Default::default(),
+        }
+        .to_platform_input(),
+    );
+    settle(cx, &fx);
+    let color = underline(cx).expect("underlined under the pointer");
+    assert!(
+        common::paint::same(color, accent),
+        "{color:?} vs {accent:?}"
+    );
+}
+
+/// PIX-3(f) (`preview-markdown`, run 2026-12-14-041742, aurora): a dark
+/// scheme draws WebKitGTK's dark native checkbox, disabled at half
+/// opacity: a ticked box (22,84,157) with no lighter edge, an open one
+/// (46,46,45) in a (62,66,71) edge (the capture's (19,52,92), (31,33,36)
+/// and (39,43,49) over the page's (16,20,27)). GPUI drew the accent with
+/// an accent edge, and an open box nearly the page's colour.
+#[gpui_kit::test]
+fn dark_task_boxes_are_webkits_dark_native_controls(cx: &mut TestAppContext) {
+    use common::paint::{paint_at, painted_quads, Paint};
+    let fx = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.theme = "aurora".into()));
+    fs::write(fx.root.join("tasks.md"), "- [x] done\n- [ ] open\n").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "ta");
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let rgb = |c: gpui_kit::Hsla| {
+        let c = gpui_kit::Rgba::from(c);
+        ([c.r, c.g, c.b].map(|v| (v * 255.0).round() as i32), c.a)
+    };
+    for (i, fill, edge) in [
+        (0usize, [22, 84, 157], [22, 84, 157]),
+        (1, [46, 46, 45], [62, 66, 71]),
+    ] {
+        let b = with_window(cx, &fx, |w, _| w.find(("md-task-box", i)).bounds());
+        let probe = |x: f32| gpui_kit::point(f32::from(b.left()) + x, f32::from(b.center().y));
+        let at = |p| match quads.iter().rev().find_map(|q| paint_at(q, scale, p)) {
+            Some(Paint::Solid(c)) => rgb(c),
+            other => panic!("task box {i}: {other:?}"),
+        };
+        let near = |(got, a): ([i32; 3], f32), want: [i32; 3], what: &str| {
+            assert!(
+                got.iter().zip(want).all(|(g, w)| (g - w).abs() <= 2) && (a - 0.5).abs() < 0.01,
+                "box {i} {what}: {got:?} at {a} vs {want:?} at half"
+            );
+        };
+        near(at(probe(3.5)), fill, "fill");
+        near(at(probe(0.5)), edge, "edge");
     }
 }

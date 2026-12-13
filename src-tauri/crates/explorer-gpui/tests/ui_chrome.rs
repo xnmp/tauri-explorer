@@ -2219,6 +2219,7 @@ fn fractional_rows_hold_their_css_edges_to_the_end_of_a_long_column(cx: &mut Tes
             let tk = Tokens {
                 t: explorer_gpui::domain::theme::DARK,
                 scale,
+                icon_pack: explorer_gpui::domain::file_icons::IconPack::Material,
             };
             let opts = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {

@@ -2,9 +2,15 @@
 //! menus, dialogs, notifications) and a [`Tokens`] global the shell's own
 //! views read directly.
 
-use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{px, rgba, App, Global, Hsla, Pixels, SharedString, Window, WindowAppearance};
+use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 
+use gpui_kit::component::{Theme, ThemeMode};
+use gpui_kit::{
+    px, rgba, App, Global, Hsla, Pixels, SharedString, Window, WindowAppearance, WindowId,
+};
+
+use crate::domain::file_icons::{pack_for, IconPack};
 use crate::domain::settings::Settings;
 use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::ui::app_state::AppState;
@@ -65,13 +71,59 @@ pub struct Tokens {
     pub t: ThemeTokens,
     /// Zoom level / 100.
     pub scale: f32,
+    /// The file icon pack drawn (`iconThemeStore.effectiveTheme`).
+    pub icon_pack: IconPack,
 }
 
 impl Global for Tokens {}
 
+/// The pack drawn with theme tokens `t`: the saved `iconTheme`, resolved
+/// against the theme's suggestion.
+fn icon_pack(t: &ThemeTokens, cx: &App) -> IconPack {
+    let choice = cx
+        .try_global::<AppState>()
+        .map(|s| s.settings.icon_theme.clone())
+        .unwrap_or_default();
+    pack_for(&choice, t.icons.suggestion)
+}
+
+/// Switch Icon Theme...'s live previews, one per window
+/// (`iconThemeStore.previewTheme` lives in each WebView window). The
+/// picker holds each preview ([`preview_icon_pack`]); this keeps only a
+/// weak reference, so a preview ends with its picker however that goes:
+/// closed, replaced, or its window closed.
+#[derive(Default)]
+struct IconPreviews(HashMap<WindowId, Weak<IconPack>>);
+
+impl Global for IconPreviews {}
+
+/// Draws `pack` in `window` while the returned handle lives.
+pub fn preview_icon_pack(pack: IconPack, window: &mut Window, cx: &mut App) -> Rc<IconPack> {
+    let held = Rc::new(pack);
+    let previews = &mut cx.default_global::<IconPreviews>().0;
+    previews.retain(|_, p| p.strong_count() > 0);
+    previews.insert(window.window_handle().window_id(), Rc::downgrade(&held));
+    window.refresh();
+    held
+}
+
 impl Tokens {
     pub fn get(cx: &App) -> Tokens {
         *cx.global::<Tokens>()
+    }
+
+    /// The tokens `window` draws with: [`Tokens::get`], in the icon pack
+    /// its Switch Icon Theme... picker previews, if it shows one.
+    pub fn in_window(window: &Window, cx: &App) -> Tokens {
+        let mut tk = Tokens::get(cx);
+        if let Some(pack) = cx
+            .try_global::<IconPreviews>()
+            .and_then(|p| p.0.get(&window.window_handle().window_id()))
+            .and_then(Weak::upgrade)
+        {
+            tk.icon_pack = *pack;
+        }
+        tk
     }
 
     /// A design-pixel length scaled by zoom.
@@ -155,7 +207,7 @@ fn apply_theme(requested: &str, zoom: f32, window: &Window, cx: &mut App) {
     let scale = zoom / 100.0;
     let same = cx
         .try_global::<Tokens>()
-        .is_some_and(|tk| tk.t == t && tk.scale == scale)
+        .is_some_and(|tk| tk.t == t && tk.scale == scale && tk.icon_pack == icon_pack(&t, cx))
         && cx.try_global::<ActiveTheme>().is_some_and(|a| a.id == id);
     if !same {
         apply(t, &id, zoom, cx);
@@ -271,6 +323,7 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
     cx.set_global(Tokens {
         t,
         scale: zoom / 100.0,
+        icon_pack: icon_pack(&t, cx),
     });
     Theme::change(
         if t.dark {

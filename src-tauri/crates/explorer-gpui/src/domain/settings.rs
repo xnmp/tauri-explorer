@@ -171,8 +171,8 @@ pub struct Settings {
     /// `normalizeSettingsInput` drops them.
     #[serde(deserialize_with = "lenient_strings")]
     pub terminal_shortcuts: std::collections::BTreeMap<String, String>,
-    /// The file icon pack (`iconTheme`). Icon packs are not ported (DV2,
-    /// `RM-24`): the row stores the choice, which the WebView applies.
+    /// The file icon pack (`iconTheme`): a pack id, or `default` to follow
+    /// the colour theme's suggestion (`domain::file_icons::pack_for`).
     pub icon_theme: String,
     /// Descend into a folder's only subfolder (`autoEnterSingleSubdir`).
     /// Not ported yet: the row stores it for the WebView.

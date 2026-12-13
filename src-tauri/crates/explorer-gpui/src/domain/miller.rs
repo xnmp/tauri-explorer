@@ -86,6 +86,9 @@ pub fn columns(path: &str, layers: u8) -> Vec<ColumnSpec> {
 pub struct ColumnEntry {
     pub name: String,
     pub path: String,
+    /// The listing's flags, which its icon draws (`FileIcon {entry}`).
+    pub is_git_repo: bool,
+    pub is_symlink: bool,
 }
 
 /// Whether `name` is hidden from listings while hidden files are off: the
@@ -172,6 +175,8 @@ mod tests {
         let e = |n: &str| ColumnEntry {
             name: n.into(),
             path: format!("/a/{n}"),
+            is_git_repo: false,
+            is_symlink: false,
         };
         let entries = [
             e(".git"),

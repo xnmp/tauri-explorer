@@ -296,7 +296,14 @@ fn repository_folders_draw_the_git_folder_and_glyph_in_every_view_and_theme(
 
     let mut badges: Vec<(&str, Rgba)> = Vec::new();
     for theme in ["light", "dark", "aurora", "hacker", "horizon"] {
-        cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme.into()));
+        // The filled (Material) folder: hacker suggests Minimal's outline
+        // one, which `ui_icon_packs` covers.
+        cx.update(|cx| {
+            AppState::update_settings(cx, |s| {
+                s.theme = theme.into();
+                s.icon_theme = "material".into();
+            })
+        });
         settle(cx, &fx);
         let tk = cx.read(Tokens::get);
         for (view, large) in [
@@ -344,7 +351,8 @@ fn repository_folders_draw_the_git_folder_and_glyph_in_every_view_and_theme(
             // theme, at twice the drawn size.
             let device = (2.0 * width).round() as u32;
             let paint = |repository: bool, cx: &mut TestAppContext| {
-                let art = Artwork::for_entry(&tk, "f", true, repository, false, side);
+                let art =
+                    cx.read(|cx| Artwork::for_entry(&tk, "f", true, repository, false, side, cx));
                 cx.update(|cx| rasterise(&art, device, cx)).unwrap()
             };
             let (repo_img, plain_img) = (paint(true, cx), paint(false, cx));

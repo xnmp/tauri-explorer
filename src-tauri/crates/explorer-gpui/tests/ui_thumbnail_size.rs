@@ -533,115 +533,71 @@ fn a_folder_with_images_shows_its_photos_at_large(cx: &mut TestAppContext) {
     });
 }
 
-/// RM-15 (`FolderThumbnail.svelte`): a folder preview keeps its folder's
-/// emblem on the front flap, as `FolderDecoration` with
-/// `surface="thumbnail"` draws it. A repository's preview is in the Git
-/// colour with the branch glyph turned on its side across the flap,
-/// knocked out in `--icon-git-badge-glyph`; a linked folder's keeps the
-/// ordinary folder colour and draws the white link arrow over the photos.
-/// GPUI drew both previews bare, so a repository or a link holding images
-/// lost the mark its plain icon carries.
+/// Element `id` drawn inside element `scope`.
+fn holds(cx: &mut TestAppContext, fx: &Fixture, scope: &str, id: &str) -> usize {
+    let scope = ElementId::from(SharedString::from(scope.to_string()));
+    let id = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::snapshots(w)
+            .iter()
+            .filter(|e| e.visible() && e.path().contains(&scope) && e.path().last() == Some(&id))
+            .count()
+    })
+    .unwrap()
+}
+
+/// `FolderThumbnail.svelte`: a preview folder is drawn in the window's
+/// icon pack (`data-icon-theme`: filled for Material and Classic, the
+/// outline for Minimal and Catppuccin, `.outlined-folder`), and a repository's or a link's
+/// preview keeps its emblem or arrow (`FolderDecoration`, thumbnail
+/// surface), as its plain icon does.
 #[gpui_kit::test]
-fn a_folder_preview_keeps_its_repository_or_link_emblem(cx: &mut TestAppContext) {
-    use explorer_gpui::domain::file_icons::{FolderDecoration, RepositoryGlyph};
-    use explorer_gpui::domain::folder_preview::front_layer_svg;
-    use explorer_gpui::ui::icons::{rasterise, rgb_hex as hex, Artwork};
-    use explorer_gpui::ui::theme::Tokens;
+fn folder_previews_follow_the_icon_pack_and_keep_their_decoration(cx: &mut TestAppContext) {
     let fx = fixture_with(
         cx,
         |root| {
-            let repo = root.join("project");
-            fs::create_dir_all(&repo).unwrap();
-            png(&repo.join("shot.png"), 64, [20, 200, 90]);
-            let ok = std::process::Command::new("git")
+            let project = root.join("project");
+            fs::create_dir(&project).unwrap();
+            png(&project.join("shot.png"), 64, RED);
+            let out = std::process::Command::new("git")
                 .args(["init", "-q"])
-                .current_dir(&repo)
-                .status()
-                .unwrap()
-                .success();
-            assert!(ok, "git init");
-            std::os::unix::fs::symlink(root.join("vacation"), root.join("linked")).unwrap();
+                .current_dir(&project)
+                .output()
+                .expect("git");
+            assert!(out.status.success(), "{out:?}");
+            std::os::unix::fs::symlink(root.join("vacation"), root.join("album")).unwrap();
         },
-        |s| s.thumbnail_size = ThumbnailSize::Large.as_str().into(),
+        |_| {},
     );
-    for name in ["vacation", "project", "linked"] {
-        wait_for(cx, &fx, &format!("{name}'s preview"), |cx| {
-            folder_part(cx, &fx, "thumb", name).is_some()
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let thumb = |name: &str| format!("folder-thumb-{}", path(&fx, name));
+    for pack in ["material", "classic", "minimal", "catppuccin"] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.icon_theme = pack.into()));
+        wait_for(cx, &fx, "the three previews", |cx| {
+            ["vacation", "project", "album"]
+                .iter()
+                .all(|name| folder_part(cx, &fx, "thumb", name).is_some())
         });
+        let mark = format!("icon-{pack}");
+        for (name, repo, linked) in [("vacation", 0, 0), ("project", 1, 0), ("album", 0, 1)] {
+            assert_eq!(holds(cx, &fx, &thumb(name), &mark), 1, "{pack} {name}");
+            assert_eq!(
+                holds(cx, &fx, &thumb(name), "outlined-folder"),
+                usize::from(matches!(pack, "minimal" | "catppuccin")),
+                "{pack} {name}: outlined"
+            );
+            assert_eq!(
+                holds(cx, &fx, &thumb(name), "git-repo-folder"),
+                repo,
+                "{pack} {name}: the repository's emblem"
+            );
+            assert_eq!(
+                holds(cx, &fx, &thumb(name), "linked-folder"),
+                linked,
+                "{pack} {name}: the link's arrow"
+            );
+        }
     }
-    // Which emblem each preview's front flap carries.
-    let emblems = |cx: &mut TestAppContext, name: &str| {
-        let front = ElementId::from(id(format!("folder-front-{}", path(&fx, name))));
-        cx.update_window(fx.handle, |_, w, _| {
-            gpui_kit::base::test_support::snapshots(w)
-                .into_iter()
-                .filter(|e| e.visible() && e.path().contains(&front))
-                .filter_map(|e| e.path().last().map(|l| l.to_string()))
-                .filter(|l| l == "git-repo-folder" || l == "linked-folder")
-                .collect::<Vec<_>>()
-        })
-        .unwrap()
-    };
-    assert_eq!(emblems(cx, "project"), ["git-repo-folder"]);
-    assert_eq!(emblems(cx, "linked"), ["linked-folder"]);
-    assert!(
-        emblems(cx, "vacation").is_empty(),
-        "a plain folder, no emblem"
-    );
-
-    // What those flaps paint, at 4x the 48-unit glyph.
-    let tk = cx.read(Tokens::get);
-    let device = 192u32;
-    let paint = |decoration: FolderDecoration, fill: &str, cx: &mut TestAppContext| {
-        let svg = front_layer_svg(fill, decoration, &hex(tk.t.git_badge_glyph));
-        let art = Artwork::Markup {
-            key: format!("rm15-{decoration:?}"),
-            svg,
-        };
-        cx.update(|cx| rasterise(&art, device, cx))
-            .expect("rasterised")
-    };
-    let at = |image: &RenderImage, x: f32, y: f32| {
-        let k = device as f32 / 48.;
-        let (w, i) = (device as usize, ((y * k) as usize, (x * k) as usize));
-        let bytes = image.as_bytes(0).expect("frame");
-        let o = (i.0 * w + i.1) * 4;
-        [bytes[o + 2], bytes[o + 1], bytes[o], bytes[o + 3]]
-    };
-    let git = hex(tk.t.git_badge);
-    let repo = paint(FolderDecoration::Repository, &git, cx);
-    let glyph = RepositoryGlyph::thumbnail();
-    let [r, g, b, _] = at(&repo, glyph.nodes()[1].0, glyph.nodes()[1].1);
-    let ink = tk.t.git_badge_glyph;
-    assert!(
-        near_rgb([r, g, b], [ink.0, ink.1, ink.2]),
-        "the trunk's node is knocked out: {:?} vs {ink:?}",
-        [r, g, b]
-    );
-    for (x, y) in glyph.nodes().map(|(x, y, _)| (x, y)) {
-        assert!(
-            (37.5..45.).contains(&y) && (2. ..46.).contains(&x),
-            "on the flap: {x},{y}"
-        );
-    }
-    let [r, g, b, _] = at(&repo, 8., 42.);
-    let body = tk.t.git_badge;
-    assert!(
-        near_rgb([r, g, b], [body.0, body.1, body.2]),
-        "the flap is Git-coloured"
-    );
-    let linked = paint(FolderDecoration::Linked, &hex(tk.t.folder), cx);
-    let [r, g, b, a] = at(&linked, 24., 28.);
-    assert!(
-        a > 200 && near_rgb([r, g, b], [255, 255, 255]),
-        "the arrow: {r},{g},{b},{a}"
-    );
-    let plain = paint(FolderDecoration::None, &hex(tk.t.folder), cx);
-    assert_eq!(
-        at(&plain, 24., 28.)[3],
-        0,
-        "no arrow over a plain folder's photos"
-    );
 }
 
 /// A folder without images keeps its plain folder icon, and that glyph is

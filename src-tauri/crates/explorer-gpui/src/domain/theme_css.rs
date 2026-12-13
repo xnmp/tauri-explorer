@@ -92,7 +92,7 @@ pub(crate) fn block_end(s: &str, open: usize) -> usize {
 }
 
 /// `(selector, body)` for every top-level style rule; at-rules are skipped.
-fn rules(css: &str) -> Vec<(String, String)> {
+pub(crate) fn rules(css: &str) -> Vec<(String, String)> {
     let css = strip_comments(css);
     let mut out = Vec::new();
     let mut pos = 0;

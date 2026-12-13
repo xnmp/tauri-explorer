@@ -930,6 +930,7 @@ impl WorkspaceView {
         if before.theme != now.theme
             || before.zoom_level != now.zoom_level
             || before.premium_theme != now.premium_theme
+            || before.icon_theme != now.icon_theme
         {
             theme::apply_settings(&now, window, cx);
             window.refresh();
@@ -1748,6 +1749,7 @@ impl WorkspaceView {
             }),
             SwitchTheme => self.open_theme_picker(ThemePickerKind::Color, window, cx),
             SwitchLayout => self.open_theme_picker(ThemePickerKind::Layout, window, cx),
+            SwitchIconTheme => self.open_theme_picker(ThemePickerKind::Icon, window, cx),
             SetListColumns => {
                 let current = AppState::get(cx).settings.list_view_columns;
                 self.open_option_picker(
@@ -4035,7 +4037,7 @@ impl Render for WorkspaceView {
         self.nav_keys = crate::ui::button_focus(std::mem::take(&mut self.nav_keys), window, |h| {
             h.is_focused(window)
         });
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);
         let settings = AppState::get(cx).settings.clone();

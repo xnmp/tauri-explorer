@@ -190,6 +190,8 @@ pub struct ThemeTokens {
     pub focus_stroke: Rgba,
     /// File-list Git status colours (`--git-*`, `themes/git-status.css`).
     pub git: GitColors,
+    /// The icon packs' paint and the theme's suggested pack.
+    pub icons: crate::domain::file_icons::IconColors,
 }
 
 /// The text shades of the status colours (`var(--system-caution-text,
@@ -349,6 +351,7 @@ pub const LIGHT: ThemeTokens = ThemeTokens {
         renamed: Rgba::hex(0x1d4ed8),
         typechange: Rgba::hex(0x7e22ce),
     },
+    icons: crate::domain::file_icons::IconColors::UNSET,
 };
 
 pub const DARK: ThemeTokens = ThemeTokens {
@@ -404,6 +407,7 @@ pub const DARK: ThemeTokens = ThemeTokens {
         renamed: Rgba::hex(0x60a5fa),
         typechange: Rgba::hex(0xc084fc),
     },
+    icons: crate::domain::file_icons::IconColors::UNSET,
 };
 
 /// The bundled theme stylesheets (`src/lib/themes/index.css` order),
@@ -617,6 +621,19 @@ impl ThemeTokens {
             address_bar_hover: c("address-bar-bg-hover", base.address_bar_hover),
             address_bar_stroke_hover: c("address-bar-stroke-hover", base.address_bar_stroke_hover),
             focus_stroke: c("focus-stroke-outer", base.focus_stroke),
+            icons: {
+                let set = |name: &str| {
+                    lookup(name).and_then(|raw| theme_css::color(&raw, &lookup, def.dark))
+                };
+                crate::domain::file_icons::IconColors {
+                    file_tint: set("icon-file-tint"),
+                    categories: crate::domain::file_icons::TINTED.map(|(_, name)| set(name)),
+                    link_arrow: set("icon-link-arrow"),
+                    suggestion: crate::domain::file_icons::suggested_pack(
+                        &lookup("theme-icon-pack").unwrap_or_default(),
+                    ),
+                }
+            },
             git: GitColors {
                 modified: c("git-modified", base.git.modified),
                 added: c("git-added", base.git.added),

@@ -1,8 +1,10 @@
 //! Special folder badges, ported from `src/lib/domain/special-folders.ts`
 //! (#1491, #1527): well-known directory names get a kind, drawn as a small
 //! corner badge on the ordinary folder. The folder itself is never
-//! recoloured. Only the Material pack's variant is ported (the shell has no
-//! other icon packs).
+//! recoloured. Each pack draws the badge in its own idiom
+//! (`resolveSpecialFolderVariant`): Material and Classic tint it with the
+//! kind's hue, Minimal draws it in the folder's ink, and Catppuccin keeps
+//! its own glyph's accents (`domain::file_icons::packs`).
 
 /// A special folder kind, named as the WebView names it (`SpecialFolderKind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -38,6 +40,9 @@ pub enum SpecialFolderKind {
 }
 
 use SpecialFolderKind as K;
+
+use crate::domain::file_icons::{symbol, Sprite};
+use crate::domain::theme::Rgba;
 
 /// `KINDS`: the names (matched case-insensitively) and badge hue per kind,
 /// in the WebView's order.
@@ -169,46 +174,38 @@ impl SpecialFolderKind {
         (self == K::Gdrive).then_some([0x43a047, 0xffb300, 0x1e88e5])
     }
 
-    /// The kind's glyph, a 24-unit stroked SVG from `icons/folder-glyphs/`.
-    pub fn glyph_svg(self) -> &'static str {
-        macro_rules! glyph {
-            ($name:literal) => {
-                include_str!(concat!(
-                    "../../../../../src/lib/components/icons/folder-glyphs/",
-                    $name,
-                    ".svg"
-                ))
-            };
-        }
+    /// The kind's name (`SpecialFolderKind`): its glyph's id in the
+    /// folder-glyph sprite, and Catppuccin's `folder-<id>` art.
+    pub fn id(self) -> &'static str {
         match self {
-            K::Src => glyph!("src"),
-            K::Lib => glyph!("lib"),
-            K::App => glyph!("app"),
-            K::Components => glyph!("components"),
-            K::Tests => glyph!("tests"),
-            K::Docs => glyph!("docs"),
-            K::Node => glyph!("node"),
-            K::Git => glyph!("git"),
-            K::Github => glyph!("github"),
-            K::Vscode => glyph!("vscode"),
-            K::Config => glyph!("config"),
-            K::Scripts => glyph!("scripts"),
-            K::Assets => glyph!("assets"),
-            K::Images => glyph!("images"),
-            K::Public => glyph!("public"),
-            K::Dist => glyph!("dist"),
-            K::Packages => glyph!("packages"),
-            K::Utils => glyph!("utils"),
-            K::Styles => glyph!("styles"),
-            K::Api => glyph!("api"),
-            K::Types => glyph!("types"),
-            K::Docker => glyph!("docker"),
-            K::Temp => glyph!("temp"),
-            K::Fonts => glyph!("fonts"),
-            K::Audio => glyph!("audio"),
-            K::Video => glyph!("video"),
-            K::Download => glyph!("download"),
-            K::Gdrive => glyph!("gdrive"),
+            K::Src => "src",
+            K::Lib => "lib",
+            K::App => "app",
+            K::Components => "components",
+            K::Tests => "tests",
+            K::Docs => "docs",
+            K::Node => "node",
+            K::Git => "git",
+            K::Github => "github",
+            K::Vscode => "vscode",
+            K::Config => "config",
+            K::Scripts => "scripts",
+            K::Assets => "assets",
+            K::Images => "images",
+            K::Public => "public",
+            K::Dist => "dist",
+            K::Packages => "packages",
+            K::Utils => "utils",
+            K::Styles => "styles",
+            K::Api => "api",
+            K::Types => "types",
+            K::Docker => "docker",
+            K::Temp => "temp",
+            K::Fonts => "fonts",
+            K::Audio => "audio",
+            K::Video => "video",
+            K::Download => "download",
+            K::Gdrive => "gdrive",
         }
     }
 }
@@ -249,30 +246,82 @@ pub fn folder_badge_box(large: bool) -> BadgeBox {
     }
 }
 
+/// The bottom-left badge on Catppuccin's 16-unit sprite folder.
+pub fn catppuccin_badge_box(large: bool) -> BadgeBox {
+    if large {
+        badge_box(0.3, 9.2, 6.5, 1.7, 0.4, 0.55)
+    } else {
+        badge_box(0.5, 7.5, 8.0, 2.2, 0.9, 0.55)
+    }
+}
+
+/// A Material, Classic or Minimal badge's paint (`SpecialFolderVariant`):
+/// the backing's fill and outline, the glyph's ink and stroke width (in its
+/// 24-unit box), and the Drive glyph's three stroke colours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BadgePaint {
+    pub surface: String,
+    pub outline: String,
+    pub ink: String,
+    pub stroke: String,
+    pub palette: Option<[String; 3]>,
+}
+
+impl BadgePaint {
+    /// Material and Classic: the kind's hue (or the theme's file tint)
+    /// mixed 70% with the text colour, so it reads on light and dark; the
+    /// Drive glyph keeps its three hues.
+    pub fn tinted(
+        kind: SpecialFolderKind,
+        large: bool,
+        file_tint: Option<Rgba>,
+        text: Rgba,
+        surface: String,
+    ) -> Self {
+        let hue = file_tint.unwrap_or(Rgba::hex(kind.hue()));
+        let ink = rgba_hex(hue.mix(text, 70.0));
+        BadgePaint {
+            surface,
+            outline: ink.clone(),
+            ink,
+            stroke: if large { "2.2" } else { "3.2" }.into(),
+            palette: kind
+                .palette()
+                .map(|p| p.map(|h| rgba_hex(file_tint.unwrap_or(Rgba::hex(h))))),
+        }
+    }
+
+    /// Minimal: the folder's own ink, a heavier stroke, one colour.
+    pub fn minimal(large: bool, ink: String, surface: String) -> Self {
+        BadgePaint {
+            surface,
+            outline: ink.clone(),
+            ink,
+            stroke: if large { "2" } else { "3" }.into(),
+            palette: None,
+        }
+    }
+}
+
+fn rgba_hex(c: Rgba) -> String {
+    crate::domain::file_icons::hex((c.0, c.1, c.2))
+}
+
 /// The badge as an SVG fragment for the folder's own `<svg>`
-/// (`SpecialFolderArt.svelte`, Material variant): a `surface` square ringed
-/// in `ink`, with the kind's glyph stroked in `ink` (or its palette).
-pub fn badge_svg(kind: SpecialFolderKind, large: bool, ink: &str, surface: &str) -> String {
+/// (`SpecialFolderArt.svelte`): a `surface` square ringed in its outline,
+/// with the kind's glyph stroked in its ink (or its palette).
+pub fn badge_svg(kind: SpecialFolderKind, large: bool, paint: &BadgePaint) -> String {
     let b = folder_badge_box(large);
-    let stroke = if large { 2.2 } else { 3.2 };
-    let glyph = kind.glyph_svg();
-    // Strip the glyph's outer <svg …> and </svg>, keeping its presentation
-    // attributes on a group scaled from its 24-unit box into the badge.
-    let open_end = glyph.find('>').map_or(0, |i| i + 1);
-    let inner = glyph[open_end..]
-        .trim_end()
-        .trim_end_matches("</svg>")
-        .to_string();
-    let inner = match kind.palette() {
-        Some([a, b2, c]) => inner
-            .replace("var(--special-folder-glyph-a, currentColor)", &hex24(a))
-            .replace("var(--special-folder-glyph-b, currentColor)", &hex24(b2))
-            .replace("var(--special-folder-glyph-c, currentColor)", &hex24(c)),
-        None => inner,
-    };
-    let inner = crate::domain::file_icons::resolve_css_vars(&inner).replace("currentColor", ink);
+    let inner = symbol(Sprite::FolderGlyphs, kind.id()).map_or("", |(_, _, body)| *body);
+    let inner = crate::domain::file_icons::resolve_css_vars_with(inner, &|name| {
+        let slot = ["a", "b", "c"]
+            .iter()
+            .position(|s| name == format!("--special-folder-glyph-{s}"))?;
+        paint.palette.as_ref().map(|p| p[slot].clone())
+    })
+    .replace("currentColor", &paint.ink);
     format!(
-        r#"<g><rect x="{x}" y="{y}" width="{w}" height="{w}" rx="{rx}" fill="{surface}" stroke="{ink}" stroke-width="{ring}"/><g transform="translate({gx} {gy}) scale({s})" fill="none" stroke="{ink}" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{inner}</g></g>"#,
+        r#"<g><rect x="{x}" y="{y}" width="{w}" height="{w}" rx="{rx}" fill="{surface}" stroke="{outline}" stroke-width="{ring}"/><g transform="translate({gx} {gy}) scale({s})" fill="none" stroke="{ink}" stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{inner}</g></g>"#,
         x = b.x,
         y = b.y,
         w = b.w,
@@ -281,11 +330,11 @@ pub fn badge_svg(kind: SpecialFolderKind, large: bool, ink: &str, surface: &str)
         gx = b.glyph_x,
         gy = b.glyph_y,
         s = b.glyph_w / 24.0,
+        surface = paint.surface,
+        outline = paint.outline,
+        ink = paint.ink,
+        stroke = paint.stroke,
     )
-}
-
-fn hex24(rgb: u32) -> String {
-    format!("#{rgb:06x}")
 }
 
 #[cfg(test)]
@@ -352,12 +401,14 @@ mod tests {
         let opts = usvg::Options::default();
         for (kind, _, _) in KINDS {
             for large in [false, true] {
+                let paint = BadgePaint::tinted(*kind, large, None, Rgba::hex(0), "#f5f5f7".into());
                 let svg = crate::domain::file_icons::folder_svg(
+                    crate::domain::file_icons::IconPack::Material,
                     large,
                     "#e8a800",
                     crate::domain::file_icons::FolderDecoration::None,
                     "#f5f5f7",
-                    Some(&badge_svg(*kind, large, "#2f6b31", "#f5f5f7")),
+                    Some(&badge_svg(*kind, large, &paint)),
                 );
                 assert!(!svg.contains("var("), "{kind:?}: unresolved CSS var");
                 assert!(!svg.contains("currentColor"), "{kind:?}: unpainted stroke");
@@ -368,16 +419,42 @@ mod tests {
 
     #[test]
     fn the_drive_glyph_keeps_its_three_colours() {
-        let svg = badge_svg(K::Gdrive, false, "#000000", "#ffffff");
+        let paint = BadgePaint::tinted(K::Gdrive, false, None, Rgba::hex(0), "#ffffff".into());
+        let svg = badge_svg(K::Gdrive, false, &paint);
         for hue in ["#43a047", "#ffb300", "#1e88e5"] {
             assert!(svg.contains(hue), "{hue} in {svg}");
         }
+        // Minimal draws it in one ink; a theme's file tint flattens it.
+        let minimal = badge_svg(
+            K::Gdrive,
+            false,
+            &BadgePaint::minimal(false, "#123456".into(), "#ffffff".into()),
+        );
+        assert!(
+            !minimal.contains("#43a047") && minimal.contains("#123456"),
+            "{minimal}"
+        );
+        let tinted = BadgePaint::tinted(
+            K::Gdrive,
+            false,
+            Some(Rgba::hex(0x00cc33)),
+            Rgba::hex(0),
+            "#fff".into(),
+        );
+        assert_eq!(
+            tinted.palette,
+            Some(["#00cc33".to_string(), "#00cc33".into(), "#00cc33".into()])
+        );
     }
 
     #[test]
     fn badges_sit_in_the_bottom_left_inside_the_folder() {
-        for (large, view) in [(false, 18.0), (true, 48.0)] {
-            let b = folder_badge_box(large);
+        for (b, view) in [
+            (folder_badge_box(false), 18.0),
+            (folder_badge_box(true), 48.0),
+            (catppuccin_badge_box(false), 16.0),
+            (catppuccin_badge_box(true), 16.0),
+        ] {
             assert!(b.x >= 0.0 && b.y + b.w <= view, "{b:?} inside {view}");
             assert!(b.x + b.w <= view / 2.0 + 1.0, "left half: {b:?}");
             assert!(b.y >= view / 2.0 - 1.0, "bottom half: {b:?}");

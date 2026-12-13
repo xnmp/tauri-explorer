@@ -4,28 +4,74 @@
 //! (`explorer_platform::thumbnails::get_folder_preview`); this module holds
 //! the glyph's two layers and where the photos sit. Pure.
 
-use crate::domain::file_icons::{emblem_svg, FolderDecoration, RepositoryGlyph};
+use crate::domain::file_icons::{emblem_svg, FolderDecoration, RepositoryGlyph, FOLDER_BACK};
 use crate::domain::thumbnails::ThumbKey;
+
+/// How a preview folder is painted (`FolderThumbnail.svelte`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PreviewPaint {
+    /// `.outlined-folder` (Minimal, Catppuccin): both panels stroked in the
+    /// folder colour, the front flap on the window background, no lip.
+    pub outline: bool,
+    /// `--icon-folder`: the Git colour for a repository.
+    pub folder: String,
+    /// The filled back panel: the folder colour toward black
+    /// ([`BACK_SHADE`]).
+    pub shade: String,
+    /// `--background-solid`: the outlined front flap's fill.
+    pub surface: String,
+    pub decoration: FolderDecoration,
+    /// The emblem's ink (`emblem_svg`): a repository glyph knocked out of a
+    /// filled flap or in the Git colour on an outlined one; a link arrow in
+    /// `--icon-link-arrow`.
+    pub ink: String,
+}
+
+const OUTLINE: f32 = 1.5;
+
+fn layer(body: String) -> String {
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none">{body}</svg>"#
+    )
+}
 
 /// The folder glyph behind the photos: its tab and body, the same
 /// silhouette as the large folder icon (`folder_svg`), so a preview folder
 /// is exactly as big as a plain one (#148).
-pub fn back_layer_svg(fill: &str) -> String {
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z" fill="{fill}"/></svg>"#
-    )
+pub fn back_layer_svg(p: &PreviewPaint) -> String {
+    layer(if p.outline {
+        format!(
+            r#"<path d="{FOLDER_BACK}" stroke="{}" stroke-width="{OUTLINE}"/>"#,
+            p.folder
+        )
+    } else {
+        format!(r#"<path d="{FOLDER_BACK}" fill="{}"/>"#, p.shade)
+    })
 }
 
-/// The front flap over the photos' lower edge, with its light lip, so they
-/// read as inside the folder's pocket, and the folder's emblem
-/// (`FolderDecoration surface="thumbnail"`): a link's arrow over the
-/// photos, or a repository's branch glyph on its side across the flap,
-/// knocked out in `knockout`.
-pub fn front_layer_svg(fill: &str, decoration: FolderDecoration, knockout: &str) -> String {
-    let emblem = emblem_svg(decoration, true, RepositoryGlyph::thumbnail(), knockout);
-    format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z" fill="{fill}"/><path d="M2 37.5H46V39H2V37.5Z" fill="#fff" fill-opacity="0.35"/>{emblem}</svg>"##
-    )
+/// The front flap over the photos' lower edge, so they read as inside the
+/// folder's pocket: a light lip when filled, then the folder's link arrow
+/// or repository glyph (`FolderDecoration`, thumbnail surface).
+pub fn front_layer_svg(p: &PreviewPaint) -> String {
+    const FLAP: &str = "M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z";
+    let mut body = if p.outline {
+        format!(
+            r#"<path d="{FLAP}" fill="{}" stroke="{}" stroke-width="{OUTLINE}"/>"#,
+            p.surface, p.folder
+        )
+    } else {
+        format!(
+            r##"<path d="{FLAP}" fill="{}"/><path d="M2 37.5H46V39H2V37.5Z" fill="#fff" fill-opacity="0.35"/>"##,
+            p.folder
+        )
+    };
+    body.push_str(&emblem_svg(
+        p.decoration,
+        true,
+        RepositoryGlyph::thumbnail(),
+        &p.ink,
+    ));
+    layer(body)
 }
 
 /// The back panel's colour: the folder colour 18% toward black
@@ -129,12 +175,33 @@ mod tests {
 
     #[test]
     fn the_layers_share_the_large_folder_icons_frame() {
-        for svg in [
-            back_layer_svg("#e8a800"),
-            front_layer_svg("#e8a800", FolderDecoration::None, "#fff"),
-        ] {
-            assert!(svg.contains(r#"viewBox="0 0 48 48""#));
-            assert!(svg.contains("#e8a800"));
+        for outline in [false, true] {
+            let paint = PreviewPaint {
+                outline,
+                folder: "#e8a800".into(),
+                shade: "#be8a00".into(),
+                surface: "#ffffff".into(),
+                decoration: FolderDecoration::None,
+                ink: "#ffffff".into(),
+            };
+            for svg in [back_layer_svg(&paint), front_layer_svg(&paint)] {
+                assert!(svg.contains(r#"viewBox="0 0 48 48""#));
+            }
+            assert!(back_layer_svg(&paint).contains(FOLDER_BACK));
         }
+    }
+
+    /// The thumbnail's glyph lies on the flap (`repositoryEmblemBounds`):
+    /// turned, inside the flap's band and clear of the photos above it.
+    #[test]
+    fn the_thumbnail_glyph_lies_on_the_front_flap() {
+        let g = RepositoryGlyph::thumbnail();
+        let nodes = g.nodes();
+        for (x, y, r) in nodes {
+            assert!(y - r >= 37.5 && y + r <= 45.0, "{nodes:?}");
+            assert!(x - r >= 2.0 && x + r <= 46.0, "{nodes:?}");
+        }
+        // Turned: the trunk lies along x, not y.
+        assert!((nodes[0].1 - nodes[1].1).abs() < 0.01, "{nodes:?}");
     }
 }

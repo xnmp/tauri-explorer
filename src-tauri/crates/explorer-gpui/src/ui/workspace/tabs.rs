@@ -1363,7 +1363,7 @@ impl WorkspaceView {
                     .map(|r| r.input.clone());
                 let renaming = rename_field.is_some();
                 if is_dragged {
-                    ghost = Some((tab_icon(&label, selected, tk), label.text()));
+                    ghost = Some((tab_icon(&label, selected, tk, cx), label.text()));
                 }
                 let tab = tab_face(("tab", i), tab_h, mono_font.clone(), tk)
                     .group("tab")
@@ -1496,7 +1496,7 @@ impl WorkspaceView {
                         MouseButton::Middle,
                         cx.listener(move |this, _, w, cx| this.run_tab(TabAction::Close(i), w, cx)),
                     )
-                    .child(tab_icon_slot(&label, selected, tk))
+                    .child(tab_icon_slot(&label, selected, tk, cx))
                     .when(!icon_only, |d| {
                         let close = div()
                             .id(("tab-close", i))
@@ -1661,7 +1661,7 @@ impl WorkspaceView {
             // leaves, as the WebView's outro element keeps it), in design
             // pixels.
             excess += c.width * t + 1. / tk.scale;
-            let ghost = closing_tab(c, t, tab_h, inactive_text, mono_font.clone(), tk);
+            let ghost = closing_tab(c, t, tab_h, inactive_text, mono_font.clone(), tk, cx);
             tabs.insert(c.index.min(tabs.len()), ghost);
         }
         let deficit = deficit - excess;
@@ -2102,6 +2102,7 @@ fn closing_tab(
     text: Hsla,
     mono: Option<SharedString>,
     tk: &Tokens,
+    cx: &App,
 ) -> AnyElement {
     tab_face(("tab-closing", c.id as usize), tab_h, mono, tk)
         .w(tk.px(c.width * t))
@@ -2111,7 +2112,7 @@ fn closing_tab(
         .opacity(tab_slide::content_alpha(t))
         .font_weight(FontWeight::MEDIUM)
         .text_color(text)
-        .child(tab_icon_slot(&c.label, false, tk))
+        .child(tab_icon_slot(&c.label, false, tk, cx))
         .child(
             div()
                 .min_w_0()
@@ -2144,14 +2145,14 @@ fn tab_face(
         .letter_spacing(tk.tracking(-0.01, 12.))
 }
 
-fn tab_icon_slot(label: &TabLabel, selected: bool, tk: &Tokens) -> Div {
+fn tab_icon_slot(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> Div {
     div()
         .flex_none()
         .opacity(if selected { 1.0 } else { 0.85 })
-        .child(tab_icon(label, selected, tk))
+        .child(tab_icon(label, selected, tk, cx))
 }
 
-fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens) -> AnyElement {
+fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> AnyElement {
     let size = f32::from(tk.px(16.));
     match label {
         TabLabel::Git(_) => div()
@@ -2166,7 +2167,7 @@ fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens) -> AnyElement {
         TabLabel::Plain { folder, .. }
             if crate::domain::special_folders::special_folder_kind(folder).is_some() =>
         {
-            icons::entry_icon(tk, folder, true, false, false, 16.).into_any_element()
+            icons::entry_icon(tk, folder, true, false, false, 16., cx).into_any_element()
         }
         TabLabel::Plain { .. } => {
             icons::artwork_image(icons::glyph("tab-folder", tk.t.accent), size).into_any_element()

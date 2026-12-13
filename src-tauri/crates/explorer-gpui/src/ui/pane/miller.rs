@@ -554,7 +554,15 @@ impl PaneView {
                     .size(tk.px(16.))
                     .flex()
                     .items_center()
-                    .child(entry_icon(tk, &entry.name, true, false, false, 16.)),
+                    .child(entry_icon(
+                        tk,
+                        &entry.name,
+                        true,
+                        entry.is_git_repo,
+                        entry.is_symlink,
+                        16.,
+                        cx,
+                    )),
             )
             .child(
                 div()

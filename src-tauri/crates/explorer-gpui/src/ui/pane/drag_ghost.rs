@@ -81,7 +81,7 @@ impl DragGhost {
 
 impl Render for DragGhost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let placement = cx
             .try_global::<PlacementOverride>()
             .map_or(Placement::NATIVE, |o| o.0);
@@ -245,7 +245,7 @@ fn picture_box(
             ),
             None => match &p.folder {
                 Some(preview) => preview.element("drag-ghost-", viewer, tk, cx),
-                None => entry_icon(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph)
+                None => entry_icon(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph, cx)
                     .into_any_element(),
             },
         });
@@ -257,7 +257,7 @@ fn picture_box(
         None => {
             let logical = (p.glyph * tk.scale).round();
             let device = (logical * window.scale_factor()).round() as u32;
-            rasterise(&icon_art(p, tk), device, cx).map(|image| (image, false, logical))
+            rasterise(&icon_art(p, tk, cx), device, cx).map(|image| (image, false, logical))
         }
     };
     let turned = source.and_then(|(image, crop, logical)| {
@@ -322,7 +322,7 @@ fn os_image(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<DragImage> {
-    let tk = Tokens::get(cx);
+    let tk = Tokens::in_window(window, cx);
     let scale = tk.scale * window.scale_factor();
     let art = picture.and_then(|p| picture_art(p, scale, viewer, &tk, cx));
     let renderer = cx.svg_renderer();
@@ -386,7 +386,7 @@ fn picture_art(
         Some((image, side)) => (image, side, true),
         None => {
             let device = (p.glyph * scale).round().max(1.0) as u32;
-            (rasterise(&icon_art(p, tk), device, cx)?, p.glyph, false)
+            (rasterise(&icon_art(p, tk, cx), device, cx)?, p.glyph, false)
         }
     };
     let size = image.size(0);
@@ -450,7 +450,7 @@ fn sheet_svg(
             art.href
         );
     }
-    let font = xml_escape(crate::ui::theme::UI_FONT);
+    let font = file_icons::xml_escape(crate::ui::theme::UI_FONT);
     if let Some((x, y, bw)) = sheet.badge {
         let r = geometry::BADGE / 2.0;
         let _ = write!(
@@ -461,7 +461,7 @@ fn sheet_svg(
             x + bw / 2.0,
             y + r,
             geometry::BADGE_FONT,
-            xml_escape(badge)
+            file_icons::xml_escape(badge)
         );
     }
     let _ = write!(
@@ -471,7 +471,7 @@ fn sheet_svg(
         sheet.label.1,
         geometry::FONT,
         paint(tk.c(|t| t.text_primary)),
-        xml_escape(label)
+        file_icons::xml_escape(label)
     );
     svg
 }
@@ -493,52 +493,49 @@ fn side(size: TileSize, tk: &Tokens) -> f32 {
     f32::from(tk.px(size.display as f32))
 }
 
-/// The icon's artwork as `entry_icon` draws it. A Tiles file with no
-/// artwork of its own carries its extension on the label sheet, which
+/// The icon's artwork as `entry_icon` draws it. A Material Tiles file with
+/// no artwork of its own carries its extension on the label sheet, which
 /// `entry_icon` sets as text over the sheet; a turned copy has it in the
-/// SVG so it turns with the sheet.
-fn icon_art(p: &GhostPicture, tk: &Tokens) -> Artwork {
-    if p.glyph > 24.0 {
+/// SVG so it turns with the sheet. The other packs' labels are in their
+/// SVG already.
+fn icon_art(p: &GhostPicture, tk: &Tokens, cx: &App) -> Artwork {
+    let art = Artwork::for_entry(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph, cx);
+    // A plugin's artwork is its own: no sheet label.
+    let pack_art = matches!(art, Artwork::Entry(_));
+    if pack_art && p.glyph > 24.0 && tk.icon_pack == file_icons::IconPack::Material {
         if let Some(label) = file_icons::large_label(&p.name, p.is_dir) {
-            if let Some(art) = label_sheet(&label) {
-                return art;
+            if let Some(sheet) = label_sheet(&art, &label) {
+                return sheet;
             }
         }
     }
-    Artwork::for_entry(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph)
+    art
 }
 
-/// `MaterialFileIcon.svelte`'s label sheet: the extension in white bold,
-/// 12/48 of the icon for three letters or fewer (9/48 beyond), baseline at
-/// 34/48. The sheet's viewBox is 48 units.
-fn label_sheet(label: &str) -> Option<Artwork> {
-    let sheet = file_icons::resolve_css_vars(file_icons::material_svg("file-label")?);
+/// `MaterialFileIcon.svelte`'s label sheet (`sheet`, its tinted artwork):
+/// the extension in white bold, 12/48 of the icon for three letters or
+/// fewer (9/48 beyond), baseline at 34/48. The sheet's viewBox is 48 units.
+fn label_sheet(sheet: &Artwork, label: &str) -> Option<Artwork> {
+    let key = sheet.key();
+    let sheet = sheet.svg()?;
     let close = sheet.rfind("</svg>")?;
-    let font = if label.chars().count() <= 3 { 12 } else { 9 };
+    let font = if label.encode_utf16().count() <= 3 {
+        12
+    } else {
+        9
+    };
     let text = format!(
         r##"<text x="24" y="34" text-anchor="middle" font-family="{}" font-weight="700" font-size="{font}" fill="#ffffff">{}</text>"##,
         crate::ui::theme::UI_FONT,
-        xml_escape(label)
+        file_icons::xml_escape(label)
     );
     let mut svg = sheet[..close].to_string();
     svg.push_str(&text);
     svg.push_str(&sheet[close..]);
     Some(Artwork::Markup {
-        key: format!("drag-label-sheet:{label}"),
+        key: format!("drag-label-sheet:{key}:{label}"),
         svg,
     })
-}
-
-fn xml_escape(s: &str) -> String {
-    // A name may hold any character but NUL and '/': drop what XML 1.0
-    // cannot carry (control characters other than tab, LF and CR).
-    s.chars()
-        .filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'))
-        .collect::<String>()
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 /// Rotated copies kept for reuse: a drag needs two (the ±6° copies), and
@@ -720,17 +717,21 @@ mod tests {
 
     #[test]
     fn a_label_sheet_carries_its_escaped_extension_and_parses() {
-        let Some(Artwork::Markup { key, svg }) = label_sheet("A&<B") else {
+        let sheet = Artwork::Entry(crate::domain::file_icons::EntryArt::Material {
+            id: "file-label",
+            tint: None,
+        });
+        let Some(Artwork::Markup { key, svg }) = label_sheet(&sheet, "A&<B") else {
             panic!("markup");
         };
-        assert_eq!(key, "drag-label-sheet:A&<B");
+        assert!(key.ends_with(":A&<B"), "{key}");
         assert!(svg.contains(">A&amp;&lt;B</text></svg>"), "{svg}");
         assert!(svg.contains(r#"font-size="9""#), "four letters take 9/48");
         assert!(
             resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).is_ok(),
             "{svg}"
         );
-        let Some(Artwork::Markup { svg, .. }) = label_sheet("XYZ") else {
+        let Some(Artwork::Markup { svg, .. }) = label_sheet(&sheet, "XYZ") else {
             panic!("markup");
         };
         assert!(svg.contains(r#"font-size="12""#));

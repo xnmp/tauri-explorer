@@ -209,6 +209,17 @@ fn enter_confirms_the_delete_dialog_unless_a_button_has_focus(cx: &mut TestAppCo
         1,
         "Shift+Tab from Cancel wraps back to Delete, not out of the dialog"
     );
+
+    // RN-8 (`modal-focus-trap.spec.ts`): from the dialog itself, Shift+Tab
+    // wraps to its last control, and an odd number of Tabs lands on Cancel.
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    keys(cx, &fx, "shift-tab enter");
+    assert_eq!(*ran.borrow(), 1, "Shift+Tab from the dialog reaches Delete");
+    let ran = open_delete(cx, &fx, &file("a.txt"), false);
+    keys(cx, &fx, "tab tab tab tab tab");
+    assert!(is_open(cx, &fx), "five Tabs stay inside");
+    keys(cx, &fx, "enter");
+    assert_eq!(*ran.borrow(), 0, "and land on Cancel");
 }
 
 /// Escape and a press on the backdrop dismiss the delete dialog without

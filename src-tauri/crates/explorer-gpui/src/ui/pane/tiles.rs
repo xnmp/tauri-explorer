@@ -266,7 +266,7 @@ impl PaneView {
 
     /// Whether tiles draw the selection underline (`.tile-item`), which
     /// takes its height on every tile, selected or not.
-    fn tile_bar(&self) -> bool {
+    pub(super) fn tile_bar(&self) -> bool {
         self.layout
             .as_ref()
             .is_none_or(|lt| lt.row_style.other_selected.bar)

@@ -2235,7 +2235,11 @@ impl PreviewView {
             .child(
                 resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
                     .inside(edge)
-                    .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
+                    .with_appearance(crate::ui::layout::edge_handle(
+                        &lt.resize,
+                        &tk,
+                        crate::ui::pane::FocusRing::focus_visible(&self.resize_focus, window, cx),
+                    ))
                     .track_focus(&self.resize_focus)
                     .on_mouse_down(
                         MouseButton::Left,

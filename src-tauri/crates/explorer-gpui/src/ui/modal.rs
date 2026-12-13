@@ -16,7 +16,10 @@
 //!   workspace ([`top`]). Only the top one is drawn and owns input, as
 //!   `Modal.svelte` suspends the ones under it. Conflict prompts
 //!   ([`open_queued`]) wait their turn instead, first in, first out
-//!   (`conflict-resolver.svelte.ts`).
+//!   (`conflict-resolver.svelte.ts`). A pane's confirmation ([`open_for`])
+//!   belongs to that pane's tab: while the tab is hidden it is neither
+//!   drawn nor owns input, and it goes when the pane does (#1959, RN-9,
+//!   RN-12).
 
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
@@ -486,6 +489,8 @@ struct Entry {
     previous: Option<WeakFocusHandle>,
     /// A conflict prompt: those after it wait in [`Stack::waiting`].
     queued: bool,
+    /// The pane that asked ([`open_for`]), if any.
+    owner: Option<AnyWeakEntity>,
 }
 
 /// One window's confirmations.
@@ -496,6 +501,30 @@ struct Stack {
     /// Conflict prompts waiting for the one shown to be answered, oldest
     /// first (`conflict-resolver.svelte.ts`'s queue).
     waiting: VecDeque<(ModalId, Entity<ModalView>)>,
+    /// The panes the window shows ([`show_owners`]); `None` until it says.
+    visible: Option<Vec<EntityId>>,
+}
+
+impl Stack {
+    /// Whether `e` is on screen: it has no owner, or its owner is alive and
+    /// in the tab the window shows (`Modal`'s `available()`).
+    fn shows(&self, e: &Entry) -> bool {
+        match &e.owner {
+            None => true,
+            Some(owner) => {
+                owner.upgrade().is_some()
+                    && self
+                        .visible
+                        .as_ref()
+                        .is_none_or(|v| v.contains(&owner.entity_id()))
+            }
+        }
+    }
+
+    /// The confirmation drawn and owning input: the top one on screen.
+    fn top(&self) -> Option<&Entry> {
+        self.shown.iter().rev().find(|e| self.shows(e))
+    }
 }
 
 /// Every window's open confirmations.
@@ -566,8 +595,41 @@ fn new_view(spec: Dialog, window: &mut Window, cx: &mut App) -> (ModalId, Entity
 /// the keyboard. Returns its id for [`close`].
 pub fn open(spec: Dialog, window: &mut Window, cx: &mut App) -> ModalId {
     let (id, view) = new_view(spec, window, cx);
-    show(id, view, false, window, cx);
+    show(id, view, false, None, window, cx);
     id
+}
+
+/// Opens `spec` for pane `owner`: it belongs to that pane's tab, drawn and
+/// owning input only while the tab is shown, and gone with the pane
+/// (`Modal`'s tab visibility, #1959).
+pub fn open_for(owner: AnyWeakEntity, spec: Dialog, window: &mut Window, cx: &mut App) -> ModalId {
+    let (id, view) = new_view(spec, window, cx);
+    show(id, view, false, Some(owner), window, cx);
+    id
+}
+
+/// The window now shows panes `visible` (its active tab's): a confirmation
+/// whose pane is hidden leaves the screen and the keyboard, and one whose
+/// tab comes back takes the keyboard again.
+pub fn show_owners(visible: Vec<EntityId>, window: &mut Window, cx: &mut App) {
+    let Some(stack) = cx
+        .default_global::<Stacks>()
+        .by_window
+        .get_mut(&client(window))
+    else {
+        return;
+    };
+    let before = stack.top().map(|e| e.id);
+    stack.visible = Some(visible);
+    // A closed pane's confirmation goes with it.
+    stack
+        .shown
+        .retain(|e| e.owner.as_ref().is_none_or(|o| o.upgrade().is_some()));
+    let after = stack.top().filter(|e| Some(e.id) != before);
+    if let Some(view) = after.map(|e| e.view.clone()) {
+        let target = view.read(cx).initial_target();
+        window.focus(&target, cx);
+    }
 }
 
 /// Opens a conflict prompt: shown at once unless another is, else after
@@ -583,28 +645,39 @@ pub fn open_queued(spec: Dialog, window: &mut Window, cx: &mut App) -> ModalId {
     if stack.shown.iter().any(|e| e.queued) {
         stack.waiting.push_back((id, view));
     } else {
-        show(id, view, true, window, cx);
+        show(id, view, true, None, window, cx);
     }
     id
 }
 
-/// Puts a dialog on top of the window's stack and focuses it.
-fn show(id: ModalId, view: Entity<ModalView>, queued: bool, window: &mut Window, cx: &mut App) {
+/// Puts a dialog on top of the window's stack and focuses it, unless its
+/// pane's tab is hidden: it waits there, the keyboard where it was.
+fn show(
+    id: ModalId,
+    view: Entity<ModalView>,
+    queued: bool,
+    owner: Option<AnyWeakEntity>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let previous = window.focused(cx).map(|h| h.downgrade());
     let target = view.read(cx).initial_target();
     // On the stack first, so a focus change sees a modal open.
-    cx.default_global::<Stacks>()
+    let stack = cx
+        .default_global::<Stacks>()
         .by_window
         .entry(client(window))
-        .or_default()
-        .shown
-        .push(Entry {
-            id,
-            view,
-            previous,
-            queued,
-        });
-    window.focus(&target, cx);
+        .or_default();
+    stack.shown.push(Entry {
+        id,
+        view,
+        previous,
+        queued,
+        owner,
+    });
+    if stack.top().is_some_and(|e| e.id == id) {
+        window.focus(&target, cx);
+    }
     window.refresh();
 }
 
@@ -627,7 +700,7 @@ pub fn close(id: ModalId, window: &mut Window, cx: &mut App) {
     let Some(pos) = stack.shown.iter().position(|e| e.id == id) else {
         return;
     };
-    let top = pos + 1 == stack.shown.len();
+    let top = stack.top().is_some_and(|e| e.id == id);
     let removed = stack.shown.remove(pos);
     let next = if removed.queued {
         stack.waiting.pop_front()
@@ -647,6 +720,7 @@ pub fn close(id: ModalId, window: &mut Window, cx: &mut App) {
                     view,
                     previous: removed.previous,
                     queued: true,
+                    owner: None,
                 },
             );
         }
@@ -698,16 +772,14 @@ pub fn is_open(window: &Window, cx: &App) -> bool {
 
 /// Whether a confirmation is open over the window with session id `client`.
 pub fn is_open_in(client: u64, cx: &App) -> bool {
-    cx.try_global::<Stacks>()
-        .and_then(|s| s.by_window.get(&client))
-        .is_some_and(|s| !s.shown.is_empty())
+    top(client, cx).is_some()
 }
 
-/// The confirmation drawn over window `client`: the top of its stack.
+/// The confirmation drawn over window `client`: the top one on screen.
 pub fn top(client: u64, cx: &App) -> Option<Entity<ModalView>> {
     cx.try_global::<Stacks>()
         .and_then(|s| s.by_window.get(&client))
-        .and_then(|s| s.shown.last())
+        .and_then(|s| s.top())
         .map(|e| e.view.clone())
 }
 

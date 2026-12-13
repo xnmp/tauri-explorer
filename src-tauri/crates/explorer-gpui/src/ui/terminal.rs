@@ -1317,7 +1317,11 @@ impl Render for TerminalPanel {
             .child(
                 resize_handle::<TerminalResize, ResizeGhost>("terminal-resize", Axis::Vertical)
                     .inside(HandleEdge::Leading)
-                    .with_appearance(crate::ui::layout::edge_handle(&lt.resize, &tk))
+                    .with_appearance(crate::ui::layout::edge_handle(
+                        &lt.resize,
+                        &tk,
+                        crate::ui::pane::FocusRing::focus_visible(&self.separator, window, cx),
+                    ))
                     .track_focus(&self.separator)
                     .on_mouse_down(
                         MouseButton::Left,

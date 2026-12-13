@@ -3475,6 +3475,88 @@ fn a_move_without_the_button_ends_the_drag_where_it_was(cx: &mut TestAppContext)
 /// prevents the pointerdown's default, so the browser leaves focus where
 /// it was): after resizing, the arrows still move the selection, in every
 /// dock.
+/// NV2-PR1-1: the dock's separator is a Tab stop
+/// (`ResizeHandle.svelte`, `tabindex="0"`): Tab reaches it from the list,
+/// where it draws `:focus-visible`'s ring on its strip inside the dock and
+/// its arrows step the dock; a pointer press elsewhere ends the ring.
+#[gpui_kit::test]
+fn tab_reaches_the_separator_with_its_ring(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    with_window(cx, &fx, |w, _| w.activate_window());
+    for dock in [Dock::Right, Dock::Top, Dock::Bottom] {
+        // The keyboard on the list (the press below left it on the
+        // separator).
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        with_window(cx, &fx, |w, cx| {
+            pane.read(cx).focus_handle_ref().clone().focus(w, cx)
+        });
+        docked(cx, &fx, dock, 100);
+        let ring = |cx: &mut TestAppContext| {
+            with_window(cx, &fx, |w, _| {
+                w.try_find("resize-focus-ring").map(|e| e.bounds())
+            })
+        };
+        assert!(ring(cx).is_none(), "{dock:?}: no ring at rest");
+        let mut reached = None;
+        for _ in 0..40 {
+            keys(cx, &fx, "tab");
+            if let Some(r) = ring(cx) {
+                reached = Some(r);
+                break;
+            }
+        }
+        let ring_box =
+            reached.unwrap_or_else(|| panic!("{dock:?}: Tab never reached the separator"));
+        let frame = with_window(cx, &fx, |w, _| w.find("preview-pane").bounds());
+        let (along, across) = if dock == Dock::Right {
+            (ring_box.size.height, ring_box.size.width)
+        } else {
+            (ring_box.size.width, ring_box.size.height)
+        };
+        let span = if dock == Dock::Right {
+            frame.size.height
+        } else {
+            frame.size.width
+        };
+        assert!(
+            (along - span).abs() <= px(1.),
+            "{dock:?}: the ring runs the edge"
+        );
+        assert!(
+            (across - px(7.)).abs() <= px(0.5),
+            "{dock:?}: the strip inside the dock"
+        );
+        let before = stored_sizes(cx, &fx);
+        keys(
+            cx,
+            &fx,
+            match dock {
+                Dock::Right => "left",
+                Dock::Top => "down",
+                Dock::Bottom => "up",
+            },
+        );
+        assert_ne!(
+            stored_sizes(cx, &fx),
+            before,
+            "{dock:?}: its arrow steps the dock"
+        );
+        assert_eq!(
+            selected_name(cx, &fx),
+            ["notes.txt"],
+            "{dock:?}: not the list's"
+        );
+        let at = handle_centre(cx, &fx);
+        input(cx, &fx, mouse_down(at));
+        input(cx, &fx, mouse_up(at));
+        assert!(
+            ring(cx).is_none(),
+            "{dock:?}: a pointer press ends the ring"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn pressing_the_separator_leaves_the_keyboard_where_it_was(cx: &mut TestAppContext) {
     let fx = fixture(cx);

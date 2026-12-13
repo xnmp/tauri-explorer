@@ -442,12 +442,6 @@ pub fn render(
                                 .text_color(tertiary)
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if !this.sidebar_collapsed.remove(title) {
-                                        this.sidebar_collapsed.insert(title);
-                                    }
-                                    cx.notify();
-                                }))
                                 .child(crate::ui::motion::chevron(
                                     "side-chevron",
                                     expanded,
@@ -460,6 +454,25 @@ pub fn render(
                                     upper.clone().test_text(upper)
                                 })
                                 .children(hint.map(|hint| drop_hint(hint, tk)));
+                            let ws = cx.entity().downgrade();
+                            let fold: Press = std::rc::Rc::new(move |_, cx| {
+                                ws.update(cx, |this, cx| {
+                                    if !this.sidebar_collapsed.remove(title) {
+                                        this.sidebar_collapsed.insert(title);
+                                    }
+                                    cx.notify();
+                                })
+                                .ok();
+                            });
+                            let header = keyed(
+                                header,
+                                SharedString::from(format!("side-header-{title}")),
+                                tk.px(style.section_radius),
+                                fold,
+                                tk,
+                                window,
+                                cx,
+                            );
                             if title == "Bookmarks" {
                                 // Without this, hiding a system folder would
                                 // be irreversible.
@@ -506,6 +519,7 @@ pub fn render(
                                                 &menu_host,
                                                 &seen,
                                                 &feedback,
+                                                window,
                                                 cx,
                                             )
                                         },
@@ -566,7 +580,7 @@ pub fn render(
                     lt.app.color
                 })))
         }))
-        .child(ws.sidebar_resize.handle(tk, window, cx))
+        .children(ws.sidebar_resize.handle(tk, window, cx))
         .into_any_element()
 }
 
@@ -581,6 +595,63 @@ pub fn sidebar_edge(t: &crate::domain::theme::ThemeTokens) -> Rgba {
 /// `.nav-item`: 34px, 7px/12px padding, 10px gap, 8px radius, 13px text
 /// (overridden by `LayoutTokens::sidebar_style` for Compact / Ledger / Soft Cards).
 #[allow(clippy::too_many_arguments)]
+/// What a sidebar control does when pressed.
+type Press = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Makes `el` (element `id`) a sidebar control: a Tab stop kept across
+/// frames (the section header's `<button>`, a location's `role="button"
+/// tabindex="0"`), drawing the page's `:focus-visible` ring (a 2px
+/// `--focus-stroke-outer` outline inset by its width, `radius` round) under
+/// keyboard focus. Enter and Space run `press` on the key's press, as the
+/// locations' `onkeydown` does; a pointer click runs it too, and a pointer
+/// press leaves the keyboard where it was.
+fn keyed<E: StatefulInteractiveElement + ParentElement>(
+    el: E,
+    id: SharedString,
+    radius: Pixels,
+    press: Press,
+    tk: &Tokens,
+    window: &mut Window,
+    cx: &mut App,
+) -> E {
+    let key = SharedString::from(format!("sidebar-stop-{id}"));
+    let handle = window
+        .use_keyed_state(ElementId::Name(key), cx, |_, cx| {
+            cx.focus_handle().tab_stop(true)
+        })
+        .read(cx)
+        .clone();
+    let ring = crate::ui::pane::FocusRing::focus_visible(&handle, window, cx).then(|| {
+        div()
+            .id("sidebar-focus-ring")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .rounded(radius)
+            .border(tk.px(2.))
+            .border_color(tk.c(|t| t.focus_stroke))
+    });
+    let on_key = press.clone();
+    el.track_focus(&handle)
+        .key_context(crate::ui::actions::CONTROL)
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_key_down(move |e: &KeyDownEvent, window, cx| {
+            let k = &e.keystroke;
+            if matches!(k.key.as_str(), "enter" | "space") && !k.modifiers.modified() {
+                cx.stop_propagation();
+                on_key(window, cx);
+            }
+        })
+        // Its keys press it above; GPUI's own keyboard click would again.
+        .on_click(move |e, window, cx| {
+            if crate::ui::pointer_click(e) {
+                press(window, cx)
+            }
+        })
+        .children(ring)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_row(
     section: &'static str,
     i: usize,
@@ -593,6 +664,7 @@ fn render_row(
     menu_host: &Entity<MenuHost>,
     seen: &drop::Seen,
     feedback: &drop::Feedback,
+    window: &mut Window,
     cx: &mut Context<WorkspaceView>,
 ) -> AnyElement {
     let target = row.path.clone();
@@ -617,8 +689,14 @@ fn render_row(
     };
     let radius = style.item_radius;
     let dragged = (row.drag, row.path.clone(), row.label.clone());
+    let press: Press = std::rc::Rc::new(move |window, cx| match &mount {
+        Some(device) => {
+            window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
+        }
+        None => window.dispatch_action(Box::new(NavigateTo(target.clone())), cx),
+    });
     let row_el = div()
-        .id(id)
+        .id(id.clone())
         .test_support()
         .relative()
         .group(row_group.clone())
@@ -640,12 +718,6 @@ fn render_row(
         .hover(move |s| s.bg(hover))
         .active(move |s| s.bg(pressed))
         .gtk_tooltip(tip.clone())
-        .on_click(move |_, window, cx| match &mount {
-            Some(device) => {
-                window.dispatch_action(Box::new(SidebarAction::MountDrive(device.clone())), cx)
-            }
-            None => window.dispatch_action(Box::new(NavigateTo(target.clone())), cx),
-        })
         .child(icon_el)
         .child(
             div()
@@ -665,6 +737,7 @@ fn render_row(
                 .text_color(tk.c(|t| t.text_tertiary))
                 .child(detail.clone().test_text(detail))
         }));
+    let row_el = keyed(row_el, id, tk.px(radius), press, tk, window, cx);
     let row_el = drag_row(row_el, i, dragged, radius, hover, seen, feedback, tk, cx);
     match row.removable {
         Some(action) => row_el

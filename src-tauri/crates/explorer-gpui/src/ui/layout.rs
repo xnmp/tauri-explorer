@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::base::{ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
+use gpui_kit::base::{HandleEdge, ResizeHandleContext, ResizeHandleRenderer, ResizeHandleState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -350,6 +350,9 @@ pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
     })
 }
 
+/// `--resize-hit`: a resize handle's strip, across.
+pub const RESIZE_HIT: f32 = 10.0;
+
 /// What a docked panel's edge handle paints (the preview's and the
 /// terminal's, `LayoutTokens::resize`), in place of the kit's hairline: the
 /// layout's line in its rest, hot and dragging colours, or, where the
@@ -357,12 +360,19 @@ pub fn split_handle(d: &SplitDivider, tk: &Tokens) -> ResizeHandleRenderer {
 /// while hot, so nothing crosses an island's rounded corners at rest. The
 /// sidebar's handle reaches into the gutter (`ui::sidebar::resize`); these
 /// stay inside their panel, which clips them.
-pub fn edge_handle(r: &ResizeHandle, tk: &Tokens) -> ResizeHandleRenderer {
+///
+/// `ringed`: the keyboard focused the handle (`:focus-visible`), which makes
+/// it hot and draws `.resize-handle:focus-visible`'s ring (a 2px
+/// `--focus-stroke-outer` outline at offset -2px) on the part of its
+/// `--resize-hit` strip inside the panel, the rest reaching `outward` past
+/// the panel's clip (NV2-PR1-1).
+pub fn edge_handle(r: &ResizeHandle, tk: &Tokens, ringed: bool) -> ResizeHandleRenderer {
     let r = r.clone();
     let scale = tk.scale;
+    let ring_colour = tk.c(|t| t.focus_stroke);
     Rc::new(move |handle: &ResizeHandleContext, _, _| {
         let state = handle.state();
-        let hot = state != ResizeHandleState::Idle;
+        let hot = ringed || state != ResizeHandleState::Idle;
         let held = state.is_active();
         let across = handle.axis() == Axis::Horizontal;
         let colour = if held {
@@ -389,6 +399,24 @@ pub fn edge_handle(r: &ResizeHandle, tk: &Tokens) -> ResizeHandleRenderer {
                     colour,
                     false,
                 ),
+            });
+        }
+        if ringed {
+            // The renderer's box is the edge's outermost pixel; the strip
+            // runs from there into the panel.
+            let depth = px((RESIZE_HIT - r.outward) * scale);
+            let ring = div()
+                .id("resize-focus-ring")
+                .test_support()
+                .absolute()
+                .border(px(2. * scale))
+                .border_color(ring_colour);
+            let trailing = handle.edge() == Some(HandleEdge::Trailing);
+            el = el.child(match (across, trailing) {
+                (true, false) => ring.top_0().bottom_0().left_0().w(depth),
+                (true, true) => ring.top_0().bottom_0().right_0().w(depth),
+                (false, false) => ring.left_0().right_0().top_0().h(depth),
+                (false, true) => ring.left_0().right_0().bottom_0().h(depth),
             });
         }
         Some(el.into_any_element())

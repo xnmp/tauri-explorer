@@ -1523,7 +1523,7 @@ fn the_section_ring_follows_the_pane_boxs_corners(cx: &mut TestAppContext) {
             } else {
                 click(cx, &fx, entry(&fx, "notes.md"));
             }
-            for _ in 0..8 {
+            for _ in 0..40 {
                 if find(cx, &fx, "pane-section-ring").is_some() {
                     break;
                 }

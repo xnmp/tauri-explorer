@@ -1131,6 +1131,8 @@ fn leaving_details_retires_the_drag_and_its_widths(cx: &mut TestAppContext) {
 /// focused separator draws one), the list itself, or neither.
 #[derive(Debug, Clone, PartialEq)]
 enum Stop {
+    /// A sidebar header or location (its keyboard ring drawn).
+    SidebarItem,
     Sidebar,
     Section,
     Nav(usize),
@@ -1152,6 +1154,9 @@ fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
     let sidebar = fx.ws.read_with(cx, |ws, _| ws.sidebar_handle().clone());
     if with_window(cx, fx, |w, _| sidebar.is_focused(w)) {
         return Stop::Sidebar;
+    }
+    if find(cx, fx, "sidebar-focus-ring").is_some() {
+        return Stop::SidebarItem;
     }
     let nav = (0..explorer_gpui::ui::pane::NAV_BUTTONS)
         .find(|i| with_window(cx, fx, |w, cx| pane.read(cx).nav_focus(*i).is_focused(w)));
@@ -1188,14 +1193,21 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
         .map(|(i, _)| i)
         .collect();
     assert!(!buttons.is_empty(), "the bar draws its buttons");
-    // The sidebar's resize handle and the pane's section come first.
-    let stops = 2 + buttons.len() + separators;
+    // The sidebar's headers and locations, its resize handle and the
+    // pane's section come first.
     let mut forward = Vec::new();
-    for _ in 0..=stops {
+    for _ in 0..40 {
         keys(cx, &fx, "tab");
         forward.push(stop(cx, &fx));
+        if forward.last() == Some(&Stop::List) {
+            break;
+        }
     }
-    let mut want = vec![Stop::Sidebar, Stop::Section];
+    let items = forward.iter().filter(|s| **s == Stop::SidebarItem).count();
+    assert!(items > 0, "the sidebar's stops: {forward:?}");
+    let stops = items + 2 + buttons.len() + separators;
+    let mut want = vec![Stop::SidebarItem; items];
+    want.extend([Stop::Sidebar, Stop::Section]);
     want.extend(buttons.iter().map(|i| Stop::Nav(*i)));
     want.extend((0..separators).map(Stop::Separator));
     want.push(Stop::List);
@@ -1215,7 +1227,9 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
     }
     let mut want: Vec<Stop> = (0..separators).rev().map(Stop::Separator).collect();
     want.extend(buttons.iter().rev().map(|i| Stop::Nav(*i)));
-    want.extend([Stop::Section, Stop::Sidebar, Stop::List]);
+    want.extend([Stop::Section, Stop::Sidebar]);
+    want.extend(vec![Stop::SidebarItem; items]);
+    want.push(Stop::List);
     assert_eq!(back, want, "Shift+Tab: back through them to the rows");
 }
 
@@ -1228,7 +1242,7 @@ fn the_separator_ring_follows_the_keyboard_not_the_pointer(cx: &mut TestAppConte
     cx.update_window(fx.handle, |_, w, _| w.activate_window())
         .unwrap();
     keys(cx, &fx, "down");
-    for _ in 0..8 {
+    for _ in 0..40 {
         keys(cx, &fx, "tab");
         if stop(cx, &fx) == Stop::Separator(0) {
             break;

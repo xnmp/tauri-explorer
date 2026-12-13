@@ -3289,14 +3289,14 @@ impl PaneView {
         cx.notify();
     }
 
-    /// Shift+F10: the menu opens under the cursor row, as a browser opens
-    /// it at the focused row; with that row out of view, at the list's
-    /// top-left. In the Recycle Bin (KIT-B-R3) it is WebKit's keyboard
-    /// anchor for the focused row exactly (`EventHandler::
-    /// sendContextMenuEventForKey`: the focused element's box, its left
-    /// and 1px above its bottom), the row's own box being the WebView's
-    /// `.file-item`; with the keyboard on the bin's list rather than a row
-    /// (after a press off the rows), the same anchor for the list's box.
+    /// Shift+F10: the menu opens at WebKit's keyboard anchor for the
+    /// focused row (`EventHandler::sendContextMenuEventForKey`: the focused
+    /// element's box, its left and 1px above its bottom), the row's own box
+    /// being the WebView's `.entry-item` (KIT-C1-R2), or in the Recycle Bin
+    /// its `.file-item` (KIT-B-R3); with the keyboard on the bin's list
+    /// rather than a row (after a press off the rows), the same anchor for
+    /// the list's box. With the cursor row out of view, at the list's
+    /// top-left.
     fn open_file_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tk = Tokens::get(cx);
         let at = match self.cursor_row.get() {
@@ -3307,7 +3307,21 @@ impl PaneView {
             Some(row) if self.in_bin() => {
                 point(row.left() + tk.px(bin::ROW_INSET), row.bottom() - px(1.))
             }
-            Some(row) => point(row.left() + tk.px(DETAILS_INSET), row.bottom()),
+            // The measured box is inside the entry's border: a row's 3px
+            // selection edge on its left, a tile's bar under it.
+            Some(row) => {
+                let (left, bottom) = match self.state.view {
+                    ViewMode::Tiles if self.tile_bar() => {
+                        (0., crate::domain::thumbnails::TILE_SELECTION_BAR)
+                    }
+                    ViewMode::Tiles => (0., 0.),
+                    _ => (SELECTION_BAR, 0.),
+                };
+                point(
+                    row.left() - tk.px(left),
+                    row.bottom() + tk.px(bottom) - px(1.),
+                )
+            }
             None => {
                 let list = self.list_bounds.get();
                 point(
@@ -6182,13 +6196,14 @@ impl Render for PaneView {
                 .absolute()
                 .size_0()
             })
-            // Painted last, so its Tab stop follows the separators.
+            // Painted last, so its Tab stop follows the separators. A list
+            // with no rows has no row stop (KIT-C1-R3): Tab passes it.
             .child(
                 div()
                     .id("list-stop")
                     .absolute()
                     .size_0()
-                    .track_focus(&self.list_stop),
+                    .track_focus(&self.list_stop.clone().tab_stop(!self.shows_placeholder())),
             );
         // The commit graph replaces the file list while it is shown
         // (`git.showGraph`); the SCM panel stays beside it (#333).

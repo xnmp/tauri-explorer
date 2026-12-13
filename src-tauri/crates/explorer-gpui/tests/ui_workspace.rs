@@ -963,6 +963,33 @@ fn context_menu_copy_path_writes_the_clipboard(cx: &mut TestAppContext) {
     );
 }
 
+/// KIT-C1-R2: Shift+F10 opens the file list's menu where WebKit opens the
+/// keyboard menu for the focused element (`EventHandler::
+/// sendContextMenuEventForKey`: its box's left edge, 1px above its
+/// bottom), the cursor row being the WebView's focused `.entry-item`, in
+/// every view, as the Recycle Bin's does (KIT-B-R3).
+#[gpui_kit::test]
+fn shift_f10_opens_at_webkits_keyboard_anchor_for_the_cursor_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for cmd in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, cmd);
+        select(cx, &fx, "no");
+        let row = find_bounds(cx, &fx, entry_id(&fx.root.join("notes.txt")));
+        keys(cx, &fx, "shift-f10");
+        let menu = find_bounds(cx, &fx, "popup-menu");
+        assert!(
+            near(menu.left(), row.left(), 1.0) && near(menu.top(), row.bottom() - px(1.), 1.0),
+            "{cmd:?}: the menu's corner {:?} is the row's anchor ({row:?})",
+            menu.origin
+        );
+        press(cx, &fx, "escape");
+    }
+}
+
 #[gpui_kit::test]
 fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
     cx: &mut TestAppContext,
@@ -974,7 +1001,7 @@ fn shift_f10_opens_the_menu_under_the_cursor_row_and_the_keyboard_drives_it(
     let menu = find_bounds(cx, &fx, "popup-menu");
     assert!(
         near(menu.top(), row.bottom(), 1.0)
-            && menu.left() > row.left()
+            && menu.left() >= row.left()
             && menu.left() < row.right(),
         "opens under the selected row, not the pane corner: {menu:?} vs {row:?}"
     );
@@ -2466,7 +2493,9 @@ fn tab_leaves_the_theme_and_option_pickers(cx: &mut TestAppContext) {
                 let ws = fx.ws.clone();
                 if now != picker_focus
                     && with_window(cx, &fx, move |w, cx| {
-                        p.read(cx).holds_focus(w, cx) || ws.read(cx).sidebar_handle().is_focused(w)
+                        p.read(cx).holds_focus(w, cx)
+                            || ws.read(cx).sidebar_handle().is_focused(w)
+                            || w.try_find("sidebar-focus-ring").is_some()
                     })
                 {
                     left = true;
@@ -2501,6 +2530,96 @@ fn the_bookmark_commands_follow_whether_the_folder_is_bookmarked(cx: &mut TestAp
     assert_eq!(offered(cx), (false, true), "bookmarked");
     run(cx, &fx, CommandId::RemoveCurrentBookmark);
     assert_eq!(offered(cx), (true, false), "removed again");
+}
+
+/// RN-7 / DV-TAB-1 (`keyboard-traversal.spec.ts`, `FilesSidebarView.svelte`):
+/// the sidebar's section headers (`<button class="section-header">`) and
+/// locations (`role="button" tabindex="0"`) are Tab stops in the page's
+/// order, before the sidebar's resize handle, each drawing
+/// `:focus-visible`'s ring. Enter on a location navigates to it; Enter on
+/// a header folds its section. A pointer press on a location leaves the
+/// keyboard on the list.
+#[gpui_kit::test]
+fn tab_reaches_the_sidebar_locations_and_enter_navigates(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::create_dir(fx.root.join("Documents")).unwrap();
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "down");
+    let ringed = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(fx.handle, |_, w, _| {
+            w.try_find(id)
+                .is_some_and(|_| w.within(id).try_find("sidebar-focus-ring").is_some())
+        })
+        .unwrap()
+    };
+    let handle = fx.ws.read_with(cx, |ws, _| ws.sidebar_handle().clone());
+    let on_handle = |cx: &mut TestAppContext| with_window(cx, &fx, |w, _| handle.is_focused(w));
+    let mut order = Vec::new();
+    for _ in 0..60 {
+        keys(cx, &fx, "tab");
+        if ringed(cx, "side-header-Bookmarks") {
+            order.push("header");
+        } else if ringed(cx, "side-Bookmarks-1") {
+            order.push("documents");
+        } else if on_handle(cx) {
+            order.push("handle");
+            break;
+        }
+    }
+    assert_eq!(
+        order,
+        ["header", "documents", "handle"],
+        "the header, its locations, then the handle"
+    );
+    keys(cx, &fx, "shift-tab");
+    let last_row = (0..12)
+        .rev()
+        .map(|i| format!("side-Bookmarks-{i}"))
+        .find(|id| found(cx, &fx, id.as_str()).is_some())
+        .unwrap();
+    let back_in = with_window(cx, &fx, move |w, _| {
+        let id = SharedString::from(last_row);
+        w.within(id).try_find("sidebar-focus-ring").is_some()
+    });
+    assert!(back_in, "Shift+Tab walks back into the locations");
+    for _ in 0..12 {
+        if ringed(cx, "side-Bookmarks-1") {
+            break;
+        }
+        keys(cx, &fx, "shift-tab");
+    }
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        path(cx, &fx),
+        s(&fx.root.join("Documents")),
+        "Enter navigates"
+    );
+    // Back to the header: Enter folds the section, again unfolds it.
+    for _ in 0..40 {
+        if ringed(cx, "side-header-Bookmarks") {
+            break;
+        }
+        keys(cx, &fx, "shift-tab");
+    }
+    assert!(
+        ringed(cx, "side-header-Bookmarks"),
+        "Shift+Tab reaches the header"
+    );
+    keys(cx, &fx, "enter");
+    assert!(found(cx, &fx, "side-Bookmarks-0").is_none(), "folded");
+    keys(cx, &fx, "enter");
+    assert!(found(cx, &fx, "side-Bookmarks-0").is_some(), "unfolded");
+    // A pointer press navigates and leaves the keyboard on the list.
+    run(cx, &fx, CommandId::GoUp);
+    with_window(cx, &fx, |w, cx| w.click("side-Bookmarks-1", cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root.join("Documents")));
+    let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    assert!(
+        with_window(cx, &fx, |w, cx| pane.read(cx).holds_focus(w, cx)),
+        "the press left the keyboard with the pane"
+    );
 }
 
 #[gpui_kit::test]
@@ -5345,6 +5464,47 @@ fn the_go_back_pill_takes_the_keyboard_as_a_button(cx: &mut TestAppContext) {
     assert_eq!(path(cx, &fx), s(&empty), "Space's press only arms it");
     space(cx, false);
     assert_eq!(path(cx, &fx), s(&fx.root), "its release goes back");
+}
+
+/// KIT-C1-R3: an empty folder has no row, so no row stop
+/// (`FileItem.svelte`'s roving `tabindex=0` lives on a row): Tab from the
+/// Go back pill moves on to the next control instead of landing on the
+/// list, and Shift+Tab comes back to the pill.
+#[gpui_kit::test]
+fn tab_from_the_go_back_pill_passes_the_empty_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Focus events reach an active window only, as a user's keys do.
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let empty = fx.root.join("empty");
+    fs::create_dir(&empty).unwrap();
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane()
+            .update(cx, |p, cx| p.navigate(&s(&empty), cx))
+    });
+    settle(cx, &fx);
+    cx.update_window(fx.handle, |_, w, cx| w.click("empty-state", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let pill_ring = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| {
+            w.within("go-back").try_find("button-focus-ring").is_some()
+        })
+        .unwrap()
+    };
+    let on_list = |cx: &mut TestAppContext| {
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        with_window(cx, &fx, |w, cx| {
+            pane.read(cx).focus_handle_ref().is_focused(w)
+        })
+    };
+    keys(cx, &fx, "shift-tab");
+    assert!(pill_ring(cx), "Shift+Tab from the list reaches the pill");
+    keys(cx, &fx, "tab");
+    assert!(!pill_ring(cx), "Tab leaves the pill");
+    assert!(!on_list(cx), "and passes the empty list: no row to stop on");
+    keys(cx, &fx, "shift-tab");
+    assert!(pill_ring(cx), "Shift+Tab comes back to the pill");
 }
 
 /// KIT-9: a toolbar button's tooltip is GTK's (the WebView's `title=`

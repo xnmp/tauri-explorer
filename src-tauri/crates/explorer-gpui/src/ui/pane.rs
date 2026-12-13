@@ -445,6 +445,9 @@ pub struct PaneView {
     /// again; manual wheel or pointer input, a view change and leaving the
     /// folder release it (`L:trace-virtual-viewport`).
     seen_viewport: Size<Pixels>,
+    /// The window's display scale as of the last frame (device px per
+    /// logical px), for bitmaps drawn at the display's density.
+    device_scale: f32,
     /// Where the entries were painted when a split was about to resize
     /// the pane, and the glide planned from it (`reflow`, RN-11).
     glide_from: Option<crate::domain::entry_reflow::Positions>,
@@ -782,6 +785,7 @@ impl PaneView {
             details_header_h: Rc::new(Cell::new(px(0.))),
             flow_scroll: ScrollHandle::new(),
             seen_viewport: size(px(800.), px(600.)),
+            device_scale: 1.0,
             glide_from: None,
             glide: None,
             reveal_owner: None,
@@ -5237,6 +5241,7 @@ impl PaneView {
     ) -> AnyElement {
         let origin = self.list_bounds.get().origin;
         self.list_bounds.set(Bounds { origin, size });
+        self.device_scale = window.scale_factor();
         if size != self.seen_viewport {
             self.seen_viewport = size;
             if self.reveal_owner.as_deref() == Some(self.state.path()) {

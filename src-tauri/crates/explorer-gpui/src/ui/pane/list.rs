@@ -90,56 +90,50 @@ impl PaneView {
     /// (`reflow`): design px within the list's viewport. `None` while open
     /// Folder Peek cards shape the flow (they opt out, as in the WebView).
     pub(super) fn list_places(&self, cx: &App) -> Option<crate::domain::entry_reflow::Positions> {
-        let zoom = self.zoom.max(0.01);
-        let slot = self.state.row_metrics.list_slot.max(1.0);
-        let creating = usize::from(self.is_creating());
-        let count = self.state.len() + creating;
-        let (width, height) = self.design_viewport();
-        let place = |at: usize, x: f32, y: f32| {
-            let pos = at.checked_sub(creating)?;
-            Some((self.state.path_at(pos), (x, y)))
-        };
         if !AppState::get(cx).settings.folder_peek {
-            // Row-major rows of `classic_columns` tracks.
-            let columns = self.classic_list_columns(cx).max(1);
-            let rows = count.div_ceil(columns);
-            let overflows = rows as f32 * slot > height - PADDING_Y;
-            let gutter = if overflows { self.gutter } else { 0.0 };
-            let track = crate::domain::tile_grid::track(
-                width - 2.0 * PADDING_X - gutter,
-                columns,
-                CLASSIC_GAP,
-            );
-            let offset = self.rows_scroll.0.borrow().base_handle.offset();
-            let scroll = -(offset.y.to_f64() as f32) / zoom;
-            let first = (scroll / slot).floor().max(0.0) as usize;
-            let last = ((scroll + height) / slot).ceil() as usize + 1;
-            return Some(
-                (first * columns..(last * columns).min(count))
-                    .filter_map(|at| {
-                        let (row, column) = ((at / columns) as f32, (at % columns) as f32);
-                        let x = PADDING_X + column * (track + CLASSIC_GAP);
-                        place(at, x, PADDING_Y + row * slot - scroll)
-                    })
-                    .collect(),
-            );
+            let grid = self.classic_grid(cx);
+            let gutter = if grid.overflows { self.gutter } else { 0.0 };
+            let row = self.design_viewport().0 - 2.0 * PADDING_X - gutter;
+            let track = crate::domain::tile_grid::track(row, grid.columns, CLASSIC_GAP);
+            let pitch = self.state.row_metrics.list_slot;
+            return Some(self.grid_places(
+                grid,
+                (PADDING_X, PADDING_Y),
+                (track + CLASSIC_GAP, pitch),
+            ));
         }
         if self.list_model().is_some() {
             return None;
         }
         // Column-major: `flow_rows` slots a column.
         let rows = self.flow_rows().max(1);
+        let creating = usize::from(self.is_creating());
+        let count = self.state.len() + creating;
         let (first, last) = self.visible_columns(count.div_ceil(rows));
-        let scroll_x = -(self.flow_scroll.offset().x.to_f64() as f32) / zoom;
+        let scroll_x = -(self.flow_scroll.offset().x.to_f64() as f32) / self.zoom.max(0.01);
         Some(
             (first * rows..(last * rows).min(count))
                 .filter_map(|at| {
-                    let (column, row) = ((at / rows) as f32, (at % rows) as f32);
-                    let x = PADDING_X + column * COLUMN_STRIDE - scroll_x;
-                    place(at, x, PADDING_Y + row * slot)
+                    let pos = at.checked_sub(creating)?;
+                    let (x, y) = self.flow_place(at / rows, at % rows);
+                    Some((self.state.path_at(pos), (x - scroll_x, y)))
                 })
                 .collect(),
         )
+    }
+
+    /// The List with Folder Peek off ([`super::reflow::Grid`]): rows of
+    /// `classic_columns` cells; the gutter while the rows overflow, from
+    /// the listing and the list's size (read from the extent the last
+    /// frame painted, a new folder's first frame kept the old folder's
+    /// gutter, USER-5).
+    fn classic_grid(&self, cx: &App) -> super::reflow::Grid {
+        let zoom = self.zoom.max(0.01);
+        let slot = (self.state.row_metrics.list_slot * zoom).round();
+        let height = f32::from(self.list_bounds.get().size.height) - (PADDING_Y * zoom).round();
+        self.grid(self.classic_list_columns(cx), |rows| {
+            rows as f32 * slot > height
+        })
     }
 
     /// The content offset of an open card.
@@ -465,19 +459,17 @@ impl PaneView {
     /// Peek off: rows of `columns` equal cells, filled left to right, read
     /// as a grid (`ListView.svelte`).
     fn render_list_classic(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
-        let columns = self.classic_list_columns(cx);
-        self.peek.classic_columns = Some(columns);
         // The create row takes the first cell (`NEW_FOLDER_SENTINEL`).
-        let creating = usize::from(self.is_creating());
-        let rows = (self.state.len() + creating).div_ceil(columns);
+        let super::reflow::Grid {
+            columns,
+            creating,
+            count,
+            rows,
+            overflows,
+        } = self.classic_grid(cx);
+        self.peek.classic_columns = Some(columns);
         let row_count = rows;
         let slot_h = self.state.row_metrics.list_slot;
-        // The scrollbar's gutter only while the rows overflow (`overflow:
-        // auto`), from the listing and the list's size: read from the
-        // extent the last frame painted, a new folder's first frame kept
-        // the old folder's gutter (USER-5).
-        let overflows = rows as f32 * f32::from(tk.px(slot_h))
-            > f32::from(self.list_bounds.get().size.height - tk.px(PADDING_Y));
         let list = uniform_list(
             "list-rows",
             rows,
@@ -488,7 +480,7 @@ impl PaneView {
                 range
                     .map(|r| {
                         let start = r * columns;
-                        let end = (start + columns).min(this.state.len() + creating);
+                        let end = (start + columns).min(count);
                         let cells = (start..start + columns).map(|at| {
                             let cell = div().flex_1().min_w_0();
                             let item = match at.checked_sub(creating) {
@@ -505,14 +497,11 @@ impl PaneView {
                                 None => Some(this.render_list_create_row(false, &tk, cx)),
                             };
                             // A split's glide (RN-11).
-                            let cell = match (&this.glide, at.checked_sub(creating)) {
-                                (Some(glide), Some(pos)) if at < end => super::reflow::glided(
-                                    cell,
-                                    glide.offset(&this.state.path_at(pos), moment),
-                                    tk.scale,
-                                ),
-                                _ => cell,
-                            };
+                            let cell = super::reflow::glided(
+                                cell,
+                                this.glide_offset(at, creating, moment),
+                                tk.scale,
+                            );
                             match item {
                                 Some(entry) => cell.child(entry),
                                 None => cell,
@@ -578,19 +567,10 @@ impl PaneView {
                     Some(pos) => self.list_entry(pos, 0, false, None, now, tk, cx)?,
                     None => self.render_list_create_row(true, tk, cx),
                 };
-                // A split's glide (RN-11): inside the slot, which is placed
-                // absolutely.
-                let item = match (&self.glide, at.checked_sub(creating)) {
-                    (Some(glide), Some(pos)) => super::reflow::glided(
-                        div().w_full().child(item),
-                        glide.offset(&self.state.path_at(pos), moment),
-                        tk.scale,
-                    )
-                    .into_any_element(),
-                    _ => item,
-                };
+                // A split's glide (RN-11) moves the slot.
+                let offset = self.glide_offset(at, creating, moment);
                 Some(
-                    self.slot(c, at - c * rows, tk)
+                    self.slot(c, at - c * rows, offset, tk)
                         .child(item)
                         .into_any_element(),
                 )
@@ -608,12 +588,24 @@ impl PaneView {
         (first, last)
     }
 
-    /// `.list-place`: a 260px slot at its column and row.
-    fn slot(&self, column: usize, row: usize, tk: &Tokens) -> Div {
+    /// Where the flow's slot at `column` and `row` sits (`.list-place`),
+    /// in design px within the flow.
+    fn flow_place(&self, column: usize, row: usize) -> (f32, f32) {
+        let slot = self.state.row_metrics.list_slot;
+        (
+            PADDING_X + column as f32 * COLUMN_STRIDE,
+            PADDING_Y + row as f32 * slot,
+        )
+    }
+
+    /// `.list-place`: a 260px slot at its column and row, drawn `offset`
+    /// from its place.
+    fn slot(&self, column: usize, row: usize, offset: (f32, f32), tk: &Tokens) -> Div {
+        let (x, y) = self.flow_place(column, row);
         div()
             .absolute()
-            .left(tk.px(PADDING_X + column as f32 * COLUMN_STRIDE))
-            .top(tk.px(PADDING_Y + row as f32 * self.state.row_metrics.list_slot))
+            .left(tk.px(x + offset.0))
+            .top(tk.px(y + offset.1))
             .w(tk.px(COLUMN_WIDTH))
     }
 
@@ -662,7 +654,7 @@ impl PaneView {
     ) -> Option<AnyElement> {
         let tree = self.state.tree()?;
         let item = &model.items[placement.index];
-        let slot = self.slot(placement.column, placement.row, tk);
+        let slot = self.slot(placement.column, placement.row, (0.0, 0.0), tk);
         match &item.kind {
             ItemKind::Create => Some(
                 slot.child(self.render_list_create_row(true, tk, cx))

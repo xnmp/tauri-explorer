@@ -379,7 +379,8 @@ impl PaneView {
                 .into_iter()
                 .map(|(i, b)| {
                     // The back pair (`.back-photo.left`, `.right`) turned.
-                    let tilt = (i > 0).then(|| folder_preview::Tilt::back(i, b, side));
+                    let density = folder_preview::tilt_density(self.device_scale * tk.scale);
+                    let tilt = (i > 0).then(|| folder_preview::Tilt::back(i, b, side, density));
                     (i, b, images[i].key(layout.tile, tilt))
                 })
                 .collect(),

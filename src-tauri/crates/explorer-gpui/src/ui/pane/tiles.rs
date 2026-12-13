@@ -246,37 +246,26 @@ impl PaneView {
             .set_offset(point(px(0.), px(-target.max(0.0) * zoom)));
     }
 
+    /// The plain grid ([`super::reflow::Grid`]).
+    fn tile_grid(&self) -> super::reflow::Grid {
+        self.grid(self.tile_columns(), |rows| self.grid_overflows(rows))
+    }
+
+    /// The plain grid's visible entries' places, for a split's glide
+    /// (`reflow`): design px within the list's viewport.
+    pub(super) fn tile_places(&self) -> crate::domain::entry_reflow::Positions {
+        let grid = self.tile_grid();
+        let layout = &self.state.tile_layout;
+        let stride = self.classic_tile_width(grid.overflows) + layout.gap;
+        self.grid_places(grid, (GRID_X, GRID_TOP), (stride, layout.row_pitch()))
+    }
+
     /// Whether the plain grid's `rows` overflow the list, so the
     /// scrollbar's gutter comes out of the row (`overflow: auto`). Worked
     /// out from the listing and the list's size, as the panels' model is:
     /// read from the extent the last frame painted, a new folder's first
     /// frame kept the old folder's gutter until something else redrew
     /// (USER-5).
-    /// The plain grid's visible entries' places, for a split's glide
-    /// (`reflow`): design px within the list's viewport.
-    pub(super) fn tile_places(&self) -> crate::domain::entry_reflow::Positions {
-        let columns = self.tile_columns().max(1);
-        let creating = usize::from(self.is_creating());
-        let count = self.state.len() + creating;
-        let rows = count.div_ceil(columns);
-        let layout = &self.state.tile_layout;
-        let pitch = layout.row_pitch().max(1.0);
-        let stride = self.classic_tile_width(self.grid_overflows(rows)) + layout.gap;
-        let zoom = self.zoom.max(0.01);
-        let offset = self.rows_scroll.0.borrow().base_handle.offset();
-        let scroll = -(offset.y.to_f64() as f32) / zoom;
-        let first = ((scroll - GRID_TOP) / pitch).floor().max(0.0) as usize;
-        let last = ((scroll + self.design_viewport().1) / pitch).ceil() as usize + 1;
-        (first * columns..(last * columns).min(count))
-            .filter_map(|at| {
-                let pos = at.checked_sub(creating)?;
-                let (row, column) = ((at / columns) as f32, (at % columns) as f32);
-                let place = (GRID_X + column * stride, GRID_TOP + row * pitch - scroll);
-                Some((self.state.path_at(pos), place))
-            })
-            .collect()
-    }
-
     fn grid_overflows(&self, rows: usize) -> bool {
         2.0 * GRID_TOP + rows as f32 * self.state.tile_layout.row_pitch() > self.design_viewport().1
     }
@@ -659,10 +648,13 @@ impl PaneView {
             }
         }
         self.tile_motion.forget_layout();
-        let columns = self.tile_columns();
-        let creating = usize::from(self.is_creating());
-        let rows = (self.state.len() + creating).div_ceil(columns);
-        let overflows = self.grid_overflows(rows);
+        let super::reflow::Grid {
+            columns,
+            creating,
+            count,
+            rows,
+            overflows,
+        } = self.tile_grid();
         let tile_width = self.classic_tile_width(overflows);
         let list = uniform_list(
             "tile-rows",
@@ -674,7 +666,7 @@ impl PaneView {
                 range
                     .map(|r| {
                         let start = r * columns;
-                        let end = (start + columns).min(this.state.len() + creating);
+                        let end = (start + columns).min(count);
                         // Rows `rowHeight` apart (`itemHeight=
                         // {layout.rowHeight}`), each on its own snapped
                         // edges (`item_pitch`, `row_edges`): a rounded
@@ -698,14 +690,11 @@ impl PaneView {
                                     None => Some(this.render_tile_create(&tk, cx)),
                                 };
                                 // A split's glide (RN-11).
-                                let cell = match (&this.glide, at.checked_sub(creating)) {
-                                    (Some(glide), Some(pos)) if at < end => super::reflow::glided(
-                                        cell,
-                                        glide.offset(&this.state.path_at(pos), moment),
-                                        tk.scale,
-                                    ),
-                                    _ => cell,
-                                };
+                                let cell = super::reflow::glided(
+                                    cell,
+                                    this.glide_offset(at, creating, moment),
+                                    tk.scale,
+                                );
                                 match tile {
                                     Some(tile) => cell.child(tile),
                                     None => cell,

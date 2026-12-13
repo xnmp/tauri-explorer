@@ -136,17 +136,28 @@ pub const BACK_TILT: [i8; 2] = [-6, 6];
 /// its 0.95 opacity are drawn into the bitmap ([`Tilt::render`]), which
 /// the tile paints upright over [`Tilt::extent`]. `side` is the photo's
 /// square in CSS px; `room` the bitmap pixels around the turned photo
-/// left for its shadow ([`Tilt::back`]).
+/// left for its shadow ([`Tilt::back`]); `density` the bitmap pixels per
+/// CSS px ([`tilt_density`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Tilt {
     /// Clockwise, as CSS `rotate()` turns.
     pub degrees: i8,
     pub side: u16,
     pub room: u16,
+    pub density: u8,
 }
 
-/// Bitmap pixels per CSS px of a tilted photo: sharp up to a 3x display.
-pub const TILT_SCALE: f32 = 3.0;
+/// The bitmap pixels per CSS px a turned photo is drawn at for a window
+/// painting `device_px` device pixels per CSS px (display scale times
+/// zoom): sharp on that display, up to 3x, past which the source
+/// thumbnail (made at twice the tile's size) holds no more detail.
+pub fn tilt_density(device_px: f32) -> u8 {
+    if device_px.is_finite() {
+        device_px.ceil().clamp(1.0, 3.0) as u8
+    } else {
+        1
+    }
+}
 const PHOTO_RADIUS: f32 = 2.0;
 const SHADOW_DY: f32 = 1.0;
 /// The shadow's 3px blur radius as a Gaussian's sigma (half of it).
@@ -158,22 +169,28 @@ impl Tilt {
     /// The back photo `i` (1 or 2) of a `size`-px preview turned, its
     /// shadow's room cut to what lies inside the preview: the WebView's
     /// shadow tail may paint a px past the tile, a bitmap may not.
-    pub fn back(i: usize, b: PhotoBox, size: f32) -> Tilt {
+    pub fn back(i: usize, b: PhotoBox, size: f32, density: u8) -> Tilt {
         let degrees = BACK_TILT[(i.max(1) - 1).min(1)];
         let a = (degrees as f32).to_radians();
-        let photo = b.side * TILT_SCALE;
+        let scale = density.max(1) as f32;
+        let photo = b.side * scale;
         let overhang = photo * (a.cos().abs() + a.sin().abs() - 1.0) / 2.0;
         let margin = [b.left, b.top, size - b.left - b.side, size - b.top - b.side]
             .into_iter()
             .fold(f32::MAX, f32::min);
-        // One px of slack for `canvas_px`'s rounding up.
-        let fits = margin * TILT_SCALE - overhang - 1.0;
-        let shadow = (SHADOW_DY + 3.0 * SHADOW_SIGMA) * TILT_SCALE;
+        // Half a px a side for `canvas_px`'s rounding up.
+        let fits = margin * scale - overhang - 0.5;
+        let shadow = (SHADOW_DY + 3.0 * SHADOW_SIGMA) * scale;
         Tilt {
             degrees,
             side: b.side as u16,
             room: fits.clamp(0.0, shadow) as u16,
+            density: density.max(1),
         }
+    }
+
+    fn scale(self) -> f32 {
+        self.density.max(1) as f32
     }
 
     fn radians(self) -> f32 {
@@ -182,7 +199,7 @@ impl Tilt {
 
     /// The photo's side in bitmap pixels.
     fn photo_px(self) -> f32 {
-        self.side as f32 * TILT_SCALE
+        self.side as f32 * self.scale()
     }
 
     /// The square bitmap's side: the turned photo's bounds and `room` for
@@ -196,7 +213,7 @@ impl Tilt {
     /// The bitmap's side in CSS px: the tile paints it this large, centred
     /// on the photo's box.
     pub fn extent(self) -> f32 {
-        self.canvas_px() as f32 / TILT_SCALE
+        self.canvas_px() as f32 / self.scale()
     }
 
     /// The turned photo from a `width` x `height` BGRA (straight alpha)
@@ -212,8 +229,8 @@ impl Tilt {
         let (side, a) = (self.photo_px(), self.radians());
         let (sin, cos) = a.sin_cos();
         let half = side / 2.0;
-        let radius = PHOTO_RADIUS * TILT_SCALE;
-        let (dy, sigma) = (SHADOW_DY * TILT_SCALE, SHADOW_SIGMA * TILT_SCALE);
+        let radius = PHOTO_RADIUS * self.scale();
+        let (dy, sigma) = (SHADOW_DY * self.scale(), SHADOW_SIGMA * self.scale());
         let crop = width.min(height) as f32;
         let (x0, y0) = ((width as f32 - crop) / 2.0, (height as f32 - crop) / 2.0);
         let centre = canvas as f32 / 2.0;
@@ -378,6 +395,7 @@ mod tests {
                 degrees,
                 side: 58,
                 room: 16,
+                density: 3,
             };
             let side = tilt.canvas_px();
             let bitmap = tilt.render(&source, 80, 60);
@@ -447,9 +465,9 @@ mod tests {
     /// keeps the room the preview has.
     #[test]
     fn a_back_photo_bitmap_stays_inside_its_preview_at_every_size() {
-        for size in (8..=512).map(|s| s as f32 / 2.0) {
+        for (size, density) in (32..=512).flat_map(|s| (1..=3).map(move |d| (s as f32 / 2.0, d))) {
             for (i, b) in photo_boxes(size, 3).into_iter().filter(|(i, _)| *i > 0) {
-                let tilt = Tilt::back(i, b, size);
+                let tilt = Tilt::back(i, b, size, density);
                 assert_eq!(tilt.degrees, BACK_TILT[i - 1]);
                 let (extent, c) = (tilt.extent(), b.side / 2.0);
                 let (x, y) = (b.left + c - extent / 2.0, b.top + c - extent / 2.0);
@@ -465,7 +483,28 @@ mod tests {
             }
         }
         let large = photo_boxes(96.0, 3)[0].1;
-        assert!(Tilt::back(1, large, 96.0).room >= 6, "a shadow at Large");
+        assert!(Tilt::back(1, large, 96.0, 3).room >= 6, "a shadow at Large");
+    }
+
+    /// The bitmap is drawn at the display's density, so a 1x display
+    /// does not hold nine bitmap pixels for each one it paints; past 3x
+    /// the source has no more detail. The painted extent stays the same.
+    #[test]
+    fn a_turned_photo_is_drawn_at_the_display_density() {
+        assert_eq!(tilt_density(1.0), 1);
+        assert_eq!(tilt_density(1.25), 2);
+        assert_eq!(tilt_density(2.0), 2);
+        assert_eq!(tilt_density(4.0), 3);
+        for odd in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(tilt_density(odd), 1, "{odd}");
+        }
+        let b = photo_boxes(96.0, 3)[0].1;
+        let (one, three) = (Tilt::back(1, b, 96.0, 1), Tilt::back(1, b, 96.0, 3));
+        assert!(
+            one.canvas_px() * 3 <= three.canvas_px() + 3,
+            "{one:?} {three:?}"
+        );
+        assert!((one.extent() - three.extent()).abs() < 1.5);
     }
 
     #[test]
@@ -474,6 +513,7 @@ mod tests {
             degrees: 6,
             side: 40,
             room: 16,
+            density: 3,
         };
         let side = tilt.canvas_px();
         for (bytes, w, h) in [(vec![], 0, 0), (vec![0u8; 10], 4, 4), (vec![], 8, 0)] {

@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use super::PaneView;
 use crate::domain::entry_reflow::{Glide, Positions};
+use std::time::Instant;
 
 use crate::domain::navigation::ViewMode;
 
@@ -58,6 +59,74 @@ impl PaneView {
         };
         if self.glide.is_some() {
             window.request_animation_frame();
+        }
+    }
+}
+
+/// A row-major grid as its renderer lays it out (the plain Tiles grid,
+/// the List with Folder Peek off), which the glide's places read too.
+#[derive(Clone, Copy)]
+pub(super) struct Grid {
+    pub columns: usize,
+    /// 1 while the create row takes the first cell, else 0.
+    pub creating: usize,
+    /// Cells, the create row's included.
+    pub count: usize,
+    pub rows: usize,
+    /// Whether the rows overflow the list, so the scrollbar's gutter
+    /// comes out of them (`overflow: auto`).
+    pub overflows: bool,
+}
+
+impl PaneView {
+    /// [`Grid`] of this listing in `columns`, `overflows` telling from a
+    /// row count whether it overflows.
+    pub(super) fn grid(&self, columns: usize, overflows: impl FnOnce(usize) -> bool) -> Grid {
+        let columns = columns.max(1);
+        let creating = usize::from(self.is_creating());
+        let count = self.state.len() + creating;
+        let rows = count.div_ceil(columns);
+        Grid {
+            columns,
+            creating,
+            count,
+            rows,
+            overflows: overflows(rows),
+        }
+    }
+
+    /// The places of `grid`'s entries in the rows the viewport shows:
+    /// tracks `stride` apart from `left`, rows `pitch` apart from `top`,
+    /// less the rows' scroll.
+    pub(super) fn grid_places(
+        &self,
+        grid: Grid,
+        (left, top): (f32, f32),
+        (stride, pitch): (f32, f32),
+    ) -> Positions {
+        let offset = self.rows_scroll.0.borrow().base_handle.offset();
+        let scroll = -(offset.y.to_f64() as f32) / self.zoom.max(0.01);
+        let pitch = pitch.max(1.0);
+        let first = ((scroll - top) / pitch).floor().max(0.0) as usize;
+        let last = ((scroll + self.design_viewport().1) / pitch).ceil() as usize + 1;
+        (first * grid.columns..(last * grid.columns).min(grid.count))
+            .filter_map(|at| {
+                let pos = at.checked_sub(grid.creating)?;
+                let (row, column) = ((at / grid.columns) as f32, (at % grid.columns) as f32);
+                let place = (left + column * stride, top + row * pitch - scroll);
+                Some((self.state.path_at(pos), place))
+            })
+            .collect()
+    }
+
+    /// How far the cell at `at` (after `creating` create rows) is drawn
+    /// from its place at `now` by a split's glide.
+    pub(super) fn glide_offset(&self, at: usize, creating: usize, now: Instant) -> (f32, f32) {
+        match (&self.glide, at.checked_sub(creating)) {
+            (Some(glide), Some(pos)) if pos < self.state.len() => {
+                glide.offset(&self.state.path_at(pos), now)
+            }
+            _ => (0.0, 0.0),
         }
     }
 }

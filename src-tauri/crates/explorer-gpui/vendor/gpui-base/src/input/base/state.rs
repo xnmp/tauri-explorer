@@ -983,8 +983,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// the wrap width, as CSS's `white-space: pre-wrap` (a `<textarea>`'s)
     /// hangs them, instead of counting toward it: a space typed after a word
     /// that fills its row neither takes the word down nor starts the next
-    /// row. Off by default: other text wraps as upstream. Lines carrying
-    /// inline elements keep upstream's wrapper.
+    /// row. On for every `TextareaState` (`new`), off for other inputs,
+    /// which wrap as upstream. Lines carrying inline elements keep
+    /// upstream's wrapper.
     pub fn set_hanging_spaces(&mut self, hang: bool, cx: &mut Context<Self>) {
         if self.hang_spaces != hang {
             self.hang_spaces = hang;
@@ -14236,8 +14237,13 @@ impl InputBaseState<crate::input::TextareaMode> {
     ///
     /// Being multi-line is carried by the mode, not by the layout, so the
     /// default plain-text layout needs no adjustment here.
+    ///
+    /// explorer-gpui patch: it hangs its spaces ([`Self::set_hanging_spaces`]),
+    /// as every `<textarea>` does (the UA's `white-space: pre-wrap`).
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new_in_mode(window, cx)
+        let mut state = Self::new_in_mode(window, cx);
+        state.set_hanging_spaces(true, cx);
+        state
     }
 
     pub fn set_auto_grow(&mut self, min_rows: usize, max_rows: usize, cx: &mut Context<Self>) {

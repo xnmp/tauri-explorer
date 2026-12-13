@@ -2528,6 +2528,7 @@ dependencies = [
  "anyhow",
  "anyrender",
  "anyrender_vello_cpu",
+ "ashpd",
  "base64 0.23.1",
  "blitz-dom",
  "blitz-html",

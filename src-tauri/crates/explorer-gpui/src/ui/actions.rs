@@ -112,10 +112,22 @@ pub fn context(id: CommandId) -> &'static str {
     }
 }
 
-/// The bindings for `overrides` (defaults where there is none).
+/// The bindings for `overrides` (defaults where there is none), each on
+/// every spelling the WebView fires it on (`keybindings::variants`): the
+/// twins first, so GPUI's later-wins order keeps a binding's own keys.
 pub fn bindings(overrides: &Overrides, cx: &App) -> Vec<KeyBinding> {
-    keybindings::bindings(overrides)
+    let primary = keybindings::bindings(overrides);
+    let twins: Vec<(CommandId, String)> = primary
+        .iter()
+        .flat_map(|(id, keys)| {
+            let mut all = keybindings::variants(keys);
+            all.pop();
+            all.into_iter().map(|k| (*id, k))
+        })
+        .collect();
+    twins
         .into_iter()
+        .chain(primary)
         .filter_map(|(id, keys)| {
             let scope = scope(id, &keys);
             let predicate = KeyBindingContextPredicate::parse(&scope).ok()?;

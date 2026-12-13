@@ -134,6 +134,88 @@ pub fn paint(t: &crate::domain::theme::ThemeTokens) -> Paint {
     }
 }
 
+/// A range's rail, its accent fill to the thumb's centre, and the thumb,
+/// as WebKitGTK paints `<input type=range>` (`range_look`): the rail spans
+/// the whole range (PIX-2 q) and the thumb travels a box one thumb
+/// shorter, so it sits whole inside at both ends. `upright` is the video
+/// volume's range turned -90° (`rotate(-90deg)`): it runs bottom to top.
+/// `fraction` is 0..1 along it, `unit` the zoom (lengths in whole device
+/// pixels); `thumb_id` names the thumb.
+pub fn range_parts(
+    fraction: f32,
+    upright: bool,
+    unit: f32,
+    t: &crate::domain::theme::ThemeTokens,
+    thumb_id: &'static str,
+) -> [AnyElement; 2] {
+    let fraction = if fraction.is_finite() {
+        fraction.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let look = range_look(t.dark);
+    let p = paint(t);
+    let (rail, fill) = (hsla(p.track), hsla(p.fill));
+    // Whole device pixels, as the native painter draws them.
+    let u = |v: f32| px((v * unit).round());
+    let (thumb, thick) = (u(RANGE_THUMB), u(look.track));
+    let track = canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            // The fill runs to the thumb's centre, which travels a range
+            // one thumb shorter.
+            let (rail_box, fill_box) = if upright {
+                let x = b.origin.x + (b.size.width - thick) / 2.0;
+                let filled = thumb / 2.0 + (b.size.height - thumb).max(px(0.)) * fraction;
+                (
+                    Bounds::new(point(x, b.origin.y), size(thick, b.size.height)),
+                    Bounds::new(point(x, b.bottom() - filled), size(thick, filled)),
+                )
+            } else {
+                let y = b.origin.y + (b.size.height - thick) / 2.0;
+                let filled = thumb / 2.0 + (b.size.width - thumb).max(px(0.)) * fraction;
+                (
+                    Bounds::new(point(b.origin.x, y), size(b.size.width, thick)),
+                    Bounds::new(point(b.origin.x, y), size(filled, thick)),
+                )
+            };
+            window.paint_quad(gpui_kit::fill(rail_box, rail).corner_radii(thick / 2.0));
+            window.paint_quad(gpui_kit::fill(fill_box, fill).corner_radii(thick / 2.0));
+        },
+    )
+    .absolute()
+    .size_full()
+    .into_any_element();
+    let knob = div()
+        .id(thumb_id)
+        .test_support()
+        .absolute()
+        .size(thumb)
+        .rounded_full()
+        .bg(hsla(p.thumb))
+        .border(u(look.thumb_border))
+        .border_color(hsla(p.thumb_stroke))
+        .map(|d| {
+            if upright {
+                d.left_0().top(relative(1.0 - fraction))
+            } else {
+                d.top_0().left(relative(fraction))
+            }
+        });
+    let travel = div()
+        .absolute()
+        .map(|d| {
+            if upright {
+                d.left_0().right_0().top_0().bottom(thumb)
+            } else {
+                d.top_0().bottom_0().left_0().right(thumb)
+            }
+        })
+        .child(knob)
+        .into_any_element();
+    [track, travel]
+}
+
 /// One range input: its value and the focus it takes.
 pub struct SliderState {
     range: Range,
@@ -204,41 +286,6 @@ impl Render for SliderState {
         let fraction = self.range.fraction(self.value);
         let ring = crate::ui::pane::FocusRing::focus_visible(&self.focus, window, cx);
         let scale = tk.scale;
-        let thumb = tk.px(RANGE_THUMB);
-        let thick = tk.px(range_look(tk.t.dark).track);
-        let (rail, fill) = (hsla(p.track), hsla(p.fill));
-        let track = canvas(
-            |_, _, _| {},
-            move |b, _, window, _| {
-                // WebKit's track spans the whole range (PIX-2 q); the fill
-                // runs to the thumb's centre, which travels a range one
-                // thumb shorter.
-                let y = b.origin.y + (b.size.height - thick) / 2.0;
-                let travel = (b.size.width - thumb).max(px(0.));
-                let rail_box = Bounds::new(point(b.origin.x, y), size(b.size.width, thick));
-                let fill_box = Bounds::new(
-                    point(b.origin.x, y),
-                    size(thumb / 2.0 + travel * fraction, thick),
-                );
-                window.paint_quad(gpui_kit::fill(rail_box, rail).corner_radii(thick / 2.0));
-                window.paint_quad(gpui_kit::fill(fill_box, fill).corner_radii(thick / 2.0));
-            },
-        )
-        .absolute()
-        .size_full();
-        // The thumb travels a box one thumb shorter than the range, so it
-        // sits whole inside at both ends.
-        let knob = div()
-            .id("slider-thumb")
-            .test_support()
-            .absolute()
-            .top_0()
-            .left(relative(fraction))
-            .size(thumb)
-            .rounded_full()
-            .bg(hsla(p.thumb))
-            .border(tk.px(range_look(tk.t.dark).thumb_border))
-            .border_color(hsla(p.thumb_stroke));
         let bounds = self.bounds.clone();
         let dragging = self.dragging;
         let me = cx.entity().downgrade();
@@ -252,16 +299,7 @@ impl Render for SliderState {
             .h(tk.px(HEIGHT))
             .cursor_pointer()
             .on_prepaint(move |b, _, _| bounds.set(Some(b)))
-            .child(track)
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .bottom_0()
-                    .left_0()
-                    .right(thumb)
-                    .child(knob),
-            )
+            .children(range_parts(fraction, false, scale, &tk.t, "slider-thumb"))
             .when(ring, |d| {
                 d.child(
                     div()

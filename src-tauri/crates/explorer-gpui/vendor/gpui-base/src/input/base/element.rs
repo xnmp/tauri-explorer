@@ -1549,10 +1549,27 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             bounds.size.width,
             last_layout.text_align,
         );
+        // explorer-gpui patch: a caret after spaces hanging past a full row
+        // stays at the edge of the width its rows wrap in (WebKit and
+        // Chromium clamp a `<textarea>`'s to its content box), not past it
+        // where the field clips it out of sight.
+        let edge = match (state.hang_spaces, last_layout.wrap_width) {
+            (true, Some(wrap)) => {
+                let spare = (last_layout.content_width - wrap).max(px(0.));
+                let shift = match state.row_align.unwrap_or(last_layout.text_align) {
+                    TextAlign::Left => px(0.),
+                    TextAlign::Center => spare / 2.,
+                    TextAlign::Right => spare,
+                };
+                Some(bounds.left() + last_layout.text_origin_x + shift + wrap)
+            }
+            _ if last_layout.text_align == TextAlign::Right => Some(bounds.right()),
+            _ => None,
+        };
         for info in &mut cursor_infos {
             info.bounds.origin.x += scroll_offset.x;
-            if last_layout.text_align == TextAlign::Right {
-                info.bounds.origin.x = info.bounds.origin.x.min(bounds.right() - CURSOR_WIDTH);
+            if let Some(edge) = edge {
+                info.bounds.origin.x = info.bounds.origin.x.min(edge - CURSOR_WIDTH);
             }
         }
 

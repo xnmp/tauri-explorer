@@ -133,11 +133,17 @@ pub enum Wheel {
     Nothing,
 }
 
+/// xterm.js's `fastScrollSensitivity` default: Alt scrolls five times as far.
+pub const FAST_SCROLL: i32 = 5;
+
 /// The wheel (xterm.js's `wheel` listeners): reported while the
 /// application tracks the mouse, one arrow key per wheel event while the
-/// buffer has no scrollback (the alternate screen), else the scrollback.
-/// With Shift held `consumeWheelEvent` takes no lines, so neither a report
-/// nor an arrow is sent.
+/// buffer has no scrollback (the alternate screen), else the scrollback,
+/// Alt scrolling it [`FAST_SCROLL`] times as far. With Shift held
+/// `consumeWheelEvent` takes no lines, so neither a report nor an arrow is
+/// sent. Shift+wheel reaches here sideways (no `lines`) off macOS, as the
+/// browser turns it for VS Code's `ScrollableElement`: GPUI's Linux and
+/// Windows platforms turn it, and macOS turns a mouse's itself.
 pub fn wheel(modes: &MouseModes, lines: i32, mods: Mods, col: usize, row: usize) -> Wheel {
     if lines == 0 {
         return Wheel::Nothing;
@@ -162,7 +168,7 @@ pub fn wheel(modes: &MouseModes, lines: i32, mods: Mods, col: usize, row: usize)
         };
         return Wheel::Send(arrow.to_vec());
     }
-    Wheel::Scroll(lines)
+    Wheel::Scroll(if mods.alt { lines * FAST_SCROLL } else { lines })
 }
 
 #[cfg(test)]
@@ -357,5 +363,18 @@ mod tests {
             ..tracked
         };
         assert_eq!(wheel(&tracked_main, 1, shift, 1, 1), Wheel::Nothing);
+    }
+
+    /// TM review round 2, item 5: the scrollback's wheel is VS Code's
+    /// `ScrollableElement` in xterm.js 6, where Alt scrolls
+    /// `fastScrollSensitivity` (5) times as far, up and down, and Ctrl as
+    /// usual.
+    #[test]
+    fn alt_wheel_scrolls_five_times_as_far() {
+        let main = MouseModes::default();
+        let (alt, ctrl) = (Mods { alt: true, ..NONE }, Mods { ctrl: true, ..NONE });
+        assert_eq!(wheel(&main, 2, alt, 0, 0), Wheel::Scroll(10));
+        assert_eq!(wheel(&main, -1, alt, 0, 0), Wheel::Scroll(-5));
+        assert_eq!(wheel(&main, 2, ctrl, 0, 0), Wheel::Scroll(2));
     }
 }

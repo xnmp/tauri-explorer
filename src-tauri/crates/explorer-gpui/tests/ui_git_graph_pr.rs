@@ -197,6 +197,18 @@ fn the_pr_description_grip_drags_its_height(cx: &mut TestAppContext) {
     );
 }
 
+/// TXT-R6: the PR description is a `<textarea rows="4">`, so the spaces
+/// that end its rows hang (`white-space: pre-wrap`).
+#[gpui_kit::test]
+fn the_pr_descriptions_spaces_hang_as_a_textareas(cx: &mut TestAppContext) {
+    let t = prs(cx, FakeGitHub::with_prs(default_prs()));
+    let fx = &t.fx;
+    create_from_chip(cx, fx, "release");
+    let g = graph(cx, fx);
+    let (_, body) = g.read_with(cx, |g, _| g.pr_dialog_inputs().expect("dialog open"));
+    common::textarea::assert_spaces_hang(cx, fx.handle, &body, "the PR description");
+}
+
 #[gpui_kit::test]
 fn the_pr_description_takes_lines_and_enter_in_a_field_submits(cx: &mut TestAppContext) {
     let t = prs(cx, FakeGitHub::with_prs(default_prs()));

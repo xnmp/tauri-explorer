@@ -99,6 +99,14 @@ pub fn top_paint(quads: &[Quad], scale: f32, p: Point<f32>) -> Option<Paint> {
     quads.iter().rev().find_map(|q| paint_at(q, scale, p))
 }
 
+/// A painted primitive's bounds in window px.
+pub fn f32_bounds_scaled(b: Bounds<ScaledPixels>, scale: f32) -> Bounds<f32> {
+    Bounds::new(
+        point(b.origin.x.0 / scale, b.origin.y.0 / scale),
+        size(b.size.width.0 / scale, b.size.height.0 / scale),
+    )
+}
+
 pub fn f32_bounds(b: Bounds<Pixels>) -> Bounds<f32> {
     Bounds::new(
         point(f32::from(b.origin.x), f32::from(b.origin.y)),

@@ -1577,7 +1577,7 @@ pub fn shortcut_label(keystrokes: &str) -> String {
         .map(|stroke| {
             let (mods, key) = match stroke.rsplit_once('+') {
                 // "Ctrl++" is the plus key itself.
-                Some((m, "")) => (Some(m), "+"),
+                Some((m, "")) => (Some(m.strip_suffix('+').unwrap_or(m)), "+"),
                 Some((m, k)) => (Some(m), k),
                 None => (None, stroke),
             };
@@ -1619,7 +1619,11 @@ fn display_key(key: &str) -> String {
         k if k.len() > 1 && k.starts_with('f') && k[1..].chars().all(|c| c.is_ascii_digit()) => {
             k.to_uppercase()
         }
-        k => k.to_uppercase(),
+        // The keypad's operators read as their characters.
+        k => crate::domain::keybindings::KEYPAD
+            .iter()
+            .find(|(n, _)| *n == k)
+            .map_or_else(|| k.to_uppercase(), |(_, c)| c.to_string()),
     }
 }
 
@@ -1765,7 +1769,10 @@ pub fn search_scored(
     frecency: impl Fn(Hit) -> Option<crate::domain::frecency::Standing>,
 ) -> Vec<(Hit, Score)> {
     use crate::domain::frecency::{command_points, empty_query_points};
-    let q = query.trim().to_lowercase();
+    // `query.toLowerCase()`, untrimmed: a space is part of the label
+    // substring and prefix test (`scoreCommand`), so "rename " scores as
+    // the WebView scores it (PQO-R5); only the tokens ignore spaces.
+    let q = query.to_lowercase();
     let candidates: Vec<(Hit, String, &str, String, &[&str])> = COMMANDS
         .iter()
         .filter(|c| listed_in_palette(c.id) && available(c.id))
@@ -1792,7 +1799,7 @@ pub fn search_scored(
             )
         }))
         .collect();
-    if q.is_empty() {
+    if q.trim().is_empty() {
         let (mut ranked, mut rest) = (Vec::new(), Vec::new());
         for (hit, ..) in candidates {
             match frecency(hit) {
@@ -2126,6 +2133,27 @@ mod tests {
             frecency: 30,
         };
         assert_eq!(both.debug_lines(), ["130", "fuzzy:100", "frec:30"]);
+    }
+
+    /// PQO-R5: the WebView scores `query.toLowerCase()` untrimmed. A space
+    /// at either end drops the label substring and prefix bonuses (+100,
+    /// +150 together) while the tokens ignore it, so "rename " ranks as it
+    /// does there; a query of spaces lists as an empty one.
+    #[test]
+    fn a_space_at_the_querys_end_scores_as_the_webview_scores_it() {
+        let none = |_| None;
+        let total = |q: &str| {
+            search_scored(q, |_| true, none, &[], |_| None)
+                .into_iter()
+                .find(|(hit, _)| *hit == Hit::Command(CommandId::Rename))
+                .map(|(_, s)| s.total)
+        };
+        let plain = total("rename").expect("Rename matches");
+        assert_eq!(total("rename "), Some(plain - 150));
+        assert_eq!(total(" rename"), Some(plain - 150));
+        assert_eq!(total("ren ame"), total("ren ame "));
+        let spaces = search_scored("   ", |_| true, none, &[], |_| None);
+        assert_eq!(spaces, search_scored("", |_| true, none, &[], |_| None));
     }
 
     /// PQO-R1, `CommandPalette.svelte:52-86`: an empty query lists the

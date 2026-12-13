@@ -777,7 +777,7 @@ fn a_toggle_whose_title_changes_on_its_press_stays_held(cx: &mut TestAppContext)
     };
     hover(cx, &fx, toggle.center());
     wait(cx);
-    assert_eq!(texts_in(cx, &fx, "tooltip"), ["Switch to tree view"]);
+    assert_eq!(texts_in(cx, &fx, "tooltip-label"), ["Switch to tree view"]);
     click(cx, &fx, "scm-view-toggle");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(100));
@@ -785,14 +785,14 @@ fn a_toggle_whose_title_changes_on_its_press_stays_held(cx: &mut TestAppContext)
     hover(cx, &fx, toggle.center() + gpui_kit::point(px(1.), px(0.)));
     wait(cx);
     assert!(
-        texts_in(cx, &fx, "tooltip").is_empty(),
+        texts_in(cx, &fx, "tooltip-label").is_empty(),
         "held until the pointer leaves"
     );
     // It leaves and comes back: the new title shows.
     hover(cx, &fx, toggle.center() + gpui_kit::point(px(0.), px(200.)));
     hover(cx, &fx, toggle.center());
     wait(cx);
-    assert_eq!(texts_in(cx, &fx, "tooltip"), ["Switch to flat list"]);
+    assert_eq!(texts_in(cx, &fx, "tooltip-label"), ["Switch to flat list"]);
 }
 
 /// TXT-R3: the filter's and the commit message's placeholders take their
@@ -820,6 +820,15 @@ fn the_filter_and_message_placeholders_take_their_css_colour(cx: &mut TestAppCon
         assert_eq!(filter, tertiary, "{theme}: the filter");
         assert_eq!(message, tertiary, "{theme}: the commit message");
     }
+}
+
+/// TXT-R6: the commit message is a `<textarea>` (`ScmCommitPanel.svelte`),
+/// so the spaces that end its rows hang (`white-space: pre-wrap`).
+#[gpui_kit::test]
+fn the_commit_messages_spaces_hang_as_a_textareas(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let input = panel(cx, &fx).read_with(cx, |p, _| p.message_input().clone());
+    common::textarea::assert_spaces_hang(cx, fx.handle, &input, "the SCM message");
 }
 
 /// `DLGPOS-R1`: the panel's ground is `ScmPanel.svelte:58`'s `background:

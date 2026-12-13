@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 use crate::domain::commands::{display_shortcut, shortcut_label, spec, CommandId};
 use crate::domain::keybindings::{
-    self, assign, conflicted, conflicts, editor_groups, is_custom, reset, stroke_string, Captured,
+    self, assign, conflicted, conflicts, editor_groups, is_custom, recorded, reset, Captured,
     Conflict, EditorLine, Overrides, RecordMode, Recording,
 };
 use crate::domain::row_window::Rows;
@@ -195,8 +195,7 @@ impl KeybindingsView {
             self.cancel(cx);
             return;
         }
-        let Some(stroke) = stroke_string(m.control, m.alt, m.shift, m.platform, &keystroke.key)
-        else {
+        let Some(stroke) = recorded(m.control, m.alt, m.shift, m.platform, &keystroke.key) else {
             return;
         };
         // A key after a reported conflict tries again for the same command.

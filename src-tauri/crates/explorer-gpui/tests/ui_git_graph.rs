@@ -1766,6 +1766,25 @@ fn long_file_names_stay_single_line_at_wide_and_narrow_windows(cx: &mut TestAppC
     }
 }
 
+/// TXT-R6: the inline commit box is a `<textarea rows="2">`
+/// (`GitGraphCommitDetail.svelte`), so the spaces that end its rows hang
+/// (`white-space: pre-wrap`).
+#[gpui_kit::test]
+fn the_commit_boxs_spaces_hang_as_a_textareas(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    fs::write(fx.root.join("a.txt"), "a\nmodified\n").unwrap();
+    repo_changed(cx, &fx);
+    click(
+        cx,
+        &fx,
+        &row(explorer_gpui::domain::git_graph::UNCOMMITTED_OID),
+    );
+    let input = graph(cx, &fx)
+        .read_with(cx, |g, _| g.commit_message_input())
+        .expect("commit textarea");
+    common::textarea::assert_spaces_hang(cx, fx.handle, &input, "the commit box");
+}
+
 #[gpui_kit::test]
 fn inline_commit_panel_stages_and_commits_from_uncommitted_row(cx: &mut TestAppContext) {
     let (fx, _) = shown(cx);
@@ -3501,10 +3520,13 @@ fn inline_commit_panel_follows_the_webview_css(cx: &mut TestAppContext) {
     assert!((grown.size.height - px(88.)).abs() < px(1.), "{grown:?}");
     let a_after = bounds_of(cx, &fx, "graph-file-a.txt");
     assert!(a_after.top() >= a.top(), "the files keep their place");
+    // TXT-R4: WebKit keeps a dragged textarea at least as tall as it was
+    // when first dragged (`minimumSizeForResizing`): its `rows="2"` 48px,
+    // above the 44px `min-height`; WebView2's Chromium stops at that.
     drag_y(cx, &fx, "graph-commit-grip", -300.);
     assert_eq!(
         g.read_with(cx, |g, _| g.commit_box_height()),
-        44.,
+        if cfg!(windows) { 44. } else { 48. },
         "clamped"
     );
 

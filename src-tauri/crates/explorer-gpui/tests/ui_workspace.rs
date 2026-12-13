@@ -6398,7 +6398,7 @@ fn a_toolbar_tooltip_is_gtks_after_its_delay_and_hides_on_leave_and_press(cx: &m
     settle(cx, &fx);
     let tip = shown(cx).expect("shown after 500ms");
     let want = cx.read(|cx| ui::workspace::nav_tooltip(cx, CommandId::GoUp));
-    assert_eq!(texts_in(cx, &fx, "tooltip"), [want]);
+    assert_eq!(texts_in(cx, &fx, "tooltip-label"), [want]);
     let up = find_bounds(cx, &fx, "up");
     assert!(
         tip.top() >= up.center().y + px(LOOK.below),
@@ -6430,6 +6430,44 @@ fn a_toolbar_tooltip_is_gtks_after_its_delay_and_hides_on_leave_and_press(cx: &m
     vcx.simulate_mouse_down(at, gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
     settle(cx, &fx);
     assert!(shown(cx).is_none(), "a press hides it");
+}
+
+/// KIT-B-R2: GTK's `tooltip * { text-shadow: 0 1px black }`: the white
+/// label has a black copy of itself 1px lower, painted beneath it, wrapped
+/// the same way.
+#[gpui_kit::test]
+fn a_tooltips_label_casts_gtks_black_shadow_one_pixel_down(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::theme::hsla;
+    use explorer_gpui::ui::tooltip::LOOK;
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, cx| w.hover("up", cx))
+        .unwrap();
+    settle(cx, &fx);
+    cx.executor().advance_clock(Duration::from_millis(600));
+    settle(cx, &fx);
+    assert!(found(cx, &fx, "tooltip").is_some(), "shown");
+    let want = ElementId::from(SharedString::from("tooltip"));
+    let painted = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.path().contains(&want))
+            .map(|t| (t.text().to_string(), t.color(), t.bounds()))
+            .collect::<Vec<_>>()
+    });
+    let [(shadow, dark, below), (label, light, at)] = painted.as_slice() else {
+        panic!("the shadow, then the label over it: {painted:?}");
+    };
+    assert_eq!(shadow, label);
+    assert!(
+        common::paint::same(*dark, gpui_kit::black()),
+        "black: {dark:?}"
+    );
+    assert!(common::paint::same(*light, hsla(LOOK.text)));
+    assert_eq!(below.origin, at.origin + point(px(0.), px(1.)), "1px down");
+    assert_eq!(
+        below.size, at.size,
+        "wrapped as the label: {below:?} {at:?}"
+    );
 }
 
 /// PIX-2(o): GTK centres its tooltip under the cursor's box (the WebView's
@@ -6639,7 +6677,7 @@ fn a_press_on_what_covers_a_target_does_not_hold_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_open_menus_own_rows_keep_their_tooltips(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    let shown = |cx: &mut TestAppContext| texts_in(cx, &fx, "tooltip");
+    let shown = |cx: &mut TestAppContext| texts_in(cx, &fx, "tooltip-label");
     let wait = |cx: &mut TestAppContext| {
         cx.executor().advance_clock(Duration::from_millis(600));
         settle(cx, &fx);
@@ -6679,7 +6717,7 @@ fn a_press_holds_its_target_not_every_target_with_its_text(cx: &mut TestAppConte
             .update(cx, |p, cx| p.navigate(&s(&fx.root), cx))
     });
     settle(cx, &fx);
-    let shown = |cx: &mut TestAppContext| texts_in(cx, &fx, "tooltip");
+    let shown = |cx: &mut TestAppContext| texts_in(cx, &fx, "tooltip-label");
     let wait = |cx: &mut TestAppContext| {
         cx.executor().advance_clock(Duration::from_millis(600));
         settle(cx, &fx);

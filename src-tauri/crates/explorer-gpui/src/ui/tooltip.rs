@@ -21,9 +21,10 @@
 //! [`Look::below`] under the pointer, or above the box when it does not fit
 //! below, and inside the window (GTK's popup can leave it).
 //!
-//! Not drawn: `text-shadow: 0 1px black` (GPUI has no text shadow) and the
-//! GTK font family (the shell's UI face instead). The tooltip is
-//! the toolkit's, so the app's zoom does not scale it. The kit's tooltip
+//! KIT-B-R2: the label's `text-shadow: 0 1px black` is a black copy of it
+//! 1px lower, under it (GPUI has no text shadow; GTK's has no blur), and
+//! it is in GTK's font family ([`GtkFamily`]). The tooltip is the
+//! toolkit's, so the app's zoom does not scale it. The kit's tooltip
 //! (a popover bubble with a ring and shadow) appears nowhere.
 //!
 //! GTK's showing rules, which GPUI's machinery lacks (KIT-B-R11): a press
@@ -58,6 +59,8 @@ use std::rc::Rc;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::*;
 
+#[cfg(target_os = "linux")]
+use crate::domain::gtk_font;
 use crate::domain::theme::Rgba;
 use crate::ui::theme::hsla;
 
@@ -368,7 +371,7 @@ impl Drop for MenuGuard {
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let l = LOOK;
         let text = self.text.clone();
         // The cursor's box, `below` round the pointer: the tooltip hangs
@@ -391,14 +394,93 @@ impl Render for Tooltip {
                     .bg(hsla(l.fill))
                     .border_1()
                     .border_color(hsla(l.stroke))
-                    .font_family(crate::ui::theme::UI_FONT)
                     .text_size(px(l.font))
                     // GTK's own tooltip, not page text: no tracking.
                     .letter_spacing(px(0.))
                     .line_height(relative(crate::ui::field::NORMAL_LINE))
                     .font_weight(FontWeight::NORMAL)
-                    .text_color(hsla(l.text))
-                    .child(text.clone().test_text(text)),
+                    .font_family(gtk_family(cx))
+                    .child(
+                        div()
+                            .relative()
+                            .child(
+                                div()
+                                    .id("tooltip-shadow")
+                                    .absolute()
+                                    .top(px(1.))
+                                    .left_0()
+                                    .right_0()
+                                    .text_color(hsla(SHADOW))
+                                    .child(text.clone().test_text(text.clone())),
+                            )
+                            .child(
+                                div()
+                                    .id("tooltip-label")
+                                    .relative()
+                                    .text_color(hsla(l.text))
+                                    .child(text.clone().test_text(text)),
+                            ),
+                    ),
             )
     }
+}
+
+/// `tooltip * { text-shadow: 0 1px black }`.
+const SHADOW: Rgba = Rgba(0, 0, 0, 255);
+
+/// GTK's interface font family, which its tooltip label is in, once
+/// [`resolve_gtk_family`] has found it; the shell's UI face until then, and
+/// wherever none is set (tests, macOS, Windows).
+pub struct GtkFamily(pub SharedString);
+
+impl Global for GtkFamily {}
+
+fn gtk_family(cx: &App) -> SharedString {
+    cx.try_global::<GtkFamily>()
+        .map_or_else(|| crate::ui::theme::UI_FONT.into(), |f| f.0.clone())
+}
+
+/// Reads `gtk-font-name` off the UI thread at startup, as GTK 3 reads it:
+/// the desktop portal's `org.gnome.desktop.interface font-name` (GSettings,
+/// as GPUI reads the cursor theme), else `gtk-3.0/settings.ini`. The
+/// family is kept when the text system has it ([`gtk_font::family`]); a
+/// desktop with neither source, or an alias such as GTK's default `Sans`,
+/// keeps the UI face.
+pub fn resolve_gtk_family(cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    {
+        let read = cx.background_executor().spawn(async {
+            let portal = async {
+                let settings = ashpd::desktop::settings::Settings::new().await.ok()?;
+                settings
+                    .read::<String>("org.gnome.desktop.interface", "font-name")
+                    .await
+                    .ok()
+            };
+            match portal.await {
+                Some(name) => Some(name),
+                None => {
+                    let dir = dirs::config_dir()?;
+                    let ini = std::fs::read_to_string(dir.join("gtk-3.0/settings.ini")).ok()?;
+                    gtk_font::settings_ini_font(&ini).map(str::to_string)
+                }
+            }
+        });
+        cx.spawn(async move |cx| {
+            let Some(description) = read.await else {
+                return;
+            };
+            cx.update(|cx| {
+                let names = cx.text_system().all_font_names();
+                if let Some(family) =
+                    gtk_font::family(&description, |n| names.iter().any(|f| f == n))
+                {
+                    cx.set_global(GtkFamily(family.into()));
+                }
+            });
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cx;
 }

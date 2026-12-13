@@ -202,7 +202,9 @@ pub fn key_action(
     if press.shift && matches!(press.key, "pageup" | "pagedown") {
         return KeyAction::ScrollPage(if press.key == "pageup" { 1 } else { -1 });
     }
-    match encode(press, modes) {
+    // Where the WebView sees no `metaKey` (Super on Linux), xterm.js
+    // types the key as if Super were not held.
+    match encode(&as_webview_sees(press, meta), modes) {
         Some(bytes) => KeyAction::Write(bytes),
         None => KeyAction::Nothing,
     }
@@ -408,28 +410,8 @@ fn as_webview_sees<'a>(press: &KeyPress<'a>, meta: bool) -> KeyPress<'a> {
 /// `eventToShortcutString`: Cmd is "Ctrl", both are "Ctrl+Meta", in the
 /// order Ctrl, Meta, Shift, Alt, then the key as it persists.
 fn webview_press(press: &KeyPress<'_>) -> Option<String> {
-    // The key alone in GPUI spelling, with Shift for an upper-case letter,
-    // spelled as the WebView persists it ("A", "Shift+?", "Shift+1").
-    let key = keybindings::stroke_string(false, false, press.shift, false, press.key)?;
-    let shown = keybindings::to_webview(&key);
-    let (shift, key) = match shown.strip_prefix("Shift+") {
-        Some(rest) if !rest.is_empty() => (true, rest),
-        _ => (false, shown.as_str()),
-    };
-    let primary = press.ctrl || press.cmd;
-    let parts = [
-        (primary, "Ctrl"),
-        (press.ctrl && press.cmd, "Meta"),
-        (shift, "Shift"),
-        (press.alt, "Alt"),
-    ];
-    let mut out: Vec<&str> = parts
-        .iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, m)| *m)
-        .collect();
-    out.push(key);
-    Some(out.join("+"))
+    keybindings::recorded(press.ctrl, press.alt, press.shift, press.cmd, press.key)
+        .map(|keys| keybindings::to_webview(&keys))
 }
 
 /// A stored binding as the recorder button shows it (`formatShortcut`).
@@ -944,6 +926,28 @@ mod tests {
                 target_os = "dragonfly"
             ))
         );
+    }
+
+    /// TM review round 2, item 3: where the WebView sees no `metaKey`
+    /// (Super on Linux), xterm.js types the key, so Super+A types "a" and
+    /// Super+Left moves as Left; where it does (macOS Cmd, the Windows key),
+    /// the press sends nothing.
+    #[test]
+    fn linux_super_types_the_key_as_xterm_js_does() {
+        let none = BTreeMap::new();
+        let super_ = |p: KeyPress<'static>| KeyPress { cmd: true, ..p };
+        let act =
+            |p: &KeyPress<'_>, meta| key_action(p, Modes::default(), false, meta, false, &none);
+        assert_eq!(
+            act(&super_(typed("a", "a")), false),
+            KeyAction::Write(b"a".to_vec())
+        );
+        assert_eq!(
+            act(&super_(press("left")), false),
+            KeyAction::Write(b"\x1b[D".to_vec())
+        );
+        assert_eq!(act(&super_(typed("a", "a")), true), KeyAction::Nothing);
+        assert_eq!(act(&super_(press("left")), true), KeyAction::Nothing);
     }
 
     /// TM review L2 (round 2): GPUI's real press for Shift+/ is `?` without

@@ -99,6 +99,20 @@ pub fn arc_degrees(turn: f32) -> (f32, f32) {
     (-135.0 + spin, -45.0 + spin)
 }
 
+/// One revolution's time under the platform's reduced-motion setting
+/// (`prefers-reduced-motion: reduce`), `None` for a spinner held still at
+/// rest. The WebView stops only the progress panel's `.spinner-small`
+/// (`ProgressDialog.svelte:278`) and slows the AI chip's to 2s
+/// (`FilterBar.svelte:202-204`); every other `.spinner` keeps turning.
+pub fn period(size: Size, l: &Look, reduce_motion: bool) -> Option<Duration> {
+    match (reduce_motion, size) {
+        (false, _) => Some(l.period),
+        (true, Size::ProgressRow) => None,
+        (true, Size::AiChip) => Some(Duration::from_secs(2)),
+        (true, _) => Some(l.period),
+    }
+}
+
 /// The ring and its arc in `bounds`, turned `turn` of a revolution.
 fn paint(
     bounds: Bounds<Pixels>,
@@ -131,27 +145,35 @@ fn paint(
     }
 }
 
-/// A turning spinner, `id` unique among its siblings. Reduced motion (the
-/// platform setting) holds it still at its resting angle.
+/// A turning spinner, `id` unique among its siblings, at its [`period`]
+/// (GPUI's `with_animation` would hold every one still under reduced
+/// motion, where the WebView keeps most turning). Every spinner turns on
+/// one clock, from the first frame that drew one.
 pub fn spinner(id: impl Into<ElementId>, size: Size, tk: &Tokens) -> impl IntoElement {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let l = look(size, &tk.t);
     let (track, arc) = (hsla(l.track), hsla(l.arc));
     let stroke = px(l.stroke * tk.scale);
-    let id = id.into();
     div()
-        .id(id.clone())
+        .id(id.into())
         .test_support()
         .flex_none()
         .size(tk.px(l.side))
-        .with_animation(id, Animation::new(l.period).repeat(), move |d, turn| {
-            d.child(
-                canvas(
-                    |_, _, _| {},
-                    move |b, _, w, _| paint(b, stroke, track, arc, turn, w),
-                )
-                .size_full(),
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |b, _, w, cx| {
+                    let turn = period(size, &l, cx.reduce_motion()).map_or(0.0, |p| {
+                        w.request_animation_frame();
+                        let now = cx.background_executor().now();
+                        let since = now.saturating_duration_since(*EPOCH.get_or_init(|| now));
+                        (since.as_secs_f64() / p.as_secs_f64()).fract() as f32
+                    });
+                    paint(b, stroke, track, arc, turn, w)
+                },
             )
-        })
+            .size_full(),
+        )
 }
 
 #[cfg(test)]
@@ -192,6 +214,38 @@ mod tests {
         }
         assert_eq!(PERIOD, Duration::from_millis(600));
         assert_eq!(look(Size::Search, &LIGHT).period, PERIOD);
+    }
+
+    /// KIT-B-R6: under `prefers-reduced-motion: reduce` the WebView holds
+    /// only `.spinner-small` still and slows the AI chip's to 2s; the
+    /// search, preview, graph, jobs and folder spinners keep their period.
+    #[test]
+    fn reduced_motion_stops_only_the_progress_row_and_slows_the_ai_chip() {
+        use super::period;
+        let t = LIGHT;
+        for size in [
+            Size::Search,
+            Size::Preview,
+            Size::GraphMore,
+            Size::Job,
+            Size::Folder,
+        ] {
+            let l = look(size, &t);
+            assert_eq!(period(size, &l, true), Some(l.period), "{size:?}");
+            assert_eq!(period(size, &l, false), Some(l.period), "{size:?}");
+        }
+        let row = look(Size::ProgressRow, &t);
+        assert_eq!(period(Size::ProgressRow, &row, true), None);
+        assert_eq!(period(Size::ProgressRow, &row, false), Some(PERIOD));
+        let chip = look(Size::AiChip, &t);
+        assert_eq!(
+            period(Size::AiChip, &chip, true),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(
+            period(Size::AiChip, &chip, false),
+            Some(Duration::from_millis(700))
+        );
     }
 
     #[test]

@@ -374,8 +374,10 @@ fn repository_folders_draw_the_git_folder_and_glyph_in_every_view_and_theme(
 }
 
 /// `FileItem.svelte` `.name-text { flex: 1 }` + `.git-indicator { margin-right:
-/// 8px }` (Details: the chip ends the name cell), `ListView.svelte` (List:
-/// the chip follows the name) and `TileSurface.svelte` (Tiles: absolute,
+/// 8px }` (Details: the chip ends the name cell), `ListView.svelte`'s
+/// `.list-item > [data-drag-name] { flex: 1 }` (List: the chip ends the
+/// item, inside its 8px padding; git-status-list draws docs' U at x~774,
+/// not after the name: PIX-2(k)) and `TileSurface.svelte` (Tiles: absolute,
 /// top 4px / right 6px inside the 1px border). The parity harness found
 /// Details and Tiles drawing the chip straight after the name / 2px too far
 /// right (PX-H1).
@@ -407,11 +409,14 @@ fn the_git_chip_sits_where_each_view_puts_it(cx: &mut TestAppContext) {
         let text = name_right(cx, &fx).expect("name drawn");
         let gap = chip.left() - text.right();
         if view == CommandId::ViewList {
+            let row = row.expect("row");
+            let inside = row.right() - chip.right();
             assert!(
-                gap > gpui_kit::px(0.)
-                    && gap < gpui_kit::px(12.)
-                    && text.size.width < gpui_kit::px(100.),
-                "List: the chip follows the name: gap {gap:?}"
+                text.size.width > gpui_kit::px(150.)
+                    && inside >= gpui_kit::px(8.)
+                    && inside <= gpui_kit::px(10.),
+                "List: the name takes the spare width and the chip ends the item, 8px in: \
+                 {text:?} gap {gap:?}, {chip:?} in {row:?}"
             );
         } else {
             // The name takes the spare width: the chip is far from a short
@@ -560,8 +565,11 @@ fn names_take_their_git_tone_and_clean_names_the_text_colour(cx: &mut TestAppCon
 /// The parity report: a repository peeked from a folder outside it showed
 /// no chips or tints on its entries. `useEntryGitStatus` keys a peek row by
 /// its parent folder, whose own repository answers, so the peeked entries
-/// get their statuses in Details, List and Tiles, and an edit in the repo
-/// reaches them when the peek folder is rescanned.
+/// get their statuses in Details and List, and an edit in the repo reaches
+/// them when the peek folder is rescanned. A Tiles panel's tile is keyed by
+/// the pane's folder (`TilePanelsView`'s `panelTile` passes no
+/// `directory`), so the WebView draws neither chip nor tint there
+/// (peek-tiles, PIX-2(k)).
 #[gpui_kit::test]
 fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -594,19 +602,41 @@ fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppC
         CommandId::ViewTiles,
     ] {
         run(cx, &fx, view);
+        let panel = view == CommandId::ViewTiles;
         assert_eq!(
             chip(cx, &fx, &demo, "tracked.txt").as_deref(),
-            Some("M"),
+            (!panel).then_some("M"),
             "{view:?}"
         );
         assert_eq!(
             chip(cx, &fx, &demo, "new.txt").as_deref(),
-            Some("U"),
+            (!panel).then_some("U"),
             "{view:?}"
         );
         assert_eq!(chip(cx, &fx, &demo, "clean.txt"), None, "{view:?}");
         assert_eq!(chip(cx, &fx, &base, "outside.txt"), None, "{view:?}");
+        let entry = ElementId::from(SharedString::from(format!(
+            "entry-{}",
+            s(&demo.join("tracked.txt"))
+        )));
+        let ink = cx
+            .update_window(fx.handle, |_, w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .find(|t| t.visible() && t.path().contains(&entry))
+                    .map(|t| t.color())
+            })
+            .unwrap()
+            .expect("the peeked name drawn");
+        let t = cx.read(explorer_gpui::ui::theme::Tokens::get).t;
+        let primary = explorer_gpui::ui::theme::hsla(t.text_primary);
+        assert_eq!(
+            ink == primary,
+            panel,
+            "{view:?}: a panel's name is untinted, a peek row's tinted"
+        );
     }
+    run(cx, &fx, CommandId::ViewDetails);
     // The peeked repository is watched as well as the folder, so a
     // git-only change (staging, a commit) there refreshes the statuses.
     assert_eq!(

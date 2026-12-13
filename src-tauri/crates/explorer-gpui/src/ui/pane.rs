@@ -3774,8 +3774,9 @@ impl PaneView {
             .items_center()
             .gap(tk.px(gap))
             // `.name-cell` is the whole Name column in Details (a grid
-            // cell), so a growing name has spare width to take.
-            .when(chip_at_end, |d| d.w_full())
+            // cell), `.list-item` its List cell (`width: 100%`), so a
+            // growing name has spare width to take.
+            .w_full()
             .min_w_0()
             .overflow_hidden()
             .pl(tk.px(indent))
@@ -3832,13 +3833,13 @@ impl PaneView {
                 return cell.into_any_element();
             }
         }
-        // Details (`FileItem.svelte` `.name-text { flex: 1 }`): the name
-        // takes the cell's spare width, so the Git chip sits at the cell's
-        // right end with its 8px margin (#1852), unless a peek button
-        // follows the name (`.name-cell:has(.peek-open) .name-text`). List
-        // keeps the chip straight after the name (`GitStatusBadge` after
-        // `[data-drag-name]` in `ListView.svelte`).
-        let name_grows = chip_at_end && trailing.is_none();
+        // The name takes the cell's spare width, so the Git chip sits at
+        // the cell's right end (Details with its 8px margin, #1852), unless
+        // a peek button follows the name: Details' `.name-text { flex: 1 }`
+        // but `.name-cell:has(.peek-open) .name-text`, List's
+        // `.list-item > [data-drag-name] { flex: 1 }` but
+        // `.list-entry:has(.peek-open) > [data-drag-name]` (PIX-2(k)).
+        let name_grows = trailing.is_none();
         cell = cell
             .child(
                 div()
@@ -5399,8 +5400,8 @@ struct NameDeco {
     trailing: Option<AnyElement>,
     /// Foreground colour override for inverted selected rows (Hairline Ledger).
     fg_override: Option<Hsla>,
-    /// Details: the name takes the cell's spare width, so the Git chip ends
-    /// the cell (`.name-cell`); List keeps it straight after the name.
+    /// Details (`.name-cell`): the chip's 8px margin and the clipboard
+    /// badge.
     chip_at_end: bool,
 }
 

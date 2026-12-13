@@ -1470,7 +1470,9 @@ impl PaneView {
     pub(crate) fn set_view(&mut self, view: ViewMode, cx: &mut Context<Self>) {
         self.release_reveal();
         if view != self.state.view {
-            FocusRing::apply(self.client, RowFocusRing::view_switched, cx);
+            // The switch unmounts the focused row and the WebView re-seats
+            // focus on the cursor entry by script (dev #2145).
+            FocusRing::apply(self.client, RowFocusRing::focus_returned, cx);
         }
         if self.state.view == ViewMode::Details && view != ViewMode::Details {
             // Leaving Details retires a column drag, and its widths are the

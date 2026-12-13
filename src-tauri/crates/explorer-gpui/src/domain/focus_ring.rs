@@ -17,10 +17,11 @@
 //! - Focus coming back to the list from elsewhere (the palette, a dialog,
 //!   the address bar) follows the input that sent it back: after keys, the
 //!   ring (`main-details`: the palette's Details View, already in Details).
-//! - A view switch leaves no row focused, so no ring, and focus coming back
-//!   does not bring it until the keyboard moves the cursor again
-//!   (`main-list`, `main-tiles`, `peek-list`: type-ahead, List View, then
-//!   Peek into Folder from the palette, all without a ring).
+//! - A view switch re-seats focus on the cursor row by script when a row
+//!   held it (dev #2145, `FileList.svelte`'s `seatedMode` effect), so it
+//!   is focus returned: after the palette's keys, the ring (run
+//!   2026-12-14-041742: `main-list`, `narrow-list`, `narrow-tiles`,
+//!   `peek-list`; that run's wide Tiles scenes lost the re-seat).
 //! - A new tab's or split's first focus is a restore: it keeps the ring as
 //!   it was (`tabs-3`: Ctrl+T twice after start-up, no ring; run
 //!   2026-12-13-143452's WebView ringed it, left open in PIX-2(a)).
@@ -130,15 +131,6 @@ impl RowFocusRing {
         }
     }
 
-    /// The pane's view changed: no row holds focus.
-    pub fn view_switched(self) -> Self {
-        Self {
-            visible: false,
-            row_focused: false,
-            ..self
-        }
-    }
-
     /// Tab moved focus onto the list's stop (`FileItem.svelte`'s roving
     /// `tabindex=0` on the cursor row). From a keyboard start it is
     /// `:focus-visible`, whatever the last pointer press did.
@@ -210,36 +202,13 @@ mod tests {
     }
 
     #[test]
-    fn a_view_switch_leaves_no_ring_until_the_keyboard_moves_the_cursor() {
-        // `peek-list`: type-ahead, List View, then a palette command.
-        let switched = start()
-            .key_press()
-            .keyboard_move()
-            .key_press()
-            .focus_returned()
-            .view_switched();
-        assert!(!switched.shown());
-        assert!(!switched.key_press().focus_returned().shown());
-        assert!(switched.keyboard_move().shown());
-        assert!(!switched.pointer_press().shown());
-        assert!(
-            switched
-                .pointer_press()
-                .key_press()
-                .focus_returned()
-                .shown(),
-            "a click focuses a row again"
-        );
-    }
-
-    #[test]
     fn a_folder_opened_or_a_rename_committed_follows_the_last_input() {
         // Enter on a folder after a click: the key press lights the new row.
         assert!(start().pointer_press().key_press().row_refocused().shown());
         // A double-click: no ring.
         assert!(!start().key_press().pointer_press().row_refocused().shown());
-        // After a view switch, a keyboard navigation focuses a row again.
-        assert!(start().view_switched().key_press().row_refocused().shown());
+        // After a pane switch, a keyboard navigation focuses a row again.
+        assert!(start().pane_switched().key_press().row_refocused().shown());
     }
 
     #[test]

@@ -177,23 +177,6 @@ enum FocusReturn {
     Stay,
 }
 
-/// Commands whose new row's focus is a restore (#1729: a new tab, split
-/// or restored tab).
-fn restores_row_focus(id: CommandId) -> bool {
-    use CommandId::*;
-    matches!(
-        id,
-        NewTab
-            | RestoreClosedTab
-            | NewPane
-            | SplitLeft
-            | SplitRight
-            | SplitUp
-            | SplitDown
-            | ToggleDualPane
-    )
-}
-
 /// What heads a split pane's box: its section stop, the stop's focus ring
 /// (laid over the box, which clips its own children inside its border) and
 /// its navigation bar.
@@ -2817,14 +2800,10 @@ impl WorkspaceView {
             match ev {
                 PickerEvent::Dismissed => this.focus_active(window, cx),
                 PickerEvent::RunCommand(id) => {
-                    // A command that opens a tab or a pane restores its new
-                    // row's ring (#1729); the palette's keys do not light it.
-                    let how = if restores_row_focus(*id) {
-                        FocusReturn::Restore
-                    } else {
-                        FocusReturn::Ordinary
-                    };
-                    this.focus_active_as(how, window, cx);
+                    // The palette hands focus back to the row before the
+                    // command runs, so a new tab or pane restores (#1729)
+                    // the ring that return lit (`split-pane-hover`).
+                    this.focus_active(window, cx);
                     window.dispatch_action(Box::new(Run::palette(*id)), cx);
                 }
                 PickerEvent::RunPlugin(key) => {

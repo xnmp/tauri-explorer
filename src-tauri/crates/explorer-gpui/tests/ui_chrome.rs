@@ -1113,8 +1113,9 @@ fn the_first_entry_starts_selected_and_the_ring_follows_the_keyboard(cx: &mut Te
 }
 
 /// Focus coming back from the palette follows the keys that closed it
-/// (the parity capture `main-details`); a view switch leaves no ring until
-/// the keyboard moves the cursor (`main-list`, `main-tiles`, `peek-list`),
+/// (the parity capture `main-details`); a view switch re-seats focus on the
+/// cursor row (dev #2145: `main-list`, `narrow-tiles`, `peek-list`), a
+/// palette Split Pane Right rings the new pane's row (`split-pane-hover`),
 /// and a new tab restores the ring as it was (`tabs-3`, #1729).
 #[gpui_kit::test]
 fn the_ring_after_the_palette_a_view_switch_and_a_new_tab_follows_the_webview(
@@ -1140,18 +1141,43 @@ fn the_ring_after_the_palette_a_view_switch_and_a_new_tab_follows_the_webview(
         find(cx, &fx, "focus-ring").is_some(),
         "the palette's keys light the row focus returns to"
     );
-    // A real switch: no ring, and a later palette command does not bring it.
-    palette(cx, "List View");
-    assert!(find(cx, &fx, "focus-ring").is_none(), "List after a switch");
+    // A real switch re-seats focus on the cursor row: the ring stays, in
+    // every view, and a later palette command keeps it.
+    for view in ["List View", "Tiles View", "Details View"] {
+        palette(cx, view);
+        assert!(find(cx, &fx, "focus-ring").is_some(), "{view}: ringed");
+    }
     palette(cx, "Toggle Hidden Files");
     assert!(
-        find(cx, &fx, "focus-ring").is_none(),
-        "no row has focus after the switch"
+        find(cx, &fx, "focus-ring").is_some(),
+        "kept after a command"
     );
-    cx.update_window(fx.handle, |_, w, cx| w.press("down", cx))
+    // After a click a switch from the keyboard still rings: the re-seat is
+    // script focus after a key.
+    let id = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
         .unwrap();
     settle(cx, &fx);
-    assert!(find(cx, &fx, "focus-ring").is_some(), "back with a key");
+    palette(cx, "List View");
+    assert!(find(cx, &fx, "focus-ring").is_some(), "List after a click");
+    palette(cx, "Details View");
+    // A palette split after a click: the palette's return lights the row
+    // and the new pane's first row restores that ring.
+    let id = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "focus-ring").is_none(),
+        "no ring after the click"
+    );
+    palette(cx, "Split Pane Right");
+    let panes = cx.read_entity(&fx.ws, |ws, _| ws.workspace().active_tab().panes().len());
+    assert_eq!(panes, 2, "the palette split the pane");
+    assert!(
+        find(cx, &fx, "focus-ring").is_some(),
+        "the new pane's row is ringed"
+    );
 
     // A new tab restores what the last row showed: here the ring...
     cx.update_window(fx.handle, |_, w, cx| w.press("ctrl-t", cx))
@@ -1175,7 +1201,8 @@ fn the_ring_after_the_palette_a_view_switch_and_a_new_tab_follows_the_webview(
 /// A folder opened or left from the keyboard focuses its row by script
 /// after a key press, so the ring shows even after a click (the WebView
 /// keeps the browser's heuristic for navigation); a palette command that
-/// opens a tab restores the last row's state instead of lighting it (#1729).
+/// opens a tab restores the state the palette's own return left (#1729),
+/// which after its keys is the ring.
 #[gpui_kit::test]
 fn keyboard_navigation_lights_the_ring_and_a_palette_new_tab_restores_it(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., |s| {
@@ -1214,8 +1241,8 @@ fn keyboard_navigation_lights_the_ring_and_a_palette_new_tab_restores_it(cx: &mu
     let tabs = cx.read_entity(&fx.ws, |ws, _| ws.workspace().tabs().len());
     assert_eq!(tabs, 2, "the palette opened a tab");
     assert!(
-        find(cx, &fx, "focus-ring").is_none(),
-        "a palette New Tab restores the clicked row's state: no ring"
+        find(cx, &fx, "focus-ring").is_some(),
+        "a palette New Tab restores the ring the palette's return lit"
     );
 }
 

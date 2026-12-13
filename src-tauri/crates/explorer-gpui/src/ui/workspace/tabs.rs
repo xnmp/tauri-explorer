@@ -20,7 +20,7 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{TabAction, WorkspaceView};
+use super::{FocusReturn, TabAction, WorkspaceView};
 use crate::domain::commands::{display_shortcut, CommandId};
 use crate::domain::tab_reorder::{self, Moved, Released, TabDrag};
 use crate::domain::tab_slide;
@@ -465,17 +465,19 @@ impl WorkspaceView {
     }
 
     /// Activates the tab at `index` and reveals it, even if it already
-    /// was the active one (search picks the current tab too).
+    /// was the active one (search picks the current tab too); `how` the
+    /// keyboard goes.
     pub(super) fn activate_and_reveal(
         &mut self,
         index: usize,
+        how: FocusReturn,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.end_address_edit(window, cx);
         self.model.activate_tab(index);
         self.tabs.revealed.set(None);
-        self.focus_active(window, cx);
+        self.focus_active_as(how, window, cx);
         self.persist_session(cx);
         cx.notify();
     }
@@ -532,7 +534,7 @@ impl WorkspaceView {
                     TabSearchEvent::Dismissed { .. } => None,
                 };
                 match picked {
-                    Some(index) => this.activate_and_reveal(index, w, cx),
+                    Some(index) => this.activate_and_reveal(index, FocusReturn::Ordinary, w, cx),
                     None => {
                         this.focus_active(w, cx);
                         cx.notify();
@@ -1632,9 +1634,11 @@ impl WorkspaceView {
                         }
                     }));
                 // `role="tab" tabindex="0"`: Enter and Space activate it on
-                // their press (`handleTabKeydown`); the pointer has its own.
-                let activate =
-                    Self::keyed_press(cx, move |this, w, cx| this.activate_and_reveal(i, w, cx));
+                // their press and keep the keyboard (`handleTabKeydown`);
+                // the pointer has its own.
+                let activate = keyed::press(cx, move |this, w, cx| {
+                    this.activate_and_reveal(i, FocusReturn::Stay, w, cx)
+                });
                 let stop = keyed::Stop {
                     id: SharedString::from(format!("window-tab-{tab_id}")),
                     radius: tk.px(8.),
@@ -1818,7 +1822,7 @@ impl WorkspaceView {
         let new_tab = keyed::control(
             new_tab,
             stop("new-tab"),
-            Self::keyed_press(cx, |this, w, cx| this.run(CommandId::NewTab, w, cx)),
+            keyed::press(cx, |this, w, cx| this.run(CommandId::NewTab, w, cx)),
             tk,
             window,
             cx,
@@ -1836,7 +1840,7 @@ impl WorkspaceView {
                 )
                 .relative()
                 .child(Icon::new(IconName::ChevronDown).with_size(tk.px(14.)));
-            let toggle = Self::keyed_press(cx, |this, w, cx| this.toggle_tab_search(w, cx));
+            let toggle = keyed::press(cx, |this, w, cx| this.toggle_tab_search(w, cx));
             keyed::control(el, stop("tab-search-button"), toggle, tk, window, cx)
         });
 

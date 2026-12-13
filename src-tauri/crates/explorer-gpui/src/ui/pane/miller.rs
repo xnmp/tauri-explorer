@@ -16,6 +16,7 @@ use super::{EmptyDrag, EntryDrag, PaneEvent, PaneView};
 use crate::domain::button_keys::{ButtonKeys, KeyOutcome};
 use crate::domain::commands::CommandId;
 use crate::domain::miller::{self, ColumnEntry, ColumnSpec};
+use crate::domain::panel_resize::ResizeKey;
 use crate::domain::wire::native;
 use crate::model::miller::{MillerListings, Probe};
 use crate::ui::app_state::AppState;
@@ -26,7 +27,6 @@ use crate::ui::theme::Tokens;
 #[derive(Clone)]
 pub struct MillerResize;
 
-#[derive(Default)]
 pub(super) struct PaneMiller {
     pub listings: MillerListings,
     /// The last [`AppState::dir_changes`] entry this pane applied.
@@ -38,13 +38,20 @@ pub(super) struct PaneMiller {
     focus: std::cell::RefCell<HashMap<String, FocusHandle>>,
     /// Enter and Space on a focused entry, as on a `<button>`.
     keys: ButtonKeys<String>,
+    /// The separator's Tab stop (`ResizeHandle.svelte`: `role="separator"
+    /// tabindex="0"`, after the columns).
+    resize_focus: FocusHandle,
 }
 
 impl PaneMiller {
-    pub fn new(changes_seen: u64) -> Self {
+    pub fn new(changes_seen: u64, cx: &mut App) -> Self {
         Self {
+            listings: MillerListings::default(),
             changes_seen,
-            ..Self::default()
+            draft: None,
+            focus: Default::default(),
+            keys: ButtonKeys::default(),
+            resize_focus: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -57,9 +64,14 @@ impl PaneMiller {
             .clone()
     }
 
-    /// The entries' focus handles (the pane's focus regions).
+    /// The entries' and the separator's focus handles (the pane's focus
+    /// regions).
     pub(super) fn focus_handles(&self) -> Vec<FocusHandle> {
-        self.focus.borrow().values().cloned().collect()
+        let entries = self.focus.borrow().values().cloned().collect::<Vec<_>>();
+        entries
+            .into_iter()
+            .chain([self.resize_focus.clone()])
+            .collect()
     }
 }
 
@@ -241,7 +253,7 @@ impl PaneView {
 
     fn commit_miller_width(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(width) = self.miller.draft.take() {
-            AppState::update_settings(cx, |s| s.miller_width = miller::clamp_width(width));
+            AppState::update_settings(cx, |s| s.miller_width = miller::WIDTH.clamp(width));
             cx.notify();
         }
     }
@@ -251,6 +263,7 @@ impl PaneView {
         &mut self,
         tk: &Tokens,
         lt: &crate::domain::layout::LayoutTokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.sync_miller(cx);
@@ -296,6 +309,8 @@ impl PaneView {
         let count = columns.len();
         let scale = tk.scale;
         let id = self.id;
+        let ringed =
+            crate::ui::pane::FocusRing::focus_visible(&self.miller.resize_focus, window, cx);
         Some(
             div()
                 .id(SharedString::from(format!("miller-{id}")))
@@ -303,7 +318,7 @@ impl PaneView {
                 .flex()
                 .flex_shrink(1.)
                 .w(tk.px(self.miller_width(cx)))
-                .min_w(tk.px(miller::WIDTH_MIN))
+                .min_w(tk.px(miller::WIDTH.min))
                 .h_full()
                 .relative()
                 .overflow_hidden()
@@ -331,18 +346,45 @@ impl PaneView {
                         .enumerate()
                         .map(|(i, c)| self.render_miller_column(i, i + 1 == count, c, tk, cx)),
                 )
+                // The separator's Tab stop after the columns: Left and
+                // Right step 10px, Home and End jump to the bounds
+                // (`resizeSizeFromKey`); its ring and hot bar under it.
+                .child(
+                    div()
+                        .id(SharedString::from(format!("miller-resize-stop-{id}")))
+                        .absolute()
+                        .size_0()
+                        .track_focus(&self.miller.resize_focus)
+                        .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                            let m = &e.keystroke.modifiers;
+                            if m.control || m.alt || m.platform {
+                                return;
+                            }
+                            let Some(key) = ResizeKey::from_key(&e.keystroke.key) else {
+                                return;
+                            };
+                            let next = miller::WIDTH.after_key(this.miller_width(cx), key);
+                            this.miller.draft = None;
+                            AppState::update_settings(cx, |s| s.miller_width = next);
+                            cx.stop_propagation();
+                            cx.notify();
+                        })),
+                )
                 .child(
                     resize_handle::<MillerResize, EmptyDrag>(
                         SharedString::from(format!("miller-resize-{id}")),
                         Axis::Horizontal,
                     )
                     .inside(HandleEdge::Trailing)
+                    .when(ringed, |h| {
+                        h.with_appearance(crate::ui::layout::edge_handle(&lt.resize, tk, true))
+                    })
                     .on_drag(MillerResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
                 )
                 .on_drag_move::<MillerResize>(cx.listener(
                     move |this, e: &DragMoveEvent<MillerResize>, _, cx| {
                         let width = f32::from(e.event.position.x - e.bounds.left()) / scale;
-                        this.miller.draft = Some(miller::clamp_width(width));
+                        this.miller.draft = Some(miller::WIDTH.clamp(width));
                         cx.notify();
                     },
                 ))
@@ -642,11 +684,12 @@ impl PaneView {
         hoist: bool,
         tk: &Tokens,
         lt: &crate::domain::layout::LayoutTokens,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.miller_hoisted = hoist;
         if hoist {
-            self.render_miller(tk, lt, cx)
+            self.render_miller(tk, lt, window, cx)
         } else {
             None
         }

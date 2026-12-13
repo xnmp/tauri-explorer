@@ -890,3 +890,59 @@ fn a_column_shown_while_its_read_is_in_flight_hears_what_that_read_missed(cx: &m
         column_texts(cx, &fx, 0)
     );
 }
+
+/// RN-7 / DV-TAB-1: the panel's separator (`MillerColumns.svelte`'s
+/// `ResizeHandle`, `role="separator" tabindex="0"` after the columns) is
+/// the Tab stop after the last entry, drawing its ring; Left and Right step
+/// the width by 10px and Home and End jump to its bounds
+/// (`resizeSizeFromKey`), saved as the preference.
+#[gpui_kit::test]
+fn tab_reaches_the_columns_separator_and_its_keys_resize_the_panel(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers1);
+    let pane = pane_id(cx, &fx);
+    let empty = s(&fx.root.join("a/b/empty"));
+    let handle = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).miller_focus(&empty));
+    let handle = handle.expect("the last entry's focus");
+    with_window(cx, &fx, move |w, cx| handle.focus(w, cx));
+    settle(cx, &fx);
+    let ring = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| {
+            w.within(id(format!("miller-{pane}")))
+                .try_find("resize-focus-ring")
+                .is_some()
+        })
+    };
+    assert!(!ring(cx), "no ring on the entry's separator yet");
+    cx.simulate_keystrokes(fx.handle, "tab");
+    settle(cx, &fx);
+    assert!(ring(cx), "Tab reaches the separator, ringed");
+    let width = |cx: &mut TestAppContext| {
+        let saved = cx.update(|cx| cx.global::<AppState>().settings.miller_width);
+        let drawn = panel(cx, &fx, pane).unwrap().size.width;
+        assert!(near(drawn, px(saved), 1.), "drawn {drawn:?}, saved {saved}");
+        saved
+    };
+    assert_eq!(width(cx), 200.);
+    for (key, want) in [
+        ("right", 210.),
+        ("left", 200.),
+        ("left", 190.),
+        ("end", 600.),
+        ("right", 600.),
+        ("home", 120.),
+        ("left", 120.),
+    ] {
+        cx.simulate_keystrokes(fx.handle, key);
+        settle(cx, &fx);
+        assert_eq!(width(cx), want, "{key}");
+    }
+    assert!(ring(cx), "the separator keeps the keyboard");
+    assert_eq!(
+        pane_state(cx, &fx, |st| st.path().to_string()),
+        s(&fx.root.join("a/b/c")),
+        "its keys navigate nowhere"
+    );
+}

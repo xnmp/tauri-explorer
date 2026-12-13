@@ -832,7 +832,7 @@ impl PaneView {
             peek: peek::PanePeek::default(),
             tile_motion: tile_motion::TileMotion::default(),
             spring: spring::PaneSpring::default(),
-            miller: miller::PaneMiller::new(AppState::dir_change_seq(cx)),
+            miller: miller::PaneMiller::new(AppState::dir_change_seq(cx), cx),
             preview_watches: Default::default(),
             loaded,
             removable_root: None,
@@ -6255,7 +6255,7 @@ impl Render for PaneView {
         // Miller columns, then the SCM panel, then the list (#227); hoisted
         // to the workspace's left island, the columns are drawn there.
         let miller = match self.layout.clone() {
-            Some(lt) if !self.miller_hoisted => self.render_miller(&tk, &lt, cx),
+            Some(lt) if !self.miller_hoisted => self.render_miller(&tk, &lt, window, cx),
             _ => None,
         };
         div()

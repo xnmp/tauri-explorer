@@ -257,7 +257,7 @@ impl Default for Settings {
             miller_layers: 0,
             miller_layers_preferred: 2,
             miller_hide_empty: false,
-            miller_width: crate::domain::miller::WIDTH_DEFAULT,
+            miller_width: crate::domain::miller::WIDTH.default,
             enable_git_graph: false,
             f5_syncs_local_branches: false,
             quick_open_debug: false,
@@ -571,7 +571,7 @@ impl Settings {
         self.list_view_columns = self.list_view_columns.min(6);
         self.miller_layers = miller::clamp_layers(self.miller_layers as i64);
         self.miller_layers_preferred = self.miller_layers_preferred.clamp(1, miller::MAX_LAYERS);
-        self.miller_width = miller::clamp_width(self.miller_width);
+        self.miller_width = miller::WIDTH.clamp(self.miller_width);
         self.list_column_max_width = if self.list_column_max_width.is_finite() {
             self.list_column_max_width.clamp(100.0, 600.0)
         } else {

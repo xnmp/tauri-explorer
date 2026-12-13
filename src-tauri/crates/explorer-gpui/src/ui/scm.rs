@@ -34,6 +34,7 @@ use crate::model::git::{self as model, DiffTarget, ScmState};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::frac_rows;
+use crate::ui::keyed::{self, Keys};
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
@@ -130,8 +131,13 @@ pub struct ScmPanel {
     /// Held by the running mutation; the next one waits for it.
     ops: Rc<futures::lock::Mutex<()>>,
     scroll: ScrollHandle,
-    /// The panel's own focus: arrow keys walk the rows while it has it.
+    /// The panel's own focus: arrow keys walk the rows while focus is in
+    /// the panel but not in its fields.
     focus: FocusHandle,
+    /// Its controls' Tab stops by id (`stop`), and those drawn since the
+    /// last frame (the rest are dropped).
+    stops: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
+    drawn: std::cell::RefCell<std::collections::HashSet<String>>,
     /// The message box's height once its grip was dragged (design px).
     message_height: Option<f32>,
     /// A grip drag: the pointer's start y and the height then.
@@ -182,6 +188,8 @@ impl ScmPanel {
             ops: Rc::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            stops: Default::default(),
+            drawn: Default::default(),
             message_height: None,
             grip_origin: None,
             follow: None,
@@ -215,31 +223,74 @@ impl ScmPanel {
         }
     }
 
-    /// Up / Down move the row selection over the visible rows and Enter
-    /// opens the selected row's diff (`onRowKeydown`), while the panel
-    /// itself has focus: the message box and the filter keep their keys.
+    /// Up / Down move the row selection over the visible rows and the
+    /// keyboard with it, so Enter opens the row (`onRowKeydown`,
+    /// `moveSelection`), from anywhere in the panel but its fields: the
+    /// message box and the filter keep their keys.
     fn row_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let m = &e.keystroke.modifiers;
-        if !self.focus.is_focused(window) || m.control || m.alt || m.platform || m.shift {
+        let in_field = self.message.read(cx).focus_handle(cx).is_focused(window)
+            || self.filter.read(cx).focus_handle(cx).is_focused(window);
+        let key = e.keystroke.key.as_str();
+        if in_field || m.control || m.alt || m.platform || m.shift || !matches!(key, "down" | "up")
+        {
             return;
         }
+        cx.stop_propagation();
         let tree = AppState::get(cx).settings.scm_tree_view;
-        match e.keystroke.key.as_str() {
-            "down" | "up" => {
-                cx.stop_propagation();
-                if self.state.step_selection(tree, e.keystroke.key == "down") {
-                    self.reveal_selected(tree, cx);
-                    cx.notify();
-                }
+        if self.state.step_selection(tree, key == "down") {
+            if let Some((section, path)) = self.state.selected().cloned() {
+                self.stop(&row_id(section, &path), cx).focus(window, cx);
             }
-            "enter" => {
-                if let Some((section, path)) = self.state.selected().cloned() {
-                    cx.stop_propagation();
-                    self.open_row_diff(section, path, cx);
-                }
-            }
-            _ => {}
+            self.reveal_selected(tree, cx);
+            cx.notify();
         }
+    }
+
+    /// The panel's Tab stop `id`, made on first use.
+    fn stop(&self, id: &str, cx: &mut App) -> FocusHandle {
+        self.drawn.borrow_mut().insert(id.to_string());
+        let mut stops = self.stops.borrow_mut();
+        stops
+            .entry(id.to_string())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// Whether focus is in control `id` (`:focus-within`).
+    fn holds_focus(&self, id: &str, window: &Window, cx: &mut App) -> bool {
+        self.stop(id, cx).contains_focused(window, cx)
+    }
+
+    /// Makes `el` the panel's control `id` (`ui::keyed`), pressed by
+    /// `keys` and a pointer click. A click also gives it the keyboard, as a
+    /// click focuses the page's button or `tabindex` row, so the arrows
+    /// walk the rows from there.
+    #[allow(clippy::too_many_arguments)]
+    fn control<E: StatefulInteractiveElement + ParentElement>(
+        &self,
+        el: E,
+        id: String,
+        keys: Keys,
+        press: keyed::Press,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let handle = self.stop(&id, cx);
+        let focus = handle.clone();
+        let el = el.on_click(move |e, w, cx| {
+            if crate::ui::pointer_click(e) {
+                focus.focus(w, cx)
+            }
+        });
+        let stop = keyed::Stop {
+            id: format!("{}-{id}", cx.entity_id()).into(),
+            radius: tk.px(4.),
+            keys,
+            click: true,
+        };
+        keyed::control_on(el, Some(&handle), stop, press, tk, window, cx)
     }
 
     /// Loads (or reloads) the summary for the pane's folder `dir`; the
@@ -873,6 +924,9 @@ impl ScmPanel {
             .child(Icon::new(icon).with_size(tk.px(12.)))
     }
 
+    /// A row's, folder's or header's action button; a Tab stop while its
+    /// row shows its buttons (`stop`: `display: none` keeps the hidden
+    /// ones out of the order).
     #[allow(clippy::too_many_arguments)]
     fn action_button(
         &self,
@@ -881,7 +935,9 @@ impl ScmPanel {
         section: Section,
         paths: Vec<String>,
         folder: bool,
+        stop: bool,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let icon = match action {
@@ -893,12 +949,36 @@ impl ScmPanel {
             RowAction::Ignore => IconName::Ban,
         };
         let title: SharedString = action.title(section, folder).into();
-        self.button(id, title, icon, action.destructive(), tk)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                this.act(action, section, paths.clone(), window, cx);
-            }))
-            .into_any_element()
+        let el = self.button(id.clone(), title, icon, action.destructive(), tk);
+        let press = keyed::press(cx, move |this, window, cx| {
+            this.act(action, section, paths.clone(), window, cx)
+        });
+        self.pressable(el, id, stop, press, tk, window, cx)
+    }
+
+    /// `el` pressed by a pointer click, and with `stop` by Enter and Space
+    /// as the page's `<button>` (a click there never reaches its row).
+    #[allow(clippy::too_many_arguments)]
+    fn pressable(
+        &self,
+        el: gpui_kit::base::ObservedElement<Stateful<Div>>,
+        id: String,
+        stop: bool,
+        press: keyed::Press,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if stop {
+            return self
+                .control(el, id, Keys::Button, press, tk, window, cx)
+                .into_any_element();
+        }
+        el.on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            press(window, cx)
+        })
+        .into_any_element()
     }
 
     /// `.row-actions`: the row's buttons, shown while the row is hovered
@@ -1034,6 +1114,7 @@ impl ScmPanel {
         line_h: f32,
         height: DefiniteLength,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row_h = relative(git::SCM_LINE / line_h);
@@ -1043,10 +1124,12 @@ impl ScmPanel {
                 section,
                 entries,
                 expanded,
-            } => slot.child(self.render_header(*section, entries, *expanded, row_h, tk, cx)),
+            } => {
+                slot.child(self.render_header(*section, entries, *expanded, row_h, tk, window, cx))
+            }
             ScmLine::Flat(section, entries, i) => slot
                 .px(tk.px(git::SCM_LIST_END))
-                .child(self.render_row(*section, &entries[*i], None, row_h, tk, cx)),
+                .child(self.render_row(*section, &entries[*i], None, row_h, tk, window, cx)),
             ScmLine::Tree(section, row) => {
                 let el = match row {
                     git::ScmTreeRow::Folder {
@@ -1064,10 +1147,11 @@ impl ScmPanel {
                         *expanded,
                         row_h,
                         tk,
+                        window,
                         cx,
                     ),
                     git::ScmTreeRow::File { depth, entry } => {
-                        self.render_row(*section, entry, Some(*depth), row_h, tk, cx)
+                        self.render_row(*section, entry, Some(*depth), row_h, tk, window, cx)
                     }
                 };
                 slot.pl(tk.px(git::SCM_LIST_END))
@@ -1080,6 +1164,7 @@ impl ScmPanel {
 
     /// `.section-header`: 22px, 11px bold uppercase secondary text, a 10px
     /// tertiary chevron and the count in a pill; a click folds the section.
+    #[allow(clippy::too_many_arguments)]
     fn render_header(
         &self,
         section: Section,
@@ -1087,6 +1172,7 @@ impl ScmPanel {
         expanded: bool,
         height: DefiniteLength,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = section.key();
@@ -1096,13 +1182,15 @@ impl ScmPanel {
                 let paths = section_paths(section, owned, *action);
                 (!paths.is_empty()).then(|| {
                     let id = format!("scm-{}-all-{key}", action.key());
-                    self.action_button(id, *action, section, paths, false, tk, cx)
+                    // The page's headers have none: pointer only.
+                    self.action_button(id, *action, section, paths, false, false, tk, window, cx)
                 })
             })
             .collect();
         let hover = tk.c(|t| t.hover);
-        div()
-            .id(SharedString::from(format!("scm-section-{key}")))
+        let id = format!("scm-section-{key}");
+        let header = div()
+            .id(SharedString::from(id.clone()))
             .test_support()
             .relative()
             .group("scm-section")
@@ -1119,10 +1207,6 @@ impl ScmPanel {
             .font_weight(FontWeight::BOLD)
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.state.toggle_section(section);
-                cx.notify();
-            }))
             .child(crate::ui::motion::chevron(
                 "scm-chevron",
                 expanded,
@@ -1153,7 +1237,13 @@ impl ScmPanel {
                     false,
                     tk,
                 ))
-            })
+            });
+        // `.section-header` is a `<button>`: it folds the section.
+        let toggle = keyed::press(cx, move |this, _, cx| {
+            this.state.toggle_section(section);
+            cx.notify();
+        });
+        self.control(header, id, Keys::Button, toggle, tk, window, cx)
             .into_any_element()
     }
 
@@ -1187,9 +1277,12 @@ impl ScmPanel {
         expanded: bool,
         height: DefiniteLength,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = section.key();
+        let id = format!("scm-folder-{key}-{dir}");
+        let shown = self.holds_focus(&id, window, cx);
         let entries: Vec<git::GitFileEntry> = paths
             .iter()
             .filter_map(|p| {
@@ -1211,14 +1304,14 @@ impl ScmPanel {
                 };
                 (!paths.is_empty()).then(|| {
                     let id = format!("scm-{}-folder-{key}-{dir}", action.key());
-                    self.action_button(id, *action, section, paths, true, tk, cx)
+                    self.action_button(id, *action, section, paths, true, shown, tk, window, cx)
                 })
             })
             .collect();
         let hover = tk.c(|t| t.hover);
         let owned = dir.to_string();
-        div()
-            .id(SharedString::from(format!("scm-folder-{key}-{dir}")))
+        let folder = div()
+            .id(SharedString::from(id.clone()))
             .test_support()
             .relative()
             .group("scm-row")
@@ -1233,11 +1326,6 @@ impl ScmPanel {
             .text_size(tk.text_px(12.))
             .text_color(tk.c(|t| t.text_secondary))
             .hover(move |s| s.bg(hover))
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if this.state.toggle_folder(&owned) {
-                    cx.notify();
-                }
-            }))
             .children(Self::depth_guides(depth, tk))
             .child(crate::ui::motion::chevron(
                 "scm-chevron",
@@ -1261,16 +1349,24 @@ impl ScmPanel {
                     "scm-row",
                     0.,
                     actions,
-                    false,
+                    shown,
                     tk,
                 ))
-            })
+            });
+        // `role="treeitem" tabindex="0"`: Enter or Space folds it.
+        let toggle = keyed::press(cx, move |this, _, cx| {
+            if this.state.toggle_folder(&owned) {
+                cx.notify();
+            }
+        });
+        self.control(folder, id, Keys::KeyDown, toggle, tk, window, cx)
             .into_any_element()
     }
 
     /// `.row`: 22px, the file name in 13px primary text and its folder in
     /// tertiary (flat list), or the name alone indented under its folder
     /// (tree), the hover buttons and the status letter.
+    #[allow(clippy::too_many_arguments)]
     fn render_row(
         &self,
         section: Section,
@@ -1278,41 +1374,45 @@ impl ScmPanel {
         depth: Option<usize>,
         height: DefiniteLength,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (dir, name) = split_path(&row.path);
         let key = section.key();
+        let id = row_id(section, &row.path);
+        let selected = self.state.is_selected(&row.path);
+        // `.row:focus-within .row-actions, .row.selected .row-actions`.
+        let shown = selected || self.holds_focus(&id, window, cx);
         let mut actions: Vec<AnyElement> = Vec::new();
         if section != Section::Untracked {
             let root = self.state.repo_root().unwrap_or_default().to_string();
             let path = row.path.clone();
-            actions.push(
-                self.button(
-                    format!("scm-history-{key}-{}", row.path),
-                    "Show history for this file",
-                    IconName::Calendar,
-                    false,
-                    tk,
-                )
-                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                    cx.stop_propagation();
-                    cx.emit(ScmEvent::ShowHistory {
-                        root: root.clone(),
-                        path: path.clone(),
-                    });
-                }))
-                .into_any_element(),
+            let history = format!("scm-history-{key}-{}", row.path);
+            let el = self.button(
+                history.clone(),
+                "Show history for this file",
+                IconName::Calendar,
+                false,
+                tk,
             );
+            let press = keyed::press(cx, move |_, _, cx| {
+                cx.emit(ScmEvent::ShowHistory {
+                    root: root.clone(),
+                    path: path.clone(),
+                })
+            });
+            actions.push(self.pressable(el, history, shown, press, tk, window, cx));
         }
-        actions.extend(row_actions(section, row.status).into_iter().map(|action| {
+        for action in row_actions(section, row.status) {
             let id = format!("scm-{}-{key}-{}", action.key(), row.path);
-            self.action_button(id, action, section, vec![row.path.clone()], false, tk, cx)
-        }));
+            let paths = vec![row.path.clone()];
+            actions
+                .push(self.action_button(id, action, section, paths, false, shown, tk, window, cx));
+        }
         let hover = tk.c(|t| t.hover);
         let tip: SharedString = wire::display(&row.path).into();
         let row_path = row.path.clone();
         let shown_name = wire::display(name);
-        let selected = self.state.is_selected(&row.path);
         let active = self
             .state
             .active_diff()
@@ -1326,15 +1426,11 @@ impl ScmPanel {
         } else {
             None
         };
-        div()
-            .id(SharedString::from(format!("scm-row-{key}-{}", row.path)))
+        let el = div()
+            .id(SharedString::from(id.clone()))
             .test_support()
             .relative()
             .group("scm-row")
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.focus.focus(window, cx);
-                this.open_row_diff(section, row_path.clone(), cx);
-            }))
             .flex()
             .items_center()
             .gap(tk.px(6.))
@@ -1368,7 +1464,7 @@ impl ScmPanel {
             )
             // `.row:hover .file-dir, .row.selected .file-dir
             // { display: none }`: the buttons take its place.
-            .when(depth.is_none() && !dir.is_empty() && !selected, |d| {
+            .when(depth.is_none() && !dir.is_empty() && !shown, |d| {
                 d.child(
                     div()
                         .id(SharedString::from(format!("scm-dir-{key}-{}", row.path)))
@@ -1397,10 +1493,15 @@ impl ScmPanel {
                     "scm-row",
                     16.,
                     actions,
-                    selected,
+                    shown,
                     tk,
                 ))
-            })
+            });
+        // `tabindex="0"`, opened by Enter or a click.
+        let open = keyed::press(cx, move |this, _, cx| {
+            this.open_row_diff(section, row_path.clone(), cx)
+        });
+        self.control(el, id, Keys::Enter, open, tk, window, cx)
             .into_any_element()
     }
 
@@ -1410,6 +1511,7 @@ impl ScmPanel {
         &self,
         summary: &git::GitStatusSummary,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         prompt_placeholder(&self.message, Prompt::CommitMessage, tk, cx);
@@ -1420,6 +1522,125 @@ impl ScmPanel {
         let accent = tk.c(|t| t.accent);
         let toggle_hover = tk.c(|t| t.hover);
         let commit_hover = tk.c(|t| t.accent.mix(Rgba(0, 0, 0, 255), 85.0));
+        // `.view-toggle`: "Tree" pressed (accent), "List" plain; a
+        // `<button>` flipping `scmTreeView`.
+        let toggle = div()
+            .id("scm-view-toggle")
+            .test_support()
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+            .ml_auto()
+            .px(tk.px(8.))
+            .py(tk.px(2.))
+            // A `<button>`'s `line-height: normal` (~13px at 11px), not the
+            // body's 1.5: the toggle is 19px tall and sets the branch
+            // line's height.
+            .line_height(tk.px(13.))
+            .rounded(tk.px(4.))
+            .border_1()
+            .font_weight(FontWeight::NORMAL)
+            .map(|d| {
+                if tree {
+                    d.bg(accent.opacity(0.18))
+                        .border_color(accent)
+                        .text_color(accent)
+                } else {
+                    d.bg(tk.c(|t| t.card))
+                        .border_color(tk.c(|t| t.divider))
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .hover(move |s| s.bg(toggle_hover))
+                }
+            })
+            .gtk_tooltip(if tree {
+                "Switch to flat list"
+            } else {
+                "Switch to tree view"
+            })
+            .child({
+                let label = if tree { "Tree" } else { "List" };
+                label.test_text(label)
+            });
+        let flip = keyed::press(cx, |_, _, cx| {
+            AppState::update_settings(cx, |s| s.scm_tree_view = !s.scm_tree_view);
+            cx.notify();
+        });
+        let toggle = self.control(
+            toggle,
+            "scm-view-toggle".into(),
+            Keys::Button,
+            flip,
+            tk,
+            window,
+            cx,
+        );
+        // Amend's `<input type="checkbox">`: Space ticks it; its label's
+        // click does too.
+        let tick = keyed::press(cx, move |this, w, cx| this.set_amend(!amend, w, cx));
+        let amend_box = div()
+            .id("scm-amend-box")
+            .size(tk.px(13.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(tk.px(3.))
+            .border_1()
+            .map(|d| {
+                if amend {
+                    d.bg(accent).border_color(accent).child(
+                        Icon::new(IconName::Check)
+                            .with_size(tk.px(10.))
+                            .text_color(tk.c(|t| t.background)),
+                    )
+                } else {
+                    d.bg(tk.c(|t| t.control_fill))
+                        .border_color(tk.c(|t| t.control_stroke))
+                }
+            });
+        let amend_box = self.control(
+            amend_box,
+            "scm-amend-box".into(),
+            Keys::Checkbox,
+            tick,
+            tk,
+            window,
+            cx,
+        );
+        // `.commit-btn`: full width, 26px, accent, 4px radius, 12px medium;
+        // disabled at 40% opacity, and then no Tab stop.
+        let commit = div()
+            .id("scm-commit")
+            .test_support()
+            .w_full()
+            .h(tk.px(26.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(tk.px(6.))
+            .px(tk.px(14.))
+            .rounded(tk.px(4.))
+            .text_size(tk.text_px(12.))
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+            .font_weight(FontWeight::MEDIUM)
+            .bg(accent)
+            .text_color(tk.c(|t| t.text_on_accent))
+            .cursor_pointer()
+            .hover(move |s| s.bg(commit_hover))
+            .unavailable_over(!enabled, 0.4, tk.t.card.over(tk.t.background))
+            .child(Icon::new(IconName::Check).with_size(tk.px(12.)))
+            .child(if amend { "Commit (Amend)" } else { "Commit" });
+        let commit = if enabled {
+            let run = keyed::press(cx, |this, w, cx| this.commit(false, w, cx));
+            self.control(
+                commit,
+                "scm-commit".into(),
+                Keys::Button,
+                run,
+                tk,
+                window,
+                cx,
+            )
+        } else {
+            commit
+        };
         div()
             .flex()
             .flex_col()
@@ -1452,51 +1673,7 @@ impl ScmPanel {
                                 label.clone().test_text(label)
                             }),
                     )
-                    .child(
-                        // `.view-toggle`: "Tree" pressed (accent), "List"
-                        // plain; flips `scmTreeView`.
-                        div()
-                            .id("scm-view-toggle")
-                            .test_support()
-                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                            .ml_auto()
-                            .px(tk.px(8.))
-                            .py(tk.px(2.))
-                            // A `<button>`'s `line-height: normal` (~13px at
-                            // 11px), not the body's 1.5: the toggle is 19px
-                            // tall and sets the branch line's height.
-                            .line_height(tk.px(13.))
-                            .rounded(tk.px(4.))
-                            .border_1()
-                            .font_weight(FontWeight::NORMAL)
-                            .map(|d| {
-                                if tree {
-                                    d.bg(accent.opacity(0.18))
-                                        .border_color(accent)
-                                        .text_color(accent)
-                                } else {
-                                    d.bg(tk.c(|t| t.card))
-                                        .border_color(tk.c(|t| t.divider))
-                                        .text_color(tk.c(|t| t.text_secondary))
-                                        .hover(move |s| s.bg(toggle_hover))
-                                }
-                            })
-                            .gtk_tooltip(if tree {
-                                "Switch to flat list"
-                            } else {
-                                "Switch to tree view"
-                            })
-                            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                                AppState::update_settings(cx, |s| {
-                                    s.scm_tree_view = !s.scm_tree_view
-                                });
-                                cx.notify();
-                            }))
-                            .child({
-                                let label = if tree { "Tree" } else { "List" };
-                                label.test_text(label)
-                            }),
-                    ),
+                    .child(toggle),
             )
             .child({
                 // `.commit-message`: control fill, divider border, 4px
@@ -1558,59 +1735,10 @@ impl ScmPanel {
                             .on_click(cx.listener(move |this, _: &ClickEvent, w, cx| {
                                 this.set_amend(!amend, w, cx)
                             }))
-                            .child(
-                                div()
-                                    .size(tk.px(13.))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(tk.px(3.))
-                                    .border_1()
-                                    .map(|d| {
-                                        if amend {
-                                            d.bg(accent).border_color(accent).child(
-                                                Icon::new(IconName::Check)
-                                                    .with_size(tk.px(10.))
-                                                    .text_color(tk.c(|t| t.background)),
-                                            )
-                                        } else {
-                                            d.bg(tk.c(|t| t.control_fill))
-                                                .border_color(tk.c(|t| t.control_stroke))
-                                        }
-                                    }),
-                            )
+                            .child(amend_box)
                             .child("Amend"),
                     )
-                    .child(
-                        // `.commit-btn`: full width, 26px, accent, 4px
-                        // radius, 12px medium; disabled at 40% opacity.
-                        div()
-                            .id("scm-commit")
-                            .test_support()
-                            .w_full()
-                            .h(tk.px(26.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(tk.px(6.))
-                            .px(tk.px(14.))
-                            .rounded(tk.px(4.))
-                            .text_size(tk.text_px(12.))
-                            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                            .font_weight(FontWeight::MEDIUM)
-                            .bg(accent)
-                            .text_color(tk.c(|t| t.text_on_accent))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(commit_hover))
-                            .when(enabled, |d| {
-                                d.on_click(cx.listener(|this, _: &ClickEvent, w, cx| {
-                                    this.commit(false, w, cx)
-                                }))
-                            })
-                            .unavailable_over(!enabled, 0.4, tk.t.card.over(tk.t.background))
-                            .child(Icon::new(IconName::Check).with_size(tk.px(12.)))
-                            .child(if amend { "Commit (Amend)" } else { "Commit" }),
-                    ),
+                    .child(commit),
             )
             .into_any_element()
     }
@@ -1718,6 +1846,7 @@ impl ScmPanel {
         &self,
         summary: &git::GitStatusSummary,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let label = op_label(&summary.op_state);
@@ -1782,17 +1911,16 @@ impl ScmPanel {
                 tk.t.accent,
                 tk.t.status_text.accent,
             )
-            .map(|d| {
-                if blocked {
-                    d.unavailable(true, 0.4)
-                } else {
-                    d.cursor_pointer()
-                        .hover(move |s| s.bg(hover_fill))
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.continue_rebase(cx)),
-                        )
-                }
-            })
+        });
+        // A disabled `<button>` is no Tab stop.
+        let continue_btn = continue_btn.map(|d| {
+            if blocked {
+                d.unavailable(true, 0.4).into_any_element()
+            } else {
+                let d = d.cursor_pointer().hover(move |s| s.bg(hover_fill));
+                let press = keyed::press(cx, |this, _, cx| this.continue_rebase(cx));
+                self.pressable(d, "scm-op-continue".into(), true, press, tk, window, cx)
+            }
         });
         let abort_btn = button(
             "scm-op-abort",
@@ -1805,8 +1933,17 @@ impl ScmPanel {
             tk.t.status_text.critical,
         )
         .cursor_pointer()
-        .hover(move |s| s.bg(hover_fill))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.abort_operation(cx)));
+        .hover(move |s| s.bg(hover_fill));
+        let press = keyed::press(cx, |this, _, cx| this.abort_operation(cx));
+        let abort_btn = self.pressable(
+            abort_btn,
+            "scm-op-abort".into(),
+            true,
+            press,
+            tk,
+            window,
+            cx,
+        );
         Some(
             div()
                 .id("scm-op-banner")
@@ -1875,6 +2012,11 @@ fn model_blocking<T: Send + 'static>(
 impl Render for ScmPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
+        // The stops not drawn last frame are gone (their rows left).
+        {
+            let drawn = std::mem::take(&mut *self.drawn.borrow_mut());
+            self.stops.borrow_mut().retain(|id, _| drawn.contains(id));
+        }
         prompt_placeholder(&self.filter, Prompt::ScmFilter, &tk, cx);
         let lt = crate::ui::layout::tokens(window, cx);
         let base = div()
@@ -1969,6 +2111,25 @@ impl Render for ScmPanel {
         if !summary.is_repo {
             let accent = tk.c(|t| t.accent);
             let pressed = tk.c(|t| t.accent.mix(Rgba(0, 0, 0, 255), 85.0));
+            // `.init-button`: accent, white 12px medium text, 8px 16px, 8px
+            // above.
+            let init = div()
+                .id("scm-init")
+                .test_support()
+                .mt(tk.px(8.))
+                .px(tk.px(16.))
+                .py(tk.px(8.))
+                .rounded(tk.px(4.))
+                .bg(accent)
+                .text_color(gpui_kit::white())
+                .text_size(tk.text_px(12.))
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .hover(move |s| s.bg(pressed))
+                .child("Initialize Repository".test_text("Initialize Repository"));
+            let press = keyed::press(cx, |this, _, cx| this.init_repo(cx));
+            let init = self.pressable(init, "scm-init".into(), true, press, &tk, window, cx);
             return root.child(
                 note(
                     "Not a git repository",
@@ -1977,26 +2138,7 @@ impl Render for ScmPanel {
                          repository to start tracking changes.",
                     ),
                 )
-                .child(
-                    // `.init-button`: accent, white 12px medium text, 8px
-                    // 16px, 8px above.
-                    div()
-                        .id("scm-init")
-                        .test_support()
-                        .mt(tk.px(8.))
-                        .px(tk.px(16.))
-                        .py(tk.px(8.))
-                        .rounded(tk.px(4.))
-                        .bg(accent)
-                        .text_color(gpui_kit::white())
-                        .text_size(tk.text_px(12.))
-                        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                        .font_weight(FontWeight::MEDIUM)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(pressed))
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.init_repo(cx)))
-                        .child("Initialize Repository".test_text("Initialize Repository")),
-                ),
+                .child(init),
             );
         }
         let tree = AppState::get(cx).settings.scm_tree_view;
@@ -2015,7 +2157,7 @@ impl Render for ScmPanel {
         let shown = rows.window(top, view, frac_rows::OVERSCAN);
         let this = &*self;
         let list = frac_rows::column(&rows, shown, &tk, |k, height| {
-            this.render_line(&lines[k].0, lines[k].1, height, &tk, cx)
+            this.render_line(&lines[k].0, lines[k].1, height, &tk, window, cx)
         });
         let pending = self.state.pending_count();
         let visible: usize = Section::ALL.iter().map(|s| self.state.rows(*s).len()).sum();
@@ -2074,31 +2216,35 @@ impl Render for ScmPanel {
                         .test_text("No changed files match the filter"),
                 )
         });
-        root.children(self.render_banner(&summary, &tk, cx))
-            .child(self.render_commit(&summary, &tk, cx))
-            .children(filter)
-            .child(
-                div()
-                    .id("scm-sections")
-                    .test_support()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(list)
-                    .children(no_match)
-                    .when(clean, |d| {
-                        d.child(
-                            div()
-                                .id("scm-clean")
-                                .test_support()
-                                .p(tk.px(16.))
-                                .text_center()
-                                .text_size(tk.text_px(12.))
-                                .text_color(tk.c(|t| t.text_secondary))
-                                .child("Working tree clean".test_text("Working tree clean")),
-                        )
-                    }),
-            )
+        let banner = self.render_banner(&summary, &tk, window, cx);
+        let commit = self.render_commit(&summary, &tk, window, cx);
+        root.children(banner).child(commit).children(filter).child(
+            div()
+                .id("scm-sections")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(list)
+                .children(no_match)
+                .when(clean, |d| {
+                    d.child(
+                        div()
+                            .id("scm-clean")
+                            .test_support()
+                            .p(tk.px(16.))
+                            .text_center()
+                            .text_size(tk.text_px(12.))
+                            .text_color(tk.c(|t| t.text_secondary))
+                            .child("Working tree clean".test_text("Working tree clean")),
+                    )
+                }),
+        )
     }
+}
+
+/// A file row's id: its element's and its Tab stop's.
+fn row_id(section: Section, path: &str) -> String {
+    format!("scm-row-{}-{path}", section.key())
 }

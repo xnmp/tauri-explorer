@@ -1414,6 +1414,7 @@ fn the_dialog_lays_out_cleanly_at_every_zoom_and_window_size(cx: &mut TestAppCon
                         |id| match id {
                             // The card clips its body, whose scrollbar sits inside it.
                             "report-dialog" | "report-body" => Some(Role::Clip),
+                            id if id.starts_with("report-label:") => Some(Role::Part),
                             "report-footer" => Some(Role::Container),
                             "report-hint"
                             | "report-cancel"

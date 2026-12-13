@@ -768,9 +768,15 @@ fn dismiss(client: u64, id: Option<u64>, cx: &mut App) {
 }
 
 /// `label { font-size: 13px }`: primary text on the page's 1.5 line.
-fn label(text: impl Into<SharedString>, tk: &Tokens) -> Div {
+fn label(
+    text: impl Into<SharedString>,
+    tk: &Tokens,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
     let text: SharedString = text.into();
+    // Its own box: the body scrolls it under its edges (layout checks).
     div()
+        .id(SharedString::from(format!("report-label:{text}")))
+        .test_support()
         .text_size(tk.text_px(LABEL))
         .line_height(tk.px(LABEL * LINE))
         .text_color(tk.c(|t| t.text_primary))

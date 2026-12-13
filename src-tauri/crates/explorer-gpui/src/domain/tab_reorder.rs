@@ -12,7 +12,7 @@
 //! where it stands; Escape, another press or anything that ends the gesture
 //! leaves the order alone.
 
-use super::tab_strip::{StripLayout, TAB_GAP};
+use super::tab_strip::StripLayout;
 
 /// Distance a press must travel to become a drag (`pointer-drag.ts`).
 pub const DRAG_THRESHOLD: f32 = 5.0;
@@ -32,7 +32,7 @@ pub fn slots(layout: &StripLayout, count: usize, active: usize, lead: f32) -> Ve
         .map(|i| {
             let width = layout.width_of(i, active);
             let slot = TabSlot { left, width };
-            left += width + TAB_GAP;
+            left += width + layout.gap;
             slot
         })
         .collect()
@@ -180,7 +180,12 @@ impl TabDrag {
         if !self.dragging {
             return vec![0.0; self.slots.len()];
         }
-        shifts(&self.slots, self.from, self.to, TAB_GAP)
+        // The slots' own spacing: the strip's gap.
+        let gap = match &self.slots[..] {
+            [a, b, ..] => b.left - a.left - a.width,
+            _ => 0.0,
+        };
+        shifts(&self.slots, self.from, self.to, gap)
     }
 
     pub fn release(self) -> Released {
@@ -198,7 +203,7 @@ impl TabDrag {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::tab_strip::layout;
+    use crate::domain::tab_strip::{layout, TAB_GAP};
 
     // Four tabs: an active 120px tab at index 1, the others 60px, 1px gaps.
     fn four() -> Vec<TabSlot> {
@@ -269,7 +274,7 @@ mod tests {
 
     #[test]
     fn slots_follow_the_layout_with_the_active_tab_wider() {
-        let l = layout(4, 1000.0, 120.0);
+        let l = layout(4, 1000.0, 120.0, TAB_GAP);
         let s = slots(&l, 4, 1, 12.0);
         assert_eq!(s[0].left, 12.0);
         assert_eq!(s[1].width, l.active_width);
@@ -277,6 +282,20 @@ mod tests {
             s[2].left,
             12.0 + l.inactive_width + 1.0 + l.active_width + 1.0
         );
+    }
+
+    /// Without a gap (Hairline Ledger) the slots abut, and a dragged tab's
+    /// neighbours close up by its width alone.
+    #[test]
+    fn a_strip_without_gaps_abuts_its_slots_and_shifts_by_widths() {
+        let l = layout(4, 1000.0, 120.0, 0.0);
+        let s = slots(&l, 4, 1, 0.0);
+        assert_eq!(s[2].left, l.inactive_width + l.active_width);
+        let mut d = TabDrag::press(0, (5.0, 10.0), s.clone());
+        d.moved((5.0 + s[2].left, 10.0), Some(s[2].left + 1.0));
+        assert_eq!(d.target(), 2);
+        assert_eq!(d.shifts()[1], -l.inactive_width);
+        assert_eq!(d.shifts()[0], l.active_width + l.inactive_width);
     }
 
     #[test]

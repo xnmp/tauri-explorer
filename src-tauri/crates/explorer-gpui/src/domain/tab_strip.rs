@@ -29,7 +29,10 @@ pub struct StripLayout {
     pub icon_only: bool,
     /// The tabs need more room than they have: the strip scrolls.
     pub overflowing: bool,
+    /// The tabs and the gaps between them, as drawn.
     pub total_width: f32,
+    /// The gap drawn between tabs (`.tab-list { gap }`, the layout's).
+    pub gap: f32,
 }
 
 impl StripLayout {
@@ -39,6 +42,7 @@ impl StripLayout {
         icon_only: false,
         overflowing: false,
         total_width: 0.0,
+        gap: TAB_GAP,
     };
 
     pub fn width_of(&self, index: usize, active: usize) -> f32 {
@@ -51,11 +55,17 @@ impl StripLayout {
 }
 
 /// `tabStripLayout`: `count` tabs in `available` pixels, the active one at
-/// least `active_minimum` wide. An unmeasured or invalid width still gives
-/// usable tabs (which then overflow).
-pub fn layout(count: usize, available: f32, active_minimum: f32) -> StripLayout {
+/// least `active_minimum` wide, `gap` apart. As `tabStripLayout` does
+/// whatever gap the stylesheet draws, the widths and the overflow are
+/// judged on 1px gaps (`TAB_GAP`): Hairline Ledger's tabs abut, and keep
+/// Default's widths. An unmeasured or invalid width still gives usable tabs
+/// (which then overflow).
+pub fn layout(count: usize, available: f32, active_minimum: f32, gap: f32) -> StripLayout {
     if count == 0 {
-        return StripLayout::EMPTY;
+        return StripLayout {
+            gap,
+            ..StripLayout::EMPTY
+        };
     }
     let available = if available.is_finite() {
         available.max(0.0)
@@ -75,13 +85,14 @@ pub fn layout(count: usize, available: f32, active_minimum: f32) -> StripLayout 
     } else {
         ((space - active_width) / (n - 1.0)).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH)
     };
-    let total_width = active_width + (inactive_width + TAB_GAP) * (n - 1.0);
+    let total_width = |gap: f32| active_width + (inactive_width + gap) * (n - 1.0);
     StripLayout {
         active_width,
         inactive_width,
         icon_only: inactive_width < TAB_ICON_ONLY_BELOW,
-        overflowing: total_width > available + 0.5,
-        total_width,
+        overflowing: total_width(TAB_GAP) > available + 0.5,
+        total_width: total_width(gap),
+        gap,
     }
 }
 
@@ -214,7 +225,7 @@ pub fn reveal_scroll(
         return 0.0;
     }
     let view_width = view_width.max(0.0);
-    let left = lead + index as f32 * (layout.inactive_width + TAB_GAP);
+    let left = lead + index as f32 * (layout.inactive_width + layout.gap);
     let delta = reveal_delta(
         Span {
             left,
@@ -367,7 +378,7 @@ mod tests {
             left,
             TAB_ACTIVE_MIN_WIDTH + 3.0 * (TAB_COMFORT_WIDTH + TAB_GAP)
         ));
-        let l = layout(4, left, TAB_ACTIVE_MIN_WIDTH);
+        let l = layout(4, left, TAB_ACTIVE_MIN_WIDTH, TAB_GAP);
         assert!(!l.icon_only && !l.overflowing);
         // Crowded: the window-edge start, before any tab narrows.
         assert_eq!(
@@ -421,8 +432,11 @@ mod tests {
 
     #[test]
     fn comfortable_tabs_cap_and_crowded_ones_go_icon_only() {
-        assert_eq!(layout(3, 1200.0, TAB_ACTIVE_MIN_WIDTH).active_width, 220.0);
-        let crowded = layout(18, 750.0, TAB_ACTIVE_MIN_WIDTH);
+        assert_eq!(
+            layout(3, 1200.0, TAB_ACTIVE_MIN_WIDTH, TAB_GAP).active_width,
+            220.0
+        );
+        let crowded = layout(18, 750.0, TAB_ACTIVE_MIN_WIDTH, TAB_GAP);
         assert!(crowded.active_width >= 120.0);
         assert!(crowded.inactive_width >= 32.0 && crowded.inactive_width < 64.0);
         assert!(crowded.icon_only);
@@ -430,18 +444,43 @@ mod tests {
         assert!(!crowded.overflowing);
     }
 
+    /// Hairline Ledger draws no gap: its tabs keep Default's widths and
+    /// overflow (`tabStripLayout` reserves 1px gaps whatever is drawn) and
+    /// abut, so the strip is that much narrower.
+    #[test]
+    fn a_strip_without_gaps_keeps_the_widths_and_abuts_its_tabs() {
+        for (count, room) in [(3, 1200.0), (18, 750.0), (100, 300.0)] {
+            let (one, none) = (
+                layout(count, room, TAB_ACTIVE_MIN_WIDTH, TAB_GAP),
+                layout(count, room, TAB_ACTIVE_MIN_WIDTH, 0.0),
+            );
+            assert_eq!(
+                (none.active_width, none.inactive_width, none.overflowing),
+                (one.active_width, one.inactive_width, one.overflowing),
+                "{count} tabs"
+            );
+            let sum = none.active_width + none.inactive_width * (count - 1) as f32;
+            assert!(close(none.total_width, sum), "{count} tabs: {none:?}");
+        }
+        let l = layout(30, 400.0, 120.0, 0.0);
+        let at = |i: usize| reveal_scroll(&l, i, 0.0, 400.0, 0.0, 0.0, 0.0);
+        assert!(close(at(29) - at(28), l.inactive_width), "reveals abut too");
+    }
+
     #[test]
     fn extreme_counts_scroll_instead_of_shrinking_targets_away() {
-        let l = layout(100, 300.0, TAB_ACTIVE_MIN_WIDTH);
+        let l = layout(100, 300.0, TAB_ACTIVE_MIN_WIDTH, TAB_GAP);
         assert_eq!(l.inactive_width, 32.0);
         assert_eq!(l.active_width, 120.0);
         assert!(l.overflowing && l.total_width > 300.0);
-        assert!(layout(1_000_000, 1000.0, 120.0).total_width.is_finite());
+        assert!(layout(1_000_000, 1000.0, 120.0, TAB_GAP)
+            .total_width
+            .is_finite());
     }
 
     #[test]
     fn a_wider_active_minimum_still_fits_when_there_is_room() {
-        let l = layout(10, 600.0, 180.0);
+        let l = layout(10, 600.0, 180.0, TAB_GAP);
         assert_eq!(l.active_width, 180.0);
         assert!(close(l.total_width, 600.0));
         assert!(!l.overflowing);
@@ -449,25 +488,28 @@ mod tests {
 
     #[test]
     fn no_tabs_take_no_room_and_unmeasured_widths_stay_usable() {
-        assert_eq!(layout(0, 300.0, 120.0), StripLayout::EMPTY);
+        assert_eq!(layout(0, 300.0, 120.0, TAB_GAP), StripLayout::EMPTY);
         for width in [0.0, -100.0, f32::NAN, f32::INFINITY] {
-            let l = layout(2, width, 120.0);
+            let l = layout(2, width, 120.0, TAB_GAP);
             assert_eq!((l.active_width, l.inactive_width), (120.0, 32.0), "{width}");
             assert!(l.overflowing, "{width}");
         }
-        let one = layout(1, 180.0, 120.0);
+        let one = layout(1, 180.0, 120.0, TAB_GAP);
         assert_eq!((one.active_width, one.total_width), (180.0, 180.0));
         assert!(!one.overflowing);
-        let nan_min = layout(2, 1000.0, f32::NAN);
+        let nan_min = layout(2, 1000.0, f32::NAN, TAB_GAP);
         assert_eq!(nan_min.active_width, 220.0);
     }
 
     #[test]
     fn search_shows_only_once_tabs_crowd() {
-        assert!(!search_shown(3, &layout(3, 900.0, 120.0)));
-        assert!(search_shown(3, &layout(3, 200.0, 120.0)));
-        assert!(search_shown(18, &layout(18, 900.0, 120.0)));
-        assert!(!search_shown(1, &layout(1, 10.0, 120.0)), "one tab");
+        assert!(!search_shown(3, &layout(3, 900.0, 120.0, TAB_GAP)));
+        assert!(search_shown(3, &layout(3, 200.0, 120.0, TAB_GAP)));
+        assert!(search_shown(18, &layout(18, 900.0, 120.0, TAB_GAP)));
+        assert!(
+            !search_shown(1, &layout(1, 10.0, 120.0, TAB_GAP)),
+            "one tab"
+        );
     }
 
     fn tabs() -> Vec<SearchableTab> {
@@ -537,7 +579,7 @@ mod tests {
 
     #[test]
     fn reveal_scroll_shows_the_active_tab_within_bounds() {
-        let l = layout(30, 400.0, 120.0);
+        let l = layout(30, 400.0, 120.0, TAB_GAP);
         assert!(l.overflowing);
         let view = 400.0;
         // The last tab, from the start: scrolled to the end, not past it.
@@ -550,7 +592,7 @@ mod tests {
         let mid = reveal_scroll(&l, 10, 0.0, view, 15.0, 12.0, 15.0);
         assert_eq!(reveal_scroll(&l, 10, mid, view, 15.0, 12.0, 15.0), mid);
         // A strip that fits never scrolls.
-        let fits = layout(3, 900.0, 120.0);
+        let fits = layout(3, 900.0, 120.0, TAB_GAP);
         assert_eq!(reveal_scroll(&fits, 2, 50.0, 900.0, 15.0, 12.0, 15.0), 0.0);
         assert_eq!(reveal_scroll(&l, 3, f32::NAN, view, 15.0, 12.0, 15.0), 0.0);
     }

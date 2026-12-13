@@ -94,6 +94,61 @@ pub fn paint_at(q: &Quad, scale: f32, p: Point<f32>) -> Option<Paint> {
     })
 }
 
+/// The colour `q` paints at `p`: its solid fill, or where a two-stop
+/// left-to-right (90°) gradient has reached (stops interpolated straight,
+/// not premultiplied; exact for stops of one colour at two alphas, as the
+/// tab fades are). GPUI keeps a gradient's stops private, so they are read
+/// from its `Debug` form. `None` where `q` paints nothing, or for any other
+/// gradient.
+pub fn colour_at(q: &Quad, scale: f32, p: Point<f32>) -> Option<Hsla> {
+    match paint_at(q, scale, p)? {
+        Paint::Solid(c) => Some(c),
+        Paint::Gradient => {
+            let debug = format!("{:?}", q.background);
+            let n: Vec<f32> = debug
+                .strip_prefix("LinearGradient(")?
+                .split(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | 'e')))
+                .filter_map(|s| s.parse().ok())
+                .collect();
+            // angle, then h, s, l, a and the percentage of each stop.
+            let [angle, h0, s0, l0, a0, p0, h1, s1, l1, a1, p1] = n[..] else {
+                return None;
+            };
+            if angle != 90. {
+                return None;
+            }
+            let (left, width) = (q.bounds.origin.x.0 / scale, q.bounds.size.width.0 / scale);
+            let t = (((p.x - left) / width - p0) / (p1 - p0)).clamp(0., 1.);
+            let (c0, c1) = (
+                Hsla {
+                    h: h0,
+                    s: s0,
+                    l: l0,
+                    a: a0,
+                }
+                .to_rgb(),
+                Hsla {
+                    h: h1,
+                    s: s1,
+                    l: l1,
+                    a: a1,
+                }
+                .to_rgb(),
+            );
+            let mix = |a: f32, b: f32| a + (b - a) * t;
+            Some(
+                gpui_kit::Rgba {
+                    r: mix(c0.r, c1.r),
+                    g: mix(c0.g, c1.g),
+                    b: mix(c0.b, c1.b),
+                    a: mix(c0.a, c1.a),
+                }
+                .into(),
+            )
+        }
+    }
+}
+
 /// The topmost quad paint at `p`.
 pub fn top_paint(quads: &[Quad], scale: f32, p: Point<f32>) -> Option<Paint> {
     quads.iter().rev().find_map(|q| paint_at(q, scale, p))

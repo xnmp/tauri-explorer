@@ -7,6 +7,7 @@
    */
   import { tick } from "svelte";
   import { htmlPreviewFrame, htmlZoomLabel, stepHtmlZoom, type HtmlZoom } from "$lib/domain/html-preview-zoom";
+  import { settingsStore } from "$lib/state/settings.svelte";
 
   interface Props {
     source: string;
@@ -23,6 +24,11 @@
   let viewport = $state<HTMLElement | null>(null);
 
   const frame = $derived(htmlPreviewFrame(zoom, paneWidth));
+  // Counter-zoom (#419, #2146): WebKit does not carry the root's CSS zoom into
+  // a frame, Chromium does, so the frame cancels it and its paint scale
+  // carries it instead: the page lays out at frame.width on every engine.
+  const interfaceZoom = $derived(settingsStore.zoomLevel / 100);
+  const paint = $derived(frame.scale * interfaceZoom);
   const zoomOut = $derived(stepHtmlZoom(zoom, paneWidth, -1));
   const zoomIn = $derived(stepHtmlZoom(zoom, paneWidth, 1));
   // No scripts or same-origin access: file markup must never reach the
@@ -57,7 +63,7 @@
     <!-- Floored: a fractional Fit width must not raise a 1px scrollbar. -->
     <div class="html-canvas" style:width={`${Math.floor(frame.paintedWidth)}px`}>
       <iframe class="preview-html" class:measured={paneWidth > 0} title="HTML preview" sandbox="" referrerpolicy="no-referrer"
-        style:width={`${frame.width}px`} style:height={`calc(100% / ${frame.scale})`} style:transform={`scale(${frame.scale})`}
+        style:zoom={1 / interfaceZoom} style:width={`${frame.width}px`} style:height={`calc(100% / ${paint})`} style:transform={`scale(${paint})`}
         {srcdoc}></iframe>
     </div>
   </div>

@@ -233,8 +233,24 @@ impl ReportView {
                 )
             }),
         ];
-        // The title is the first step (`autofocus`).
+        // The title is the first step (`autofocus`). WebKit reveals a
+        // focused input's text line, scrolling the body no further than it
+        // must (PIX-3(m)): the Title, the body's second child, less its
+        // padding and edge.
         title.update(cx, |t, cx| t.focus(window, cx));
+        let scroll = ScrollHandle::new();
+        let reveal = scroll.clone();
+        window.on_next_frame(move |window, cx| {
+            let Some(title) = reveal.bounds_for_item(1) else {
+                return;
+            };
+            let inset = Tokens::get(cx).px(FieldClass::Report.look().pad.0) + px(1.);
+            let below = title.bottom() - inset - reveal.bounds().bottom();
+            if below > px(0.) {
+                reveal.set_offset(point(px(0.), -below));
+                window.refresh();
+            }
+        });
         let source = AppState::get(cx).recent_errors.clone();
         let errors = cx.spawn(async move |this, cx| {
             let text = source().await;
@@ -268,7 +284,7 @@ impl ReportView {
             recent_errors: String::new(),
             recent_actions,
             clipboard_available: false,
-            scroll: ScrollHandle::new(),
+            scroll,
             _errors: errors,
             _probe: probe,
         }
@@ -752,9 +768,15 @@ fn dismiss(client: u64, id: Option<u64>, cx: &mut App) {
 }
 
 /// `label { font-size: 13px }`: primary text on the page's 1.5 line.
-fn label(text: impl Into<SharedString>, tk: &Tokens) -> Div {
+fn label(
+    text: impl Into<SharedString>,
+    tk: &Tokens,
+) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
     let text: SharedString = text.into();
+    // Its own box: the body scrolls it under its edges (layout checks).
     div()
+        .id(SharedString::from(format!("report-label:{text}")))
+        .test_support()
         .text_size(tk.text_px(LABEL))
         .line_height(tk.px(LABEL * LINE))
         .text_color(tk.c(|t| t.text_primary))
@@ -1199,9 +1221,19 @@ impl Render for ReportView {
             .test_support()
             .flex_none()
             .flex()
+            // `footer { flex-wrap: wrap; justify-content: flex-end }`,
+            // `.hint { margin-right: auto }`: in a narrow card Submit wraps
+            // under Cancel (PIX-3(m)).
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap(tk.px(8.))
-            .child(div().flex_1().child(hint("Ctrl+Enter to submit", &tk)))
+            .child(
+                hint("Ctrl+Enter to submit", &tk)
+                    .id("report-hint")
+                    .test_support()
+                    .mr_auto(),
+            )
             .child(
                 dialog_button(
                     "report-cancel",

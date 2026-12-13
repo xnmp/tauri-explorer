@@ -4266,6 +4266,35 @@ fn the_column_menu_takes_the_webviews_14px_type(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-3(j), parity git-graph-column-menu: the menu was 55 device px (40
+/// design px at 140%) narrower than the WebView's. `.gravatar-option
+/// small { max-width: 290px }` caps the caption's own box, which sits in
+/// the row after the 12px check and its 8px gap, so the widest row is
+/// 10 + 12 + 8 + 290 + 10 and the menu 4 + 330 + 4 inside its 1px border:
+/// 340px (headless WebKit). The shell capped the caption's box with its
+/// 30px indent inside, so the text wrapped at 250 and the menu was 300.
+#[gpui_kit::test]
+fn the_column_menu_is_as_wide_as_its_290px_gravatar_caption(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        right_click(cx, &fx, "graph-header");
+        let z = zoom as f32 / 100.;
+        let menu = bounds_of(cx, &fx, "graph-column-menu");
+        let w = f32::from(menu.size.width) / z;
+        assert!((w - 340.).abs() <= 1., "{zoom}%: menu {w} design px wide");
+        let note = bounds_of(cx, &fx, "graph-gravatar-note");
+        let label = bounds_of(cx, &fx, "graph-col-author");
+        let inset = f32::from(note.left() - label.left()) / z;
+        let width = f32::from(note.size.width) / z;
+        assert!(
+            (inset - 30.).abs() <= 1. && (width - 290.).abs() <= 1.,
+            "{zoom}%: the caption {inset}px in, {width}px wide"
+        );
+        press(cx, &fx, "escape");
+    }
+}
+
 /// PIX-2(e) (`GitGraphCommitDetail.svelte`): `.file-status` colours only
 /// A, M, D, R/C and T (`.s-A` ...); an untracked file's `U` has no rule and
 /// inherits the row's text colour (`.detail-file { color: inherit }`), the

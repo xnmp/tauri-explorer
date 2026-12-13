@@ -3620,6 +3620,58 @@ fn sidebar_rows_step_35px_at_fractional_zooms(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-3(k), parity sidebar-zoom150: on a 1x display (the cage's) the
+/// shell's rows stepped 52.0px at 150%, not 52.5: its 1.5px gap snapped to
+/// one device pixel. And `<button class="section-header">` sets its 11px
+/// caption on a `normal` line (UA `line-height: normal`): WebKit, headless,
+/// puts the first row 30 / 41.4 / 44 px under the sidebar's top at
+/// 100 / 140 / 150% (header 26 / 35.8 / 38 tall), where the shell's 1.5
+/// line put it 2.5-5px lower.
+#[gpui_kit::test]
+fn sidebar_rows_sit_where_webkit_puts_them_on_a_1x_display(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.simulate_window_scale_factor_change(fx.handle, 1.0);
+    for (zoom, first) in [(100f32, 30.), (140., 41.375), (150., 44.)] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let sidebar = find_bounds(cx, &fx, "sidebar");
+        let rows: Vec<_> = (0..)
+            .map_while(|i| {
+                with_window(cx, &fx, |w, _| {
+                    w.try_find(format!("side-Bookmarks-{i}"))
+                        .map(|e| e.bounds())
+                })
+            })
+            .collect();
+        assert!(rows.len() >= 4, "{zoom}%: {} rows", rows.len());
+        let top = f32::from(rows[0].top() - sidebar.top());
+        assert!(
+            (top - first).abs() <= 0.6,
+            "{zoom}%: the first row {top}px under the sidebar's top, WebKit's {first}"
+        );
+        let want = 35. * zoom / 100.;
+        for (k, r) in rows.iter().enumerate() {
+            let y = f32::from(r.top() - rows[0].top());
+            assert!(
+                (y - want * k as f32).abs() <= 0.6,
+                "{zoom}%: row {k} at +{y}px, WebKit's +{}",
+                want * k as f32
+            );
+        }
+        with_window(cx, &fx, |w, _| {
+            use common::layout::{self, Axis, Rect, Role};
+            let sidebar = Rect::of(w.find("sidebar").bounds());
+            let surface = layout::collect(w, "sidebar", &["sidebar"], sidebar, Axis::Y, |id| {
+                (id.starts_with("side-Bookmarks-")
+                    || id.starts_with("side-Recent-")
+                    || id.starts_with("side-header-"))
+                .then_some(Role::Item)
+            });
+            layout::assert_clean(&surface, &format!("1x sidebar at {zoom}%"));
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn sidebar_rows_span_it_and_sections_collapse(cx: &mut TestAppContext) {
     let fx = fixture(cx);

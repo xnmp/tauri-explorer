@@ -1487,6 +1487,9 @@ impl WorkspaceView {
                             .id(("tab-close", i))
                             .test_support()
                             .flex_none()
+                            // `.tab-close { margin-left: -4px }`: the x sits
+                            // closer to the title than the 8px gap (#363).
+                            .ml(-tk.px(4.))
                             .size(tk.px(18.))
                             .flex()
                             .items_center()

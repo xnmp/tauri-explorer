@@ -273,11 +273,11 @@ fn gravatar_consent_is_separate_and_hidden_avatars_look_nothing_up(cx: &mut Test
         texts_in(cx, &fx, "graph-toggle-avatars"),
         ["\u{2713}", "Avatars"]
     );
+    // `.gravatar-option`: the caption is part of the button.
     assert_eq!(
         texts_in(cx, &fx, "graph-toggle-gravatar"),
-        ["", "Use Gravatar"]
+        ["", "Use Gravatar", GRAVATAR_NOTE]
     );
-    assert_eq!(texts_in(cx, &fx, "graph-gravatar-note"), [GRAVATAR_NOTE]);
     assert!(GRAVATAR_NOTE.contains("hashed author emails, including private repositories"));
 
     click(cx, &fx, "graph-toggle-gravatar");
@@ -312,7 +312,7 @@ fn gravatar_consent_is_separate_and_hidden_avatars_look_nothing_up(cx: &mut Test
     assert_eq!(texts_in(cx, &fx, "graph-toggle-avatars"), ["", "Avatars"]);
     assert_eq!(
         texts_in(cx, &fx, "graph-toggle-gravatar"),
-        ["\u{2713}", "Use Gravatar"],
+        ["\u{2713}", "Use Gravatar", GRAVATAR_NOTE],
         "consent persists independently"
     );
 }

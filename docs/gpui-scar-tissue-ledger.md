@@ -1674,7 +1674,7 @@ FEATURE-NOT-PORTED rules grouped by feature area, largest first. A port agent fo
 | `df1540039` | first-parent edge keeps child colour; fresh colour for uncoloured tip. | RULE | HONOURED-TESTED | domain/git_graph.rs:930 uncoloured_tip_joining_an_existing_branch_gets_its_own_colour; code :168 (#368). |
 | `74bf4ff38` | fix: render tab fillets in floating islands mode (#361) | N/A-WEBVIEW | - | CSS tab fillet rendering. |
 | `1dfbd99e6` | fix: align fillet stroke ring with tab and baseline hairlines (#360) | N/A-WEBVIEW | - | CSS/SVG tab fillet visual. |
-| `e0f9371ed` | fix: tighten padding around tab close button (#363) | N/A-WEBVIEW | - | Pure CSS spacing of WebView tab bar. |
+| `e0f9371ed` | fix: tighten padding around tab close button (#363) | RULE | HONOURED-TESTED | batch PIX3C (was N/A-WEBVIEW: the CSS outcome still had to be ported): `.tab-close { margin-left: -4px }` puts the active tab's x 4px after its title, which keeps those 4px (`ui_tabs::the_active_close_button_sits_4px_from_its_title`, revert-checked: 8px, one letter fewer in tabs-crowded). |
 | `79a30a301` | fix: website version 1.3.3 (#358) | N/A-INFRA | - | Website version string. |
 | `1b82cf556` | fix: macOS icon matches Square-logo framing (#354) | N/A-INFRA | - | Tauri app icon asset. |
 | `f68f93af0` | fix: hardcode /Applications in cask caveat (#353) | N/A-INFRA | - | Packaging text. |

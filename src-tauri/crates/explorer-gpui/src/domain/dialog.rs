@@ -224,15 +224,21 @@ pub fn webkit_vh(window: f32, vh: f32, plus: f32, zoom: f32, divide: bool) -> f3
 /// over the em, 1.2109), in CSS px per px of type size.
 pub const NORMAL_LINE: f32 = 1.2109375;
 
+/// Inter's ascender over the em (1984/2048); its descender is the rest of
+/// [`NORMAL_LINE`].
+const ASCENT: f32 = 0.96875;
+
 /// A `normal` line of `size` CSS px under `zoom` (1.4 at 140%), in design
-/// px. WebKit lays a `normal` line out at the font's line spacing in whole
-/// device pixels (`FontMetrics` rounds it), so 12px type takes a 15px line
-/// at 100% and 20px, not 20.3, at 140% (16.8px type). The parity run's
-/// shortcut rows (`PX2-N15`) step 66.7px at 140%, which only the whole
-/// line gives. A broken zoom (NaN, infinite, <= 0) counts as 100%.
+/// px. WebKit lays a `normal` line out at the font's ascent plus descent,
+/// each rounded to whole device pixels (`FontMetrics`), so 12px type takes
+/// a 15px line at 100% and 20px, not 20.3, at 140% (16.8px type), and 11px
+/// takes 14 (11 + 3), not 13.3. The parity run's shortcut rows (`PX2-N15`)
+/// step 66.7px at 140%, which only the whole line gives. A broken zoom
+/// (NaN, infinite, <= 0) counts as 100%.
 pub fn webkit_normal_line(size: f32, zoom: f32) -> f32 {
     let zoom = sane_zoom(zoom);
-    (size * zoom * NORMAL_LINE).round() / zoom
+    let em = size * zoom;
+    ((em * ASCENT).round() + (em * (NORMAL_LINE - ASCENT)).round()) / zoom
 }
 
 /// A 1px CSS border under `zoom`, in design px: WebKit floors a border's
@@ -266,6 +272,22 @@ mod tests {
         assert!((webkit_hairline(1.4) * 1.4 - 1.).abs() < 1e-4);
         assert!((webkit_hairline(2.) - 1.).abs() < 1e-4);
         assert_eq!(webkit_normal_line(12., f32::NAN), 15.);
+        // Headless WebKit, `<button>` in the embedded Inter (PIX-3(k)):
+        // ascent and descent round apart, so the sum can differ from the
+        // rounded total.
+        for (size, zoom, line) in [
+            (11., 1., 14.),
+            (11., 1.25, 16.),
+            (11., 1.5, 20.),
+            (12., 1.5, 21.),
+            (13., 1.5, 24.),
+            (14., 1.4, 24.),
+            (15., 1., 19.),
+            (16., 1., 20.),
+        ] {
+            let got = webkit_normal_line(size, zoom) * zoom;
+            assert!((got - line).abs() < 1e-3, "{size}px at {zoom}: {got}");
+        }
         assert_eq!(webkit_hairline(0.), 1.);
         assert_eq!(webkit_hairline(f32::INFINITY), 1.);
     }

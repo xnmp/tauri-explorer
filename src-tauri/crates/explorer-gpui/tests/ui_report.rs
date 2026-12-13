@@ -979,6 +979,85 @@ fn the_dialog_fits_a_small_window(cx: &mut TestAppContext) {
     assert!(body.size.height > px(0.), "the body keeps room to scroll");
 }
 
+/// PIX-3(m), parity report-small-zoom125: at 480x360 and 125% the card's
+/// content box is 302 CSS px, too narrow for the hint and two 100px
+/// buttons, so `footer { flex-wrap: wrap; justify-content: flex-end }`
+/// puts Submit on a second line under Cancel, both at the content's right
+/// edge, the hint (`margin-right: auto`) left of Cancel (headless WebKit:
+/// Cancel x305-430 y212, Submit y263). And the autofocused Title reveals
+/// its text line: WebKit scrolls the body just far enough to show the
+/// input's caret line (31 CSS px), so the Bug/Feature toggle is above the
+/// fold.
+#[gpui_kit::test]
+fn a_small_window_wraps_the_actions_and_scrolls_to_the_title(cx: &mut TestAppContext) {
+    use common::layout::Rect;
+    let fx = fixture_with(
+        cx,
+        Options {
+            window: (480., 360.),
+            ..Default::default()
+        },
+    );
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125.));
+    settle(cx, &fx);
+    open(cx, &fx);
+    settle(cx, &fx);
+    let z = 1.25;
+    let [card, footer, cancel, submit, hint, body, title, toggle] = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            [
+                "report-dialog",
+                "report-footer",
+                "report-cancel",
+                "report-submit",
+                "report-hint",
+                "report-body",
+                "report-title",
+                "report-kind-bug",
+            ]
+            .map(|id| Rect::of(w.find(id).bounds()))
+        })
+        .unwrap();
+    let ctx = format!(
+        "card {card:?}, footer {footer:?}, cancel {cancel:?}, submit {submit:?}, hint {hint:?}"
+    );
+    let right = card.x1 - 1. - 24. * z;
+    let left = card.x0 + 1. + 24. * z;
+    assert!(
+        submit.y0 >= cancel.y1 + 8. * z - 0.5,
+        "{ctx}: Submit wraps under Cancel"
+    );
+    for (name, b) in [("Cancel", cancel), ("Submit", submit)] {
+        assert!(
+            (b.x1 - right).abs() <= 1.,
+            "{ctx}: {name} at the right edge"
+        );
+    }
+    assert!(
+        (hint.x0 - left).abs() <= 1.,
+        "{ctx}: the hint at the left edge"
+    );
+    assert!(
+        hint.y0 >= cancel.y0 && hint.y1 <= cancel.y1,
+        "{ctx}: the hint on Cancel's line"
+    );
+    assert!(
+        footer.y1 <= card.y1 - 24. * z + 0.5,
+        "{ctx}: inside the card"
+    );
+    // The Title's text line: the field less its 9px padding and 1px edge.
+    let caret_bottom = title.y1 - 10. * z;
+    assert!(
+        caret_bottom <= body.y1 + 0.5 && caret_bottom >= body.y1 - 2.,
+        "the Title's line ends at the body's bottom: {caret_bottom} in {body:?}"
+    );
+    assert!(
+        toggle.y0 < body.y0,
+        "the toggle is above the fold: {toggle:?}"
+    );
+}
+
 /// Review finding: draft writes ran as independent blocking tasks, so an
 /// older keystroke's write could land after the clear a successful send
 /// wrote, bringing the sent report back on the next launch. Writes are
@@ -1307,8 +1386,9 @@ fn the_close_glyph_ends_at_the_cards_padding_edge(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_dialog_lays_out_cleanly_at_every_zoom_and_window_size(cx: &mut TestAppContext) {
     use common::layout::{self, Axis, Rect, Role};
-    for zoom in [100., 140.] {
-        for window in [(1600., 1400.), (700., 500.)] {
+    for zoom in [100., 125., 140.] {
+        // 480x360: the footer wraps (PIX-3(m)).
+        for window in [(1600., 1400.), (700., 500.), (480., 360.)] {
             let fx = fixture_with(
                 cx,
                 Options {
@@ -1334,8 +1414,10 @@ fn the_dialog_lays_out_cleanly_at_every_zoom_and_window_size(cx: &mut TestAppCon
                         |id| match id {
                             // The card clips its body, whose scrollbar sits inside it.
                             "report-dialog" | "report-body" => Some(Role::Clip),
+                            id if id.starts_with("report-label:") => Some(Role::Part),
                             "report-footer" => Some(Role::Container),
-                            "report-cancel"
+                            "report-hint"
+                            | "report-cancel"
                             | "report-submit"
                             | "report-title"
                             | "report-description"

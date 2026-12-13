@@ -2925,6 +2925,97 @@ fn info_and_picture_share_each_dock(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-2(p): a top or bottom dock's grid (`fit-content(max(65%, 100% -
+/// 16rem)) minmax(0, 1fr)`): the info column takes the rest of the row,
+/// each row's label at its start and value at its end (`.info-row {
+/// justify-content: space-between }` survives the vertical rule), as the
+/// WebView's preview-top capture draws Size at x~304 and 62.6 KB ending at
+/// x~1584 of 1600, 12px in; the header column's rule runs on under it.
+#[gpui_kit::test]
+fn a_horizontal_docks_info_spreads_labels_left_and_values_right(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    show_preview(cx, &fx);
+    for dock in [Dock::Bottom, Dock::Top] {
+        run(cx, &fx, dock.command());
+        select(cx, &fx, "pic1");
+        let pane = bounds(cx, &fx, "preview-pane");
+        let column = bounds(cx, &fx, "preview-info");
+        let name = bounds(cx, &fx, "preview-filename");
+        let row = bounds(cx, &fx, "preview-info-Size");
+        let label = bounds(cx, &fx, "preview-info-label-Size");
+        let size = info(cx, &fx)
+            .into_iter()
+            .find(|(l, _)| l == "Size")
+            .expect("a Size row")
+            .1;
+        let value = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| {
+                    t.visible()
+                        && t.text() == size.as_str()
+                        && t.path().contains(&gpui_kit::ElementId::from(
+                            gpui_kit::SharedString::from("preview-info-Size"),
+                        ))
+                })
+                .map(|t| t.bounds())
+        })
+        .expect("the size drawn");
+        assert!(
+            (column.right() - pane.right()).abs() <= px(0.5),
+            "{dock:?}: the info reaches the pane's end: {column:?} {pane:?}"
+        );
+        assert!(
+            (label.left() - column.left() - px(12.)).abs() <= px(0.5),
+            "{dock:?}: the label 12px into its column: {label:?} {column:?}"
+        );
+        assert!(
+            (value.right() - (pane.right() - px(12.))).abs() <= px(1.),
+            "{dock:?}: the value ends 12px in: {value:?} {pane:?}"
+        );
+        assert!(
+            value.left() - label.right() > pane.size.width / 4.,
+            "{dock:?}: label and value apart: {label:?} {value:?} in {row:?}"
+        );
+        assert!(column.left() >= name.right(), "{dock:?}: beside the name");
+        let at = format!("info row, {dock:?}");
+        common::layout::assert_clean(&preview_surface(cx, &fx, &at), &at);
+    }
+}
+
+/// PIX-2(p): `.preview-type-badge` is an `inline-flex` pill with no
+/// `nowrap`: in the narrowest right dock (preview-right-minimum-zoom150)
+/// the WebView wraps MARKDOWN DOCUMENT (preview-pdf-minimal: ADOBE
+/// ACROBAT DOCUMENT) onto two lines inside the pane, where the shell
+/// clipped one line at the pane's edge.
+#[gpui_kit::test]
+fn a_narrow_docks_type_badge_wraps_inside_the_pane(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("report.pdf"), "%PDF-1.4").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    update_settings(cx, &fx, |s| {
+        s.preview_pane_width = 1.;
+        s.zoom_level = 150.;
+    });
+    show_preview(cx, &fx);
+    run(cx, &fx, Dock::Right.command());
+    select(cx, &fx, "report");
+    let pane = bounds(cx, &fx, "preview-pane");
+    let badge = bounds(cx, &fx, "preview-type");
+    let inset = 16. * 1.5;
+    assert!(
+        badge.right() <= pane.right() - px(inset) + px(0.5),
+        "inside the pane's inset: {badge:?} {pane:?}"
+    );
+    // 10px type on `line-height: 1` and 3px padding: 24px a line at 150%.
+    assert!(
+        f32::from(badge.size.height) > 1.5 * 24.,
+        "two lines: {badge:?} in {pane:?}"
+    );
+}
+
 /// The picture's rect depends only on its shape and the dock: images of one
 /// shape share it, whatever their info says (sizes, pixels).
 #[gpui_kit::test]

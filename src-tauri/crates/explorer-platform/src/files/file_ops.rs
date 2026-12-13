@@ -844,14 +844,36 @@ pub async fn create_symlink(
 /// symlinks: a symlink counts as a single entry with the link's own size,
 /// so cycles can't cause unbounded recursion.
 pub fn estimate_path_size(path: &Path, file_count: &mut u64, total_bytes: &mut u64) {
+    walk_size(path, None, file_count, total_bytes);
+}
+
+/// [`estimate_path_size`]'s byte total, abandoned (`None`) once `stop` is
+/// set, so a copy that finishes before the walk does not wait for it (#2160).
+pub fn tree_bytes_until(path: &Path, stop: &std::sync::atomic::AtomicBool) -> Option<u64> {
+    let (mut files, mut bytes) = (0, 0);
+    walk_size(path, Some(stop), &mut files, &mut bytes).then_some(bytes)
+}
+
+/// Returns false when `stop` cut the walk short.
+fn walk_size(
+    path: &Path,
+    stop: Option<&std::sync::atomic::AtomicBool>,
+    file_count: &mut u64,
+    total_bytes: &mut u64,
+) -> bool {
+    if stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Relaxed)) {
+        return false;
+    }
     let Ok(metadata) = fs::symlink_metadata(path) else {
-        return;
+        return true;
     };
     let file_type = metadata.file_type();
     if file_type.is_dir() {
         if let Ok(entries) = fs::read_dir(path) {
             for entry in entries.flatten() {
-                estimate_path_size(&entry.path(), file_count, total_bytes);
+                if !walk_size(&entry.path(), stop, file_count, total_bytes) {
+                    return false;
+                }
             }
         }
     } else {
@@ -859,6 +881,7 @@ pub fn estimate_path_size(path: &Path, file_count: &mut u64, total_bytes: &mut u
         *file_count += 1;
         *total_bytes += metadata.len();
     }
+    true
 }
 
 /// Whether `path` is an entry of the wanted kind. `None` asks only that an

@@ -838,9 +838,89 @@ fn folder_copy_reports_byte_progress_against_the_folder_total() {
         })
         .collect();
     assert!(!progress.is_empty());
-    assert!(progress.iter().all(|p| p.bytes_total == total));
+    // #2160: the total is counted while the folder copies, so an early emit
+    // may report it unknown (0); once known it is the folder's and never moves.
+    assert!(progress
+        .iter()
+        .all(|p| p.bytes_total == 0 || p.bytes_total == total));
+    assert!(progress
+        .windows(2)
+        .all(|pair| pair[0].bytes_total <= pair[1].bytes_total));
     // The first chunk emits immediately: a partial fraction is visible.
     assert!(progress[0].bytes_done > 0 && progress[0].bytes_done < total);
+}
+
+#[test]
+fn folder_copy_starts_before_its_size_walk_finishes() {
+    // #2160: inspection walked the whole tree before the copy began, so a
+    // paste of a large or slow folder sat idle until the walk ended. The walk
+    // here cannot finish until the copy has started.
+    let (started, wait) = std::sync::mpsc::channel();
+    let walk_finished = std::sync::atomic::AtomicBool::new(false);
+    let finished = &walk_finished;
+    let seen = worker::with_concurrent_total(
+        0,
+        move |_| {
+            wait.recv_timeout(std::time::Duration::from_secs(10)).ok()?;
+            finished.store(true, Ordering::SeqCst);
+            Some(42)
+        },
+        |total| {
+            assert!(!walk_finished.load(Ordering::SeqCst));
+            let unknown = total.load(Ordering::SeqCst);
+            started.send(()).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while total.load(Ordering::SeqCst) == 0 && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            (unknown, total.load(Ordering::SeqCst))
+        },
+    );
+    assert_eq!(seen, (0, 42));
+}
+
+#[test]
+fn copy_that_ends_first_stops_its_size_walk() {
+    let walked = AtomicUsize::new(0);
+    let result = worker::with_concurrent_total(
+        0,
+        |stop| {
+            while !stop.load(Ordering::SeqCst) {
+                walked.fetch_add(1, Ordering::SeqCst);
+                std::thread::yield_now();
+            }
+            None
+        },
+        |total| total.load(Ordering::SeqCst),
+    );
+    // The scope returned, so the walk saw `stop` and ended; no total arrived.
+    assert_eq!(result, 0);
+}
+
+#[test]
+fn known_file_total_runs_no_size_walk() {
+    let total = worker::with_concurrent_total(
+        7,
+        |_| -> Option<u64> { panic!("a file's size is already known") },
+        |total| total.load(Ordering::SeqCst),
+    );
+    assert_eq!(total, 7);
+}
+
+#[test]
+fn stopped_tree_walk_reports_no_total() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("a"), b"abc").unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    assert_eq!(
+        crate::files::file_ops::tree_bytes_until(root.path(), &stop),
+        Some(3)
+    );
+    stop.store(true, Ordering::SeqCst);
+    assert_eq!(
+        crate::files::file_ops::tree_bytes_until(root.path(), &stop),
+        None
+    );
 }
 
 #[test]

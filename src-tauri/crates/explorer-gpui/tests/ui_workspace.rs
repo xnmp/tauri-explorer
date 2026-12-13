@@ -5400,6 +5400,43 @@ fn a_toolbar_tooltip_is_gtks_after_its_delay_and_hides_on_leave_and_press(cx: &m
     assert!(shown(cx).is_none(), "a press hides it");
 }
 
+/// PIX-2(o): GTK centres its tooltip under the cursor's box (the WebView's
+/// tooltip-hover capture: centred under the pointer over Up, where the
+/// shell's started at the pointer), 16px under the pointer, and keeps it
+/// in the window at its edge.
+#[gpui_kit::test]
+fn a_tooltip_hangs_centred_under_the_pointer_inside_the_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let show_at = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+        vcx.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+        settle(cx, &fx);
+        cx.executor().advance_clock(Duration::from_millis(600));
+        settle(cx, &fx);
+        found(cx, &fx, "tooltip").expect("shown")
+    };
+    let up = find_bounds(cx, &fx, "up");
+    let at = up.center();
+    let tip = show_at(cx, at);
+    assert!(
+        (f32::from(tip.center().x) - f32::from(at.x)).abs() <= 1.,
+        "centred on the pointer {at:?}: {tip:?}"
+    );
+    assert!(
+        (f32::from(tip.top()) - f32::from(at.y) - 16.).abs() <= 1.,
+        "16px under the pointer {at:?}: {tip:?}"
+    );
+    // At the window's left edge the bubble stays inside it.
+    let row = find_bounds(cx, &fx, "side-Bookmarks-0");
+    let edge = point(row.left() + px(2.), row.center().y);
+    let tip = show_at(cx, edge);
+    assert!(
+        f32::from(edge.x) < f32::from(tip.size.width) / 2.,
+        "the pointer is nearer the edge than half the tooltip: {tip:?}"
+    );
+    assert!(f32::from(tip.left()) >= 0., "inside the window: {tip:?}");
+}
+
 /// KIT-B-R11: GTK hides a tooltip on any press and shows none again until
 /// the pointer leaves the widget and comes back, and none while a popup
 /// menu is up. Right-clicking a bookmark row opened its menu and, 500ms

@@ -5,7 +5,7 @@
   import FolderDecoration from './FolderDecoration.svelte';
   import { specialFolderArt } from './icons/special-folder-icons.svelte';
   // Minimal's outlines: icons/minimal/*.svg, shared with the native shell.
-  import minimalSprite from './icons/minimal-sprite.svg?url&no-inline';
+  import { ICON_SPRITES } from './icons/icon-sprites';
   let {entry,size,theme}: {entry:FileEntry;size:'small'|'large';theme:IconPack}=$props();
   const decoration=$derived(getFolderDecoration(entry));
   const Special=$derived(specialFolderArt());
@@ -17,7 +17,7 @@
   data-icon-theme={theme} style:color={tint}>
   <svg class:folder-large={size==='large'} width={size==='small'?16:64} height={size==='small'?16:64} viewBox={size==='small'?'0 0 18 18':'0 0 48 48'} fill="none" aria-hidden="true">
     {#if theme==='minimal'}
-      <use href="{minimalSprite}#{size==='small'?'folder-small':'folder'}" width={size==='small'?18:48} height={size==='small'?18:48}/>
+      <use href="{ICON_SPRITES.minimal}#{size==='small'?'folder-small':'folder'}" width={size==='small'?18:48} height={size==='small'?18:48}/>
     {:else if size==='small'}
       <path d="M2.5 7.5C2.5 6.94772 2.94772 6.5 3.5 6.5H14.5C15.0523 6.5 15.5 6.94772 15.5 7.5V12.5C15.5 13.6046 14.6046 14.5 13.5 14.5H4.5C3.39543 14.5 2.5 13.6046 2.5 12.5V7.5Z" fill="currentColor"/>
       <path d="M2 5.5C2 4.67157 2.67157 4 3.5 4H6.17157C6.43679 4 6.69114 4.10536 6.87868 4.29289L8.12132 4.29289C8.30886 4.10536 8.56321 4 8.82843 4H13C13.8284 4 14.5 4.67157 14.5 5.5V6.5H2V5.5Z" fill="currentColor" opacity="0.6"/>
@@ -30,7 +30,7 @@
       <path d="M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V20Z" fill="currentColor"/>
       {#if theme==='classic'}<path d="M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V21.25H2V20Z" fill="#fff" opacity="0.25"/>{/if}
     {/if}
-    {#if Special}<Special {entry} {size} {theme}/>{/if}
+    {#if Special}<Special {entry} {size} {theme} sprites={ICON_SPRITES}/>{/if}
     <FolderDecoration {entry} {size} repoStyle={repositoryFolderStyle(theme)} arrowColor={theme==='minimal'?'var(--icon-link-arrow, currentColor)':undefined} />
   </svg>
 </span>

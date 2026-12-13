@@ -21,7 +21,7 @@
 </span>
 
 {#snippet art()}
-  <!-- Glyphs: icons/classic/*.svg (FileIcon passes the sprite URL: importing it here splits a startup chunk). -->
+  <!-- Glyphs: icons/classic/*.svg. FileIcon passes the sprite URL: a lazy chunk importing icon-sprites splits a startup chunk out (#1491). -->
   <use href="{sprite}#{label && (kind === "code" || kind === "document") ? `${kind}-label` : kind}" width="48" height="48"/>
   {#if label && kind === "lang"}
     <text x="24" y="30" text-anchor="middle" font-size="{fontSize + 4}" font-weight="700" font-family="system-ui, sans-serif" fill="currentColor" fill-opacity="0.8">{label}</text>

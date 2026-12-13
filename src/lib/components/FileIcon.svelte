@@ -12,9 +12,7 @@
   import { fileIconRegistry } from '$lib/plugins/file-icon-registry.svelte';
   import { CLASSIC_LANGUAGE_ICONS, CLASSIC_BRANDS, CLASSIC_BADGES, type ClassicLanguageIcon } from './icons/classic-artwork';
   // Classic and Minimal artwork live in icons/classic/ and icons/minimal/, shared with the native shell.
-  import classicSprite from './icons/classic-sprite.svg?url';
-  // Under Vite's inline limit: a data: URL cannot back an external <use>.
-  import minimalSprite from './icons/minimal-sprite.svg?url&no-inline';
+  import { ICON_SPRITES } from './icons/icon-sprites';
   import FolderIcon from './FolderIcon.svelte';
   import MaterialFileIcon from './MaterialFileIcon.svelte';
   import CatppuccinFileIcon from './CatppuccinFileIcon.svelte';
@@ -36,6 +34,7 @@
   const effectiveTheme = $derived(theme ?? iconThemeStore.effectiveTheme);
   const useMaterial = $derived(effectiveTheme === "material");
   const useMinimal = $derived(effectiveTheme === "minimal");
+  const { classic: classicSprite, minimal: minimalSprite } = ICON_SPRITES;
   const minimalColor = 'var(--icon-file-tint, var(--text-secondary, currentColor))';
   const extLabel = $derived(getFileExtensionLabel(entry));
   /** Font size for extension label - shorter labels get bigger text */

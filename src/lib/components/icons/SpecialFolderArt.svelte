@@ -14,11 +14,11 @@
 <script lang="ts">
   import { CATPPUCCIN_GLYPH_CROP, resolveSpecialFolderVariant } from '$lib/domain/special-folders';
   import type { SpecialFolderArtProps } from './special-folder-icons.svelte';
-  import glyphSprite from './folder-glyphs-sprite.svg?url';
 
-  let { entry, size, theme, sprite }: SpecialFolderArtProps = $props();
+  // Hosts pass the sprite URLs: a lazy chunk importing icon-sprites splits a startup chunk out (#1491).
+  let { entry, size, theme, sprites }: SpecialFolderArtProps = $props();
   const v = $derived(resolveSpecialFolderVariant(entry, theme, size));
-  const href = $derived(v && `${v.sprite === 'catppuccin' ? sprite : glyphSprite}#${v.symbol}`);
+  const href = $derived(v && `${v.sprite === 'catppuccin' ? sprites.catppuccin : sprites.folderGlyphs}#${v.symbol}`);
 </script>
 
 {#if v}

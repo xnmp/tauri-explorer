@@ -284,7 +284,10 @@ impl GitGraphView {
                     .shadow_lg()
                     .flex()
                     .flex_col()
-                    .text_size(tk.text_px(12.))
+                    // `.commit-menu`/`.menu-item`: `--font-size-body` on a
+                    // `<button>`'s normal line (PIX-2(d)).
+                    .text_size(tk.text_px(14.))
+                    .line_height(relative(crate::ui::button::LINE))
                     .text_color(text_primary)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -556,7 +559,10 @@ impl GitGraphView {
                     .shadow_lg()
                     .flex()
                     .flex_col()
-                    .text_size(tk.text_px(12.))
+                    // `.commit-menu`/`.menu-item`: `--font-size-body` on a
+                    // `<button>`'s normal line (PIX-2(d)).
+                    .text_size(tk.text_px(14.))
+                    .line_height(relative(crate::ui::button::LINE))
                     .text_color(text_primary)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -658,7 +664,10 @@ impl GitGraphView {
                     .shadow_lg()
                     .flex()
                     .flex_col()
-                    .text_size(tk.text_px(12.))
+                    // `.commit-menu`/`.menu-item`: `--font-size-body` on a
+                    // `<button>`'s normal line (PIX-2(d)).
+                    .text_size(tk.text_px(14.))
+                    .line_height(relative(crate::ui::button::LINE))
                     .text_color(text_primary)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

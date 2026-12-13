@@ -4106,3 +4106,35 @@ fn the_commit_menu_opens_at_the_pointer_while_zoomed(cx: &mut TestAppContext) {
         press(cx, &fx, "escape");
     }
 }
+
+/// PIX-2(d) (`GitGraphColumnMenu.svelte`, `GitGraphCommitMenu.svelte`):
+/// `.commit-menu` and its `.menu-item` buttons set `--font-size-body`
+/// (14px) on a `<button>`'s normal line, so a row is 5px padding round
+/// 14 x 1.21: 26.9px, 37.7 at 140% (parity git-graph-column-menu: Author
+/// y40, Date 78). The shell drew 12px text on the page's 1.5 line (28px
+/// rows, 39 at 140%), and its menu came out 54px narrower.
+#[gpui_kit::test]
+fn the_column_menu_takes_the_webviews_14px_type(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        right_click(cx, &fx, "graph-header");
+        let z = zoom as f32 / 100.;
+        let rows: Vec<_> = ["graph-col-author", "graph-col-date", "graph-col-commit"]
+            .iter()
+            .map(|id| bounds_of(cx, &fx, id))
+            .collect();
+        for r in &rows {
+            let h = f32::from(r.size.height) / z;
+            assert!((h - 26.94).abs() <= 0.6, "{zoom}%: row {h} design px");
+        }
+        let pitch = f32::from(rows[2].top() - rows[0].top()) / 2. / z;
+        assert!((pitch - 26.94).abs() <= 0.6, "{zoom}%: pitch {pitch}");
+        // "Mute base-update merges" at 14px, its check gutter and padding:
+        // the menu is wider than its 232px floor.
+        let menu = bounds_of(cx, &fx, "graph-column-menu");
+        let w = f32::from(menu.size.width) / z;
+        assert!(w > 232. + 20., "{zoom}%: menu {w} design px wide");
+        press(cx, &fx, "escape");
+    }
+}

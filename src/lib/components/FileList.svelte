@@ -169,6 +169,18 @@
       || cursorReveal.mode !== explorer.viewMode)) cursorReveal = null;
   });
 
+  // A view switch unmounts the focused row, so focus falls to body and the
+  // list stops receiving keys (#2144). Re-seat it on the cursor entry.
+  let seatedMode = untrack(() => explorer.viewMode);
+  $effect.pre(() => {
+    const mode = explorer.viewMode;
+    if (mode === seatedMode) return;
+    seatedMode = mode;
+    const focus = document.activeElement;
+    const entry = explorer.focusedEntry;
+    if (entry && focus?.matches(".entry-item") && fileListRef?.contains(focus)) void tick().then(() => scrollToSelected(entry));
+  });
+
   // The virtual view reports settled geometry, including grid-column changes.
   // Its clientHeight observer may run after the outer container's observer.
   function handleViewportScroll(): void {

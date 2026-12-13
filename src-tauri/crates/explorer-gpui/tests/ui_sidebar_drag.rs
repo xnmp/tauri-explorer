@@ -341,8 +341,8 @@ fn a_bookmark_dragged_onto_another_takes_its_place_and_is_saved(cx: &mut TestApp
     );
     assert_eq!(
         cursor(cx),
-        Some(CursorStyle::Arrow),
-        "a reorder is allowed here"
+        Some(CursorStyle::Move),
+        "a reorder shows the move cursor (`dropEffect: move`)"
     );
     assert_eq!(hint(cx, &fx), None, "a reorder shows no pin hint");
     let list = grab(at(cx, &fx, &entry(&fx, "delta")));

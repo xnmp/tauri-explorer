@@ -51,6 +51,8 @@ pub(super) struct TileGhost {
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct GhostTile {
     pub name: String,
+    /// The name that picks the icon (a file link's target's).
+    pub icon_name: String,
     pub is_dir: bool,
     pub is_git: bool,
     pub is_symlink: bool,

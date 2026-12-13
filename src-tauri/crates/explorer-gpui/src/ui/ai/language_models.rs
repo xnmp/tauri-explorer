@@ -650,8 +650,7 @@ impl Render for LanguageModelsView {
         if profiles.is_empty() {
             body.push(caption(tc::NO_PROFILES, &tk).into_any_element());
         } else {
-            let ids: Vec<String> = profiles.iter().map(|p| p.id.clone()).collect();
-            let default_ids = ids.clone();
+            let default_ids: Vec<String> = profiles.iter().map(|p| p.id.clone()).collect();
             body.push(
                 labelled(
                     "Default profile",
@@ -674,49 +673,61 @@ impl Render for LanguageModelsView {
                 )
                 .into_any_element(),
             );
-            let select_ids = ids.clone();
-            body.push(
-                labelled(
-                    "Edit profile",
-                    choices(
-                        "lm-profiles",
-                        profiles
-                            .iter()
-                            .map(|p| {
-                                (
-                                    p.name.clone(),
-                                    self.selected.as_deref() == Some(p.id.as_str()),
-                                )
-                            })
-                            .collect(),
-                        self.open_choice == Some("lm-profiles"),
-                        &tk,
-                        window,
-                        cx,
-                        move |this, ix, w, cx| this.select(&select_ids[ix].clone(), w, cx),
-                    ),
-                    &tk,
-                )
-                .into_any_element(),
-            );
         }
+        // `.profile-toolbar`: Edit profile, then Add and Delete profile on
+        // its row, bottom-aligned; Delete is disabled on the enabled
+        // default (`LanguageModelsSettings.svelte:30-37`).
+        let edit = (!profiles.is_empty()).then(|| {
+            let select_ids: Vec<String> = profiles.iter().map(|p| p.id.clone()).collect();
+            labelled(
+                "Edit profile",
+                choices(
+                    "lm-profiles",
+                    profiles
+                        .iter()
+                        .map(|p| {
+                            (
+                                p.name.clone(),
+                                self.selected.as_deref() == Some(p.id.as_str()),
+                            )
+                        })
+                        .collect(),
+                    self.open_choice == Some("lm-profiles"),
+                    &tk,
+                    window,
+                    cx,
+                    move |this, ix, w, cx| this.select(&select_ids[ix].clone(), w, cx),
+                ),
+                &tk,
+            )
+            .flex_1()
+            .min_w(tk.px(180.))
+        });
+        let deletable = selected
+            .as_ref()
+            .is_some_and(|p| !(enabled && default.as_deref() == Some(p.id.as_str())));
+        let button = |id: &'static str, label: &'static str| {
+            text_button(id, label, &tk).test_support().min_h(tk.px(32.))
+        };
         body.push(
             div()
                 .flex()
+                .flex_wrap()
+                .items_end()
                 .gap(tk.px(8.))
+                .children(edit)
                 .child(
-                    text_button("lm-add", "Add profile", &tk)
-                        .test_support()
+                    button("lm-add", "Add profile")
                         .on_click(cx.listener(|this, _, w, cx| this.add_profile(w, cx))),
                 )
-                .when(selected.is_some(), |d| {
-                    d.child(
-                        text_button("lm-delete", "Delete profile", &tk)
-                            .test_support()
-                            .text_color(tk.c(|t| t.critical))
-                            .on_click(cx.listener(|this, _, w, cx| this.delete_profile(w, cx))),
-                    )
-                })
+                .child(
+                    button("lm-delete", "Delete profile")
+                        .text_color(tk.c(|t| t.critical))
+                        .when(!deletable, |d| d.opacity(0.5))
+                        .when(deletable, |d| {
+                            d.on_click(cx.listener(|this, _, w, cx| this.delete_profile(w, cx)))
+                        }),
+                )
                 .into_any_element(),
         );
         if let Some(p) = &selected {

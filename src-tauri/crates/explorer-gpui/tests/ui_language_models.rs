@@ -168,8 +168,14 @@ fn the_enabled_default_cannot_be_deleted_and_a_stale_save_reports_the_conflict(
     cx: &mut TestAppContext,
 ) {
     let (fx, lm) = settings(cx);
+    // `LanguageModelsSettings.svelte:36`: Delete profile is disabled on
+    // the enabled default; a press changes nothing.
     click(cx, &fx, "lm-delete");
-    assert_eq!(status(cx, &lm).1.as_deref(), Some(tc::DELETE_DEFAULT));
+    assert_eq!(status(cx, &lm), (None, None));
+    assert_eq!(
+        lm.read_with(cx, |v, _| v.draft().unwrap().profiles().len()),
+        1
+    );
     // Another window saved meanwhile.
     fx.ai.lock().revision += 1;
     fill(cx, &fx, &lm, Field::Name, "Mine");
@@ -237,6 +243,24 @@ fn the_pickers_are_selects_that_show_their_value_and_close_on_escape(cx: &mut Te
         exists(cx, &fx, "language-models"),
         "and leaves the settings open"
     );
+}
+
+/// PIX-2(q) (`.profile-toolbar`, `LanguageModelsSettings.svelte:30-37`):
+/// Edit profile, Add profile and Delete profile share one row, the buttons
+/// bottom-aligned with the select and at least 32px tall.
+#[gpui_kit::test]
+fn the_profile_buttons_sit_beside_the_edit_profile_select(cx: &mut TestAppContext) {
+    let (fx, _lm) = settings(cx);
+    let bounds =
+        |cx: &mut TestAppContext, id: &'static str| fx.with_window(cx, |w, _| w.find(id).bounds());
+    let select = bounds(cx, "lm-profiles");
+    let (add, delete) = (bounds(cx, "lm-add"), bounds(cx, "lm-delete"));
+    assert!(add.left() > select.right(), "{select:?} then {add:?}");
+    assert_eq!(delete.left() - add.right(), gpui_kit::px(8.));
+    for b in [add, delete] {
+        assert_eq!(b.bottom(), select.bottom(), "bottom-aligned: {b:?}");
+        assert!(b.size.height >= gpui_kit::px(32.), "{b:?}");
+    }
 }
 
 /// `validateTextConfiguration`: enabling language models with no default

@@ -21,7 +21,7 @@ explorer path (`src/lib/state/CLAUDE.md`).
 
 Every orderly exit path must run `release_process_resources` (it disarms the
 session marker first): `RunEvent::Exit`, the updater's Windows `on_before_exit`,
-and the Unix signal path in `termination_signals.rs`; an unprevented
+and the Unix signal path in the platform's `termination_signals.rs` (#2170); an unprevented
 `ExitRequested` disarms already, so a teardown hang killed by the user is not
 reported. A new path that exits without it makes the next launch report "did
 not exit cleanly". Only the main process of a release build arms or reviews

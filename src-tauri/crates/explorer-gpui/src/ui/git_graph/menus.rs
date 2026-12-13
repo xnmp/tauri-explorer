@@ -8,6 +8,7 @@
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::scroll::ScrollbarHandle as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::git_graph::{
@@ -240,16 +241,18 @@ impl GitGraphView {
             OverlayMenu::ColumnMenu { pos } => {
                 let prefs = AppState::get(cx).store.git_graph.clone();
                 let (x, y) = clamp_pos(*pos, 240.0, 280.0);
-                let toggle_row = |id: &'static str,
-                                  label: &'static str,
-                                  checked: bool,
-                                  on_toggle: fn(&mut crate::model::store::GitGraphPrefs)|
+                let caption_row = |id: &'static str,
+                                   label: &'static str,
+                                   caption: Option<&'static str>,
+                                   checked: bool,
+                                   on_toggle: fn(&mut crate::model::store::GitGraphPrefs)|
                  -> AnyElement {
                     div()
                         .id(id)
                         .test_support()
                         .flex()
                         .items_center()
+                        .when(caption.is_some(), |d| d.items_start())
                         .gap(tk.px(8.))
                         .px(tk.px(10.))
                         .py(tk.px(5.))
@@ -265,8 +268,31 @@ impl GitGraphView {
                             let check = if checked { "\u{2713}" } else { "" };
                             check.test_text(check)
                         }))
-                        .child(label.test_text(label))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(label.test_text(label))
+                                .children(
+                                    // `.gravatar-option small`: the caption's own
+                                    // box wraps at 290px under the label (PIX-3(j)).
+                                    caption.map(|note| {
+                                        div()
+                                            .id("graph-gravatar-note")
+                                            .test_support()
+                                            .max_w(tk.px(290.))
+                                            .mt(tk.px(2.))
+                                            .text_size(tk.text_px(11.)) // --font-size-caption
+                                            .line_height(relative(1.3))
+                                            .text_color(tk.c(|t| t.text_tertiary))
+                                            .child(note.test_text(note))
+                                    }),
+                                ),
+                        )
                         .into_any_element()
+                };
+                let toggle_row = |id, label, checked, on_toggle| {
+                    caption_row(id, label, None, checked, on_toggle)
                 };
                 let sep = || div().h(px(1.)).mx(tk.px(6.)).my(tk.px(4.)).bg(border);
                 div()
@@ -319,32 +345,15 @@ impl GitGraphView {
                         prefs.show_avatars,
                         |p| p.show_avatars = !p.show_avatars,
                     ))
-                    .child({
-                        // `.gravatar-option`: the consent row explains what
-                        // it sends (caption size, tertiary, wrapping at
-                        // 290px under the label).
-                        let row = toggle_row(
-                            "graph-toggle-gravatar",
-                            "Use Gravatar",
-                            prefs.gravatar_enabled,
-                            |p| p.gravatar_enabled = !p.gravatar_enabled,
-                        );
-                        let note = crate::domain::git_avatar::GRAVATAR_NOTE;
-                        div().flex().flex_col().child(row).child(
-                            div()
-                                .id("graph-gravatar-note")
-                                .test_support()
-                                .max_w(tk.px(290.))
-                                .pl(tk.px(30.))
-                                .pr(tk.px(10.))
-                                .pb(tk.px(5.))
-                                .mt(tk.px(-3.))
-                                .text_size(tk.text_px(11.)) // --font-size-caption
-                                .line_height(relative(1.3))
-                                .text_color(tk.c(|t| t.text_tertiary))
-                                .child(note.test_text(note)),
-                        )
-                    })
+                    // `.gravatar-option`: the consent row explains what
+                    // it sends.
+                    .child(caption_row(
+                        "graph-toggle-gravatar",
+                        "Use Gravatar",
+                        Some(crate::domain::git_avatar::GRAVATAR_NOTE),
+                        prefs.gravatar_enabled,
+                        |p| p.gravatar_enabled = !p.gravatar_enabled,
+                    ))
                     .child(sep())
                     .child(toggle_row(
                         "graph-toggle-detail-meta",

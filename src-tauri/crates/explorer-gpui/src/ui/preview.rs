@@ -30,6 +30,7 @@ use crate::domain::wire;
 use crate::model::preview::{
     self as model, PreviewContent, PreviewLoad, PreviewState, PreviewSubject,
 };
+use crate::model::LockExt;
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
 use crate::ui::keyed;
@@ -1357,6 +1358,8 @@ impl PreviewView {
                         .map(|i| {
                             let (name, is_dir) = &rows[i];
                             div()
+                                .id(("preview-folder-row", i))
+                                .test_support()
                                 .h(tk_rows.px(FOLDER_ROW))
                                 .flex()
                                 .items_center()
@@ -2456,7 +2459,7 @@ impl PreviewView {
     /// draws.
     fn measure_images(&mut self, cx: &App) {
         let gone = {
-            let sizes = AppState::get(cx).decoded.lock().unwrap();
+            let sizes = AppState::get(cx).decoded.lock_or_recover();
             self.images.measure(|source| sizes.pixels(source))
         };
         let drawn = &self.drawn;

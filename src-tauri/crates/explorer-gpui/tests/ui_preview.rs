@@ -1619,6 +1619,34 @@ fn folders_and_zips_list_children_under_a_collapsed_root(cx: &mut TestAppContext
     assert!(labelled(cx, &fx, "No preview available"), "an empty folder");
 }
 
+/// #1040 (`3ebfba579`): previewing a folder of thousands of files draws
+/// only the child rows in view, so selecting it does not stall the UI.
+#[gpui_kit::test]
+fn a_huge_folders_preview_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let huge = fx.root.join("zz-huge");
+    fs::create_dir(&huge).unwrap();
+    for i in 0..3000 {
+        fs::write(huge.join(format!("child{i:04}.txt")), "").unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz");
+    match content(cx, &fx) {
+        PreviewContent::Folder { children, .. } => assert_eq!(children.len(), 3000),
+        other => panic!("{other:?}"),
+    }
+    let drawn = with_window(cx, &fx, |w, cx| {
+        w.render_frame(cx);
+        (0..3000usize)
+            .filter(|i| w.try_find(("preview-folder-row", *i)).is_some())
+            .count()
+    });
+    assert!(drawn > 0 && drawn < 300, "{drawn} child rows drawn");
+}
+
 #[gpui_kit::test]
 fn an_edited_file_reloads_after_the_folder_refreshes(cx: &mut TestAppContext) {
     let fx = fixture(cx);

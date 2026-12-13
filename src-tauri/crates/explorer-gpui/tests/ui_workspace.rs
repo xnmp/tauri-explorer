@@ -647,6 +647,41 @@ fn ctrl_home_and_end_select_and_reveal_the_edge_entries(cx: &mut TestAppContext)
     }
 }
 
+/// `218f24210`: a type-ahead match far down the folder is scrolled into
+/// view in every view, as a cursor key's would be.
+#[gpui_kit::test]
+fn a_type_ahead_match_below_the_fold_is_revealed(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let many = fx.root.join("many");
+    fs::create_dir(&many).unwrap();
+    for i in 0..400 {
+        fs::write(many.join(format!("f{i:03}.txt")), "").unwrap();
+    }
+    fs::write(many.join("zz-last.txt"), "").unwrap();
+    let dir = s(&many);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&dir, cx));
+    settle(cx, &fx);
+    let drawn = |cx: &mut TestAppContext, name: &str| {
+        let id = entry_id(&many.join(name));
+        with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            w.try_find(id).is_some()
+        })
+    };
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-home");
+        assert!(!drawn(cx, "zz-last.txt"), "{view:?}: below the fold");
+        select(cx, &fx, "zz");
+        assert_eq!(selected(cx, &fx), ["zz-last.txt"], "{view:?}");
+        assert!(drawn(cx, "zz-last.txt"), "{view:?}: the match is revealed");
+    }
+}
+
 /// `ed8b42f8e`: after navigating from the address bar or a breadcrumb the
 /// arrow keys work at once: the list has the keyboard again.
 #[gpui_kit::test]
@@ -2623,6 +2658,31 @@ fn top_colour(cx: &mut TestAppContext, fx: &Fixture, p: (f32, f32)) -> Option<gp
     }
 }
 
+/// A:191 (#234): a palette summoned by its key paints its card and backdrop
+/// at full strength on its first frame, with no entrance animation.
+#[gpui_kit::test]
+fn a_key_summoned_palette_paints_whole_on_its_first_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Motion on: the rule holds for every user, not only reduced motion.
+    cx.update(|cx| cx.set_reduce_motion(false));
+    cx.simulate_keystrokes(fx.handle, "ctrl-shift-p");
+    cx.run_until_parked();
+    with_window(cx, &fx, |w, cx| w.render_frame(cx));
+    let picker = find_bounds(cx, &fx, "picker");
+    let probes = [
+        (20., 780.),
+        (
+            f32::from(picker.left()) + 3.,
+            f32::from(picker.bottom()) - 3.,
+        ),
+    ];
+    let first: Vec<_> = probes.iter().map(|p| top_colour(cx, &fx, *p)).collect();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, &fx);
+    let settled: Vec<_> = probes.iter().map(|p| top_colour(cx, &fx, *p)).collect();
+    assert_eq!(first, settled, "backdrop and card at full strength at once");
+}
+
 /// `KIT-2`: Ctrl+F opens `FilterBar.svelte`'s pill after the address bar,
 /// which stays: 220px by 30px, its input transparent across it, the
 /// accent edge and secondary fill of `:focus-within` while typing; the
@@ -3941,6 +4001,48 @@ fn a_folder_vanishing_under_an_inline_edit_keeps_the_keyboard(cx: &mut TestAppCo
     );
 }
 
+/// #711 (L:711): with the suggestions for a typed folder showing and none
+/// chosen, Enter opens the typed folder, not the first suggestion; Tab
+/// still completes the first one (`280173c3b`, as #711 kept it).
+#[gpui_kit::test]
+fn address_enter_with_suggestions_showing_opens_the_typed_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let suggestions = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, _| ws.address_suggestions().to_vec())
+    };
+    let value = |cx: &mut TestAppContext| {
+        fx.ws
+            .read_with(cx, |ws, cx| ws.address_field(cx).map(|(v, _)| v))
+    };
+    fx.ws.update(cx, |ws, cx| {
+        ws.navigate_active(&s(&fx.root.join("alpha")), cx)
+    });
+    settle(cx, &fx);
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        suggestions(cx),
+        [s(&fx.root.join("alpha")), s(&fx.root.join("beta"))],
+        "the dropdown shows"
+    );
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root), "Enter opened what was typed");
+
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &format!("{}/", s(&fx.root)));
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    keys(cx, &fx, "tab");
+    assert_eq!(
+        value(cx),
+        Some(format!("{}/", s(&fx.root.join("alpha")))),
+        "Tab completed the first suggestion"
+    );
+}
+
 /// Typing after picking a suggestion drops the highlight at once, so a
 /// quick Enter opens what was typed, not the earlier pick; Escape closes
 /// the dropdown for good, even with a listing still pending.
@@ -4112,6 +4214,37 @@ fn clipboard_toasts_show_bottom_right_replace_each_other_and_expire(cx: &mut Tes
     assert!(
         with_window(cx, &fx, |w, _| w.try_find("toasts").is_none()),
         "gone after 3s"
+    );
+}
+
+/// `25dbea7d0`: toasts of different types shown together stack one above
+/// the other, both readable, instead of overlapping.
+#[gpui_kit::test]
+fn simultaneous_toasts_stack_without_overlapping(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (a, b) = fx.ws.update(cx, |ws, cx| {
+        let wait = Duration::from_secs(5);
+        (
+            ws.show_toast_for(ToastKind::Error, "first problem".into(), wait, cx),
+            ws.show_toast_for(ToastKind::Success, "second news".into(), wait, cx),
+        )
+    });
+    settle(cx, &fx);
+    let texts = all_texts(cx, &fx);
+    assert!(
+        texts.contains(&"first problem".to_string()) && texts.contains(&"second news".to_string()),
+        "{texts:?}"
+    );
+    let pill = |cx: &mut TestAppContext, id: u64| {
+        with_window(cx, &fx, |w, _| {
+            w.try_find(("toast", id as usize)).map(|e| e.bounds())
+        })
+        .expect("the toast is drawn")
+    };
+    let (first, second) = (pill(cx, a), pill(cx, b));
+    assert!(
+        first.bottom() <= second.top() || second.bottom() <= first.top(),
+        "stacked, not overlapping: {first:?} {second:?}"
     );
 }
 

@@ -26,6 +26,7 @@ use gpui_kit::*;
 use crate::domain::markdown_math::{placeholder, FormulaCache, Found, Placeholder, Prepared};
 use crate::model::math_raster::{self, Formula, MathJob, Request, MAX_FORMULAS};
 use crate::model::svg_worker::Outcome;
+use crate::model::LockExt;
 use crate::ui::app_state::AppState;
 use crate::ui::preview::PreviewView;
 
@@ -222,23 +223,23 @@ impl MathCache {
     }
 
     pub fn get(&self, key: &MathKey) -> Option<Arc<Typeset>> {
-        self.inner.lock().unwrap().formulas.get(key).cloned()
+        self.inner.lock_or_recover().formulas.get(key).cloned()
     }
 
     pub fn contains(&self, key: &MathKey) -> bool {
-        self.inner.lock().unwrap().formulas.contains(key)
+        self.inner.lock_or_recover().formulas.contains(key)
     }
 
     /// Whether it holds `tex` typeset at any size.
     pub fn holds(&self, tex: &str) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock_or_recover();
         let held = inner.formulas.keys().any(|k| &*k.tex == tex);
         held
     }
 
     /// How many formulas it holds.
     pub fn len(&self) -> usize {
-        self.inner.lock().unwrap().formulas.len()
+        self.inner.lock_or_recover().formulas.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -247,20 +248,20 @@ impl MathCache {
 
     fn store(&self, key: MathKey, typeset: Arc<Typeset>) {
         let weight = typeset.weight();
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_or_recover();
         let evicted = inner.formulas.insert(key, typeset, weight);
         let retired = unheld(evicted);
         inner.retired.extend(retired);
     }
 
     fn retire(&self, images: Vec<Arc<RenderImage>>) {
-        self.inner.lock().unwrap().retired.extend(images);
+        self.inner.lock_or_recover().retired.extend(images);
     }
 
     /// The pictures to drop from GPUI's atlas, counted as dropped: every
     /// caller drops them.
     fn take_retired(&self) -> Vec<Arc<RenderImage>> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_or_recover();
         let images = std::mem::take(&mut inner.retired);
         inner.dropped += images.len();
         images
@@ -268,13 +269,13 @@ impl MathCache {
 
     /// How many pictures previews have dropped from GPUI's atlas.
     pub fn dropped_count(&self) -> usize {
-        self.inner.lock().unwrap().dropped
+        self.inner.lock_or_recover().dropped
     }
 
     /// How many pictures wait to leave GPUI's atlas (PV-a-R2: none once a
     /// preview has drawn, or been released, after letting them go).
     pub fn retired_count(&self) -> usize {
-        self.inner.lock().unwrap().retired.len()
+        self.inner.lock_or_recover().retired.len()
     }
 
     /// Drops the pictures no longer held from every window's atlas.
@@ -315,7 +316,7 @@ struct WantsInner {
 impl Wants {
     /// Asks for `key`; whether a job must be scheduled for it.
     fn want(&self, key: &MathKey) -> bool {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_or_recover();
         if inner.held.contains_key(key) || !inner.known.insert(key.clone()) {
             return false;
         }
@@ -325,19 +326,19 @@ impl Wants {
 
     /// What this document was given for `key`.
     fn held(&self, key: &MathKey) -> Option<Arc<Typeset>> {
-        self.inner.lock().unwrap().held.get(key).cloned()
+        self.inner.lock_or_recover().held.get(key).cloned()
     }
 
     /// Keeps `typeset` for `key` within `budget` bytes in all, or
     /// [`Typeset::TooLarge`] past it; what is kept. A key already held
     /// keeps what it has.
     fn adopt(&self, key: &MathKey, typeset: Arc<Typeset>, budget: u64) -> Arc<Typeset> {
-        self.inner.lock().unwrap().adopt(key, typeset, budget)
+        self.inner.lock_or_recover().adopt(key, typeset, budget)
     }
 
     /// Lets go of everything held; the pictures nobody else holds.
     fn release(&self) -> Vec<Arc<RenderImage>> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_or_recover();
         inner.bytes = 0;
         unheld(std::mem::take(&mut inner.held).into_values())
     }
@@ -345,7 +346,7 @@ impl Wants {
     /// The next request: a retried half, or queued formulas of one group,
     /// up to [`MAX_FORMULAS`]; those the cache holds are taken from it.
     fn take_batch(&self, cache: &MathCache) -> Vec<MathKey> {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_or_recover();
         inner.scheduled = false;
         if let Some(retry) = inner.retries.pop_front() {
             return retry;
@@ -372,7 +373,7 @@ impl Wants {
 
     /// `keys` were answered (or dropped).
     fn settle(&self, keys: &[MathKey]) {
-        let mut inner = self.inner.lock().unwrap();
+        let mut inner = self.inner.lock_or_recover();
         for key in keys {
             inner.known.remove(key);
         }
@@ -389,7 +390,7 @@ impl Wants {
     fn fail(&self, keys: Vec<MathKey>, outcome: Outcome, budget: u64) {
         let mut failed = Vec::new();
         {
-            let mut inner = self.inner.lock().unwrap();
+            let mut inner = self.inner.lock_or_recover();
             let timed_out = outcome == Outcome::TimedOut;
             if timed_out {
                 inner.timeouts += 1;
@@ -418,7 +419,7 @@ impl Wants {
     }
 
     fn is_empty(&self) -> bool {
-        let inner = self.inner.lock().unwrap();
+        let inner = self.inner.lock_or_recover();
         inner.queue.is_empty() && inner.retries.is_empty()
     }
 }
@@ -846,6 +847,27 @@ mod tests {
         Arc, Found, MathCache, MathKey, Outcome, Params, Typeset, Wants, MAX_FORMULAS, MAX_TIMEOUTS,
     };
     use crate::model::math_raster::PAST_BUDGET;
+
+    /// `57613bf34` (#110): a thread that panics while it holds the shared
+    /// formula cache poisons its lock. The cache stays valid, so the next
+    /// caller (a preview drawing on the UI thread) reads it instead of
+    /// panicking in turn and taking the window down.
+    #[test]
+    fn a_panic_while_holding_the_cache_never_crashes_its_next_reader() {
+        let cache = Arc::new(MathCache::default());
+        let worker = cache.clone();
+        let died = std::thread::spawn(move || {
+            let _held = worker.inner.lock();
+            panic!("a typesetting job panicked holding the cache");
+        })
+        .join();
+        assert!(died.is_err() && cache.inner.is_poisoned());
+        let probe = key("x", 16.);
+        assert!(cache.get(&probe).is_none() && !cache.contains(&probe));
+        assert!(!cache.holds("x") && cache.is_empty());
+        assert_eq!((cache.retired_count(), cache.dropped_count()), (0, 0));
+        assert!(cache.take_retired().is_empty());
+    }
 
     fn key(tex: &str, font: f32) -> MathKey {
         let found = Found {

@@ -570,11 +570,18 @@ fn recent_items_stepper_clamps_to_its_bounds(cx: &mut TestAppContext) {
 fn hiding_the_address_bar_retires_ctrl_l(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     assert!(exists(cx, &fx, "breadcrumbs"));
+    assert!(exists(cx, &fx, "back") && exists(cx, &fx, "forward"));
     run(cx, &fx, CommandId::OpenSettings);
     type_text(cx, &fx, "address bar");
     click(cx, &fx, "setting-toggle-show-address-bar");
     keys(cx, &fx, "escape");
     keys(cx, &fx, "escape");
+    // A:062, `652c88d0b`: the whole navigation bar goes, Back and Forward
+    // with it, not just the address.
+    assert!(
+        !exists(cx, &fx, "back") && !exists(cx, &fx, "forward"),
+        "the navigation buttons are gone"
+    );
     assert!(!exists(cx, &fx, "breadcrumbs"), "the bar is gone");
     assert_eq!(settings_file(&fx)["showAddressBar"], Value::Bool(false));
     // Ctrl+L has no field to focus, so the list keeps the keyboard.
@@ -585,6 +592,10 @@ fn hiding_the_address_bar_retires_ctrl_l(cx: &mut TestAppContext) {
         names(cx, &fx).contains(&".hidden".to_string()),
         "keys still reach the list"
     );
+    // A:066: the palette's Toggle Address Bar brings it back and stores it.
+    run(cx, &fx, CommandId::ToggleAddressBar);
+    assert!(exists(cx, &fx, "breadcrumbs") && exists(cx, &fx, "back"));
+    assert_eq!(settings_file(&fx)["showAddressBar"], Value::Bool(true));
 }
 
 #[gpui_kit::test]

@@ -16,6 +16,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use crate::domain::open_history::{self as domain, History, Op, CAPACITY};
+use crate::model::LockExt;
 
 /// Changes kept for replay; older ones are on disk in practice.
 const MAX_UNSAVED: usize = 1_000;
@@ -59,11 +60,11 @@ impl Persistence {
         (
             Self {
                 read: Arc::new(move || {
-                    let text = r.lock().unwrap().clone();
+                    let text = r.lock_or_recover().clone();
                     Box::pin(async move { Ok(text) })
                 }),
                 write: Arc::new(move |data| {
-                    *w.lock().unwrap() = data;
+                    *w.lock_or_recover() = data;
                     Box::pin(async { Ok(()) })
                 }),
             },

@@ -187,7 +187,7 @@ fn an_image_tile_shows_its_thumbnail_in_the_icon_square(cx: &mut TestAppContext)
     );
 }
 
-/// `8ace34fc8` (#259): a thumbnail already in the cache paints whole on the
+/// `8ace34fc8` (#259), `d66fce459`: a thumbnail already in the cache paints whole on the
 /// first frame its tile is drawn again, at full opacity, with no frame on
 /// the file icon and no fade from a placeholder (the WebView's cached
 /// `<img>` painted pixelated first). Leaving Tiles and coming back draws
@@ -215,17 +215,83 @@ fn a_cached_thumbnail_paints_whole_on_the_first_frame_back(cx: &mut TestAppConte
     let (scale, painted) = cx
         .update_window(fx.handle, |_, w, _| (w.scale_factor(), w.painted_images()))
         .unwrap();
-    let at = painted.iter().find(|s| {
-        let b = s.bounds;
-        (b.origin.x.0 / scale - f32::from(thumb.origin.x)).abs() < 1.0
-            && (b.origin.y.0 / scale - f32::from(thumb.origin.y)).abs() < 1.0
-            && (b.size.width.0 / scale - f32::from(thumb.size.width)).abs() < 1.0
-    });
-    let at = at.unwrap_or_else(|| panic!("an image is painted over the thumbnail {thumb:?}"));
+    let over: Vec<_> = painted
+        .iter()
+        .filter(|s| {
+            let b = s.bounds;
+            (b.origin.x.0 / scale - f32::from(thumb.origin.x)).abs() < 1.0
+                && (b.origin.y.0 / scale - f32::from(thumb.origin.y)).abs() < 1.0
+                && (b.size.width.0 / scale - f32::from(thumb.size.width)).abs() < 1.0
+        })
+        .collect();
+    // `d66fce459`: the cached bitmap hydrates the tile; a reload would
+    // draw the micro placeholder under a fresh fade.
+    assert_eq!(over.len(), 1, "only the cached picture, no placeholder");
+    let at = over[0];
     assert!(
         (at.opacity - 1.0).abs() < 1e-4,
         "painted whole, not faded in: {}",
         at.opacity
+    );
+}
+
+/// A:025, `91d49e193`, `2390084e4` (#90): a watcher refresh after a
+/// change elsewhere in the folder (here a new file) redraws an unchanged
+/// image's tile from the cache: the same bitmap, whole on the first frame,
+/// with no reload and no fade.
+#[gpui_kit::test]
+fn a_folder_refresh_keeps_an_unchanged_images_thumbnail(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let red = wire(&fx.root.join("red.png"));
+    wait_for(cx, &fx, "the red thumbnail", |cx| {
+        !thumbs(cx, &red).is_empty() && bounds(cx, &fx, ("tile-thumb", 1usize)).is_some()
+    });
+    cx.executor().advance_clock(Duration::from_millis(500));
+    settle(cx, &fx);
+    let before = thumbs(cx, &red);
+    fs::write(fx.root.join("zz-new.txt"), "new").unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(250));
+    settle(cx, &fx);
+    let listed = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).state.len());
+    assert_eq!(listed, 3, "the refresh listed the new file");
+    let after = thumbs(cx, &red);
+    assert!(
+        after.len() == 1 && Arc::ptr_eq(&before[0], &after[0]),
+        "the same bitmap, not a reload"
+    );
+    let painted = painted_over(cx, &fx, 1);
+    assert!(
+        painted.last().is_some_and(|o| (o - 1.0).abs() < 1e-4),
+        "drawn whole, not fading in: {painted:?}"
+    );
+}
+
+/// A:135 (tauri-1rzt): only tiles drawn near the viewport ask for their
+/// thumbnail; one far below the fold is never made.
+#[gpui_kit::test]
+fn only_drawn_tiles_load_their_thumbnails(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for i in 0..300 {
+        png(&fx.root.join(format!("p{i:03}.png")), 4, [0, 0, 255]);
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(250));
+    let first = wire(&fx.root.join("p000.png"));
+    let last = wire(&fx.root.join("p299.png"));
+    wait_for(cx, &fx, "the first tile's thumbnail", |cx| {
+        !thumbs(cx, &first).is_empty()
+    });
+    // Time for any other queued load to land too.
+    for _ in 0..50 {
+        settle(cx, &fx);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        thumbs(cx, &last).is_empty(),
+        "a tile never drawn loads no thumbnail"
     );
 }
 

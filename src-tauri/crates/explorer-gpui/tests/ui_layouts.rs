@@ -1418,6 +1418,24 @@ fn an_overflowing_strip_keeps_the_seam_under_the_selected_tab(cx: &mut TestAppCo
     );
 }
 
+/// `283eb119a` (#1848): Soft Cards keeps its card gap below the tab strip:
+/// the sidebar and pane cards sit at least 6px under the selected tab, not
+/// flush against it.
+#[gpui_kit::test]
+fn soft_cards_keep_their_gap_below_the_tab_strip(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., "soft-cards", |s| s.zoom_level = 100.);
+    run(cx, &fx, CommandId::NewTab);
+    let tab = get_tab(cx, &fx, 1);
+    for card in ["sidebar-container", "pane-column"] {
+        let top = get(cx, &fx, card).top();
+        assert!(
+            f32::from(top - tab.bottom()) >= 5.5,
+            "{card} at {top:?}, tab bottom {:?}",
+            tab.bottom()
+        );
+    }
+}
+
 /// Soft Cards' cards are painted by their children (`sidebar-body`, the
 /// pane) inside a border on a region with no background of its own, so the
 /// WebView's 1px edge lies over the window body. GPUI blends a border over

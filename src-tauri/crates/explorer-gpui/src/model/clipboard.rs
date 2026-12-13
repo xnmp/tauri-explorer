@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::domain::clipboard::{Op, Snapshot};
 use crate::domain::paths;
+use crate::model::LockExt;
 
 pub type ClipFuture<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
 
@@ -184,7 +185,7 @@ fn ready<T: Send + 'static>(value: Result<T, String>) -> ClipFuture<T> {
 
 impl Memory {
     fn with<R>(&self, f: impl FnOnce(&mut MemoryState) -> R) -> R {
-        f(&mut self.state.lock().expect("clipboard state"))
+        f(&mut self.state.lock_or_recover())
     }
 
     /// Another program put `paths` (wire) on the clipboard.

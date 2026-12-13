@@ -15,6 +15,7 @@ use explorer_platform::config_merge::ConfigChanges;
 use serde_json::{Map, Value};
 
 use crate::model::ai::Secret;
+use crate::model::LockExt;
 
 pub type Reply<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
 
@@ -479,7 +480,7 @@ pub struct MemoryKeys(
 
 impl PluginKeys for MemoryKeys {
     fn key(&self, plugin: KeyedPlugin) -> Reply<Option<Secret>> {
-        let key = self.0.lock().unwrap().get(&plugin).cloned();
+        let key = self.0.lock_or_recover().get(&plugin).cloned();
         Box::pin(async move { Ok(key.filter(|k| !k.is_empty()).map(Secret::new)) })
     }
 
@@ -489,12 +490,12 @@ impl PluginKeys for MemoryKeys {
         } else {
             key.expose()
         };
-        self.0.lock().unwrap().insert(plugin, key);
+        self.0.lock_or_recover().insert(plugin, key);
         Box::pin(async { Ok(()) })
     }
 
     fn seed_ai_organize_key(&self) -> Reply<()> {
-        let mut keys = self.0.lock().unwrap();
+        let mut keys = self.0.lock_or_recover();
         if !keys.contains_key(&KeyedPlugin::AiOrganize) {
             if let Some(key) = keys
                 .get(&KeyedPlugin::AiRename)
@@ -508,7 +509,7 @@ impl PluginKeys for MemoryKeys {
     }
 
     fn storage(&self, id: &'static str) -> Reply<String> {
-        let doc = self.1.lock().unwrap().get(id).cloned();
+        let doc = self.1.lock_or_recover().get(id).cloned();
         let text = doc
             .map(|d| Value::Object(d).to_string())
             .unwrap_or_default();
@@ -516,7 +517,7 @@ impl PluginKeys for MemoryKeys {
     }
 
     fn merge_storage(&self, id: &'static str, changes: ConfigChanges) -> Reply<()> {
-        let mut docs = self.1.lock().unwrap();
+        let mut docs = self.1.lock_or_recover();
         let doc = docs
             .entry(id.to_string())
             .or_insert_with(|| changes.seed.clone().unwrap_or_default());

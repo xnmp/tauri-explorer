@@ -390,6 +390,43 @@ fn tiles_reverse_marquee_at_150_percent(cx: &mut TestAppContext) {
     acceptance(cx, CommandId::ViewTiles, 150, true);
 }
 
+/// `4422cd756`: in List and Tiles the band may start anywhere in the
+/// empty area, its top edge included: there is no 32px dead zone (only
+/// Details stops the band at its header).
+#[gpui_kit::test]
+fn list_and_tiles_bands_start_at_the_lists_top_edge(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for view in [CommandId::ViewList, CommandId::ViewTiles] {
+        run(cx, &fx, view);
+        keys(cx, &fx, "escape");
+        let items = drawn(cx, &fx);
+        let list = list_bounds(cx, &fx);
+        let first = items
+            .iter()
+            .map(|(_, b)| *b)
+            .min_by(|a, b| {
+                (a.top(), a.left())
+                    .partial_cmp(&(b.top(), b.left()))
+                    .unwrap()
+            })
+            .unwrap();
+        // From the empty area right of every entry, 4px under the top edge.
+        let right = items.iter().map(|(_, b)| b.right()).max().unwrap();
+        let start = point(
+            (right + px(20.)).min(list.right() - px(4.)),
+            list.top() + px(4.),
+        );
+        let end = point(first.left() + px(5.), first.top() + px(6.));
+        let expected = overlapped(&items, start, end);
+        assert!(!expected.is_empty(), "{view:?}: {items:?}");
+        down(cx, &fx, start, Modifiers::default());
+        drag_to(cx, &fx, start, end);
+        assert!(band(cx, &fx).is_some(), "{view:?}: the band is drawn");
+        up(cx, &fx, end);
+        assert_eq!(selected(cx, &fx), expected, "{view:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn details_rows_are_selected_by_the_band_and_span_the_list(cx: &mut TestAppContext) {
     let fx = fixture(cx);

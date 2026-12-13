@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::{AudioOutput, AudioSink, OutputState, PcmFormat, PcmSource, Pull, SourceFactory};
+use crate::model::LockExt;
 
 /// The default output device.
 pub struct Speaker;
@@ -102,7 +103,7 @@ impl Shared {
 
     /// The device is gone or unusable: final.
     fn fail_device(&self, reason: String) {
-        let mut status = self.status.lock().unwrap();
+        let mut status = self.status.lock_or_recover();
         status.device_failed = true;
         status.state = OutputState::Failed(reason);
     }
@@ -110,7 +111,7 @@ impl Shared {
     /// A new generation: the current sound goes silent and the clock
     /// restarts.
     fn next_generation(&self) -> u64 {
-        let mut status = self.status.lock().unwrap();
+        let mut status = self.status.lock_or_recover();
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         self.frames.store(tagged(generation, 0), Ordering::SeqCst);
         status.generation = generation;
@@ -136,7 +137,7 @@ impl Shared {
                 None => return,
             }
         };
-        let mut status = self.status.lock().unwrap();
+        let mut status = self.status.lock_or_recover();
         if status.generation == generation && !status.device_failed {
             status.state = state;
         }
@@ -155,7 +156,7 @@ impl Shared {
     }
 
     fn state(&self) -> OutputState {
-        self.status.lock().unwrap().state.clone()
+        self.status.lock_or_recover().state.clone()
     }
 }
 
@@ -271,20 +272,20 @@ fn run(shared: &Arc<Shared>, commands: &mpsc::Receiver<Command>) {
             Command::Start(generation, _) if generation != current => {}
             Command::Start(generation, source) => {
                 let source = source(format);
-                *shared.sound.lock().unwrap() = Some(Sound { generation, source });
+                *shared.sound.lock_or_recover() = Some(Sound { generation, source });
                 if let Err(e) = stream.play() {
                     shared.fail_device(e.to_string());
                 }
             }
             Command::Stop => {
                 // Its child is killed here, off the audio callback.
-                drop(shared.sound.lock().unwrap().take());
+                drop(shared.sound.lock_or_recover().take());
                 let _ = stream.pause();
             }
         }
     }
     drop(stream);
-    drop(shared.sound.lock().unwrap().take());
+    drop(shared.sound.lock_or_recover().take());
 }
 
 fn build<T>(

@@ -43,6 +43,7 @@ use super::{
     Pull, VideoRequest,
 };
 use crate::domain::video_player::{parse_probe, Probe};
+use crate::model::LockExt;
 
 /// How long a probe may take before its child is killed.
 pub const PROBE_DEADLINE: Duration = Duration::from_secs(10);
@@ -322,7 +323,7 @@ impl Slot {
 
     /// Starts `cmd` unless the owner already let go; its stdout.
     fn start(&self, mut cmd: Command) -> Option<std::process::ChildStdout> {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.lock_or_recover();
         if state.cancelled {
             return None;
         }
@@ -335,7 +336,7 @@ impl Slot {
     /// The owner lets go: kill the child (still unreaped, so its id is
     /// still its own).
     fn cancel(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = self.0.lock_or_recover();
         state.cancelled = true;
         if let Some(child) = state.child.as_mut() {
             let _ = child.kill();
@@ -345,11 +346,11 @@ impl Slot {
     /// The running child's process id.
     #[cfg(test)]
     fn pid(&self) -> Option<u32> {
-        self.0.lock().unwrap().child.as_ref().map(Child::id)
+        self.0.lock_or_recover().child.as_ref().map(Child::id)
     }
 
     fn is_cancelled(&self) -> bool {
-        self.0.lock().unwrap().cancelled
+        self.0.lock_or_recover().cancelled
     }
 
     /// The reader is done (its pipe closed): waits up to [`EXIT_GRACE`]
@@ -360,7 +361,7 @@ impl Slot {
     fn reap(&self) -> bool {
         let deadline = Instant::now() + EXIT_GRACE;
         loop {
-            let mut state = self.0.lock().unwrap();
+            let mut state = self.0.lock_or_recover();
             let Some(child) = state.child.as_mut() else {
                 return false;
             };
@@ -698,13 +699,13 @@ impl Ring {
     }
 
     fn finish(&self, failed: bool) {
-        self.state.lock().unwrap().finished = Some(failed);
+        self.state.lock_or_recover().finished = Some(failed);
     }
 
     /// Appends as room frees up, so a push larger than the ring still goes
     /// through while the output plays; false once the owner let go.
     fn push(&self, mut samples: &[f32]) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock_or_recover();
         while !samples.is_empty() {
             if self.cancelled.load(Ordering::SeqCst) {
                 return false;
@@ -714,7 +715,7 @@ impl Ring {
                 state = self
                     .space
                     .wait_timeout(state, Duration::from_millis(50))
-                    .unwrap()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .0;
                 continue;
             }

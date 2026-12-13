@@ -563,6 +563,29 @@ mod tests {
         );
     }
 
+    /// #605: the watcher's late read of this shell's own earlier write
+    /// (the file still holds it; a newer change is not written yet) never
+    /// reverts the newer change, which stays pending for its save.
+    #[test]
+    fn a_late_read_of_our_own_earlier_write_never_reverts_a_newer_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let (mut file, settings) = SettingsFile::load(path.clone());
+        let first = Settings {
+            show_hidden: true,
+            ..settings
+        };
+        file.save(&first).unwrap();
+        let newer = Settings {
+            confirm_delete: !first.confirm_delete,
+            ..first.clone()
+        };
+        assert_eq!(file.reload(&newer), None, "nothing to adopt");
+        assert!(file.pending(&newer), "the newer change still waits");
+        file.save(&newer).unwrap();
+        assert_eq!(read(&path)["confirmDelete"], json!(newer.confirm_delete));
+    }
+
     /// A background save started before the other shell's edit was reloaded
     /// never writes its older settings over that edit.
     #[test]

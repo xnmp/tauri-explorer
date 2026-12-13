@@ -60,6 +60,21 @@ pub mod wallpaper;
 pub mod watch;
 pub mod workspace;
 
+/// Locks a `std` mutex, taking the guard back when another thread panicked
+/// while holding it (`57613bf34`, #110): the guarded data stays valid, and
+/// one worker's panic must not become a panic on every later lock, the UI
+/// thread's included.
+pub trait LockExt<T: ?Sized> {
+    fn lock_or_recover(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T: ?Sized> LockExt<T> for std::sync::Mutex<T> {
+    fn lock_or_recover(&self) -> std::sync::MutexGuard<'_, T> {
+        self.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// A private `XDG_CACHE_HOME` for every lib test that reaches the shared
 /// thumbnail and rendition caches, so tests never write to the user's.
 #[cfg(test)]

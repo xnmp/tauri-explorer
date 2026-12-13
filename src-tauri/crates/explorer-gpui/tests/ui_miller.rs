@@ -371,6 +371,49 @@ fn clicking_a_column_entry_navigates_the_pane(cx: &mut TestAppContext) {
     assert_eq!(column_texts(cx, &fx, 1)[0], "A");
 }
 
+/// A:086, `6e7012013`: with Miller columns showing, the arrow keys keep
+/// their file-list meaning: Down with nothing selected selects the first
+/// entry, Right opens a folder and Left goes to the parent (Yazi on).
+#[gpui_kit::test]
+fn arrow_keys_keep_their_file_list_meaning_with_miller_columns(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let pane = pane_id(cx, &fx);
+    assert!(panel(cx, &fx, pane).is_some(), "Miller shows");
+    let selected = |cx: &mut TestAppContext| {
+        pane_state(cx, &fx, |st| {
+            st.selected_entries()
+                .into_iter()
+                .map(|(p, _)| explorer_gpui::domain::paths::basename(&p).to_string())
+                .next()
+        })
+    };
+    let path = |cx: &mut TestAppContext| pane_state(cx, &fx, |st| st.path().to_string());
+    // Nothing selected (a click on the background clears it).
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, cx| {
+            p.state.selection = Default::default();
+            cx.notify();
+        })
+    });
+    settle(cx, &fx);
+    assert_eq!(selected(cx), None);
+    cx.simulate_keystrokes(fx.handle, "down");
+    settle(cx, &fx);
+    assert_eq!(
+        selected(cx).as_deref(),
+        Some("leaf.txt"),
+        "Down selects the first"
+    );
+    cx.simulate_keystrokes(fx.handle, "left");
+    settle(cx, &fx);
+    assert_eq!(path(cx), s(&fx.root.join("a/b")), "Left goes up");
+    assert_eq!(selected(cx).as_deref(), Some("c"));
+    cx.simulate_keystrokes(fx.handle, "right");
+    settle(cx, &fx);
+    assert_eq!(path(cx), s(&fx.root.join("a/b/c")), "Right opens it");
+}
+
 /// The layer count is per pane: a pane without a choice follows Settings,
 /// a choice overrides it, and split panes and new tabs inherit the choice
 /// (#229, #1964).

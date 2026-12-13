@@ -37,7 +37,9 @@ fails on the previous dev.
 6. **AI Columns: agent quota.** Native admits 2 running + 4 queued agent jobs
    per window and refuses the rest (`capacity_reached`); one job per column
    and folder exceeded that with 7+ columns. All columns now share a
-   two-slot pool (`createPool`), so each completion starts the next job.
+   two-slot gate in `activate.ts` (plugins may not import `$lib/state`, so
+   `createPool` from `thumbnail-loads` is off limits: arch-lint), so each
+   completion starts the next job.
 
 Tests: `e2e/git-status-chips.spec.ts` (peeked tiles), `e2e/html-preview.spec.ts`
 and `e2e/git-graph-header-layout.spec.ts` (fail on WebKit only:

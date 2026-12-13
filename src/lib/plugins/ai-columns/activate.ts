@@ -28,7 +28,6 @@ import type { PluginContext } from "../api";
 import { fetchDirectory } from "$lib/api/files";
 import type { AiColumnDefinition } from "$lib/domain/ai-column";
 import { parentDir, sameDirectory } from "$lib/domain/path";
-import { createPool } from "$lib/state/thumbnail-loads";
 import { AI_COLUMN_VALUE_KEY, aiColumnApplies, createColumnLoader, createOnceReporter, type AiColumnLoader, type AiColumnLoaderDeps } from "./column-loader";
 import { createAiColumnStore } from "./column-store";
 import AiColumnDialog from "./AiColumnDialog.svelte";
@@ -66,10 +65,12 @@ export async function activateAiColumns(ctx: PluginContext): Promise<() => Promi
   // Native runs AGENT_MAX_CONCURRENT (2) jobs per window, queues 4 and refuses
   // the rest, so every column's jobs share two slots here: a job starts only
   // when one is free, and each completion starts the next (#2146).
-  const slots = createPool(2);
+  let free = 2;
+  const waiting: (() => void)[] = [];
   const runAgent: AiColumnLoaderDeps["runAgent"] = async (request, signal) => {
-    await slots.acquire();
-    try { return await agent.run(request, signal); } finally { slots.release(); }
+    if (free > 0) free -= 1; else await new Promise<void>((resolve) => waiting.push(resolve));
+    // A finished job hands its slot straight to the next waiting one.
+    try { return await agent.run(request, signal); } finally { if (waiting.length) waiting.shift()!(); else free += 1; }
   };
 
   const registerProvider = (column: AiColumnDefinition, loader: AiColumnLoader) => registerColumns({

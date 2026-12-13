@@ -53,8 +53,6 @@ pub struct Runtime {
     pub started: fn(&mut App),
     /// After its contributions were disposed.
     pub stopped: fn(&mut App),
-    /// The cells of its Details columns for the rows a view draws.
-    pub cells: fn(&crate::ui::ai::columns::CellRequest<'_>, &mut App) -> Vec<Vec<Option<String>>>,
 }
 
 /// Each built-in's manifest (`src/lib/plugins/<id>/index.ts`): the shell
@@ -125,7 +123,6 @@ pub fn built_ins() -> Vec<BuiltIn> {
             runtime: Some(Runtime {
                 started: crate::ui::ai::columns::started,
                 stopped: crate::ui::ai::columns::stopped,
-                cells: crate::ui::ai::columns::cells,
             }),
         },
         BuiltIn {
@@ -290,42 +287,6 @@ fn deactivate(plugin: &BuiltIn, cx: &mut App) {
     if let Some(runtime) = plugin.runtime.filter(|_| running) {
         (runtime.stopped)(cx);
     }
-}
-
-/// The values of Details columns `keys` (contribution keys, in order) for
-/// `request`'s rows: each column's owner answers for its own. A row's
-/// value is `None` while unknown.
-pub fn column_cells(
-    request: &crate::ui::ai::columns::CellRequest<'_>,
-    cx: &mut App,
-) -> Vec<Vec<Option<String>>> {
-    let mut out = vec![vec![None; request.columns.len()]; request.rows.len()];
-    for plugin in built_ins() {
-        let Some(runtime) = plugin.runtime else {
-            continue;
-        };
-        let registry = &AppState::get(cx).plugins.registry;
-        let (slots, keys): (Vec<usize>, Vec<String>) = request
-            .columns
-            .iter()
-            .enumerate()
-            .filter(|(_, key)| registry.get(key).is_some_and(|c| c.owner == plugin.id))
-            .map(|(j, key)| (j, key.clone()))
-            .unzip();
-        if keys.is_empty() {
-            continue;
-        }
-        let own = crate::ui::ai::columns::CellRequest {
-            columns: &keys,
-            ..*request
-        };
-        for (row, values) in out.iter_mut().zip((runtime.cells)(&own, cx)) {
-            for (j, value) in slots.iter().zip(values) {
-                row[*j] = value;
-            }
-        }
-    }
-    out
 }
 
 /// AI Organize's activation seeds its Gemini key from AI Rename's

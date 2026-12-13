@@ -271,46 +271,6 @@ pub fn build_folder_prompt(description: &str, names: &[String]) -> Prompt {
 
 // ---- Reply ----------------------------------------------------------------
 
-/// The text inside the first ```` ``` ```` fence (an optional `json` tag
-/// after it), else the whole reply.
-fn unfenced(text: &str) -> &str {
-    let Some(open) = text.find("```") else {
-        return text;
-    };
-    let rest = &text[open + 3..];
-    let rest = if rest
-        .get(..4)
-        .is_some_and(|t| t.eq_ignore_ascii_case("json"))
-    {
-        &rest[4..]
-    } else {
-        rest
-    };
-    match rest.find("```") {
-        Some(close) => &rest[..close],
-        None => text,
-    }
-}
-
-fn candidates(text: &str) -> Vec<Value> {
-    let body = unfenced(text).trim();
-    let mut found = Vec::new();
-    let mut attempt = |source: &str| {
-        if let Ok(v) = serde_json::from_str::<Value>(source) {
-            found.push(v);
-        }
-    };
-    attempt(body);
-    for (open, close) in [('{', '}'), ('[', ']')] {
-        if let (Some(start), Some(end)) = (body.find(open), body.rfind(close)) {
-            if end > start {
-                attempt(&body[start..=end]);
-            }
-        }
-    }
-    found
-}
-
 /// What a cell shows for a reply value: strings, booleans as yes/no and
 /// finite numbers, on one line and at most [`VALUE_MAX`] characters.
 pub fn display_value(value: &Value) -> Option<String> {
@@ -400,9 +360,8 @@ pub fn parse_folder_reply(text: &str, names: &[String]) -> Vec<(String, String)>
             .and_modify(|v| *v = None)
             .or_insert(Some(name.as_str()));
     }
-    let pairs = candidates(text)
-        .iter()
-        .map(|v| reply_pairs(v, 0))
+    let pairs = crate::domain::ai_filter::json_candidates(text)
+        .map(|v| reply_pairs(&v, 0))
         .find(|list| !list.is_empty())
         .unwrap_or_default();
     for (raw_name, raw_value) in pairs {
@@ -438,7 +397,6 @@ pub struct Entry {
     pub size: u64,
     /// The listing's local ISO time (`FileEntry.modified`).
     pub modified: String,
-    pub is_dir: bool,
 }
 
 /// Path plus revision (size + mtime): a rewritten file is asked again. The
@@ -461,12 +419,12 @@ pub fn applies(path: &str) -> bool {
     !path.contains("://")
 }
 
-/// One folder job's plan: the prompt, and the entries each asked name
-/// answers for.
+/// One folder job's plan: the prompt, and the entry each asked name answers
+/// for (one folder: a name is one entry).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobPlan {
     pub prompt: Prompt,
-    pub by_name: BTreeMap<String, Vec<Entry>>,
+    pub by_name: BTreeMap<String, Entry>,
 }
 
 impl JobPlan {
@@ -476,7 +434,6 @@ impl JobPlan {
             .names
             .iter()
             .filter_map(|n| self.by_name.get(n))
-            .flatten()
             .map(|e| e.path.as_str())
     }
 
@@ -484,12 +441,10 @@ impl JobPlan {
     pub fn pairs(&self, answers: &[(String, String)]) -> Vec<(String, String)> {
         answers
             .iter()
-            .flat_map(|(name, value)| {
+            .filter_map(|(name, value)| {
                 self.by_name
                     .get(name)
-                    .into_iter()
-                    .flatten()
-                    .map(move |e| (value_key(e), value.clone()))
+                    .map(|e| (value_key(e), value.clone()))
             })
             .collect()
     }
@@ -511,14 +466,11 @@ pub fn plan_job(
         !e.name.starts_with('.') && applies(&e.path) && !asked.contains(&e.path) && !cached(e)
     });
     let mut order: Vec<String> = Vec::new();
-    let mut by_name: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
+    let mut by_name: BTreeMap<String, Entry> = BTreeMap::new();
     for entry in priority.iter().chain(others) {
-        let list = by_name.entry(entry.name.clone()).or_insert_with(|| {
+        if !by_name.contains_key(&entry.name) {
             order.push(entry.name.clone());
-            Vec::new()
-        });
-        if !list.iter().any(|e| value_key(e) == value_key(entry)) {
-            list.push(entry.clone());
+            by_name.insert(entry.name.clone(), entry.clone());
         }
     }
     let prompt = build_folder_prompt(description, &order);
@@ -694,7 +646,6 @@ mod tests {
             path: format!("/f/{name}"),
             size: 10,
             modified: "2026-03-01T10:00:00".into(),
-            is_dir: false,
         }
     }
 

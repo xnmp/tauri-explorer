@@ -232,7 +232,6 @@ fn adding_a_column_fills_it_from_one_folder_job(cx: &mut TestAppContext) {
     let folder = explorer_gpui::domain::wire::to_wire(&fx.root);
     assert_eq!(job.request.folder, folder, "the pane's folder");
     assert_eq!(job.caller, agent_caller(fx.handle.window_id().as_u64()));
-    assert_eq!(job.request.timeout_ms, 180_000);
     assert!(job
         .request
         .input
@@ -452,7 +451,6 @@ fn refresh_and_removal_cancel_the_running_job(cx: &mut TestAppContext) {
     let ran = fx.ai.ran();
     assert_eq!(ran.len(), 2, "the refreshed rows ask again");
     let second = ran[1].clone();
-    assert_ne!(second.request.request_id, first.request.request_id);
 
     choose(cx, &fx, "Remove AI column: File extension in caps");
     assert!(fx

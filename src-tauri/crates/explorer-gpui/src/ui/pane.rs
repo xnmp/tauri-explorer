@@ -4979,7 +4979,7 @@ impl PaneView {
             listing: &listing,
             window: window.window_handle(),
         };
-        let values = crate::ui::plugins::column_cells(&request, cx);
+        let values = crate::ui::ai::columns::cells(&request, cx);
         rows.iter()
             .zip(values)
             .map(|(row, values)| (row.path.clone(), ks.iter().copied().zip(values).collect()))
@@ -5576,7 +5576,6 @@ fn column_entry(row: &explorer_core::dir_arena::RowRef<'_>) -> crate::domain::ai
         path: row.path_wire(),
         size: row.size(),
         modified: row.formatted_modified(),
-        is_dir: row.is_dir(),
     }
 }
 

@@ -8,6 +8,7 @@ use gpui_kit::*;
 
 use explorer_platform::files::drives::{CloudProvider, Drive, DriveKind};
 
+use crate::domain::dialog::webkit_normal_line;
 use crate::domain::menu::{MenuEntry, MenuItem};
 use crate::domain::theme::Rgba;
 use crate::domain::{paths, wire};
@@ -434,7 +435,13 @@ pub fn render(
                                     style.section_font_size,
                                 ))
                                 .when_some(mono.clone(), |d, f| d.font_family(f))
-                                .line_height(relative(1.5))
+                                // A `<button>`: UA `line-height: normal`
+                                // (PIX-3(k); Inter's, also under the
+                                // ledger's mono).
+                                .line_height(px(webkit_normal_line(
+                                    style.section_font_size,
+                                    tk.scale,
+                                ) * tk.scale))
                                 .font_weight(if style.section_bold {
                                     FontWeight::SEMIBOLD
                                 } else {
@@ -506,13 +513,21 @@ pub fn render(
                         })
                         .when(expanded, |d| {
                             d.child(
-                                // `.section-content { gap: 1px }`: rows and
-                                // gaps unrounded, as WebKit steps them
-                                // (52.5px at 150%, PX-H11).
+                                // `.section-content { gap: 1px }` under
+                                // `min-height` rows. An authored gap snaps
+                                // to the device grid (1.5px to 1 on a 1x
+                                // display: 52.0 a row at 150%, not 52.5);
+                                // the list's one length, shared out by
+                                // flex, steps as WebKit does (PX-H11).
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(tk.scale))
+                                    .justify_between()
+                                    .min_h(px(tk.scale
+                                        * (section.rows.len() as f32
+                                            * (style.item_min_height + 1.)
+                                            - 1.)
+                                            .max(0.)))
                                     .pl(tk.px(4.))
                                     .children(section.rows.into_iter().enumerate().map(
                                         |(i, row)| {

@@ -1046,7 +1046,7 @@ C:e4276bb70	commit	fix: run perf benches isolated from the unit suite (#147)	vit
 C:66cb44fa7	commit	fix: run perf benches isolated from the unit suite (#147)	vitest config	perf,vitest	N/A-INFRA	-	-	other
 C:472672bbe	commit	fix: git panel stability pass + comprehensive E2E coverage (#156)	diff actions plus stateful mock	git panel,diff,stage,mock	RULE	HONOURED-TESTED	-	scm
 C:4ec00e9d7	commit	fix: macOS clipboard image paste (#162)	NSPasteboard image read	macOS,clipboard,image,paste	SHARED-BACKEND	SHARED	-	clipboard
-C:703ec8222	commit	fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161)	native drag-out URI encoding	drag out,GTK,path not found,spaces	RULE	FEATURE-NOT-PORTED	-	dnd
+C:703ec8222	commit	fix: percent-encode GTK drag URIs (multi-folder DnD 'path not found') (#161)	native drag-out URI encoding	drag out,GTK,path not found,spaces	RULE	HONOURED-TESTED	-	dnd
 C:044673a8f	commit	fix: terminal/plugin hardening batch (#154)	terminal command quoting, plugin races	terminal,plugin,quote	RULE	HONOURED-TESTED	-	terminal
 C:56e630899	commit	fix: guard virtual scheme:// paths out of real-fs operations (#152)	virtual path scheme check	virtual path,scheme,fs op	RULE	HONOURED-TESTED	-	plugins
 C:9d3e44b35	commit	fix: list-view marquee E2E used the wrong background point (#130)	e2e test fix	e2e,marquee	N/A-INFRA	-	-	marquee
@@ -1620,7 +1620,7 @@ R:renderer-01	rule	Renderer recovery rules: macOS and Linux recover a terminated
 R:clipboard-01	rule	Clipboard rules: File clipboard writes are accepted by the process-wide Rust worker. Publish its revision inva	OS file clipboard worker revision invalidation across windows	stale clipboard,multi-window,paste	RULE	HONOURED-TESTED	-	clipboard
 R:clipboard-02	rule	Clipboard rules: Clipboard routing and availability share `clipboard/content.rs`; test mixed image/file clipbo	clipboard routing for mixed image/file owners, report attachments	clipboard,image,files,paste	SHARED-BACKEND	SHARED	-	clipboard
 R:nfd-01	rule	Native file drag rules: GNOME Wayland native drags consume keyboard events in Mutter. In-app copy intent comes	GNOME Wayland native drag copy intent from wl_keyboard modifiers	drag copy,ctrl,wayland,move vs copy	RULE	FEATURE-NOT-PORTED	-	dnd
-R:nfd-02	rule	Native file drag rules: On Linux Tauri, JS never writes `file://` into `text/uri-list` (WebKitGTK 2.54.4+ omit	Linux text/uri-list swap in GTK drag-data-get	drag out,uri-list,webkitgtk,file manager	RULE	FEATURE-NOT-PORTED	-	dnd
+R:nfd-02	rule	Native file drag rules: On Linux Tauri, JS never writes `file://` into `text/uri-list` (WebKitGTK 2.54.4+ omit	Linux text/uri-list swap in GTK drag-data-get	drag out,uri-list,webkitgtk,file manager	RULE	HONOURED-TESTED	-	dnd
 R:wallpaper-01	rule	Wallpaper platform checks: Modules enabled by `cfg(any(target_os = "macos", test))` also compile in Windows li	cfg(macos,test) helper dead code on Windows clippy	clippy,dead code,windows lint	N/A-INFRA	-	-	other
 R:e2e-01	rule	Browser Playwright test rules: These specs run against `mock-invoke.ts` and are blind to backend timing (root 	Playwright specs blind to backend; evidence gating	test harness,ci,docs	N/A-INFRA	-	-	other
 R:e2e-02	rule	Locators and readiness: - Pane focus is state: assert on `.explorer-pane.active`, not on `document.activeEleme	assert active pane class not activeElement	test harness,ci,docs	N/A-INFRA	-	-	tabs-panes

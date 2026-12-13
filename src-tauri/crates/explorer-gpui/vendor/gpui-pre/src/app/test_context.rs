@@ -686,6 +686,19 @@ impl TestAppContext {
         test_window(&self.app, window)
     }
 
+    /// explorer-gpui patch: the outbound OS drags `window` offered the test
+    /// platform (a drag promoted as it left the window), oldest first.
+    pub fn external_drags(&self, window: AnyWindowHandle) -> Vec<crate::ExternalDragPayload> {
+        self.test_window(window).external_drags()
+    }
+
+    /// explorer-gpui patch: whether the test platform starts `window`'s
+    /// outbound drags (it refuses them by default).
+    pub fn set_start_external_drag_result(&self, window: AnyWindowHandle, started: bool) {
+        self.test_window(window)
+            .set_start_external_drag_result(started);
+    }
+
     /// Returns a stream of notifications whenever the Entity is updated.
     pub fn notifications<T: 'static>(
         &mut self,

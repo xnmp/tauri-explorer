@@ -3233,6 +3233,16 @@ impl App {
         true
     }
 
+    /// explorer-gpui patch: whether the drag in flight is an OS drag back
+    /// over its source window, whose image the platform draws (AUD-5), so
+    /// the window does not draw the drag's view under it as well.
+    pub(crate) fn platform_draws_drag(&self, window: WindowId) -> bool {
+        self.platform_owned_drag.as_ref().is_some_and(|drag| {
+            drag.source_window == window
+                && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
+        })
+    }
+
     pub(crate) fn end_platform_drag(&mut self, source_window: WindowId) -> bool {
         if !self
             .platform_owned_drag

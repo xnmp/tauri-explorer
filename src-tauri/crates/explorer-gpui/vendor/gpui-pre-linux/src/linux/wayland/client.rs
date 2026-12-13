@@ -103,12 +103,11 @@ use crate::linux::{
 };
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, CursorStyle, DevicePixels, ExternalDragPayload,
-    FileDragPaths, FileDropEvent, ForegroundExecutor, GraphicalEnvironment, KeyDownEvent,
-    KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay,
-    PlatformFrameSignal, PlatformInput, PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta,
-    ScrollEvent, ScrollSource, SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind,
-    WindowParams, point, px, size,
+    FileDropEvent, ForegroundExecutor, GraphicalEnvironment, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, NavigationDirection, Pixels, PlatformDisplay, PlatformFrameSignal, PlatformInput,
+    PlatformKeyboardLayout, PlatformWindow, Point, ScrollDelta, ScrollEvent, ScrollSource,
+    SharedString, Size, TouchPhase, WindowButtonLayout, WindowKind, WindowParams, point, px, size,
 };
 use gpui_wgpu::{CompositorGpuHint, GpuContext};
 use wayland_protocols::wp::linux_dmabuf::zv1::client::{
@@ -522,18 +521,126 @@ pub(crate) struct ExternalDrag {
     source: wl_data_source::WlDataSource,
     bytes: Vec<u8>,
     window: WaylandWindowStatePtr,
+    // explorer-gpui patch: the drag image's surface (AUD-5).
+    icon: Option<DragIcon>,
 }
 
-fn file_uri_list(paths: &FileDragPaths) -> String {
-    paths
-        .entries()
-        .iter()
-        .filter_map(|(path, _)| Url::from_file_path(path).ok())
-        .fold(String::new(), |mut list, url| {
-            list.push_str(url.as_str());
-            list.push_str("\r\n");
-            list
+/// explorer-gpui patch (AUD-5): an outbound drag's icon surface, showing the
+/// payload's [`gpui::DragImage`] with its hotspot on the pointer. It lives
+/// until the drag ends.
+pub(crate) struct DragIcon {
+    surface: wl_surface::WlSurface,
+    buffer: wl_buffer::WlBuffer,
+    viewport: Option<wp_viewport::WpViewport>,
+}
+
+impl DragIcon {
+    /// The image on a new surface, attached but not committed: the caller
+    /// commits once `start_drag` has given it the icon role. `scale` is the
+    /// source window's, which the image was drawn at. `None` (no icon) for an
+    /// image that does not hold its pixels or a buffer that cannot be made.
+    fn new(globals: &Globals, image: &gpui::DragImage, scale: f32) -> Option<Self> {
+        let (width, height) = (image.size.width.0, image.size.height.0);
+        if !image.is_valid() || width > 4096 || height > 4096 {
+            return None;
+        }
+        let pixels = premultiplied(&image.bgra);
+        let file = shm_file(&pixels).log_err()?;
+        let pool = globals.shm.create_pool(
+            std::os::fd::AsFd::as_fd(&file),
+            pixels.len() as i32,
+            &globals.qh,
+            (),
+        );
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Argb8888,
+            &globals.qh,
+            (),
+        );
+        pool.destroy();
+        let surface = globals.compositor.create_surface(&globals.qh, ());
+        let scale = if scale.is_finite() && scale > 0. {
+            scale
+        } else {
+            1.
+        };
+        // An integral scale is the buffer's own; a fractional one needs a
+        // viewport, else the image shows at device size. `per_unit`: device
+        // pixels per surface unit.
+        let whole = scale.round() as i32;
+        let mut viewport = None;
+        let per_unit = if scale.fract() == 0. && width % whole == 0 && height % whole == 0 {
+            surface.set_buffer_scale(whole);
+            scale
+        } else if let Some(viewporter) = globals.viewporter.as_ref() {
+            let view = viewporter.get_viewport(&surface, &globals.qh, ());
+            view.set_destination(
+                ((width as f32 / scale).round() as i32).max(1),
+                ((height as f32 / scale).round() as i32).max(1),
+            );
+            viewport = Some(view);
+            scale
+        } else {
+            1.
+        };
+        let logical = |device: i32| (device as f32 / per_unit).round() as i32;
+        let (dx, dy) = (-logical(image.hotspot.x.0), -logical(image.hotspot.y.0));
+        if surface.version() >= wl_surface::REQ_OFFSET_SINCE {
+            surface.attach(Some(&buffer), 0, 0);
+            surface.offset(dx, dy);
+        } else {
+            surface.attach(Some(&buffer), dx, dy);
+        }
+        if surface.version() >= wl_surface::REQ_DAMAGE_BUFFER_SINCE {
+            surface.damage_buffer(0, 0, width, height);
+        } else {
+            surface.damage(0, 0, i32::MAX, i32::MAX);
+        }
+        Some(Self {
+            surface,
+            buffer,
+            viewport,
         })
+    }
+
+    fn destroy(self) {
+        if let Some(viewport) = self.viewport {
+            viewport.destroy();
+        }
+        self.surface.destroy();
+        self.buffer.destroy();
+    }
+}
+
+/// explorer-gpui patch: straight-alpha BGRA as `wl_shm`'s ARGB8888 (B G R A
+/// in memory on a little-endian host, colour premultiplied by alpha).
+fn premultiplied(bgra: &[u8]) -> Vec<u8> {
+    let mut out = bgra.to_vec();
+    for px in out.chunks_exact_mut(4) {
+        let a = u16::from(px[3]);
+        for c in &mut px[..3] {
+            *c = ((u16::from(*c) * a + 127) / 255) as u8;
+        }
+    }
+    out
+}
+
+/// explorer-gpui patch: an anonymous file holding `bytes`, for a shm pool.
+fn shm_file(bytes: &[u8]) -> std::io::Result<std::fs::File> {
+    use std::io::Write as _;
+    // SAFETY: a valid NUL-terminated name; the returned descriptor is new
+    // and owned by the `File` made from it.
+    let fd = unsafe { libc::memfd_create(c"gpui-drag-icon".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+    file.write_all(bytes)?;
+    Ok(file)
 }
 
 pub struct ClickState {
@@ -674,6 +781,7 @@ impl WaylandClientStatePtr {
         &self,
         surface: &wl_surface::WlSurface,
         payload: &ExternalDragPayload,
+        scale: f32,
     ) -> bool {
         let client = self.get_client();
         let mut state = client.borrow_mut();
@@ -690,7 +798,7 @@ impl WaylandClientStatePtr {
         };
 
         let ExternalDragPayload::Files(paths) = payload;
-        let uri_list = file_uri_list(paths);
+        let uri_list = paths.uri_list();
         if uri_list.is_empty() {
             return false;
         }
@@ -700,12 +808,31 @@ impl WaylandClientStatePtr {
             data_device_manager.create_data_source(&state.globals.qh, DataSourceKind::Drag);
         source.offer(FILE_LIST_MIME_TYPE.to_string());
         source.set_actions(DndAction::Copy | DndAction::Move);
-        data_device.start_drag(Some(&source), surface, None, serial.as_raw());
+        let icon = paths
+            .image()
+            .and_then(|image| DragIcon::new(&state.globals, image, scale));
+        data_device.start_drag(
+            Some(&source),
+            surface,
+            icon.as_ref().map(|icon| &icon.surface),
+            serial.as_raw(),
+        );
+        if let Some(icon) = icon.as_ref() {
+            icon.surface.commit();
+        }
 
+        // A drag still in flight (its end never arrived) gives way.
+        if let Some(stale) = state.external_drag.take() {
+            stale.source.destroy();
+            if let Some(icon) = stale.icon {
+                icon.destroy();
+            }
+        }
         state.external_drag = Some(ExternalDrag {
             source,
             bytes: uri_list.into_bytes(),
             window,
+            icon,
         });
         true
     }
@@ -3073,10 +3200,22 @@ impl Dispatch<wl_data_source::WlDataSource, DataSourceKind> for WaylandClientSta
                 DataSourceKind::Drag,
                 wl_data_source::Event::DndFinished | wl_data_source::Event::Cancelled,
             ) => {
+                // Only the drag in flight's own source ends it.
+                if state
+                    .external_drag
+                    .as_ref()
+                    .is_none_or(|drag| drag.source != *data_source)
+                {
+                    data_source.destroy();
+                    return;
+                }
                 let Some(external_drag) = state.external_drag.take() else {
                     return;
                 };
                 external_drag.source.destroy();
+                if let Some(icon) = external_drag.icon {
+                    icon.destroy();
+                }
 
                 let input = PlatformInput::FileDrop(FileDropEvent::Ended);
                 drop(state);
@@ -3202,6 +3341,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+    use gpui::FileDragPaths;
 
     #[test]
     fn rejects_required_globals_below_supported_versions() {
@@ -3364,7 +3504,7 @@ mod tests {
         ]);
 
         assert_eq!(
-            file_uri_list(&paths),
+            paths.uri_list(),
             "file:///tmp/first\r\nfile:///tmp/nested%20directory\r\n"
         );
     }
@@ -3376,14 +3516,16 @@ mod tests {
             (PathBuf::from("/tmp/absolute"), false),
         ]);
 
-        assert_eq!(file_uri_list(&paths), "file:///tmp/absolute\r\n");
+        assert_eq!(paths.uri_list(), "file:///tmp/absolute\r\n");
     }
 
     #[test]
     fn builds_empty_uri_list_without_convertible_paths() {
-        assert!(file_uri_list(&FileDragPaths::default()).is_empty());
+        assert!(FileDragPaths::default().uri_list().is_empty());
         assert!(
-            file_uri_list(&FileDragPaths::new([(PathBuf::from("relative"), false)])).is_empty()
+            FileDragPaths::new([(PathBuf::from("relative"), false)])
+                .uri_list()
+                .is_empty()
         );
     }
 

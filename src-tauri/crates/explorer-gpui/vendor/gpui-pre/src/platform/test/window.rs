@@ -64,6 +64,8 @@ pub(crate) struct TestWindowState {
     appearance: WindowAppearance,
     decorations: Decorations,
     external_drag_files: Vec<(PathBuf, bool)>,
+    // explorer-gpui patch: every payload offered, image included.
+    external_drags: Vec<crate::ExternalDragPayload>,
     start_external_drag_result: bool,
 }
 
@@ -146,6 +148,7 @@ impl TestWindow {
             appearance: WindowAppearance::Light,
             decorations: Decorations::default(),
             external_drag_files: Vec::new(),
+            external_drags: Vec::new(),
             start_external_drag_result: false,
         })))
     }
@@ -375,6 +378,11 @@ impl TestWindow {
 
     pub fn set_start_external_drag_result(&self, result: bool) {
         self.0.lock().start_external_drag_result = result;
+    }
+
+    /// explorer-gpui patch: every outbound drag payload offered, oldest first.
+    pub fn external_drags(&self) -> Vec<crate::ExternalDragPayload> {
+        self.0.lock().external_drags.clone()
     }
 }
 
@@ -727,6 +735,7 @@ impl PlatformWindow for TestWindow {
                 state.external_drag_files.extend_from_slice(paths.entries());
             }
         }
+        state.external_drags.push(payload.clone());
         state.start_external_drag_result
     }
 

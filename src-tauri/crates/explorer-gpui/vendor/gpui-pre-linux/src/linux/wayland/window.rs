@@ -2135,7 +2135,10 @@ impl PlatformWindow for WaylandWindow {
 
     fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
         let state = self.borrow();
-        state.client.start_external_drag(&state.surface, payload)
+        // explorer-gpui patch: the scale the payload's drag image was drawn at.
+        state
+            .client
+            .start_external_drag(&state.surface, payload, state.scale)
     }
 
     fn start_window_resize(&self, edge: gpui::ResizeEdge) {

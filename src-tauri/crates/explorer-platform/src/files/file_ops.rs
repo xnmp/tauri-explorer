@@ -861,6 +861,40 @@ pub fn estimate_path_size(path: &Path, file_count: &mut u64, total_bytes: &mut u
     }
 }
 
+/// Whether `path` is an entry of the wanted kind. `None` asks only that an
+/// entry exists (lstat, so a broken symlink counts); `Some(directory)` follows
+/// symlinks and requires a directory or a regular file respectively.
+pub fn path_matches_kind(path: &Path, directory: Option<bool>) -> bool {
+    match directory {
+        None => entry_exists(path),
+        Some(want_directory) => fs::metadata(path).is_ok_and(|metadata| {
+            if want_directory {
+                metadata.is_dir()
+            } else {
+                metadata.is_file()
+            }
+        }),
+    }
+}
+
+/// Batch-check which wire paths name an entry of the wanted kind
+/// ([`path_matches_kind`]); an undecodable path does not. One answer per path,
+/// in order, all `false` if the check itself could not run.
+pub async fn check_paths_exist(paths: Vec<String>, directory: Option<bool>) -> Vec<bool> {
+    // lstat per path can stall on slow mounts; keep it off the async executor.
+    let count = paths.len();
+    run_blocking(move || {
+        Ok(paths
+            .iter()
+            .map(|p| {
+                crate::wire_path::decode(p).is_ok_and(|path| path_matches_kind(&path, directory))
+            })
+            .collect())
+    })
+    .await
+    .unwrap_or_else(|_| vec![false; count])
+}
+
 #[cfg(test)]
 #[path = "../../test_support/file_publication_regressions.rs"]
 mod publication_regressions;
@@ -870,6 +904,65 @@ mod tests {
     use super::*;
     use std::fs::File;
     use tempfile::tempdir;
+
+    #[test]
+    fn selection_checks_current_kind_and_follows_valid_symlinks() {
+        let root = tempdir().unwrap();
+        let path = root.path().join("reused");
+        fs::write(&path, b"file").unwrap();
+        assert!(path_matches_kind(&path, Some(false)));
+        assert!(!path_matches_kind(&path, Some(true)));
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(!path_matches_kind(&path, Some(false)));
+        assert!(path_matches_kind(&path, Some(true)));
+        #[cfg(unix)]
+        {
+            let link = root.path().join("link");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(path_matches_kind(&link, Some(true)));
+            fs::remove_dir(&path).unwrap();
+            assert!(!path_matches_kind(&link, Some(true)));
+            assert!(path_matches_kind(&link, None));
+        }
+    }
+
+    #[test]
+    fn checking_paths_answers_each_in_order_and_rejects_missing_or_malformed() {
+        let root = tempdir().unwrap();
+        let file = root.path().join("file.txt");
+        fs::write(&file, b"x").unwrap();
+        let wire = |path: &Path| crate::wire_path::encode_path(path).into_owned();
+        let paths = vec![
+            wire(&file),
+            wire(&root.path().join("missing")),
+            wire(root.path()),
+            String::new(),
+        ];
+        let block_on = |paths, directory| {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(check_paths_exist(paths, directory))
+        };
+        assert_eq!(
+            block_on(paths.clone(), None),
+            vec![true, false, true, false]
+        );
+        assert_eq!(
+            block_on(paths.clone(), Some(false)),
+            vec![true, false, false, false]
+        );
+        assert_eq!(block_on(paths, Some(true)), vec![false, false, true, false]);
+        assert!(block_on(Vec::new(), None).is_empty());
+        // Escaped bytes that spell valid UTF-8 are a non-canonical wire path,
+        // refused even though the entry they would name exists.
+        #[cfg(unix)]
+        {
+            fs::write(root.path().join("\u{e9}"), b"x").unwrap();
+            let escaped = format!("{}/\u{EFC3}\u{EFA9}", wire(root.path()));
+            assert_eq!(block_on(vec![escaped], None), vec![false]);
+        }
+    }
 
     /// Distinct case-variant symlinks to one target are separate entries: a
     /// case-only rename must not treat them as one and overwrite the other.

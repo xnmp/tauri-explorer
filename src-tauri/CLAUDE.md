@@ -255,6 +255,23 @@ env and background reaping) runs on the platform executor, and the app's
 `system::open_recycle_bin` command only forwards to it; the #660/#757 tests
 moved to the platform's `test_support/`.
 
+The FileChooser portal backend moved too (#2155): `portal` (Linux only; the
+zbus interface, option parsing, URI replies, `claim_bus_name` with
+`DoNotQueue`, `start_portal_service`, the `idle` policy and its effects, and
+`parent_identifier`) serves requests through the shell's
+`portal::PickerHost`: `open(PickerRequest, ServiceHold) -> PickerFuture`
+shows a picker and resolves its verdict, dropping the `ServiceHold` once the
+picker's window is gone, and `exit()` ends the process after the idle
+service has released its name. Timers and the exit drain run on the platform
+executor. `claim_bus_name` is async, so the shell drives it to completion on
+its runtime before starting its GUI toolkit (#1995); the app blocks on it on
+Tauri's runtime. The app's `portal.rs` keeps the picker window (`PickerWindows`,
+the `picker_respond` token map, the query string) and `portal/parent.rs` (GTK
+parent attach); the platform tests drive the interface with a fake host and no
+bus, and `tests/portal_lifecycle.rs` still runs the real binary on a private
+bus. `files::file_ops::path_matches_kind`/`check_paths_exist` are the
+platform's too; the app's `check_paths_exist` command forwards.
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.

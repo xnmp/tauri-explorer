@@ -779,6 +779,75 @@ fn the_last_row_ends_above_the_horizontal_scrollbar(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-1213 (g), `LB:themed-scrollbars` (`+page.svelte` `::-webkit-scrollbar-thumb`
+/// rules): the thumb is a 2px `--text-tertiary` 55% line at rest, 4px in the
+/// accent at 60% while the pointer is anywhere over the scroller (the
+/// split-pane-hover scene: 7px at 140% in the WebView, 3px in GPUI), and 6px
+/// in the accent on the thumb itself.
+#[gpui_kit::test]
+fn the_thumb_widens_while_the_pointer_is_over_the_scroller(cx: &mut TestAppContext) {
+    use common::paint::painted_quads;
+    let fx = fixture(cx, |_| {});
+    let spec = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t.scrollbar());
+    let hsla = explorer_gpui::ui::theme::hsla;
+    let thumb_width = |cx: &mut TestAppContext, colour: explorer_gpui::domain::theme::Rgba| {
+        let (quads, scale) = painted_quads(cx, fx.handle);
+        quads
+            .iter()
+            .filter(|q| {
+                common::paint::same(q.background.as_solid().unwrap_or_default(), hsla(colour))
+                    && q.bounds.size.width.0 / scale <= 8.5
+                    && q.bounds.size.height.0 / scale > 12.
+            })
+            .map(|q| q.bounds.size.width.0 / scale)
+            .fold(None, |_: Option<f32>, w| Some(w))
+    };
+    let hover = |cx: &mut TestAppContext, at: Point<Pixels>| {
+        mouse(
+            cx,
+            &fx,
+            gpui_kit::MouseMoveEvent {
+                position: at,
+                pressed_button: None,
+                modifiers: Modifiers::default(),
+            }
+            .to_platform_input(),
+        );
+    };
+    // Away from the window's content: the resting thumb.
+    hover(cx, point(px(2.), px(2.)));
+    assert_eq!(thumb_width(cx, spec.rest_color), Some(spec.rest_width));
+    assert_eq!(thumb_width(cx, spec.scroller_color), None);
+    // Over a row, not near the bar.
+    let row = find(cx, &fx, entry(&fx, "notes.txt")).expect("row");
+    hover(cx, row.center());
+    assert_eq!(
+        thumb_width(cx, spec.scroller_color),
+        Some(spec.scroller_width)
+    );
+    assert_eq!(thumb_width(cx, spec.rest_color), None);
+    // On the thumb.
+    let bar = find(cx, &fx, "details-vbar").expect("the bar");
+    let thumb = {
+        let (quads, scale) = painted_quads(cx, fx.handle);
+        quads
+            .iter()
+            .find(|q| {
+                common::paint::same(
+                    q.background.as_solid().unwrap_or_default(),
+                    hsla(spec.scroller_color),
+                ) && q.bounds.size.width.0 / scale <= 8.5
+                    && q.bounds.size.height.0 / scale > 12.
+            })
+            .map(|q| q.bounds.center())
+            .map(|c| point(px(c.x.0 / scale), px(c.y.0 / scale)))
+            .expect("the thumb")
+    };
+    assert!(bar.contains(&thumb));
+    hover(cx, thumb);
+    assert_eq!(thumb_width(cx, spec.hover_color), Some(spec.hover_width));
+}
+
 /// `::-webkit-scrollbar` reserves its gutter: with the list overflowing,
 /// rows stop short of the vertical bar, so a press at a row's right end
 /// selects it instead of landing on the bar.

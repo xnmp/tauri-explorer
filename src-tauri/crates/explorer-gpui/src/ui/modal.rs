@@ -156,7 +156,7 @@ impl Card {
         }
     }
 
-    fn fill_rgba(self, t: &ThemeTokens) -> Rgba {
+    pub(crate) fn fill_rgba(self, t: &ThemeTokens) -> Rgba {
         match self {
             Card::Modal | Card::Delete => t.acrylic.over(t.background),
             _ => t.background,

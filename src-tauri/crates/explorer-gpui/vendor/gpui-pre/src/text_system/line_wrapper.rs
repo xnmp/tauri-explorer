@@ -415,6 +415,43 @@ impl LineWrapper {
         }
     }
 
+    /// [`Self::truncate_line`] with the cut chosen by `fits`, which measures
+    /// a candidate result the way it is painted (shaped, with kerning). The
+    /// per-character sum `truncate_line` uses has no kerning, so it overstates
+    /// the line and cuts a glyph or more short of what WebKit's
+    /// `text-overflow: ellipsis` keeps (explorer-gpui patch, PX6-N3). Only
+    /// `TruncateFrom::End` is searched; the others are `truncate_line`'s.
+    pub fn truncate_line_shaped<'a>(
+        &mut self,
+        line: SharedString,
+        truncate_width: Pixels,
+        truncation_affix: &str,
+        runs: &'a [TextRun],
+        truncate_from: TruncateFrom,
+        mut fits: impl FnMut(&str, &[TextRun]) -> bool,
+    ) -> (SharedString, Cow<'a, [TextRun]>) {
+        let mut best =
+            self.truncate_line(line.clone(), truncate_width, truncation_affix, runs, truncate_from);
+        if truncate_from != TruncateFrom::End || !fits(&best.0, &best.1) {
+            return best;
+        }
+        // The widest budget `truncate_line` could still need to reach the
+        // honest cut: kerning is a few percent of the line.
+        let (mut low, mut high) = (truncate_width, truncate_width * 1.25 + Pixels::from(8.));
+        for _ in 0..8 {
+            let mid = (low + high) / 2.;
+            let candidate =
+                self.truncate_line(line.clone(), mid, truncation_affix, runs, truncate_from);
+            if candidate.0 != line && fits(&candidate.0, &candidate.1) {
+                best = candidate;
+                low = mid;
+            } else {
+                high = mid;
+            }
+        }
+        best
+    }
+
     /// Truncate text to fit within a given number of wrapped lines.
     ///
     /// Unlike `truncate_line` which treats the text as a flat width budget

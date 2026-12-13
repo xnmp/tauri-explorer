@@ -148,6 +148,10 @@ struct RevealKey {
     count: usize,
     layout: (i32, i32, i32),
     view: i32,
+    /// Every tab has finished sliding in: `onintroend` reveals the active
+    /// tab again once it has grown, as a reveal made at its 34px seed
+    /// scrolled only to the painted end (PIX-1213 f).
+    grown: bool,
 }
 
 /// The strip's geometry this frame (CSS pixels, before zoom).
@@ -419,7 +423,7 @@ impl WorkspaceView {
     }
 
     /// Reveals the active tab when what decides its place changed.
-    fn reveal_active_tab(&self, geometry: &Geometry, scale: f32) {
+    fn reveal_active_tab(&self, geometry: &Geometry, grown: bool, scale: f32) {
         let active = self.model.active_index();
         let key = RevealKey {
             active,
@@ -430,6 +434,7 @@ impl WorkspaceView {
                 geometry.layout.total_width.round() as i32,
             ),
             view: geometry.view().round() as i32,
+            grown,
         };
         if self.tabs.revealed.replace(Some(key)) == Some(key) {
             return;
@@ -1244,7 +1249,7 @@ impl WorkspaceView {
             .lead
             .set(crate::ui::layout::strip_lead(&lt, area_left));
         let g = self.strip_geometry(scale);
-        self.reveal_active_tab(&g, scale);
+        self.reveal_active_tab(&g, slides.iter().all(|p| *p >= 1.0), scale);
         let labels = self.tab_labels(cx);
         let active = self.model.active_index();
         let shifts = self

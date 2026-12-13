@@ -334,6 +334,37 @@ fn assert_rows_span_and_align(
 
 // ── Settings dialog ───────────────────────────────────────────────────────
 
+/// PIX-1213 (i), `settings-terminal-shortcuts` (`SettingRow.svelte`,
+/// `.dialog-content { overflow: auto; padding: 20px }`): while the body
+/// overflows its card the scrollbar's 8px gutter sits inside the padding, so
+/// a row's switch ends 28px short of the body's right edge, not 20px (the
+/// toggles sat ~7px too far right), and the row's text, which runs to the
+/// switch with no gap, is that much narrower.
+#[gpui_kit::test]
+fn an_overflowing_settings_body_keeps_its_gutter_inside_the_padding(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-,");
+    assert_eq!(overlay(cx, &fx), Some("settings"));
+    let body = bounds(cx, &fx, "settings-body").expect("the body");
+    let toggle = bounds(cx, &fx, "setting-toggle-show-hidden").expect("a switch");
+    let gap = f32::from(body.right() - toggle.right());
+    assert!(
+        (gap - 28.).abs() <= 1.,
+        "switch {toggle:?} in body {body:?}: {gap}px"
+    );
+    // Tall enough to show every row at once: nothing scrolls, no gutter.
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(gpui_kit::px(1100.), gpui_kit::px(6000.)));
+    settle(cx, &fx);
+    let body = bounds(cx, &fx, "settings-body").expect("the body");
+    let toggle = bounds(cx, &fx, "setting-toggle-show-hidden").expect("a switch");
+    let gap = f32::from(body.right() - toggle.right());
+    assert!(
+        (gap - 20.).abs() <= 1.,
+        "switch {toggle:?} in body {body:?}: {gap}px"
+    );
+}
+
 #[gpui_kit::test]
 fn ctrl_comma_opens_settings_and_show_hidden_changes_the_listing_and_persists(
     cx: &mut TestAppContext,

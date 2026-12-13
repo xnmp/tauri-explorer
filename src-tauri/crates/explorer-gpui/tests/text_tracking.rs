@@ -311,3 +311,76 @@ fn truncation_measures_spaced_characters() {
     assert!(wide.len() < plain.len(), "+2px truncates earlier: {wide}");
     assert!(shaped(&wide, 2.) <= f32::from(room) + 0.5, "{wide}");
 }
+
+/// PX6-N3 (`quick-open` of parity run 2026-12-13): `text-overflow: ellipsis`
+/// keeps the longest prefix whose painted (kerned) width plus the ellipsis
+/// fits. The per-character sum `truncate_line` uses has no kerning, so it
+/// cut "somewhere" to "somewher" where WebKit kept the last glyph.
+#[test]
+fn truncation_keeps_the_longest_prefix_that_fits_when_shaped() {
+    let ts = text_system();
+    let text = SharedString::from(
+        "AVATAR Wavering Yo-Yo Tavern: To Try Typography with Tawny Wax Waves, Value Vary",
+    );
+    let (size, spacing) = (14., -0.14);
+    let shaped = |t: &str| width(&ts, t, size, spacing);
+    let mut checked = 0;
+    for room in [180., 215., 260., 301., 337.] {
+        let room_px = px(room);
+        let per_char = {
+            let mut wrapper = ts.line_wrapper(font("Inter"), px(size));
+            wrapper.set_letter_spacing(px(spacing));
+            wrapper
+                .truncate_line(
+                    text.clone(),
+                    room_px,
+                    "…",
+                    &[run(text.len())],
+                    gpui_kit::TruncateFrom::End,
+                )
+                .0
+        };
+        let kept = {
+            let mut wrapper = ts.line_wrapper(font("Inter"), px(size));
+            wrapper.set_letter_spacing(px(spacing));
+            wrapper
+                .truncate_line_shaped(
+                    text.clone(),
+                    room_px,
+                    "…",
+                    &[run(text.len())],
+                    gpui_kit::TruncateFrom::End,
+                    |t, runs| {
+                        let spaced =
+                            ts.layout_line_with_spacing(t, px(size), runs, None, px(spacing));
+                        f32::from(spaced.width) <= room
+                    },
+                )
+                .0
+        };
+        assert!(
+            kept.ends_with('…') && shaped(&kept) <= room,
+            "{kept} in {room}"
+        );
+        assert!(kept.len() >= per_char.len(), "{kept} vs {per_char}");
+        // Keeping one more character would overflow the room.
+        let body = kept.trim_end_matches('…');
+        // The next cut a truncation could make: through the next character
+        // that is not whitespace or punctuation (those are trimmed).
+        let more = text[body.len()..]
+            .char_indices()
+            .find(|(_, c)| !(c.is_whitespace() || c.is_ascii_punctuation()))
+            .map(|(i, c)| body.len() + i + c.len_utf8())
+            .expect("a longer text");
+        let longer = format!("{}…", &text[..more]);
+        assert!(shaped(&longer) > room, "{longer} also fits in {room}");
+        checked += 1;
+        if kept.len() > per_char.len() {
+            checked += 100;
+        }
+    }
+    assert!(
+        checked > 100,
+        "kerning let at least one room keep a glyph more"
+    );
+}

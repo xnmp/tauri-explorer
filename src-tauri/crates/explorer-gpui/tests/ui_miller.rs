@@ -317,6 +317,30 @@ fn miller_headers_flow_into_their_entries_at_the_file_lists_spacing(cx: &mut Tes
     );
 }
 
+/// PIX-1213 (e) (`MillerColumns.svelte` `.col-header`: `6px 8px` padding, the
+/// 11px caption on the body's 1.5 line): the header is 28.5px tall, so the
+/// first entry starts 28.5px under the column's top. GPUI drew 24px and
+/// every Miller entry sat ~5px (7px at 140%) higher than the WebView's.
+#[gpui_kit::test]
+fn a_miller_column_header_is_28_5px_tall_so_entries_start_where_the_webviews_do(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    let pane = pane_id(cx, &fx);
+    let header = find(cx, &fx, id(format!("miller-header-{pane}-0"))).unwrap();
+    let c0 = column(cx, &fx, pane, 0).unwrap();
+    let b = find(cx, &fx, entry_id(&fx.root.join("a/b"))).unwrap();
+    assert!(
+        near(header.size.height, px(28.5), 0.6),
+        "6 + 16.5 + 6: {header:?}"
+    );
+    assert!(
+        near(b.top() - c0.top(), px(28.5), 0.6),
+        "the first entry sits right under the header: {b:?} in {c0:?}"
+    );
+}
+
 /// Hidden folders show with hidden files on (A:053), using the file list's
 /// rule, and turn off again with it.
 #[gpui_kit::test]

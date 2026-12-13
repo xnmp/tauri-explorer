@@ -236,10 +236,17 @@ impl ThemeTokens {
     /// `ScmCommitPanel.svelte`) as (fill, label): CSS fades the button as one
     /// group, so each colour is its own 40% over the pane behind the panel.
     pub fn disabled_commit_button(&self) -> (Rgba, Rgba) {
-        let pane = self.card.over(self.background);
+        self.faded_primary_button(40.0, self.card.over(self.background))
+    }
+
+    /// A primary button faded as one CSS group to `percent` opacity over
+    /// `pane`, as (fill, label): each colour is its own `percent` over the
+    /// pane. Report Issue's disabled Submit is `.btn:disabled { opacity: .5 }`
+    /// over the modal card (`modal.css`).
+    pub fn faded_primary_button(&self, percent: f32, pane: Rgba) -> (Rgba, Rgba) {
         (
-            self.accent.mix(pane, 40.0),
-            self.text_on_accent.mix(pane, 40.0),
+            self.accent.mix(pane, percent),
+            self.text_on_accent.mix(pane, percent),
         )
     }
 
@@ -284,6 +291,11 @@ pub struct ScrollbarSpec {
     pub gutter: f32,
     pub rest_width: f32,
     pub rest_color: Rgba,
+    /// `:hover::-webkit-scrollbar-thumb` (the pointer anywhere over the
+    /// scroller, `+page.svelte`): a 2px border (a 4px thumb) in the accent
+    /// at 60%.
+    pub scroller_width: f32,
+    pub scroller_color: Rgba,
     pub hover_width: f32,
     pub hover_color: Rgba,
 }
@@ -294,6 +306,8 @@ impl ThemeTokens {
             gutter: 8.0,
             rest_width: 8.0 - 2.0 * 3.0,
             rest_color: self.text_tertiary.mix_transparent(55.0),
+            scroller_width: 8.0 - 2.0 * 2.0,
+            scroller_color: self.accent.mix_transparent(60.0),
             hover_width: 8.0 - 2.0 * 1.0,
             hover_color: self.accent,
         }

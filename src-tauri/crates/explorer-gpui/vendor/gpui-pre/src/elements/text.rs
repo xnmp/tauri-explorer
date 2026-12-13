@@ -747,12 +747,33 @@ impl TextMeasure {
                 // already measured untruncated this frame.
                 (text.clone(), Cow::Borrowed(runs.as_slice()))
             } else {
-                line_wrapper.truncate_line(
+                // explorer-gpui patch: the cut is the longest one that still
+                // fits when shaped (kerning), as WebKit's ellipsis keeps.
+                let text_system = window.text_system().clone();
+                let spacing = text_style.letter_spacing;
+                line_wrapper.truncate_line_shaped(
                     text.clone(),
                     truncate_width,
                     &truncation_affix,
                     &runs,
                     truncate_from,
+                    |candidate, candidate_runs| {
+                        text_system
+                            .shape_text_with_spacing(
+                                SharedString::from(candidate.to_string()),
+                                font_size,
+                                candidate_runs,
+                                None,
+                                None,
+                                spacing,
+                            )
+                            .map(|lines| {
+                                lines
+                                    .iter()
+                                    .all(|line| line.size(line_height).width <= truncate_width)
+                            })
+                            .unwrap_or(false)
+                    },
                 )
             }
         } else {

@@ -11,7 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::option_picker::{OptionList, PickerOption};
-use crate::ui::field::{prompt_placeholder, Prompt};
+use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
 use crate::ui::theme::Tokens;
 
 pub enum OptionPickerEvent {
@@ -258,11 +258,19 @@ impl Render for OptionPicker {
                             )
                             .child(
                                 div().flex_1().min_w_0().child(
-                                    Input::new(&self.input)
-                                        .appearance(false)
-                                        .text_size(tk.text_px(14.))
-                                        .px(px(0.))
-                                        .py(px(0.)),
+                                    // A 14px `<input>` at CSS `normal` line
+                                    // height (the row is as tall as the
+                                    // ">"'s 27px line), not gpui-component's
+                                    // 32px box, which made the header 5px
+                                    // taller (PIX-1213 d).
+                                    Styled::h(
+                                        Input::new(&self.input)
+                                            .appearance(false)
+                                            .text_size(tk.text_px(14.))
+                                            .px(px(0.))
+                                            .py(px(0.)),
+                                        tk.px(14. * NORMAL_LINE),
+                                    ),
                                 ),
                             ),
                     )

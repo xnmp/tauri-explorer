@@ -1120,6 +1120,8 @@ impl PreviewView {
             .mb(tk.px(14.))
             .px(tk.px(10.))
             .py(tk.px(8.))
+            // Inside `.preview-markdown`, so its 1.65 line height too.
+            .line_height(relative(markdown::LINE_HEIGHT))
             .border_1()
             .border_color(tk.c(|t| t.divider))
             .rounded(tk.px(4.))

@@ -152,6 +152,10 @@ struct ScrollbarState(Rc<Cell<ScrollbarStateInner>>);
 struct ScrollbarStateInner {
     hovered_axis: Option<Axis>,
     hovered_on_thumb: Option<Axis>,
+    /// The pointer is anywhere over the scrolled box (explorer-gpui patch:
+    /// CSS `:hover` on the scroller, which `::-webkit-scrollbar-thumb`
+    /// rules can key on).
+    hovered_scroller: bool,
     dragged_axis: Option<Axis>,
     drag_pos: Point<Pixels>,
     last_scroll_offset: Point<Pixels>,
@@ -172,6 +176,7 @@ impl Default for ScrollbarState {
         Self(Rc::new(Cell::new(ScrollbarStateInner {
             hovered_axis: None,
             hovered_on_thumb: None,
+            hovered_scroller: false,
             dragged_axis: None,
             drag_pos: point(px(0.), px(0.)),
             last_scroll_offset: point(px(0.), px(0.)),
@@ -596,6 +601,12 @@ impl ScrollbarStateInner {
         state
     }
 
+    fn with_hovered_scroller(&self, hovered: bool) -> Self {
+        let mut state = *self;
+        state.hovered_scroller = hovered;
+        state
+    }
+
     fn with_hovered_on_thumb(&self, axis: Option<Axis>) -> Self {
         let mut state = *self;
         state.hovered_on_thumb = axis;
@@ -751,6 +762,9 @@ pub struct ScrollbarStyles {
     thumb: ScrollbarThumbStyle,
     thumb_hover: ScrollbarThumbStyle,
     thumb_active: ScrollbarThumbStyle,
+    /// The thumb while the pointer is over the box but not on the thumb
+    /// (explorer-gpui patch); unset, the resting `thumb`.
+    thumb_scroller_hover: Option<ScrollbarThumbStyle>,
 }
 
 impl ScrollbarStyles {
@@ -793,6 +807,16 @@ impl ScrollbarStyles {
         build: impl FnOnce(ScrollbarThumbStyle) -> ScrollbarThumbStyle,
     ) -> Self {
         self.thumb_active = build(self.thumb_active);
+        self
+    }
+
+    /// The thumb while the pointer is anywhere over the scrolled box but
+    /// not on the thumb (explorer-gpui patch).
+    pub fn thumb_scroller_hover(
+        mut self,
+        build: impl FnOnce(ScrollbarThumbStyle) -> ScrollbarThumbStyle,
+    ) -> Self {
+        self.thumb_scroller_hover = Some(build(self.thumb_scroller_hover.unwrap_or_default()));
         self
     }
 }
@@ -1200,7 +1224,10 @@ impl Scrollbar {
         );
         let (thumb, width, inset, radius, min_length) = self.resolve_thumb(
             cx,
-            &self.styles.thumb,
+            self.styles
+                .thumb_scroller_hover
+                .as_ref()
+                .unwrap_or(&self.styles.thumb),
             &global.thumb,
             Self::thumb_defaults(
                 Self::thumb_default_background(cx, 0.35),
@@ -1546,6 +1573,8 @@ impl Element for Scrollbar {
                     } else {
                         self.style_for_hovered_bar(cx)
                     }
+                } else if state.get().hovered_scroller {
+                    self.style_for_hovered_bar(cx)
                 } else {
                     self.style_for_normal(cx)
                 };
@@ -1869,12 +1898,18 @@ impl Element for Scrollbar {
 
                     window.on_mouse_event({
                         let bar_hitbox = state.bar_hitbox.clone();
+                        let scroller_hitbox = prepaint.hitbox.clone();
                         let scroll_handle = self.scroll_handle.clone();
                         let state = scrollbar_state.clone();
                         let max_fps_duration = Duration::from_secs_f64(1. / self.max_fps as f64);
 
                         move |event: &MouseMoveEvent, _, window, cx| {
                             let mut notify = false;
+                            let over_scroller = scroller_hitbox.is_hovered(window);
+                            if state.get().hovered_scroller != over_scroller {
+                                state.set(state.get().with_hovered_scroller(over_scroller));
+                                notify = true;
+                            }
                             // When is hover to show mode or it was visible,
                             // we need to update the hovered state and increase the last_scroll_time.
                             let need_hover_to_update = is_hover_to_show || is_visible;

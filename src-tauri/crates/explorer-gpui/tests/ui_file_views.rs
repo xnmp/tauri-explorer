@@ -4591,6 +4591,26 @@ fn the_option_picker_sits_at_the_palettes_offset_with_a_current_pill(cx: &mut Te
     );
 }
 
+/// PIX-1213 (d) (`OptionPicker.svelte` `.search-container`): the header is
+/// 16px padding round the ">" prefix's 27px line (18px on the page's 1.5)
+/// and a 1px rule, 60px, as the palette's; gpui-component's 32px input box
+/// made it 65px and every row 5px lower (picker-list-columns,
+/// picker-tile-size).
+#[gpui_kit::test]
+fn the_option_picker_header_is_as_tall_as_the_webviews(cx: &mut TestAppContext) {
+    for zoom in [100_f64, 125.] {
+        let fx = fixture(cx, 3, (1100., 700.), move |s| s.zoom_level = zoom);
+        run(cx, &fx, CommandId::SetTileSize);
+        let dialog = find(cx, &fx, "option-picker").expect("picker");
+        let list = find(cx, &fx, "option-picker-list").expect("options");
+        let header = f64::from(f32::from(list.top() - dialog.top())) / (zoom / 100.) - 1.;
+        assert!(
+            (header - 60.).abs() <= 0.7,
+            "header {header} design px at {zoom}%"
+        );
+    }
+}
+
 /// DV-P2 (`FileItem.svelte` `.clipboard-badge`): in Details a copied entry
 /// carries a 16px badge at the end of its name cell, inside the row, and a
 /// cut one carries it too; List and Tiles, whose rows are not

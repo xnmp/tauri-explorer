@@ -1408,3 +1408,26 @@ fn a_small_windows_report_body_reserves_its_gutter_in_its_first_frame(cx: &mut T
         "the first frame's fields end where they settle"
     );
 }
+
+/// `.btn:disabled { opacity: .5 }` fades Submit as one group: the label is
+/// its own 50% over the modal card, not a second fade over the faded fill
+/// (WebView pixel (251,243,219) label over (124,177,215) fill, PIX-1213).
+#[gpui_kit::test]
+fn the_disabled_submit_label_is_faded_once_not_twice(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open(cx, &fx);
+    let (want, got) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let t = ui::theme::Tokens::get(cx).t;
+            let pane = t.acrylic.over(t.background);
+            let (_, label) = t.faded_primary_button(50.0, pane);
+            let got = gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|s| s.text().contains("(disabled)"))
+                .map(|s| s.color());
+            (ui::theme::hsla(label), got)
+        })
+        .unwrap();
+    assert_eq!(got.expect("disabled Submit label"), want, "label colour");
+}

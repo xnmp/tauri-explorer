@@ -485,6 +485,29 @@ fn split_panes_are_separate_islands(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-1213 (g) (`PaneContainer.svelte` `--pane-divider-size`,
+/// `pane-viewport.ts` `paneDividerSize`): the gutter between split panes is
+/// 6px in every layout but Floating Islands (8px). GPUI used `--layout-gap`,
+/// which Default sets to 0, so the panes met and the second pane's edge sat
+/// 3px (4px at 140%) left of the WebView's.
+#[gpui_kit::test]
+fn split_panes_stand_a_pane_divider_apart_in_every_layout(cx: &mut TestAppContext) {
+    for (layout, want) in [
+        (DEFAULT_ID, 6.),
+        ("hairline-ledger", 6.),
+        ("soft-cards", 6.),
+        (FLOATING_ISLANDS_ID, 8.),
+    ] {
+        let fx = fixture(cx, 1200., layout);
+        set_zoom(cx, &fx, 100);
+        run(cx, &fx, CommandId::SplitRight);
+        let a = get(cx, &fx, "pane-frame-1");
+        let b = find(cx, &fx, "pane-frame-2").expect("the second pane's frame");
+        let gap = f32::from(b.left() - a.right());
+        assert!((gap - want).abs() <= 0.5, "{layout}: {gap}px, want {want}");
+    }
+}
+
 /// `ExplorerPane.svelte`: in a split the inactive pane fades to 0.7 with a
 /// divider edge, and the pointer over it lifts it to 0.9 with a
 /// text-tertiary edge (`.explorer-pane.inactive:hover`, polish #35).

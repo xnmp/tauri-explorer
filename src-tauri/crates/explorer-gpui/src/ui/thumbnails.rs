@@ -44,24 +44,15 @@ pub fn request_landed(
     None
 }
 
-/// `key`'s bitmap if it is ready, without asking for it.
-pub fn peek(key: &ThumbKey, cx: &App) -> Option<Arc<RenderImage>> {
+/// `key`'s load once it has ended, without asking for it: its bitmap, or
+/// `Some(None)` for a failure; `None` while it is not settled.
+pub fn settled(key: &ThumbKey, cx: &App) -> Option<Option<Arc<RenderImage>>> {
+    use crate::domain::thumbnails::Slot;
     match cx.try_global::<Thumbnails>()?.cache.slot(key)? {
-        crate::domain::thumbnails::Slot::Ready(Landed(image, _)) => Some(image.clone()),
+        Slot::Ready(Landed(image, _)) => Some(Some(image.clone())),
+        Slot::Failed => Some(None),
         _ => None,
     }
-}
-
-/// Whether `key`'s load has ended, in a bitmap or a failure.
-pub fn settled(key: &ThumbKey, cx: &App) -> bool {
-    cx.try_global::<Thumbnails>().is_some_and(|t| {
-        matches!(
-            t.cache.slot(key),
-            Some(
-                crate::domain::thumbnails::Slot::Ready(_) | crate::domain::thumbnails::Slot::Failed
-            )
-        )
-    })
 }
 
 /// The ready bitmaps of `path`, micro thumbnails aside (tests).

@@ -174,19 +174,23 @@ pub fn fade_in<E: Styled + IntoElement + 'static>(
     enter(el, id, duration, |el, t| el.opacity(t))
 }
 
-/// [`fade_in`] for a state that has been shown `elapsed` already: drawn
-/// anew after its fade (a tab shown again), it is whole at once.
+/// A fade in over `duration` on `easing` for a state that has been shown
+/// `elapsed` already: drawn anew after its fade (a tab shown again), it
+/// is whole at once.
 pub fn fade_in_after<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
     duration: Duration,
     elapsed: Duration,
+    easing: impl Fn(f32) -> f32 + 'static,
 ) -> AnyElement {
     if elapsed >= duration {
-        el.into_any_element()
-    } else {
-        fade_in(el, id, duration).into_any_element()
+        return el.into_any_element();
     }
+    el.with_animation(id, Animation::new(duration).with_easing(easing), |el, t| {
+        el.opacity(t)
+    })
+    .into_any_element()
 }
 
 /// A repeating keyframe pulse on opacity: `rest` at 0% and 100%, `peak` at

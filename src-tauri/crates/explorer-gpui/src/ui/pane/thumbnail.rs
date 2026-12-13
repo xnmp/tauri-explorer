@@ -234,9 +234,9 @@ impl PaneView {
         // cache paints at once (#259).
         let micro = (!crate::domain::thumbnails::is_media(&texts.name)).then(|| key.micro());
         let layers = match micro {
-            Some(micro) if !thumbs::settled(&key, cx) => {
+            Some(micro) if thumbs::settled(&key, cx).is_none() => {
                 let shown = thumbs::request(&micro, viewer, cx);
-                if thumbs::settled(&micro, cx) {
+                if thumbs::settled(&micro, cx).is_some() {
                     thumbs::request(&key, viewer, cx);
                 }
                 Layers {
@@ -245,18 +245,22 @@ impl PaneView {
                 }
             }
             micro => {
-                let (image, landed) = thumbs::request_landed(&key, viewer, cx)?;
-                let since = cx
-                    .background_executor()
-                    .now()
-                    .saturating_duration_since(landed);
-                // Only a load that just ended fades, and only over its micro
-                // layer: with nothing under it, it would fade from a blank.
-                let micro = micro.filter(|_| since < crate::ui::motion::THUMBNAIL_FADE);
-                Layers {
-                    micro: micro.and_then(|m| thumbs::peek(&m, cx)),
-                    full: Some((image, since)),
+                let now = cx.background_executor().now();
+                let full = thumbs::request_landed(&key, viewer, cx)
+                    .map(|(image, landed)| (image, now.saturating_duration_since(landed)));
+                // The micro layer stays under a full one that just landed,
+                // which fades in over it, and in place of one that failed
+                // (only `error && !microUrl` draws the icon).
+                let under = micro
+                    .filter(|_| {
+                        full.as_ref()
+                            .is_none_or(|(_, since)| *since < crate::ui::motion::THUMBNAIL_FADE)
+                    })
+                    .and_then(|m| thumbs::settled(&m, cx).flatten());
+                if full.is_none() && under.is_none() {
+                    return None;
                 }
+                Layers { micro: under, full }
             }
         };
         Some(layers.element(size, (id, pos), ("thumb-img", pos), tk))
@@ -511,15 +515,15 @@ pub(super) fn thumbnail_box(
 ) -> AnyElement {
     Layers {
         micro: None,
-        full: Some((image, crate::ui::motion::THUMBNAIL_FADE)),
+        full: Some((image, std::time::Duration::ZERO)),
     }
     .element(size, id, img_id, tk)
 }
 
 /// `ThumbnailImage.svelte`'s two layers: the pixelated micro thumbnail
-/// underneath (`.thumbnail-micro`) and the full one over it, fading in for
-/// 150ms when it landed that recently over a micro layer
-/// (`.thumbnail-full.loaded`); otherwise it is painted whole.
+/// underneath (`.thumbnail-micro`) and the full one over it, which fades
+/// in for 150ms over a micro layer (`.thumbnail-full.loaded`) and is
+/// otherwise painted whole.
 struct Layers {
     micro: Option<std::sync::Arc<RenderImage>>,
     /// The full bitmap and how long ago it landed.
@@ -545,16 +549,16 @@ impl Layers {
                 img_id.clone(),
                 tk,
             ));
-            let fade = crate::ui::motion::THUMBNAIL_FADE;
-            if since >= fade || self.micro.is_none() {
-                return el.into_any_element();
+            match self.micro {
+                Some(_) => crate::ui::motion::fade_in_after(
+                    el,
+                    ElementId::from(SharedString::from(format!("fade-{img_id}"))),
+                    crate::ui::motion::THUMBNAIL_FADE,
+                    since,
+                    crate::domain::easing::ease,
+                ),
+                None => el.into_any_element(),
             }
-            el.with_animation(
-                ElementId::from(SharedString::from(format!("fade-{img_id}"))),
-                Animation::new(fade).with_easing(crate::domain::easing::ease),
-                |el, t| el.opacity(t),
-            )
-            .into_any_element()
         });
         div()
             .id(id)

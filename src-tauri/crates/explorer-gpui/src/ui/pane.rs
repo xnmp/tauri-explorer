@@ -5310,6 +5310,7 @@ impl PaneView {
                 id,
                 crate::ui::motion::STATUS_FADE,
                 now - since,
+                ease_out_quint(),
             )
         };
         if self.drive_gone {

@@ -185,6 +185,11 @@ pub trait PluginKeys: Send + Sync {
     /// AI Organize's activation (`seedApiKeyFromAiRename`): with no key
     /// property of its own, it takes AI Rename's ([`ai_organize_seed`]).
     fn seed_ai_organize_key(&self) -> Reply<()>;
+    /// Plugin `id`'s whole storage document (`plugin.<id>.json`), empty when
+    /// there is none (AI Columns' definitions and values).
+    fn storage(&self, id: &'static str) -> Reply<String>;
+    /// A per-key merge into that document.
+    fn merge_storage(&self, id: &'static str, changes: ConfigChanges) -> Reply<()>;
 }
 
 /// What the jobs panel can ask of a durable package job.
@@ -304,7 +309,11 @@ impl ImageJobs for Platform {
 }
 
 fn storage_file(plugin: KeyedPlugin) -> String {
-    format!("plugin.{}.json", plugin.id())
+    storage_name(plugin.id())
+}
+
+fn storage_name(id: &str) -> String {
+    format!("plugin.{id}.json")
 }
 
 /// Reads `apiKey` from a plugin storage document.
@@ -395,6 +404,25 @@ impl PluginKeys for PlatformKeys {
             .map_err(|e| e.to_string())
         })
     }
+
+    fn storage(&self, id: &'static str) -> Reply<String> {
+        let read = explorer_platform::config::read_config_file(storage_name(id));
+        Box::pin(async move {
+            crate::model::platform::spawn(read)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn merge_storage(&self, id: &'static str, changes: ConfigChanges) -> Reply<()> {
+        let merge = explorer_platform::config::merge_config_file(storage_name(id), changes);
+        Box::pin(async move {
+            crate::model::platform::spawn(merge)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+    }
 }
 
 /// The shared durable job bridge, on the platform runtime.
@@ -443,7 +471,11 @@ impl ImageJobs for Unavailable {
 
 /// Keys in memory: never the user's storage.
 #[derive(Clone, Default)]
-pub struct MemoryKeys(pub Arc<Mutex<std::collections::HashMap<KeyedPlugin, String>>>);
+pub struct MemoryKeys(
+    pub Arc<Mutex<std::collections::HashMap<KeyedPlugin, String>>>,
+    /// Other plugin storage documents, by plugin id.
+    pub Arc<Mutex<std::collections::HashMap<String, Map<String, Value>>>>,
+);
 
 impl PluginKeys for MemoryKeys {
     fn key(&self, plugin: KeyedPlugin) -> Reply<Option<Secret>> {
@@ -472,6 +504,23 @@ impl PluginKeys for MemoryKeys {
                 keys.insert(KeyedPlugin::AiOrganize, key);
             }
         }
+        Box::pin(async { Ok(()) })
+    }
+
+    fn storage(&self, id: &'static str) -> Reply<String> {
+        let doc = self.1.lock().unwrap().get(id).cloned();
+        let text = doc
+            .map(|d| Value::Object(d).to_string())
+            .unwrap_or_default();
+        Box::pin(async move { Ok(text) })
+    }
+
+    fn merge_storage(&self, id: &'static str, changes: ConfigChanges) -> Reply<()> {
+        let mut docs = self.1.lock().unwrap();
+        let doc = docs
+            .entry(id.to_string())
+            .or_insert_with(|| changes.seed.clone().unwrap_or_default());
+        changes.apply_to(doc);
         Box::pin(async { Ok(()) })
     }
 }

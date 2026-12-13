@@ -42,6 +42,19 @@ pub struct BuiltIn {
     pub enabled_by_default: bool,
     /// Registers the plugin's contributions under its owner id.
     pub activate: fn(&mut Registry<Handler>, &str),
+    /// A plugin with live state beyond its registrations (AI Columns).
+    pub runtime: Option<Runtime>,
+}
+
+/// What the host tells a built-in with live state, and asks of it.
+#[derive(Clone, Copy)]
+pub struct Runtime {
+    /// After its activation registered its contributions.
+    pub started: fn(&mut App),
+    /// After its contributions were disposed.
+    pub stopped: fn(&mut App),
+    /// The cells of its Details columns for the rows a view draws.
+    pub cells: fn(&crate::ui::ai::columns::CellRequest<'_>, &mut App) -> Vec<Vec<Option<String>>>,
 }
 
 /// Each built-in's manifest (`src/lib/plugins/<id>/index.ts`): the shell
@@ -53,6 +66,7 @@ pub mod manifest {
     pub const AI_RENAME: &str = include_str!("../../../../../src/lib/plugins/ai-rename/index.ts");
     pub const AI_ORGANIZE: &str =
         include_str!("../../../../../src/lib/plugins/ai-organize/index.ts");
+    pub const AI_COLUMNS: &str = include_str!("../../../../../src/lib/plugins/ai-columns/index.ts");
     pub const THEME_FROM_IMAGE: &str =
         include_str!("../../../../../src/lib/plugins/theme-from-image/index.ts");
     pub const UPSCALE: &str = include_str!("../../../../../src/lib/plugins/upscale/index.ts");
@@ -66,7 +80,7 @@ fn described(source: &'static str) -> &'static str {
 }
 
 /// The built-in plugins, in the WebView's plugin-list order
-/// (`plugins/registry.svelte.ts`) minus those not ported (AI Columns).
+/// (`plugins/registry.svelte.ts`).
 /// Their list position orders menus (#782).
 pub fn built_ins() -> Vec<BuiltIn> {
     vec![
@@ -76,6 +90,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
             description: described(manifest::DEMO),
             enabled_by_default: false,
             activate: activate_demo,
+            runtime: None,
         },
         BuiltIn {
             id: "nano-banana",
@@ -83,6 +98,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
             description: described(manifest::NANO_BANANA),
             enabled_by_default: true,
             activate: crate::ui::image_jobs::activate_nano_banana,
+            runtime: None,
         },
         BuiltIn {
             id: "ai-rename",
@@ -90,6 +106,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
             description: described(manifest::AI_RENAME),
             enabled_by_default: true,
             activate: crate::ui::ai::activate_rename,
+            runtime: None,
         },
         BuiltIn {
             id: "ai-organize",
@@ -97,6 +114,19 @@ pub fn built_ins() -> Vec<BuiltIn> {
             description: described(manifest::AI_ORGANIZE),
             enabled_by_default: true,
             activate: crate::ui::ai::activate_organize,
+            runtime: None,
+        },
+        BuiltIn {
+            id: "ai-columns",
+            name: "AI Columns",
+            description: described(manifest::AI_COLUMNS),
+            enabled_by_default: true,
+            activate: crate::ui::ai::columns::activate,
+            runtime: Some(Runtime {
+                started: crate::ui::ai::columns::started,
+                stopped: crate::ui::ai::columns::stopped,
+                cells: crate::ui::ai::columns::cells,
+            }),
         },
         BuiltIn {
             id: "theme-from-image",
@@ -104,6 +134,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
             description: described(manifest::THEME_FROM_IMAGE),
             enabled_by_default: true,
             activate: activate_theme_from_image,
+            runtime: None,
         },
         BuiltIn {
             id: "upscale",
@@ -111,6 +142,7 @@ pub fn built_ins() -> Vec<BuiltIn> {
             description: described(manifest::UPSCALE),
             enabled_by_default: true,
             activate: crate::ui::image_jobs::activate_upscale,
+            runtime: None,
         },
     ]
 }
@@ -223,11 +255,7 @@ pub fn apply_enabled(cx: &mut App) {
             .is_some();
         match (is_enabled(&plugin, cx), running) {
             (true, false) => activate(&plugin, position, cx),
-            (false, true) => cx
-                .global_mut::<AppState>()
-                .plugins
-                .registry
-                .dispose(plugin.id),
+            (false, true) => deactivate(&plugin, cx),
             _ => continue,
         }
         changed = true;
@@ -238,8 +266,8 @@ pub fn apply_enabled(cx: &mut App) {
 }
 
 fn activate(plugin: &BuiltIn, position: usize, cx: &mut App) {
+    deactivate(plugin, cx);
     let registry = &mut cx.global_mut::<AppState>().plugins.registry;
-    registry.dispose(plugin.id);
     registry.add_owner(Owner {
         id: plugin.id.into(),
         name: plugin.name.into(),
@@ -249,6 +277,55 @@ fn activate(plugin: &BuiltIn, position: usize, cx: &mut App) {
     if plugin.id == "ai-organize" {
         seed_ai_organize_key(cx);
     }
+    if let Some(runtime) = plugin.runtime {
+        (runtime.started)(cx);
+    }
+}
+
+/// Disposes everything `plugin` registered and stops its live state.
+fn deactivate(plugin: &BuiltIn, cx: &mut App) {
+    let registry = &mut cx.global_mut::<AppState>().plugins.registry;
+    let running = registry.owner(plugin.id).is_some();
+    registry.dispose(plugin.id);
+    if let Some(runtime) = plugin.runtime.filter(|_| running) {
+        (runtime.stopped)(cx);
+    }
+}
+
+/// The values of Details columns `keys` (contribution keys, in order) for
+/// `request`'s rows: each column's owner answers for its own. A row's
+/// value is `None` while unknown.
+pub fn column_cells(
+    request: &crate::ui::ai::columns::CellRequest<'_>,
+    cx: &mut App,
+) -> Vec<Vec<Option<String>>> {
+    let mut out = vec![vec![None; request.columns.len()]; request.rows.len()];
+    for plugin in built_ins() {
+        let Some(runtime) = plugin.runtime else {
+            continue;
+        };
+        let registry = &AppState::get(cx).plugins.registry;
+        let (slots, keys): (Vec<usize>, Vec<String>) = request
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| registry.get(key).is_some_and(|c| c.owner == plugin.id))
+            .map(|(j, key)| (j, key.clone()))
+            .unzip();
+        if keys.is_empty() {
+            continue;
+        }
+        let own = crate::ui::ai::columns::CellRequest {
+            columns: &keys,
+            ..*request
+        };
+        for (row, values) in out.iter_mut().zip((runtime.cells)(&own, cx)) {
+            for (j, value) in slots.iter().zip(values) {
+                row[*j] = value;
+            }
+        }
+    }
+    out
 }
 
 /// AI Organize's activation seeds its Gemini key from AI Rename's
@@ -280,7 +357,7 @@ pub fn set_enabled(id: &str, enabled: bool, cx: &mut App) {
     if enabled {
         activate(&plugin, position, cx);
     } else {
-        cx.global_mut::<AppState>().plugins.registry.dispose(id);
+        deactivate(&plugin, cx);
     }
     cx.refresh_windows();
 }

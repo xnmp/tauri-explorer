@@ -135,8 +135,13 @@ pub enum Kind {
     },
     /// A file-menu action.
     MenuAction { group: MenuGroup, applies: Applies },
-    /// A Details column (`registerDetailColumns`).
+    /// A Details column (`registerDetailColumns`): its key is the column's
+    /// id (settings and width key), its label the header.
     Column { width: f32 },
+    /// An action in the Details header's column menu
+    /// (`registerDetailColumnMenuItem`, #1884), after the column toggles.
+    /// With `needs_column` it is disabled until its plugin has a column.
+    ColumnMenuItem { needs_column: bool },
     /// A Preview-info section (`registerPreviewInfo`). It runs nothing: the
     /// host never calls its handler.
     PreviewInfo {
@@ -282,6 +287,23 @@ impl<H: Clone> Registry<H> {
 
     pub fn columns(&self) -> Vec<&Contribution<H>> {
         self.sorted(|k| matches!(k, Kind::Column { .. }))
+    }
+
+    /// The column menu's plugin actions, each with whether it is enabled.
+    pub fn column_menu_items(&self) -> Vec<(&Contribution<H>, bool)> {
+        self.sorted(|k| matches!(k, Kind::ColumnMenuItem { .. }))
+            .into_iter()
+            .map(|c| {
+                let enabled = match c.kind {
+                    Kind::ColumnMenuItem { needs_column: true } => self
+                        .items
+                        .iter()
+                        .any(|i| i.owner == c.owner && matches!(i.kind, Kind::Column { .. })),
+                    _ => true,
+                };
+                (c, enabled)
+            })
+            .collect()
     }
 
     /// The Preview-info sections for a subject (`itemsFor`), by plugin

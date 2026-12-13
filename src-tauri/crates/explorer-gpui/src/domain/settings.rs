@@ -203,6 +203,10 @@ pub struct Settings {
     /// dropped, as `normalizeSettingsInput` drops them.
     #[serde(deserialize_with = "lenient_flags")]
     pub plugins_enabled: std::collections::BTreeMap<String, bool>,
+    /// Plugin Details columns hidden or shown, by column id
+    /// (`pluginColumnVisibility`, #1523): an id absent here is shown.
+    #[serde(deserialize_with = "lenient_flags")]
+    pub plugin_column_visibility: std::collections::BTreeMap<String, bool>,
 }
 
 impl Default for Settings {
@@ -272,6 +276,7 @@ impl Default for Settings {
             background_blur: 0.0,
             ffmpeg_path: String::new(),
             plugins_enabled: Default::default(),
+            plugin_column_visibility: Default::default(),
         }
     }
 }

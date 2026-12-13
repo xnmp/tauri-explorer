@@ -49,8 +49,10 @@ credential store, or for Nano Banana and Upscale the plugin storage the
 WebView shares, read again at each job start; AI Rename's and AI
 Organize's Gemini rows write that storage for the WebView only): never keep one in shell
 state, log or render it. Image jobs start through `AppState::image_jobs`,
-their keys come from `AppState::plugin_keys` and package jobs from
-`AppState::package_jobs`; tests install fakes (`tests/ui_image_jobs.rs`). Tests use `tests/common/ai.rs`'s scripted service and
+their keys come from `AppState::plugin_keys` (also the shared
+`plugin.<id>.json` documents, AI Columns' among them) and package jobs from
+`AppState::package_jobs`; folder-agent jobs (AI Columns) go through
+`TextService::run_agent` with the window's `agent_caller`; tests install fakes (`tests/ui_image_jobs.rs`). Tests use `tests/common/ai.rs`'s scripted service and
 `model::plugins::Memory`; nothing may touch the user's plugin profile or
 keyring.
 

@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use explorer_gpui::model::ai::{
-    AiError, Check, Described, OwnerCheck, Reply, Secret, TextRequest, TextService,
+    AgentRequest, AiError, Check, Described, OwnerCheck, Reply, Secret, TextRequest, TextService,
 };
 use futures::channel::oneshot;
 use serde_json::{json, Value};
@@ -17,6 +17,14 @@ use serde_json::{json, Value};
 pub struct Generated {
     pub caller: String,
     pub request: TextRequest,
+    pub owner: OwnerCheck,
+}
+
+/// One recorded `run_agent`.
+#[derive(Clone)]
+pub struct Ran {
+    pub caller: String,
+    pub request: AgentRequest,
     pub owner: OwnerCheck,
 }
 
@@ -31,6 +39,10 @@ pub struct Inner {
     pub hold: bool,
     pub held: Vec<oneshot::Sender<Result<String, AiError>>>,
     pub generated: Vec<Generated>,
+    /// Folder-agent jobs; they share `replies`, `hold` and `held`.
+    pub ran: Vec<Ran>,
+    /// Whether a CLI connection can run agent jobs.
+    pub agent_available: bool,
     pub cancelled: Vec<(String, String)>,
     pub cancelled_callers: Vec<String>,
     pub describes: usize,
@@ -49,6 +61,7 @@ impl Scripted {
         {
             let mut inner = s.0.lock().unwrap();
             inner.available = true;
+            inner.agent_available = true;
             inner.revision = 3;
             inner.configuration = json!({
                 "schemaVersion": 1, "revision": 3, "enabled": true,
@@ -84,6 +97,10 @@ impl Scripted {
         self.lock().generated.clone()
     }
 
+    pub fn ran(&self) -> Vec<Ran> {
+        self.lock().ran.clone()
+    }
+
     /// Answers the oldest held request.
     pub fn release(&self, answer: Result<String, AiError>) {
         let tx = self.lock().held.remove(0);
@@ -114,6 +131,29 @@ impl TextService for Scripted {
     fn generate(&self, caller: String, owner: OwnerCheck, request: TextRequest) -> Reply<String> {
         let mut inner = self.lock();
         inner.generated.push(Generated {
+            caller,
+            request,
+            owner,
+        });
+        if inner.hold {
+            let (tx, rx) = oneshot::channel();
+            inner.held.push(tx);
+            return Box::pin(async move {
+                rx.await
+                    .unwrap_or_else(|_| Err(AiError::new("cancelled", "dropped")))
+            });
+        }
+        let answer = inner.replies.pop_front().unwrap_or_else(|| Ok("{}".into()));
+        ready(answer)
+    }
+
+    fn describe_agent(&self, _owner: OwnerCheck) -> Reply<bool> {
+        ready(Ok(self.lock().agent_available))
+    }
+
+    fn run_agent(&self, caller: String, owner: OwnerCheck, request: AgentRequest) -> Reply<String> {
+        let mut inner = self.lock();
+        inner.ran.push(Ran {
             caller,
             request,
             owner,

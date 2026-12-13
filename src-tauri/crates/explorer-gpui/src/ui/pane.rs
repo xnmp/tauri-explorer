@@ -100,9 +100,24 @@ pub enum Column {
     Length,
     Resolution,
     Opened,
+    /// A plugin's column (`#1523`): the pane's offered plugin column at
+    /// this index ([`PluginColumn`]), drawn after the built-ins.
+    Plugin(usize),
 }
 
 pub const COLUMN_COUNT: usize = 7;
+
+/// `PLUGIN_COLUMN_SIZE.min`.
+const PLUGIN_COLUMN_MIN: f32 = 60.;
+
+/// A plugin's Details column, as the registry offers it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginColumn {
+    /// The column's id: its settings, width and cell key.
+    pub key: String,
+    pub label: String,
+    pub width: f32,
+}
 
 impl Column {
     pub const ALL: [Column; COLUMN_COUNT] = [
@@ -124,6 +139,7 @@ impl Column {
             Column::Length => "Length",
             Column::Resolution => "Resolution",
             Column::Opened => "Date opened",
+            Column::Plugin(_) => "",
         }
     }
 
@@ -135,7 +151,11 @@ impl Column {
             // The Type header is not a sort button in the WebView shell,
             // nor is Resolution; Length and Date opened sort through
             // [`Column::meta_sort`].
-            Column::Type | Column::Length | Column::Resolution | Column::Opened => None,
+            Column::Type
+            | Column::Length
+            | Column::Resolution
+            | Column::Opened
+            | Column::Plugin(_) => None,
         }
     }
 
@@ -163,13 +183,14 @@ impl Column {
             Column::Length => 90.0,
             Column::Resolution => 160.0,
             Column::Opened => 180.0,
+            Column::Plugin(_) => 120.0,
         }
     }
 
     /// The column's toggle in the header menu; Name has none.
     pub fn optional(self) -> Option<OptionalColumn> {
         Some(match self {
-            Column::Name => return None,
+            Column::Name | Column::Plugin(_) => return None,
             Column::Date => OptionalColumn::Date,
             Column::Type => OptionalColumn::Type,
             Column::Size => OptionalColumn::Size,
@@ -182,7 +203,7 @@ impl Column {
     fn min_width(self) -> f32 {
         match self {
             Column::Name => 150.0,
-            Column::Length => 60.0,
+            Column::Length | Column::Plugin(_) => PLUGIN_COLUMN_MIN,
             _ => 80.0,
         }
     }
@@ -436,6 +457,10 @@ pub struct PaneView {
     /// The Miller entry showing the keyboard focus ring, this frame.
     miller_ring: Option<String>,
     column_widths: [f32; COLUMN_COUNT],
+    /// The plugin columns offered this frame, after the built-ins in
+    /// slot order, and the widths the user gave them, by key.
+    plugin_columns: Vec<PluginColumn>,
+    plugin_widths: std::collections::HashMap<String, f32>,
     /// Each column separator's Tab stop (`.column-resize-handle`
     /// `tabindex=0`), where the arrows, Home and End resize it.
     column_focus: Vec<FocusHandle>,
@@ -756,6 +781,8 @@ impl PaneView {
             miller_hoisted: false,
             miller_ring: None,
             column_widths: Column::ALL.map(Column::default_width),
+            plugin_columns: Vec::new(),
+            plugin_widths: Default::default(),
             column_focus: (0..COLUMN_COUNT)
                 .map(|_| cx.focus_handle().tab_stop(true))
                 .collect(),
@@ -1435,6 +1462,7 @@ impl PaneView {
             // `details-resize-contract.spec` "unmounting Details").
             self.resize_origin = None;
             self.column_widths = Column::ALL.map(Column::default_width);
+            self.plugin_widths.clear();
         }
         self.state.set_view(view);
         AppState::update_settings(cx, |s| s.set_view_mode(view));
@@ -2479,9 +2507,61 @@ impl PaneView {
         self.resize_origin = None;
     }
 
-    /// Column `i`'s width in design pixels.
+    /// Column slot `i`'s width in design pixels: a built-in's, or past
+    /// them a plugin column's.
     pub fn column_width(&self, i: usize) -> f32 {
-        self.column_widths[i]
+        match self.column_widths.get(i) {
+            Some(w) => *w,
+            None => self.plugin_columns.get(i - COLUMN_COUNT).map_or(0.0, |c| {
+                self.plugin_widths.get(&c.key).copied().unwrap_or(c.width)
+            }),
+        }
+    }
+
+    fn set_column_width(&mut self, i: usize, width: f32) {
+        match self.column_widths.get_mut(i) {
+            Some(w) => *w = width,
+            None => {
+                if let Some(c) = self.plugin_columns.get(i - COLUMN_COUNT) {
+                    self.plugin_widths.insert(c.key.clone(), width);
+                }
+            }
+        }
+    }
+
+    fn column_at(&self, i: usize) -> Column {
+        Column::ALL
+            .get(i)
+            .copied()
+            .unwrap_or_else(|| Column::Plugin(i - COLUMN_COUNT))
+    }
+
+    /// The plugin columns the registry offers for this folder: every
+    /// registered one, unless the folder is virtual or the Trash (the AI
+    /// columns' `applies`: real files and folders only).
+    fn offered_plugin_columns(&self, cx: &App) -> Vec<PluginColumn> {
+        if self.state.path().contains("://") || self.in_bin() {
+            return Vec::new();
+        }
+        AppState::get(cx)
+            .plugins
+            .registry
+            .columns()
+            .into_iter()
+            .filter_map(|c| match c.kind {
+                crate::domain::contributions::Kind::Column { width } => Some(PluginColumn {
+                    key: c.key.clone(),
+                    label: c.label.clone(),
+                    width: width.clamp(PLUGIN_COLUMN_MIN, COLUMN_MAX_WIDTH),
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The plugin columns offered here (the column menu lists them).
+    pub fn plugin_columns(&self) -> &[PluginColumn] {
+        &self.plugin_columns
     }
 
     /// Records the list's scroller as drawn: placed in the scroller (or a
@@ -4241,14 +4321,17 @@ impl PaneView {
     fn render_details_rows(
         &mut self,
         range: std::ops::Range<usize>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let tk = Tokens::get(cx);
         let now_ms = AppState::now_ms();
         let creating = self.is_creating();
-        let widths = self.column_widths;
+        let widths: Vec<f32> = (0..COLUMN_COUNT + self.plugin_columns.len())
+            .map(|i| self.column_width(i))
+            .collect();
         let shown = self.shown_columns(cx);
+        let plugin_cells = self.plugin_cells(&range, &shown, window, cx);
         let peek = self.state.capability() != PeekCapability::None;
         let carets = self.carets_shown(cx);
         let row_h = self.state.row_metrics.details_row;
@@ -4361,14 +4444,30 @@ impl PaneView {
                         .then(|| self.opened_of(&texts, now_ms, cx))
                         .flatten(),
                 };
+                let plugin_values = plugin_cells.get(&texts.path);
                 let row = shown.iter().skip(1).fold(row, |row, &(i, col)| {
-                    row.child(detail_cell(
-                        col,
-                        &texts,
-                        &lazy,
+                    let Column::Plugin(k) = col else {
+                        return row.child(detail_cell(
+                            col,
+                            &texts,
+                            &lazy,
+                            widths[i],
+                            cell_size,
+                            mono.as_ref(),
+                            sel_fg,
+                            &tk,
+                        ));
+                    };
+                    let value = plugin_values
+                        .and_then(|v| v.get(&k))
+                        .cloned()
+                        .flatten();
+                    row.child(plugin_cell(
+                        &self.plugin_columns[k].key,
+                        &texts.path,
+                        value,
                         widths[i],
                         cell_size,
-                        mono.as_ref(),
                         sel_fg,
                         &tk,
                     ))
@@ -4546,7 +4645,7 @@ impl PaneView {
             .pr(tk.px(DETAILS_INSET))
             .child(
                 div()
-                    .w(tk.px(self.column_widths[0]))
+                    .w(tk.px(self.column_width(0)))
                     .flex_none()
                     .overflow_hidden()
                     .text_size(tk.text_px(name_size))
@@ -4638,9 +4737,12 @@ impl PaneView {
                 };
                 let primary = tk.c(|t| t.text_primary);
                 let hover = tk.c(|t| t.hover.over(t.background));
-                let label = col.label().to_uppercase();
+                let label = self.column_label(col).to_uppercase();
                 let button = div()
-                    .id(SharedString::from(format!("col-{}", col.label())))
+                    .id(SharedString::from(format!(
+                        "col-{}",
+                        self.column_label(col)
+                    )))
                     .test_support()
                     .flex_1()
                     .min_w_0()
@@ -4711,7 +4813,7 @@ impl PaneView {
                     .relative()
                     .flex()
                     .items_center()
-                    .w(tk.px(self.column_widths[i]))
+                    .w(tk.px(self.column_width(i)))
                     .flex_none()
                     .child(button)
                     // Resize hit strip centred on the column edge, wider
@@ -4760,9 +4862,9 @@ impl PaneView {
                                     return;
                                 }
                                 let Some(width) = width_from_key(
-                                    this.column_widths[i],
+                                    this.column_width(i),
                                     &e.keystroke.key,
-                                    Column::ALL[i].min_width(),
+                                    this.column_at(i).min_width(),
                                     COLUMN_MAX_WIDTH,
                                 ) else {
                                     return;
@@ -4770,7 +4872,7 @@ impl PaneView {
                                 // A key retires any drag first, so its
                                 // samples cannot move this column.
                                 this.resize_origin = None;
-                                this.column_widths[i] = width;
+                                this.set_column_width(i, width);
                                 cx.stop_propagation();
                                 cx.notify();
                             }))
@@ -4778,7 +4880,7 @@ impl PaneView {
                                 MouseButton::Left,
                                 cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                                     this.resize_origin =
-                                        Some((i, f32::from(e.position.x), this.column_widths[i]));
+                                        Some((i, f32::from(e.position.x), this.column_width(i)));
                                     cx.stop_propagation();
                                 }),
                             )
@@ -4792,7 +4894,7 @@ impl PaneView {
     fn details_width(&self, cx: &App) -> f32 {
         self.shown_columns(cx)
             .iter()
-            .map(|&(i, _)| self.column_widths[i])
+            .map(|&(i, _)| self.column_width(i))
             .sum::<f32>()
             + 2.0 * DETAILS_INSET
             + SELECTION_BAR
@@ -4801,11 +4903,86 @@ impl PaneView {
     /// The Details columns the settings show, with their index in
     /// [`Column::ALL`]; Name always first.
     fn shown_columns(&self, cx: &App) -> Vec<(usize, Column)> {
-        let visibility = AppState::get(cx).settings.column_visibility;
+        let settings = &AppState::get(cx).settings;
+        let visibility = settings.column_visibility;
+        let plugins = self.plugin_columns.iter().enumerate().filter(|(_, c)| {
+            crate::domain::details_columns::plugin_column_shown(
+                &settings.plugin_column_visibility,
+                &c.key,
+            )
+        });
         Column::ALL
             .into_iter()
             .enumerate()
             .filter(|(_, c)| c.optional().is_none_or(|o| visibility.shows(o)))
+            .chain(plugins.map(|(k, _)| (COLUMN_COUNT + k, Column::Plugin(k))))
+            .collect()
+    }
+
+    fn column_label(&self, col: Column) -> String {
+        match col {
+            Column::Plugin(k) => self
+                .plugin_columns
+                .get(k)
+                .map(|c| c.label.clone())
+                .unwrap_or_default(),
+            other => other.label().to_string(),
+        }
+    }
+
+    /// The shown plugin columns' values for the entry rows of `range`, by
+    /// path and plugin column index; their owners start any jobs the rows
+    /// need (`ui::plugins::column_cells`).
+    fn plugin_cells(
+        &self,
+        range: &std::ops::Range<usize>,
+        shown: &[(usize, Column)],
+        window: &Window,
+        cx: &mut App,
+    ) -> std::collections::HashMap<String, std::collections::HashMap<usize, Option<String>>> {
+        let ks: Vec<usize> = shown
+            .iter()
+            .filter_map(|&(_, c)| match c {
+                Column::Plugin(k) => Some(k),
+                _ => None,
+            })
+            .collect();
+        if ks.is_empty() {
+            return Default::default();
+        }
+        let creating = usize::from(self.is_creating());
+        let rows: Vec<crate::domain::ai_column::Entry> = range
+            .clone()
+            .filter_map(|ix| match self.view_row(ix.checked_sub(creating)?)? {
+                ViewRow::Entry { pos, .. } => self.state.row(pos).map(|r| column_entry(&r)),
+                ViewRow::State { .. } => None,
+            })
+            .collect();
+        let keys: Vec<String> = ks
+            .iter()
+            .map(|&k| self.plugin_columns[k].key.clone())
+            .collect();
+        let listing = || {
+            let Some(listing) = self.state.listing() else {
+                return Vec::new();
+            };
+            let arena = listing.arena();
+            (0..arena.len() as u32)
+                .filter_map(|i| arena.row(i))
+                .map(|r| column_entry(&r))
+                .collect()
+        };
+        let request = crate::ui::ai::columns::CellRequest {
+            columns: &keys,
+            rows: &rows,
+            folder: self.state.path(),
+            listing: &listing,
+            window: window.window_handle(),
+        };
+        let values = crate::ui::plugins::column_cells(&request, cx);
+        rows.iter()
+            .zip(values)
+            .map(|(row, values)| (row.path.clone(), ks.iter().copied().zip(values).collect()))
             .collect()
     }
 
@@ -4921,8 +5098,9 @@ impl PaneView {
                         }
                         let delta = f32::from(e.event.position.x) - start_x;
                         let scale = Tokens::get(cx).scale;
-                        this.column_widths[i] = (start_w + delta / scale)
-                            .clamp(Column::ALL[i].min_width(), COLUMN_MAX_WIDTH);
+                        let width = (start_w + delta / scale)
+                            .clamp(this.column_at(i).min_width(), COLUMN_MAX_WIDTH);
+                        this.set_column_width(i, width);
                         cx.notify();
                     }
                 },
@@ -5302,7 +5480,7 @@ fn detail_cell(
                 .unwrap_or_default(),
             false,
         ),
-        Column::Name => (String::new(), false),
+        Column::Name | Column::Plugin(_) => (String::new(), false),
     };
     let use_mono = matches!(
         col,
@@ -5353,6 +5531,52 @@ fn detail_cell(
             .test_support()
             .into_any_element(),
         _ => cell.into_any_element(),
+    }
+}
+
+/// A plugin column's cell (`PluginDetailCells.svelte` `.plugin-cell`):
+/// the caption size in the tertiary colour, ellipsised, its value as its
+/// tooltip; empty while loading or unknown.
+fn plugin_cell(
+    key: &str,
+    path: &str,
+    value: Option<String>,
+    width: f32,
+    font_size: f32,
+    fg_override: Option<Hsla>,
+    tk: &Tokens,
+) -> AnyElement {
+    let text = value.clone().unwrap_or_default();
+    div()
+        .id(SharedString::from(format!("plugin-cell-{key}-{path}")))
+        .test_support()
+        .w(tk.px(width))
+        .flex_none()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_size(tk.text_px(font_size))
+        .text_color(fg_override.unwrap_or_else(|| tk.c(|t| t.text_tertiary)))
+        .when_some(value, |d, v| d.gtk_tooltip(SharedString::from(v)))
+        .child(
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(text.clone().test_text(text)),
+        )
+        .into_any_element()
+}
+
+/// A listing row as the plugin columns see it.
+fn column_entry(row: &explorer_core::dir_arena::RowRef<'_>) -> crate::domain::ai_column::Entry {
+    crate::domain::ai_column::Entry {
+        name: wire::display(&row.name_wire()),
+        path: row.path_wire(),
+        size: row.size(),
+        modified: row.formatted_modified(),
+        is_dir: row.is_dir(),
     }
 }
 
@@ -5635,6 +5859,10 @@ impl Render for PaneView {
         // Details header, for the marquee.
         self.cursor_row.set(None);
         self.listen_for_focus(window, cx);
+        self.plugin_columns = self.offered_plugin_columns(cx);
+        while self.column_focus.len() < COLUMN_COUNT + self.plugin_columns.len() {
+            self.column_focus.push(cx.focus_handle().tab_stop(true));
+        }
         self.separator_ring = self
             .column_focus
             .iter()
@@ -5886,6 +6114,18 @@ impl Render for PaneView {
                 cx.listener(|this, a: &crate::ui::menus::SetFolderTileSize, _, cx| {
                     let folder = this.state.path().to_string();
                     AppState::set_folder_tile_size(cx, &folder, a.0);
+                }),
+            )
+            .on_action(
+                cx.listener(|_, a: &crate::ui::menus::TogglePluginColumn, _, cx| {
+                    let id = a.0.clone();
+                    AppState::update_settings(cx, |s| {
+                        s.plugin_column_visibility =
+                            crate::domain::details_columns::toggle_plugin_column(
+                                &s.plugin_column_visibility,
+                                &id,
+                            )
+                    });
                 }),
             )
             .on_action(cx.listener(|_, a: &ToggleColumn, _, cx| {

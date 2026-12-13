@@ -258,6 +258,7 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::Jobs(_) => "jobs",
             Overlay::ImageJob(_) => "image-job",
             Overlay::ImageEditor(_) => "image-editor",
+            Overlay::AiColumn(_) => "ai-column",
         })
     })
 }

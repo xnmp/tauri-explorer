@@ -909,7 +909,8 @@ fn markdown_code_chips_quotes_and_code_bars_follow_the_webview(cx: &mut TestAppC
     // The chip: the code fill inside the item, 3px corners, `code` set at
     // the 12px body size with 4px each side.
     let code_w = with_window(cx, &fx, |w, cx| {
-        let family = explorer_gpui::ui::theme::preview_code_font(cx);
+        let family =
+            explorer_gpui::ui::theme::mono_stack(explorer_gpui::ui::theme::MonoStack::Preview, cx);
         let run = TextRun {
             len: 4,
             font: font(family),

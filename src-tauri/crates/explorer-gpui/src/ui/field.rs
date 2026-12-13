@@ -696,7 +696,7 @@ impl RenderOnce for TextField {
             .border(px(edge))
             .border_color(hsla(chrome.stroke))
             .text_color(tk.c(|t| t.text_primary))
-            .when(look.mono, |d| d.font_family(theme::mono_font(cx)))
+            .when(look.mono, |d| d.font_family(theme::css_monospace(cx)))
             .when_some(look.height, |d, h| d.h(tk.px(h)).flex_none())
             .when_some(line_box, |d, h| d.h(h).flex_none())
             .opacity(chrome.opacity)

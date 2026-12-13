@@ -20,7 +20,7 @@ use crate::model::git_graph_ops as ops;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{self, Placeholder as _};
 use crate::ui::pane::ToastKind;
-use crate::ui::theme::{mono_font, Tokens};
+use crate::ui::theme::{css_monospace, Tokens};
 
 use super::{split_path, GitGraphView, GraphEvent};
 use crate::ui::tooltip::TooltipExt as _;
@@ -343,7 +343,7 @@ impl GitGraphView {
         }
         let synthetic = commit.oid == UNCOMMITTED_OID;
         let show_meta = AppState::get(cx).store.git_graph.show_detail_meta;
-        let mono = mono_font(cx);
+        let mono = css_monospace(cx);
 
         let left_col: AnyElement = if !synthetic {
             let parents = if commit.parents.is_empty() {

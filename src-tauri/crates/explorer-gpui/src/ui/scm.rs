@@ -947,7 +947,10 @@ impl ScmPanel {
             .w(tk.px(14.))
             .ml_auto()
             .text_center()
-            .font_family(crate::ui::theme::mono_font(cx))
+            .font_family(crate::ui::theme::mono_stack(
+                crate::ui::theme::MonoStack::System,
+                cx,
+            ))
             .font_weight(FontWeight::BOLD)
             .text_size(tk.text_px(11.))
             .text_color(crate::ui::theme::hsla(git::scm_letter_color(status, &tk.t)))

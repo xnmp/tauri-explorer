@@ -1124,7 +1124,10 @@ impl PreviewView {
             .map(|d| self.text_overflow(d))
             .track_scroll(&self.text_scroll)
             .map(|d| Self::text_padding(d, gutter, tk))
-            .font_family(crate::ui::theme::preview_code_font(cx))
+            .font_family(crate::ui::theme::mono_stack(
+                crate::ui::theme::MonoStack::Preview,
+                cx,
+            ))
             .text_size(tk.text_px(font))
             .line_height(line_h)
             .text_color(color)
@@ -2087,7 +2090,7 @@ fn zoom_pill(zoom: f32) -> Div {
 impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let mono = crate::ui::theme::mono_font(cx);
+        let mono = crate::ui::theme::mono_stack(crate::ui::theme::MonoStack::System, cx);
         self.viewport = window.viewport_size();
         let position = dock_position(&AppState::get(cx).settings, window);
         // A gesture whose source changed under it (another dock edge, a

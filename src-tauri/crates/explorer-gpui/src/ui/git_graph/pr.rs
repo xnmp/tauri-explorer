@@ -925,6 +925,8 @@ impl GitGraphView {
             }),
             now,
         );
+        // `.pr-detail-thread-anchor { font-family: var(--font-mono, monospace) }`.
+        let anchor_font = crate::ui::theme::css_monospace(cx);
         let comment_el =
             |author: String, time: Option<String>, anchor: Option<String>, text: String| {
                 div()
@@ -951,6 +953,7 @@ impl GitGraphView {
                             }))
                             .children(anchor.map(|a| {
                                 div()
+                                    .font_family(anchor_font.clone())
                                     .text_color(tertiary)
                                     .text_size(caption)
                                     .child(a.clone().test_text(a))

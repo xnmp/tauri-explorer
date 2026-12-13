@@ -666,7 +666,7 @@ impl SettingsView {
                 .bg(tk.c(|t| t.control_fill.over(t.background)))
                 .text_color(color)
                 .text_size(tk.text_px(12.))
-                .font_family(crate::ui::theme::mono_font(cx))
+                .font_family(crate::ui::theme::css_monospace(cx))
                 .text_center()
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))

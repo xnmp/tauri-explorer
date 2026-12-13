@@ -300,10 +300,24 @@ impl FocusRing {
     }
 }
 
+/// Who took the current press (`PaneView::press_claimed`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Press {
+    #[default]
+    Free,
+    /// A row, status row, card or panel.
+    Claimed,
+    /// A row's additive (Ctrl/Cmd) press: claimed, and it takes no focus.
+    Additive,
+}
+
 #[derive(Debug, Clone)]
 pub enum PaneEvent {
     /// The pane took focus (click, keyboard).
     Activated,
+    /// A Ctrl/Cmd press toggled a row here without taking the focus: the
+    /// active pane keeps it (trace-31), or takes it back if nothing held it.
+    AdditivePress,
     /// Location changed; the workspace updates titles.
     Navigated(String),
     /// A folder (wire path, as listed) loaded into the pane: the workspace
@@ -580,7 +594,7 @@ pub struct PaneView {
     git: git::PaneGit,
     /// A row, status row, card or panel took the current press, so the
     /// list background must not (no marquee, no clearing).
-    press_claimed: bool,
+    press_claimed: Press,
     /// Marquee selection: the drag and the painted entries it hit-tests.
     marquee: marquee::PaneMarquee,
     /// The Details column menu, open at this window point.
@@ -841,7 +855,7 @@ impl PaneView {
             committing: None,
             _watch: None,
             git: git::PaneGit::default(),
-            press_claimed: false,
+            press_claimed: Press::Free,
             marquee: marquee::PaneMarquee::default(),
             file_menu: None,
             cursor_row: Rc::default(),
@@ -3205,7 +3219,18 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.press_claimed = true;
+        // `clickSelectionEffect` (trace-31): a Ctrl/Cmd press without Shift
+        // toggles the row in this pane only; whether this pane takes the
+        // focus is the workspace's call (`PaneEvent::AdditivePress`).
+        let additive = e.button == MouseButton::Left
+            && (e.modifiers.control || e.modifiers.platform)
+            && !e.modifiers.shift
+            && !self.single_select();
+        self.press_claimed = if additive {
+            Press::Additive
+        } else {
+            Press::Claimed
+        };
         // A right press on the row that already has focus moves no focus,
         // so the ring stays as it was (and the menu's first item follows
         // it); any other press is a pointer focus (#1351).
@@ -3214,8 +3239,12 @@ impl PaneView {
         if e.button != MouseButton::Right || !focused_cursor {
             FocusRing::apply(self.client, RowFocusRing::pointer_press, cx);
         }
-        self.focus.focus(window, cx);
-        cx.emit(PaneEvent::Activated);
+        if additive {
+            cx.emit(PaneEvent::AdditivePress);
+        } else {
+            self.focus.focus(window, cx);
+            cx.emit(PaneEvent::Activated);
+        }
         self.keys_on_list = false;
         let Some(pos) = self.state.position_of(path) else {
             return cx.notify();
@@ -3404,13 +3433,15 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let claimed = std::mem::take(&mut self.press_claimed);
-        if !claimed {
+        let press = std::mem::take(&mut self.press_claimed);
+        if press == Press::Free {
             FocusRing::apply(self.client, RowFocusRing::pointer_press, cx);
         }
-        self.focus.focus(window, cx);
-        cx.emit(PaneEvent::Activated);
-        if claimed {
+        if press != Press::Additive {
+            self.focus.focus(window, cx);
+            cx.emit(PaneEvent::Activated);
+        }
+        if press != Press::Free {
             return;
         }
         self.keys_on_list = true;
@@ -3437,7 +3468,7 @@ impl PaneView {
     fn claim_press<E: InteractiveElement>(&self, el: E, cx: &mut Context<Self>) -> E {
         el.on_mouse_down(
             MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, _, _| this.press_claimed = true),
+            cx.listener(|this, _: &MouseDownEvent, _, _| this.press_claimed = Press::Claimed),
         )
     }
 

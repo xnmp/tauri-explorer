@@ -458,6 +458,7 @@ impl PaneView {
             box_size: 16.,
             glyph: 16.,
             thumb: None,
+            folder: None,
         };
         let target = entry.path.clone();
         let focus = self.miller.entry_focus(&entry.path, cx);

@@ -16,7 +16,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use resvg::tiny_skia;
 
-use crate::domain::drag_ghost::{self as geometry, Content, Layer};
+use super::thumbnail::FolderPreview;
+use crate::domain::drag_ghost::{self as geometry, Content, Layer, Placement};
 use crate::domain::file_icons;
 use crate::domain::thumbnails::{ThumbKey, TileSize};
 use crate::ui::icons::{entry_icon, rasterise, Artwork};
@@ -33,6 +34,20 @@ pub(crate) struct GhostPicture {
     pub box_size: f32,
     pub glyph: f32,
     pub thumb: Option<ThumbKey>,
+    /// A Tiles folder's preview (Large and Extra Large): the ghost shows it
+    /// in place of the folder glyph, as the WebView clones the tile's
+    /// `[data-drag-icon]`.
+    pub folder: Option<FolderPreview>,
+}
+
+/// Overrides the platform's [`Placement`] (tests draw the other platform's).
+#[derive(Clone, Copy)]
+pub struct PlacementOverride(pub Placement);
+impl Global for PlacementOverride {}
+
+/// Draws drag ghosts as `placement` says rather than as this platform does.
+pub fn place_ghosts(placement: Placement, cx: &mut App) {
+    cx.set_global(PlacementOverride(placement));
 }
 
 /// The drag view. `pointer` is where the press sat inside the drag
@@ -67,10 +82,10 @@ impl DragGhost {
 impl Render for DragGhost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
-        let (left, top) = geometry::origin_in_source(
-            (f32::from(self.pointer.x), f32::from(self.pointer.y)),
-            tk.scale,
-        );
+        let placement = cx
+            .try_global::<PlacementOverride>()
+            .map_or(Placement::NATIVE, |o| o.0);
+        let pointer = (f32::from(self.pointer.x), f32::from(self.pointer.y));
         let viewer = cx.entity_id();
         let picture = self
             .picture
@@ -88,37 +103,51 @@ impl Render for DragGhost {
         // A root of its own, outside the workspace's text style: the
         // body's face, line and tracking, as the WebView's ghost (a node
         // under `body`) has them.
-        div().child(
-            div()
-                .id("drag-ghost")
-                .test_support()
-                .absolute()
-                .left(px(left))
-                .top(px(top))
-                .opacity(geometry::OPACITY)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(tk.px(geometry::GAP))
-                .p(tk.px(geometry::PADDING))
-                .max_w(tk.px(geometry::MAX_WIDTH))
-                .font_family(crate::ui::theme::UI_FONT)
-                .line_height(relative(1.5))
-                .letter_spacing(tk.body_tracking())
-                .text_size(tk.text_px(geometry::FONT))
-                .text_color(tk.c(|t| t.text_primary))
-                .children(picture)
-                .child(
-                    div()
-                        .id("drag-ghost-label")
-                        .test_support()
-                        .max_w(tk.px(geometry::MAX_WIDTH - 2.0 * geometry::PADDING))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(label.clone().test_text(label)),
-                ),
-        )
+        let ghost = div()
+            .id("drag-ghost")
+            .test_support()
+            .opacity(geometry::OPACITY)
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(tk.px(geometry::GAP))
+            .p(tk.px(geometry::PADDING))
+            .max_w(tk.px(geometry::MAX_WIDTH))
+            .font_family(crate::ui::theme::UI_FONT)
+            .line_height(relative(1.5))
+            .letter_spacing(tk.body_tracking())
+            .text_size(tk.text_px(geometry::FONT))
+            .text_color(tk.c(|t| t.text_primary))
+            .children(picture)
+            .child(
+                div()
+                    .id("drag-ghost-label")
+                    .test_support()
+                    .max_w(tk.px(geometry::MAX_WIDTH - 2.0 * geometry::PADDING))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(label.clone().test_text(label)),
+            );
+        match geometry::place(pointer, tk.scale, placement) {
+            geometry::Field::Corner(left, top) => {
+                div().child(ghost.absolute().left(px(left)).top(px(top)))
+            }
+            // `translate(-50%, -50%)`: a field centred on the pointer
+            // centres the ghost whatever its size.
+            geometry::Field::Centred { left, top, w, h } => div().child(
+                div()
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(w))
+                    .h(px(h))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(ghost),
+            ),
+        }
     }
 }
 
@@ -214,12 +243,16 @@ fn picture_box(
                 "drag-ghost-thumb-img",
                 tk,
             ),
-            None => entry_icon(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph)
-                .into_any_element(),
+            None => match &p.folder {
+                Some(preview) => preview.element("drag-ghost-", viewer, tk, cx),
+                None => entry_icon(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph)
+                    .into_any_element(),
+            },
         });
     }
     let source = match thumb {
-        // The cropped square the view shows (`object-fit: cover`).
+        // The cropped square the view shows (`object-fit: cover`), with
+        // the view's corner radius.
         Some((image, size)) => Some((image, true, side(size, tk))),
         None => {
             let logical = (p.glyph * tk.scale).round();
@@ -230,7 +263,13 @@ fn picture_box(
     let turned = source.and_then(|(image, crop, logical)| {
         let src = image.size(0);
         let side = i32::from(src.width).min(i32::from(src.height)).max(1) as f32;
-        let out = rotated(&image, deg, crop, cx)?;
+        let radius = corner_radius(
+            crop,
+            f32::from(tk.px(crate::ui::settings::RADIUS_SM)),
+            logical,
+            side,
+        );
+        let out = rotated(&image, deg, crop, radius, cx)?;
         let ext = logical * i32::from(out.size(0).width) as f32 / side;
         Some((out, ext))
     });
@@ -506,7 +545,17 @@ fn xml_escape(s: &str) -> String {
 /// icons recur from drag to drag.
 const ROTATED_CAP: usize = 12;
 
-type RotatedKey = (ImageId, i32, bool);
+type RotatedKey = (ImageId, i32, bool, i32);
+
+/// The corner radius, in source pixels, of a copy drawn `logical` px wide
+/// from a `side`-px bitmap: a thumbnail (`crop`) is rounded by `radius`
+/// logical px (`.thumbnail-container`'s `--radius-sm`), an icon is not.
+fn corner_radius(crop: bool, radius: f32, logical: f32, side: f32) -> f32 {
+    if !crop || logical <= 0.0 {
+        return 0.0;
+    }
+    radius * side / logical
+}
 
 #[derive(Default)]
 struct Rotated(Vec<(RotatedKey, Arc<RenderImage>)>);
@@ -518,9 +567,15 @@ fn rotated(
     image: &Arc<RenderImage>,
     deg: f32,
     crop: bool,
+    radius: f32,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    let key = (image.id, (deg * 10.0).round() as i32, crop);
+    let key = (
+        image.id,
+        (deg * 10.0).round() as i32,
+        crop,
+        (radius * 10.0).round() as i32,
+    );
     if let Some((_, hit)) = cx
         .try_global::<Rotated>()
         .and_then(|c| c.0.iter().find(|(k, _)| *k == key))
@@ -529,7 +584,7 @@ fn rotated(
     }
     let size = image.size(0);
     let (w, h) = (i32::from(size.width) as u32, i32::from(size.height) as u32);
-    let (bgra, ow, oh) = rotate_bgra(image.as_bytes(0)?, w, h, deg, crop)?;
+    let (bgra, ow, oh) = rotate_bgra(image.as_bytes(0)?, w, h, deg, crop, radius)?;
     let buffer = ::image::ImageBuffer::from_raw(ow, oh, bgra)?;
     let out = Arc::new(RenderImage::new([::image::Frame::new(buffer)]));
     let cache = &mut cx.default_global::<Rotated>().0;
@@ -563,14 +618,16 @@ fn rotated(
 
 /// A straight-alpha BGRA `w`×`h` bitmap turned `deg` clockwise about its
 /// centre, bilinear, onto the smallest canvas that holds it (transparent
-/// around it). `crop` first takes the centred square. `None` for an empty
-/// or short buffer.
+/// around it). `crop` first takes the centred square; `radius` rounds the
+/// source's corners (source px) before it turns. `None` for an empty or
+/// short buffer.
 pub(crate) fn rotate_bgra(
     bgra: &[u8],
     w: u32,
     h: u32,
     deg: f32,
     crop: bool,
+    radius: f32,
 ) -> Option<(Vec<u8>, u32, u32)> {
     if bgra.len() < (w as usize) * (h as usize) * 4 {
         return None;
@@ -592,6 +649,9 @@ pub(crate) fn rotate_bgra(
             px[c] = ((u32::from(bgra[i + c]) * a + 127) / 255) as u8;
         }
         px[3] = a as u8;
+    }
+    if radius > 0.0 {
+        round_corners(&mut src, radius);
     }
     let (ew, eh) = geometry::rotated_extent(sw as f32, sh as f32, deg);
     let (ow, oh) = (ew.ceil() as u32, eh.ceil() as u32);
@@ -621,9 +681,41 @@ pub(crate) fn rotate_bgra(
     Some((data, ow, oh))
 }
 
+/// Clears the pixmap outside its rounded rectangle (anti-aliased).
+fn round_corners(pixmap: &mut tiny_skia::Pixmap, radius: f32) {
+    let (w, h) = (pixmap.width() as f32, pixmap.height() as f32);
+    let r = radius.min(w / 2.0).min(h / 2.0);
+    // Quarter circles as cubics (the control offset 0.5523 r).
+    let k = r * (1.0 - 0.552_284_7);
+    let mut pb = tiny_skia::PathBuilder::new();
+    pb.move_to(r, 0.0);
+    pb.line_to(w - r, 0.0);
+    pb.cubic_to(w - k, 0.0, w, k, w, r);
+    pb.line_to(w, h - r);
+    pb.cubic_to(w, h - k, w - k, h, w - r, h);
+    pb.line_to(r, h);
+    pb.cubic_to(k, h, 0.0, h - k, 0.0, h - r);
+    pb.line_to(0.0, r);
+    pb.cubic_to(0.0, k, k, 0.0, r, 0.0);
+    pb.close();
+    let (Some(path), Some(mut mask)) = (
+        pb.finish(),
+        tiny_skia::Mask::new(pixmap.width(), pixmap.height()),
+    ) else {
+        return;
+    };
+    mask.fill_path(
+        &path,
+        tiny_skia::FillRule::Winding,
+        true,
+        tiny_skia::Transform::identity(),
+    );
+    pixmap.apply_mask(&mask);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{label_sheet, rotate_bgra};
+    use super::{corner_radius, label_sheet, rotate_bgra};
     use crate::ui::icons::Artwork;
 
     #[test]
@@ -665,14 +757,14 @@ mod tests {
     #[test]
     fn no_turn_keeps_the_bitmap() {
         let src = halves(8, 8);
-        let (out, w, h) = rotate_bgra(&src, 8, 8, 0.0, false).unwrap();
+        let (out, w, h) = rotate_bgra(&src, 8, 8, 0.0, false, 0.0).unwrap();
         assert_eq!((w, h), (8, 8));
         assert_eq!(out, src);
     }
 
     #[test]
     fn a_turn_grows_the_canvas_and_clears_its_corners() {
-        let (out, w, h) = rotate_bgra(&halves(40, 40), 40, 40, 6.0, false).unwrap();
+        let (out, w, h) = rotate_bgra(&halves(40, 40), 40, 40, 6.0, false, 0.0).unwrap();
         // 40(cos 6° + sin 6°) = 43.96.
         assert_eq!((w, h), (44, 44));
         assert_eq!(at(&out, w, 0, 0)[3], 0, "corner is transparent");
@@ -694,7 +786,7 @@ mod tests {
                 }
             })
             .collect();
-        let (out, ow, oh) = rotate_bgra(&src, w, h, 10.0, false).unwrap();
+        let (out, ow, oh) = rotate_bgra(&src, w, h, 10.0, false, 0.0).unwrap();
         let row_of = |x: u32| (0..oh).max_by_key(|&y| at(&out, ow, x, y)[3]).unwrap();
         assert!(row_of(ow - 6) > row_of(5), "right end lower (y-down)");
     }
@@ -703,7 +795,7 @@ mod tests {
     fn a_crop_takes_the_centred_square() {
         // 20×10: only the middle 10 columns survive the crop.
         let src = halves(20, 10);
-        let (out, w, h) = rotate_bgra(&src, 20, 10, 0.0, true).unwrap();
+        let (out, w, h) = rotate_bgra(&src, 20, 10, 0.0, true, 0.0).unwrap();
         assert_eq!((w, h), (10, 10));
         assert_eq!(at(&out, w, 2, 5), [255, 0, 0, 255]);
         assert_eq!(at(&out, w, 7, 5), [0, 0, 255, 255]);
@@ -711,7 +803,48 @@ mod tests {
 
     #[test]
     fn a_short_or_empty_buffer_is_refused() {
-        assert!(rotate_bgra(&[0; 12], 2, 2, 6.0, false).is_none());
-        assert!(rotate_bgra(&[], 0, 0, 6.0, false).is_none());
+        assert!(rotate_bgra(&[0; 12], 2, 2, 6.0, false, 0.0).is_none());
+        assert!(rotate_bgra(&[], 0, 0, 6.0, false, 0.0).is_none());
+    }
+
+    #[test]
+    fn a_rounded_copy_clears_its_corners_and_keeps_its_edges_and_middle() {
+        // 48px square, 4px radius, no turn: the corner pixel is gone, the
+        // pixel 4px in along an edge and the middle are solid.
+        let (out, w, _) = rotate_bgra(&halves(48, 48), 48, 48, 0.0, false, 4.0).unwrap();
+        assert_eq!(at(&out, w, 0, 0)[3], 0, "the corner is cut");
+        assert_eq!(at(&out, w, 47, 47)[3], 0, "every corner is cut");
+        assert_eq!(
+            at(&out, w, 4, 0)[3],
+            255,
+            "the edge is whole past the radius"
+        );
+        assert_eq!(at(&out, w, 24, 24)[3], 255);
+        let (plain, ..) = rotate_bgra(&halves(48, 48), 48, 48, 0.0, false, 0.0).unwrap();
+        assert_eq!(at(&plain, w, 0, 0)[3], 255, "no radius, no cut");
+    }
+
+    #[test]
+    fn a_turned_thumbnail_copy_keeps_the_rounded_corners() {
+        // Four 8px corners each lose (1 - pi/4) of an 8px square: ~55px of
+        // coverage in all, that the turn does not give back.
+        let coverage = |radius| {
+            let (out, ..) = rotate_bgra(&halves(64, 64), 64, 64, -6.0, true, radius).unwrap();
+            out.chunks(4).map(|p| u32::from(p[3])).sum::<u32>() as f32 / 255.0
+        };
+        let lost = coverage(0.0) - coverage(8.0);
+        assert!((lost - 55.0).abs() < 8.0, "lost {lost} px of coverage");
+    }
+
+    #[test]
+    fn the_radius_follows_the_bitmap_scale() {
+        // 4 logical px on a 96px square drawn from a 192px bitmap: 8 source px.
+        assert_eq!(corner_radius(true, 4.0, 96.0, 192.0), 8.0);
+        assert_eq!(corner_radius(true, 4.0, 0.0, 192.0), 0.0);
+        assert_eq!(
+            corner_radius(false, 4.0, 96.0, 192.0),
+            0.0,
+            "icons keep theirs"
+        );
     }
 }

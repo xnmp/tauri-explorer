@@ -845,6 +845,7 @@ impl PaneView {
             .filter_map(|&entry| {
                 let t = self.entry_texts(entry, now, cx)?;
                 Some(GhostTile {
+                    icon_name: t.icon_name,
                     name: t.name,
                     is_dir: t.is_dir,
                     is_git: t.is_git,
@@ -904,7 +905,7 @@ impl PaneView {
                 .gap(tk.px(thumbnails::TILE_ICON_GAP))
                 .child(entry_icon(
                     tk,
-                    &t.name,
+                    &t.icon_name,
                     t.is_dir,
                     t.is_git,
                     t.is_symlink,

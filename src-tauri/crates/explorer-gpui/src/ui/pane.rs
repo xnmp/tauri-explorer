@@ -53,7 +53,7 @@ use gpui_kit::base::TestTextExt as _;
 
 mod bin;
 mod columns;
-pub(crate) mod drag_ghost;
+pub mod drag_ghost;
 mod edit_field;
 mod git;
 mod list;
@@ -3870,7 +3870,13 @@ impl PaneView {
     /// The dragged entry's picture as this view draws it (`[data-drag-icon]`):
     /// Tiles' icon square, or a row's icon box with its glyph, and the
     /// thumbnail shown there.
-    fn drag_picture(&self, pos: usize, texts: &RowTexts) -> drag_ghost::GhostPicture {
+    fn drag_picture(
+        &self,
+        pos: usize,
+        texts: &RowTexts,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> drag_ghost::GhostPicture {
         let (box_size, glyph, thumb) = if self.state.view == ViewMode::Tiles {
             let layout = self.state.tile_layout;
             let thumb = crate::domain::thumbnails::wants_thumbnail(&texts.name, texts.is_dir)
@@ -3891,6 +3897,10 @@ impl PaneView {
             box_size,
             glyph,
             thumb: thumb.and_then(|size| self.thumb_key(pos, texts, size)),
+            // A Tiles folder's preview is its `[data-drag-icon]`.
+            folder: (self.state.view == ViewMode::Tiles)
+                .then(|| self.folder_preview_of(pos, texts, tk, cx))
+                .flatten(),
         }
     }
 
@@ -3909,7 +3919,7 @@ impl PaneView {
             vec![native(&path)]
         };
         let name = wire::display(paths::basename(&path));
-        let picture = self.drag_picture(pos, texts);
+        let picture = self.drag_picture(pos, texts, tk, cx);
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
         let (left, right, hovered, clicked) =
             (path.clone(), path.clone(), path.clone(), path.clone());

@@ -151,12 +151,13 @@ fn pin(paths: &[PathBuf], cx: &mut App) {
 
 /// The drag's cursor while a sidebar row is dragged
 /// (`use-sidebar-drag.svelte.ts`): `copy` over Bookmarks for a Recent
-/// folder, the arrow for a reorder, and `not-allowed` elsewhere.
+/// folder, `move` for a reorder (the HTML5 drag's `dropEffect: move`), and
+/// `not-allowed` elsewhere.
 pub(super) fn drag_cursor(reorder: bool, inside: bool) -> CursorStyle {
     match (inside, reorder) {
         (false, _) => CursorStyle::OperationNotAllowed,
         (true, false) => CursorStyle::DragCopy,
-        (true, true) => CursorStyle::Arrow,
+        (true, true) => CursorStyle::Move,
     }
 }
 

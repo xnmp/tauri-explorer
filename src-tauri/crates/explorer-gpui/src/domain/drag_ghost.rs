@@ -94,11 +94,57 @@ pub fn label(count: usize, name: &str) -> String {
     }
 }
 
-/// Where the ghost's top-left sits relative to the drag source's top-left,
-/// given the pointer's offset inside the source when the drag began: the
-/// pointer lands on the [`HOTSPOT`] (scaled by `zoom`) of the ghost.
-pub fn origin_in_source(pointer: (f32, f32), zoom: f32) -> (f32, f32) {
-    (pointer.0 - HOTSPOT * zoom, pointer.1 - HOTSPOT * zoom)
+/// Where the pointer sits on the ghost. The WebView drives in-app drags
+/// two ways (`usesPointerDrag` in `platform.ts`): on macOS and Windows a
+/// pointer drag centres the ghost on the pointer (`translate(-50%, -50%)`);
+/// on Linux an HTML5 drag takes `setDragImage(ghost, 30, 30)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// The pointer on the ghost's ([`HOTSPOT`], [`HOTSPOT`]).
+    Hotspot,
+    /// The ghost's centre on the pointer.
+    Centred,
+}
+
+impl Placement {
+    /// This platform's rule.
+    pub const NATIVE: Placement = if cfg!(any(target_os = "macos", windows)) {
+        Placement::Centred
+    } else {
+        Placement::Hotspot
+    };
+}
+
+/// A box (relative to the drag source's top-left) the ghost is laid out in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Field {
+    /// The ghost's own top-left.
+    Corner(f32, f32),
+    /// A field centred on the pointer, large enough to hold any ghost
+    /// ([`MAX_WIDTH`] wide; [`CENTRE_FIELD_HEIGHT`] tall): the ghost, centred
+    /// in it, has its centre on the pointer whatever its size.
+    Centred { left: f32, top: f32, w: f32, h: f32 },
+}
+
+/// Taller than any ghost: a stack, a 96px picture, a label.
+pub const CENTRE_FIELD_HEIGHT: f32 = 400.0;
+
+/// Where the ghost goes, given the pointer's offset inside the drag source
+/// when the drag began (GPUI draws the drag view at the source's origin
+/// moved with the pointer) and the zoom.
+pub fn place(pointer: (f32, f32), zoom: f32, placement: Placement) -> Field {
+    match placement {
+        Placement::Hotspot => Field::Corner(pointer.0 - HOTSPOT * zoom, pointer.1 - HOTSPOT * zoom),
+        Placement::Centred => {
+            let (w, h) = (MAX_WIDTH * zoom, CENTRE_FIELD_HEIGHT * zoom);
+            Field::Centred {
+                left: pointer.0 - w / 2.0,
+                top: pointer.1 - h / 2.0,
+                w,
+                h,
+            }
+        }
+    }
 }
 
 /// The box a `w`×`h` picture needs once rotated by `deg` about its centre:
@@ -423,8 +469,21 @@ mod tests {
 
     #[test]
     fn the_pointer_lands_on_the_hotspot_at_any_zoom() {
-        assert_eq!(origin_in_source((50.0, 12.0), 1.0), (20.0, -18.0));
-        assert_eq!(origin_in_source((50.0, 12.0), 1.5), (5.0, -33.0));
+        let at = |zoom| place((50.0, 12.0), zoom, Placement::Hotspot);
+        assert_eq!(at(1.0), Field::Corner(20.0, -18.0));
+        assert_eq!(at(1.5), Field::Corner(5.0, -33.0));
+    }
+
+    #[test]
+    fn a_centred_field_has_the_pointer_at_its_centre_at_any_zoom() {
+        for zoom in [1.0, 1.5, 0.5] {
+            let Field::Centred { left, top, w, h } = place((50.0, 12.0), zoom, Placement::Centred)
+            else {
+                panic!("a centred field");
+            };
+            assert_eq!((left + w / 2.0, top + h / 2.0), (50.0, 12.0));
+            assert_eq!((w, h), (MAX_WIDTH * zoom, CENTRE_FIELD_HEIGHT * zoom));
+        }
     }
 
     #[test]

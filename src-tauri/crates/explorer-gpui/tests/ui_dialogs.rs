@@ -830,7 +830,9 @@ fn card_frame(
         let dim = ui::theme::modal_backdrop(ui::theme::Tokens::get(cx).t.dark);
         let backdrop = quads.iter().any(|q| {
             let (b, m) = (to(q.bounds), to(q.content_mask.bounds));
-            q.background.as_solid().is_some_and(|c| common::paint::same(c, dim))
+            q.background
+                .as_solid()
+                .is_some_and(|c| common::paint::same(c, dim))
                 && near(b.size.width, viewport.width)
                 && near(b.size.height, viewport.height)
                 && near(m.size.height, viewport.height)
@@ -869,8 +871,15 @@ fn a_dialog_card_reveals_downward_over_a_backdrop_there_at_once(cx: &mut TestApp
         open(cx);
         let (start, clip, backdrop) = card_frame(cx, &fx, id);
         assert!(backdrop, "{id}: the overlay is whole in the first frame");
-        assert_eq!(start.top(), settled.top() - px(6.), "{id}: it starts 6px up");
-        assert_eq!(clip, None, "{id}: nothing of the card shows in its first frame");
+        assert_eq!(
+            start.top(),
+            settled.top() - px(6.),
+            "{id}: it starts 6px up"
+        );
+        assert_eq!(
+            clip, None,
+            "{id}: nothing of the card shows in its first frame"
+        );
         cx.executor().advance_clock(duration / 25);
         let (mid, clip, backdrop) = card_frame(cx, &fx, id);
         assert!(backdrop, "{id}: the overlay stays whole");
@@ -894,5 +903,8 @@ fn a_dialog_card_reveals_downward_over_a_backdrop_there_at_once(cx: &mut TestApp
     // `ConflictDialog.svelte` has no entrance.
     open_conflict(cx, &fx, 0);
     let (_, clip, backdrop) = card_frame(cx, &fx, "conflict-dialog");
-    assert!(backdrop && clip.is_some(), "the conflict prompt is whole at once");
+    assert!(
+        backdrop && clip.is_some(),
+        "the conflict prompt is whole at once"
+    );
 }

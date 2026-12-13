@@ -134,6 +134,7 @@ pub enum Overlay {
     ImageJob(Entity<crate::ui::image_jobs::ImageJobView>),
     AiColumn(Entity<crate::ui::ai::columns::AiColumnView>),
     ImageEditor(Entity<crate::ui::image_editor::ImageEditorView>),
+    Workspaces(Entity<crate::ui::workspaces_dialog::WorkspacesView>),
 }
 
 impl Overlay {
@@ -153,6 +154,7 @@ impl Overlay {
             Overlay::ImageJob(v) => v.clone().into(),
             Overlay::AiColumn(v) => v.clone().into(),
             Overlay::ImageEditor(v) => v.clone().into(),
+            Overlay::Workspaces(v) => v.clone().into(),
         }
     }
 }
@@ -1597,6 +1599,11 @@ impl WorkspaceView {
             }
             RestoreClosedTab => self.restore_closed_surface(window, cx),
             OpenWorkspace => self.open_workspace_picker(window, cx),
+            // `workspace.open` and `workspace.saveQuick` both open the
+            // dialog on its list.
+            ManageWorkspaces | SaveWorkspace => {
+                self.open_overlay(OverlayKind::Workspaces, window, cx)
+            }
             NextTab => {
                 self.end_address_edit(window, cx);
                 self.model.next_tab();
@@ -1941,7 +1948,12 @@ impl WorkspaceView {
 
     /// `windowTabsManager.restoreFromState(workspace.state)`: the window's
     /// tabs become the workspace's.
-    fn restore_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn restore_workspace(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(saved) = AppState::get(cx)
             .store
             .workspaces
@@ -2194,6 +2206,12 @@ impl WorkspaceView {
                 let me = cx.entity().downgrade();
                 Overlay::Jobs(cx.new(|cx| crate::ui::jobs_panel::JobsView::new(me, window, cx)))
             }
+            OverlayKind::Workspaces => {
+                let me = cx.entity().downgrade();
+                Overlay::Workspaces(
+                    cx.new(|cx| crate::ui::workspaces_dialog::WorkspacesView::new(me, window, cx)),
+                )
+            }
         };
         self.set_overlay(overlay, window, cx);
     }
@@ -2267,6 +2285,11 @@ impl WorkspaceView {
                 })
             }
             Overlay::AiColumn(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
+            Overlay::Workspaces(v) => {
                 cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
                     on_event(this, ev, w, cx)
                 })
@@ -4384,6 +4407,7 @@ enum OverlayKind {
     Report,
     Plugins,
     Jobs,
+    Workspaces,
 }
 
 impl WorkspaceView {

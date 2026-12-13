@@ -259,6 +259,7 @@ fn overlay(cx: &mut TestAppContext, fx: &Fixture) -> Option<&'static str> {
             Overlay::ImageJob(_) => "image-job",
             Overlay::ImageEditor(_) => "image-editor",
             Overlay::AiColumn(_) => "ai-column",
+            Overlay::Workspaces(_) => "workspaces",
         })
     })
 }
@@ -2155,6 +2156,9 @@ fn a_switch_slides_and_blends_as_it_turns_on(cx: &mut TestAppContext) {
     run(cx, &fx, CommandId::OpenSettings);
     filter_settings(cx, &fx, "Premium Theme Effects");
     cx.update(|cx| cx.set_reduce_motion(false));
+    // Past the card's 150ms entrance (RN-10), which the clock has not run.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
     let id = "setting-toggle-premium-theme";
     // The knob's offset in the track and the track's fill, `ms` later.
     let at = |cx: &mut TestAppContext, ms: u64| {

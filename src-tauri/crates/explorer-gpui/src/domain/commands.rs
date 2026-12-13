@@ -125,6 +125,8 @@ pub enum CommandId {
     CloseTab,
     RestoreClosedTab,
     OpenWorkspace,
+    ManageWorkspaces,
+    SaveWorkspace,
     NextTab,
     PrevTab,
     QuickOpen,
@@ -1118,6 +1120,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         OpenWorkspace,
         "workspace.openNamed",
         "Workspaces: Open...",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        ManageWorkspaces,
+        "workspace.open",
+        "Workspaces: Manage...",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        SaveWorkspace,
+        "workspace.saveQuick",
+        "Workspaces: Save Current Layout",
         General,
         None,
         []

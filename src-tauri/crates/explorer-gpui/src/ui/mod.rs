@@ -64,6 +64,7 @@ pub mod translucency;
 pub mod watch_slot;
 pub mod window_chrome;
 pub mod workspace;
+pub mod workspaces_dialog;
 
 use gpui_kit::*;
 

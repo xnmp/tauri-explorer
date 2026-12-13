@@ -143,15 +143,30 @@ pub fn render(
             .text_color(tk.c(|t| t.status_text.critical))
             .on_click(move |_, _, cx| running.iter().for_each(|id| cancel(*id, cx)))
     });
-    // File operations first, then image jobs: one row each
-    // (`ProgressDialog.svelte`'s `.operation-item`).
-    let rows: Vec<AnyElement> = jobs
-        .iter()
-        .map(|job| job.row())
-        .chain(image_rows)
-        .enumerate()
-        .map(|(ix, r)| crate::ui::jobs_panel::row(ix, &r, false, tk, &on))
-        .collect();
+    // File operations first, then image jobs: one `.operation-item` each,
+    // 12px by 16px, a divider between, a failed one tinted. GPUI does not
+    // clip to the card's corners, so the last row rounds to its inside.
+    let rows: Vec<crate::model::background_jobs::Row> =
+        jobs.iter().map(|job| job.row()).chain(image_rows).collect();
+    let (count, inner) = (rows.len(), tk.px(crate::ui::modal::RADIUS_LG - 1.));
+    let rows = rows.iter().enumerate().map(|(ix, r)| {
+        div()
+            .px(tk.px(16.))
+            .py(tk.px(12.))
+            .when(ix + 1 < count, |d| {
+                d.border_b_1().border_color(tk.c(|t| t.divider))
+            })
+            .when(ix + 1 == count, |d| d.rounded_b(inner))
+            .when(
+                r.icon == crate::model::background_jobs::RowIcon::Failed,
+                |d| {
+                    d.bg(crate::ui::theme::hsla(
+                        crate::domain::theme::Rgba::with_alpha(0xdc3545, 0.05),
+                    ))
+                },
+            )
+            .child(crate::ui::jobs_panel::row(ix, r, false, tk, &on))
+    });
     let (bottom, rise) = (tk.px(16.), tk.px(crate::ui::motion::PANEL_RISE_BY));
     let panel = div()
         .id("jobs-panel")
@@ -160,18 +175,25 @@ pub fn render(
         .bottom(bottom)
         .right(tk.px(16.))
         .w(tk.px(360.))
-        .p(tk.px(12.))
         .flex()
         .flex_col()
-        .gap(tk.px(10.))
         .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
         .text_size(tk.text_px(12.))
         .occlude()
+        // `.dialog-header`.
         .child(
             div()
+                .id("jobs-panel-header")
+                .test_support()
                 .flex()
                 .items_center()
                 .justify_between()
+                .px(tk.px(16.))
+                .py(tk.px(12.))
+                .border_b_1()
+                .border_color(tk.c(|t| t.divider))
+                .bg(tk.c(|t| t.card_secondary))
+                .rounded_t(inner)
                 .child(
                     div()
                         .id("jobs-panel-heading")

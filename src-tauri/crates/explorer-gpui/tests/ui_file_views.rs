@@ -155,6 +155,23 @@ fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
     settle(cx, fx);
 }
 
+/// Presses `key` (Tab or Shift+Tab) until `there` holds: the sidebar's
+/// headers and locations sit before the pane in the window's order.
+fn tab_until(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    key: &str,
+    there: impl Fn(&mut gpui_kit::Window, &mut gpui_kit::App) -> bool,
+) -> bool {
+    for _ in 0..40 {
+        keys(cx, fx, key);
+        if with_window(cx, fx, &there) {
+            return true;
+        }
+    }
+    false
+}
+
 fn type_text(cx: &mut TestAppContext, fx: &Fixture, text: &str) {
     with_window(cx, fx, |w, cx| w.input(text, cx));
     settle(cx, fx);
@@ -551,6 +568,136 @@ fn tab_leaves_the_list_without_snapping_its_scroll(cx: &mut TestAppContext) {
     }
 }
 
+/// RN-3 and RN-4 (`file-list-backward-focus.spec.ts`,
+/// `file-list-focus.spec.ts`), in every view: the cursor row is the list's
+/// one roving stop. Shift+Tab from it reaches the control before the list
+/// (Details: the header's last separator; List and Tiles: the bar's last
+/// drawn button), and Tab comes back to it with a Ctrl+click selection and its
+/// cursor unchanged; after Ctrl+End, leaving and scrolling to the start,
+/// Tab reveals the cursor again; and Enter on the Tab-entered cursor opens
+/// it.
+#[gpui_kit::test]
+fn tab_out_and_back_keeps_the_selection_in_every_view(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture_with(
+            cx,
+            |root| {
+                fs::create_dir(root.join("a-folder")).unwrap();
+                for i in 0..400 {
+                    fs::write(root.join(format!("file-{i:04}.md")), "x").unwrap();
+                }
+            },
+            (1100., 700.),
+            |_| {},
+        );
+        with_window(cx, &fx, |w, _| w.activate_window());
+        settle(cx, &fx);
+        run(cx, &fx, view);
+        let p = pane(cx, &fx);
+        let on_list = |cx: &mut TestAppContext| {
+            let p = p.clone();
+            with_window(cx, &fx, move |w, cx| {
+                p.read(cx).focus_handle_ref().is_focused(w)
+            })
+        };
+        let first = entry(cx, &fx, &name(0)).expect("drawn");
+        click(cx, &fx, first.center());
+        let third = entry(cx, &fx, &name(2)).expect("drawn");
+        with_window(cx, &fx, |w, cx| {
+            let ctrl = Modifiers {
+                control: true,
+                ..Default::default()
+            };
+            w.dispatch_event(
+                gpui_kit::MouseDownEvent {
+                    button: gpui_kit::MouseButton::Left,
+                    position: third.center(),
+                    modifiers: ctrl,
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input(),
+                cx,
+            );
+            w.dispatch_event(
+                gpui_kit::MouseUpEvent {
+                    button: gpui_kit::MouseButton::Left,
+                    position: third.center(),
+                    modifiers: ctrl,
+                    click_count: 1,
+                }
+                .to_platform_input(),
+                cx,
+            );
+        });
+        settle(cx, &fx);
+        assert_eq!(selected_count(cx, &fx), 2, "{view:?}: the Ctrl+click added");
+        let endpoint = cursor(cx, &fx);
+        // Enter the list from the keyboard, as `tabIntoFileList` does.
+        keys(cx, &fx, "shift-tab");
+        keys(cx, &fx, "tab");
+        assert!(on_list(cx), "{view:?}: Tab enters the list");
+        keys(cx, &fx, "shift-tab");
+        assert!(!on_list(cx), "{view:?}: Shift+Tab leaves the list");
+        let before = if view == CommandId::ViewDetails {
+            (0..8usize).any(|i| {
+                with_window(cx, &fx, move |w, _| {
+                    w.try_find(("col-sep-ring", i)).is_some()
+                })
+            })
+        } else {
+            // The bar's last drawn button (Refresh is not drawn here).
+            with_window(cx, &fx, |w, cx| {
+                (0..4).any(|i| p.read(cx).nav_focus(i).is_focused(w))
+            })
+        };
+        assert!(before, "{view:?}: for the control before the list");
+        keys(cx, &fx, "tab");
+        assert!(on_list(cx), "{view:?}: Tab comes back");
+        assert_eq!(selected_count(cx, &fx), 2, "{view:?}: the selection stayed");
+        assert_eq!(cursor(cx, &fx), endpoint, "{view:?}: and its cursor");
+
+        // A distant cursor, scrolled out of view while the keyboard was
+        // elsewhere, comes back into view with Tab.
+        keys(cx, &fx, "ctrl-end");
+        let last = cursor(cx, &fx);
+        keys(cx, &fx, "shift-tab");
+        if view == CommandId::ViewList {
+            wheel_px(cx, &fx, 0., -1_000_000.);
+        } else {
+            wheel_px(cx, &fx, 0., -1_000_000_000.);
+        }
+        assert!(
+            entry(cx, &fx, &name(399)).is_none(),
+            "{view:?}: scrolled away"
+        );
+        keys(cx, &fx, "tab");
+        assert!(on_list(cx), "{view:?}: Tab reaches the list");
+        assert_eq!(cursor(cx, &fx), last, "{view:?}: at the same cursor");
+        let shown = entry(cx, &fx, &name(399)).expect("Tab reveals the cursor");
+        let list = list_box(cx, &fx);
+        // Along the axis the view scrolls (List's columns run sideways).
+        let inside = if view == CommandId::ViewList {
+            shown.left() >= list.left() - px(1.) && shown.right() <= list.right() + px(1.)
+        } else {
+            shown.top() >= list.top() - px(1.) && shown.bottom() <= list.bottom() + px(1.)
+        };
+        assert!(inside, "{view:?}: inside the list: {shown:?} in {list:?}");
+
+        // Enter on the Tab-entered cursor opens it.
+        keys(cx, &fx, "ctrl-home");
+        keys(cx, &fx, "shift-tab");
+        keys(cx, &fx, "tab");
+        keys(cx, &fx, "enter");
+        let at = p.read_with(cx, |p, _| p.state.path().to_string());
+        assert_eq!(at, s(&fx.root.join("a-folder")), "{view:?}: Enter opens it");
+    }
+}
+
 /// The navigation bar's buttons are `<button>`s (`NavigationBar.svelte`):
 /// Tab reaches them, they draw the `:focus-visible` ring, and Enter and
 /// Space press them; a pointer press leaves the keyboard on the list.
@@ -587,12 +734,13 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
         })
     };
 
-    // Tab from the list wraps round to the sidebar's handle and the pane's
-    // own stop, then Back.
-    for _ in 0..3 {
-        keys(cx, &fx, "tab");
-    }
-    assert!(on(cx, 0), "Tab from the list wraps to Back");
+    // Tab from the list wraps round through the sidebar and the pane's own
+    // stop to Back, its first button.
+    let back = p.read_with(cx, |p, _| p.nav_focus(0).clone());
+    assert!(
+        tab_until(cx, &fx, "tab", |w, _| back.is_focused(w)),
+        "Tab from the list wraps to Back"
+    );
     assert!(
         find(cx, &fx, "nav-focus-ring").is_some(),
         "the keyboard ring"
@@ -643,10 +791,11 @@ fn the_navigation_buttons_take_tab_and_enter_and_a_press_keeps_the_list(cx: &mut
     settle(cx, &fx);
 
     // A press runs the button and leaves the keyboard on the list.
-    for _ in 0..4 {
-        keys(cx, &fx, "shift-tab");
-    }
-    assert!(on_list(cx), "Shift+Tab wraps back to the list");
+    let list = p.read_with(cx, |p, _| p.focus_handle_ref().clone());
+    assert!(
+        tab_until(cx, &fx, "shift-tab", |w, _| list.is_focused(w)),
+        "Shift+Tab wraps back to the list"
+    );
     let up = find(cx, &fx, "up").expect("the Up button");
     click(cx, &fx, up.center());
     assert_eq!(at(cx), root, "the press went up");
@@ -670,14 +819,8 @@ fn a_space_armed_on_a_blurred_button_presses_nothing(cx: &mut TestAppContext) {
     let sub = s(&fx.root.join("sub"));
     p.update(cx, |p, cx| p.navigate(&sub, cx));
     settle(cx, &fx);
-    for _ in 0..3 {
-        keys(cx, &fx, "tab");
-    }
     let back = p.read_with(cx, |p, _| p.nav_focus(0).clone());
-    assert!(with_window(cx, &fx, {
-        let back = back.clone();
-        move |w, _| back.is_focused(w)
-    }));
+    assert!(tab_until(cx, &fx, "tab", |w, _| back.is_focused(w)));
     key_event(cx, &fx, true, "space", false);
     let list = p.read_with(cx, |p, _| p.focus_handle_ref().clone());
     with_window(cx, &fx, move |w, cx| list.focus(w, cx));
@@ -4324,12 +4467,9 @@ fn space_on_the_section_stop_toggles_the_preview_and_a_button_keeps_it(cx: &mut 
     assert!(shown(cx), "from the list");
     keys(cx, &fx, "space");
     assert!(!shown(cx));
-    // The section stop (Tab: the sidebar's handle, then the section).
-    keys(cx, &fx, "tab tab");
-    assert!(with_window(cx, &fx, {
-        let p = p.clone();
-        move |w, cx| p.read(cx).section_stop().is_focused(w)
-    }));
+    // The section stop (Tab: the sidebar, then the section).
+    let section = p.read_with(cx, |p, _| p.section_stop().clone());
+    assert!(tab_until(cx, &fx, "tab", |w, _| section.is_focused(w)));
     keys(cx, &fx, "space");
     assert!(shown(cx), "Space on the section stop toggled the preview");
     keys(cx, &fx, "space");
@@ -4511,16 +4651,18 @@ fn a_wheel_inside_a_panel_or_card_releases_the_keyboard_reveal(cx: &mut TestAppC
 /// the pane's own stop or on a navigation button, not only on the list.
 #[gpui_kit::test]
 fn pane_commands_work_from_the_section_stop_and_a_nav_button(cx: &mut TestAppContext) {
-    // Tabs from the list: the sidebar's handle, the section, then Back.
-    for (place, tabs) in [("the section stop", 2), ("Back", 3)] {
+    // Tabs from the list: the sidebar, the section, then Back.
+    for place in ["the section stop", "Back"] {
         for command in ["ctrl-a", "f2", "delete"] {
             let fx = fixture(cx, 5, (1100., 700.), |s| s.confirm_delete = true);
             let first = entry(cx, &fx, &name(0)).expect("drawn");
             click(cx, &fx, first.center());
-            for _ in 0..tabs {
-                keys(cx, &fx, "tab");
-            }
             let p = pane(cx, &fx);
+            let target = p.read_with(cx, |p, _| match place {
+                "Back" => p.nav_focus(0).clone(),
+                _ => p.section_stop().clone(),
+            });
+            tab_until(cx, &fx, "tab", |w, _| target.is_focused(w));
             let off_list = {
                 let p = p.clone();
                 with_window(cx, &fx, move |w, cx| {

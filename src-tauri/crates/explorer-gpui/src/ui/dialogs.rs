@@ -52,11 +52,12 @@ pub fn confirm_delete(
     cx: &mut App,
 ) {
     let content = dialog::delete_dialog(&entries, permanent, cfg!(windows));
+    let owner: gpui_kit::AnyWeakEntity = pane.clone().into();
     let confirm: Callback = Rc::new(move |window, cx| {
         pane.update(cx, |p, cx| p.delete(entries.clone(), permanent, window, cx))
             .ok();
     });
-    modal::open(delete_dialog(content, confirm), window, cx);
+    modal::open_for(owner, delete_dialog(content, confirm), window, cx);
 }
 
 /// Asks before permanently deleting Recycle Bin items (the WebView's
@@ -73,11 +74,12 @@ pub fn confirm_purge(
         .collect();
     let content = dialog::delete_dialog(&named, true, false);
     let client = crate::ui::mutations::session(window, cx).client;
+    let owner: gpui_kit::AnyWeakEntity = pane.clone().into();
     let confirm: Callback = Rc::new(move |_, cx| {
         pane.update(cx, |p, cx| p.purge(entries.clone(), client, cx))
             .ok();
     });
-    modal::open(delete_dialog(content, confirm), window, cx);
+    modal::open_for(owner, delete_dialog(content, confirm), window, cx);
 }
 
 /// A destructive confirmation whose default is Cancel

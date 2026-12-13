@@ -448,7 +448,7 @@ impl WorkspaceView {
             applied,
             _settings_subs: settings_subs,
             sidebar_collapsed: Default::default(),
-            sidebar_resize: sidebar::SidebarResize::new(cx),
+            sidebar_resize: sidebar::SidebarResize::new(window, cx),
             tabs: Default::default(),
             toasts: Default::default(),
             history_menu: None,
@@ -1102,6 +1102,10 @@ impl WorkspaceView {
             self.close_filter(cx);
         }
         self.sync_preview(cx);
+        // A pane's confirmation shows with its tab (`ui::modal::open_for`).
+        let shown = self.model.active_tab().panes();
+        let shown = shown.iter().filter_map(|id| self.panes.get(id));
+        crate::ui::modal::show_owners(shown.map(|p| p.entity_id()).collect(), window, cx);
         let pane = self.active_pane();
         // An open dialog or palette keeps the keyboard: the list behind it
         // must not take keys (it gets focus back when the dialog closes).

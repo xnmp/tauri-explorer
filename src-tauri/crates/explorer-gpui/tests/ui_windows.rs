@@ -2992,6 +2992,113 @@ fn a_handed_over_launch_opens_a_window_with_the_path_selected(cx: &mut TestAppCo
     assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 1);
 }
 
+/// RN-9 (`modal-hidden-tab-ownership.spec.ts`,
+/// `delete-dialog-retained-tab.spec.ts`, #1959): a confirmation belongs to
+/// the tab whose pane asked for it. A tab opened without user input (a
+/// handed-over `--new-tab` launch) while it is open hides it with its tab:
+/// it is not drawn there and owns no input, so window shortcuts work; back
+/// in the tab that asked it is drawn and owns the keyboard again, and
+/// Escape closes it.
+#[gpui_kit::test]
+fn a_confirmation_stays_in_the_tab_that_asked(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let h = fx.handle;
+    let drawn = |cx: &mut TestAppContext| {
+        cx.update_window(h, |_, w, _| w.try_find("delete-dialog").is_some())
+            .unwrap()
+    };
+    let tabs = |cx: &mut TestAppContext| fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len());
+    let asker = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    keys(cx, h, "n o");
+    keys(cx, h, "delete");
+    assert!(drawn(cx), "Delete asks");
+    cx.update(|cx| {
+        ui::route_launch(
+            explorer_gpui::domain::launch_routing::LaunchRequest {
+                path: s(&fx.root.join("alpha")),
+                new_tab: true,
+            },
+            cx,
+        )
+    });
+    settle(cx, h);
+    assert_eq!(tabs(cx), 2, "the launch opened a tab");
+    assert_eq!(path_of(cx, &fx.ws), s(&fx.root.join("alpha")));
+    assert!(!drawn(cx), "the question stays with its tab");
+    keys(cx, h, "ctrl-t");
+    assert_eq!(tabs(cx), 3, "nothing hidden owns input: Ctrl+T works");
+    keys(cx, h, "ctrl-pageup ctrl-pageup");
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().active_index()),
+        0
+    );
+    assert!(drawn(cx), "back in the tab that asked, it is shown");
+    keys(cx, h, "ctrl-t");
+    assert_eq!(tabs(cx), 3, "and owns input again");
+    keys(cx, h, "escape");
+    assert!(!drawn(cx), "Escape closes it");
+    assert!(fx.root.join("notes.txt").exists(), "nothing was deleted");
+    keys(cx, h, "ctrl-t");
+    assert_eq!(tabs(cx), 4, "shortcuts work after it closed");
+
+    // A question asked while its tab is hidden (the trash-unavailable
+    // re-ask, `delete-dialog-retained-tab.spec.ts`) waits for that tab.
+    let entries = vec![(s(&fx.root.join("notes.txt")), false)];
+    cx.update_window(h, |_, w, cx| {
+        ui::dialogs::confirm_delete(asker.downgrade(), entries, true, w, cx)
+    })
+    .unwrap();
+    settle(cx, h);
+    assert!(!drawn(cx), "not over the tab on screen");
+    keys(cx, h, "ctrl-t");
+    assert_eq!(tabs(cx), 5, "nor owning its input");
+    for _ in 0..4 {
+        keys(cx, h, "ctrl-pageup");
+    }
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().active_index()),
+        0
+    );
+    assert!(drawn(cx), "shown in the tab that asked");
+    keys(cx, h, "escape");
+    assert!(!drawn(cx));
+}
+
+/// RN-12 (`pane-dialogs.spec.ts`): closing the pane that asked closes its
+/// confirmation. Its tab, hidden behind a handed-over launch, is closed
+/// from the new one: the question goes with it and never comes back.
+#[gpui_kit::test]
+fn closing_the_tab_that_asked_retires_its_confirmation(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let h = fx.handle;
+    keys(cx, h, "n o");
+    keys(cx, h, "delete");
+    cx.update(|cx| {
+        ui::route_launch(
+            explorer_gpui::domain::launch_routing::LaunchRequest {
+                path: s(&fx.root.join("alpha")),
+                new_tab: true,
+            },
+            cx,
+        )
+    });
+    settle(cx, h);
+    cx.dispatch_action(h, explorer_gpui::ui::workspace::TabAction::CloseOthers(1));
+    settle(cx, h);
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 1);
+    let client = fx.ws.read_with(cx, |ws, _| ws.client_id());
+    assert!(
+        !cx.update(|cx| ui::modal::is_open_in(client, cx)),
+        "the closed tab's question is gone"
+    );
+    assert!(cx
+        .update_window(h, |_, w, _| w.try_find("delete-dialog").is_none())
+        .unwrap());
+    keys(cx, h, "ctrl-t");
+    assert_eq!(fx.ws.read_with(cx, |ws, _| ws.workspace().tabs().len()), 2);
+    assert!(fx.root.join("notes.txt").exists(), "nothing was deleted");
+}
+
 /// W-R1: once the app is quitting, a handed-over launch is refused (and so
 /// left unanswered for the other process to retry) instead of opening a
 /// window the quit would close.

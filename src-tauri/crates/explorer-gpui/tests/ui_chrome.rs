@@ -757,8 +757,27 @@ fn the_handle_owns_the_strip_it_reaches_over_the_list(cx: &mut TestAppContext) {
     assert!((sidebar_width_setting(cx) - 270.0).abs() < 0.5);
 }
 
-/// The separator takes the keyboard once focused: arrows step 10px, Home
-/// and End jump to the bounds, and the file selection stays put.
+/// Tab steps until the sidebar's handle holds the keyboard.
+fn tab_to_sidebar_handle(cx: &mut TestAppContext, fx: &Fixture) {
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let handle = fx.ws.read_with(cx, |ws, _| ws.sidebar_handle().clone());
+    for _ in 0..40 {
+        cx.simulate_keystrokes(fx.handle, "tab");
+        settle(cx, fx);
+        if cx
+            .update_window(fx.handle, |_, w, _| handle.is_focused(w))
+            .unwrap()
+        {
+            return;
+        }
+    }
+    panic!("Tab never reached the sidebar's handle");
+}
+
+/// The separator is a Tab stop (`ResizeHandle.svelte`, `tabindex="0"`)
+/// that takes the keyboard once Tab reaches it: arrows step 10px, Home and
+/// End jump to the bounds, and the file selection stays put (NV2-PR1-1).
 #[gpui_kit::test]
 fn the_sidebar_handle_resizes_from_the_keyboard(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., |_| {});
@@ -766,9 +785,7 @@ fn the_sidebar_handle_resizes_from_the_keyboard(cx: &mut TestAppContext) {
         |ws: &WorkspaceView, cx: &gpui_kit::App| ws.active_pane().read(cx).state.selected_entries()
     };
     let before = cx.read_entity(&fx.ws, selected());
-    cx.update_window(fx.handle, |_, w, cx| w.click("sidebar-resize", cx))
-        .unwrap();
-    settle(cx, &fx);
+    tab_to_sidebar_handle(cx, &fx);
     let press = |cx: &mut TestAppContext, key: &str| {
         cx.update_window(fx.handle, |_, w, cx| w.press(key, cx))
             .unwrap();
@@ -787,6 +804,72 @@ fn the_sidebar_handle_resizes_from_the_keyboard(cx: &mut TestAppContext) {
         cx.read_entity(&fx.ws, selected()),
         before,
         "the keys moved the handle, not the file selection"
+    );
+}
+
+/// NV2-PR1-1: a press on the handle leaves the keyboard where it was
+/// (`startResize` prevents the pointerdown's default, so the browser does
+/// not focus the separator): after a click on it, the arrows still move
+/// the file selection and the sidebar keeps its width.
+#[gpui_kit::test]
+fn a_press_on_the_sidebar_handle_leaves_the_keyboard_on_the_list(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    cx.simulate_keystrokes(fx.handle, "down");
+    settle(cx, &fx);
+    let first = selected(cx, &fx);
+    assert_eq!(first.len(), 1, "the list has the keys: {first:?}");
+    cx.update_window(fx.handle, |_, w, cx| w.click("sidebar-resize", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let handle = fx.ws.read_with(cx, |ws, _| ws.sidebar_handle().clone());
+    assert!(
+        !cx.update_window(fx.handle, |_, w, _| handle.is_focused(w))
+            .unwrap(),
+        "the press does not focus the handle"
+    );
+    cx.simulate_keystrokes(fx.handle, "down");
+    settle(cx, &fx);
+    assert_ne!(selected(cx, &fx), first, "Down still moves the selection");
+    assert_eq!(
+        sidebar_width_setting(cx),
+        240.0,
+        "the sidebar kept its width"
+    );
+}
+
+/// PS-31: under keyboard focus the handle draws `:focus-visible`'s ring at
+/// once (a 2px `--focus-stroke-outer` outline inset by its width, on the
+/// handle's box) and grows its accent bar after the same 250ms delay as
+/// hover (`transition-delay` on `:is(:hover, :focus-visible)`); a pointer
+/// press elsewhere ends the ring.
+#[gpui_kit::test]
+fn the_keyboard_focused_sidebar_handle_draws_its_ring_and_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    assert!(find(cx, &fx, "sidebar-resize-ring").is_none());
+    tab_to_sidebar_handle(cx, &fx);
+    let strip = get(cx, &fx, "sidebar-resize");
+    let ring = find(cx, &fx, "sidebar-resize-ring").expect("the keyboard ring");
+    assert_eq!(ring, strip, "the ring is the handle's own box");
+    assert_eq!(
+        get(cx, &fx, "sidebar-resize-line").size.width,
+        px(1.),
+        "the bar waits for the delay"
+    );
+    cx.executor().advance_clock(Duration::from_millis(300));
+    settle(cx, &fx);
+    assert_eq!(
+        get(cx, &fx, "sidebar-resize-line").size.width,
+        px(3.),
+        "then grows"
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.click("sidebar-resize", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(
+        find(cx, &fx, "sidebar-resize-ring").is_none(),
+        "a pointer press ends the keyboard ring"
     );
 }
 

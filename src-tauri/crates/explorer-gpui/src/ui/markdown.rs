@@ -517,36 +517,52 @@ fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) 
 
 /// `table` / `th` / `td` (`display: block; border-collapse: collapse`;
 /// `text-align: left` overrides a column's `:-:` / `--:`, so every cell
-/// is left-aligned):
-/// each column as wide as its widest cell, the table as wide as its
-/// columns (scrolling sideways when wider than the pane), 1px divider
-/// borders, `4px 8px` padding, and a header row on the subtle fill in
-/// primary semibold. Columns are laid out side by side, each a stack of
-/// its cells, so a column takes its content's width with no measuring;
-/// cells keep one line, so rows line up across columns.
-fn render_table(table: &TableBlock, font: f32, cx: &App) -> AnyElement {
+/// is left-aligned): 1px divider borders, `4px 8px` padding, cells
+/// centred vertically, and a header row on the subtle fill in primary
+/// semibold. The table lays out as WebKit's auto table layout does
+/// ([`column_widths`]): as wide as its content up to the pane, its cells
+/// wrapping until each column is down to its longest word, then scrolling
+/// sideways. Each row is a flex row whose cells start at their column's
+/// minimum and share the free width in proportion to `max - min`, so every
+/// row resolves to the same column edges and a wrapped cell makes its whole
+/// row taller.
+fn render_table(table: &TableBlock, font: f32, window: &Window, cx: &App) -> AnyElement {
     let tk = Tokens::get(cx);
-    let line = font * LINE_HEIGHT;
-    let cell_h = tk.px(line + 8.0 + 1.0);
     let columns = table.columns();
-    let column = |c: usize| {
+    let style = TextStyle {
+        font_size: tk.text_px(font).into(),
+        ..window.text_style()
+    };
+    // `padding: 4px 8px` and the cell's own 1px right border.
+    let chrome = f32::from(tk.px(8.)) * 2.0 + 1.0;
+    let widths = column_widths(table, columns, &style, &tk, window)
+        .into_iter()
+        .map(|(min, max)| (min + chrome, max + chrome))
+        .collect::<Vec<_>>();
+    let (min, max) = widths
+        .iter()
+        .fold((1.0, 1.0), |(a, b), (min, max)| (a + min, b + max));
+    let row = |(r, row): (usize, &Vec<Inline>)| {
         div()
-            .id(("md-table-col", c))
-            .test_support()
-            .flex_none()
             .flex()
-            .flex_col()
-            .children(table.rows.iter().enumerate().map(move |(r, row)| {
+            .w_full()
+            .children(widths.iter().enumerate().map(|(c, &(min, max))| {
                 let cell = row.get(c).cloned().unwrap_or_default();
                 let text = cell.text.clone();
                 div()
-                    .h(cell_h)
+                    .id(("md-cell", r * columns + c))
+                    .test_support()
+                    .flex_basis(px(min))
+                    .min_w(px(min))
+                    .flex_grow(max - min)
+                    .flex_shrink_0()
                     .px(tk.px(8.))
+                    .py(tk.px(4.))
                     .flex()
-                    .items_center()
-                    .whitespace_nowrap()
+                    .flex_col()
+                    .justify_center()
                     .border_b_1()
-                    .when(c + 1 < columns, |d| d.border_r_1())
+                    .border_r_1()
                     .border_color(tk.c(|t| t.divider))
                     .when(r == 0, |d| {
                         d.bg(tk.c(|t| t.hover.over(t.background)))
@@ -567,14 +583,85 @@ fn render_table(table: &TableBlock, font: f32, cx: &App) -> AnyElement {
         .child(
             div()
                 .flex_none()
+                .w_full()
+                .min_w(px(min))
+                .max_w(px(max))
                 .flex()
+                .flex_col()
+                .text_size(tk.text_px(font))
                 .border_t_1()
                 .border_l_1()
-                .border_r_1()
                 .border_color(tk.c(|t| t.divider))
-                .children((0..columns).map(column)),
+                .children(table.rows.iter().enumerate().map(row)),
         )
         .into_any_element()
+}
+
+/// Each column's (min-content, max-content) text width in `style`, the
+/// header row semibold: its longest unbreakable word, and its longest cell
+/// on one line, rounded up to whole pixels so the text laid out at exactly
+/// that width does not wrap.
+fn column_widths(
+    table: &TableBlock,
+    columns: usize,
+    style: &TextStyle,
+    tk: &Tokens,
+    window: &Window,
+) -> Vec<(f32, f32)> {
+    let mut widths = vec![(0.0_f32, 0.0_f32); columns];
+    for (r, row) in table.rows.iter().enumerate() {
+        let style = match r {
+            0 => style.clone().highlight(HighlightStyle {
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..Default::default()
+            }),
+            _ => style.clone(),
+        };
+        for (cell, slot) in row.iter().zip(widths.iter_mut()) {
+            let (min, max) = cell_widths(cell, &style, tk, window);
+            *slot = (slot.0.max(min), slot.1.max(max));
+        }
+    }
+    widths
+}
+
+/// A cell's text in `style` with its marks: (longest word, whole line).
+fn cell_widths(cell: &Inline, style: &TextStyle, tk: &Tokens, window: &Window) -> (f32, f32) {
+    if cell.text.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for (range, highlight) in cell.highlights(tk) {
+        if at < range.start {
+            runs.push(style.to_run(range.start - at));
+        }
+        runs.push(style.clone().highlight(highlight).to_run(range.len()));
+        at = range.end;
+    }
+    if at < cell.text.len() {
+        runs.push(style.to_run(cell.text.len() - at));
+    }
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let line = window.text_system().layout_line_with_spacing(
+        cell.text.as_str(),
+        font_size,
+        &runs,
+        None,
+        style.letter_spacing,
+    );
+    let longest_word = words(&cell.text)
+        .map(|w| f32::from(line.x_for_index(w.end) - line.x_for_index(w.start)))
+        .fold(0.0, f32::max);
+    (longest_word.ceil(), f32::from(line.width).ceil())
+}
+
+/// The byte ranges of `text`'s whitespace-separated words.
+fn words(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    text.split_whitespace().map(move |w| {
+        let start = w.as_ptr() as usize - text.as_ptr() as usize;
+        start..start + w.len()
+    })
 }
 
 /// `.preview-markdown li input[type=checkbox]`: the native 13px box. A
@@ -797,9 +884,9 @@ pub fn view(
                 .map(|c| render_code(c, font, window, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
-        .markdown_block_renderer(TABLE, move |node, _, cx| {
+        .markdown_block_renderer(TABLE, move |node, window, cx| {
             node.data::<TableBlock>()
-                .map(|t| render_table(t, font, cx))
+                .map(|t| render_table(t, font, window, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
         .markdown_block_renderer(TASKS, move |node, _, cx| {

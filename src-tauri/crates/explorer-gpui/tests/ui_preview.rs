@@ -856,7 +856,7 @@ fn markdown_tables_quotes_and_task_lists_draw_like_the_webview(cx: &mut TestAppC
             Rect::of(doc),
             Axis::Y,
             |id| {
-                if id.starts_with("md-task-item-") || id.starts_with("md-table-col-") {
+                if id.starts_with("md-task-item-") || id.starts_with("md-cell-") {
                     Some(Role::Item)
                 } else if id.starts_with("md-task-box-") {
                     Some(Role::Part)
@@ -870,6 +870,151 @@ fn markdown_tables_quotes_and_task_lists_draw_like_the_webview(cx: &mut TestAppC
     });
     assert!(surface.nodes.len() >= 6, "{:?}", surface.nodes);
     layout::assert_clean(&surface, "markdown preview");
+}
+
+/// PS-38, polish #38: a Markdown table is `display: block; overflow-x:
+/// auto` around the table's own auto layout, so a table wider than the
+/// pane first wraps its cells (each column keeps at least its longest word)
+/// and only scrolls sideways once even its words do not fit. GPUI kept
+/// every cell on one line, so a sentence in a cell always scrolled. Rows
+/// still line up: a wrapped cell makes its whole row taller, and every
+/// column's cells share their edges.
+#[gpui_kit::test]
+fn markdown_table_cells_wrap_before_the_table_scrolls(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    let fx = fixture(cx);
+    let sentence = "Shows a folder's contents in a popover when the pointer rests on it, \
+        without opening it in the pane";
+    fs::write(
+        fx.root.join("zz-prose.md"),
+        format!("| Setting | What it does |\n| --- | --- |\n| Folder peek | {sentence} |\n| Zoom | 1 |\n"),
+    )
+    .unwrap();
+    let word = "an_unbreakable_identifier_much_wider_than_any_preview_dock_is";
+    fs::write(
+        fx.root.join("zz-words.md"),
+        format!("| Key | Value |\n| --- | --- |\n| id | {word} |\n"),
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    let cell = |cx: &mut TestAppContext, i: usize| {
+        with_window(cx, &fx, |w, _| {
+            w.try_find(("md-cell", i)).map(|e| e.bounds())
+        })
+        .unwrap_or_else(|| panic!("cell {i} drawn"))
+    };
+    let text_of = |cx: &mut TestAppContext, needle: &str| {
+        let doc = bounds(cx, &fx, "preview-document");
+        with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && doc.intersects(&t.bounds()))
+                .find(|t| t.text().contains(needle))
+                .map(|t| t.bounds())
+        })
+        .unwrap_or_else(|| panic!("{needle:?} drawn"))
+    };
+    for (width, zoom) in [(0., 100u32), (0., 150), (220., 100), (420., 100)] {
+        update_settings(cx, &fx, |s| {
+            s.zoom_level = f64::from(zoom);
+            s.preview_pane_width = width;
+        });
+        let at = format!("a {width}px dock at {zoom}%");
+        let z = zoom as f32 / 100.;
+        let line = px(12. * 1.65 * z);
+        select(cx, &fx, "zz-p");
+        let doc = bounds(cx, &fx, "preview-document");
+        // The table is the document's first block, at source offset 0.
+        let table = with_window(cx, &fx, |w, _| w.find(("md-table", 0usize)).bounds());
+        // The sentence wraps inside its cell; the table fits the document.
+        let prose = text_of(cx, "Shows a folder");
+        assert!(
+            prose.size.height > line * 1.5,
+            "{at}: the sentence wraps: {prose:?}"
+        );
+        let cells: Vec<_> = (0..6).map(|i| cell(cx, i)).collect();
+        assert!(
+            cells[5].right() <= doc.right() + px(0.5) && table.right() <= doc.right() + px(0.5),
+            "{at}: the table fits the document, no sideways scroll: {cells:?} in {doc:?}"
+        );
+        assert!(
+            cells[3].left() >= prose.left() - px(9. * z) && prose.right() <= cells[3].right(),
+            "{at}: the sentence lies in its cell: {prose:?} {:?}",
+            cells[3]
+        );
+        // Rows line up: cells of a row share top and bottom; columns
+        // share left and right; the row with the sentence is the tallest.
+        for r in 0..3 {
+            let (a, b) = (cells[2 * r], cells[2 * r + 1]);
+            assert!(
+                (a.top() - b.top()).abs() < px(0.5) && (a.bottom() - b.bottom()).abs() < px(0.5),
+                "{at}: row {r} lines up: {a:?} {b:?}"
+            );
+            assert!(
+                (a.right() - b.left()).abs() < px(0.5),
+                "{at}: row {r} has no gap"
+            );
+        }
+        for c in 0..2 {
+            for r in 1..3 {
+                let (a, b) = (cells[c], cells[2 * r + c]);
+                assert!(
+                    (a.left() - b.left()).abs() < px(0.5)
+                        && (a.right() - b.right()).abs() < px(0.5),
+                    "{at}: column {c} lines up: {a:?} {b:?}"
+                );
+            }
+        }
+        assert!(
+            cells[3].size.height > cells[5].size.height + line * 0.5,
+            "{at}: the wrapped row grows: {cells:?}"
+        );
+        // The first column keeps its words whole.
+        let setting = text_of(cx, "Folder peek");
+        assert!(setting.size.height < line * 2.5, "{at}: {setting:?}");
+        let surface = with_window(cx, &fx, |w, _| {
+            layout::collect(
+                w,
+                "markdown table",
+                &["preview-document"],
+                Rect::of(doc),
+                Axis::Y,
+                |id| {
+                    if id.starts_with("md-cell-") {
+                        Some(Role::Item)
+                    } else if id.starts_with("md-table-") {
+                        Some(Role::Clip)
+                    } else {
+                        None
+                    }
+                },
+            )
+        });
+        layout::assert_clean(&surface, &at);
+        layout::assert_clean(&preview_surface(cx, &fx, &at), &at);
+
+        // A word wider than the pane: the table scrolls, the word whole.
+        select(cx, &fx, "zz-w");
+        let doc = bounds(cx, &fx, "preview-document");
+        let long = text_of(cx, word);
+        assert!(
+            long.size.height < line * 1.5,
+            "{at}: the word stays whole: {long:?}"
+        );
+        let value = cell(cx, 3);
+        assert!(
+            value.right() > doc.right(),
+            "{at}: the table runs past the pane and scrolls: {value:?} in {doc:?}"
+        );
+        assert!(
+            (cell(cx, 1).right() - value.right()).abs() < px(0.5),
+            "{at}: the header spans the scrolled column"
+        );
+        layout::assert_clean(&preview_surface(cx, &fx, &at), &at);
+    }
 }
 
 /// PIX-2(f), `preview-markdown` of parity run 2026-12-13-143452, as

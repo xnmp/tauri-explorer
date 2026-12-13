@@ -706,10 +706,18 @@ pub fn collect(
         .collect();
     // Parents before children.
     els.sort_by_key(|(o, _)| o.path.len());
-    let strips: Vec<Observed> = scopes
-        .iter()
-        .flat_map(|scope| observed(window, scope))
-        .filter(|o| o.id() == "scrollbar-strip")
+    // A bar scrolled out of view under an outer scroller (a Markdown code
+    // block's) covers nothing.
+    let strips: Vec<Observed> = observe::snapshots(window)
+        .into_iter()
+        .filter(|e| e.visible())
+        .map(|e| Observed {
+            path: e.path().iter().map(|p| p.to_string()).collect(),
+            rect: Rect::of(e.bounds()),
+        })
+        .filter(|o| {
+            o.id() == "scrollbar-strip" && scopes.iter().any(|sc| o.path.iter().any(|p| p == sc))
+        })
         .collect();
     s.bars = strips.iter().map(|o| o.rect).collect();
     s.bar_owners = strips

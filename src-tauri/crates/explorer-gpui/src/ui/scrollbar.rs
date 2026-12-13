@@ -158,6 +158,20 @@ pub fn auto_gutter(
         plain: Some(plain.into_any_element()),
         guttered: Some(guttered.into_any_element()),
         guttered_first: false,
+        vertical: true,
+    }
+}
+
+/// [`auto_gutter`] for `overflow-x: auto`: `guttered` leaves room under
+/// the content for a horizontal bar once the content overflows sideways.
+pub fn auto_gutter_horizontal(
+    handle: &ScrollHandle,
+    plain: impl IntoElement,
+    guttered: impl IntoElement,
+) -> AutoGutter {
+    AutoGutter {
+        vertical: false,
+        ..auto_gutter(handle, plain, guttered)
     }
 }
 
@@ -166,6 +180,8 @@ pub struct AutoGutter {
     plain: Option<AnyElement>,
     guttered: Option<AnyElement>,
     guttered_first: bool,
+    /// The axis whose overflow asks for the gutter.
+    vertical: bool,
 }
 
 impl AutoGutter {
@@ -199,7 +215,7 @@ impl Element for AutoGutter {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        self.guttered_first = shows(&self.handle, true);
+        self.guttered_first = shows(&self.handle, self.vertical);
         let first = if self.guttered_first {
             &mut self.guttered
         } else {
@@ -225,7 +241,7 @@ impl Element for AutoGutter {
         let mut first = first?;
         let kept = window.transact(|window| {
             first.prepaint(window, cx);
-            if shows(&self.handle, true) == guttered_first {
+            if shows(&self.handle, self.vertical) == guttered_first {
                 Ok(())
             } else {
                 Err(())
@@ -234,7 +250,12 @@ impl Element for AutoGutter {
         if kept.is_ok() {
             return Some(first);
         }
-        // The other build in the box layout gave the first.
+        // The other build in the box layout gave the first. A horizontal
+        // gutter changes that box's height, which only the next layout can
+        // give it: lay out again, guttered first.
+        if !self.vertical {
+            window.refresh();
+        }
         let mut other = div()
             .flex()
             .flex_col()

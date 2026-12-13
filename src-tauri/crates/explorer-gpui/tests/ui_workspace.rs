@@ -2212,6 +2212,29 @@ fn the_address_pill_draws_its_inset_top_highlight(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-2(u) (new-folder-tiles): in Tiles the box sits in the create
+/// tile's flex column, where `.new-folder-input`'s `flex: 1` (a 0% basis on
+/// a `fit-content` column) overrides its `height: 24px`: it is one 13px
+/// `normal` line and its 1px edges tall, 24px at 140% where the WebView
+/// draws 24 (the shell drew 34).
+#[gpui_kit::test]
+fn the_tiles_new_folder_box_is_one_line_tall(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    keys(cx, &fx, "ctrl-shift-n");
+    for zoom in [100f32, 140.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let b = find_bounds(cx, &fx, "new-folder-input");
+        let want = (13. * 1.2109375 + 2.) * zoom / 100.;
+        assert!(
+            near(b.size.height, px(want), 1.0),
+            "{zoom}%: {want}px: {b:?}"
+        );
+    }
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 100.));
+}
+
 /// `KIT-3`: the new-folder box is `.new-folder-input`: accent-edged while
 /// it is shown (it only shows while naming), `--control-fill` inside, and
 /// `#c42b1c` once the name is refused (`.error`), not the kit's grey box.
@@ -3957,6 +3980,40 @@ fn quick_open_whitens_the_selected_rows_icon(cx: &mut TestAppContext) {
     assert!(!white(cx, 1), "the others keep their colours");
     press(cx, &fx, "down");
     assert!(white(cx, 1) && !white(cx, 0), "it follows the selection");
+}
+
+/// PIX-2(u) (`QuickOpen.svelte`: `class:file-icon={result.kind !==
+/// "directory"}`): only a file's icon turns white when selected; a selected
+/// folder keeps its folder colour (quick-open-empty's recent folder).
+#[gpui_kit::test]
+fn a_selected_folders_icon_keeps_its_colour(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    fs::create_dir(fx.root.join("needle-dir")).unwrap();
+    fs::write(fx.root.join("needle-file.txt"), "").unwrap();
+    keys(cx, &fx, "ctrl-p");
+    type_text(cx, &fx, "needle");
+    cx.executor().advance_clock(Duration::from_millis(200));
+    wait_for(cx, &fx, "the walk", |cx, fx| {
+        quick_open_labels(cx, fx).len() >= 2
+    });
+    let labels = quick_open_labels(cx, &fx);
+    let dir = labels
+        .iter()
+        .position(|l| l.contains("needle-dir"))
+        .unwrap_or_else(|| panic!("the folder listed: {labels:?}"));
+    for _ in 0..dir {
+        press(cx, &fx, "down");
+    }
+    let white = |cx: &mut TestAppContext, i: usize| {
+        with_window(cx, &fx, |w, _| {
+            w.try_find(("quick-open-icon-white", i)).is_some()
+        })
+    };
+    assert!(!white(cx, dir), "the selected folder keeps its colour");
+    press(cx, &fx, if dir == 0 { "down" } else { "up" });
+    let file = if dir == 0 { 1 } else { dir - 1 };
+    assert!(white(cx, file), "a selected file's icon is white");
 }
 
 /// `StatusBar.svelte`'s path is `direction: rtl; text-align: right`: flush

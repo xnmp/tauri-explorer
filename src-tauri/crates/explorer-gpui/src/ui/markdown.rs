@@ -16,10 +16,10 @@ use gpui_kit::component::text::{markdown_ast as mdast, MarkdownNode, TextView, T
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::preview::{link_target, LinkTarget};
+use crate::domain::preview::{link_target, mixed_line_box, EmMetrics, LinkTarget};
 use crate::domain::syntax::{self, LineTokens};
 use crate::domain::theme::{Rgba, ThemeTokens};
-use crate::ui::theme::{hsla, mono_font, Tokens};
+use crate::ui::theme::{css_monospace, hsla, preview_code_font, Tokens};
 
 const HEADING: &str = "md-heading";
 const CODE: &str = "md-code";
@@ -188,10 +188,9 @@ impl TableBlock {
 pub struct TaskItem {
     /// `[x]` / `[ ]`, or `None` for an ordinary item in the same list.
     pub checked: Option<bool>,
-    /// Its first paragraph.
-    pub first: Inline,
-    /// Anything after it (more paragraphs, a nested list), as Markdown.
-    pub rest: Option<String>,
+    /// Its blocks as Markdown, out-dented: drawn as any document is, so
+    /// its inline code is the same chip (PIX-2 f).
+    pub body: Option<String>,
 }
 
 /// A list with at least one task item (`- [ ]`).
@@ -342,45 +341,40 @@ fn parse_block(node: &mdast::Node, source: &str) -> Option<MarkdownNode> {
     }
 }
 
-/// A list item's first paragraph, inline, and the rest of its blocks as
-/// Markdown source with the item's indent removed.
+/// A list item's blocks as Markdown source, from where its first block
+/// starts (after any `[x] `), each later line losing the item's indent
+/// and a container's `>` markers: as many columns as its second block is
+/// indented by (any, with one block).
 fn task_item(item: &mdast::ListItem, source: &str) -> TaskItem {
-    let mut children = item.children.iter();
-    let first = match item.children.first() {
-        Some(mdast::Node::Paragraph(p)) => {
-            children.next();
-            Inline::of(&p.children)
-        }
-        _ => Inline::default(),
-    };
-    let rest: Vec<&mdast::Node> = children.collect();
-    let rest = match (rest.first(), rest.last()) {
-        (Some(a), Some(b)) => a.position().zip(b.position()).and_then(|(a, b)| {
-            let indent = a.start.column.saturating_sub(1);
-            let text = source.get(a.start.offset - indent..b.end.offset)?;
-            Some(
-                text.lines()
-                    .map(|l| {
-                        // The item's indent, and a container's `>` markers
-                        // when the list sits in a blockquote.
-                        let cut = l
-                            .char_indices()
-                            .take(indent)
-                            .take_while(|(_, c)| matches!(c, ' ' | '>' | '\t'))
-                            .last()
-                            .map_or(0, |(i, c)| i + c.len_utf8());
-                        &l[cut..]
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            )
-        }),
-        _ => None,
-    };
+    let indent = item
+        .children
+        .get(1)
+        .and_then(mdast::Node::position)
+        .map_or(usize::MAX, |p| p.start.column.saturating_sub(1));
+    let span = item.children.first().zip(item.children.last());
+    let body = span.and_then(|(a, b)| {
+        let text = source.get(a.position()?.start.offset..b.position()?.end.offset)?;
+        let mut lines = text.lines();
+        let first = lines.next()?;
+        let rest = lines.map(|l| {
+            let cut = l
+                .char_indices()
+                .take(indent)
+                .take_while(|(_, c)| matches!(c, ' ' | '>' | '\t'))
+                .last()
+                .map_or(0, |(i, c)| i + c.len_utf8());
+            &l[cut..]
+        });
+        Some(
+            std::iter::once(first)
+                .chain(rest)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    });
     TaskItem {
         checked: item.checked,
-        first,
-        rest,
+        body,
     }
 }
 
@@ -406,52 +400,98 @@ fn render_heading(heading: &Heading, font: f32, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn render_code(block: &CodeBlock, font: f32, cx: &App) -> AnyElement {
+/// A face's ascent and descent per em, as the text system loads it.
+fn em_metrics(family: SharedString, window: &Window) -> EmMetrics {
+    let ts = window.text_system();
+    let id = ts.resolve_font(&gpui_kit::font(family));
+    EmMetrics {
+        ascent: f32::from(ts.ascent(id, px(1.))).abs(),
+        descent: f32::from(ts.descent(id, px(1.))).abs(),
+    }
+}
+
+/// `pre.md-code`: its lines never wrap, a long one scrolls the block
+/// alone, and the block then grows a horizontal bar under its padding
+/// (`overflow-x: auto`). Each line is the line box of the `pre`'s
+/// `monospace` strut and the code face ([`mixed_line_box`]).
+fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) -> AnyElement {
     let tk = Tokens::get(cx);
     let dark = tk.t.dark;
     let base = crate::domain::syntax::TokenKind::Plain.color(dark);
-    let line_h = tk.px(font * LINE_HEIGHT);
+    let code_font = preview_code_font(cx);
+    let line = mixed_line_box(
+        font,
+        LINE_HEIGHT,
+        em_metrics(css_monospace(cx), window),
+        em_metrics(code_font.clone(), window),
+    );
+    let line_h = px(line * tk.scale);
+    let scroll = window
+        .use_keyed_state(("md-code-scroll", block.offset), cx, |_, _| {
+            ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
+    let gutter = tk.px(tk.t.scrollbar().gutter);
+    let body = |guttered: bool| {
+        div()
+            .id("md-code-body")
+            .test_support()
+            .w_full()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&scroll)
+            .when(guttered, |d| d.pb(gutter))
+            // A row, so the lines' column takes its max-content width and
+            // the scroller has something to scroll.
+            .flex()
+            .child(
+                div()
+                    .flex_none()
+                    .min_w_full()
+                    .flex()
+                    .flex_col()
+                    .px(tk.px(12.))
+                    .py(tk.px(10.))
+                    .font_family(code_font.clone())
+                    .text_size(tk.text_px(font))
+                    .text_color(hsla(base))
+                    .children(block.lines.iter().enumerate().map(|(i, line)| {
+                        let text = StyledText::new(SharedString::from(line.clone()));
+                        let text = match block.tokens.as_ref().and_then(|t| t.get(i)) {
+                            Some(tokens) => text.with_highlights(line_highlights(tokens, dark)),
+                            None => text,
+                        };
+                        div()
+                            .id(("md-code-line", i))
+                            .test_support()
+                            .h(line_h)
+                            .flex_none()
+                            .whitespace_nowrap()
+                            .child(text.test_text(line.clone()))
+                    })),
+            )
+    };
     div()
         .id(("md-code", block.offset))
         .test_support()
+        .relative()
         .w_full()
         .my(tk.px(8.0 - BLOCK_GAP))
         .rounded(tk.px(8.))
         .bg(tk.c(|t| t.hover))
         .border_1()
         .border_color(tk.c(|t| t.divider))
-        // `pre.md-code`: never wraps; a long line scrolls the block alone.
-        .overflow_x_scroll()
-        .restrict_scroll_to_axis()
-        // A row, so the lines' column takes its max-content width and the
-        // scroller has something to scroll.
-        .flex()
-        .child(
-            div()
-                .flex_none()
-                .min_w_full()
-                .flex()
-                .flex_col()
-                .px(tk.px(12.))
-                .py(tk.px(10.))
-                .font_family(mono_font(cx))
-                .text_size(tk.text_px(font))
-                .text_color(hsla(base))
-                .children(block.lines.iter().enumerate().map(|(i, line)| {
-                    let text = StyledText::new(SharedString::from(line.clone()));
-                    let text = match block.tokens.as_ref().and_then(|t| t.get(i)) {
-                        Some(tokens) => text.with_highlights(line_highlights(tokens, dark)),
-                        None => text,
-                    };
-                    div()
-                        .id(("md-code-line", i))
-                        .test_support()
-                        .h(line_h)
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(text.test_text(line.clone()))
-                })),
-        )
+        .child(crate::ui::scrollbar::auto_gutter_horizontal(
+            &scroll,
+            body(false),
+            body(true),
+        ))
+        .child(crate::ui::scrollbar::horizontal(
+            "md-code-hbar",
+            &scroll,
+            &tk,
+        ))
         .into_any_element()
 }
 
@@ -609,7 +649,6 @@ fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
                             }),
                     )
             });
-            let first = item.first.text.clone();
             div()
                 .id(("md-task-item", i))
                 .test_support()
@@ -627,21 +666,11 @@ fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
                         .child(marker.clone().test_text(marker)),
                 )
                 .children(checkbox)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .w_full()
-                                .child(item.first.styled(&tk).test_text(first)),
-                        )
-                        .children(item.rest.as_ref().map(|rest| {
-                            view(("md-task-rest", list.offset + i), rest.clone(), font, cx)
-                        })),
-                )
+                .child(div().flex_1().min_w_0().children(
+                    item.body.as_ref().map(|body| {
+                        view(("md-task-body", list.offset + i), body.clone(), font, cx)
+                    }),
+                ))
         }))
         .into_any_element()
 }
@@ -668,16 +697,25 @@ pub fn open_link(url: &str, click: &ClickEvent, cx: &mut App) {
 
 /// The rich-text style the preview's Markdown is drawn in.
 fn text_style() -> TextViewStyle {
-    TextViewStyle::default().paragraph_gap(rems(BLOCK_GAP / 16.0))
+    TextViewStyle::default()
+        .paragraph_gap(rems(BLOCK_GAP / 16.0))
+        // The chip's fill is its rounded box's ([`inline_code_style`]); the
+        // kit's square run background under it squared its corners.
+        .inline_code(HighlightStyle {
+            background_color: Some(transparent_black()),
+            ..Default::default()
+        })
 }
 
 /// `.preview-markdown code { font-family: <mono>; font-size: 1em;
 /// background: var(--subtle-fill-secondary); padding: 1px 4px;
 /// border-radius: 3px }` (`PreviewTextDocument.svelte`).
-fn inline_code_style(cx: &App) -> StyleRefinement {
+fn inline_code_style(font: f32, cx: &App) -> StyleRefinement {
     let tk = Tokens::get(cx);
     StyleRefinement::default()
-        .font_family(mono_font(cx))
+        .font_family(preview_code_font(cx))
+        // `1em`: the kit's own inline code is 0.875em.
+        .text_size(tk.text_px(font))
         .bg(tk.c(|t| t.hover))
         .px(tk.px(4.))
         .py(tk.px(1.))
@@ -705,7 +743,7 @@ pub fn view(
     links(TextView::markdown(id, source))
         .image_source(|_| crate::ui::preview::picture::refused())
         .style(text_style())
-        .inline_code_style(inline_code_style(cx))
+        .inline_code_style(inline_code_style(font, cx))
         .text_color(foreground(cx))
         .markdown_block_parser(|node, ctx| parse_block(node, ctx.source()))
         .markdown_block_renderer(HEADING, move |node, _, cx| {
@@ -713,9 +751,9 @@ pub fn view(
                 .map(|h| render_heading(h, font, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
-        .markdown_block_renderer(CODE, move |node, _, cx| {
+        .markdown_block_renderer(CODE, move |node, window, cx| {
             node.data::<CodeBlock>()
-                .map(|c| render_code(c, font, cx))
+                .map(|c| render_code(c, font, window, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
         .markdown_block_renderer(TABLE, move |node, _, cx| {
@@ -728,15 +766,22 @@ pub fn view(
                 .map(|t| render_tasks(t, font, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
-        // `blockquote { padding: 2px 12px; border-left: 3px solid
-        // var(--accent); color: var(--text-tertiary) }`.
+        // `blockquote { margin: 8px 0; padding: 2px 12px; border-left: 3px
+        // solid var(--accent); color: var(--text-tertiary) }`.
         .blockquote_style(
             StyleRefinement::default()
                 .border_l(tk.px(3.))
                 .border_color(tk.c(|t| t.accent))
                 .pl(tk.px(12.))
                 .pr(tk.px(12.))
-                .py(tk.px(2.))
+                // `margin: 8px 0` collapsing into the 6px block gap before
+                // it (the gap after is the next block's to widen).
+                .mt(tk.px(8.0 - BLOCK_GAP))
+                // `padding: 2px 12px`; its last paragraph keeps its 6px
+                // bottom margin inside the padding (only `p:first-child`
+                // drops a margin).
+                .pt(tk.px(2.))
+                .pb(tk.px(2.0 + BLOCK_GAP))
                 .text_color(tk.c(|t| t.text_tertiary)),
         )
 }
@@ -829,11 +874,14 @@ mod tests {
         assert_eq!(list.start, 1);
         let checked: Vec<_> = list.items.iter().map(|i| i.checked).collect();
         assert_eq!(checked, [Some(true), Some(false), None]);
-        assert_eq!(list.items[0].first.text, "done now");
-        assert!(list.items[0].first.runs[0].1.italic);
         assert_eq!(
-            list.items[2].rest.as_deref(),
-            Some("more text\n\n- nested"),
+            list.items[0].body.as_deref(),
+            Some("done *now*"),
+            "the first paragraph keeps its marks, after the box"
+        );
+        assert_eq!(
+            list.items[2].body.as_deref(),
+            Some("note\n\nmore text\n\n- nested"),
             "later blocks keep their Markdown, out-dented"
         );
     }
@@ -842,7 +890,7 @@ mod tests {
     /// markers on its items' later blocks, which re-rendered as a quote.
     #[test]
     fn a_quoted_task_items_later_blocks_lose_the_quote_markers() {
-        let src = "> - [ ] first\n>\n>   more text\n";
+        let src = "> - [ ] first\n>   wrapped\n>\n>   more text\n";
         let ast = mdast_of(src);
         let mut out = Vec::new();
         collect(&ast, src, &mut out);
@@ -850,7 +898,10 @@ mod tests {
             .iter()
             .find_map(|n| n.data::<TaskList>())
             .expect("the quoted task list");
-        assert_eq!(list.items[0].rest.as_deref(), Some("more text"));
+        assert_eq!(
+            list.items[0].body.as_deref(),
+            Some("first\nwrapped\n\nmore text")
+        );
     }
 
     #[test]

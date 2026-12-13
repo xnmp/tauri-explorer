@@ -579,20 +579,105 @@ fn caption(text: &str, tk: &Tokens) -> Div {
         .child(text.to_string().test_text(text.to_string()))
 }
 
+/// `.settings-field`: a 12px medium label in the secondary colour, 6px
+/// over its control (`settings-form.css`).
 fn labelled(label: &'static str, control: impl IntoElement, tk: &Tokens) -> Div {
     div()
         .w_full()
         .flex()
         .flex_col()
-        .gap(tk.px(4.))
+        .gap(tk.px(6.))
         .child(
             div()
-                .text_size(tk.text_px(13.))
+                .text_size(tk.text_px(12.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(tk.c(|t| t.text_primary))
+                .text_color(tk.c(|t| t.text_secondary))
                 .child(label.test_text(label)),
         )
         .child(control)
+}
+
+/// `.settings-group > legend`: 11px semibold uppercase at 0.04em.
+const LEGEND_SIZE: f32 = 11.0;
+
+/// `.settings-group`, a `fieldset` (`settings-form.css`): a 1px divider
+/// card on the tertiary control fill, `--radius-md`, `14px 16px 16px`
+/// padding and 14px between fields, its `legend` notched into the top
+/// border 10px in (`padding: 0 6px; margin-left: -6px` after the 16px
+/// padding). The border runs through the legend's middle; the legend's
+/// backing is what each half sits on (the dialog above the border, the
+/// card below), so the notch hides the line and nothing else.
+fn fieldset(
+    id: &'static str,
+    legend: &'static str,
+    fields: Vec<AnyElement>,
+    tk: &Tokens,
+) -> impl IntoElement {
+    let half = tk.px(LEGEND_SIZE * 1.21 / 2.0);
+    let card = tk.c(|t| t.control_fill_tertiary.over(t.background));
+    let text = legend.to_uppercase();
+    div()
+        .id(id)
+        .test_support()
+        .relative()
+        .w_full()
+        .pt(half)
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(tk.px(14.))
+                .px(tk.px(16.))
+                .pb(tk.px(16.))
+                .pt(half + tk.px(14.))
+                .bg(card)
+                .border_1()
+                .border_color(tk.c(|t| t.divider))
+                // `--radius-md` (`+page.svelte`).
+                .rounded(tk.px(12.))
+                .children(fields),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-legend")))
+                .test_support()
+                .absolute()
+                .top_0()
+                .left(tk.px(10.))
+                .h(half * 2.)
+                .px(tk.px(6.))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(half)
+                        .bg(tk.c(|t| t.background)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(half)
+                        .bg(card),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .text_size(tk.text_px(LEGEND_SIZE))
+                        .line_height(half * 2.)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tk.c(|t| t.text_secondary))
+                        .letter_spacing(tk.tracking(0.04, LEGEND_SIZE))
+                        .child(text.clone().test_text(text)),
+                ),
+        )
 }
 
 impl Render for LanguageModelsView {
@@ -735,61 +820,52 @@ impl Render for LanguageModelsView {
         if let Some(p) = &selected {
             let id = p.id.clone();
             let transport_id = id.clone();
-            body.push(
+            // `TextProfileEditor.svelte`'s "Connection details" fieldset:
+            // Name, Protocol, Model ID, the transport's own fields, Timeout.
+            let field = |f: Field, this: &Self| {
                 labelled(
-                    "Protocol",
-                    choices(
-                        "lm-protocol",
-                        Transport::ALL
-                            .into_iter()
-                            .map(|t| (t.label().to_string(), t == p.transport))
-                            .collect(),
-                        self.open_choice == Some("lm-protocol"),
-                        &tk,
-                        window,
-                        cx,
-                        move |this, ix, w, cx| {
-                            let id = transport_id.clone();
-                            this.edit(|d| d.edit(&id, Edit::Transport(Transport::ALL[ix])), cx);
-                            this.sync_inputs(w, cx);
-                        },
+                    f.label(),
+                    div().id(f.id()).test_support().w_full().child(
+                        TextField::new(
+                            SharedString::from(format!("{}-input", f.id())),
+                            FieldClass::Settings,
+                            this.input(f),
+                        )
+                        .w_full(),
                     ),
                     &tk,
                 )
-                .into_any_element(),
-            );
-            let shown: Vec<Field> = if p.transport.is_http() {
-                let mut f = vec![Field::Name, Field::Model, Field::Root];
-                if p.source == Source::Environment {
-                    f.push(Field::Env);
-                }
-                f.push(Field::Timeout);
-                f
-            } else {
-                vec![Field::Name, Field::Model, Field::Path, Field::Timeout]
+                .into_any_element()
             };
-            for field in shown {
-                let input = self.input(field).clone();
-                body.push(
-                    labelled(
-                        field.label(),
-                        div().id(field.id()).test_support().w_full().child(
-                            TextField::new(
-                                SharedString::from(format!("{}-input", field.id())),
-                                FieldClass::Settings,
-                                &input,
-                            )
-                            .w_full(),
-                        ),
-                        &tk,
-                    )
-                    .into_any_element(),
-                );
-            }
+            let mut fields: Vec<AnyElement> = vec![field(Field::Name, self)];
+            let protocol = labelled(
+                "Protocol",
+                choices(
+                    "lm-protocol",
+                    Transport::ALL
+                        .into_iter()
+                        .map(|t| (t.label().to_string(), t == p.transport))
+                        .collect(),
+                    self.open_choice == Some("lm-protocol"),
+                    &tk,
+                    window,
+                    cx,
+                    move |this, ix, w, cx| {
+                        let id = transport_id.clone();
+                        this.edit(|d| d.edit(&id, Edit::Transport(Transport::ALL[ix])), cx);
+                        this.sync_inputs(w, cx);
+                    },
+                ),
+                &tk,
+            )
+            .into_any_element();
+            fields.push(protocol);
+            fields.push(field(Field::Model, self));
             if p.transport.is_http() {
+                fields.push(field(Field::Root, self));
                 let allow = p.allow_http;
                 let allow_id = id.clone();
-                body.push(
+                fields.push(
                     div()
                         .flex()
                         .items_center()
@@ -811,7 +887,7 @@ impl Render for LanguageModelsView {
                 }
                 let source_id = id.clone();
                 let picks = sources.clone();
-                body.push(
+                fields.push(
                     labelled(
                         "Credential source",
                         choices(
@@ -834,45 +910,46 @@ impl Render for LanguageModelsView {
                     )
                     .into_any_element(),
                 );
-                body.push(
+                if p.source == Source::Environment {
+                    fields.push(field(Field::Env, self));
+                }
+            } else {
+                fields.push(field(Field::Path, self));
+            }
+            fields.push(field(Field::Timeout, self));
+            body.push(
+                fieldset("lm-connection", "Connection details", fields, &tk).into_any_element(),
+            );
+            if p.transport.is_http() {
+                // `LanguageModelsSettings.svelte`'s "API key" fieldset.
+                let key = vec![
+                    caption(&tc::credential_status(p), &tk).into_any_element(),
+                    labelled(
+                        "Replacement API key",
+                        div().w_full().child(
+                            TextField::new("lm-key-input", FieldClass::Settings, &self.key)
+                                .w_full(),
+                        ),
+                        &tk,
+                    )
+                    .into_any_element(),
                     div()
-                        .id("lm-key")
-                        .test_support()
-                        .w_full()
                         .flex()
-                        .flex_col()
-                        .gap(tk.px(6.))
-                        .child(caption(&tc::credential_status(p), &tk))
-                        .child(labelled(
-                            "Replacement API key",
-                            div().w_full().child(
-                                TextField::new("lm-key-input", FieldClass::Settings, &self.key)
-                                    .w_full(),
-                            ),
-                            &tk,
-                        ))
+                        .gap(tk.px(8.))
                         .child(
-                            div()
-                                .flex()
-                                .gap(tk.px(8.))
-                                .child(
-                                    text_button("lm-replace-key", "Replace API key", &tk)
-                                        .test_support()
-                                        .on_click(
-                                            cx.listener(|this, _, w, cx| this.replace_key(w, cx)),
-                                        ),
-                                )
-                                .child(
-                                    text_button("lm-clear-key", "Clear credential", &tk)
-                                        .test_support()
-                                        .text_color(tk.c(|t| t.critical))
-                                        .on_click(
-                                            cx.listener(|this, _, w, cx| this.clear_key(w, cx)),
-                                        ),
-                                ),
+                            text_button("lm-replace-key", "Replace API key", &tk)
+                                .test_support()
+                                .on_click(cx.listener(|this, _, w, cx| this.replace_key(w, cx))),
+                        )
+                        .child(
+                            text_button("lm-clear-key", "Clear credential", &tk)
+                                .test_support()
+                                .text_color(tk.c(|t| t.critical))
+                                .on_click(cx.listener(|this, _, w, cx| this.clear_key(w, cx))),
                         )
                         .into_any_element(),
-                );
+                ];
+                body.push(fieldset("lm-key", "API key", key, &tk).into_any_element());
             }
         }
         body.push(caption(tc::CHECK_HELP, &tk).into_any_element());

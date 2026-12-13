@@ -49,6 +49,10 @@ pub enum Field {
     /// `InlineNewFolder.svelte` `.new-folder-input`: shown only while
     /// naming, so accent-edged at rest.
     NewFolder,
+    /// `.new-folder-input.tile-new-folder-input`: in the create tile's
+    /// flex column `flex: 1` (a 0% basis on a `fit-content` column)
+    /// overrides `height: 24px`, so it is one line and its edges tall.
+    NewFolderTile,
     /// `window-tab-bar.css` `.tab-rename-input`.
     TabRename,
     /// `SettingsDialog.svelte` `.settings-search` (the Settings filter).
@@ -275,6 +279,10 @@ impl Field {
                 focus: Focus::None,
                 invalid: |_| NEW_FOLDER_ERROR,
                 ..base
+            },
+            Field::NewFolderTile => Look {
+                height: None,
+                ..Field::NewFolder.look()
             },
             // `padding: 2px 6px; border: 1px solid var(--accent);
             // border-radius: 4px`, 12px, `outline: none`

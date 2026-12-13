@@ -231,22 +231,13 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
         }
         b
     };
-    let failed_tint = !dialog && r.icon == RowIcon::Failed;
     div()
         .id(("job-row", ix))
         .test_support()
-        .when(!failed_tint, |d| d.w_full())
+        .w_full()
         .flex()
         .items_start()
         .gap(tk.px(if dialog { 8. } else { 12. }))
-        // `.operation-item.error`, its tint outset so nothing moves.
-        .when(failed_tint, |d| {
-            let out = tk.px(6.);
-            d.m(-out)
-                .p(out)
-                .rounded(tk.px(8.))
-                .bg(hsla(Rgba::with_alpha(0xdc3545, 0.05)))
-        })
         .child(
             div()
                 .id(("job-row-mark", ix))

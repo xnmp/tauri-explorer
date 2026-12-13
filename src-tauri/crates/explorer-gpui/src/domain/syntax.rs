@@ -73,12 +73,24 @@ impl TokenKind {
     }
 }
 
-/// The hljs class for the innermost scope that names one.
-fn classify(stack: &[Scope]) -> TokenKind {
+/// The hljs class for the innermost scope that names one, over `text`.
+/// highlight.js's grammars class no symbolic operator (`=`, `+`, `=>`) and
+/// no placeholder inside a string (`"{x}"` is all string), and call a
+/// macro (`println!`) a built-in; a word operator (`and`, `in`) is a
+/// keyword.
+fn classify(stack: &[Scope], text: &str) -> TokenKind {
     for scope in stack.iter().rev() {
         let s = scope.build_string();
         let has = |prefix: &str| s == prefix || s.starts_with(&format!("{prefix}."));
-        let kind = if has("comment") {
+        let kind = if has("constant.other.placeholder") {
+            continue;
+        } else if has("keyword.operator") {
+            if text.trim().chars().all(char::is_alphabetic) && !text.trim().is_empty() {
+                TokenKind::Keyword
+            } else {
+                TokenKind::Plain
+            }
+        } else if has("comment") {
             TokenKind::Comment
         } else if has("string") {
             TokenKind::String
@@ -88,7 +100,6 @@ fn classify(stack: &[Scope]) -> TokenKind {
             || has("constant.language")
             || has("constant.character")
             || has("constant.other")
-            || has("keyword.operator")
             || has("entity.other.attribute-name")
             || has("variable.other.constant")
         {
@@ -102,6 +113,7 @@ fn classify(stack: &[Scope]) -> TokenKind {
         } else if has("entity.name") || has("entity.other.inherited-class") {
             TokenKind::Title
         } else if has("support.function")
+            || has("support.macro")
             || has("support.type")
             || has("support.class")
             || has("support.constant")
@@ -224,13 +236,13 @@ pub fn highlight(code: &str, lang: Option<&str>) -> Option<Vec<LineTokens>> {
         let mut at = 0;
         for (offset, op) in ops {
             let offset = offset.min(line.len());
-            push(at..offset, classify(stack.as_slice()));
+            push(at..offset, classify(stack.as_slice(), &line[at..offset]));
             at = offset;
             if stack.apply(&op).is_err() {
                 return None;
             }
         }
-        push(at..line.len(), classify(stack.as_slice()));
+        push(at..line.len(), classify(stack.as_slice(), &line[at..]));
         out.push(tokens);
     }
     Some(out)
@@ -269,6 +281,23 @@ mod tests {
         assert_eq!(kind(&tokens, "// hi"), TokenKind::Comment);
         assert_eq!(kind(&tokens, "\"x\""), TokenKind::String);
         assert_eq!(kind(&tokens, "42"), TokenKind::Literal);
+    }
+
+    /// PIX-2(f), preview-markdown of parity run 2026-12-13-143452: the
+    /// WebView draws `=` and the `{greeting}` placeholder unclassed (the
+    /// base colour and the string's), `println!` as a built-in (orange).
+    #[test]
+    fn rust_operators_placeholders_and_macros_take_the_webviews_classes() {
+        let tokens = kinds_of(
+            "let greeting = \"hello\";\nprintln!(\"{greeting}\");\nlet b = x + 1;",
+            "rust",
+        );
+        assert_eq!(kind(&tokens, "="), TokenKind::Plain, "{tokens:?}");
+        assert_eq!(kind(&tokens, "+"), TokenKind::Plain);
+        assert_eq!(kind(&tokens, "{greeting}"), TokenKind::String);
+        assert_eq!(kind(&tokens, "println!"), TokenKind::BuiltIn);
+        let py = kinds_of("x = a and not b", "python");
+        assert_eq!(kind(&py, "and"), TokenKind::Keyword, "{py:?}");
     }
 
     #[test]

@@ -554,6 +554,100 @@ fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext
     assert!(!shown(cx, &fx, "jobs-panel"), "dismissed");
 }
 
+/// PIX-2(r) (`ProgressDialog.svelte` `.dialog-header`, `.operation-item`):
+/// the title and Cancel All sit in a header bar on the secondary card fill,
+/// 12px above and below and 16px in, over a divider; each row is padded
+/// 12px by 16px, so the panel is the WebView's height, not 24px shorter.
+#[gpui_kit::test]
+fn the_file_operations_panel_has_a_header_bar_and_padded_rows(cx: &mut TestAppContext) {
+    use common::paint::{painted_quads, same, top_paint, Paint};
+    let fx = fixture(cx);
+    paused_copy(cx, &fx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    settle(cx, &fx);
+    let b = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
+        bounds_of(cx, &fx, id.clone()).unwrap_or_else(|| panic!("{id:?} drawn"))
+    };
+    let panel = b(cx, "jobs-panel".into());
+    let header = b(cx, "jobs-panel-header".into());
+    let heading = b(cx, "jobs-panel-heading".into());
+    let all = b(cx, "jobs-cancel-all".into());
+    let mark = b(cx, ("job-row-mark", 0usize).into());
+    let row = b(cx, ("job-row", 0usize).into());
+    // Inside the panel's 1px border.
+    assert_eq!(
+        header.top() - panel.top(),
+        px(1.),
+        "{header:?} in {panel:?}"
+    );
+    assert_eq!(heading.left() - panel.left(), px(17.), "{heading:?}");
+    assert_eq!(panel.right() - all.right(), px(17.), "{all:?}");
+    assert_eq!(all.top() - header.top(), px(12.), "{all:?} in {header:?}");
+    // 12px under the button, then the 1px divider.
+    assert_eq!(
+        header.bottom() - all.bottom(),
+        px(13.),
+        "{all:?} in {header:?}"
+    );
+    assert_eq!(mark.left() - panel.left(), px(17.), "{mark:?}");
+    assert_eq!(
+        mark.top() - header.bottom(),
+        px(12.),
+        "{mark:?} under {header:?}"
+    );
+    assert_eq!(
+        panel.bottom() - row.bottom(),
+        px(13.),
+        "{row:?} in {panel:?}"
+    );
+
+    let t = cx.read(|cx| ui::theme::Tokens::get(cx).t);
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let paint = |x: gpui_kit::Pixels, y: gpui_kit::Pixels| match top_paint(
+        &quads,
+        scale,
+        gpui_kit::point(f32::from(x), f32::from(y)),
+    ) {
+        Some(Paint::Solid(c)) => c,
+        other => panic!("{other:?} at {x:?},{y:?}"),
+    };
+    let between = (heading.right() + all.left()) / 2.;
+    let fill = paint(between, header.center().y);
+    let under = paint(between, mark.top());
+    assert!(
+        !same(fill, under),
+        "the header bar is tinted: {fill:?} over {under:?}"
+    );
+    assert!(
+        same(
+            paint(between, header.bottom() - px(0.5)),
+            ui::theme::hsla(t.divider)
+        ),
+        "a divider closes the header"
+    );
+    use common::layout::{self, Axis, Rect, Role};
+    let surface = cx
+        .update_window(fx.handle, |_, w, _| {
+            layout::collect(
+                w,
+                "jobs-panel",
+                &["jobs-panel"],
+                Rect::of(panel),
+                Axis::Y,
+                |id| {
+                    let row = id
+                        .strip_prefix("job-row-")
+                        .is_some_and(|n| n.parse::<usize>().is_ok());
+                    (row || id == "jobs-panel-header").then_some(Role::Item)
+                },
+            )
+        })
+        .unwrap();
+    assert_eq!(surface.nodes.len(), 2, "the header and one row");
+    layout::assert_clean(&surface, "File Operations panel");
+}
+
 /// PIX-2(r) (`ProgressDialog.svelte:86-95`): while a file operation runs
 /// the header offers "Cancel All", which stops every running one; it goes
 /// once nothing runs.

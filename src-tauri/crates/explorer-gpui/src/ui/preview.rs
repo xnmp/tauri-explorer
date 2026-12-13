@@ -1100,7 +1100,7 @@ impl PreviewView {
             .map(|d| self.text_overflow(d))
             .track_scroll(&self.text_scroll)
             .map(|d| Self::text_padding(d, gutter, tk))
-            .font_family(crate::ui::theme::mono_font(cx))
+            .font_family(crate::ui::theme::preview_code_font(cx))
             .text_size(tk.text_px(font))
             .line_height(line_h)
             .text_color(color)

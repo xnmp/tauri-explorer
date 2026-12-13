@@ -210,12 +210,16 @@ impl Render for SliderState {
         let track = canvas(
             |_, _, _| {},
             move |b, _, window, _| {
-                let inset = thumb / 2.0;
+                // WebKit's track spans the whole range (PIX-2 q); the fill
+                // runs to the thumb's centre, which travels a range one
+                // thumb shorter.
                 let y = b.origin.y + (b.size.height - thick) / 2.0;
-                let left = b.origin.x + inset;
-                let len = (b.size.width - inset * 2.0).max(px(0.));
-                let rail_box = Bounds::new(point(left, y), size(len, thick));
-                let fill_box = Bounds::new(point(left, y), size(len * fraction, thick));
+                let travel = (b.size.width - thumb).max(px(0.));
+                let rail_box = Bounds::new(point(b.origin.x, y), size(b.size.width, thick));
+                let fill_box = Bounds::new(
+                    point(b.origin.x, y),
+                    size(thumb / 2.0 + travel * fraction, thick),
+                );
                 window.paint_quad(gpui_kit::fill(rail_box, rail).corner_radii(thick / 2.0));
                 window.paint_quad(gpui_kit::fill(fill_box, fill).corner_radii(thick / 2.0));
             },

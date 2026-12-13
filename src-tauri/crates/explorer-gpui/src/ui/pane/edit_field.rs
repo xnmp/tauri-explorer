@@ -189,7 +189,12 @@ impl EditField {
             // `.new-folder-input` (`InlineNewFolder.svelte:253-276`): the
             // shared field frame, accent-edged, red on an invalid name.
             (EditField::Line(e), FieldLook::Framed { invalid, centred }) => {
-                TextField::new("new-folder-input", Field::NewFolder, e)
+                let class = if centred {
+                    Field::NewFolderTile
+                } else {
+                    Field::NewFolder
+                };
+                TextField::new("new-folder-input", class, e)
                     .invalid(invalid)
                     .centred(centred)
                     .w_full()

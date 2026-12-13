@@ -2933,6 +2933,44 @@ fn palette_box_rows_and_backdrop_match_the_webview_geometry(cx: &mut TestAppCont
     }
 }
 
+/// PX-H11 (`FilesSidebarView.svelte:646-670`): a `.nav-item` is
+/// `min-height: 34px` (its 7px padding and line fit inside) in a list with
+/// `gap: 1px`, so rows step 35px at any zoom, 52.5 at 150% and 49 at 140%,
+/// where WebKit lays them out unrounded. The parity run of 2026-12-10 (`preview-bottom-zoom150`) found
+/// the shell's rows about 1px a row lower at 150%.
+#[gpui_kit::test]
+fn sidebar_rows_step_35px_at_fractional_zooms(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for zoom in [100f32, 140., 150.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        settle(cx, &fx);
+        let rows: Vec<_> = (0..)
+            .map_while(|i| {
+                with_window(cx, &fx, |w, _| {
+                    w.try_find(format!("side-Bookmarks-{i}"))
+                        .map(|e| e.bounds())
+                })
+            })
+            .collect();
+        assert!(rows.len() >= 4, "{zoom}%: {} rows", rows.len());
+        let n = rows.len() - 1;
+        let pitch = f32::from(rows[n].top() - rows[0].top()) / n as f32;
+        assert!(
+            (pitch - 35. * zoom / 100.).abs() <= 0.5 / n as f32 + 0.01,
+            "{zoom}%: rows step {pitch}px over {n}, CSS 35px a row"
+        );
+        with_window(cx, &fx, |w, _| {
+            use common::layout::{self, Axis, Rect, Role};
+            let sidebar = Rect::of(w.find("sidebar").bounds());
+            let surface = layout::collect(w, "sidebar", &["sidebar"], sidebar, Axis::Y, |id| {
+                (id.starts_with("side-Bookmarks-") || id.starts_with("side-Recent-"))
+                    .then_some(Role::Item)
+            });
+            layout::assert_clean(&surface, &format!("sidebar at {zoom}%"));
+        });
+    }
+}
+
 #[gpui_kit::test]
 fn sidebar_rows_span_it_and_sections_collapse(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -6102,6 +6140,44 @@ fn set_drives(cx: &mut TestAppContext, drives: Vec<explorer_platform::files::dri
         cx.global_mut::<AppState>().drives = drives;
         cx.refresh_windows();
     });
+}
+
+/// PX-H9 (`FilesSidebarView.svelte:703-716`): `.drive-name` is `flex: 1;
+/// min-width: 0` with an ellipsis and `.drive-detail` `flex-shrink: 0`, so
+/// a long drive name gives way to "Not mounted", which stays whole inside
+/// the row (parity run 2026-12-09-222847: the WebView's "PROMETHE…").
+#[gpui_kit::test]
+fn a_long_drive_name_gives_way_to_its_not_mounted_label(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let name = "PROMETHEUS EXTERNAL BACKUP VOLUME 2026";
+    let mut drive = removable(None);
+    drive.name = name.into();
+    set_drives(cx, vec![drive]);
+    settle(cx, &fx);
+    let sidebar = find_bounds(cx, &fx, "sidebar");
+    let painted = |cx: &mut TestAppContext, text: &str| {
+        with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.visible() && t.text() == text)
+                .map(|t| t.bounds())
+        })
+        .unwrap_or_else(|| panic!("{text:?} painted"))
+    };
+    let (label, detail) = (painted(cx, name), painted(cx, "Not mounted"));
+    let row = with_window(cx, &fx, |w, _| {
+        w.try_find("side-Drives-0")
+            .or_else(|| w.try_find("side-Removable-0"))
+            .map(|e| e.bounds())
+    });
+    assert!(
+        detail.right() <= sidebar.right() - px(4.) + px(0.5),
+        "the label stays inside the sidebar: {detail:?} in {sidebar:?} (row {row:?})"
+    );
+    assert!(
+        label.right() <= detail.left() + px(0.5),
+        "the name ends before the label: {label:?} / {detail:?}"
+    );
 }
 
 /// `windows-fixes.spec.ts` "Removable drive removed": ejecting the drive a

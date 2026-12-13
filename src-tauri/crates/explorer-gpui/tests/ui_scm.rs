@@ -951,6 +951,47 @@ fn the_filter_field_types_12px_on_its_normal_line(cx: &mut TestAppContext) {
     }
 }
 
+/// PX-H5, PX-H15, `.scm-filter` (`ScmSidebarView.svelte:448-483`): the
+/// text starts after the 1px edge, 8px padding, 12px icon and 6px gap
+/// (27px; `.scm-filter-input { padding: 2px 0 }` adds none sideways), and
+/// the box takes `--radius-sm` (8px, `+page.svelte:399`). The shell's
+/// input stacked the kit's own side padding on the box's (the placeholder
+/// 7px right of the WebView's at 140%, run 2026-12-13-143452 `scm`) and
+/// rounded the box 4px where the WebView's reads as a pill (`scm-setting`).
+#[gpui_kit::test]
+fn the_filter_field_starts_its_text_after_the_icon_in_a_radius_sm_box(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let z = zoom as f32 / 100.;
+        let field = bounds_of(cx, &fx, "scm-filter").expect("filter");
+        let text = panel(cx, &fx)
+            .read_with(cx, |p, cx| p.filter_input().read(cx).text_bounds())
+            .expect("the filter is laid out");
+        let inset = f32::from(text.left() - field.left()) / z;
+        assert!(
+            (inset - 27.).abs() <= 0.75,
+            "{zoom}%: the text starts {inset} design px into the box, CSS 27"
+        );
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let edge = quads
+            .iter()
+            .find(|q| {
+                let b = common::paint::f32_bounds(field);
+                (q.bounds.origin.x.0 / scale - b.origin.x).abs() < 0.5
+                    && (q.bounds.origin.y.0 / scale - b.origin.y).abs() < 0.5
+                    && (q.bounds.size.width.0 / scale - b.size.width).abs() < 0.5
+                    && !q.border_color.is_transparent()
+            })
+            .expect("the filter's box is painted");
+        let radius = edge.corner_radii.top_left.0 / scale / z;
+        assert!(
+            (radius - 8.).abs() <= 0.25,
+            "{zoom}%: corners {radius} design px, CSS --radius-sm 8"
+        );
+    }
+}
+
 /// `PX3-N7` windowing: 2000 untracked files build only the rows the list
 /// shows and the overscan, at the top and wheeled to the middle, those
 /// rows cover the view, and they keep WebKit's pitch with no drift. A

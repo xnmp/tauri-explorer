@@ -748,6 +748,41 @@ fn the_details_header_is_opaque_over_scrolled_rows(cx: &mut TestAppContext) {
     }
 }
 
+/// PX-H10: the rows' `.virtual-viewport` has no padding (`VirtualList.svelte`;
+/// `DetailsView.svelte` passes no `viewportPadding`), so the first row starts
+/// on the header's bottom edge and the last, scrolled to the end, ends on the
+/// list's. The shell padded the rows 4px (parity run 2026-12-13-143452,
+/// main-details at 140%: the first row's text at y138 against the WebView's
+/// y132, the header in place).
+#[gpui_kit::test]
+fn the_first_row_starts_on_the_headers_bottom_edge(cx: &mut TestAppContext) {
+    for zoom in [100., 140.] {
+        let fx = fixture(cx, |s| s.zoom_level = zoom);
+        let header = find(cx, &fx, "details-header").expect("the header");
+        let first = find(cx, &fx, entry(&fx, "docs")).expect("the first row");
+        assert!(
+            (first.top() - header.bottom()).abs() <= px(0.5),
+            "{zoom}%: the first row {first:?} under the header {header:?}"
+        );
+        keys(cx, &fx, "down");
+        keys(cx, &fx, "ctrl-end");
+        let last = find(cx, &fx, entry(&fx, "z299.txt")).expect("the last row");
+        let port = find(cx, &fx, "details-rows-port").expect("the rows' port");
+        assert!(
+            (last.bottom() - port.bottom()).abs() <= px(0.5),
+            "{zoom}%: the last row {last:?} ends on the list's edge {port:?}"
+        );
+        let pane = cx.update(|cx| fx.ws.read(cx).active_pane());
+        cx.update_window(fx.handle, |_, w, cx| {
+            common::layout::assert_clean(
+                &common::layout::pane_surface(w, pane.read(cx), cx),
+                &format!("Details at {zoom}%"),
+            )
+        })
+        .unwrap();
+    }
+}
+
 /// Polish #35: with the grid wider than the pane, the horizontal bar takes
 /// its own gutter, so the last row, scrolled fully into view, ends above
 /// the bar instead of half under it, at each zoom.

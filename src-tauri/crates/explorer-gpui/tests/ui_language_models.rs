@@ -305,6 +305,63 @@ fn the_form_fits_a_narrow_window(cx: &mut TestAppContext) {
     }
 }
 
+/// TEXT-O5 (4) (`LanguageModelsSettings.svelte:17-20,67`): the form sits in
+/// the section's column with no inset of its own (`.settings-form`), its
+/// `<h4>` 14px at 600, so heading, help and controls start under the
+/// section's "AI" title and end at its right edge. Run 2026-12-13-143452
+/// (`settings`, 140%): the shell's "Language models" 177px wide at x46
+/// against the WebView's 163px at x30, its controls 16px in from each side.
+#[gpui_kit::test]
+fn the_language_models_form_spans_its_section_with_a_14px_heading(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::app_state::AppState;
+    use gpui_kit::{px, ElementId, SharedString};
+    let (fx, _lm) = settings(cx);
+    for zoom in [100f32, 140.] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = zoom as f64));
+        fx.settle(cx);
+        let section = ElementId::from(SharedString::from("settings-section-ai"));
+        let texts = fx.with_window(cx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.path().contains(&section))
+                .collect::<Vec<_>>()
+        });
+        let text = |want: &str| {
+            texts
+                .iter()
+                .find(|t| t.text() == want)
+                .unwrap_or_else(|| panic!("{want:?} painted"))
+                .clone()
+        };
+        let (title, heading) = (text("AI"), text("Language models"));
+        assert!(
+            (f32::from(heading.font_size()) - 14. * zoom / 100.).abs() <= 0.01,
+            "{zoom}%: the heading at {:?}, CSS 14px",
+            heading.font_size()
+        );
+        assert_eq!(heading.font_weight(), gpui_kit::FontWeight::SEMIBOLD);
+        let form = fx.with_window(cx, |w, _| w.find("language-models").bounds());
+        let column = fx.with_window(cx, |w, _| w.find(section.clone()).bounds());
+        for (what, left) in [
+            ("heading", heading.bounds().left()),
+            ("help", text(tc::HELP).bounds().left()),
+            ("form", form.left()),
+        ] {
+            assert!(
+                (left - title.bounds().left()).abs() <= px(0.5),
+                "{zoom}%: the {what} starts at {left:?}, the title at {:?}",
+                title.bounds().left()
+            );
+        }
+        assert!(
+            (form.right() - column.right()).abs() <= px(0.5),
+            "{zoom}%: the form ends at {:?}, its section at {:?}",
+            form.right(),
+            column.right()
+        );
+    }
+}
+
 /// `TextProfileEditor.svelte`'s "Connection details" `fieldset`
 /// (`settings-form.css`): Name, Protocol, Model ID, then Timeout last, in
 /// a 1px divider card whose uppercase legend is notched into the top

@@ -94,12 +94,14 @@ pub(crate) fn close_button(
         .child(Icon::new(IconName::X).with_size(tk.px(16.)))
 }
 
-/// `.section-title` / `.category-title` style heading text.
+/// A dialog's 18px `<h2>`, bold as the UA's `h2` rule leaves it where the
+/// dialog sets only its size (`KeybindingsDialog.svelte:46`,
+/// `PluginsDialog.svelte:48`; TEXT-O4).
 pub(crate) fn dialog_title(title: &'static str, tk: &Tokens) -> Div {
     div()
         .flex_none()
         .text_size(tk.text_px(18.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .font_weight(FontWeight::BOLD)
         .text_color(tk.c(|t| t.text_primary))
         .child(title.test_text(title))
 }
@@ -988,20 +990,19 @@ impl SettingsView {
     ) -> AnyElement {
         let title = section.label();
         let body: Vec<AnyElement> = if section == Section::Ai {
-            // `LanguageModelsSettings.svelte`: the heading, its help, then
-            // the editor over the host text service.
+            // `LanguageModelsSettings.svelte`: the heading (`h4`: 14px at
+            // 600), its help, then the editor over the host text service,
+            // in the section's column with no inset (TEXT-O5).
             let help = crate::domain::text_connections::HELP;
             vec![
                 div()
-                    .px(tk.px(12.))
                     .pt(tk.px(4.))
-                    .text_size(tk.text_px(15.))
+                    .text_size(tk.text_px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk.c(|t| t.text_primary))
                     .child("Language models".test_text("Language models"))
                     .into_any_element(),
                 div()
-                    .px(tk.px(12.))
                     .pt(tk.px(4.))
                     .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.text_tertiary))
@@ -1469,7 +1470,8 @@ impl Render for SettingsView {
                         .py(tk.px(16.))
                         .border_b_1()
                         .border_color(tk.c(|t| t.divider.over(t.background)))
-                        .child(dialog_title("Settings", &tk))
+                        // `.dialog-header h2 { font-weight: 600 }`.
+                        .child(dialog_title("Settings", &tk).font_weight(FontWeight::SEMIBOLD))
                         .child(
                             TextField::new("settings-filter", Field::SettingsSearch, &self.search)
                                 .flex_1()

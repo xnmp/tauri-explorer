@@ -144,11 +144,21 @@ pub struct TextSnapshot {
     visible: bool,
     alternative: bool,
     color: gpui::Hsla,
+    font_size: Pixels,
+    font_weight: gpui::FontWeight,
 }
 impl TextSnapshot {
     /// The text colour in force where it was painted (explorer-gpui patch).
     pub fn color(&self) -> gpui::Hsla {
         self.color
+    }
+    /// The type size in force where it was painted (explorer-gpui patch).
+    pub fn font_size(&self) -> Pixels {
+        self.font_size
+    }
+    /// The font weight in force where it was painted (explorer-gpui patch).
+    pub fn font_weight(&self) -> gpui::FontWeight {
+        self.font_weight
     }
     /// The GPUI path of the identified elements that contain the text.
     pub fn path(&self) -> &[ElementId] {
@@ -273,13 +283,16 @@ pub(crate) fn record_text(
     let clipped = bounds
         .intersect(&window.content_mask().bounds)
         .intersect(&Bounds::new(Default::default(), window.viewport_size()));
+    let style = window.text_style();
     let text = TextSnapshot {
         path,
         text,
         bounds,
         visible: clipped.size.width > px(0.) && clipped.size.height > px(0.),
         alternative,
-        color: window.text_style().color,
+        color: style.color,
+        font_size: style.font_size.to_pixels(window.rem_size()),
+        font_weight: style.font_weight,
     };
     TEXTS.with(|texts| {
         texts

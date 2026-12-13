@@ -1261,7 +1261,8 @@ impl Render for ReportView {
                             div()
                                 .text_size(tk.text_px(18.))
                                 .line_height(tk.px(18. * LINE))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                // The UA's `h2` weight (TEXT-O4).
+                                .font_weight(FontWeight::BOLD)
                                 .child("Report Issue".test_text("Report Issue")),
                         )
                         .child(

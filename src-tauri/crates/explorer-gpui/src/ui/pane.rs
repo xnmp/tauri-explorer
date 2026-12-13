@@ -5047,7 +5047,7 @@ impl PaneView {
         let (v_gutter, h_gutter) = crate::ui::scrollbar::gutters(
             (
                 self.details_width(cx) * tk.scale,
-                count as f32 * self.state.row_metrics.details_row * tk.scale + 4.0 * tk.scale,
+                count as f32 * self.state.row_metrics.details_row * tk.scale,
             ),
             (f32::from(area.width), f32::from(area.height - header_h)),
             tk.t.scrollbar().gutter * tk.scale,
@@ -5128,8 +5128,7 @@ impl PaneView {
                                     }),
                                 ))
                                 .track_scroll(&self.rows_scroll)
-                                .size_full()
-                                .pt(tk.px(4.)),
+                                .size_full(),
                             ),
                     ),
             )

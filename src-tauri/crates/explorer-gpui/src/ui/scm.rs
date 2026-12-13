@@ -2023,7 +2023,8 @@ impl Render for ScmPanel {
         let clean = empty == git::ScmEmpty::Clean;
         let filter = git::show_scm_filter(pending, &self.state.filter).then(|| {
             // `.scm-filter`: a 26px field on the secondary control fill with
-            // a divider outline, its search icon and 12px text.
+            // a divider outline and `--radius-sm` corners, its search icon
+            // and 12px text.
             div()
                 .id("scm-filter")
                 .test_support()
@@ -2035,7 +2036,7 @@ impl Render for ScmPanel {
                 .flex()
                 .items_center()
                 .gap(tk.px(6.))
-                .rounded(tk.px(4.))
+                .rounded(tk.px(crate::ui::modal::RADIUS_SM))
                 .border_1()
                 .border_color(tk.c(|t| t.divider))
                 .bg(tk.c(|t| t.control_fill_secondary))
@@ -2051,11 +2052,13 @@ impl Render for ScmPanel {
                         .flex_1()
                         .min_w_0()
                         // `.scm-filter-input`: 12px on a `normal` line,
-                        // the type at its exact zoomed size (`PX3-N7`).
+                        // the type at its exact zoomed size (`PX3-N7`), no
+                        // side padding of its own (PX-H15).
                         .child(
                             Input::new(&self.filter)
                                 .appearance(false)
                                 .small()
+                                .px(px(0.))
                                 .text_size(px(12. * tk.scale))
                                 .line_height(relative(NORMAL_LINE)),
                         ),

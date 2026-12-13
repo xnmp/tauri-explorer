@@ -11,6 +11,7 @@ pub mod graph;
 pub mod layout;
 pub mod paint;
 pub mod sandbox;
+pub mod textarea;
 
 use std::time::Duration;
 

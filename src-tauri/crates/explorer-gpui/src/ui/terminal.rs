@@ -377,7 +377,8 @@ impl TerminalPanel {
             keybindings::bindings(overrides)
                 .into_iter()
                 .filter(|(bound, _)| *bound == id)
-                .filter_map(|(_, keys)| keybindings::parse(&keys))
+                .flat_map(|(_, keys)| keybindings::variants(&keys))
+                .filter_map(|keys| keybindings::parse(&keys))
                 .any(|steps| steps.len() == 1 && steps[0] == *stroke)
         };
         match self.router.route(&press, core_bound, &toggles) {
@@ -849,7 +850,8 @@ impl TerminalPanel {
         let lines = (dy / line_h).round() as i32;
         let (col, row) = self.report_cell(e.position, window, cx);
         let modes = self.session.mouse_modes();
-        match mouse::wheel(&modes, lines, mouse_mods(e.modifiers), col, row) {
+        let mac = cfg!(target_os = "macos");
+        match mouse::wheel(&modes, lines, mouse_mods(e.modifiers), col, row, mac) {
             Wheel::Send(bytes) => self.user_input(&bytes),
             Wheel::Scroll(lines) => self.session.scroll(lines),
             Wheel::Nothing => return,
@@ -952,42 +954,52 @@ impl TerminalPanel {
         family: &SharedString,
         cell_w: f32,
     ) -> Div {
-        let mut text = String::new();
-        let mut runs = Vec::with_capacity(spans.len());
-        let mut wide = Vec::new();
-        let mut col = 0u16;
-        for span in spans {
-            if span.wide {
-                text.push_str("  ");
-                runs.push(Self::span_run(span, 2, palette, family));
-                let glyph = TextRun {
-                    background_color: None,
-                    ..Self::span_run(span, span.text.len(), palette, family)
-                };
-                wide.push(
-                    div()
-                        .id(SharedString::from(format!("terminal-wide-{row}-{col}")))
-                        .test_support()
-                        .absolute()
-                        .top_0()
-                        .left(px(cell_w * f32::from(col)))
-                        .w(px(cell_w * 2.0))
-                        .child(StyledText::new(span.text.clone()).with_runs(vec![glyph])),
-                );
-            } else {
-                text.push_str(&span.text);
-                runs.push(Self::span_run(span, span.text.len(), palette, family));
-            }
-            col += span.cols;
-        }
+        let line = Self::line_runs(spans, palette, family);
+        let wide = line.wide.into_iter().map(|(col, text, glyph)| {
+            div()
+                .id(SharedString::from(format!("terminal-wide-{row}-{col}")))
+                .test_support()
+                .absolute()
+                .top_0()
+                .left(px(cell_w * f32::from(col)))
+                .w(px(cell_w * 2.0))
+                .child(StyledText::new(text).with_runs(vec![glyph]))
+        });
         div()
             .relative()
             .child(
                 div()
                     .flex_none()
-                    .child(StyledText::new(text).with_runs(runs)),
+                    .child(StyledText::new(line.text).with_runs(line.runs)),
             )
             .children(wide)
+    }
+
+    /// The text and runs [`Self::render_line`] paints for one row.
+    fn line_runs(spans: &[Span], palette: &TerminalPalette, family: &SharedString) -> LineRuns {
+        let mut line = LineRuns {
+            text: String::new(),
+            runs: Vec::with_capacity(spans.len()),
+            wide: Vec::new(),
+        };
+        let mut col = 0u16;
+        for span in spans {
+            if span.wide {
+                line.text.push_str("  ");
+                line.runs.push(Self::span_run(span, 2, palette, family));
+                let glyph = TextRun {
+                    background_color: None,
+                    ..Self::span_run(span, span.text.len(), palette, family)
+                };
+                line.wide.push((col, span.text.clone().into(), glyph));
+            } else {
+                line.text.push_str(&span.text);
+                line.runs
+                    .push(Self::span_run(span, span.text.len(), palette, family));
+            }
+            col += span.cols;
+        }
+        line
     }
 
     /// A span's colours and style for `len` bytes of text.
@@ -1032,6 +1044,14 @@ impl TerminalPanel {
             }),
         }
     }
+}
+
+/// One row's text and runs, and each wide character's own run at its
+/// column (drawn over its two blank cells).
+struct LineRuns {
+    text: String,
+    runs: Vec<TextRun>,
+    wide: Vec<(u16, SharedString, TextRun)>,
 }
 
 /// Font features of every terminal run: standard (`liga`) and contextual
@@ -1137,41 +1157,34 @@ impl Render for TerminalPanel {
                 }),
             )
             .on_mouse_move(cx.listener(Self::pointer_moved))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
-            .on_mouse_up(MouseButton::Middle, cx.listener(Self::release))
-            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::release))
-            .on_mouse_up(MouseButton::Right, cx.listener(Self::release))
-            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::release))
             .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
                 this.wheel(e, line_h, w, cx);
             }))
-            // While a reported button is held, its moves and release are
-            // the application's wherever the pointer goes (xterm.js adds
-            // document listeners on the press).
-            .when(self.reporting.is_some(), |grid| {
+            // Every release, and while a reported button is held its moves,
+            // wherever the pointer goes (xterm.js adds document listeners
+            // on the press). Listening every frame, not from the frame
+            // after the press, keeps the moves that arrive before it.
+            .child({
                 let this = cx.entity().downgrade();
-                grid.child(
-                    canvas(
-                        |_, _, _| {},
-                        move |_, _, window, _| {
-                            let moved = this.clone();
-                            window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
-                                if phase == DispatchPhase::Capture {
-                                    moved.update(cx, |t, cx| t.held_move(e, window, cx)).ok();
-                                }
-                            });
-                            let released = this.clone();
-                            window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
-                                if phase == DispatchPhase::Capture {
-                                    released.update(cx, |t, cx| t.release(e, window, cx)).ok();
-                                }
-                            });
-                        },
-                    )
-                    .absolute()
-                    .size_0(),
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        let moved = this.clone();
+                        window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                moved.update(cx, |t, cx| t.held_move(e, window, cx)).ok();
+                            }
+                        });
+                        let released = this.clone();
+                        window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture {
+                                released.update(cx, |t, cx| t.release(e, window, cx)).ok();
+                            }
+                        });
+                    },
                 )
+                .absolute()
+                .size_0()
             })
             .child(
                 canvas(
@@ -1471,16 +1484,21 @@ mod tests {
                 ..span("中")
             },
         ];
-        for s in &styled {
-            let run = TerminalPanel::span_run(s, s.text.len(), &palette, &family);
+        // The runs the row is painted with: one per span, and the wide
+        // character's own.
+        let line = TerminalPanel::line_runs(&styled, &palette, &family);
+        assert_eq!(line.runs.len(), styled.len());
+        assert_eq!(line.wide.len(), 1);
+        let wide = line.wide.iter().map(|(_, _, run)| run);
+        for (i, run) in line.runs.iter().chain(wide).enumerate() {
             let features = run.font.features.tag_value_list();
             for tag in ["liga", "calt"] {
                 assert!(
                     features.iter().any(|(t, v)| t == tag && *v == 0),
-                    "{tag} is not off for {s:?}: {features:?}"
+                    "{tag} is not off for run {i}: {features:?}"
                 );
             }
-            assert_eq!(run.font.family, family, "{s:?}");
+            assert_eq!(run.font.family, family, "run {i}");
         }
     }
 }

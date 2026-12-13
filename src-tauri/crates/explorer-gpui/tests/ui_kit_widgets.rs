@@ -138,6 +138,25 @@ fn hover(cx: &mut TestAppContext, fx: &Fixture, at: (f32, f32)) {
     draw(cx, fx);
 }
 
+/// KIT-B-R6: under the platform's reduced-motion setting the WebView keeps
+/// Quick Open's, Search in Files' and the preview's `.spinner` turning
+/// (only `.spinner-small` stops), so both still ask for the next frame;
+/// GPUI's `with_animation` held them still.
+#[gpui_kit::test]
+fn the_search_and_preview_spinners_keep_turning_under_reduced_motion(cx: &mut TestAppContext) {
+    let fx = open(cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    draw(cx, &fx);
+    let asked = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.refresh();
+            w.render_frame(cx);
+            w.simulate_next_frame(cx)
+        })
+        .unwrap();
+    assert!(asked > 0, "a spinner asks for the next frame");
+}
+
 /// Each widget keeps its CSS size at 100% and 150%, and the column of them
 /// holds the layout invariants: `.spinner` 16px and 20px squares, the
 /// range 20px tall (WebKitGTK's thumb) in its 140px `.range-input` box,

@@ -280,10 +280,17 @@ pub fn mono_stack(stack: MonoStack, cx: &App) -> SharedString {
 
 #[cfg(target_os = "linux")]
 fn platform_monospace() -> Option<String> {
-    // Runtime detection: a system without fontconfig's tools keeps the
-    // theme's family.
+    fc_match("monospace")
+}
+
+/// The installed family fontconfig gives for `pattern` (a family or an
+/// alias such as `monospace` or `Sans`), as WebKitGTK and GTK resolve one.
+/// Runtime detection: without fontconfig's tools it is `None`, and the
+/// caller keeps its own family.
+#[cfg(target_os = "linux")]
+pub fn fc_match(pattern: &str) -> Option<String> {
     let out = std::process::Command::new("fc-match")
-        .args(["-f", "%{family[0]}", "monospace"])
+        .args(["-f", "%{family[0]}", pattern])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()

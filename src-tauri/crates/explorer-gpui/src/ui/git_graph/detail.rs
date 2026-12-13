@@ -31,7 +31,7 @@ use crate::ui::tooltip::TooltipExt as _;
 pub const COMMIT_BOX_HEIGHT: f32 = 48.;
 /// Its row: Inter 14px's normal line.
 const BOX_LINE: f32 = 17.;
-/// Its `min-height` (the grip stops there).
+/// Its `min-height` (Chromium's grip stops there; WebKit's at its height).
 pub const COMMIT_BOX_MIN_HEIGHT: f32 = 44.;
 /// `.commit-detail-inline` text: `--font-size-body` at the body's 1.5 line
 /// height.
@@ -177,13 +177,16 @@ impl GitGraphView {
     }
 
     /// The commit box's grip moved to window y `y`: it follows the
-    /// pointer, never under the textarea's `min-height`.
+    /// pointer, never under the engine's floor (its `rows="2"` height in
+    /// WebKit, its `min-height` in Chromium).
     pub(super) fn drag_commit_grip(&mut self, y: f32, cx: &mut Context<Self>) {
         let Some((y0, h0)) = self.commit_grip else {
             return;
         };
         let scale = Tokens::get(cx).scale;
-        let next = (h0 + (y - y0) / scale).max(COMMIT_BOX_MIN_HEIGHT);
+        let floor =
+            crate::ui::field::Engine::HOST.grip_floor(COMMIT_BOX_HEIGHT, COMMIT_BOX_MIN_HEIGHT);
+        let next = (h0 + (y - y0) / scale).max(floor);
         if self.commit_box_height != Some(next) {
             self.commit_box_height = Some(next);
             if let Some(r) = self.graph.selected_row() {

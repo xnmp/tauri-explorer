@@ -133,12 +133,25 @@ pub enum Wheel {
     Nothing,
 }
 
+/// xterm.js's `fastScrollSensitivity` default: Alt scrolls five times as far.
+pub const FAST_SCROLL: i32 = 5;
+
 /// The wheel (xterm.js's `wheel` listeners): reported while the
 /// application tracks the mouse, one arrow key per wheel event while the
 /// buffer has no scrollback (the alternate screen), else the scrollback.
 /// With Shift held `consumeWheelEvent` takes no lines, so neither a report
-/// nor an arrow is sent.
-pub fn wheel(modes: &MouseModes, lines: i32, mods: Mods, col: usize, row: usize) -> Wheel {
+/// nor an arrow is sent. The scrollback scrolls through VS Code's
+/// `ScrollableElement`: off macOS Shift turns the wheel sideways (the
+/// terminal has nothing to scroll there), and Alt scrolls
+/// [`FAST_SCROLL`] times as far.
+pub fn wheel(
+    modes: &MouseModes,
+    lines: i32,
+    mods: Mods,
+    col: usize,
+    row: usize,
+    mac: bool,
+) -> Wheel {
     if lines == 0 {
         return Wheel::Nothing;
     }
@@ -162,7 +175,10 @@ pub fn wheel(modes: &MouseModes, lines: i32, mods: Mods, col: usize, row: usize)
         };
         return Wheel::Send(arrow.to_vec());
     }
-    Wheel::Scroll(lines)
+    if mods.shift && !mac {
+        return Wheel::Nothing;
+    }
+    Wheel::Scroll(if mods.alt { lines * FAST_SCROLL } else { lines })
 }
 
 #[cfg(test)]
@@ -322,40 +338,78 @@ mod tests {
             ..NONE
         };
         assert_eq!(
-            wheel(&MouseModes::default(), 3, NONE, 0, 0),
+            wheel(&MouseModes::default(), 3, NONE, 0, 0, false),
             Wheel::Scroll(3)
         );
         assert_eq!(
-            wheel(&MouseModes::default(), 3, shift, 0, 0),
+            wheel(&MouseModes::default(), 3, shift, 0, 0, true),
             Wheel::Scroll(3)
         );
-        assert_eq!(wheel(&MouseModes::default(), 0, NONE, 0, 0), Wheel::Nothing);
+        assert_eq!(
+            wheel(&MouseModes::default(), 0, NONE, 0, 0, false),
+            Wheel::Nothing
+        );
         let alt = MouseModes {
             alt_screen: true,
             ..MouseModes::default()
         };
-        assert_eq!(wheel(&alt, 2, NONE, 0, 0), Wheel::Send(b"\x1b[A".to_vec()));
-        assert_eq!(wheel(&alt, -1, NONE, 0, 0), Wheel::Send(b"\x1b[B".to_vec()));
-        assert_eq!(wheel(&alt, 1, shift, 0, 0), Wheel::Nothing);
+        assert_eq!(
+            wheel(&alt, 2, NONE, 0, 0, false),
+            Wheel::Send(b"\x1b[A".to_vec())
+        );
+        assert_eq!(
+            wheel(&alt, -1, NONE, 0, 0, false),
+            Wheel::Send(b"\x1b[B".to_vec())
+        );
+        assert_eq!(wheel(&alt, 1, shift, 0, 0, false), Wheel::Nothing);
         let app = MouseModes {
             app_cursor: true,
             ..alt
         };
-        assert_eq!(wheel(&app, -2, NONE, 0, 0), Wheel::Send(b"\x1bOB".to_vec()));
+        assert_eq!(
+            wheel(&app, -2, NONE, 0, 0, false),
+            Wheel::Send(b"\x1bOB".to_vec())
+        );
         let tracked = MouseModes {
             tracking: Tracking::Click,
             sgr: true,
             ..alt
         };
         assert_eq!(
-            wheel(&tracked, 1, NONE, 1, 1),
+            wheel(&tracked, 1, NONE, 1, 1, false),
             Wheel::Send(b"\x1b[<64;2;2M".to_vec())
         );
-        assert_eq!(wheel(&tracked, 1, shift, 1, 1), Wheel::Nothing);
+        assert_eq!(wheel(&tracked, 1, shift, 1, 1, false), Wheel::Nothing);
         let tracked_main = MouseModes {
             alt_screen: false,
             ..tracked
         };
-        assert_eq!(wheel(&tracked_main, 1, shift, 1, 1), Wheel::Nothing);
+        assert_eq!(wheel(&tracked_main, 1, shift, 1, 1, false), Wheel::Nothing);
+    }
+
+    /// TM review round 2, items 4 and 5: the scrollback's wheel is VS Code's
+    /// `ScrollableElement` in xterm.js 6. Off macOS Shift turns it sideways,
+    /// where the terminal has nothing to scroll; on macOS it scrolls as
+    /// before. Alt scrolls `fastScrollSensitivity` (5) times as far, up and
+    /// down, and Ctrl as usual.
+    #[test]
+    fn shift_wheel_is_sideways_off_macos_and_alt_wheel_scrolls_five_times_as_far() {
+        let main = MouseModes::default();
+        let (shift, alt, ctrl) = (
+            Mods {
+                shift: true,
+                ..NONE
+            },
+            Mods { alt: true, ..NONE },
+            Mods { ctrl: true, ..NONE },
+        );
+        assert_eq!(wheel(&main, 3, shift, 0, 0, false), Wheel::Nothing);
+        assert_eq!(wheel(&main, -3, shift, 0, 0, false), Wheel::Nothing);
+        assert_eq!(wheel(&main, 3, shift, 0, 0, true), Wheel::Scroll(3));
+        for mac in [false, true] {
+            assert_eq!(wheel(&main, 2, alt, 0, 0, mac), Wheel::Scroll(10));
+            assert_eq!(wheel(&main, -1, alt, 0, 0, mac), Wheel::Scroll(-5));
+            assert_eq!(wheel(&main, 2, ctrl, 0, 0, mac), Wheel::Scroll(2));
+        }
     }
 }

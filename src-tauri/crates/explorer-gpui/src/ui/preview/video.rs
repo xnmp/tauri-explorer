@@ -1042,9 +1042,8 @@ impl VideoPlayer {
             .into_any_element()
     }
 
-    /// A range input as WebKitGTK draws it (`vp::range_look`): a 4px
-    /// track filled to `fraction` in the accent and a 20px white thumb
-    /// ringed in grey; upright for the volume slider.
+    /// A range input as WebKitGTK draws it (`ui::slider::range_parts`);
+    /// upright for the volume slider.
     fn range(
         &self,
         control: Control,
@@ -1059,18 +1058,8 @@ impl VideoPlayer {
         let u = move |v: f32| px(v * unit);
         let enabled = self.enabled(control);
         let upright = control == Control::Volume;
-        let fraction = if fraction.is_finite() {
-            fraction.clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
         let focused =
             self.controls[control.index()].is_focused(window) && window.last_input_was_keyboard();
-        let look = vp::range_look(tk.t.dark);
-        let colour =
-            |[r, g, b, a]: [u8; 4]| crate::ui::theme::hsla(crate::domain::theme::Rgba(r, g, b, a));
-        let accent = tk.c(|t| t.accent);
-        let rail = colour(look.track_fill);
         let bounds = if upright {
             self.volume_bounds.clone()
         } else {
@@ -1081,65 +1070,6 @@ impl VideoPlayer {
         } else {
             ("video-seek", "video-seek-thumb")
         };
-        let thumb_side = look.thumb;
-        let track = canvas(
-            |_, _, _| {},
-            move |b, _, window, _| {
-                let inset = px(thumb_side * unit / 2.0);
-                let thick = px(look.track * unit);
-                let (rail_box, fill_box) = if upright {
-                    let x = b.origin.x + (b.size.width - thick) / 2.0;
-                    let top = b.origin.y + inset;
-                    let len = (b.size.height - inset * 2.0).max(px(0.));
-                    let filled = len * fraction;
-                    (
-                        Bounds::new(point(x, top), size(thick, len)),
-                        Bounds::new(point(x, top + len - filled), size(thick, filled)),
-                    )
-                } else {
-                    let y = b.origin.y + (b.size.height - thick) / 2.0;
-                    let left = b.origin.x + inset;
-                    let len = (b.size.width - inset * 2.0).max(px(0.));
-                    let filled = len * fraction;
-                    (
-                        Bounds::new(point(left, y), size(len, thick)),
-                        Bounds::new(point(left, y), size(filled, thick)),
-                    )
-                };
-                window.paint_quad(fill(rail_box, rail).corner_radii(thick / 2.0));
-                window.paint_quad(fill(fill_box, accent).corner_radii(thick / 2.0));
-            },
-        )
-        .absolute()
-        .size_full();
-        // The thumb travels a box one thumb shorter than the range, so it
-        // sits whole inside at both ends (`fraction` of the way along).
-        let thumb = div()
-            .id(thumb_id)
-            .test_support()
-            .absolute()
-            .size(u(thumb_side))
-            .rounded_full()
-            .bg(colour(look.thumb_fill))
-            .border(u(look.thumb_border))
-            .border_color(colour(look.thumb_stroke))
-            .map(|d| {
-                if upright {
-                    d.left_0().top(relative(1.0 - fraction))
-                } else {
-                    d.top_0().left(relative(fraction))
-                }
-            });
-        let travel = div()
-            .absolute()
-            .map(|d| {
-                if upright {
-                    d.left_0().right_0().top_0().bottom(u(thumb_side))
-                } else {
-                    d.top_0().bottom_0().left_0().right(u(thumb_side))
-                }
-            })
-            .child(thumb);
         div()
             .id(id)
             .test_support()
@@ -1152,8 +1082,9 @@ impl VideoPlayer {
             .when(!enabled, |d| d.opacity(0.4))
             .when(enabled, |d| d.cursor_pointer())
             .on_prepaint(move |b, _, _| bounds.set(Some(b)))
-            .child(track)
-            .child(travel)
+            .children(crate::ui::slider::range_parts(
+                fraction, upright, unit, &tk.t, thumb_id,
+            ))
             .when(focused, |d| {
                 d.child(ring(u(2.), u(4.), tk.c(|t| t.focus_stroke)))
             })

@@ -11,7 +11,7 @@
 //! are a pill, not a field: [`pill`] (`KIT-2`). Measured values and their
 //! sources: `docs/gpui-polish-spec.md` § "Text fields".
 
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{DisplayPoint, Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -128,9 +128,66 @@ impl Look {
     }
 }
 
-/// WebKit's user-agent `::placeholder { color: darkGray }` (`html.css`),
+/// A text area's one-line text as last drawn, one string per wrapped row
+/// (a row's hanging spaces end it).
+pub fn wrapped_rows(state: &TextareaState) -> Vec<String> {
+    let value = state.value().to_string();
+    let map = state.display_map();
+    let mut starts: Vec<usize> = (0..map.wrap_row_count().max(1))
+        .map(|row| map.display_pos_to_buffer_pos(DisplayPoint::new(row, 0)).col)
+        .filter(|&col| col <= value.len() && value.is_char_boundary(col))
+        .collect();
+    starts.dedup();
+    starts
+        .iter()
+        .zip(starts.iter().skip(1).chain(std::iter::once(&value.len())))
+        .map(|(&a, &b)| value[a..b].to_string())
+        .collect()
+}
+
+/// The engine the WebView renders with here: WebView2's Chromium on
+/// Windows, WebKit elsewhere (WebKitGTK, WKWebView). Their user-agent
+/// defaults differ where a page sets nothing (`TXT-R4`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    WebKit,
+    Chromium,
+}
+
+impl Engine {
+    pub const HOST: Engine = if cfg!(windows) {
+        Engine::Chromium
+    } else {
+        Engine::WebKit
+    };
+
+    /// The UA `::placeholder` colour: WebKit's `darkGray` (`html.css`);
+    /// Chromium's #757575 (headless Chromium 148, light and dark
+    /// `color-scheme` alike). WKWebView's is taken to be WebKit's.
+    pub const fn placeholder(self) -> Rgba {
+        match self {
+            Engine::WebKit => Rgba::hex(0xa9a9a9),
+            Engine::Chromium => Rgba::hex(0x757575),
+        }
+    }
+
+    /// The least a `resize: vertical` grip makes a textarea (border box,
+    /// design px), from its height when first dragged and its CSS
+    /// `min-height`: WebKit keeps it at least as tall as it was when first
+    /// resized (`Element::minimumSizeForResizing`); Chromium lets it shrink
+    /// to the `min-height`, else to 15px (headless Chromium 148: a 100px
+    /// textarea drags down to 15px, one with `min-height: 52px` to 52).
+    pub fn grip_floor(self, first: f32, css_min: f32) -> f32 {
+        match self {
+            Engine::WebKit => first.max(css_min),
+            Engine::Chromium => css_min.max(15.),
+        }
+    }
+}
+
+/// The engine's user-agent placeholder colour ([`Engine::placeholder`]),
 /// for a class that sets no placeholder colour of its own.
-pub const UA_PLACEHOLDER: Rgba = Rgba::hex(0xa9a9a9);
+pub const UA_PLACEHOLDER: Rgba = Engine::HOST.placeholder();
 
 /// What the field is doing now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -397,6 +454,15 @@ impl Field {
             } else {
                 1.
             },
+        }
+    }
+
+    /// The CSS `min-height` of a resizable textarea (border box, design
+    /// px): Report Issue's `textarea { min-height: 130px }`.
+    pub fn min_height(self) -> f32 {
+        match self {
+            Field::Report => 130.,
+            _ => 0.,
         }
     }
 
@@ -668,7 +734,9 @@ impl RenderOnce for TextField {
             .then(|| px((2. * pad_y * tk.scale + look.line_at(tk.scale) + 2. * edge).round()));
         let grip = match (&self.editor, &self.resize) {
             (Editor::Area(_, rows), Some(resize)) => {
-                Some(area_grip(resize, self.field.height(*rows), &tk))
+                let natural = self.field.height(*rows);
+                let floor = Engine::HOST.grip_floor(natural, self.field.min_height());
+                Some(area_grip(resize, natural, floor, &tk))
             }
             _ => None,
         };
@@ -700,7 +768,7 @@ impl RenderOnce for TextField {
                     .xsmall()
                     .text_size(tk.text_px(look.text))
                     .line_height(tk.px(look.line))
-                    .h(tk.px(look.line * rows as f32 + extra))
+                    .h(tk.px((look.line * rows as f32 + extra).max(0.)))
                     .into_any_element()
             }
         };
@@ -773,7 +841,7 @@ impl RenderOnce for TextField {
 /// vertical`; the SCM message box's glyph): a press starts a drag that
 /// moves the field's bottom edge with the pointer ([`dragged_height`]),
 /// wherever the pointer goes until the button is released.
-fn area_grip(resize: &Entity<AreaResize>, natural: f32, tk: &Tokens) -> AnyElement {
+fn area_grip(resize: &Entity<AreaResize>, natural: f32, floor: f32, tk: &Tokens) -> AnyElement {
     let id = resize.entity_id();
     let scale = tk.scale;
     let down = resize.clone();
@@ -805,7 +873,7 @@ fn area_grip(resize: &Entity<AreaResize>, natural: f32, tk: &Tokens) -> AnyEleme
                 let Some((y0, h0)) = r.from else {
                     return false;
                 };
-                let next = dragged_height(h0, (y - y0) / scale, natural);
+                let next = dragged_height(h0, (y - y0) / scale, floor);
                 let changed = r.height != Some(next);
                 r.height = Some(next);
                 changed
@@ -977,7 +1045,8 @@ pub fn pill_input(state: &Entity<InputState>, tk: &Tokens, cx: &mut App) -> Inpu
 
 #[cfg(test)]
 mod tests {
-    use super::{dragged_height, Field, AREA_MAX_HEIGHT};
+    use super::{dragged_height, Engine, Field, AREA_MAX_HEIGHT};
+    use crate::domain::theme::Rgba;
     use gpui_kit::CursorStyle;
 
     /// AUD-6: every field shows the I-beam; a disabled one shows
@@ -1007,5 +1076,33 @@ mod tests {
         assert_eq!(dragged_height(200., f32::NAN, 176.), 200.);
         assert_eq!(dragged_height(200., f32::INFINITY, 176.), 200.);
         assert_eq!(dragged_height(200., f32::NEG_INFINITY, 176.), 200.);
+    }
+
+    /// TXT-R4: the user-agent defaults of the engine each platform's
+    /// WebView runs, measured headless (WebKit 26.4 WPE, Chromium 148).
+    /// WebKit's placeholder is `darkGray` and a dragged textarea never
+    /// gets shorter than it was when first dragged, whatever its
+    /// `min-height`; Chromium's placeholder is #757575 and the grip shrinks
+    /// it to its `min-height`, else to 15px.
+    #[test]
+    fn each_engine_keeps_its_own_placeholder_and_grip_floor() {
+        assert_eq!(Engine::WebKit.placeholder(), Rgba::hex(0xa9a9a9));
+        assert_eq!(Engine::Chromium.placeholder(), Rgba::hex(0x757575));
+        // The commit box: 48px (`rows="2"`) over a 44px `min-height`.
+        assert_eq!(Engine::WebKit.grip_floor(48., 44.), 48.);
+        assert_eq!(Engine::Chromium.grip_floor(48., 44.), 44.);
+        // Report Issue: 8 rows over 130px; the PR description: no minimum.
+        assert_eq!(Engine::WebKit.grip_floor(176., 130.), 176.);
+        assert_eq!(Engine::Chromium.grip_floor(176., 130.), 130.);
+        assert_eq!(Engine::Chromium.grip_floor(98., 0.), 15.);
+        assert_eq!(Engine::WebKit.grip_floor(98., 0.), 98.);
+        assert_eq!(
+            Engine::HOST,
+            if cfg!(windows) {
+                Engine::Chromium
+            } else {
+                Engine::WebKit
+            }
+        );
     }
 }

@@ -1535,6 +1535,57 @@ fn a_rebound_key_runs_the_command_and_the_old_key_no_longer_does(cx: &mut TestAp
     );
 }
 
+/// TM-R3: the recorder writes what the WebView's `eventToShortcutString`
+/// writes, so one `keybindings` map serves both apps: Cmd (Super on Linux,
+/// which the WebView tracks as its meta) records as "Ctrl", Ctrl with it as
+/// "Ctrl+Meta", in the order Ctrl, Meta, Shift, Alt. A "Ctrl" binding then
+/// fires on exactly one of Ctrl or Cmd, as `matchesShortcut` fires it; a
+/// "Ctrl+Meta" one only with both held.
+#[gpui_kit::test]
+fn a_recorded_cmd_shortcut_persists_as_the_webviews_ctrl_and_fires_on_either(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx);
+    let hidden_shown = |cx: &mut TestAppContext| names(cx, &fx).contains(&".hidden".to_string());
+    let rebind = |cx: &mut TestAppContext, keystroke: &str| {
+        run(cx, &fx, CommandId::OpenKeybindings);
+        type_text(cx, &fx, "hidden files");
+        record(cx, &fx, "view.toggleHidden", false);
+        keys(cx, &fx, keystroke);
+        keys(cx, &fx, "escape");
+        keys(cx, &fx, "escape");
+        assert_eq!(overlay(cx, &fx), None);
+    };
+    rebind(cx, "cmd-alt-shift-y");
+    assert_eq!(
+        state_file(&fx)["keybindings"]["view.toggleHidden"],
+        Value::from("Ctrl+Shift+Alt+Y")
+    );
+    assert!(!hidden_shown(cx));
+    keys(cx, &fx, "cmd-alt-shift-y");
+    assert!(hidden_shown(cx), "Cmd fires the Ctrl binding");
+    keys(cx, &fx, "ctrl-alt-shift-y");
+    assert!(!hidden_shown(cx), "and so does Ctrl");
+    keys(cx, &fx, "ctrl-cmd-alt-shift-y");
+    assert!(!hidden_shown(cx), "never both");
+
+    rebind(cx, "ctrl-cmd-u");
+    assert_eq!(
+        state_file(&fx)["keybindings"]["view.toggleHidden"],
+        Value::from("Ctrl+Meta+U")
+    );
+    keys(cx, &fx, "ctrl-u");
+    keys(cx, &fx, "cmd-u");
+    assert!(!hidden_shown(cx), "Ctrl+Meta needs both");
+    keys(cx, &fx, "ctrl-cmd-u");
+    assert!(hidden_shown(cx));
+    assert_eq!(
+        reloaded(&fx).store.keybindings.get("view.toggleHidden"),
+        Some(&Some("Ctrl+Meta+U".to_string())),
+        "survives a restart"
+    );
+}
+
 #[gpui_kit::test]
 fn a_conflict_is_reported_and_override_displaces_the_other_command(cx: &mut TestAppContext) {
     let fx = fixture(cx);

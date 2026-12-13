@@ -6,9 +6,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::component::input::{
-    DisplayPoint, Input, InputEvent, InputState, Textarea, TextareaState,
-};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::*;
 
@@ -49,9 +47,6 @@ impl EditField {
                 // `.tile-rename { text-align: center }`: each wrapped row
                 // centred on its own (the vendored kit's row alignment).
                 state.set_row_align(Some(TextAlign::Center), cx);
-                // A `<textarea>` is `white-space: pre-wrap`: spaces ending a
-                // row hang past the box's edge (TXT-R1).
-                state.set_hanging_spaces(true, cx);
                 // `overflow: hidden`: the box grows to its text and never
                 // scrolls, so it draws no scrollbar (the editor's own
                 // would flash a thumb whenever a wrap lands a frame before
@@ -139,21 +134,10 @@ impl EditField {
     /// The draft as last laid out, one string per drawn line: the wrapping
     /// box's soft-wrapped rows, the one-line field's single line.
     pub fn drawn_lines(&self, cx: &App) -> Vec<String> {
-        let value = self.value(cx).to_string();
-        let EditField::Wrap(e) = self else {
-            return vec![value];
-        };
-        let map = e.read(cx).display_map();
-        let mut starts: Vec<usize> = (0..map.wrap_row_count().max(1))
-            .map(|row| map.display_pos_to_buffer_pos(DisplayPoint::new(row, 0)).col)
-            .filter(|&col| col <= value.len() && value.is_char_boundary(col))
-            .collect();
-        starts.dedup();
-        starts
-            .iter()
-            .zip(starts.iter().skip(1).chain(std::iter::once(&value.len())))
-            .map(|(&a, &b)| value[a..b].to_string())
-            .collect()
+        match self {
+            EditField::Wrap(e) => crate::ui::field::wrapped_rows(e.read(cx)),
+            EditField::Line(e) => vec![e.read(cx).value().to_string()],
+        }
     }
 
     /// Where the draft's first character was last drawn (window px), if

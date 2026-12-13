@@ -590,6 +590,60 @@ fn the_seek_thumb_is_a_20px_circle_at_the_position(cx: &mut TestAppContext) {
     );
 }
 
+/// KIT-B-R8: both video ranges are the native range `ui::slider` draws:
+/// the rail spans the whole range, along the seek bar and up the volume
+/// slider (PIX-2 q, WebKitGTK's settings range), and the accent fill ends
+/// under the thumb's centre; it was inset half a thumb at each end.
+#[gpui_kit::test]
+fn the_seek_and_volume_rails_span_their_ranges(cx: &mut TestAppContext) {
+    use common::paint::same;
+    let fx = fixture(cx);
+    open(cx, &fx, "ta");
+    hover(cx, &fx, "video-speaker");
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let p = explorer_gpui::ui::slider::paint(&t);
+    let quads = |cx: &mut TestAppContext, c: explorer_gpui::domain::theme::Rgba| {
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let c = explorer_gpui::ui::theme::hsla(c);
+        quads
+            .iter()
+            .filter(|q| q.background.as_solid().is_some_and(|b| same(b, c)))
+            .map(|q| common::paint::f32_bounds_scaled(q.bounds, scale))
+            .collect::<Vec<_>>()
+    };
+    let (rails, fills) = (quads(cx, p.track), quads(cx, p.fill));
+    let near = |a: f32, b: f32| (a - b).abs() < 0.6;
+    let seek = common::paint::f32_bounds(bounds(cx, &fx, "video-seek"));
+    assert!(
+        rails
+            .iter()
+            .any(|r| near(r.left(), seek.left()) && near(r.size.width, seek.size.width)),
+        "a rail along the whole seek bar {seek:?}: {rails:?}"
+    );
+    // At 0:00 the fill runs to the thumb's centre, half a thumb in.
+    assert!(
+        fills
+            .iter()
+            .any(|f| near(f.left(), seek.left()) && near(f.size.width, 10.)),
+        "the seek fill ends under the thumb: {fills:?}"
+    );
+    let volume = common::paint::f32_bounds(bounds(cx, &fx, "video-volume"));
+    assert!(
+        rails
+            .iter()
+            .any(|r| near(r.top(), volume.top()) && near(r.size.height, volume.size.height)),
+        "a rail up the whole volume slider {volume:?}: {rails:?}"
+    );
+    // At full volume the fill runs from the bottom to the top thumb's centre.
+    assert!(
+        fills
+            .iter()
+            .any(|f| near(f.bottom(), volume.bottom())
+                && near(f.size.height, volume.size.height - 10.)),
+        "the volume fill ends under the thumb: {fills:?}"
+    );
+}
+
 /// PV-b-R2: the buttons' hover titles name their keys and follow the
 /// player (`title`); the tooltip itself is the coordinator's
 /// real-compositor check (GPUI's test platform shows none).

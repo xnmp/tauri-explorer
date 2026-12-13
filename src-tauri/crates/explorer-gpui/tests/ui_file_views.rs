@@ -2055,6 +2055,89 @@ fn a_space_typed_at_a_full_tiles_rename_row_hangs(cx: &mut TestAppContext) {
     }
 }
 
+/// The carets painted inside `within` (window px): 1px-wide quads at
+/// least half a line tall, as each is drawn, clipped to its content mask
+/// (an empty box when clipped out of sight).
+fn painted_carets(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    within: Bounds<Pixels>,
+) -> Vec<Bounds<f32>> {
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    let within = common::paint::f32_bounds(within);
+    quads
+        .iter()
+        .filter_map(|q| {
+            let f = |b: Bounds<gpui_kit::ScaledPixels>| {
+                Bounds::new(
+                    gpui_kit::point(b.origin.x.0 / scale, b.origin.y.0 / scale),
+                    gpui_kit::size(b.size.width.0 / scale, b.size.height.0 / scale),
+                )
+            };
+            let (b, mask) = (f(q.bounds), f(q.content_mask.bounds));
+            let caret = b.size.width <= 1.5 && b.size.height >= 8.0;
+            let inside = within.intersects(&b);
+            (caret && inside).then(|| b.intersect(&mask))
+        })
+        .collect()
+}
+
+/// TXT-R7: a caret after spaces hanging past a full Tiles rename row stays
+/// at the row's edge, inside the box's content area. Measured in headless
+/// WebKit and Chromium: a `<textarea>`'s caret after three hung spaces is
+/// on the content box's last pixel, where it is without them, not in the
+/// padding. The editor clipped it out of sight past that edge.
+#[gpui_kit::test]
+fn the_caret_after_hung_spaces_stays_at_the_rows_edge(cx: &mut TestAppContext) {
+    for zoom in [100f64, 150.] {
+        let fx = crest_fixture(cx, zoom);
+        run(cx, &fx, CommandId::ViewTiles);
+        select_name(cx, &fx, "hylian-crest.png");
+        keys(cx, &fx, "f2");
+        let p = pane(cx, &fx);
+        keys(cx, &fx, "ctrl-a");
+        type_text(cx, &fx, "summer ");
+        let mut full = String::from("summer ");
+        loop {
+            type_text(cx, &fx, "i");
+            full.push('i');
+            if edit_lines(cx, &p).len() > 1 {
+                break;
+            }
+            assert!(full.len() < 200, "{zoom}%: the word never wrapped");
+        }
+        keys(cx, &fx, "backspace");
+        full.pop();
+        let box_ = find(cx, &fx, "rename-editor").expect("the box");
+        let z = zoom as f32 / 100.;
+        // `.rename-input`: a 1px border and 6px side padding.
+        let content_right = f32::from(box_.right()) - 7. * z;
+        let last = |cx: &mut TestAppContext| {
+            p.read_with(cx, |p, cx| {
+                p.edit_range_bounds(full.len() - 1..full.len(), cx)
+            })
+            .expect("laid out")
+        };
+        let glyph_end = f32::from(last(cx).right());
+        type_text(cx, &fx, "   ");
+        assert_eq!(edit_lines(cx, &p), vec![format!("{full}   ")], "{zoom}%");
+        let carets = painted_carets(cx, &fx, box_);
+        let [caret] = carets.as_slice() else {
+            panic!("{zoom}%: one caret in the box, got {carets:?}");
+        };
+        assert!(
+            caret.size.width > 0. && caret.size.height > 0.,
+            "{zoom}%: the caret is drawn, not clipped: {caret:?}"
+        );
+        assert!(
+            caret.right() <= content_right + 0.5 && caret.left() >= glyph_end - 0.5,
+            "{zoom}%: {caret:?} between the word's end {glyph_end} and the content edge \
+             {content_right}"
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
 // ── Tiles geometry and the rename box (batch TILES) ─────────────────────
 
 /// Records a mismatch instead of stopping, so one run lists every

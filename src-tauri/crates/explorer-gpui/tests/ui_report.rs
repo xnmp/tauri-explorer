@@ -202,6 +202,16 @@ fn open(cx: &mut TestAppContext, fx: &Fixture) -> Entity<ReportView> {
     dialog(cx, fx).expect("Alt+I opens Report Issue")
 }
 
+/// TXT-R6: the description is a `<textarea rows="8">`, so the spaces that
+/// end its rows hang (`white-space: pre-wrap`).
+#[gpui_kit::test]
+fn the_descriptions_spaces_hang_as_a_textareas(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let view = open(cx, &fx);
+    let input = view.read_with(cx, |v, _| v.description_input().clone());
+    common::textarea::assert_spaces_hang(cx, fx.handle, &input, "the report description");
+}
+
 /// Focuses a field of the open dialog and types `text`.
 fn fill(cx: &mut TestAppContext, fx: &Fixture, field: Field, text: &str) {
     let view = dialog(cx, fx).unwrap();

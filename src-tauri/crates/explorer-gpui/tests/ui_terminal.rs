@@ -2098,6 +2098,45 @@ fn a_reported_drag_follows_the_pointer_out_of_the_grid(cx: &mut TestAppContext) 
     });
 }
 
+/// TM review round 2, item 6: the window-wide listeners hear a move that
+/// arrives before the frame after the press (xterm.js adds its document
+/// listeners in the press's own handler), so the first move out of the
+/// grid is reported too.
+#[gpui_kit::test]
+fn a_move_before_the_next_frame_after_a_reported_press_is_reported(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    start_program(
+        cx,
+        &fx,
+        "stty -icanon -echo min 1; printf '\\033[?1002h\\033[?1006hARMED\\n'; \
+         x=$(dd bs=1 count=28 2>/dev/null | cat -v); \
+         printf '\\033[?1002l\\033[?1006l'; stty sane; echo \"got $x\"",
+        "ARMED",
+    );
+    let grid = bounds(cx, &fx, "terminal-grid");
+    let at = cell(cx, &fx, 1, 2, false);
+    let out = Point::new(cell(cx, &fx, 0, 5, false).x, grid.origin.y - px(40.));
+    // The press and the move in one dispatch: no frame between them.
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.dispatch_event(mouse_down(at, 1), cx);
+        w.dispatch_event(mouse_move(out), cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    input(cx, &fx, mouse_up(out, 1));
+    wait_until(
+        cx,
+        &fx,
+        "the move before the next frame and the release",
+        |cx| {
+            painted(cx, &fx)
+                .iter()
+                .any(|l| l == "got ^[[<0;3;2M^[[<32;6;1M^[[<0;6;1m")
+        },
+    );
+}
+
 /// TM review round 2, item 4: the panel's frame cost on a full screen of
 /// alternating colours (every cell its own run), about 200×50. Run with
 /// `cargo test --release --test ui_terminal -- --ignored measure_terminal`;

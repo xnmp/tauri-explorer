@@ -303,6 +303,32 @@ fn an_os_drag_back_in_its_window_drops_through_the_in_app_path(cx: &mut TestAppC
     assert!(!has_drag(cx));
 }
 
+/// A platform that does not show our drag image (macOS draws its system
+/// icons; or no image could be drawn) is offered none, and an OS drag back
+/// over the window keeps the window's own ghost, so the pointer is never
+/// left without one.
+#[gpui_kit::test]
+fn without_an_os_image_the_window_keeps_its_ghost_on_return(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.set_start_external_drag_result(fx.handle, true);
+    cx.set_shows_external_drag_image(fx.handle, false);
+    let notes = fx.root.join("notes.txt");
+    drag_out(cx, &fx, &notes);
+    let drags = offered(cx, fx.handle);
+    assert_eq!(drags.len(), 1);
+    assert!(drags[0].image().is_none(), "no image drawn for nothing");
+    assert!(!has_drag(cx), "handed to the OS");
+    let alpha = centre(cx, fx.handle, entry_id(&fx.root.join("alpha")));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(FileDropEvent::Entered {
+        position: alpha,
+        paths: ExternalPaths(vec![notes.clone()].into()),
+    });
+    vcx.simulate_event(FileDropEvent::Pending { position: alpha });
+    assert!(has_drag(cx));
+    assert!(ghost_drawn(cx, fx.handle), "the window's ghost shows");
+}
+
 /// A Miller column's folder entry leaves the window the same way: its
 /// folder goes to the OS, with its ghost.
 #[gpui_kit::test]
@@ -395,10 +421,10 @@ fn the_uri_list_encodes_every_name_a_receiver_could_misread() {
         uri_list(&["/tmp/50%#1?.txt"]),
         "file:///tmp/50%25%231%3F.txt\r\n"
     );
-    // RFC 3986 path characters stay as they are.
+    // RFC 3986 path characters stay as they are, but `;`, as GLib has it.
     assert_eq!(
         uri_list(&["/tmp/it's (1)&+,;=:@~_-.txt"]),
-        "file:///tmp/it's%20(1)&+,;=:@~_-.txt\r\n"
+        "file:///tmp/it's%20(1)&+,%3B=:@~_-.txt\r\n"
     );
     // A line break only ever ends a line.
     let list = uri_list(&["/tmp/a\r\nb", "/tmp/c"]);
@@ -421,4 +447,20 @@ fn the_uri_list_keeps_raw_bytes_and_skips_relative_paths() {
     .uri_list();
     assert_eq!(list, "file:///tmp/%FF%FE\r\nfile:///tmp/dir\r\n");
     assert_eq!(FileDragPaths::default().uri_list(), "");
+}
+
+/// Byte for byte `g_filename_to_uri`, the encoder the WebView's drag-out
+/// used (reference output from `GLib.filename_to_uri`, GLib 2.8x; the
+/// AUD-5 review).
+#[cfg(unix)]
+#[test]
+fn the_uri_list_is_byte_for_byte_g_filename_to_uri() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let raw = b"/tmp/a;b#c%d?e f+g=h&i,j'k(l)m*n!o$p~q@r:s[t]u{v}w|x^y`z\"<>\\\n\xff";
+    let list =
+        FileDragPaths::new([(PathBuf::from(std::ffi::OsStr::from_bytes(raw)), false)]).uri_list();
+    assert_eq!(
+        list,
+        "file:///tmp/a%3Bb%23c%25d%3Fe%20f+g=h&i,j'k(l)m*n!o$p~q@r:s%5Bt%5Du%7Bv%7Dw%7Cx%5Ey%60z%22%3C%3E%5C%0A%FF\r\n"
+    );
 }

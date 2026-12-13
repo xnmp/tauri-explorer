@@ -774,8 +774,8 @@ impl FileDragPaths {
 
 /// explorer-gpui patch: `path` as a `file://` URI, as GLib's
 /// `g_filename_to_uri` writes it (the WebView's drag-out, `703ec8222`):
-/// every byte outside RFC 3986's unreserved characters, sub-delims, `:`,
-/// `@` and `/` percent-encoded, so spaces, `#`, `%`, `?`, newlines,
+/// every byte outside RFC 3986's unreserved characters, its sub-delims but
+/// `;`, `:`, `@` and `/` percent-encoded (GLib's `UNSAFE_PATH` table), so spaces, `#`, `%`, `?`, newlines,
 /// non-ASCII and non-UTF-8 names survive the receiver's parse.
 #[cfg(unix)]
 fn file_uri(path: &std::path::Path) -> Option<String> {
@@ -785,7 +785,7 @@ fn file_uri(path: &std::path::Path) -> Option<String> {
     }
     let mut uri = String::from("file://");
     for &byte in path.as_os_str().as_bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/".contains(&byte) {
+        if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,=:@/".contains(&byte) {
             uri.push(byte as char);
         } else {
             uri.push_str(&format!("%{byte:02X}"));

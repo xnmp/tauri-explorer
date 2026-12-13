@@ -251,7 +251,8 @@ fn picture_box(
 
 /// What an entry drag hands the OS when it leaves the window (AUD-5): the
 /// paths, and this ghost as the drag image (USER-3b) where the platform
-/// shows one. `viewer` is the source pane, which asked for the thumbnail.
+/// shows one (Wayland; macOS draws its own icons). `viewer` is the source
+/// pane, which asked for the thumbnail.
 pub(crate) fn os_payload(
     paths: &[std::path::PathBuf],
     name: &str,
@@ -261,12 +262,14 @@ pub(crate) fn os_payload(
     cx: &mut App,
 ) -> ExternalDragPayload {
     let files = FileDragPaths::new(paths.iter().map(|p| (p.clone(), p.is_dir())));
-    ExternalDragPayload::Files(
-        match os_image(paths.len(), name, picture, viewer, window, cx) {
-            Some(image) => files.with_image(image),
-            None => files,
-        },
-    )
+    let image = window
+        .can_show_external_drag_image()
+        .then(|| os_image(paths.len(), name, picture, viewer, window, cx))
+        .flatten();
+    ExternalDragPayload::Files(match image {
+        Some(image) => files.with_image(image),
+        None => files,
+    })
 }
 
 /// The ghost drawn on the CPU (an SVG through GPUI's own renderer, so the

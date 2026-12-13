@@ -6451,11 +6451,21 @@ impl Window {
         let Some(payload) = payload_source(self, cx) else {
             return;
         };
+        // explorer-gpui patch: whether the OS shows the payload's image.
+        let crate::ExternalDragPayload::Files(files) = &payload;
+        let image_shown = self.platform_window.can_show_external_drag_image()
+            && files.image().is_some_and(crate::DragImage::is_valid);
         if self.platform_window.start_external_drag(&payload)
-            && cx.hand_active_drag_to_platform(self.handle.window_id())
+            && cx.hand_active_drag_to_platform(self.handle.window_id(), image_shown)
         {
             self.refresh();
         }
+    }
+
+    /// explorer-gpui patch: whether this window's platform shows an outbound
+    /// drag's image, so a drag payload is worth drawing one (AUD-5).
+    pub fn can_show_external_drag_image(&self) -> bool {
+        self.platform_window.can_show_external_drag_image()
     }
 
     /// Whether recognized touch pans may use the platform's predicted touch

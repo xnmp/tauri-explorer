@@ -227,31 +227,91 @@ impl Clipboard {
     }
 
     pub fn send_bytes(&self, fd: OwnedFd, bytes: Vec<u8>) {
-        let mut written = 0;
-        self.loop_handle
-            .insert_source(
-                calloop::generic::Generic::new(
-                    File::from(fd),
-                    calloop::Interest::WRITE,
-                    calloop::Mode::Level,
-                ),
-                move |_, file, _| {
-                    let file = unsafe { file.get_mut() };
-                    loop {
-                        match file.write(&bytes[written..]) {
-                            Ok(n) if written + n == bytes.len() => {
-                                written += n;
-                                break Ok(PostAction::Remove);
-                            }
-                            Ok(n) => written += n,
-                            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                                break Ok(PostAction::Continue);
-                            }
-                            Err(_) => break Ok(PostAction::Remove),
+        write_in_loop(&self.loop_handle, fd, bytes);
+    }
+}
+
+/// Writes `bytes` to `fd` from the event loop, as the fd takes them, then
+/// closes it. explorer-gpui patch (AUD-5 review): the fd is made non-blocking
+/// first. A receiver's pipe is blocking, so a payload over the pipe buffer
+/// (64 KiB, a uri-list of ~1000 files) blocked the UI thread until the reader
+/// drained it, and forever if it never read. A short write keeps its place
+/// and the rest goes out when the pipe is writable again.
+pub(crate) fn write_in_loop<Data>(
+    loop_handle: &LoopHandle<'static, Data>,
+    fd: OwnedFd,
+    bytes: Vec<u8>,
+) {
+    // SAFETY: `fd` is a valid descriptor this function owns.
+    unsafe {
+        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+        if flags != -1 {
+            libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, flags | libc::O_NONBLOCK);
+        }
+    }
+    let mut written = 0;
+    loop_handle
+        .insert_source(
+            calloop::generic::Generic::new(
+                File::from(fd),
+                calloop::Interest::WRITE,
+                calloop::Mode::Level,
+            ),
+            move |_, file, _| {
+                let file = unsafe { file.get_mut() };
+                loop {
+                    match file.write(&bytes[written..]) {
+                        Ok(n) if written + n == bytes.len() => {
+                            written += n;
+                            break Ok(PostAction::Remove);
                         }
+                        Ok(n) => written += n,
+                        Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                            break Ok(PostAction::Continue);
+                        }
+                        Err(_) => break Ok(PostAction::Remove),
                     }
-                },
-            )
-            .unwrap();
+                }
+            },
+        )
+        .unwrap();
+}
+
+#[cfg(test)]
+mod send_tests {
+    use std::io::Read as _;
+    use std::os::fd::{FromRawFd as _, IntoRawFd as _};
+    use std::time::{Duration, Instant};
+
+    /// explorer-gpui patch test: a payload far over the pipe buffer, with a
+    /// reader that does not read yet, never blocks the loop; once the reader
+    /// reads, it gets every byte and the end of file.
+    #[test]
+    fn a_large_payload_never_blocks_the_loop_and_arrives_whole() {
+        let mut event_loop = calloop::EventLoop::<()>::try_new().unwrap();
+        let pipe = filedescriptor::Pipe::new().unwrap();
+        let write = unsafe { std::os::fd::OwnedFd::from_raw_fd(pipe.write.into_raw_fd()) };
+        let mut read = pipe.read;
+        let bytes: Vec<u8> = (0..1_000_000u32).map(|i| (i % 251) as u8).collect();
+        super::write_in_loop(&event_loop.handle(), write, bytes.clone());
+        let started = Instant::now();
+        for _ in 0..5 {
+            event_loop.dispatch(Duration::ZERO, &mut ()).unwrap();
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "the loop never waits on the reader"
+        );
+        let reader = std::thread::spawn(move || {
+            let mut got = Vec::new();
+            read.read_to_end(&mut got).unwrap();
+            got
+        });
+        while !reader.is_finished() {
+            event_loop
+                .dispatch(Duration::from_millis(10), &mut ())
+                .unwrap();
+        }
+        assert!(reader.join().unwrap() == bytes, "every byte, in order");
     }
 }

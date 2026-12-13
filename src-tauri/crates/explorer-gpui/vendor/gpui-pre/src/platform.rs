@@ -1469,6 +1469,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn can_start_external_drag(&self) -> bool {
         false
     }
+    /// explorer-gpui patch: whether the platform shows an outbound drag's
+    /// [`crate::DragImage`] (Wayland), so a payload is worth drawing one.
+    fn can_show_external_drag_image(&self) -> bool {
+        false
+    }
     fn start_external_drag(&self, _payload: &ExternalDragPayload) -> bool {
         false
     }

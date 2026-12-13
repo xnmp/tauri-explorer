@@ -692,6 +692,13 @@ impl TestAppContext {
         self.test_window(window).external_drags()
     }
 
+    /// explorer-gpui patch: whether the test platform shows `window`'s
+    /// outbound drag images (it does by default, as Wayland).
+    pub fn set_shows_external_drag_image(&self, window: AnyWindowHandle, shows: bool) {
+        self.test_window(window)
+            .set_shows_external_drag_image(shows);
+    }
+
     /// explorer-gpui patch: whether the test platform starts `window`'s
     /// outbound drags (it refuses them by default).
     pub fn set_start_external_drag_result(&self, window: AnyWindowHandle, started: bool) {

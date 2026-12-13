@@ -2133,6 +2133,11 @@ impl PlatformWindow for WaylandWindow {
         true
     }
 
+    // explorer-gpui patch: the drag image is the drag's icon surface.
+    fn can_show_external_drag_image(&self) -> bool {
+        true
+    }
+
     fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
         let state = self.borrow();
         // explorer-gpui patch: the scale the payload's drag image was drawn at.

@@ -347,7 +347,8 @@ fn mutated_pngs_never_crash_overallocate_or_differ_from_the_whole_decode() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let cases = env_u64("PNG_FUZZ_CASES", 10_000);
     let seed = env_u64("PNG_FUZZ_SEED", 0x5EED_2142);
-    let mut rng = Rng(seed | 1);
+    // Odd and non-zero (xorshift), and distinct for every seed below 2^63.
+    let mut rng = Rng(seed.wrapping_shl(1) | 1);
     let mut decoded = 0u64;
     for case in 0..cases {
         let mut input = seed_input(&mut rng);

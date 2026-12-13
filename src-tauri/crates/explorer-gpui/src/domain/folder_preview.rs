@@ -135,12 +135,14 @@ pub const BACK_TILT: [i8; 2] = [-6, 6];
 /// photo's 2px rounding, its `0 1px 3px rgba(0, 0, 0, 0.35)` shadow and
 /// its 0.95 opacity are drawn into the bitmap ([`Tilt::render`]), which
 /// the tile paints upright over [`Tilt::extent`]. `side` is the photo's
-/// square in CSS px.
+/// square in CSS px; `room` the bitmap pixels around the turned photo
+/// left for its shadow ([`Tilt::back`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Tilt {
     /// Clockwise, as CSS `rotate()` turns.
     pub degrees: i8,
     pub side: u16,
+    pub room: u16,
 }
 
 /// Bitmap pixels per CSS px of a tilted photo: sharp up to a 3x display.
@@ -153,6 +155,27 @@ const SHADOW_ALPHA: f32 = 0.35;
 const BACK_OPACITY: f32 = 0.95;
 
 impl Tilt {
+    /// The back photo `i` (1 or 2) of a `size`-px preview turned, its
+    /// shadow's room cut to what lies inside the preview: the WebView's
+    /// shadow tail may paint a px past the tile, a bitmap may not.
+    pub fn back(i: usize, b: PhotoBox, size: f32) -> Tilt {
+        let degrees = BACK_TILT[(i.max(1) - 1).min(1)];
+        let a = (degrees as f32).to_radians();
+        let photo = b.side * TILT_SCALE;
+        let overhang = photo * (a.cos().abs() + a.sin().abs() - 1.0) / 2.0;
+        let margin = [b.left, b.top, size - b.left - b.side, size - b.top - b.side]
+            .into_iter()
+            .fold(f32::MAX, f32::min);
+        // One px of slack for `canvas_px`'s rounding up.
+        let fits = margin * TILT_SCALE - overhang - 1.0;
+        let shadow = (SHADOW_DY + 3.0 * SHADOW_SIGMA) * TILT_SCALE;
+        Tilt {
+            degrees,
+            side: b.side as u16,
+            room: fits.clamp(0.0, shadow) as u16,
+        }
+    }
+
     fn radians(self) -> f32 {
         (self.degrees as f32).to_radians()
     }
@@ -162,13 +185,12 @@ impl Tilt {
         self.side as f32 * TILT_SCALE
     }
 
-    /// The square bitmap's side: the turned photo's bounds and room for its
-    /// shadow on every side, centred on the photo's centre.
+    /// The square bitmap's side: the turned photo's bounds and `room` for
+    /// its shadow on every side, centred on the photo's centre.
     pub fn canvas_px(self) -> u32 {
         let a = self.radians();
         let turned = self.photo_px() * (a.cos().abs() + a.sin().abs());
-        let room = (SHADOW_DY + 3.0 * SHADOW_SIGMA) * TILT_SCALE;
-        (turned + 2.0 * room).ceil() as u32
+        (turned + 2.0 * self.room as f32).ceil() as u32
     }
 
     /// The bitmap's side in CSS px: the tile paints it this large, centred
@@ -352,7 +374,11 @@ mod tests {
     fn a_back_photo_turns_about_its_centre_with_clear_antialiased_corners() {
         let source = halves(80, 60, [230, 20, 20], [20, 120, 230]);
         for degrees in BACK_TILT {
-            let tilt = Tilt { degrees, side: 58 };
+            let tilt = Tilt {
+                degrees,
+                side: 58,
+                room: 16,
+            };
             let side = tilt.canvas_px();
             let bitmap = tilt.render(&source, 80, 60);
             assert_eq!(bitmap.len(), (side * side * 4) as usize);
@@ -416,11 +442,38 @@ mod tests {
         }
     }
 
+    /// The turned bitmap, centred on its box, stays inside the preview at
+    /// every tile size, so it never paints over a neighbour; its shadow
+    /// keeps the room the preview has.
+    #[test]
+    fn a_back_photo_bitmap_stays_inside_its_preview_at_every_size() {
+        for size in (8..=512).map(|s| s as f32 / 2.0) {
+            for (i, b) in photo_boxes(size, 3).into_iter().filter(|(i, _)| *i > 0) {
+                let tilt = Tilt::back(i, b, size);
+                assert_eq!(tilt.degrees, BACK_TILT[i - 1]);
+                let (extent, c) = (tilt.extent(), b.side / 2.0);
+                let (x, y) = (b.left + c - extent / 2.0, b.top + c - extent / 2.0);
+                assert!(
+                    x >= 0.0 && x + extent <= size,
+                    "{size} #{i}: x {x}+{extent}"
+                );
+                assert!(
+                    y >= 0.0 && y + extent <= size,
+                    "{size} #{i}: y {y}+{extent}"
+                );
+                assert!(extent >= b.side, "{size} #{i}: the turned photo whole");
+            }
+        }
+        let large = photo_boxes(96.0, 3)[0].1;
+        assert!(Tilt::back(1, large, 96.0).room >= 6, "a shadow at Large");
+    }
+
     #[test]
     fn a_malformed_or_empty_source_turns_into_a_clear_bitmap() {
         let tilt = Tilt {
             degrees: 6,
             side: 40,
+            room: 16,
         };
         let side = tilt.canvas_px();
         for (bytes, w, h) in [(vec![], 0, 0), (vec![0u8; 10], 4, 4), (vec![], 8, 0)] {

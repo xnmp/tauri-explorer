@@ -153,12 +153,14 @@ mod tests {
             height: 1,
             bgra: vec![0, 0, 255, 255, 255, 0, 0, 255],
         };
-        let big = pixelated(micro, 96);
-        assert_eq!((big.width, big.height), (96, 48));
+        let big = pixelated(micro.clone(), 48);
+        assert_eq!((big.width, big.height), (48, 24));
         let at = |x: u32, y: u32| big.rgba_at(x, y).unwrap();
         assert_eq!(at(0, 0), [255, 0, 0, 255]);
-        assert_eq!(at(47, 47), [255, 0, 0, 255], "a solid block");
-        assert_eq!(at(48, 0), [0, 0, 255, 255], "a hard edge");
+        assert_eq!(at(23, 23), [255, 0, 0, 255], "a solid block");
+        assert_eq!(at(24, 0), [0, 0, 255, 255], "a hard edge");
+        // A tiny source's blocks are capped at 32 px.
+        assert_eq!(pixelated(micro, 4096).width, 64);
         let odd = pixelated(
             Bitmap {
                 width: 0,

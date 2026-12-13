@@ -486,7 +486,8 @@ fn each_fields_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
 
 /// The one-line fields whose height is their padding, line and edges, as
 /// (padding top + bottom, type size or `None` for the page's 13px at its
-/// 1.5 line): WebKit lays the `normal` line in whole device pixels and
+/// 1.5 line): WebKit lays the `normal` line's ascent and descent each in
+/// whole device pixels and
 /// floors each 1px edge to the device grid (at least one pixel).
 const LINE_BOXES: &[(Field, f32, Option<f32>)] = &[
     (Field::GraphPrompt, 12., Some(14.)),
@@ -511,8 +512,10 @@ fn one_line_fields_are_webkits_height_at_fractional_zooms(cx: &mut TestAppContex
         let z = zoom / 100.;
         let edge = z.floor().max(1.);
         for &(field, pad, normal) in LINE_BOXES {
+            // Inter's ascent (0.96875 em) and descent (0.2421875) round
+            // apart (headless WebKit, PIX-3(k): 12px at 125% is 15 + 4).
             let line = match normal {
-                Some(size) => (size * 1.2109375 * z).round(),
+                Some(size) => (size * z * 0.96875).round() + (size * z * 0.2421875).round(),
                 None => 13. * 1.5 * z,
             };
             let want = pad * z + line + 2. * edge;

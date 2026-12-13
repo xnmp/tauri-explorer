@@ -2423,3 +2423,73 @@ fn the_tab_scroll_arrows_are_tab_stops_around_the_tabs(cx: &mut TestAppContext) 
     assert_eq!(active_index(cx, &fx), 59, "selection unchanged");
     assert_eq!(ringed(cx, &fx).as_deref(), Some(left), "it keeps the ring");
 }
+
+/// PIX-3(g) (`tabs-crowded`, run 2026-12-14-041742: ten tabs at 900px and
+/// 140%). `tabRoomAtFloor` gives the tabs the room box less the spacer's
+/// 32px, the strip's 12px padding, New tab's share (`.tab-area`'s 1px gap,
+/// its 4px margin and 30px) and the search's (the gap and 30px); the
+/// strip's bleed overhangs New tab and takes none. The shell kept 15px of
+/// bleed and 4px gaps, so its crowded tabs were narrower and New tab and
+/// the search sat 24px and 21px left of the WebView's.
+#[gpui_kit::test]
+fn a_crowded_strip_takes_the_webviews_room(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 900.);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140.));
+    open_tabs(cx, &fx, 10);
+    let design = |p: Pixels| f32::from(p) / 1.4;
+    let last = tab(cx, &fx, 9);
+    let new_tab = find(cx, &fx, "new-tab").expect("New tab");
+    let search = find(cx, &fx, "tab-search-button").expect("the search button");
+    let controls = find(cx, &fx, "window-controls").expect("the window controls");
+    assert!(
+        find(cx, &fx, "tab-fade-end").is_none() && find(cx, &fx, "tab-fade-start").is_none(),
+        "ten tabs fit: the strip does not scroll"
+    );
+    let gaps = [
+        (
+            "the last tab to New tab",
+            design(new_tab.left() - last.right()),
+            5.,
+        ),
+        (
+            "New tab to the search",
+            design(search.left() - new_tab.right()),
+            1.,
+        ),
+        // The spacer's 32px and the controls' 4px margin.
+        (
+            "the search to the controls",
+            design(controls.left() - search.right()),
+            36.,
+        ),
+    ];
+    for (what, got, want) in gaps {
+        assert!(
+            (got - want).abs() <= 1.,
+            "{what}: {got} design px, the WebView's {want}"
+        );
+    }
+    // `tabs-overflow-fade-start` (forty tabs): the overflowing scroller
+    // still overhangs New tab by the bleed, the list carrying it as its end
+    // padding, so the revealed newest tab ends where the crowded strip's
+    // last did (WebView: x762, + at 790 in both scenes; the shell's sat
+    // 24px left with 40px before +).
+    for _ in 10..40 {
+        run(cx, &fx, CommandId::NewTab);
+    }
+    settle(cx, &fx);
+    let i = active_index(cx, &fx);
+    let active = tab(cx, &fx, i);
+    let moved = find(cx, &fx, "new-tab").expect("New tab");
+    assert!(find(cx, &fx, "tab-fade-start").is_some(), "it overflows");
+    assert!(find(cx, &fx, "tab-fade-end").is_none(), "at its end");
+    assert!(
+        (f32::from(moved.left() - new_tab.left())).abs() <= 1.,
+        "New tab stays put: {moved:?} vs {new_tab:?}"
+    );
+    let gap = design(moved.left() - active.right());
+    assert!(
+        (gap - 5.).abs() <= 1.,
+        "the newest tab to New tab: {gap} design px, the WebView's 5"
+    );
+}

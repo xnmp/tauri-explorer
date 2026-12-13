@@ -2,6 +2,34 @@
 
 All notable changes to Tauri Explorer.
 
+## v0.39.0 — 2026-12-13
+
+### Added
+
+- In the Soft Cards layout, the window tabs form one segmented control: a
+  rounded track holding every tab, with the active tab raised (#2137).
+
+### Fixed
+
+- A folder copy starts right away instead of first counting the whole
+  folder's size. On a large or slow folder (a network mount, node_modules, a
+  photo library) the paste used to sit idle until the count finished. The
+  byte total now appears in the progress once it is known (#2160).
+- Pressing keys in the file list works again after switching views from the
+  command palette (#2144).
+- Folder Peek tiles show Git status chips and tinted names. The HTML preview
+  and the Git graph's column menu and table lay out correctly under
+  interface zoom. AI Columns request a peeked folder's rows once it is opened
+  and share agent slots instead of refusing columns past the quota (#2146).
+- Very large PNGs preview instead of showing "Cannot preview image" (#2142).
+- JPEG thumbnails: lossless JPEGs no longer overrun the decode buffer;
+  damaged files no longer cache black thumbnails; large progressive photos
+  above about 89 MP decode again (#2139, #2140).
+- A folder and a symlink to it both see changes, and a retargeted symlink
+  root watches its new target (#2139, #2140).
+- The Nix build runs against current nixos-unstable, fixing a blank window
+  with newer GPU drivers (#2126).
+
 ## v0.38.0 — 2026-12-12
 
 v0.37.6 was prepared but never published; its changes ship in this release.

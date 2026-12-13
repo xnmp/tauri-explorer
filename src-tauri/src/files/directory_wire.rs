@@ -206,6 +206,7 @@ pub(crate) fn encode_listing<X: Serialize>(listing: &DirectoryListing, extra: X)
         out.extend_from_slice(section);
     }
     // Every listing reply passes through here once it is encoded (#1416).
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     crate::memory_release::listing_encoded(count);
     out
 }
@@ -340,6 +341,7 @@ pub(crate) fn encode_arena_slice<X: Serialize>(
     for section in sections {
         out.extend_from_slice(section);
     }
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     crate::memory_release::listing_encoded(count);
     out
 }

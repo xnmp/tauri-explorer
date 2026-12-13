@@ -113,7 +113,7 @@ mod real_process {
         let Some(log_dir) = std::env::var_os("TE_SESSION_MARKER_LOG_DIR") else {
             return;
         };
-        crate::termination_signals::install(|| std::process::exit(0)).unwrap();
+        explorer_platform::termination_signals::install(|| std::process::exit(0)).unwrap();
         start(PathBuf::from(log_dir), VERSION);
         await_review(Duration::from_secs(10));
         std::thread::sleep(Duration::from_secs(30));

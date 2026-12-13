@@ -21,7 +21,7 @@ explorer path (`src/lib/state/CLAUDE.md`).
 
 Every orderly exit path must run `release_process_resources` (it disarms the
 session marker first): `RunEvent::Exit`, the updater's Windows `on_before_exit`,
-and the Unix signal path in `termination_signals.rs`; an unprevented
+and the Unix signal path in the platform's `termination_signals.rs` (#2170); an unprevented
 `ExitRequested` disarms already, so a teardown hang killed by the user is not
 reported. A new path that exits without it makes the next launch report "did
 not exit cleanly". Only the main process of a release build arms or reviews
@@ -271,6 +271,15 @@ parent attach); the platform tests drive the interface with a fake host and no
 bus, and `tests/portal_lifecycle.rs` still runs the real binary on a private
 bus. `files::file_ops::path_matches_kind`/`check_paths_exist` are the
 platform's too; the app's `check_paths_exist` command forwards.
+
+The large-listing memory release (#1416) moved too (#2168): `memory_release`
+is compiled only for glibc (`all(target_os = "linux", target_env = "gnu")`,
+like the app's call sites). A shell calls `configure_allocator` once at
+startup (fixed mmap/trim thresholds) and `listing_encoded(entries)` after
+each listing; a 10k+ listing queues `malloc_trim(0)` on the platform executor
+now and once more at the next listing. `listing_freed` releases on the
+caller's thread after the app's `files::listing_reaper` frees a deferred
+listing. The app re-exports it at `crate::memory_release`.
 
 ## Crate and test layout
 

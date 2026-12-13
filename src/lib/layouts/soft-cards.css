@@ -6,8 +6,8 @@
  * Islands. The sidebar, pane area, preview, terminal and source-control panel
  * become opaque cards (8px radius, 1px border, no shadow, no blur) on a
  * backdrop slightly darker than the theme base (a cool light grey on light
- * themes). Every gap is 6px (#1848, #1854): the tab sits 6px from the
- * window's top and left edges, the cards 6px below the tab, 6px apart and
+ * themes). Every gap is 6px (#1848, #1854): the tab track (a segmented
+ * control, #2137) sits 6px from the window's top and left edges, the cards 6px below the tab, 6px apart and
  * 6px from the window's sides.
  *
  * Written only against the layout contract (docs/layout-themes.md). Loaded
@@ -94,16 +94,59 @@
   display: none;
 }
 
+/* Compact (#1878): the track is the compact tab height. */
+:root[data-density="compact"] {
+  --soft-cards-track-height: var(--layout-compact-tab-height);
+}
+
+/* The tabs are one segmented control (#2137): a 28px track (the tab list's
+   ::before, overhanging the list by the track padding) holding the tabs as
+   segments, the active one a raised card-surface segment. The strip starts
+   one track padding further in, so the track, not the first tab, lines up
+   with the sidebar card. */
+:root {
+  --soft-cards-track-pad: 3px;
+  --soft-cards-track-height: 28px;
+  --soft-cards-track: light-dark(
+    color-mix(in srgb, var(--text-primary) 6%, transparent),
+    color-mix(in srgb, var(--text-primary) 5%, transparent)
+  );
+}
+
 :root [data-region="tab-strip"] {
-  padding-left: var(--layout-gap);
+  padding-left: calc(var(--layout-gap) + var(--soft-cards-track-pad));
+}
+
+:root [data-region="tab-list"]::before {
+  content: "";
+  position: absolute;
+  left: calc(-1 * var(--soft-cards-track-pad));
+  right: calc(-1 * var(--soft-cards-track-pad));
+  bottom: 0;
+  height: var(--soft-cards-track-height);
+  box-sizing: border-box;
+  border: 1px solid var(--soft-cards-edge);
+  border-radius: var(--layout-radius);
+  background: var(--soft-cards-track);
+  pointer-events: none;
 }
 
 :root [data-region="tab"] {
-  height: 28px;
+  margin-bottom: var(--soft-cards-track-pad);
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: calc(var(--layout-radius) - var(--soft-cards-track-pad));
   background: transparent;
   transform: none;
+}
+
+/* Scoped through the list so it outranks the compact sheet's tab height,
+   which is loaded after this one. */
+:root [data-region="tab-strip"] [data-region="tab-list"] [data-region="tab"] {
+  height: calc(var(--soft-cards-track-height) - 2 * var(--soft-cards-track-pad));
+}
+
+:root [data-region="tab"]:not([aria-selected="true"]):hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
 :root [data-region="tab"][aria-selected="true"] {

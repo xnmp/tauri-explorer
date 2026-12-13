@@ -25,21 +25,21 @@ fn restore_default_and_raise(signo: i32) -> ! {
 /// Listen for the three signals. Registration completes before this returns,
 /// so a signal sent afterwards is never handled by the default action.
 /// `request_exit` starts the orderly exit (`AppHandle::exit` in the app).
-pub(crate) fn install(request_exit: impl Fn() + Send + 'static) -> std::io::Result<()> {
+pub fn install(request_exit: impl Fn() + Send + 'static) -> std::io::Result<()> {
     let register = |kind: SignalKind, signo: i32| -> std::io::Result<(Signal, i32)> {
         Ok((signal(kind)?, signo))
     };
     // Registration needs the runtime's signal driver, not an async context.
-    let runtime = tauri::async_runtime::handle();
+    let runtime = crate::executor::handle();
     let mut streams = {
-        let _context = runtime.inner().enter();
+        let _context = runtime.enter();
         [
             register(SignalKind::terminate(), libc::SIGTERM)?,
             register(SignalKind::interrupt(), libc::SIGINT)?,
             register(SignalKind::hangup(), libc::SIGHUP)?,
         ]
     };
-    tauri::async_runtime::spawn(async move {
+    crate::executor::spawn(async move {
         let mut requested = false;
         loop {
             let [(term, term_no), (int, int_no), (hup, hup_no)] = &mut streams;

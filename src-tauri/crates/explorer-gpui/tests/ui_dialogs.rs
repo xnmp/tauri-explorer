@@ -851,7 +851,8 @@ fn card_frame(
 fn a_dialog_card_reveals_downward_over_a_backdrop_there_at_once(cx: &mut TestAppContext) {
     use std::time::Duration;
     let fx = fixture(cx);
-    let cases: [(&str, Duration, &dyn Fn(&mut TestAppContext)); 2] = [
+    type Open<'a> = &'a dyn Fn(&mut TestAppContext);
+    let cases: [(&str, Duration, Open); 2] = [
         ("delete-dialog", Duration::from_millis(250), &|cx| {
             open_delete(cx, &fx, &file("a.txt"), false);
         }),

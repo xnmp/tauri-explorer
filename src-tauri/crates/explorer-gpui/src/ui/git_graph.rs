@@ -1839,7 +1839,11 @@ impl GitGraphView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mono = crate::ui::theme::mono_font(cx);
+        // `.oid { font-family: var(--font-mono, monospace) }`, and no
+        // stylesheet defines `--font-mono`: CSS's generic monospace as
+        // WebKit resolves it (PIX-2(c): the theme's family drew a sans
+        // fallback where it is not installed).
+        let mono = crate::ui::theme::css_monospace(cx);
         let commit = self.graph.rows()[ix].clone();
         let vertex = self
             .graph

@@ -709,7 +709,10 @@ fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
         );
     }
     click(cx, &fx, &row("*"));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["CHANGES", "M a.txt"]);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-detail"),
+        ["CHANGES", "M", "M a.txt"]
+    );
 }
 
 /// A long changed-file path stays on one line: the folder part truncates
@@ -753,13 +756,13 @@ fn selecting_a_row_lists_its_changed_files(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);
     assert!(!exists(cx, &fx, "graph-detail"));
     click(cx, &fx, &row(&o.second));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A b.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A b.txt"]);
     press(cx, &fx, "down");
     assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A a.txt"]);
     press(cx, &fx, "home");
     assert_eq!(selected(cx, &fx).as_deref(), Some(o.feature.as_str()));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A f.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A f.txt"]);
     press(cx, &fx, "escape");
     assert!(
         !exists(cx, &fx, "graph-detail"),
@@ -774,7 +777,7 @@ fn ctrl_up_and_down_follow_the_selected_line(cx: &mut TestAppContext) {
     // The feature line's parent is `init`, past `second` on another line.
     keys(cx, &fx, "ctrl-down");
     assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A a.txt"]);
     keys(cx, &fx, "ctrl-up");
     assert_ne!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
 }
@@ -1219,7 +1222,7 @@ fn the_palette_offers_live_git_targets_only_with_a_graph(cx: &mut TestAppContext
     );
     press(cx, &fx, "enter");
     assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A a.txt"]);
 }
 
 #[gpui_kit::test]

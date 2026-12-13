@@ -4976,6 +4976,46 @@ fn submenus_flip_on_the_webviews_allowance_at_zoom(cx: &mut TestAppContext) {
     );
 }
 
+/// PIX-2(n): `.submenu { min-width: 120px }`: the Columns and Icon Size
+/// submenus are as wide as the WebView's (1064..1208, 144px, at 120% in
+/// context-menu-submenu-flip), not the 200px the shell drew; wider content
+/// widens them. Their rows hold the layout invariants.
+#[gpui_kit::test]
+fn the_view_submenus_are_as_narrow_as_the_webviews(cx: &mut TestAppContext) {
+    for (zoom, want) in [(100f32, 120f32), (120., 144.)] {
+        let fx = tiles_at(cx, zoom as f64, (1400., 1100.));
+        let list = list_box(cx, &fx);
+        for (row, id) in [("List", "list-submenu"), ("Tiles", "tiles-submenu")] {
+            right_click_at(
+                cx,
+                &fx,
+                point(list.left() + px(400.), list.top() + px(200.)),
+            );
+            hover_row(cx, &fx, row);
+            let sub = find(cx, &fx, id).unwrap_or_else(|| panic!("the {row} submenu"));
+            // Icon Size's checked row is wider than 120px in the test
+            // text system's metrics, so its content sets its width.
+            let fits = match row {
+                "List" => near_px(sub.size.width, want, 1.),
+                _ => f32::from(sub.size.width) < 200. * zoom / 100. - 1.,
+            };
+            assert!(fits, "{zoom}%: {id} {want}px wide: {sub:?}");
+            let surface = with_window(cx, &fx, |w, _| {
+                use common::layout::{self, Axis, Rect, Role};
+                let b = Rect::of(sub);
+                let inset = (5. * zoom / 100.).floor();
+                let content = Rect::new(b.x0 + inset, b.y0 + inset, b.x1 - inset, b.y1 - inset);
+                layout::collect(w, id, &[id], content, Axis::Y, |id| {
+                    id.starts_with("submenu-item").then_some(Role::Item)
+                })
+            });
+            common::layout::assert_clean(&surface, &format!("{id} at {zoom}%"));
+            keys(cx, &fx, "escape");
+            keys(cx, &fx, "escape");
+        }
+    }
+}
+
 /// NV2-P1: a View row that opens a submenu ends as `ContextMenu.svelte`
 /// draws it, the check (when checked) and then the 8px `.submenu-arrow`
 /// (`margin-left: auto` on both, but the label's `flex: 1` takes the free

@@ -1690,12 +1690,20 @@ impl WorkspaceView {
                 .text_size(tk.text_px(20.))
                 .text_color(tk.c(|t| t.text_secondary))
                 .hover(move |s| s.bg(pill).border_color(stroke).text_color(primary))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.scroll_tabs(direction, cx);
-                }))
                 .child(glyph)
+        };
+        // `.tab-scroll-btn` is a `<button>`, a stop only while it is shown
+        // (`disabled` otherwise): the start one is ahead of the tabs in the
+        // page's order, so its stop is painted before them.
+        let arrow_stop = |id: &'static str, direction: f32, cx: &mut Context<Self>| {
+            let press = keyed::press(cx, move |this, _, cx| this.scroll_tabs(direction, cx));
+            let stop = keyed::Stop {
+                id: id.into(),
+                radius: px(4.),
+                keys: keyed::Keys::Button,
+                click: true,
+            };
+            (stop, press)
         };
         // `.fade-start`/`.fade-end`: an overflowing strip fades its tabs out
         // under each end that has more to scroll to, solid under the arrow
@@ -1737,6 +1745,25 @@ impl WorkspaceView {
         };
         let view_cell = self.tabs.view_bounds.clone();
         let ws = cx.weak_entity();
+        let (start_stop, start_arrow) = (g.arrows && scroll >= 1.)
+            .then(|| {
+                let (stop, press) = arrow_stop("tab-scroll-left", -1., cx);
+                let early = div().id("tab-scroll-left-stop").absolute().size_0();
+                let late = arrow("tab-scroll-left", "\u{2039}", -1.);
+                keyed::control_split(early, late, stop, press, tk, window, cx)
+            })
+            .unzip();
+        let end_arrow = (g.arrows && scroll < g.max_scroll() - 1.).then(|| {
+            let (stop, press) = arrow_stop("tab-scroll-right", 1., cx);
+            keyed::control(
+                arrow("tab-scroll-right", "\u{203a}", 1.),
+                stop,
+                press,
+                tk,
+                window,
+                cx,
+            )
+        });
         let viewport = div()
             .relative()
             .flex_none()
@@ -1755,6 +1782,7 @@ impl WorkspaceView {
             .w(tk.px((g.content() - deficit).min(g.room) + g.overhang()))
             .mr(-tk.px(g.overhang()))
             .h_full()
+            .children(start_stop)
             .child(
                 folder_drop(
                     div().id("tab-viewport").test_support(),
@@ -1779,12 +1807,8 @@ impl WorkspaceView {
             )
             .when(fade_start, |d| d.child(edge_fade("tab-fade-start", true)))
             .when(fade_end, |d| d.child(edge_fade("tab-fade-end", false)))
-            .when(g.arrows && scroll >= 1., |d| {
-                d.child(arrow("tab-scroll-left", "\u{2039}", -1.))
-            })
-            .when(g.arrows && scroll < g.max_scroll() - 1., |d| {
-                d.child(arrow("tab-scroll-right", "\u{203a}", 1.))
-            });
+            .children(start_arrow)
+            .children(end_arrow);
 
         let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
         let button = |id: &'static str| {

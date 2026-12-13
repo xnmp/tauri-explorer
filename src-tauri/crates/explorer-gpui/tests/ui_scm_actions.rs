@@ -1636,3 +1636,76 @@ fn tab_walks_the_scm_panels_controls_and_their_keys_press_them(cx: &mut TestAppC
         "and it keeps the keyboard"
     );
 }
+
+/// RN-7 / DV-TAB-1: once the filter has text it has a clear button
+/// (`ScmSidebarView.svelte`'s `.scm-filter-clear`, a `<button>` after the
+/// input): Tab reaches it with its ring, Enter clears the filter and
+/// `clearFilter` hands the keyboard back to the input; with no text there
+/// is no button.
+#[gpui_kit::test]
+fn the_scm_filters_clear_button_is_a_tab_stop_that_clears_and_refocuses(cx: &mut TestAppContext) {
+    use gpui_kit::Focusable as _;
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let p = panel(cx, &fx);
+    let id = p.read_with(cx, |p, _| p.filter_input().entity_id());
+    assert!(!exists(cx, &fx, "scm-filter-clear"), "no text, no button");
+    click(cx, &fx, ElementId::from(("input", id)));
+    cx.update_window(fx.handle, |_, w, cx| w.input("idx", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(exists(cx, &fx, "scm-filter-clear"), "text shows it");
+    keys(cx, &fx, "tab");
+    assert_eq!(
+        ringed(cx, &fx).map(|(id, _)| id),
+        Some(name("scm-filter-clear")),
+        "Tab from the input reaches it, ringed"
+    );
+    keys(cx, &fx, "enter");
+    let (value, focused) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            let input = p.read(cx).filter_input().clone();
+            let value = input.read(cx).value().to_string();
+            (value, input.read(cx).focus_handle(cx).is_focused(w))
+        })
+        .unwrap();
+    assert_eq!(value, "", "Enter clears the filter");
+    assert!(focused, "and the input takes the keyboard back");
+    assert!(!exists(cx, &fx, "scm-filter-clear"), "the button goes");
+}
+
+/// RN-7 / DV-TAB-1 (`PreviewDiffView.svelte`, `PreviewDiffLines.svelte`):
+/// the diff's action buttons and each hunk's buttons are `<button>`s, Tab
+/// stops in the page's order with their rings, and Enter presses them as
+/// a click does.
+#[gpui_kit::test]
+fn the_diffs_buttons_are_tab_stops_that_enter_presses(cx: &mut TestAppContext) {
+    let fx = two_hunks(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    click(cx, &fx, "scm-row-changes-long.txt");
+    let tab_until = |cx: &mut TestAppContext, want: &str| {
+        for _ in 0..60 {
+            if ringed(cx, &fx).is_some_and(|(id, _)| id == want) {
+                return;
+            }
+            keys(cx, &fx, "tab");
+        }
+        panic!("Tab never reached {want}");
+    };
+    tab_until(cx, name("diff-open-file").as_str());
+    for want in ["diff-stage", "diff-discard", "diff-close"] {
+        keys(cx, &fx, "tab");
+        assert_eq!(ringed(cx, &fx).map(|(id, _)| id), Some(name(want)));
+    }
+    keys(cx, &fx, "tab");
+    let first = ringed(cx, &fx).map(|(id, _)| id).unwrap_or_default();
+    assert!(first.starts_with("NamedInteger(\"hunk-stage\""), "{first}");
+    keys(cx, &fx, "enter");
+    let cached = git(&fx.root, &["diff", "--cached", "--", "long.txt"]);
+    assert!(
+        cached.contains("+line 2 TOP") && !cached.contains("BOTTOM"),
+        "Enter staged the first hunk: {cached}"
+    );
+}

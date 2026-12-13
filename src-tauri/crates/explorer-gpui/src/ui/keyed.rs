@@ -96,6 +96,38 @@ pub fn control_on<E: StatefulInteractiveElement + ParentElement>(
     window: &mut Window,
     cx: &mut App,
 ) -> E {
+    let (focus, state) = parts(handle, &stop, window, cx);
+    let ring = ring(&focus, stop.radius, tk, window, cx);
+    pointer(keys(el, &focus, &state, &stop, press.clone()), &stop, press).children(ring)
+}
+
+/// A control whose Tab stop comes earlier in the page's order than where it
+/// is drawn (the tab strip's start arrow, which the tabs overdraw; the
+/// fullscreen exit, which the content does): `early` is a zero-size element
+/// painted first that takes the keyboard and its keys, `late` the visible
+/// one that draws the ring and takes the pointer.
+pub fn control_split<E: InteractiveElement, L: StatefulInteractiveElement + ParentElement>(
+    early: E,
+    late: L,
+    stop: Stop,
+    press: Press,
+    tk: &Tokens,
+    window: &mut Window,
+    cx: &mut App,
+) -> (E, L) {
+    let (focus, state) = parts(None, &stop, window, cx);
+    let ring = ring(&focus, stop.radius, tk, window, cx);
+    let early = keys(early, &focus, &state, &stop, press.clone());
+    (early, pointer(late, &stop, press).children(ring))
+}
+
+/// The stop's focus handle and its armed-Space state, kept across frames.
+fn parts(
+    handle: Option<&FocusHandle>,
+    stop: &Stop,
+    window: &mut Window,
+    cx: &mut App,
+) -> (FocusHandle, Entity<State>) {
     let key = SharedString::from(format!("keyed-stop-{}", stop.id));
     let state = window.use_keyed_state(ElementId::Name(key), cx, |_, cx| State {
         handle: cx.focus_handle().tab_stop(true),
@@ -109,22 +141,42 @@ pub fn control_on<E: StatefulInteractiveElement + ParentElement>(
     state.update(cx, |s, _| {
         s.keys = crate::ui::button_focus(std::mem::take(&mut s.keys), window, |_| focused)
     });
-    let ring = crate::ui::pane::FocusRing::focus_visible(&handle, window, cx).then(|| {
+    (handle, state)
+}
+
+/// The `:focus-visible` ring, while the keyboard holds `handle`.
+fn ring(
+    handle: &FocusHandle,
+    radius: Pixels,
+    tk: &Tokens,
+    window: &Window,
+    cx: &App,
+) -> Option<impl IntoElement> {
+    crate::ui::pane::FocusRing::focus_visible(handle, window, cx).then(|| {
         div()
             .id("control-ring")
             .test_support()
             .absolute()
             .inset_0()
-            .rounded(stop.radius)
+            .rounded(radius)
             .border(tk.px(2.))
             .border_color(tk.c(|t| t.focus_stroke))
-    });
-    let (keys, click) = (stop.keys, stop.click);
-    let (on_down, on_up, on_click) = (press.clone(), press.clone(), press);
-    let (down_state, up_state) = (state.clone(), state);
-    el.track_focus(&handle)
+    })
+}
+
+/// The element takes the keyboard and presses on its keys.
+fn keys<E: InteractiveElement>(
+    el: E,
+    handle: &FocusHandle,
+    state: &Entity<State>,
+    stop: &Stop,
+    press: Press,
+) -> E {
+    let keys = stop.keys;
+    let (on_down, on_up) = (press.clone(), press);
+    let (down_state, up_state) = (state.clone(), state.clone());
+    el.track_focus(handle)
         .key_context(crate::ui::actions::CONTROL)
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_key_down(move |e: &KeyDownEvent, window, cx| {
             let k = &e.keystroke;
             let modified = k.modifiers.modified();
@@ -154,13 +206,18 @@ pub fn control_on<E: StatefulInteractiveElement + ParentElement>(
                 act(outcome, &on_up, window, cx);
             }
         })
-        // Its keys press it above; GPUI's own keyboard click would again,
-        // and must not stop Space's release on its way to them.
+}
+
+/// A pointer press leaves the keyboard where it was; a click presses.
+fn pointer<E: StatefulInteractiveElement>(el: E, stop: &Stop, press: Press) -> E {
+    let click = stop.click;
+    el.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        // Its keys press it; GPUI's own keyboard click would again, and
+        // must not stop Space's release on its way to them.
         .on_click(move |e, window, cx| {
             if click && crate::ui::pointer_click(e) {
                 cx.stop_propagation();
-                on_click(window, cx)
+                press(window, cx)
             }
         })
-        .children(ring)
 }

@@ -2348,6 +2348,76 @@ fn a_markdown_link_to_another_scheme_opens_nothing(cx: &mut TestAppContext) {
     }
 }
 
+/// PR2-PR1-1 (`markdown.ts` image renderer): a Markdown image is never
+/// drawn. A web image is a link reading "alt (image)" that a click opens;
+/// a local or `data:` one is its alt text, or its URL without alt text;
+/// nothing is read from the disk or the network for either.
+#[gpui_kit::test]
+fn markdown_images_draw_as_the_webviews_placeholders(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(
+        fx.root.join("pics.md"),
+        "![a cat](https://example.com/cat.png)\n\n\
+         ![a dog](dog.png)\n\n\
+         ![](https://example.com/bare.png)\n\n\
+         ![](data:image/png;base64,AAAA)\n\n\
+         ![ref cat][c]\n\n\
+         [c]: https://example.com/ref.png\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "pics");
+    let drawn = |cx: &mut TestAppContext, text: &str| {
+        with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.text() == text)
+                .map(|t| t.bounds())
+        })
+    };
+    for text in [
+        "a cat (image)",
+        "a dog",
+        "https://example.com/bare.png (image)",
+        "data:image/png;base64,AAAA",
+        "ref cat (image)",
+    ] {
+        assert!(
+            drawn(cx, text).is_some(),
+            "{text:?} is drawn: {:?}",
+            with_window(cx, &fx, |w, _| gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>())
+        );
+    }
+    for (text, url) in [
+        ("a cat (image)", "https://example.com/cat.png"),
+        ("ref cat (image)", "https://example.com/ref.png"),
+    ] {
+        let at = drawn(cx, text).unwrap();
+        let on = point(at.origin.x + px(8.), at.center().y);
+        input(cx, &fx, mouse_move(on, None));
+        click_at(cx, &fx, on, 1);
+        settle(cx, &fx);
+        assert_eq!(cx.opened_url().as_deref(), Some(url), "{text} opens");
+    }
+    let dog = drawn(cx, "a dog").unwrap();
+    let on = point(dog.origin.x + px(8.), dog.center().y);
+    let before = cx.opened_url();
+    input(cx, &fx, mouse_move(on, None));
+    click_at(cx, &fx, on, 1);
+    settle(cx, &fx);
+    assert_eq!(
+        cx.opened_url(),
+        before,
+        "a local image's alt text opens nothing"
+    );
+}
+
 /// `preview-resize-contract.spec.ts`: a double click on a Markdown link
 /// is the link's (it opens), not the pane's fullscreen gesture.
 #[gpui_kit::test]

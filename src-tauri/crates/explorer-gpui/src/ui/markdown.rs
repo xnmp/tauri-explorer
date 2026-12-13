@@ -11,12 +11,17 @@
 
 use std::ops::Range;
 
+use gpui_kit::base::text::ImageText;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::text::{markdown_ast as mdast, MarkdownNode, TextView, TextViewStyle};
+use gpui_kit::component::text::{
+    markdown_ast as mdast, MarkdownExtensions, MarkdownNode, TextView, TextViewStyle,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::preview::{link_target, mixed_line_box, EmMetrics, LinkTarget};
+use crate::domain::preview::{
+    image_placeholder, link_target, mixed_line_box, EmMetrics, LinkTarget,
+};
 use crate::domain::syntax::{self, LineTokens};
 use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::ui::theme::{css_monospace, hsla, mono_stack, MonoStack, Tokens};
@@ -60,6 +65,8 @@ pub struct InlineMarks {
     pub strike: bool,
     pub code: bool,
     pub link: bool,
+    /// An image's placeholder (`.md-image-placeholder`).
+    pub image: bool,
 }
 
 /// Phrasing content flattened to its text and the marks over byte ranges
@@ -97,9 +104,19 @@ impl Inline {
                 },
             ),
             mdast::Node::Break(_) => text(" ", marks),
-            // Markdown never draws images (`domain/markdown.ts`): the alt
-            // text stands in.
-            mdast::Node::Image(i) => text(&i.alt, marks),
+            // Markdown never draws images (`domain/markdown.ts`): its
+            // placeholder stands in.
+            mdast::Node::Image(i) => {
+                let placeholder = image_placeholder(&i.url, &i.alt);
+                text(
+                    &placeholder.text,
+                    InlineMarks {
+                        image: true,
+                        link: marks.link || placeholder.link.is_some(),
+                        ..marks
+                    },
+                )
+            }
             mdast::Node::Strong(n) => self.children(
                 &n.children,
                 InlineMarks {
@@ -142,25 +159,28 @@ impl Inline {
     }
 
     /// The runs as GPUI highlights: links in `--accent-text`, inline code
-    /// on the inline-code fill (`.preview-markdown code`).
+    /// on the inline-code fill (`.preview-markdown code`), an image's
+    /// placeholder as [`image_text_style`].
     fn highlights(&self, tk: &Tokens) -> Vec<(Range<usize>, HighlightStyle)> {
         self.runs
             .iter()
             .map(|(range, m)| {
-                (
-                    range.clone(),
-                    HighlightStyle {
-                        font_weight: m.bold.then_some(FontWeight::BOLD),
-                        font_style: m.italic.then_some(FontStyle::Italic),
-                        strikethrough: m.strike.then(|| StrikethroughStyle {
-                            thickness: px(1.),
-                            ..Default::default()
-                        }),
-                        color: m.link.then(|| tk.c(|t| t.accent)),
-                        background_color: m.code.then(|| tk.c(|t| t.hover)),
+                let style = HighlightStyle {
+                    font_weight: m.bold.then_some(FontWeight::BOLD),
+                    font_style: m.italic.then_some(FontStyle::Italic),
+                    strikethrough: m.strike.then(|| StrikethroughStyle {
+                        thickness: px(1.),
                         ..Default::default()
-                    },
-                )
+                    }),
+                    color: m.link.then(|| tk.c(|t| t.accent)),
+                    background_color: m.code.then(|| tk.c(|t| t.hover)),
+                    ..Default::default()
+                };
+                let style = match m.image {
+                    true => style.highlight(image_text_style(tk)),
+                    false => style,
+                };
+                (range.clone(), style)
             })
             .collect()
     }
@@ -695,6 +715,16 @@ pub fn open_link(url: &str, click: &ClickEvent, cx: &mut App) {
     }
 }
 
+/// `.preview-markdown .md-image-placeholder { color: var(--text-tertiary);
+/// font-style: italic }`, which wins over `a`'s colour.
+fn image_text_style(tk: &Tokens) -> HighlightStyle {
+    HighlightStyle {
+        color: Some(tk.c(|t| t.text_tertiary)),
+        font_style: Some(FontStyle::Italic),
+        ..Default::default()
+    }
+}
+
 /// The rich-text style the preview's Markdown is drawn in.
 fn text_style() -> TextViewStyle {
     TextViewStyle::default()
@@ -738,9 +768,20 @@ pub fn view(
     cx: &App,
 ) -> TextView {
     let tk = Tokens::get(cx);
-    // The WebView's Markdown never draws `<img>` (`domain/markdown.ts`):
-    // no file or network read, and no decode outside the budget.
-    links(TextView::markdown(id, source))
+    // The WebView's Markdown never draws `<img>` (`domain/markdown.ts`): an
+    // image is its placeholder text, so nothing is read or decoded; an
+    // inline HTML `<img>` draws nothing.
+    let images = MarkdownExtensions::default().image_text(
+        |url, alt| {
+            let placeholder = image_placeholder(url, alt);
+            ImageText {
+                text: placeholder.text.into(),
+                link: placeholder.link.map(Into::into),
+            }
+        },
+        image_text_style(&tk),
+    );
+    links(TextView::markdown(id, source).markdown_extensions(images))
         .image_source(|_| crate::ui::preview::picture::refused())
         .style(text_style())
         .inline_code_style(inline_code_style(font, cx))
@@ -838,6 +879,16 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_image_in_a_table_is_its_placeholder_link() {
+        let src = "| A |\n| - |\n| ![cat](https://x.org/c.png) |\n";
+        let nodes = parse(src);
+        let t = nodes[0].data::<TableBlock>().unwrap();
+        assert_eq!(t.rows[1][0].text, "cat (image)");
+        let marks = t.rows[1][0].runs[0].1;
+        assert!(marks.image && marks.link, "{marks:?}");
+    }
+
+    #[test]
     fn tables_keep_their_cells_and_marks_and_images_their_alt_text() {
         let src =
             "| Column | **Value** |\n| :-- | --: |\n| `a` | [b](x) |\n| ![alt text](p.png) |\n";
@@ -852,8 +903,10 @@ mod tests {
         assert_eq!(
             texts,
             [vec!["Column", "Value"], vec!["a", "b"], vec!["alt text"]],
-            "an image stands as its alt text"
+            "a local image stands as its alt text"
         );
+        let image = t.rows[2][0].runs[0].1;
+        assert!(image.image && !image.link, "{image:?}");
         assert_eq!(t.columns(), 2, "a short row still has two columns");
         let bold = InlineMarks {
             bold: true,

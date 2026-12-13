@@ -17,11 +17,9 @@ async function setTheme(page: import("@playwright/test").Page, theme: string) {
   await expect(dialog).toBeHidden();
 }
 
+// Every pack paints its folder in currentColor (filled or outlined, inline or from a sprite).
 async function renderedFolderColour(folder: import("@playwright/test").Locator) {
-  return folder.evaluate((element) => {
-    const styles = getComputedStyle(element);
-    return styles.stroke !== "none" ? styles.stroke : styles.fill;
-  });
+  return folder.evaluate((element) => getComputedStyle(element).color);
 }
 
 for (const viewMode of VIEW_MODES) {
@@ -35,7 +33,7 @@ test(`Git repository folder badge follows the active theme in ${viewMode} view`,
   const repository = page.locator('.entry-item[data-path="/home/user/my-project"]');
   // Since #1490 the repository folder itself is painted in the Git colour.
   const badge = repository.locator(".git-repo-folder svg path").first();
-  const folder = page.locator('.entry-item[data-path="/home/user/Documents"] [data-drag-icon] svg path').first();
+  const folder = page.locator('.entry-item[data-path="/home/user/Documents"] [data-drag-icon] .folder-icon').first();
   await expect(repository.locator(".git-repo-folder .git-repo-emblem")).toBeVisible();
 
   await setTheme(page, "light");

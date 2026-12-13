@@ -23,10 +23,16 @@ const cardsDocumentSource = `<!doctype html><html><body style="margin:0;font:16p
 ${[1, 2, 3, 4, 5, 6].map(n => `<section class="card" style="height:200px;background:#e8eefc">Card ${n}</section>`).join("")}
 </div>${"<p>Paragraph text.</p>".repeat(60)}</main></body></html>`;
 
+// A full-width responsive grid: three 320px tracks fit the 1280px desktop layout.
+const gridDocumentSource = `<!doctype html><html><body style="margin:0">
+<div class="grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px">
+${[1, 2, 3, 4, 5, 6].map(n => `<section class="card" style="height:120px;background:#e8eefc">Card ${n}</section>`).join("")}
+</div></body></html>`;
+
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(({ source, wideSource, cardsSource }) => {
+  await page.addInitScript(({ source, wideSource, cardsSource, gridSource }) => {
     const control = ((window as unknown as { __mockControl?: MockControl }).__mockControl ??= {});
-    control.directoryEntries = path => path === "/home/html-preview" ? ["page.html", "page.HTM", "slow.html", "source.txt", "wide.html", "cards.html"].map(name => ({
+    control.directoryEntries = path => path === "/home/html-preview" ? ["page.html", "page.HTM", "slow.html", "source.txt", "wide.html", "cards.html", "grid.html"].map(name => ({
       name, path: `${path}/${name}`, kind: "file" as const, size: 2048, modified: "2026-01-01T00:00:00Z",
     })) : [];
     control.previewReadText = path => {
@@ -38,13 +44,14 @@ test.beforeEach(async ({ page }) => {
         }, { once: true }));
       }
       if (path.endsWith("cards.html")) return cardsSource;
+      if (path.endsWith("grid.html")) return gridSource;
       if (path.endsWith("wide.html")) {
         document.body.dataset.wideReads = String(Number(document.body.dataset.wideReads ?? 0) + 1);
         return wideSource;
       }
       return path.endsWith("source.txt") ? "<h1>Keep this as source</h1>" : source;
     };
-  }, { source: documentSource, wideSource: wideDocumentSource, cardsSource: cardsDocumentSource });
+  }, { source: documentSource, wideSource: wideDocumentSource, cardsSource: cardsDocumentSource, gridSource: gridDocumentSource });
   await page.goto("/?path=/home/html-preview");
   await waitForEntries(page);
   if (!(await page.locator(".preview-pane").isVisible())) await pressShortcut(page, " ", {});
@@ -206,4 +213,34 @@ test("zooming in keeps the visible centre of the page (#1361)", async ({ page })
   }));
   // Fit showed the whole page, so its centre is the page centre.
   expect(Math.abs(scrollLeft + clientWidth / 2 - scrollWidth / 2)).toBeLessThan(3);
+});
+
+// #2146: the page lays out at the desktop width at any interface zoom. WebKit
+// does not carry the root's CSS zoom into a frame, so the frame's layout
+// width grew with the zoom (1280px became ~1792px at 140%: five cards a row).
+test("interface zoom neither reflows the HTML page nor changes its fit (#2146)", async ({ page }) => {
+  await page.locator('[data-path="/home/html-preview/grid.html"]').click();
+  const frame = page.frameLocator('iframe[title="HTML preview"]');
+  await expect(frame.locator(".card")).toHaveCount(6);
+  const firstRowCards = () => frame.locator(".card").evaluateAll((cards) => {
+    const top = cards[0].getBoundingClientRect().top;
+    return cards.filter((card) => Math.abs(card.getBoundingClientRect().top - top) < 1).length;
+  });
+  /** The frame's painted width against the pane's: Fit shows the whole page. */
+  const fill = async () => {
+    const [painted, pane] = await Promise.all([page.locator('iframe[title="HTML preview"]').boundingBox(), page.locator(".html-viewport").boundingBox()]);
+    return painted!.width / pane!.width;
+  };
+  await expect.poll(firstRowCards).toBe(3);
+  await expect.poll(fill).toBeCloseTo(1, 1);
+  for (const zoomLevel of [140, 80]) {
+    await page.evaluate(async (zoomLevel) => {
+      const { settingsStore } = await import("/src/lib/state/settings.svelte.ts");
+      settingsStore.update({ zoomLevel });
+    }, zoomLevel);
+    await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe(`${zoomLevel}%`);
+    await expect.poll(firstRowCards, { message: `cards a row at ${zoomLevel}%` }).toBe(3);
+    await expect.poll(fill, { message: `fit at ${zoomLevel}%` }).toBeCloseTo(1, 1);
+    if (zoomLevel === 140) await page.screenshot({ path: "screenshots/fix/webview-parity-bugs/html-preview-zoom-140.png" });
+  }
 });

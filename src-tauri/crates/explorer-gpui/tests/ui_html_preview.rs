@@ -747,8 +747,8 @@ fn a_fixed_width_box_keeps_its_css_width_at_every_zoom(cx: &mut TestAppContext) 
 }
 
 /// #1361: the responsive grid keeps three cards a row at Fit, 100% and
-/// smaller zooms (the layout never reflows), and the 1500px breakpoint
-/// stays off in a docked pane.
+/// smaller zooms and at 140% interface zoom (the layout never reflows),
+/// and the 1500px breakpoint stays off in a docked pane.
 #[gpui_kit::test]
 fn the_responsive_grid_keeps_three_cards_a_row_at_every_zoom(cx: &mut TestAppContext) {
     let fx = page_fixture(cx, 1200.);
@@ -772,6 +772,16 @@ fn the_responsive_grid_keeps_three_cards_a_row_at_every_zoom(cx: &mut TestAppCon
         );
         assert_eq!(row(cx), 3, "after {step}");
     }
+    // #2146 (2): the interface zoom scales the paint, never the layout
+    // (WebKit laid the WebView's frame out 1792px wide at 140%).
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140.));
+    settle(cx, &fx);
+    assert_eq!(
+        preview(cx, &fx, |p| p.html_page()).paint.unwrap().width,
+        1280,
+        "at 140% interface zoom"
+    );
+    assert_eq!(row(cx), 3, "at 140% interface zoom");
     let red = (0..200).any(|y| runs(cx, &fx, y as f32, 1280, [255, 0, 0]).0 > 0);
     assert!(!red, "no wide layout in a docked pane");
 }

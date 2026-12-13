@@ -1920,6 +1920,22 @@ fn header_columns_align_across_zooms_parent_toggle_and_horizontal_scroll(cx: &mu
     );
 }
 
+/// #2146 (4): a table that fits has nothing to scroll sideways, and so no
+/// horizontal bar, at fractional zooms (the WebView sized its body to the
+/// integer `clientWidth`, 894 against a 893.4px box at 1600px and 140%).
+#[gpui_kit::test]
+fn a_table_that_fits_never_scrolls_sideways_at_a_fractional_zoom(cx: &mut TestAppContext) {
+    let (dir, root, _) = repo();
+    let fx = open_sized(cx, dir, root, 1600., 1000.);
+    run(cx, &fx, CommandId::GitShowGraph);
+    let g = graph(cx, &fx);
+    for zoom in [100u32, 110, 125, 133, 140, 150] {
+        set_zoom(cx, &fx, zoom);
+        let max_x = g.read_with(cx, |g, _| g.horizontal_max_scroll());
+        assert_eq!(max_x, 0., "{zoom}%: overflows by {max_x}px");
+    }
+}
+
 #[gpui_kit::test]
 fn gutter_and_column_resize_drag_keyboard_zoom_and_retire(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);
@@ -4115,13 +4131,21 @@ fn the_commit_menu_opens_at_the_pointer_while_zoomed(cx: &mut TestAppContext) {
 /// (14px) on a `<button>`'s normal line, so a row is 5px padding round
 /// 14 x 1.21: 26.9px, 37.7 at 140% (parity git-graph-column-menu: Author
 /// y40, Date 78). The shell drew 12px text on the page's 1.5 line (28px
-/// rows, 39 at 140%), and its menu came out 54px narrower.
+/// rows, 39 at 140%), and its menu came out 54px narrower. Its corner is
+/// the pointer at either zoom (#2146: the WebView's sat right of it).
 #[gpui_kit::test]
 fn the_column_menu_takes_the_webviews_14px_type(cx: &mut TestAppContext) {
     let (fx, _) = shown(cx);
     for zoom in [100u32, 140] {
         set_zoom(cx, &fx, zoom);
+        let at = bounds_of(cx, &fx, "graph-header").center();
         right_click(cx, &fx, "graph-header");
+        // #2146 (3): the menu opens at the pointer under zoom.
+        let corner = bounds_of(cx, &fx, "graph-column-menu").origin;
+        assert!(
+            (corner.x - at.x).abs() <= px(2.) && (corner.y - at.y).abs() <= px(2.),
+            "{zoom}%: menu at {corner:?}, pointer {at:?}"
+        );
         let z = zoom as f32 / 100.;
         let rows: Vec<_> = ["graph-col-author", "graph-col-date", "graph-col-commit"]
             .iter()

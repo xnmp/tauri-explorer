@@ -1231,13 +1231,18 @@ mod tests {
     }
 
     /// `feMorphology radius="200"` ran for minutes at 2048²: past the
-    /// budget even at 512 a side, it is refused before it renders.
+    /// budget even at 512 a side, it is refused before it renders (the plan
+    /// has no side, so `render_svg` never reaches resvg; FLAKE-7 replaced a
+    /// wall-clock bound that tripped under load).
     #[test]
     fn an_svg_whose_filters_cost_too_much_at_any_side_is_refused() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500"><filter id="f"><feMorphology radius="200"/></filter><rect width="500" height="500" filter="url(#f)"/></svg>"##;
-        let started = std::time::Instant::now();
+        assert_eq!(
+            image_budget::svg_plan((500.0, 500.0), &uses(svg), image_budget::SVG_MAX_SIDE),
+            None,
+            "past the budget at every side"
+        );
         assert!(render_svg(svg.as_bytes()).is_err());
-        assert!(started.elapsed() < std::time::Duration::from_secs(2));
     }
 
     /// A progressive JPEG's decoder holds its coefficients and a copy of

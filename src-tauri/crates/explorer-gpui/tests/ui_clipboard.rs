@@ -144,6 +144,29 @@ fn snapshot_revision(fx: &Fixture) -> u64 {
         .revision
 }
 
+/// #2144 (dev #2145): after a palette switch to List or Tiles, the list
+/// still takes keys: type-ahead selects and Ctrl+C copies (the WebView's
+/// focus fell to `body` once the switch unmounted the focused row).
+#[gpui_kit::test]
+fn the_list_takes_keys_after_a_palette_view_switch(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    use explorer_gpui::domain::navigation::ViewMode;
+    select(cx, &fx, "a");
+    for (view, mode, prefix, name) in [
+        ("List View", ViewMode::List, "z", "zeta.md"),
+        ("Tiles View", ViewMode::Tiles, "n", "notes.txt"),
+    ] {
+        keys(cx, &fx, "ctrl-shift-p");
+        cx.simulate_input(fx.handle, view);
+        keys(cx, &fx, "enter");
+        let pane = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+        assert_eq!(pane.read_with(cx, |p, _| p.state.view), mode);
+        select(cx, &fx, prefix);
+        keys(cx, &fx, "ctrl-c");
+        assert_eq!(fx.clipboard.os_paths(), [s(&fx.root.join(name))], "{view}");
+    }
+}
+
 /// Copy puts the files on the OS clipboard, where another program reads
 /// them; Paste copies them in.
 #[gpui_kit::test]

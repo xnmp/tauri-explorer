@@ -59,7 +59,6 @@
   import { createGitGraphWorkingTree } from "$lib/state/git-graph-working-tree";
   import { createGitGraphExpansion } from "$lib/state/git-graph-expansion.svelte";
   import { useGitGraphMenu } from "$lib/composables/use-git-graph-menu.svelte";
-  import { clientToFixed } from "$lib/domain/zoom";
   import { getCommitPanelStore } from "$lib/state/commit-panel.svelte";
   import { onDestroy, untrack, tick } from "svelte";
   import { usePersistedPanelWidth } from "$lib/composables/use-panel-resize.svelte";
@@ -243,7 +242,7 @@
 
   function openColumnMenu(event: MouseEvent): void {
     event.preventDefault();
-    columnMenu = { x: clientToFixed(event.clientX), y: clientToFixed(event.clientY) };
+    columnMenu = { x: event.clientX, y: event.clientY };
   }
 
   $effect(() => { if (!shownColumns.author) untrack(authorCol.cancel); if (!shownColumns.date) untrack(dateCol.cancel); });
@@ -649,7 +648,9 @@
       class="graph-scroller" onscroll={handleScroll} bind:this={scrollerEl}
       bind:clientHeight={viewportHeight} bind:clientWidth={viewportWidth}
     >
-      <div class="graph-body" style:width="{tableWidth}px" style:height="{graphHeight}px">
+      <!-- 100%, not the integer clientWidth: that rounds past the fractional
+           content box at fractional zoom and overflows a table that fits (#2146). -->
+      <div class="graph-body" style:width="max(100%, {minimumTableWidth}px)" style:height="{graphHeight}px">
         <GitGraphLanes
           bind:clipEl={graphClip} clipId={`${resizeRegionId}-graph`} clipWidth={effectiveGraphWidth}
           width={graphWidth} height={graphHeight} rows={displayCommits} {headRow}

@@ -218,3 +218,34 @@ test("commit row Enter selects its commit without activating the retained file s
   await expect(view).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+// #2146: a table that fits its pane adds no horizontal scroll range. Measured
+// with the integer clientWidth, the table rounded past the fractional content
+// box at 140% (WebKit: 1px over, a full-width bar under the table).
+for (const [zoom, width] of [[140, 1600], [125, 1337], [100, 1200]]) {
+  test(`a table that fits draws no horizontal scrollbar at ${zoom}% and ${width}px`, async ({ page }) => {
+    const { view, errors } = await openGraph(page, zoom, width);
+    const scroller = view.locator(".graph-scroller");
+    await expect.poll(() => scroller.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expectColumnsAligned(view);
+    expect(errors).toEqual([]);
+    if (zoom === 140) await page.screenshot({ path: "screenshots/fix/webview-parity-bugs/git-graph-no-horizontal-bar.png" });
+  });
+}
+
+// #2146: the column menu opens at the pointer under interface zoom. WebKit
+// (Playwright's, like current WebKitGTK) scales fixed offsets once, so the
+// user-agent guess that divided by zoom twice put it at pointer / zoom.
+for (const zoom of [140, 80]) {
+  test(`the column menu opens at the pointer at ${zoom}%`, async ({ page }) => {
+    const { view, errors } = await openGraph(page, zoom, 1200);
+    const header = (await view.locator(".graph-header").boundingBox())!;
+    const pointer = { x: header.x + 60, y: header.y + header.height / 2 };
+    await page.mouse.click(pointer.x, pointer.y, { button: "right" });
+    const menu = (await page.getByTestId("git-graph-column-menu").boundingBox())!;
+    expect(Math.abs(menu.x - pointer.x), `menu x ${menu.x} vs pointer ${pointer.x}`).toBeLessThanOrEqual(2);
+    expect(Math.abs(menu.y - pointer.y), `menu y ${menu.y} vs pointer ${pointer.y}`).toBeLessThanOrEqual(2);
+    expect(errors).toEqual([]);
+    if (zoom === 140) await page.screenshot({ path: "screenshots/fix/webview-parity-bugs/git-graph-column-menu-zoom.png" });
+  });
+}

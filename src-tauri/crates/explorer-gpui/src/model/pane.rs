@@ -98,8 +98,6 @@ pub fn vanished_fallback(path: &str) -> Option<String> {
     None
 }
 
-/// A scan the view layer must run and report back.
-
 /// A listing's scan options (`dir_listing.rs`): a `.git` marker counts
 /// only when libgit2 opens it (L:609), and a network or WSL share is not
 /// probed at all, since each child's stat is a remote round trip and the
@@ -116,6 +114,7 @@ pub fn listing_scan_options(dir: &str) -> ScanOptions {
     }
 }
 
+/// A scan the view layer must run and report back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadRequest {
     pub ticket: u64,

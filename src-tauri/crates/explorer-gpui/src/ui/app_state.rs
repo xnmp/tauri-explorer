@@ -1024,10 +1024,21 @@ impl AppState {
             state.store_generation += 1;
             let generation = state.store_generation;
             let writer = state.store_writer.clone();
-            AppState::spawn_blocking(cx, move || {
-                if let Err(e) = writer.write(&path, &bytes, generation) {
-                    eprintln!("explorer-gpui: failed to save state: {e}");
-                }
+            let write =
+                AppState::spawn_blocking(cx, move || writer.write(&path, &bytes, generation));
+            cx.spawn(async move |cx| {
+                let Err(e) = write.await else {
+                    return;
+                };
+                eprintln!("explorer-gpui: failed to save state: {e}");
+                // Tried again with the latest snapshot, unless a newer write
+                // has started since: it carries this change (W-R5).
+                cx.background_executor().timer(SESSION_WRITE_RETRY).await;
+                cx.update(|cx| {
+                    if cx.global::<AppState>().store_generation == generation {
+                        Self::schedule_session_write(cx);
+                    }
+                });
             })
             .detach();
         });
@@ -1726,6 +1737,8 @@ pub const MANUAL_HIDDEN_FILE: &str = "manual-hidden.json";
 /// How long [`AppState::update_store_idle`]'s changes wait for quiet before
 /// the store is written.
 pub const IDLE_STORE_WRITE: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long a failed deferred session write waits before it is tried again.
+pub const SESSION_WRITE_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Puts `next` live and merges the folders it changed, with any still
 /// unsaved, into `path` (`keyed-config-document.ts`'s `commit`, #2130).

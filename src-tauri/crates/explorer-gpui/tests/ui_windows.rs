@@ -1292,6 +1292,52 @@ fn session_writes_leave_the_ui_thread_in_order_and_quitting_writes_the_last(
     assert!(saved.is_bookmarked(&bookmark));
 }
 
+/// W-R5: a deferred session write that fails (a file standing where its
+/// folder was, for a moment) is tried again, so the change reaches the disk without another
+/// change to carry it; a failing write no longer waits for the next one.
+#[gpui_kit::test]
+fn a_failed_session_write_is_retried_without_another_change(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    let (alpha, beta) = (root.join("alpha"), root.join("beta"));
+    for d in [&alpha, &beta] {
+        fs::create_dir(d).unwrap();
+    }
+    let state_dir = root.join("state");
+    fs::create_dir(&state_dir).unwrap();
+    let store = state_dir.join("gpui-state.json");
+    let first = launch(cx, &store, &root);
+    let (main, ws) = first[0].clone();
+    navigate(cx, main, &ws, &alpha);
+    let on_disk = |p: &Path| explorer_gpui::model::store::Store::load(p);
+    assert_eq!(on_disk(&store).session[0].active_path(), s(&alpha));
+
+    let away = root.join("state-away");
+    fs::rename(&state_dir, &away).unwrap();
+    fs::write(&state_dir, "not a folder").unwrap();
+    let client = ws.read_with(cx, |ws, _| ws.client_id());
+    let at_beta = ws.read_with(cx, |ws, cx| {
+        ws.capture_window(cx).with_override_path(&s(&beta))
+    });
+    cx.update(|cx| AppState::record_window_session(client, at_beta, cx));
+    cx.run_until_parked();
+    assert!(
+        state_dir.is_file(),
+        "the write failed: its folder is a file"
+    );
+    fs::remove_file(&state_dir).unwrap();
+    fs::rename(&away, &state_dir).unwrap();
+    assert_eq!(on_disk(&store).session[0].active_path(), s(&alpha));
+    cx.executor()
+        .advance_clock(explorer_gpui::ui::app_state::SESSION_WRITE_RETRY);
+    cx.run_until_parked();
+    assert_eq!(
+        on_disk(&store).session[0].active_path(),
+        s(&beta),
+        "the failed session write was tried again"
+    );
+}
+
 /// Closing the last window, by its close button or by Ctrl+W on its last
 /// tab, leaves it restorable exactly once: the next launch reopens it from
 /// the session, so it is not also on the closed-window stack where

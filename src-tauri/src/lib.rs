@@ -64,8 +64,6 @@ pub mod launch_args;
 mod native_file_drag;
 #[cfg(unix)]
 pub(crate) use explorer_platform::process_supervisor;
-#[cfg(unix)]
-mod termination_signals;
 
 /// `tauri-explorer --diagnostics` (#1687): print the environment, log folder,
 /// newest crash and WARN/ERROR tail, then exit before any window, webview or
@@ -783,7 +781,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
                 #[cfg(unix)]
                 {
                     let handle = app.handle().clone();
-                    if let Err(error) = termination_signals::install(move || handle.exit(0)) {
+                    if let Err(error) = explorer_platform::termination_signals::install(move || handle.exit(0)) {
                         log::warn!("Termination signal handling is unavailable: {error}");
                     }
                 }

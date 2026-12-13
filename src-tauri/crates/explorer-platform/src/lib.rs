@@ -97,6 +97,8 @@ pub mod settings;
 pub mod shared_history;
 pub mod task_registry;
 pub mod terminal;
+#[cfg(unix)]
+pub mod termination_signals;
 #[cfg(feature = "native-codecs")]
 pub mod thumbnails;
 pub mod translucency;

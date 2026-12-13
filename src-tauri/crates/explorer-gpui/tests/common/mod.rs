@@ -102,3 +102,44 @@ pub fn drag(
         .to_platform_input(),
     );
 }
+
+/// TEXT-O1 (polish spec 103): the width the window's last frame painted the
+/// first text whose label `is` takes at, and the width WebKit gives it inside a form
+/// control (`button`, `select`: `letter-spacing: normal` from the UA
+/// stylesheet), both shaped in the UI face at the size it was painted at.
+/// The body's -0.01em reaching a control's text makes the first narrower.
+#[allow(dead_code)] // Only the suites with such controls measure them.
+pub fn form_control_text_widths(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    is: impl Fn(&str) -> bool,
+) -> (f32, f32) {
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let text = gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .find(|t| is(t.text()))
+            .expect("the control's text is painted");
+        let label = text.text();
+        let run = gpui_kit::TextRun {
+            len: label.len(),
+            font: gpui_kit::font(explorer_gpui::ui::theme::UI_FONT),
+            color: gpui_kit::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let width = |spacing| {
+            let line = w.text_system().layout_line_with_spacing(
+                label,
+                text.font_size(),
+                std::slice::from_ref(&run),
+                None,
+                spacing,
+            );
+            f32::from(line.width)
+        };
+        (width(text.letter_spacing()), width(gpui_kit::px(0.)))
+    })
+    .unwrap()
+}

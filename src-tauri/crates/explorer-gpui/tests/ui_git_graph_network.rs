@@ -72,6 +72,13 @@ fn a_cancelled_f5_fetch_skips_local_sync_and_the_next_fetch_runs(cx: &mut TestAp
         banner(cx, &fx),
         vec!["Git fetch in progress\u{2026}".to_string(), "Cancel".into()]
     );
+    // TEXT-O1: the banner's Cancel is a `<button>`: the UA stylesheet's
+    // `letter-spacing: normal`, not the body's -0.01em.
+    let (painted, webkit) = common::form_control_text_widths(cx, fx.handle, |t| t == "Cancel");
+    assert!(
+        (painted - webkit).abs() < 0.01,
+        "TEXT-O1 graph banner Cancel: {painted} vs WebKit's {webkit}"
+    );
 
     click_now(cx, &fx, CANCEL);
     settle(cx, &fx);

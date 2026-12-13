@@ -4625,21 +4625,29 @@ fn refresh(cx: &mut TestAppContext, fx: &Fixture) {
 /// it, and coming back to it draws it again rather than serving a failure.
 #[gpui_kit::test]
 fn a_hung_svg_never_holds_up_the_next_picture(cx: &mut TestAppContext) {
-    let fx = fixture(cx);
+    // The child's faults note in `scratch` when it hangs (FLAKE-8: a child
+    // started is not yet hung; one killed before it got there, as a loaded
+    // machine's slow start does, never hangs and its return hung for real).
+    let scratch = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let helper =
+        Helper::at(env!("CARGO_BIN_EXE_explorer-gpui")).with_env(FAULTS_ENV, scratch.path());
+    let fx = fixture_with(cx, |s| s.svg = Arc::new(SvgWorker::new(Some(helper))));
     let worker = cx.update(|cx| AppState::get(cx).svg.clone());
     let svg = |fault: &str, w: u32| {
         format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="10"><!--te-fault:{fault}--></svg>"#
         )
     };
-    fs::write(fx.root.join("sva.svg"), svg("hang-once:sva", 10)).unwrap();
+    // Its child starts slowly, as on a loaded machine, then hangs.
+    let slow_then_hung = "slow:400--><!--te-fault:hang-once:sva";
+    fs::write(fx.root.join("sva.svg"), svg(slow_then_hung, 10)).unwrap();
     fs::write(fx.root.join("svb.svg"), svg("none", 20)).unwrap();
     refresh(cx, &fx);
     show_preview(cx, &fx);
 
     select(cx, &fx, "sva");
-    wait_for(cx, &fx, "the hung SVG's child", |_| {
-        worker.child().is_some()
+    wait_for(cx, &fx, "the SVG's child to hang", |_| {
+        scratch.path().join("hung-sva").exists()
     });
     let hung = worker.child().unwrap();
     select(cx, &fx, "pic2");
@@ -5389,5 +5397,46 @@ fn the_fullscreen_exit_is_the_first_tab_stop_and_enter_leaves_fullscreen(cx: &mu
             keys(cx, &fx, key);
         }
         assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{key}: leaves");
+    }
+}
+
+/// The fullscreen pane cancels the app zoom (`zoom: calc(1 / --app-zoom)`),
+/// so its exit button's `:focus-visible` ring is 2 window pixels on the
+/// 28px button at every zoom, as the button's own box is.
+#[gpui_kit::test]
+fn the_fullscreen_exits_ring_ignores_the_app_zoom(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    with_window(cx, &fx, |w, _| w.activate_window());
+    for zoom in [100f32, 150.] {
+        update_settings(cx, &fx, |s| s.zoom_level = f64::from(zoom));
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "at {zoom}%");
+        keys(cx, &fx, "tab");
+        let ring = with_window(cx, &fx, |w, _| {
+            w.within("preview-fullscreen-exit")
+                .find("control-ring")
+                .bounds()
+        });
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let drawn = quads
+            .iter()
+            .rev()
+            .find(|q| {
+                (q.bounds.origin.x.0 / scale - f32::from(ring.origin.x)).abs() < 0.5
+                    && (q.bounds.size.width.0 / scale - f32::from(ring.size.width)).abs() < 0.5
+                    && q.border_widths.left.0 > 0.
+            })
+            .unwrap_or_else(|| panic!("at {zoom}%: the ring is painted"));
+        let button = bounds(cx, &fx, "preview-fullscreen-exit");
+        assert_eq!(f32::from(button.size.width), 28., "at {zoom}%: unzoomed");
+        assert_eq!(ring.size.width, button.size.width - px(2.), "at {zoom}%");
+        assert_eq!(
+            drawn.border_widths.left.0 / scale,
+            2.,
+            "at {zoom}%: the ring's width"
+        );
+        keys(cx, &fx, "escape");
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "at {zoom}%: left");
     }
 }

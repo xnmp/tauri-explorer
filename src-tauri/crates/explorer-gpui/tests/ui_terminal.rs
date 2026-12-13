@@ -2170,6 +2170,29 @@ fn terminal_stop(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
     .unwrap()
 }
 
+/// RN-7 / DV-TAB-1 (`TerminalPanel.svelte`): xterm's textarea, inside the
+/// grid after the panel's controls, is a Tab stop: Tab from Hide hands the
+/// keyboard to the shell.
+#[gpui_kit::test]
+fn tab_from_the_terminals_controls_reaches_its_grid(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    focus_files(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    for _ in 0..80 {
+        if terminal_stop(cx, &fx).as_deref() == Some("terminal-hide") {
+            break;
+        }
+        keys(cx, &fx, "tab");
+    }
+    assert_eq!(terminal_stop(cx, &fx).as_deref(), Some("terminal-hide"));
+    assert!(!terminal_focused(cx, &fx));
+    keys(cx, &fx, "tab");
+    assert!(terminal_focused(cx, &fx), "Tab reaches the grid");
+    assert_eq!(terminal_stop(cx, &fx), None, "which draws no ring");
+}
+
 /// RN-7 / DV-TAB-1 (`TerminalPanel.svelte`): the panel's separator
 /// (`ResizeHandle`, first in the panel) and its Hide button (`.action-btn`,
 /// a `<button>`) are Tab stops in that order, each drawing its ring; Enter
@@ -2199,8 +2222,10 @@ fn tab_reaches_the_terminals_separator_then_its_hide_button(cx: &mut TestAppCont
 }
 
 /// RN-7 / DV-TAB-1: once the shell has exited its Restart button
-/// (`.restart-btn`) is a Tab stop with a ring, after Hide; Enter starts a
-/// new shell.
+/// (`.restart-btn`, in the overlay after `.terminal-host`) is a Tab stop
+/// with a ring, the panel's last: the grid before it keeps Tab as xterm's
+/// textarea does, so Shift+Tab from the stops after the panel reaches it
+/// first. Enter starts a new shell.
 #[gpui_kit::test]
 fn tab_reaches_the_restart_button_and_enter_starts_a_new_shell(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -2212,20 +2237,15 @@ fn tab_reaches_the_restart_button_and_enter_starts_a_new_shell(cx: &mut TestAppC
     focus_files(cx, &fx);
     cx.update_window(fx.handle, |_, w, _| w.activate_window())
         .unwrap();
-    let mut seen = Vec::new();
+    let mut first = None;
     for _ in 0..80 {
-        keys(cx, &fx, "tab");
-        if let Some(stop) = terminal_stop(cx, &fx) {
-            let done = stop == "terminal-restart";
-            if seen.last() != Some(&stop) {
-                seen.push(stop);
-            }
-            if done {
-                break;
-            }
+        keys(cx, &fx, "shift-tab");
+        first = terminal_stop(cx, &fx).or_else(|| terminal_focused(cx, &fx).then(String::new));
+        if first.is_some() {
+            break;
         }
     }
-    assert_eq!(seen, ["separator", "terminal-hide", "terminal-restart"]);
+    assert_eq!(first.as_deref(), Some("terminal-restart"));
     keys(cx, &fx, "enter");
     wait_until(cx, &fx, "a new shell", |cx| {
         !panel.read_with(cx, |p, _| p.exited())

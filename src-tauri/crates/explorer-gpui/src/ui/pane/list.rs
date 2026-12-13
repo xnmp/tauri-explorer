@@ -684,6 +684,8 @@ impl PaneView {
             .items_center()
             .rounded(px(4.))
             .text_size(tk.text_px(10.))
+            // A `<button>`: `letter-spacing: normal` (UA stylesheet).
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .text_color(tk.c(|t| t.text_secondary))
             .cursor_pointer()
             .hover(move |s| s.bg(hover).text_color(primary))

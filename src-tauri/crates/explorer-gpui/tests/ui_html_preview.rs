@@ -378,6 +378,22 @@ fn selection_and_navigation_proceed_while_an_html_read_is_pending(cx: &mut TestA
     assert!(!texts(cx, &fx).contains("Obsolete preview"));
 }
 
+/// TEXT-O1: the toolbar's Fit / 100% are `<button>`s: the UA stylesheet's
+/// `letter-spacing: normal`, not the body's -0.01em.
+#[gpui_kit::test]
+fn toolbar_text_buttons_have_form_control_tracking(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    show_preview(cx, &fx);
+    select(cx, &fx, "wi");
+    for label in ["Fit", "100%"] {
+        let (painted, webkit) = common::form_control_text_widths(cx, fx.handle, |t| t == label);
+        assert!(
+            (painted - webkit).abs() < 0.01,
+            "TEXT-O1 HTML toolbar {label}: {painted} vs WebKit's {webkit}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn wide_documents_fit_by_default_and_zoom_on_request(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200.);

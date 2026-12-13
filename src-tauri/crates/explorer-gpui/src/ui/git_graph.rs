@@ -2735,6 +2735,8 @@ impl GitGraphView {
                 .border_color(tk.c(|t| t.divider))
                 .bg(card)
                 .text_color(tk.c(|t| t.text_primary))
+                // A <button>: letter-spacing: normal (UA stylesheet).
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(cancelling, |d| d.opacity(0.65))
                 .when(!cancelling, |d| {

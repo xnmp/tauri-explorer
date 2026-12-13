@@ -3814,6 +3814,8 @@ impl WorkspaceView {
                             .test_support()
                             .relative()
                             .cursor_pointer()
+                            // A <button>: letter-spacing: normal (UA stylesheet).
+                            .letter_spacing(theme::FORM_CONTROL_TRACKING)
                             .text_color(caution)
                             .child(notice.clone().test_text(notice));
                         let stop = keyed::Stop {

@@ -196,6 +196,20 @@ fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
     settle(cx, fx);
 }
 
+/// TEXT-O1: the application rows are `<button class="application">`, so the
+/// UA stylesheet's `letter-spacing: normal` applies, not the body's.
+#[gpui_kit::test]
+fn application_rows_have_form_control_tracking(cx: &mut TestAppContext) {
+    let fx = fixture(cx, Ok(()), |_| {});
+    open_chooser(cx, &fx, "notes.txt");
+    settle(cx, &fx);
+    let (painted, webkit) = common::form_control_text_widths(cx, fx.handle, |t| t == FIXTURE_NAME);
+    assert!(
+        (painted - webkit).abs() < 0.01,
+        "TEXT-O1 open with rows: {painted} vs WebKit's {webkit}"
+    );
+}
+
 /// "Open with offers installed applications": the platform's catalogue for
 /// the file's content type includes the installed fixture entry, and
 /// choosing it hands exactly that desktop ID and the file to the launcher;

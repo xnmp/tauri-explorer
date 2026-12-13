@@ -366,6 +366,19 @@ fn expect_page(cx: &mut TestAppContext, fx: &Fixture, number: u32, fs: bool, at:
 
 // ── Pages, fit and zoom (#728) ────────────────────────────────────────────
 
+/// TEXT-O1: the toolbar's Fit is a `<button>`: the UA stylesheet's
+/// `letter-spacing: normal`, not the body's -0.01em.
+#[gpui_kit::test]
+fn toolbar_fit_has_form_control_tracking(cx: &mut TestAppContext) {
+    let fx = fixture(cx, LANDMARKS);
+    open(cx, &fx, 100.);
+    let (painted, webkit) = common::form_control_text_widths(cx, fx.handle, |t| t == "Fit");
+    assert!(
+        (painted - webkit).abs() < 0.01,
+        "TEXT-O1 PDF toolbar Fit: {painted} vs WebKit's {webkit}"
+    );
+}
+
 /// `PDF fit, 130% center and mixed-size page content`: each page fits the
 /// viewport, centred; a toolbar zoom keeps the centre; pages of another
 /// shape fit too; Next stops at the last page.

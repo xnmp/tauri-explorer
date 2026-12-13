@@ -96,6 +96,15 @@ pub fn plan_still(canvas: (u32, u32), native_bytes: u64, decoder_bytes: u64) -> 
     }
 }
 
+/// Whether a still PNG, WebP or BMP of `canvas` too large to decode whole
+/// here can be shown from the platform's display-sized rendition
+/// (`get_preview_image`, USER-4b): the platform decodes it in its own
+/// colour type under these limits, then reduces it, so when that decode
+/// (`native_bytes`) fits them, though its RGBA frame would not.
+pub fn renders_scaled(canvas: (u32, u32), native_bytes: u64) -> bool {
+    frame_bytes(canvas).is_some() && native_bytes <= MAX_IMAGE_ALLOC_BYTES
+}
+
 /// An animation's container, for what its frames decoder holds beside the
 /// frames it yields (`image` 0.25's iterators).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -730,6 +739,19 @@ mod tests {
             Plan::Refuse,
             "no overflow"
         );
+    }
+
+    #[test]
+    fn a_still_past_the_budget_renders_scaled_when_the_platforms_decode_fits() {
+        // RGB and grey decodes fit where their RGBA frame does not.
+        assert!(renders_scaled((8192, 8200), 8192 * 8200 * 3));
+        assert!(renders_scaled((16_384, 16_384), 16_384 * 16_384));
+        // RGBA8 and 16-bit decodes past the budget are refused there too.
+        assert!(!renders_scaled((8192, 8200), 8192 * 8200 * 4));
+        assert!(!renders_scaled((8192, 8192), 8192 * 8192 * 6));
+        assert!(!renders_scaled((16_385, 8), 16_385 * 8));
+        assert!(!renders_scaled((0, 8), 0));
+        assert!(!renders_scaled((8, 8), u64::MAX));
     }
 
     #[test]

@@ -13,9 +13,9 @@
 //! coefficients, an animation decoder's canvases), counts animation frames
 //! as they arrive, and holds no more than the budget at its peak. A still
 //! decodes straight from the file into one buffer, converted to RGBA and
-//! oriented in place. A JPEG too large to decode whole draws the
-//! platform's display-sized rendition instead ([`load_file_or_rendition`],
-//! USER-4). An SVG's source is capped before it is parsed, it is
+//! oriented in place. A still too large to decode whole draws the
+//! platform's display-sized rendition instead ([`load_file_or_rendition`]:
+//! a JPEG, USER-4; a PNG, WebP or BMP whose own decode fits, USER-4b). An SVG's source is capped before it is parsed, it is
 //! parsed once, in the rasteriser's child process (`model::svg_raster`,
 //! whose hard limits are the guard), and its filters' work is bounded
 //! before it renders, as a first guess. What a decode keeps is
@@ -204,11 +204,13 @@ fn probe_raster<R: BufRead + Seek>(
         }
         None => {
             let decoder = raster_decoder(input, format)?;
-            let canvas = decoder.dimensions();
-            (
-                canvas,
-                image_budget::plan_still(canvas, decoder.total_bytes(), 0),
-            )
+            let (canvas, native) = (decoder.dimensions(), decoder.total_bytes());
+            match image_budget::plan_still(canvas, native, 0) {
+                Plan::Refuse if image_budget::renders_scaled(canvas, native) => {
+                    (canvas, Plan::Whole { frames: 1 })
+                }
+                plan => (canvas, plan),
+            }
         }
     };
     match plan {
@@ -358,31 +360,23 @@ pub fn load_file(path: &Path) -> Result<Loaded, NoPicture> {
 pub const RENDITION_EDGE: u32 = 4096;
 
 /// [`load_file`] for the picture at wire path `source`, a codec's panic
-/// failing it alone. A JPEG too large to decode whole (USER-4) draws the
-/// platform's display-sized rendition instead, as the WebView's preview
-/// does: libjpeg-turbo decodes it at a reduced DCT scale, as it does for
-/// Tiles thumbnails, and applies its orientation. Other formats past the
-/// budget stay refused.
+/// failing it alone. A still too large to decode whole that its probe
+/// admits draws the platform's display-sized rendition instead, as the
+/// WebView's preview does: a JPEG (USER-4) decoded by libjpeg-turbo at a
+/// reduced DCT scale, as Tiles thumbnails are, with its orientation
+/// applied; a PNG, WebP or BMP (USER-4b) decoded in its own colour type
+/// and reduced. A picture the probe admits whose decode failed anyway
+/// asks too, and the platform's decode fails it the same way.
 pub async fn load_file_or_rendition(source: String) -> Result<Loaded, NoPicture> {
     let path = crate::domain::wire::native(&source);
     let whole = contained(|| load_file(&path));
-    if whole.is_ok() || contained(|| renders_scaled(&path)) != Ok(true) {
+    if whole.is_ok() || contained(|| probe_file(&path)).is_err() {
         return whole;
     }
     let made = crate::model::preview::rendition(source, RENDITION_EDGE)
         .await
         .ok_or(NoPicture)?;
     contained(|| load_file(&crate::domain::wire::native(&made)))
-}
-
-/// Whether the file at `path` is a JPEG too large to decode whole that the
-/// platform's rendition draws (`JpegFrame::renders_scaled`).
-fn renders_scaled(path: &Path) -> Result<bool, NoPicture> {
-    let (mut file, len) = open(path)?;
-    let frame = jpeg_frame(&mut file).ok_or(NoPicture)?;
-    let held = len.saturating_add(frame.coefficient_bytes());
-    let plan = image_budget::plan_still(frame.size, frame.native_bytes(), held);
-    Ok(plan == Plan::Refuse && frame.renders_scaled())
 }
 
 /// `load`, a codec's panic in it failing this picture alone, with no

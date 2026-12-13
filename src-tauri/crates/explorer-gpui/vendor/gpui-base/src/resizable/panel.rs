@@ -148,6 +148,20 @@ impl RenderOnce for ResizablePanelGroup {
             state.sync_panels_count(self.axis, panels_count, cx);
             state.sync_panel_visibility(self.children.iter().map(|panel| panel.visible), cx);
         });
+        // explorer-gpui patch: every panel sized and none measured yet: the
+        // first layout shares the container in proportion to the sizes,
+        // which is where `adjust_to_container_size` would settle them a
+        // frame later.
+        let proportional = {
+            let state = state.read(cx);
+            self.children
+                .iter()
+                .zip(&state.panels)
+                .filter(|(panel, _)| panel.visible)
+                .all(|(panel, measured)| {
+                    measured.size.is_none() && panel.initial_size.is_some_and(|s| !s.is_zero())
+                })
+        };
 
         container
             .id(self.id)
@@ -167,6 +181,7 @@ impl RenderOnce for ResizablePanelGroup {
                         panel.axis = self.axis;
                         panel.state = Some(state.clone());
                         panel.handle_appearance = self.handle_appearance.clone();
+                        panel.proportional = proportional;
                         panel
                     }),
             )
@@ -254,6 +269,8 @@ pub struct ResizablePanel {
     style: StyleRefinement,
     handle_appearance: Option<ResizeHandleRenderer>,
     fixed: bool,
+    /// Set by the group: lay out at `initial_size`'s share of the container.
+    proportional: bool,
 }
 
 impl ResizablePanel {
@@ -270,6 +287,7 @@ impl ResizablePanel {
             style: StyleRefinement::default(),
             handle_appearance: None,
             fixed: false,
+            proportional: false,
         }
     }
 
@@ -370,9 +388,18 @@ impl RenderOnce for ResizablePanel {
                 )
                 .flex_basis(initial_size)
             })
-            .map(|this| match panel_state.size {
-                Some(size) => this.flex_basis(size.min(size_range.end).max(size_range.start)),
-                None => this,
+            .map(|mut this| match (panel_state.size, self.initial_size) {
+                (Some(size), _) => this.flex_basis(size.min(size_range.end).max(size_range.start)),
+                // Not the initial size itself, which fits only a container of
+                // their sum: a frame at the wrong size, then a jump.
+                (None, Some(initial)) if self.proportional && !fixed => {
+                    let share = initial.as_f32();
+                    let style = this.style();
+                    style.flex_grow = Some(share);
+                    style.flex_shrink = Some(share);
+                    this.flex_basis(Pixels::ZERO)
+                }
+                (None, _) => this,
             })
             // A fixed panel neither grows nor shrinks with the container, so
             // the first frame of a resize already has its size. Not

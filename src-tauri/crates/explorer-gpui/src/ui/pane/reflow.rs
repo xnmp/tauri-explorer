@@ -42,24 +42,22 @@ impl PaneView {
         }
     }
 
-    /// Starts a pending glide and has the running one follow the layout
-    /// this frame draws; the views draw each entry `Glide::offset` from
-    /// its place while it runs.
+    /// Starts a pending glide into the layout this frame draws, and ends
+    /// the running one once the layout is another (a scroll, a filter, a
+    /// sort: `Glide::aims_at`) or it has arrived; the views draw each entry
+    /// `Glide::offset` from its place while it runs.
     pub(super) fn running_glide(&mut self, window: &mut Window, cx: &App) {
         let now = cx.background_executor().now();
-        if let Some(from) = self.glide_from.take() {
-            self.glide = Some(Glide::new(from, now));
-        }
-        let places = match &self.glide {
-            Some(glide) if glide.running(now) => self.entry_places(cx),
+        let wanted =
+            self.glide_from.is_some() || self.glide.as_ref().is_some_and(|g| g.running(now));
+        let places = wanted.then(|| self.entry_places(cx)).flatten();
+        self.glide = match (self.glide_from.take(), self.glide.take(), places) {
+            (Some(from), _, Some(to)) => Some(Glide::new(from, to, now)),
+            (None, Some(glide), Some(to)) if glide.aims_at(&to) => Some(glide),
             _ => None,
         };
-        match (self.glide.as_mut(), places) {
-            (Some(glide), Some(places)) => {
-                glide.follow(places);
-                window.request_animation_frame();
-            }
-            _ => self.glide = None,
+        if self.glide.is_some() {
+            window.request_animation_frame();
         }
     }
 }

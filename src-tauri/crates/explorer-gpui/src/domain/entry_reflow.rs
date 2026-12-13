@@ -23,9 +23,10 @@ pub type Positions = HashMap<String, (f32, f32)>;
 const STILL_PX: f32 = 0.5;
 
 /// A running glide: entries painted at `from` when it began, drawn from
-/// there toward their places now (`to`, which follows the layout every
-/// frame, so a split that settles its size over two frames still lands
-/// each entry exactly), arriving after [`GLIDE`].
+/// there toward their places `to` in the layout it began with, arriving
+/// after [`GLIDE`]. Any other layout (a scroll, a filter, a sort) ends it
+/// ([`Glide::aims_at`]), as the WebView's next reflow finishes a running
+/// one (`finishEntryReflows`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Glide {
     start: Instant,
@@ -34,18 +35,15 @@ pub struct Glide {
 }
 
 impl Glide {
-    /// A glide from the places entries were painted at `start`.
-    pub fn new(from: Positions, start: Instant) -> Self {
-        Self {
-            start,
-            from,
-            to: Positions::new(),
-        }
+    /// A glide from the places entries were painted at to their places
+    /// `to`, from `start`, the first frame that lays them out there.
+    pub fn new(from: Positions, to: Positions, start: Instant) -> Self {
+        Self { start, from, to }
     }
 
-    /// The entries' places in this frame's layout.
-    pub fn follow(&mut self, to: Positions) {
-        self.to = to;
+    /// Whether `to`, this frame's places, is the layout it glides into.
+    pub fn aims_at(&self, to: &Positions) -> bool {
+        self.to == *to
     }
 
     /// How far `key` is drawn from its place at `now` (`planEntryReflow`):
@@ -96,9 +94,7 @@ mod tests {
     }
 
     fn glide(from: &[(&str, f32, f32)], to: &[(&str, f32, f32)], start: Instant) -> Glide {
-        let mut g = Glide::new(at(from), start);
-        g.follow(at(to));
-        g
+        Glide::new(at(from), at(to), start)
     }
 
     #[test]
@@ -137,17 +133,16 @@ mod tests {
         assert_eq!(g.offset("c", t0 + GLIDE * 3), (0.0, 0.0));
     }
 
-    /// The split's layout settles a frame late: the glide follows it, so
-    /// the entry still starts where it was and lands in its final place.
+    /// A glide aims only at the layout it began with: a scroll, filter or
+    /// sort lays the entries out elsewhere, which ends it.
     #[test]
-    fn a_layout_that_settles_late_is_followed_to_the_exact_end() {
-        let t0 = Instant::now();
-        let mut g = glide(&[("c", 200.0, 0.0)], &[("c", 0.0, 120.0)], t0);
-        g.follow(at(&[("c", 0.0, 110.0)]));
-        assert_eq!(g.painted(&at(&[("c", 0.0, 110.0)]), t0)["c"], (200.0, 0.0));
-        assert_eq!(
-            g.painted(&at(&[("c", 0.0, 110.0)]), t0 + GLIDE)["c"],
-            (0.0, 110.0)
+    fn a_glide_aims_only_at_the_layout_it_began_with() {
+        let g = glide(&[("c", 200.0, 0.0)], &[("c", 0.0, 120.0)], Instant::now());
+        assert!(g.aims_at(&at(&[("c", 0.0, 120.0)])));
+        assert!(!g.aims_at(&at(&[("c", 0.0, 80.0)])), "scrolled");
+        assert!(
+            !g.aims_at(&at(&[("c", 0.0, 120.0), ("d", 0.0, 0.0)])),
+            "filtered"
         );
     }
 
@@ -162,8 +157,7 @@ mod tests {
             x > 0.0 && x < 200.0 && y > 0.0 && y < 120.0,
             "between: {x} {y}"
         );
-        let mut second = Glide::new(painted, mid);
-        second.follow(at(&[("c", 0.0, 240.0)]));
+        let second = Glide::new(painted, at(&[("c", 0.0, 240.0)]), mid);
         assert_eq!(second.offset("c", mid), (x, y - 240.0), "no jump");
     }
 

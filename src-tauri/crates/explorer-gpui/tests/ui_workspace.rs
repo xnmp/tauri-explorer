@@ -7491,6 +7491,15 @@ fn a_split_source_glides_its_entries_to_their_reflowed_places(cx: &mut TestAppCo
                     "{view:?} {key}: frame {i} at {at:?} between {from:?} and {to:?}"
                 );
             }
+            // The clock starts on the first frame, which already has the
+            // places: 40ms in, the eased share of the way and no more.
+            let left = 1.0 - explorer_gpui::domain::entry_reflow::easing(40.0 / 220.0);
+            let want = (to.0 + (from.0 - to.0) * left, to.1 + (from.1 - to.1) * left);
+            let at40 = frames[1][*key];
+            assert!(
+                (at40.0 - want.0).abs() < 1. && (at40.1 - want.1).abs() < 1.,
+                "{view:?} {key}: at 40ms {at40:?}, eased {want:?}"
+            );
             let mid = frames[2][*key];
             let d = |p: (f32, f32)| (p.0 - to.0).abs() + (p.1 - to.1).abs();
             assert!(
@@ -7516,4 +7525,94 @@ fn a_split_source_glides_its_entries_to_their_reflowed_places(cx: &mut TestAppCo
         );
         cx.update(|cx| cx.set_reduce_motion(true));
     }
+}
+
+/// The frames of panes `ids`, as the last frame laid them out.
+fn frames_in(w: &mut gpui_kit::Window, ids: &[&str]) -> Vec<(f32, f32, f32, f32)> {
+    ids.iter()
+        .map(|id| {
+            let b = w.find(id.to_string()).bounds();
+            let o = b.origin;
+            (
+                o.x.into(),
+                o.y.into(),
+                b.size.width.into(),
+                b.size.height.into(),
+            )
+        })
+        .collect()
+}
+
+/// A split lays its panes out at their ratio on its first frame
+/// (`PaneSplit.svelte`'s flex basis): no pane, navigation bar or grid
+/// shifts once the split has drawn. Both axes, and a split nested in one.
+#[gpui_kit::test]
+fn a_split_draws_its_panes_at_their_final_size_on_its_first_frame(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    settle(cx, &fx);
+    for (split, ids) in [
+        (CommandId::SplitRight, &["pane-frame-1", "pane-frame-2"][..]),
+        (
+            CommandId::SplitDown,
+            &["pane-frame-1", "pane-frame-2", "pane-frame-3"][..],
+        ),
+    ] {
+        // The split's first frame, drawn before anything it schedules runs.
+        let first = cx
+            .update_window(fx.handle, |_, w, cx| {
+                fx.ws.update(cx, |ws, cx| ws.run(split, w, cx));
+                w.render_frame(cx);
+                frames_in(w, ids)
+            })
+            .unwrap();
+        settle(cx, &fx);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx, &fx);
+        with_window(cx, &fx, |w, cx| w.render_frame(cx));
+        let settled = with_window(cx, &fx, |w, _| frames_in(w, ids));
+        for ((id, a), b) in ids.iter().zip(&first).zip(&settled) {
+            let near = |p: f32, q: f32| (p - q).abs() < 0.5;
+            assert!(
+                near(a.0, b.0) && near(a.1, b.1) && near(a.2, b.2) && near(a.3, b.3),
+                "{split:?} {id}: first frame {a:?}, settled {b:?}"
+            );
+        }
+    }
+}
+
+/// RN-11 (`finishEntryReflows`): a scroll during a split's glide ends it,
+/// so the entries are drawn in their places at once instead of gliding
+/// toward viewport positions the scroll made stale.
+#[gpui_kit::test]
+fn a_scroll_during_the_split_glide_puts_entries_in_their_places(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for i in 0..60 {
+        fs::write(fx.root.join(format!("file{i:02}.txt")), "x").unwrap();
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ViewTiles);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
+    cx.executor().advance_clock(Duration::from_millis(40));
+    with_window(cx, &fx, |w, cx| w.render_frame(cx));
+    let gliding = entry_places(cx, &fx, "pane-1");
+    let key = gliding.keys().min().expect("an entry").clone();
+    with_window(cx, &fx, |w, cx| {
+        w.within("pane-1").scroll(
+            SharedString::from(key),
+            ScrollDelta::Pixels(point(px(0.), px(-120.))),
+            cx,
+        )
+    });
+    let scrolled = entry_places(cx, &fx, "pane-1");
+    assert_ne!(scrolled, gliding, "the grid scrolled");
+    cx.executor().advance_clock(Duration::from_millis(400));
+    with_window(cx, &fx, |w, cx| w.render_frame(cx));
+    assert_eq!(
+        scrolled,
+        entry_places(cx, &fx, "pane-1"),
+        "in place from the scroll on"
+    );
 }

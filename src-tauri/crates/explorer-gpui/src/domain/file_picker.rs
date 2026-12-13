@@ -107,6 +107,15 @@ impl PickerRequest {
         (!paths.is_empty() && self.answers_with(&paths)).then_some(paths)
     }
 
+    /// `PickerQuickOpen.svelte`'s prompt.
+    pub fn quick_open_placeholder(&self) -> &'static str {
+        if self.directory {
+            "Find recent folders\u{2026}"
+        } else {
+            "Find recent files and folders\u{2026}"
+        }
+    }
+
     /// `singleSelect`: an open request for one file selects one row.
     pub fn single_select(&self) -> bool {
         self.mode == PickerMode::Open && !self.multiple && !self.directory
@@ -136,6 +145,29 @@ pub fn matches_extensions(name: &str, is_dir: bool, extensions: &[String]) -> bo
             name.to_lowercase()
                 .ends_with(&format!(".{}", ext.to_lowercase()))
         })
+}
+
+/// The keys `FilePicker.svelte` (`handleKeydown`) and `PickerPane.svelte`
+/// (`handleWindowKeydown`) handle themselves, whatever the bindings say:
+/// Alt+Left, Alt+Right and Alt+Up go back, forward and up, Alt+D focuses
+/// the address bar, and Backspace outside a text field goes up. `key` is
+/// GPUI's key name, `alt` whether Alt is held, `command` whether Ctrl or
+/// the platform key is, and `input` whether a text field has the focus.
+pub fn own_key(
+    key: &str,
+    alt: bool,
+    command: bool,
+    input: bool,
+) -> Option<crate::domain::commands::CommandId> {
+    use crate::domain::commands::CommandId::*;
+    match (command, alt, key) {
+        (false, true, "left") => Some(GoBack),
+        (false, true, "right") => Some(GoForward),
+        (false, true, "up") => Some(GoUp),
+        (false, false, "backspace") if !input => Some(GoUp),
+        (false, true, "d") => Some(FocusAddressBar),
+        _ => None,
+    }
 }
 
 /// A location that is not a folder on disk (`trash://`).

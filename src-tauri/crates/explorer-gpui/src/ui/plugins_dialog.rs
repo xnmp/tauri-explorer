@@ -205,7 +205,7 @@ impl PluginsView {
             ..Default::default()
         };
         let picked = match crate::ui::open_file_picker(request, Some(window.bounds()), cx) {
-            Ok(picked) => picked,
+            Ok((picked, _)) => picked,
             Err(error) => {
                 self.error = Some(error);
                 return cx.notify();

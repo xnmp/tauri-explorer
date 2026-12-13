@@ -738,6 +738,13 @@ impl AppState {
         .detach();
     }
 
+    /// Keeps `gpui-state.json` as loaded, in memory only: nothing this
+    /// process changes is written back.
+    pub fn in_memory_store(mut self) -> Self {
+        self.store_path = None;
+        self
+    }
+
     /// The app's file mutations: the Tauri app's recovery storage (so an
     /// operation interrupted in either shell is listed in both, and their
     /// admission lock arbitrates between them) and its budgets from the

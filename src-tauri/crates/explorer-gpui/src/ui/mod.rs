@@ -43,6 +43,8 @@ pub mod picker;
 pub mod plugin_keys;
 pub mod plugins;
 pub mod plugins_dialog;
+#[cfg(target_os = "linux")]
+pub mod portal;
 pub mod preview;
 pub mod recovery;
 pub mod report;
@@ -490,12 +492,19 @@ pub fn open_workspace_window(
 /// WebView's `pick_file` and portal windows: 900x560, centred, over
 /// `parent` when given) in its folder, else home. The receiver gets the
 /// one answer: the chosen wire paths, or `None` when the picker is
-/// cancelled, closed or could not open. Refused while eight are open.
+/// cancelled or closed; the answer comes before the window is gone.
+/// Refused while eight are open, or when the window cannot open.
 pub fn open_file_picker(
     request: crate::domain::file_picker::PickerRequest,
     parent: Option<Bounds<Pixels>>,
     cx: &mut App,
-) -> Result<futures::channel::oneshot::Receiver<crate::ui::workspace::PickerAnswer>, String> {
+) -> Result<
+    (
+        futures::channel::oneshot::Receiver<crate::ui::workspace::PickerAnswer>,
+        AnyWindowHandle,
+    ),
+    String,
+> {
     // `pick_file`'s `MAX_PENDING_PICKERS`.
     if AppState::get(cx).open_pickers >= 8 {
         return Err("Too many file pickers are open".into());
@@ -511,13 +520,11 @@ pub fn open_file_picker(
         Some(parent) => Bounds::centered_at(parent.center(), picker_size),
         None => Bounds::centered(None, picker_size, cx),
     }));
-    if let Err(e) = open_window(opts, cx, move |window, cx| {
+    let (window, _) = open_window(opts, cx, move |window, cx| {
         cx.new(|cx| WorkspaceView::file_picker_window(start, request, tx, window, cx))
-    }) {
-        // The sender went with the closure: the receiver reads a cancel.
-        log::warn!("file picker could not open: {e}");
-    }
-    Ok(rx)
+    })
+    .map_err(|e| format!("The file picker could not open: {e}"))?;
+    Ok((rx, window))
 }
 
 /// Transfers `tab_index` from `source` to the explorer window `target_client`
@@ -725,6 +732,10 @@ pub struct Launch {
     pub start: Option<String>,
     #[cfg(target_os = "linux")]
     pub owner: Option<crate::model::single_instance::Owner>,
+    /// The FileChooser portal's bus name (`--file-chooser-portal`): the
+    /// process serves pickers and opens no windows of its own.
+    #[cfg(target_os = "linux")]
+    pub portal: Option<explorer_platform::portal::ClaimedName>,
 }
 
 /// Entry point for the binary.
@@ -732,11 +743,21 @@ pub fn run(launch: Launch) {
     let start = launch.start;
     #[cfg(target_os = "linux")]
     let owner = launch.owner;
+    #[cfg(target_os = "linux")]
+    let portal = launch.portal;
+    #[cfg(not(target_os = "linux"))]
+    let portal: Option<()> = None;
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             let mut state =
                 AppState::new(crate::model::store::Store::default_path()).with_app_recovery();
+            // A portal process runs beside the profile's own instance: it
+            // reads `gpui-state.json` but never writes it back over that
+            // instance's state.
+            if portal.is_some() {
+                state = state.in_memory_store();
+            }
             state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
             state.open_history_file = crate::model::open_history::Persistence::platform();
             // Recent files and folder frecency: the WebView's database.
@@ -795,6 +816,15 @@ pub fn run(launch: Launch) {
             init(state, cx);
             preview::video::follow_ffmpeg_setting(cx);
             drives::start(cx);
+            #[cfg(target_os = "linux")]
+            if let Some(claimed) = portal {
+                // Pickers open on request; closing the last one does not
+                // quit, only the service's idle exit does (#1427).
+                cx.set_quit_mode(QuitMode::Explicit);
+                let host = portal::serve(cx);
+                explorer_platform::portal::start_portal_service(host, claimed);
+                return;
+            }
             #[cfg(target_os = "linux")]
             if let Some(owner) = owner {
                 serve_launches(owner, cx);

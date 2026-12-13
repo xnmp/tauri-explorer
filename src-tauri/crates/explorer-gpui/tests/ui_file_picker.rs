@@ -68,14 +68,10 @@ struct Picker {
 
 fn open(cx: &mut TestAppContext, request: PickerRequest) -> Picker {
     let before = cx.windows();
-    let answer = cx
+    let (answer, handle) = cx
         .update(|cx| explorer_gpui::ui::open_file_picker(request, None, cx))
         .expect("a picker opens");
-    let handle = *cx
-        .windows()
-        .iter()
-        .find(|w| !before.contains(w))
-        .expect("the picker opened a window");
+    assert!(!before.contains(&handle), "the picker opened a window");
     let ws = cx
         .update(|cx| explorer_gpui::ui::workspace_of(handle, cx))
         .expect("a workspace in it");
@@ -632,6 +628,7 @@ fn header_and_footer_controls_stay_inside_and_apart(cx: &mut TestAppContext) {
                             | "picker-view-list"
                             | "picker-view-details"
                             | "picker-view-tiles"
+                            | "picker-quick-open"
                             | "picker-close"
                             | "picker-title"
                             | "picker-name"
@@ -1065,4 +1062,133 @@ fn at_most_eight_pickers_are_open_at_once(cx: &mut TestAppContext) {
     let again =
         cx.update(|cx| explorer_gpui::ui::open_file_picker(request_in(&home.root), None, cx));
     assert!(again.is_ok());
+}
+
+/// `FilePicker.svelte` mounts no command registry: a user binding for a
+/// view, sort or Go Home, and F5, do nothing in a picker, while its own
+/// keys (`handleKeydown`, `PickerPane.svelte`) navigate: Alt+Up and
+/// Backspace go up, Alt+Left and Alt+Right go back and forward.
+#[gpui_kit::test]
+fn the_picker_takes_only_the_keys_its_webview_window_binds(cx: &mut TestAppContext) {
+    let home = app(cx);
+    let overrides = [
+        ("view.tiles", "Ctrl+3"),
+        ("view.sortBySize", "Ctrl+4"),
+        ("navigation.goHome", "Alt+Home"),
+    ]
+    .iter()
+    .map(|(k, v)| (k.to_string(), Some(v.to_string())))
+    .collect();
+    cx.update(|cx| AppState::set_keybindings(cx, overrides));
+    let documents = home.root.join("Documents");
+    let p = open(cx, request_in(&documents));
+    let sort =
+        p.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).state.sort());
+    keys(cx, &p, "ctrl-3");
+    keys(cx, &p, "ctrl-4");
+    keys(cx, &p, "alt-home");
+    keys(cx, &p, "f5");
+    p.ws.read_with(cx, |ws, cx| {
+        let state = &ws.active_pane().read(cx).state;
+        assert_eq!(state.view, ViewMode::List, "no view shortcut");
+        assert_eq!(state.sort(), sort, "no sort shortcut");
+    });
+    assert_eq!(folder(cx, &p), home.path("Documents"), "no Go Home");
+
+    keys(cx, &p, "alt-up");
+    assert_eq!(folder(cx, &p), wire::to_wire(&home.root), "Alt+Up goes up");
+    keys(cx, &p, "alt-left");
+    assert_eq!(folder(cx, &p), home.path("Documents"), "Alt+Left goes back");
+    keys(cx, &p, "alt-right");
+    assert_eq!(
+        folder(cx, &p),
+        wire::to_wire(&home.root),
+        "Alt+Right goes forward"
+    );
+    keys(cx, &p, "d o c");
+    keys(cx, &p, "enter");
+    assert_eq!(folder(cx, &p), home.path("Documents"));
+    keys(cx, &p, "backspace");
+    assert_eq!(
+        folder(cx, &p),
+        wire::to_wire(&home.root),
+        "Backspace goes up"
+    );
+    click(cx, &p, "picker-cancel");
+
+    // In a text field Backspace edits (`handleWindowKeydown` skips inputs).
+    let p = open(
+        cx,
+        PickerRequest {
+            mode: PickerMode::Save,
+            name: "x.txt".into(),
+            ..request_in(&documents)
+        },
+    );
+    click(cx, &p, "picker-name");
+    keys(cx, &p, "end backspace");
+    assert_eq!(name(cx, &p).as_deref(), Some("x.tx"));
+    assert_eq!(folder(cx, &p), home.path("Documents"));
+}
+
+/// The header's Quick Open button (`.quick-open-trigger`) opens the
+/// picker's Quick Open, prompting for what the request takes
+/// (`PickerQuickOpen.svelte`'s placeholder).
+#[gpui_kit::test]
+fn the_header_quick_open_button_prompts_for_what_the_picker_takes(cx: &mut TestAppContext) {
+    let home = app(cx);
+    for (directory, prompt) in [
+        (false, "Find recent files and folders\u{2026}"),
+        (true, "Find recent folders\u{2026}"),
+    ] {
+        let p = open(
+            cx,
+            PickerRequest {
+                directory,
+                ..request_in(&home.root)
+            },
+        );
+        assert_eq!(texts_in(cx, &p, "picker-quick-open"), ["Quick Open"]);
+        click(cx, &p, "picker-quick-open");
+        let input = p.ws.read_with(cx, |ws, cx| {
+            ws.picker()
+                .expect("Quick Open is open")
+                .read(cx)
+                .prompt_input()
+                .clone()
+        });
+        let text = input.read_with(cx, |s, _| s.presentation().placeholder().to_string());
+        assert_eq!(text, prompt, "directory {directory}");
+        keys(cx, &p, "escape");
+        keys(cx, &p, "escape");
+    }
+}
+
+/// #2102 (`stays within the viewport ... under root CSS zoom`): at 125%
+/// zoom the picker's 900x560 window keeps its footer, and so Cancel and
+/// Select, inside it.
+#[gpui_kit::test]
+fn at_125_percent_zoom_the_footer_stays_in_the_window(cx: &mut TestAppContext) {
+    let home = app(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 125.));
+    let p = open(cx, request_in(&home.root));
+    let (window, actions, confirm) = cx
+        .update_window(p.handle, |_, w, _| {
+            (
+                w.viewport_size(),
+                w.find("picker-actions").bounds(),
+                w.find("picker-confirm").bounds(),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        (f32::from(window.width), f32::from(window.height)),
+        (900., 560.)
+    );
+    for (what, b) in [("footer", actions), ("Select", confirm)] {
+        assert!(
+            f32::from(b.bottom()) <= 560.5 && f32::from(b.right()) <= 900.5,
+            "the {what} ends inside the window: {b:?}"
+        );
+    }
 }

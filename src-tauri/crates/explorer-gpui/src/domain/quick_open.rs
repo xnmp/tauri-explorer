@@ -133,12 +133,10 @@ pub fn effective_score(hit: &Hit) -> f64 {
     }
 }
 
-/// The comparison key of a path (`directoryKey` on Unix spelling).
-fn key(path: &str) -> &str {
-    match path.trim_end_matches('/') {
-        "" => path,
-        trimmed => trimmed,
-    }
+/// The comparison key of a path (`directoryKey`): one per folder, whatever
+/// a Windows path's case or separators (C:aebf309f7).
+fn key(path: &str) -> String {
+    crate::domain::paths::directory_key(path)
 }
 
 fn is_trash_root(path: &str) -> bool {
@@ -147,7 +145,11 @@ fn is_trash_root(path: &str) -> bool {
 }
 
 fn basename(path: &str) -> &str {
-    key(path).rsplit(['/', '\\']).next().unwrap_or(path)
+    let trimmed = match path.trim_end_matches('/') {
+        "" => path,
+        trimmed => trimmed,
+    };
+    trimmed.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Sorts best first by effective score. The sort is stable, as the
@@ -195,7 +197,7 @@ pub fn match_history(
     let mut matched = Vec::new();
     for (path, is_dir) in candidates {
         let trash = is_trash_root(path);
-        if (trash && trash_hidden) || !seen.insert(key(path).to_string()) {
+        if (trash && trash_hidden) || !seen.insert(key(path)) {
             continue;
         }
         let name = if trash { "Recycle Bin" } else { basename(path) };
@@ -269,13 +271,9 @@ pub fn rank_backend(
 /// `primary` plus the `extras` it does not already hold (deduplicated among
 /// themselves too), best first, capped at `limit` (`mergeResultsByScore`).
 pub fn merge(primary: Vec<Hit>, extras: Vec<Hit>, limit: usize) -> Vec<Hit> {
-    let mut seen: HashSet<String> = primary.iter().map(|h| key(&h.path).to_string()).collect();
+    let mut seen: HashSet<String> = primary.iter().map(|h| key(&h.path)).collect();
     let mut all = primary;
-    all.extend(
-        extras
-            .into_iter()
-            .filter(|h| seen.insert(key(&h.path).to_string())),
-    );
+    all.extend(extras.into_iter().filter(|h| seen.insert(key(&h.path))));
     sort_best_first(&mut all);
     all.truncate(limit);
     all
@@ -309,9 +307,17 @@ pub fn display_path(full: &str, cwd: &str) -> String {
     if cwd.is_empty() || cwd == "/" {
         return full.to_string();
     }
-    match full
-        .strip_prefix(cwd)
-        .and_then(|rest| rest.strip_prefix('/'))
+    // A Windows key differs from its forward-slash spelling only by case:
+    // the spelling's prefix of the key's length is compared by key.
+    let spelled = if full.starts_with('/') && !full.starts_with("//") {
+        full.to_string()
+    } else {
+        full.replace('\\', "/")
+    };
+    match spelled
+        .get(..cwd.len())
+        .filter(|head| key(head) == cwd)
+        .and_then(|_| spelled[cwd.len()..].strip_prefix('/'))
     {
         Some(rest) if !rest.is_empty() => rest.to_string(),
         _ => full.to_string(),
@@ -520,8 +526,36 @@ mod tests {
         assert_eq!(list[0].name, "0");
     }
 
+    /// C:aebf309f7: a path the search spells with backslashes and the
+    /// history with forward slashes (or another case) is one row.
+    #[test]
+    fn one_windows_folder_in_two_spellings_is_listed_once() {
+        let merged = merge(
+            vec![hit("C:\\Users\\me\\Repo", true, 5.0)],
+            vec![hit("c:/users/me/repo/", true, 4.0)],
+            10,
+        );
+        assert_eq!(merged.len(), 1);
+        let recents = [
+            RecentEntry {
+                path: "C:\\Users\\me\\Repo".into(),
+                is_dir: true,
+            },
+            RecentEntry {
+                path: "c:/users/me/repo".into(),
+                is_dir: true,
+            },
+        ];
+        assert_eq!(match_history("repo", &recents, &[], |_| 0.0).len(), 1);
+    }
+
     #[test]
     fn display_paths_are_relative_under_the_folder() {
+        // C:aebf309f7: Windows spellings of one folder (case, separators).
+        assert_eq!(
+            display_path("C:\\Users\\Me\\docs\\a.txt", "c:/users/me"),
+            "docs/a.txt"
+        );
         assert_eq!(display_path("/a/b/c.txt", "/a/b"), "c.txt");
         assert_eq!(display_path("/a/b/d/c.txt", "/a/b/"), "d/c.txt");
         assert_eq!(display_path("/a/bc/c.txt", "/a/b"), "/a/bc/c.txt");

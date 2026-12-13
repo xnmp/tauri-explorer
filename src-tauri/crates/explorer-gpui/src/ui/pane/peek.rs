@@ -4,10 +4,9 @@
 //! view shares. The tree itself is `model::peek`.
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use crate::ui::tooltip::TooltipExt as _;
-use explorer_core::{OsVfs, ScanOptions, Vfs};
+use explorer_core::{OsVfs, Vfs};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -179,14 +178,8 @@ impl PaneView {
         let executor = cx.background_executor().clone();
         let watched = self.peek.watches.get(&path).map(WatchSlot::landed);
         let disk = move || {
-            let options = ScanOptions {
-                git_repo_validator: Some(std::sync::Arc::new(|p: &Path| {
-                    git2::Repository::open(p).is_ok()
-                })),
-                ..ScanOptions::default()
-            };
             OsVfs
-                .scan_dir(&path, &options)
+                .scan_dir(&path, &crate::model::pane::listing_scan_options(&path))
                 .map(|(arena, _)| std::sync::Arc::new(arena))
                 .map_err(|e| match load_error(e) {
                     crate::model::pane::LoadError::NotFound => "Folder not found".to_string(),

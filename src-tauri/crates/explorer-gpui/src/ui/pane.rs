@@ -1073,16 +1073,11 @@ impl PaneView {
             // (`repoRootCache`); each load re-resolves it, so a watcher
             // reload after `git init` or a removed `.git` updates the tab.
             let root = crate::model::git::scope(&scan_path).map(|s| s.root);
-            // A `.git` marker counts only when libgit2 opens it (L:609), as
-            // the Tauri listing validates it (`dir_listing.rs`).
-            let options = ScanOptions {
-                git_repo_validator: Some(std::sync::Arc::new(|p: &Path| {
-                    git2::Repository::open(p).is_ok()
-                })),
-                ..ScanOptions::default()
-            };
             let listing = OsVfs
-                .scan_dir(&scan_path, &options)
+                .scan_dir(
+                    &scan_path,
+                    &crate::model::pane::listing_scan_options(&scan_path),
+                )
                 .map(|(arena, _)| std::sync::Arc::new(arena))
                 .map_err(load_error);
             // A refresh or history step to a folder that is gone moves to

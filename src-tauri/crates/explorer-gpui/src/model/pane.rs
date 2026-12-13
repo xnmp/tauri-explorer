@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use explorer_core::{
-    DirArena, PaneModel, ReconcileOutcome, RowRef, SortDirection, SortField, SortSpec,
+    DirArena, PaneModel, ReconcileOutcome, RowRef, ScanOptions, SortDirection, SortField, SortSpec,
 };
 
 use crate::domain::folder_peek::{self, PeekCapability, PeekRow, TreePlace};
@@ -99,6 +99,23 @@ pub fn vanished_fallback(path: &str) -> Option<String> {
 }
 
 /// A scan the view layer must run and report back.
+
+/// A listing's scan options (`dir_listing.rs`): a `.git` marker counts
+/// only when libgit2 opens it (L:609), and a network or WSL share is not
+/// probed at all, since each child's stat is a remote round trip and the
+/// mark only decorates an icon (L:480, `should_probe_git_repos`).
+pub fn listing_scan_options(dir: &str) -> ScanOptions {
+    let probe = !explorer_platform::files::is_network_share(std::path::Path::new(dir));
+    ScanOptions {
+        probe_git_repos: probe,
+        git_repo_validator: probe.then(|| {
+            Arc::new(|p: &std::path::Path| git2::Repository::open(p).is_ok())
+                as explorer_core::GitRepoValidator
+        }),
+        ..ScanOptions::default()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadRequest {
     pub ticket: u64,
@@ -1630,7 +1647,7 @@ impl VisibleRows for RowsView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use explorer_core::{MemoryVfs, ScanOptions, Vfs};
+    use explorer_core::{MemoryVfs, Vfs};
 
     fn vfs() -> MemoryVfs {
         let v = MemoryVfs::new();

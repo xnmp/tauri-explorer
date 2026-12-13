@@ -10,24 +10,26 @@
 import { untrack, type Component } from "svelte";
 import type { ViewMode } from "$lib/domain/file";
 import { loadLargeFileArt } from "./icons/large-file-art.svelte";
+import { warmIconSprites } from "./icons/icon-sprites";
 
 export type ViewRenderer = "details" | "list-columns" | "list" | "tiles" | "tiles-panels";
 type ViewModule = { default: Component<any> };
 type Outcome = { component: Component<any> } | { failed: true };
 
 const importers: Record<ViewRenderer, () => Promise<ViewModule>> = {
-  details: () => import("./DetailsView.svelte"),
-  "list-columns": () => import("./ListColumnsView.svelte"),
-  list: () => import("./ListView.svelte"),
-  tiles: () => withLargeFileArt(import("./TilesView.svelte")),
-  "tiles-panels": () => withLargeFileArt(import("./TilePanelsView.svelte")),
+  details: () => withIconArt(import("./DetailsView.svelte")),
+  "list-columns": () => withIconArt(import("./ListColumnsView.svelte")),
+  list: () => withIconArt(import("./ListView.svelte")),
+  tiles: () => withIconArt(import("./TilesView.svelte"), true),
+  "tiles-panels": () => withIconArt(import("./TilePanelsView.svelte"), true),
 };
 
-/** Tiles draw large file artwork, a lazy chunk of its own (#1532): settle it
- * with the renderer so the first tiles paint their icons in the same flush.
- * A failed artwork import must not fail the view; FileIcon retries it. */
-function withLargeFileArt(view: Promise<ViewModule>): Promise<ViewModule> {
-  return Promise.all([view, loadLargeFileArt().catch(() => undefined)]).then(([module]) => module);
+/** Settle what the first rows paint their icons with alongside the renderer,
+ * so they paint in the same frame: the icon sprites (#2148) and, for Tiles,
+ * the large file artwork chunk (#1532). Neither failing fails the view:
+ * sprites settle on error, and FileIcon retries the artwork import. */
+function withIconArt(view: Promise<ViewModule>, large = false): Promise<ViewModule> {
+  return Promise.all([view, warmIconSprites(), large && loadLargeFileArt().catch(() => undefined)]).then(([module]) => module);
 }
 
 const pending = new Map<ViewRenderer, Promise<ViewModule>>();

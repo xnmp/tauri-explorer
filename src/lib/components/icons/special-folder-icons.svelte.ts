@@ -1,8 +1,9 @@
 import type { Component } from 'svelte';
 import type { FileEntry } from '$lib/domain/file';
 import type { IconPack } from '$lib/domain/icon-themes';
+import type { ICON_SPRITES } from './icon-sprites';
 
-export type SpecialFolderArtProps = { entry: FileEntry; size: 'small' | 'large'; theme: IconPack; sprite?: string };
+export type SpecialFolderArtProps = { entry: FileEntry; size: 'small' | 'large'; theme: IconPack; sprites: typeof ICON_SPRITES };
 
 let lazy = $state.raw<typeof import('./SpecialFolderArt.svelte')>();
 let loading: Promise<unknown> | undefined;

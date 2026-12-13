@@ -52,7 +52,7 @@ fn render_image(bitmap: Bitmap) -> Option<Arc<RenderImage>> {
 fn pump(cx: &mut App) {
     let started = cx.default_global::<Thumbnails>().cache.start_loads();
     for key in started {
-        let load = crate::model::thumbnails::load(key.path.clone(), key.size);
+        let load = crate::model::thumbnails::load(key.path.clone(), key.size, key.tilt);
         cx.spawn(async move |cx| {
             let image = load.await.and_then(render_image);
             cx.update(|cx| {

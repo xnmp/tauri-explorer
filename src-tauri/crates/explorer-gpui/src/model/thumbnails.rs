@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 
-use crate::domain::folder_preview::PreviewImage;
+use crate::domain::folder_preview::{PreviewImage, Tilt};
 use crate::domain::thumbnails::TileSize;
 
 /// A decoded thumbnail, BGRA (GPUI's `RenderImage` layout).
@@ -33,7 +33,12 @@ impl Bitmap {
 /// cannot make one (unsupported, too large, unreadable, gone, or no ffmpeg
 /// for a video). A video's is a frame and an audio file's its cover art,
 /// both made by the backend's ffmpeg (`getVideoThumbnailData`, #823).
-pub fn load(path: String, size: TileSize) -> impl Future<Output = Option<Bitmap>> {
+/// A folder preview's back photo comes `tilt`ed.
+pub fn load(
+    path: String,
+    size: TileSize,
+    tilt: Option<Tilt>,
+) -> impl Future<Output = Option<Bitmap>> {
     crate::model::platform::spawn(async move {
         let media = crate::domain::thumbnails::is_media(&path);
         let (generate, quality) = (Some(size.generate), Some(size.quality));
@@ -43,10 +48,20 @@ pub fn load(path: String, size: TileSize) -> impl Future<Output = Option<Bitmap>
             explorer_platform::thumbnails::get_thumbnail_data(path, generate, quality).await
         }
         .ok()?;
-        tokio::task::spawn_blocking(move || decode_data_uri(&uri))
-            .await
-            .ok()
-            .flatten()
+        tokio::task::spawn_blocking(move || {
+            let bitmap = decode_data_uri(&uri)?;
+            Some(match tilt {
+                None => bitmap,
+                Some(tilt) => Bitmap {
+                    width: tilt.canvas_px(),
+                    height: tilt.canvas_px(),
+                    bgra: tilt.render(&bitmap.bgra, bitmap.width, bitmap.height),
+                },
+            })
+        })
+        .await
+        .ok()
+        .flatten()
     })
 }
 
@@ -139,7 +154,7 @@ mod tests {
             .save(&png)
             .unwrap();
         let wire = crate::domain::wire::to_wire(&png);
-        let bitmap = futures::executor::block_on(load(wire, SMALL)).expect("a thumbnail");
+        let bitmap = futures::executor::block_on(load(wire, SMALL, None)).expect("a thumbnail");
         assert!(bitmap.width <= SMALL.generate && bitmap.height <= SMALL.generate);
         let [r, g, b, _] = bitmap.rgba_at(bitmap.width / 2, bitmap.height / 2).unwrap();
         assert!(
@@ -149,7 +164,7 @@ mod tests {
         let text = dir.path().join("a.txt");
         std::fs::write(&text, "x").unwrap();
         let none = |p: &std::path::Path| {
-            futures::executor::block_on(load(crate::domain::wire::to_wire(p), SMALL))
+            futures::executor::block_on(load(crate::domain::wire::to_wire(p), SMALL, None))
         };
         assert!(none(&text).is_none());
         assert!(none(&dir.path().join("gone.png")).is_none());

@@ -225,6 +225,9 @@ pub struct ThumbKey {
     /// size: an edit changes the key, even within one second (#2046).
     pub version: (Option<i64>, u32, u64),
     pub size: TileSize,
+    /// A folder preview's back photo is drawn turned
+    /// (`domain::folder_preview::Tilt`).
+    pub tilt: Option<crate::domain::folder_preview::Tilt>,
 }
 
 /// Image extensions the backend makes thumbnails for (its
@@ -460,6 +463,7 @@ mod tests {
             path: format!("/p/{name}"),
             version: (Some(mtime), 0, 10),
             size: SMALL,
+            tilt: None,
         }
     }
 

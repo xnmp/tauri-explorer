@@ -252,6 +252,7 @@ impl PaneView {
             path: texts.path.clone(),
             version: (row.mtime_secs(), row.mtime_subsec_nanos(), row.size()),
             size,
+            tilt: None,
         })
     }
 
@@ -345,7 +346,14 @@ impl PaneView {
             },
             photos: folder_preview::photo_boxes(side, images.len())
                 .into_iter()
-                .map(|(i, b)| (i, b, images[i].key(layout.tile)))
+                .map(|(i, b)| {
+                    // The back pair (`.back-photo.left`, `.right`) turned.
+                    let tilt = (i > 0).then(|| folder_preview::Tilt {
+                        degrees: folder_preview::BACK_TILT[i - 1],
+                        side: b.side as u16,
+                    });
+                    (i, b, images[i].key(layout.tile, tilt))
+                })
                 .collect(),
         })
     }
@@ -396,7 +404,7 @@ impl FolderPreview {
             .iter()
             .map(|(i, b, key)| {
                 let image = crate::ui::thumbnails::request(key, viewer, cx);
-                div()
+                let photo = div()
                     .id(SharedString::from(format!(
                         "{prefix}folder-photo-{path}-{i}"
                     )))
@@ -404,19 +412,18 @@ impl FolderPreview {
                     .absolute()
                     .left(tk.px(b.left))
                     .top(tk.px(b.top))
-                    .size(tk.px(b.side))
+                    .size(tk.px(b.side));
+                let img_id = SharedString::from(format!("{prefix}thumb-img-folder-{path}-{i}"));
+                if let Some(tilt) = key.tilt {
+                    return photo
+                        .child(tilted_photo(tilt, image, img_id, tk))
+                        .into_any_element();
+                }
+                photo
                     .rounded(tk.px(2.))
                     .bg(tk.c(|t| t.hover.over(t.card)))
                     .shadow_sm()
-                    .children(image.map(|image| {
-                        cover_image(
-                            image,
-                            b.side,
-                            2.,
-                            SharedString::from(format!("{prefix}thumb-img-folder-{path}-{i}")),
-                            tk,
-                        )
-                    }))
+                    .children(image.map(|image| cover_image(image, b.side, 2., img_id, tk)))
                     .into_any_element()
             })
             .collect();
@@ -493,6 +500,54 @@ pub(super) fn thumbnail_box(
             tk,
         ))
         .into_any_element()
+}
+
+/// A back photo turned (`folder_preview::Tilt`): its bitmap, which holds
+/// the turn, rounding, shadow and opacity, painted upright over the turned
+/// bounds centred on the photo's box, as a CSS transform paints outside
+/// the box it keeps in layout. While it loads, the placeholder fill turned
+/// the same way, so the photo does not straighten and then tip.
+fn tilted_photo(
+    tilt: folder_preview::Tilt,
+    image: Option<std::sync::Arc<RenderImage>>,
+    id: SharedString,
+    tk: &Tokens,
+) -> AnyElement {
+    let (extent, side) = (tilt.extent(), tilt.side as f32);
+    let frame = div()
+        .absolute()
+        .left(tk.px((side - extent) / 2.))
+        .top(tk.px((side - extent) / 2.))
+        .size(tk.px(extent));
+    match image {
+        Some(image) => frame
+            .child(
+                img(ImageSource::Render(image))
+                    .size(tk.px(extent))
+                    .id(id)
+                    .test_support(),
+            )
+            .into_any_element(),
+        None => {
+            let fill = tk.t.hover.over(tk.t.card);
+            let (c, start) = (extent / 2., (extent - side) / 2.);
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {extent} {extent}"><rect x="{start}" y="{start}" width="{side}" height="{side}" rx="2" fill="{}" fill-opacity="{}" transform="rotate({} {c} {c})"/></svg>"#,
+                rgb_hex(fill),
+                fill.3 as f32 / 255.,
+                tilt.degrees,
+            );
+            frame
+                .child(artwork_image(
+                    Artwork::Markup {
+                        key: format!("folder-photo-loading:{tilt:?}:{fill:?}"),
+                        svg,
+                    },
+                    (extent * tk.scale).round(),
+                ))
+                .into_any_element()
+        }
+    }
 }
 
 fn cover_image(

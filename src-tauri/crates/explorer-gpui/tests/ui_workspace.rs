@@ -526,6 +526,29 @@ fn click_modifiers_toggle_and_extend_selection(cx: &mut TestAppContext) {
     assert_eq!(selected(cx, &fx).len(), 4);
 }
 
+/// A:079: a second, slow click on a selected row does not start a rename
+/// (slow-click-to-rename was removed): only F2 or the menu rename.
+#[gpui_kit::test]
+fn a_slow_second_click_on_a_selected_row_does_not_rename(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let notes = entry_id(&fx.root.join("notes.txt"));
+    with_window(cx, &fx, |w, cx| w.click(notes.clone(), cx));
+    settle(cx, &fx);
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+    for _ in 0..2 {
+        cx.executor().advance_clock(Duration::from_millis(1500));
+        with_window(cx, &fx, |w, cx| w.click(notes.clone(), cx));
+        settle(cx, &fx);
+        cx.executor().advance_clock(Duration::from_secs(2));
+        settle(cx, &fx);
+    }
+    assert!(pane(cx, &fx, |st| st.edit.is_none()), "no rename started");
+    assert!(with_window(cx, &fx, |w, _| w
+        .try_find("rename-editor")
+        .is_none()));
+    assert_eq!(selected(cx, &fx), ["notes.txt"]);
+}
+
 #[gpui_kit::test]
 fn type_ahead_enter_and_up_round_trip(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -569,6 +592,161 @@ fn arrow_keys_move_the_cursor_and_yazi_keys_open_and_leave(cx: &mut TestAppConte
     );
     keys(cx, &fx, "left");
     assert_eq!(path(cx, &fx), s(&fx.root), "yazi Left goes to the parent");
+}
+
+/// `ffbe23a46`: Left leaves a folder even when it has no rows to move
+/// between (the parent move comes before the empty-list early return).
+#[gpui_kit::test]
+fn left_leaves_an_empty_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = s(&fx.root.join("alpha"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&alpha, cx));
+    settle(cx, &fx);
+    assert!(names(cx, &fx).is_empty(), "alpha is empty");
+    keys(cx, &fx, "left");
+    assert_eq!(path(cx, &fx), s(&fx.root), "Left went up");
+}
+
+/// L:624: Ctrl+End and Ctrl+Home select the last and first entry and
+/// scroll the virtual list to them, in every view.
+#[gpui_kit::test]
+fn ctrl_home_and_end_select_and_reveal_the_edge_entries(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let many = fx.root.join("many");
+    fs::create_dir(&many).unwrap();
+    for i in 0..400 {
+        fs::write(many.join(format!("f{i:03}.txt")), "").unwrap();
+    }
+    let dir = s(&many);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&dir, cx));
+    settle(cx, &fx);
+    let drawn = |cx: &mut TestAppContext, name: &str| {
+        let id = entry_id(&many.join(name));
+        with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            w.try_find(id).is_some()
+        })
+    };
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        run(cx, &fx, view);
+        keys(cx, &fx, "ctrl-home");
+        keys(cx, &fx, "ctrl-end");
+        assert_eq!(selected(cx, &fx), ["f399.txt"], "{view:?}");
+        assert!(drawn(cx, "f399.txt"), "{view:?}: Ctrl+End reveals it");
+        assert!(
+            !drawn(cx, "f000.txt"),
+            "{view:?}: scrolled away from the top"
+        );
+        keys(cx, &fx, "ctrl-home");
+        assert_eq!(selected(cx, &fx), ["f000.txt"], "{view:?}");
+        assert!(drawn(cx, "f000.txt"), "{view:?}: Ctrl+Home reveals it");
+    }
+}
+
+/// `ed8b42f8e`: after navigating from the address bar or a breadcrumb the
+/// arrow keys work at once: the list has the keyboard again.
+#[gpui_kit::test]
+fn arrows_work_right_after_navigating_from_the_address_bar_or_a_crumb(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("beta/one.txt"), "").unwrap();
+    fs::write(fx.root.join("beta/two.txt"), "").unwrap();
+    keys(cx, &fx, "ctrl-l");
+    type_text(cx, &fx, &s(&fx.root.join("beta")));
+    press(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("beta")));
+    keys(cx, &fx, "ctrl-end");
+    assert_eq!(selected(cx, &fx), ["two.txt"], "keys reach the new folder");
+    keys(cx, &fx, "up");
+    assert_eq!(selected(cx, &fx), ["one.txt"], "and so do arrows");
+
+    with_window(cx, &fx, |w, cx| w.click("crumb-anchor", cx));
+    settle(cx, &fx);
+    assert_eq!(path(cx, &fx), s(&fx.root), "the crumb opened home");
+    keys(cx, &fx, "ctrl-end");
+    assert_eq!(selected(cx, &fx), ["zeta.md"], "keys reach the list");
+}
+
+/// L:1730, `31fa14a9f`: a bound Ctrl chord works from a focused text field
+/// (Ctrl+T from the address bar and the filter opens a tab), while the
+/// field keeps its plain keys (`the_filter_and_address_bars_keep_…`).
+#[gpui_kit::test]
+fn window_chords_work_from_the_address_and_filter_fields(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-l");
+    assert!(fx.ws.read_with(cx, |ws, cx| ws.address_field(cx).is_some()));
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), 2, "Ctrl+T from the address bar");
+    keys(cx, &fx, "ctrl-f");
+    assert!(fx.ws.read_with(cx, |ws, cx| ws.filter_field(cx).is_some()));
+    keys(cx, &fx, "ctrl-t");
+    assert_eq!(tab_count(cx, &fx), 3, "Ctrl+T from the filter");
+}
+
+/// A:091, `e925fe206`: the key after a chord prefix never starts a
+/// type-ahead: Alt+M then Z (no chord) is swallowed, not a jump to zeta.md.
+#[gpui_kit::test]
+fn a_chord_suffix_never_type_aheads(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "b");
+    assert_eq!(selected(cx, &fx), ["beta"]);
+    cx.executor().advance_clock(Duration::from_secs(1));
+    keys(cx, &fx, "alt-m z");
+    assert_eq!(selected(cx, &fx), ["beta"], "Z was the chord's");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    keys(cx, &fx, "alt-m n");
+    assert_eq!(selected(cx, &fx), ["beta"], "N was the chord's");
+    keys(cx, &fx, "n");
+    assert_eq!(selected(cx, &fx), ["notes.txt"], "type-ahead still works");
+}
+
+/// `a3d087e8d`, `29091632a`: keys typed into the inline rename box are
+/// the box's: no type-ahead moves the list's selection meanwhile.
+#[gpui_kit::test]
+fn typing_in_the_rename_box_does_not_type_ahead(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    select(cx, &fx, "n");
+    keys(cx, &fx, "f2");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    keys(cx, &fx, "b e t");
+    assert_eq!(selected(cx, &fx), ["notes.txt"], "the list did not move");
+    let draft = fx
+        .ws
+        .read_with(cx, |ws, cx| ws.active_pane().read(cx).edit_draft(cx));
+    assert_eq!(draft.as_deref(), Some("bet.txt"), "the box got the keys");
+    press(cx, &fx, "enter");
+    assert!(fx.root.join("bet.txt").is_file());
+    assert!(fx.root.join("beta").is_dir(), "beta untouched");
+}
+
+/// A:152: keys pressed while a dialog is open never reach file commands.
+/// Enter confirms the dialog only: the selected folder is not also opened
+/// (the leak navigated into it), and F2 / Ctrl+Shift+N / Ctrl+A act on
+/// nothing behind the dialog.
+#[gpui_kit::test]
+fn keys_in_a_dialog_never_reach_the_file_commands(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.executor().allow_parking();
+    select(cx, &fx, "a");
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    keys(cx, &fx, "shift-delete");
+    assert!(with_window(cx, &fx, |w, cx| {
+        explorer_gpui::ui::modal::is_open(w, cx)
+    }));
+    keys(cx, &fx, "f2 ctrl-shift-n ctrl-a");
+    assert!(
+        pane(cx, &fx, |st| st.edit.is_none()),
+        "no rename or create behind the dialog"
+    );
+    assert_eq!(selected(cx, &fx), ["alpha"], "Ctrl+A did not select all");
+    press(cx, &fx, "enter");
+    wait_for(cx, &fx, "the delete", |_, fx| {
+        !fx.root.join("alpha").exists()
+    });
+    assert_eq!(path(cx, &fx), s(&fx.root), "Enter did not also open alpha");
 }
 
 // ── File operations ────────────────────────────────────────────────────────
@@ -1445,6 +1623,380 @@ fn a_broken_manual_hidden_file_is_never_overwritten(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert!(!names(cx, &fx).contains(&"notes.txt".to_string()));
     assert_eq!(fs::read_to_string(&file).unwrap(), "{broken");
+}
+
+/// `7fb49e5f0`, A:088, `4d9895cc3`, `48ea0feac`: inline rename draws its
+/// box in the row and inline create its row in every view, and New Folder
+/// works in an empty folder (the empty state used to replace the create
+/// row).
+#[gpui_kit::test]
+fn rename_and_create_are_inline_in_every_view_even_in_an_empty_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let mut current = "notes".to_string();
+    for (view, tag) in [
+        (CommandId::ViewDetails, "d"),
+        (CommandId::ViewList, "l"),
+        (CommandId::ViewTiles, "t"),
+    ] {
+        run(cx, &fx, view);
+        let root = s(&fx.root);
+        fx.ws.update(cx, |ws, cx| ws.navigate_active(&root, cx));
+        settle(cx, &fx);
+        select(cx, &fx, &current);
+        keys(cx, &fx, "f2");
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find("rename-editor").is_some()),
+            "{view:?}: the rename box is drawn in the view"
+        );
+        let next = format!("{tag}-renamed");
+        type_text(cx, &fx, &next);
+        press(cx, &fx, "enter");
+        assert!(fx.root.join(format!("{next}.txt")).is_file(), "{view:?}");
+        current = next;
+
+        let empty = fx.root.join(format!("empty-{tag}"));
+        fs::create_dir(&empty).unwrap();
+        let target = s(&empty);
+        fx.ws.update(cx, |ws, cx| ws.navigate_active(&target, cx));
+        settle(cx, &fx);
+        keys(cx, &fx, "ctrl-shift-n");
+        assert!(
+            with_window(cx, &fx, |w, _| w.try_find("create-row").is_some()),
+            "{view:?}: the create row shows in an empty folder"
+        );
+        type_text(cx, &fx, "made");
+        press(cx, &fx, "enter");
+        assert!(empty.join("made").is_dir(), "{view:?}: created");
+    }
+}
+
+/// A:151: Enter commits an inline edit, and the blur that follows while
+/// the commit is still running does not commit it a second time.
+#[gpui_kit::test]
+fn enter_then_blur_commits_an_inline_edit_once(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    // Only a blur inside the active window commits (switching apps keeps it).
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "ctrl-shift-n");
+    type_text(cx, &fx, "made");
+    // Enter, then focus moves away before the create has landed.
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    let active = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    cx.update_window(fx.handle, |_, w, cx| {
+        let list = active.read(cx).focus_handle_ref().clone();
+        w.focus(&list, cx);
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert!(fx.root.join("made").is_dir());
+    let made: Vec<String> = names(cx, &fx)
+        .into_iter()
+        .filter(|n| n.starts_with("made"))
+        .collect();
+    assert_eq!(made, ["made"], "one folder");
+    assert!(
+        !toasts(cx, &fx).iter().any(|(k, _)| *k == ToastKind::Error),
+        "{:?}",
+        toasts(cx, &fx)
+    );
+    assert!(
+        pane(cx, &fx, |st| st.edit.is_none()),
+        "no second edit left with an error"
+    );
+}
+
+/// A:136, `b9765cd60`, A:137: a folder copied and pasted in its own folder
+/// becomes one "<name> - Copy" holding its contents (not nested inside a
+/// copy of itself), and one Ctrl+V pastes once.
+#[gpui_kit::test]
+fn a_folder_pasted_beside_itself_is_one_full_copy(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/inner.txt"), "inner").unwrap();
+    fs::create_dir(fx.root.join("alpha/sub")).unwrap();
+    fs::write(fx.root.join("alpha/sub/deep.txt"), "deep").unwrap();
+    select(cx, &fx, "a");
+    keys(cx, &fx, "ctrl-c");
+    keys(cx, &fx, "ctrl-v");
+    let copy = fx.root.join("alpha - Copy");
+    assert_eq!(fs::read_to_string(copy.join("inner.txt")).unwrap(), "inner");
+    assert_eq!(
+        fs::read_to_string(copy.join("sub/deep.txt")).unwrap(),
+        "deep"
+    );
+    assert!(!copy.join("alpha").exists(), "not nested in itself");
+    let copies: Vec<String> = fs::read_dir(&fx.root)
+        .unwrap()
+        .filter_map(|e| e.unwrap().file_name().into_string().ok())
+        .filter(|n| n.starts_with("alpha"))
+        .collect();
+    assert_eq!(copies.len(), 2, "one paste, one copy: {copies:?}");
+}
+
+/// A:175, `909e1528c`: choosing Cut or Copy in the context menu closes it.
+#[gpui_kit::test]
+fn the_context_menu_closes_after_cut_and_copy(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let open =
+        |cx: &mut TestAppContext| with_window(cx, &fx, |w, _| w.try_find("popup-menu").is_some());
+    // Open, Open with…, ─, Cut, Copy
+    menu_item(cx, &fx, "notes.txt", 3);
+    settle(cx, &fx);
+    assert!(!open(cx), "Cut closed the menu");
+    assert!(is_cut(cx, &fx.root.join("notes.txt")));
+    menu_item(cx, &fx, "zeta.md", 4);
+    settle(cx, &fx);
+    assert!(!open(cx), "Copy closed the menu");
+    assert!(!is_cut(cx, &fx.root.join("zeta.md")));
+}
+
+/// L:1594: a symlink to a folder is an entry of its own, so dropping it
+/// into the folder it points at moves the link there (it is not "a folder
+/// into itself"), and the target keeps its contents.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_link_to_a_folder_drops_into_that_folder(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let alpha = fx.root.join("alpha");
+    fs::write(alpha.join("kept.txt"), "kept").unwrap();
+    let link = fx.root.join("link");
+    std::os::unix::fs::symlink(&alpha, &link).unwrap();
+    keys(cx, &fx, "f5");
+    assert!(names(cx, &fx).contains(&"link".to_string()));
+    let (from, to) = (entry_id(&link), entry_id(&alpha));
+    with_window(cx, &fx, |w, cx| w.drag_to(from.clone(), to.clone(), cx));
+    settle(cx, &fx);
+    assert!(
+        fs::symlink_metadata(alpha.join("link")).is_ok_and(|m| m.file_type().is_symlink()),
+        "the link moved into its target"
+    );
+    assert!(fs::symlink_metadata(&link).is_err(), "and left its folder");
+    assert_eq!(fs::read_to_string(alpha.join("kept.txt")).unwrap(), "kept");
+}
+
+// ── Drag and drop ─────────────────────────────────────────────────────────
+
+/// A:123, A:200, `a2d7f5d3a`, A:148: dragging a selected row drags the
+/// whole selection, and rows drag and take drops in every view, folders
+/// included (Tiles once could not drag folders).
+#[gpui_kit::test]
+fn a_selected_row_drags_the_whole_selection_in_every_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let tags = ["d", "l", "t"];
+    for tag in tags {
+        fs::write(fx.root.join(format!("x{tag}.txt")), "x").unwrap();
+        fs::write(fx.root.join(format!("y{tag}.txt")), "y").unwrap();
+        fs::create_dir(fx.root.join(format!("k{tag}"))).unwrap();
+    }
+    keys(cx, &fx, "f5");
+    for (view, tag) in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ]
+    .into_iter()
+    .zip(tags)
+    {
+        run(cx, &fx, view);
+        let (x, y) = (
+            fx.root.join(format!("x{tag}.txt")),
+            fx.root.join(format!("y{tag}.txt")),
+        );
+        with_window(cx, &fx, |w, cx| w.click(entry_id(&x), cx));
+        settle(cx, &fx);
+        with_window(cx, &fx, |w, cx| {
+            w.click_with_modifiers(entry_id(&y), gpui_kit::Modifiers::control(), cx)
+        });
+        settle(cx, &fx);
+        let alpha = entry_id(&fx.root.join("alpha"));
+        with_window(cx, &fx, |w, cx| w.drag_to(entry_id(&x), alpha.clone(), cx));
+        settle(cx, &fx);
+        for f in [&x, &y] {
+            let name = f.file_name().unwrap();
+            assert!(
+                fx.root.join("alpha").join(name).is_file(),
+                "{view:?}: {name:?} moved with the selection"
+            );
+        }
+        let folder = fx.root.join(format!("k{tag}"));
+        let beta = entry_id(&fx.root.join("beta"));
+        with_window(cx, &fx, |w, cx| {
+            w.drag_to(entry_id(&folder), beta.clone(), cx)
+        });
+        settle(cx, &fx);
+        assert!(
+            fx.root.join(format!("beta/k{tag}")).is_dir(),
+            "{view:?}: a folder drags too"
+        );
+    }
+}
+
+/// `bd4ada48b`: a drop on a folder row is that row's alone; the list
+/// background under it does not take the same drop. A copy-drag from the
+/// other pane onto a folder copies into that folder only.
+#[gpui_kit::test]
+fn a_drop_on_a_folder_row_is_handled_once(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("beta/b.txt"), "b").unwrap();
+    keys(cx, &fx, "ctrl-shift-d");
+    keys(cx, &fx, "alt-right");
+    let beta = s(&fx.root.join("beta"));
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&beta, cx));
+    settle(cx, &fx);
+    let copy_modifier = if cfg!(target_os = "macos") {
+        gpui_kit::Modifiers::alt()
+    } else {
+        gpui_kit::Modifiers::control()
+    };
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(copy_modifier);
+    let (from, to) = (
+        entry_id(&fx.root.join("beta/b.txt")),
+        entry_id(&fx.root.join("alpha")),
+    );
+    // Details rows are as wide as their columns, wider than a half pane:
+    // press and drop near each row's start, on its name.
+    with_window(cx, &fx, |w, cx| {
+        let (a, b) = (w.find(from.clone()).bounds(), w.find(to.clone()).bounds());
+        let start = point(a.origin.x + px(40.), a.center().y);
+        let end = point(b.origin.x + px(40.), b.center().y);
+        w.drag(start, end, cx);
+    });
+    settle(cx, &fx);
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_modifiers_change(gpui_kit::Modifiers::none());
+    assert!(fx.root.join("alpha/b.txt").is_file(), "copied into alpha");
+    assert!(
+        !fx.root.join("b.txt").exists(),
+        "the list it was dropped over took no second copy"
+    );
+    assert!(fx.root.join("beta/b.txt").is_file());
+}
+
+/// Presses on `from`, starts a drag and holds it over each of `over`.
+fn hold_drag_over(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    from: Point<Pixels>,
+    over: &[Point<Pixels>],
+) {
+    use gpui_kit::test::TestEventExt as _;
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.pointer_move(from, None, cx);
+        w.pointer_down(from, gpui_kit::MouseButton::Left, cx);
+        w.pointer_move(
+            point(from.x + px(12.), from.y + px(12.)),
+            Some(gpui_kit::MouseButton::Left),
+            cx,
+        );
+        for at in over {
+            w.pointer_move(*at, Some(gpui_kit::MouseButton::Left), cx);
+        }
+    })
+    .unwrap();
+    settle(cx, fx);
+}
+
+fn paint_at(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    at: Point<Pixels>,
+) -> Option<common::paint::Paint> {
+    with_window(cx, fx, |w, cx| w.render_frame(cx));
+    let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+    common::paint::top_paint(&quads, scale, point(f32::from(at.x), f32::from(at.y)))
+}
+
+/// A:196, `781670d86`: a folder row under a drag keeps its drop tint
+/// wherever over it the pointer moves (its icon, its name, its empty end:
+/// the WebView's per-element dragleave made it blink), and the list's own
+/// folder takes no tint for items already in it (a no-op drop).
+#[gpui_kit::test]
+fn the_drop_tint_holds_over_a_folder_and_skips_a_no_op_drop(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewDetails);
+    let notes = find_bounds(cx, &fx, entry_id(&fx.root.join("notes.txt")));
+    let alpha = find_bounds(cx, &fx, entry_id(&fx.root.join("alpha")));
+    let pane_id = fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id);
+    let list = find_bounds(cx, &fx, format!("pane-{pane_id}"));
+    // A spot on alpha's row away from its text, and one on the empty list.
+    let row_spot = point(alpha.left() + px(4.), alpha.center().y);
+    let empty_spot = point(list.center().x, list.bottom() - px(20.));
+    let rest_empty = paint_at(cx, &fx, empty_spot);
+    let grab = point(notes.left() + px(40.), notes.center().y);
+    let positions = [
+        point(alpha.left() + px(20.), alpha.center().y),
+        point(alpha.left() + px(60.), alpha.center().y),
+        point(alpha.left() + alpha.size.width * 0.8, alpha.center().y),
+    ];
+    // A file row is no drop target: the same drag over it draws what a
+    // row under a drag draws without the tint.
+    let zeta = find_bounds(cx, &fx, entry_id(&fx.root.join("zeta.md")));
+    let zeta_spot = point(zeta.left() + px(4.), zeta.center().y);
+    hold_drag_over(
+        cx,
+        &fx,
+        grab,
+        &[point(zeta.left() + px(60.), zeta.center().y)],
+    );
+    let untinted = paint_at(cx, &fx, zeta_spot);
+    cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
+        .unwrap();
+    settle(cx, &fx);
+    let mut tints = Vec::new();
+    for at in positions {
+        hold_drag_over(cx, &fx, grab, &[at]);
+        let tinted = paint_at(cx, &fx, row_spot);
+        assert_ne!(tinted, untinted, "{at:?}: the folder takes the drop tint");
+        tints.push(tinted);
+        cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
+            .unwrap();
+        settle(cx, &fx);
+    }
+    assert!(
+        tints.windows(2).all(|p| p[0] == p[1]),
+        "one tint: {tints:?}"
+    );
+
+    hold_drag_over(cx, &fx, grab, &[empty_spot]);
+    assert_eq!(
+        paint_at(cx, &fx, empty_spot),
+        rest_empty,
+        "no tint for a drop into the folder it came from"
+    );
+    cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
+        .unwrap();
+}
+
+/// A:061, A:200: files dropped from another app are handled in the app:
+/// every dropped path is copied into the listed folder (not one joined
+/// path), the originals stay, and the pane stays where it was.
+#[gpui_kit::test]
+fn files_dropped_from_another_app_are_copied_in(cx: &mut TestAppContext) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    let fx = fixture(cx);
+    let outside = tempfile::tempdir().unwrap();
+    let (a, b) = (
+        outside.path().join("one.txt"),
+        outside.path().join("two.txt"),
+    );
+    fs::write(&a, "1").unwrap();
+    fs::write(&b, "2").unwrap();
+    let pane_id = fx.ws.read_with(cx, |ws, cx| ws.active_pane().read(cx).id);
+    let list = find_bounds(cx, &fx, format!("pane-{pane_id}"));
+    let at = point(list.center().x, list.bottom() - px(20.));
+    let mut vcx = gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_event(FileDropEvent::Entered {
+        position: at,
+        paths: ExternalPaths(vec![a.clone(), b.clone()].into()),
+    });
+    vcx.simulate_event(FileDropEvent::Submit { position: at });
+    settle(cx, &fx);
+    assert_eq!(fs::read_to_string(fx.root.join("one.txt")).unwrap(), "1");
+    assert_eq!(fs::read_to_string(fx.root.join("two.txt")).unwrap(), "2");
+    assert!(a.is_file() && b.is_file(), "copied, the originals stay");
+    assert_eq!(path(cx, &fx), s(&fx.root), "the pane did not navigate");
 }
 
 // ── Workspace: tabs, panes, overlays ──────────────────────────────────────

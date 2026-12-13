@@ -140,7 +140,7 @@ L:1590-sync-branches-linked-worktree	lesson	Branch sync must not move a branch a
 L:1591-gitignore-entry-escaping	lesson	.gitignore entries must be escaped and anchored (#1591)	add-to-gitignore wrote raw path; needs / anchor and escaping	gitignore,comment,glob,negation,anchor	RULE	HONOURED-TESTED	-	scm
 L:1592-non-utf8-filenames	lesson	Non-UTF-8 file names (#1592)	lossy conversion at boundaries; use canonical wire paths	non-UTF-8,lossy,wrong file deleted,look-alike	RULE	HONOURED-TESTED	-	file-ops
 L:1593-watcher-debounce-starvation	lesson	Watcher debounce needs a maximum wait (#1593)	trailing debounce starved by continuous writes	stale listing,continuous writes,debounce,never refreshes	RULE	HONOURED-UNTESTED	-	watcher-refresh
-L:1594-symlink-into-own-target	lesson	Moving a symlink into its own target is not "into itself" (#1594)	guard canonicalised symlink source and rejected valid move	symlink,paste rejected,into itself,move	RULE	HONOURED-UNTESTED	-	file-ops
+L:1594-symlink-into-own-target	lesson	Moving a symlink into its own target is not "into itself" (#1594)	guard canonicalised symlink source and rejected valid move	symlink,paste rejected,into itself,move	RULE	HONOURED-TESTED	ui_workspace::a_link_to_a_folder_drops_into_that_folder	file-ops
 L:1595-user-theme-listing-skips-bad-files	lesson	One bad theme file must not hide all user themes (#1595)	per-file error aborted whole user theme listing	theme list empty,bad css,fifo,non-utf8	SHARED-BACKEND	SHARED	-	themes-zoom
 L:1596-git-log-stale-cursor	lesson	git_log cursor: stale or malformed is an error, not an empty page (#1596)	build_log returns stale_cursor error; client reloads	rebase,history end,duplicate rows,stale cursor	SHARED-BACKEND	SHARED	-	git-graph
 L:1597-media-extension-tables	lesson	Media extension tables disagreed (#1597)	separate extension tables for label/icon/thumbnail drifted	webm,generic icon,EXT File,type label	RULE	HONOURED-UNTESTED	-	file-list-views
@@ -180,7 +180,7 @@ L:1725-resize-observer-crash-notice	lesson	ResizeObserver loop notices are not c
 L:1728-user-theme-light-dark	lesson	User themes keep light-dark() in release builds (#1728)	Lightning CSS minifier polyfilled light-dark()	user theme blank,release build,css	N/A-WEBVIEW	-	-	themes-zoom
 L:1729-new-tab-focus-ring	lesson	#1729 — Ctrl+T flashed the keyboard focus ring (WKWebView)	WebKit focus-visible heuristic after key press	focus ring,new tab,wkwebview	RULE	HONOURED-TESTED	-	keyboard-focus
 L:1729-new-tab-selection-flash	lesson	#1729 — Ctrl+T dropped the selection highlight and preview for a frame	seeded new pane had no selection until listing settled	new tab,no highlight,preview flash	RULE	HONOURED-TESTED	-	tabs-panes
-L:1730-field-shortcuts	lesson	#1730 — Window shortcuts from text fields; Option+punctuation on macOS	field swallowed Ctrl+T; Option replaces punctuation in key	ctrl+t in address bar,macos option,shortcut ignored	RULE	HONOURED-UNTESTED	-	keyboard-focus
+L:1730-field-shortcuts	lesson	#1730 — Window shortcuts from text fields; Option+punctuation on macOS	field swallowed Ctrl+T; Option replaces punctuation in key	ctrl+t in address bar,macos option,shortcut ignored	RULE	HONOURED-TESTED	ui_workspace::window_chords_work_from_the_address_and_filter_fields	keyboard-focus
 L:1731-macos-wallpaper-all-spaces	lesson	#1731 — Set as Wallpaper on macOS 26 (Tahoe) displays and Spaces	JXA/plist wallpaper rewrite across displays and Spaces	wallpaper,macos,spaces,monitor	RULE	FEATURE-NOT-PORTED	-	macos
 L:1732-macos-squircle-icon	lesson	#1732 — macOS 26 put the standalone folder icon on a grey tile	ICNS art wrapped in system tile	dock icon,grey tile,macos 26	N/A-INFRA	-	-	macos
 L:1733-macos-vibrancy-material	lesson	macOS vibrancy: material, every window, and a theme tint (#1733)	NSVisualEffect sidebar material applied to all windows	vibrancy,translucent,macOS,opaque,second window	RULE	FEATURE-NOT-PORTED	-	macos
@@ -212,7 +212,7 @@ L:1892-report-dialog-small-window	lesson	#1892 — Report Issue dialog overflowe
 L:1893-trash-in-sidebar-recent	lesson	#1893 — Recycle Bin listed under sidebar Recent	trash path in frecency leaked into Recent list	recent,recycle bin,duplicate,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 L:1894-windows-google-drive-sidebar	lesson	#1894: Google Drive missing from the Windows sidebar	platform-unscoped provider filter hid Windows drive	google drive,sidebar,windows,missing	RULE	HONOURED-TESTED	-	gdrive
 L:1903-windows-backdrop-inactive	lesson	#1903: Windows Acrylic/Mica went solid when the window lost focus	DWM backdrop needs active NCACTIVATE	mica,acrylic,blur,focus loss	RULE	FEATURE-NOT-PORTED	-	window-chrome
-L:1919-recycle-bin-label	lesson	#1919 — "Trash" shown on Windows instead of "Recycle Bin"	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-UNTESTED	-	trash
+L:1919-recycle-bin-label	lesson	#1919 — "Trash" shown on Windows instead of "Recycle Bin"	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-TESTED	ui_trash::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about	trash
 L:1920-thematic-scrollbars	lesson	#1920 — Thematic scrollbars	theme tokens drive ::-webkit-scrollbar; scrollbar-width disables it	scrollbar,theme,unthemed,thin	N/A-WEBVIEW	-	-	themes-zoom
 L:1925-native-pdf-dock-oracle-hit-strip	lesson	#1925 — macOS Native UI failed after the unified resize handle	e2e oracle encoded old handle box	native UI,oracle,resize handle,macOS	N/A-INFRA	-	-	other
 L:1926-fullscreen-video-click	lesson	Fullscreen video click paused nothing and exited fullscreen	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	HONOURED-TESTED	-	preview
@@ -221,9 +221,9 @@ L:1944-split-pane-island-corner-clip	lesson	#1944 — Square shadow wedges at sp
 L:1945-sidebar-section-menu-zoom	lesson	1945 — sidebar section menus misplaced under zoom	fixed popup coordinates scaled by CSS zoom	menu,zoom,misplaced,pointer	N/A-WEBVIEW	-	-	themes-zoom
 L:1953-light-theme-translucency	lesson	#1953: light user themes hid the window material	fallback card alpha in layout CSS	light theme,translucency,opaque,user theme	N/A-WEBVIEW	-	-	themes-zoom
 L:1955-dev-ci-red-direct-push	lesson	#1955: dev red after commits pushed straight to dev	direct pushes bypassed CI gates	fmt,clippy,file-size,flake	N/A-INFRA	-	-	other
-L:1956-delete-dialog-per-pane	lesson	#1956 — Delete confirmation opened in a hidden tab and soft-locked all shortcuts	window-wide flag opened dialog in every mounted pane	delete,no dialog,shortcuts dead,hidden tab	RULE	HONOURED-UNTESTED	-	file-ops
+L:1956-delete-dialog-per-pane	lesson	#1956 — Delete confirmation opened in a hidden tab and soft-locked all shortcuts	window-wide flag opened dialog in every mounted pane	delete,no dialog,shortcuts dead,hidden tab	RULE	HONOURED-TESTED	ui_windows::a_confirmation_stays_in_the_tab_that_asked	file-ops
 L:1959-modal-hidden-tab-ownership	lesson	#1959 — A window Modal inside a hidden tab owned input and locked every shortcut	hidden-tab dialog counted as open modal	modal,hidden tab,shortcuts dead,Ctrl+T	RULE	HONOURED-TESTED	ui_windows::a_confirmation_stays_in_the_tab_that_asked	keyboard-focus
-L:1960-rename-per-pane	lesson	#1960 — Inline rename was window-global and matched by path in every pane	rename session keyed by path across all panes	rename,dual pane,focus stolen,vanishes	RULE	HONOURED-UNTESTED	-	file-ops
+L:1960-rename-per-pane	lesson	#1960 — Inline rename was window-global and matched by path in every pane	rename session keyed by path across all panes	rename,dual pane,focus stolen,vanishes	RULE	HONOURED-TESTED	ui_file_views::f2_renames_in_the_split_pane_that_asked	file-ops
 L:1964-new-pane-miller-columns	lesson	#1964 — New tabs and panes lost Miller columns	new pane must inherit source pane's per-pane view choice	new tab,miller,inherit,lost layers	RULE	HONOURED-TESTED	-	miller-columns
 L:1965-reload-app-command	lesson	#1965 — Reload App palette command	reload URL drops warm and launch one-shots	reload,palette,warm window,launch	N/A-WEBVIEW	-	-	startup-session
 L:1972-github-latest-on-alpha	lesson	#1972 — GitHub "Latest" stuck on the v1.28.2 bridge	release channel manifest bridging	latest release,updater,bridge,manifest	N/A-INFRA	-	-	updater
@@ -284,11 +284,11 @@ L:607-video-preview-frame	lesson	Video preview frame (#607)	video frame keyed by
 L:608-terminal-toggle-from-focused-terminal	lesson	#608: Terminal toggle remains reachable from terminal focus	terminal chord exception in key ownership	terminal,toggle chord,stuck	RULE	HONOURED-TESTED	-	terminal
 L:609-validate-git-folder-markers	lesson	Validate Git folder markers	Validate .git via libgit2, not existence	stale .git file,false repo badge	RULE	HONOURED-TESTED	-	git-status
 L:611-scm-dispose-teardown-race	lesson	#611 — teardown must own every async pane lifecycle	Vitest teardown awaits manager dispose	vitest,teardown error,worker RPC	N/A-INFRA	-	-	other
-L:624-file-list-boundary-shortcuts	lesson	#624: Boundary shortcuts must own selection and virtualization together	scrollToEntry after Ctrl+Home/End selection	ctrl+end,offscreen,selection,scroll	RULE	HONOURED-UNTESTED	-	keyboard-focus
+L:624-file-list-boundary-shortcuts	lesson	#624: Boundary shortcuts must own selection and virtualization together	scrollToEntry after Ctrl+Home/End selection	ctrl+end,offscreen,selection,scroll	RULE	HONOURED-TESTED	ui_workspace::ctrl_home_and_end_select_and_reveal_the_edge_entries	keyboard-focus
 L:635-preview-image-pan-compositing	lesson	Preview image pan compositing (#635)	will-change transform on WebKitGTK	laggy pan,compositor,zoomed image	N/A-WEBVIEW	-	-	preview
 L:650-themed-update-notice	lesson	#650 — Keep update notices on shared dialog chrome	update notice used undefined CSS variables	dark theme,light colors,update notice	N/A-WEBVIEW	-	-	updater
 L:651-quick-open-large-directory	lesson	Quick Open in large directories	Bound results; cache walks with watcher invalidation	thousands results,repeat walk,stale cache	RULE	HONOURED-TESTED	-	quick-open
-L:660-linux-recycle-bin-launcher-fallback	lesson	Linux Recycle Bin launcher fallback	Open absolute Trash dir, not trash:/// via gio	open trash,gio,handler rejects	RULE	HONOURED-UNTESTED	-	trash
+L:660-linux-recycle-bin-launcher-fallback	lesson	Linux Recycle Bin launcher fallback	Open absolute Trash dir, not trash:/// via gio	open trash,gio,handler rejects	SHARED-BACKEND	SHARED	-	trash
 L:661-user-report-draft-persistence	lesson	Keep unsent report text outside the dialog	Persist report draft in store	report issue,draft lost,restart	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
 L:664-video-preview-resolution	lesson	664 — Video preview resolution	Preview requests 1024px ffmpeg frame	video thumbnail,128px,blurry preview	RULE	HONOURED-TESTED	-	preview
 L:666-csv-preview-table	lesson	CSV preview tables	Parse CSV records before row limit	quoted newline,csv,corrupt fields	RULE	HONOURED-TESTED	-	preview
@@ -323,7 +323,7 @@ L:732-linux-terminal-paste-webkit-permission	lesson	732 — Linux terminal paste
 L:735-trash-preparation-admission	lesson	Trash admission must reserve its prepared effects	Claim trashinfo/payload names in admission	trash,admission,concurrent copy	SHARED-BACKEND	SHARED	-	trash
 L:736-durable-move-retirement	lesson	#736: Move retirement owns the inverse and both artifact roots	Retire move records after checkpoints	move retirement,undo,partial tree	SHARED-BACKEND	SHARED	-	undo-redo
 L:737-immutable-listing-revisions	lesson	#737: Immutable listings should not acquire per-entry reactive signals	Use $state.raw for listing	reactive proxy,slow filter,large dir	N/A-WEBVIEW	-	-	file-list-views
-L:739-permanent-delete-identity	lesson	#739 — permanent deletion must bind to the selected object	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
+L:739-permanent-delete-identity	lesson	#739 — permanent deletion must bind to the selected object	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	SHARED-BACKEND	SHARED	-	file-ops
 L:740-inverse-trash-admission	lesson	#740: Native history ownership does not exclude filesystem mutations	Prepared admission for trash redo/restore	undo,restore,concurrent mutation	RULE	HONOURED-UNTESTED	-	undo-redo
 L:742-cold-recovery-admission	lesson	Cold recovery admission must retry the authority entry before probing emptiness	Retry gate lookup on concurrent init	admission.lock,entry limit,init race	SHARED-BACKEND	SHARED	-	file-ops
 L:743-dedicated-worker-test-permits	lesson	#743 — dedicated-worker tests stranded a queued future and aborted the suite	Noop waker never repolled; drop panic aborts	SIGABRT,semaphore,test hang	N/A-INFRA	-	-	file-ops
@@ -332,7 +332,7 @@ L:748-listing-transport	lesson	#748 — directory transport can dominate a WebKi
 L:749-inverse-rename-admission	lesson	#749: Rename history needs filesystem admission too	Undo/redo rename shares admission with forward ops	undo, rename, alias, admission	RULE	HONOURED-UNTESTED	-	undo-redo
 L:754-recent-location-downvote	lesson	#754: dismiss Recent rows without discarding their ranking history	Dismiss flag on frecency entry; re-access clears	recent, dismiss, frecency, sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 L:756-scaled-marquee-scroll-geometry	lesson	#756: Scaled marquee selection after virtual scrolling	Marquee hit-test geometry stale after scroll/zoom	marquee, zoom, scroll, wrong selection	RULE	HONOURED-TESTED	-	marquee
-L:757-linux-trash-directory-terminal-handler	lesson	Linux Trash can open a terminal through the directory MIME default (#757)	xdg-open on Trash dir resolves to terminal	trash, xdg-open, terminal, kitty	RULE	HONOURED-UNTESTED	-	trash
+L:757-linux-trash-directory-terminal-handler	lesson	Linux Trash can open a terminal through the directory MIME default (#757)	xdg-open on Trash dir resolves to terminal	trash, xdg-open, terminal, kitty	SHARED-BACKEND	SHARED	-	trash
 L:758-separate-shortcut-settings	lesson	#758: shortcut configuration is its own surface	Dedicated keybinding dialog distinct from Settings	shortcuts, settings, dialog, stacking	RULE	HONOURED-TESTED	-	keybindings
 L:759-custom-chord-recording	lesson	#759: record complete chords and validate their final binding map	Chord publishes after second step; modifiers ignored	chord, recording, modifier, conflict	RULE	HONOURED-TESTED	-	keybindings
 L:760-durable-move-retirement-followups	lesson	#760: A committed decision must not outlive what it can accomplish	Admission budgets for durable move records	move, recovery, discard, budget	SHARED-BACKEND	SHARED	-	undo-redo
@@ -421,7 +421,7 @@ A:003	archive	2026-07-18 fix/local-tests-navigator-platform: Node/Bun now ship a
 A:004	archive	2026-07-18 fix/quickfind-deferred-exact-match: penalties must not apply to exact matches	Exact-name matches exempt from deferred-dir penalty	quick open,exact match,buried,target dir	RULE	HONOURED-UNTESTED	-	quick-open
 A:005	archive	2026-07-17 fix/quickfind-wsl-deep-folders: `wsl.exe -- cmd` runs through the distro user's login shell	wsl.exe -- joins argv into login shell; use --exec	wsl,find,zsh,quick open,deep folders	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 A:006	archive	2026-07-14 fix/windows-scm-diff-preview-pane: per-pane stores need a story for pane-less surfaces	Pane-keyed diff store unreachable from pane-less sidebar SCM	scm,diff,sidebar,preview,empty	RULE	HONOURED-TESTED	-	scm
-A:007	archive	2026-07-14 fix/copy-paste-snappier: never gate an operation's start on its progress-bar prerequisites	Don't gate copy start on estimateSize walk	paste,frozen,progress,big copy	RULE	HONOURED-UNTESTED	-	file-ops
+A:007	archive	2026-07-14 fix/copy-paste-snappier: never gate an operation's start on its progress-bar prerequisites	Don't gate copy start on estimateSize walk	paste,frozen,progress,big copy	SHARED-BACKEND	SHARED	-	file-ops
 A:008	archive	2026-07-13 fix/windows-fullscreen-preview-edges: backdrop-filter creates a fixed-position containing block on 	backdrop-filter makes fixed overlay containing block	fullscreen,preview,clipped,windows	N/A-WEBVIEW	-	-	preview
 A:009	archive	2026-07-13 fix/windows-git-panel-no-changes: never raw-compare pane paths against git2 paths	git2 forward-slash paths vs Windows backslash compare	windows,scm,no changes,path compare	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 A:010	archive	2026-07-27 fix/530 git-graph branch-line jump: "same branch line" has no single source of truth	Branch-line stepping not derivable from {oid,parents}	git graph,ctrl+up,branch line,jump	RULE	HONOURED-TESTED	-	git-graph
@@ -458,8 +458,8 @@ A:040	archive	fix/scm-file-row-expands-to-two-lines-on-hover: Two grid items in 
 A:041	archive	feat/scm-confirmation-for-remove-restore: Same backend, different copy	Discard on untracked rows deletes from disk; confirm copy	discard,untracked,remove,confirm	RULE	HONOURED-TESTED	-	scm
 A:042	archive	test/update-scm-commit-button-test-for-amend-no-edit (#83): Update tests when behaviour changes	Update tests when behaviour changes	e2e,commit button,test update	N/A-INFRA	-	-	other
 A:043	archive	chore/improve-preview-pane-and-progress-dialog-screenshots (#82): Mock parity unlocks UI verification	Mock parity for new backend commands	mock-invoke,unknown command,ignore	N/A-WEBVIEW	-	-	other
-A:044	archive	fix/delete-confirm-reads-cleared-dialog-state (#80): Fire-and-forget needs captured args	Capture dialog state before closing, pass as args	delete,confirm,race,dialog state	RULE	HONOURED-UNTESTED	-	file-ops
-A:045	archive	fix/delete-modal-lingers-move-progress-to-toast: Confirm closes the modal, work runs in background	Close confirm modal first; delete runs in background	delete,modal lingers,trash slow,toast	RULE	HONOURED-UNTESTED	-	file-ops
+A:044	archive	fix/delete-confirm-reads-cleared-dialog-state (#80): Fire-and-forget needs captured args	Capture dialog state before closing, pass as args	delete,confirm,race,dialog state	RULE	HONOURED-TESTED	ui_trash::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about	file-ops
+A:045	archive	fix/delete-modal-lingers-move-progress-to-toast: Confirm closes the modal, work runs in background	Close confirm modal first; delete runs in background	delete,modal lingers,trash slow,toast	RULE	HONOURED-TESTED	ui_trash::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about	file-ops
 A:046	archive	fix/cut-indicator-persists-after-cross-tab-paste: Refresh broadcasts must reach inactive tabs	Refresh broadcasts must reach inactive tabs	cut indicator,paste,tab,stale listing	RULE	HONOURED-UNTESTED	-	watcher-refresh
 A:047	archive	investigate/preview-renders-faster-than-thumbnails (issue #69): Different pipelines, not a bug	Preview vs thumbnail pipelines differ	preview,thumbnail,asset protocol,latency	N/A-WEBVIEW	-	-	preview
 A:048	archive	fix/cached-previews-update-when-file-changes: Bust mtime through both layers	Preview cache key includes mtime/size	preview,stale,edited externally,cache	RULE	HONOURED-UNTESTED	-	preview
@@ -475,7 +475,7 @@ A:057	archive	fix/activity-bar-tests-flake-under-all-view-modes-parallelism: Sco
 A:058	archive	fix/marquee-zoom-hit-test: CSS zoom breaks coordinate math when mixing viewport and container-relative spaces	marquee coords must divide by zoom after subtracting rect	marquee,zoom,offset,selection	RULE	HONOURED-TESTED	-	marquee
 A:059	archive	perf/marquee-selection-remaining-lag: Eliminate remaining marquee selection lag sources	double rAF, rect cache, Svelte Set proxy	marquee,lag,drag select	N/A-WEBVIEW	-	-	marquee
 A:060	archive	perf/marquee-selection-raf-throttle: Coalesce high-frequency pointer events to display refresh rate	rAF coalescing of mousemove into $state	marquee,lag,mousemove	N/A-WEBVIEW	-	-	marquee
-A:061	archive	fix/reenable-native-drag-drop: External drops need Tauri's native handler	OS file drop must not navigate webview	drop file,navigates,full-screen image	RULE	HONOURED-UNTESTED	-	dnd
+A:061	archive	fix/reenable-native-drag-drop: External drops need Tauri's native handler	OS file drop must not navigate webview	drop file,navigates,full-screen image	RULE	HONOURED-TESTED	ui_workspace::files_dropped_from_another_app_are_copied_in	dnd
 A:062	archive	fix/address-bar-hides-nav-buttons: Hide the whole navigation bar, not just the address portion	hidden setting unmounts entire nav bar	address bar,hide,nav buttons	RULE	HONOURED-UNTESTED	-	breadcrumbs-address
 A:063	archive	design/saturate-app-icon-colours: Bump chroma from the rendered PNG, not the SVG	icon asset regeneration workflow	icon,colour,saturation	N/A-INFRA	-	-	other
 A:064	archive	feat/switch-theme-command: Preview vs. commit on the theme store	arrow-key live theme preview, Escape reverts	theme picker,preview,revert	RULE	HONOURED-TESTED	-	themes-zoom
@@ -493,7 +493,7 @@ A:075	archive	fix/test-setup-stub-node25: Node 25 Native localStorage Breaks Tes
 A:076	archive	fix/arrow-select-first-v2: Arrow Select First (v2)	no selection: arrow selects first before directory nav	arrow,no selection,first item,goUp	RULE	HONOURED-TESTED	-	keyboard-focus
 A:077	archive	fix/tab-flash-content: Tab Content Flash on New Tab	seed new tab with source entries	new tab,flash,empty	RULE	HONOURED-TESTED	-	tabs-panes
 A:078	archive	fix/preview-hidden-reactive: Folder Preview Hidden Files Reactivity	preview children filtered at render by showHidden	preview,hidden files,toggle	RULE	HONOURED-TESTED	-	preview
-A:079	archive	fix/disable-slow-click-rename: Remove Slow-Click-to-Rename	rename only via F2/context menu	slow click,rename,accidental	RULE	HONOURED-UNTESTED	-	file-ops
+A:079	archive	fix/disable-slow-click-rename: Remove Slow-Click-to-Rename	rename only via F2/context menu	slow click,rename,accidental	RULE	HONOURED-TESTED	ui_workspace::a_slow_second_click_on_a_selected_row_does_not_rename	file-ops
 A:080	archive	fix/breadcrumb-caret-spacing: Tighter Breadcrumb Carets	CSS padding	breadcrumb,spacing	RULE	HONOURED-TESTED	-	breadcrumbs-address
 A:081	archive	feat/pageup-down-navigation: PageUp/PageDown Navigation	page jump clamped, Shift range	pageup,pagedown,range select	RULE	HONOURED-TESTED	-	keyboard-focus
 A:082	archive	fix/preview-line-limit: Preview Line Limit and Large File Performance	truncate to 200 lines, cap read size	large file,preview lag,truncate	RULE	HONOURED-TESTED	-	preview
@@ -502,10 +502,10 @@ A:084	archive	fix/arrow-select-first: Arrow Key Selects First Item	no-selection 
 A:085	archive	fix/tab-open-flash: Tab Open Flash and Close Animation	CSS animation replay on rerender	tab,animation,flash	N/A-WEBVIEW	-	-	tabs-panes
 A:086	archive	feat/miller-arrow-nav: Miller View Arrow Key Navigation	left/right navigate dirs when miller visible	miller,arrow,left right	RULE	HONOURED-UNTESTED	-	miller-columns
 A:087	archive	feat/tab-open-animation: Tab Opening Animation	CSS max-width keyframes	tab,animation	N/A-WEBVIEW	-	-	tabs-panes
-A:088	archive	fix/new-folder-empty-dir: New Folder in Empty Directory	inline create row must render when listing empty	new folder,empty folder,no input	RULE	HONOURED-UNTESTED	-	file-ops
+A:088	archive	fix/new-folder-empty-dir: New Folder in Empty Directory	inline create row must render when listing empty	new folder,empty folder,no input	RULE	HONOURED-TESTED	ui_workspace::rename_and_create_are_inline_in_every_view_even_in_an_empty_folder	file-ops
 A:089	archive	fix/tiles-delete-lag: Tiles View Delete Lag and Thumbnail Flicker	progressive render limit reset; dialog animation ms	tiles,delete,flicker	N/A-WEBVIEW	-	-	file-list-views
 A:090	archive	feat/text-file-preview: Text File Preview for Shell Scripts and Dotfiles	isTextFile extensionless/dotfile/extra ext sets	dotfile,gitignore,preview,sh	RULE	HONOURED-TESTED	-	preview
-A:091	archive	fix/chord-key-leak: Chord Suffix Keys Leaking to Type-Ahead	type-ahead must skip while chord pending	chord,type-ahead,suffix key	RULE	HONOURED-UNTESTED	-	keyboard-focus
+A:091	archive	fix/chord-key-leak: Chord Suffix Keys Leaking to Type-Ahead	type-ahead must skip while chord pending	chord,type-ahead,suffix key	RULE	HONOURED-TESTED	ui_workspace::a_chord_suffix_never_type_aheads	keyboard-focus
 A:092	archive	fix/light-theme-preview: Preview Pane Light Theme Support	highlight.js global CSS vs scheme	light theme,code unreadable	N/A-WEBVIEW	-	-	preview
 A:093	archive	fix/hyprpaper-fill-mode: Hyprpaper Wallpaper Fit Mode	Set as Wallpaper uses fill	wallpaper,hyprpaper,crop	RULE	FEATURE-NOT-PORTED	-	linux-desktop-integration
 A:094	archive	feat/miller-drag-drop: Miller Columns Drop Targets	drop move default, Ctrl copy, shared handler	drop,miller,copy move	RULE	HONOURED-TESTED	-	miller-columns
@@ -537,7 +537,7 @@ A:119	archive	fix/git-status-display: Git Indicators Not Showing	wire feature in
 A:120	archive	chore/pin-dolt-port: Dolt Port Race Condition	pin dolt.port for bd hooks	beads,dolt,port,hooks	N/A-INFRA	-	-	other
 A:121	archive	chore/add-unit-test-hook: Pre-Commit Unit Tests	run vitest in pre-commit	hook,unit tests,commit	N/A-INFRA	-	-	other
 A:122	archive	fix/undo-window-close: Cross-Window Tab Restore	re-read shared storage before restore; test hygiene	reopen tab,other window,stale,localStorage	RULE	HONOURED-TESTED	ui_windows::closing_a_tab_in_one_window_is_restorable_in_another	multi-window
-A:123	archive	fix/multi-file-drag-drop: Multi-File Drag and Drop	serialize all selected paths in drag payload	drag,multi-select,drop,single file	RULE	HONOURED-UNTESTED	-	dnd
+A:123	archive	fix/multi-file-drag-drop: Multi-File Drag and Drop	serialize all selected paths in drag payload	drag,multi-select,drop,single file	RULE	HONOURED-TESTED	ui_workspace::a_selected_row_drags_the_whole_selection_in_every_view	dnd
 A:124	archive	fix/addressbar-responsive-icons: Responsive Nav Icons	CSS container query hides buttons	narrow,nav buttons,container query	RULE	HONOURED-TESTED	-	breadcrumbs-address
 A:125	archive	fix/terminal-shortcut-garbage + fix/revert-chord-prefix: Alt Chord Shortcuts	revert Ctrl+M to Alt+M; accept compose limitation	alt+m,chord,compose,garbage	N/A-WEBVIEW	-	-	keybindings
 A:126	archive	fix/quickopen-filename-scoring: Filename Match Scoring	filename weight far above path-only match	quick open,ranking,subdirectory,outranks	RULE	HONOURED-TESTED	-	quick-open
@@ -550,8 +550,8 @@ A:132	archive	tauri-explorer-rdra / tauri-explorer-za55: OS Clipboard Integratio
 A:133	archive	tauri-ygaq: Content Search Performance Optimization	reuse Searcher per worker; mmap; NUL quit	content search,slow,mmap,binary	SHARED-BACKEND	SHARED	-	content-search
 A:134	archive	tauri-qbx6: PNG Image Previews Not Working	convert RGBA to RGB before JPEG encode	png,transparency,thumbnail,jpeg	SHARED-BACKEND	SHARED	-	thumbnails
 A:135	archive	tauri-1rzt: Laggy Image Previews	defer thumbnail IPC until near viewport	thumbnails,lag,tiles,offscreen	RULE	HONOURED-UNTESTED	-	thumbnails
-A:136	archive	tauri-qz5t: Copy/Paste Folder with Files Not Working	create target dir, content_only copy for renamed target	copy folder,same dir,Copy name,fails	RULE	HONOURED-UNTESTED	-	file-ops
-A:137	archive	tauri-6yzm / tauri-o5ny: Paste Duplicates 3 Times	single canonical key handler	paste,triple,duplicate,shortcut	RULE	HONOURED-UNTESTED	-	keyboard-focus
+A:136	archive	tauri-qz5t: Copy/Paste Folder with Files Not Working	create target dir, content_only copy for renamed target	copy folder,same dir,Copy name,fails	RULE	HONOURED-TESTED	ui_workspace::a_folder_pasted_beside_itself_is_one_full_copy	file-ops
+A:137	archive	tauri-6yzm / tauri-o5ny: Paste Duplicates 3 Times	single canonical key handler	paste,triple,duplicate,shortcut	RULE	HONOURED-TESTED	ui_workspace::a_folder_pasted_beside_itself_is_one_full_copy	keyboard-focus
 A:138	archive	tauri-n5sr: Tiles View Drag Selection Mismatch	DOM AABB hit test instead of row math	marquee,tiles,selection,grid	RULE	HONOURED-TESTED	-	marquee
 A:139	archive	tauri-phud: Delete Multiple Selected Files	wire batch trash; clean selectedPaths after delete	delete,multi-select,stale selection	RULE	HONOURED-TESTED	-	selection
 A:140	archive	tauri-fadw: Architecture Improvements Epic (10 tasks)	resolver takes availability predicate	shortcut,context,when,same key	RULE	HONOURED-TESTED	-	keybindings
@@ -562,11 +562,11 @@ A:144	archive	tauri-ti0l: File-Based Config Persistence	platform config dir; fil
 A:145	archive	tauri-5hlj / tauri-ksp2: Address Bar "/ >" Prefix and Triangles	replace literal slash with icon	breadcrumb,root,separator	RULE	HONOURED-TESTED	-	breadcrumbs-address
 A:146	archive	tauri-8ytw / tauri-j9aa: Context Menu Not Appearing on Second Click / Missing for Files	rAF re-dispatch after Svelte flush; wire all views	context menu,right click,list,tiles	RULE	HONOURED-UNTESTED	-	file-list-views
 A:147	archive	tauri-jmcg: Symlink Double-Click Opens Terminal Instead of Navigating	stat target, fall back for dangling links	symlink,directory,double click,dangling	SHARED-BACKEND	SHARED	-	listing-backend
-A:148	archive	tauri-gkwz: Can't Drag Folders in Tiles View	wire drag handlers in all views; per-entry target state	drag,tiles,list,highlight all	RULE	HONOURED-UNTESTED	-	dnd
+A:148	archive	tauri-gkwz: Can't Drag Folders in Tiles View	wire drag handlers in all views; per-entry target state	drag,tiles,list,highlight all	RULE	HONOURED-TESTED	ui_workspace::a_selected_row_drags_the_whole_selection_in_every_view	dnd
 A:149	archive	tauri-nweq: Cross-Window Drag Doesn't Refresh Source Window	refresh source pane on drag end	drag,refresh,source,move out	RULE	HONOURED-UNTESTED	-	watcher-refresh
 A:150	archive	tauri-vmpc: Copy/Cut Freezes Window ($effect Infinite Loop)	Svelte effect tracks store reads	freeze,effect,toast,loop	N/A-WEBVIEW	-	-	clipboard
-A:151	archive	Mock `create_directory` Missing Duplicate Check	guard re-entrant commit; mock mirrors backend	new folder,duplicate,enter,blur	RULE	HONOURED-UNTESTED	-	file-ops
-A:152	archive	Enter Key Leaking Through Modal Dialogs to Global Command Handler	global handler skips when modal open	enter,modal,delete dialog,navigate	RULE	HONOURED-UNTESTED	-	keyboard-focus
+A:151	archive	Mock `create_directory` Missing Duplicate Check	guard re-entrant commit; mock mirrors backend	new folder,duplicate,enter,blur	RULE	HONOURED-TESTED	ui_workspace::enter_then_blur_commits_an_inline_edit_once	file-ops
+A:152	archive	Enter Key Leaking Through Modal Dialogs to Global Command Handler	global handler skips when modal open	enter,modal,delete dialog,navigate	RULE	HONOURED-TESTED	ui_workspace::keys_in_a_dialog_never_reach_the_file_commands	keyboard-focus
 A:153	archive	tauri-lgo0: "Unable to access folder" After Deleting a Folder	refresh falls back to parent; await navigation before refresh	deleted folder,current dir,error,parent	RULE	HONOURED-TESTED	-	watcher-refresh
 A:154	archive	tauri-usui: Theme Selector Dropdown Uses Browser-Default Colors	style option elements	select,option,white,dropdown	N/A-WEBVIEW	-	-	themes-zoom
 A:155	archive	WebKitGTK Native Form Controls Ignore CSS Backgrounds on Dark Themes	color-scheme dark, appearance none	select,white,dark theme,webkitgtk	N/A-WEBVIEW	-	-	themes-zoom
@@ -589,7 +589,7 @@ A:171	archive	feat/preview-pane-polish: Preview Pane Visual Polish	CSS tokens ne
 A:172	archive	User Theme `--font-family` Can Break Input Rendering in WebKitGTK	Missing font fallback to monospace hides caret	caret,invisible,font,input	N/A-WEBVIEW	-	-	themes-zoom
 A:173	archive	tauri-explorer-r5yc: Tilde expansion in QuickOpen and address bar	Path-like query bypasses search results; ~ expanded	tilde,home,quick open,enter	RULE	HONOURED-TESTED	-	quick-open
 A:174	archive	tauri-plugin-log `.target()` vs `.targets()` — Stdout Leaks in Release Builds	Default log targets append; stdout leaks in release	log,stdout,release,duplicate	N/A-WEBVIEW	-	-	reports-diagnostics
-A:175	archive	fix/context-menu-close-on-cut-copy: Context menu not closing after Cut/Copy	Handlers forgot to close context menu	context menu,cut,copy,stays open	RULE	HONOURED-UNTESTED	-	file-ops
+A:175	archive	fix/context-menu-close-on-cut-copy: Context menu not closing after Cut/Copy	Handlers forgot to close context menu	context menu,cut,copy,stays open	RULE	HONOURED-TESTED	ui_workspace::the_context_menu_closes_after_cut_and_copy	file-ops
 A:176	archive	2026-06-11 comprehensive review & fix campaign	Overwrite deleted dest first; source==target deleted source	overwrite,copy,data loss,same path	RULE	HONOURED-TESTED	-	file-ops
 A:177	archive	2026-06-12 structural refactors (Modal primitive, store decomposition, search perf)	Debug build opt-level makes deps slow; dead dialogs	slow,debug,search,dead code	N/A-INFRA	-	-	other
 A:178	archive	2026-06-14 Windows compatibility pass (deferred issues + marquee zoom)	CSS zoom coordinate regime splits by webview engine	marquee,zoom,drift,windows	N/A-WEBVIEW	-	-	marquee
@@ -610,11 +610,11 @@ A:192	archive	2026-07-10 fix/tab-hover-fillet (#235): hover highlight fought the
 A:193	archive	2026-07-10 fix/tab-strip-blend (#238): tab strip shade differed from the tabless bar	Nested semi-transparent backgrounds, undefined CSS var	tab strip,shade,transparent	N/A-WEBVIEW	-	-	tabs-panes
 A:194	archive	2026-07-10 fix/fullscreen-preview-pan-zoom-center (#236): fullscreen image off-center; no pan/zoom	100vw overflow under CSS zoom; Svelte batching	fullscreen,off-center,zoom,pan	N/A-WEBVIEW	-	-	preview
 A:195	archive	2026-07-10 fix/marquee-zoom-offset (#241): marquee drifted at zoom AGAIN	Partial migration of zoom converters; Chromium-only tests	marquee,zoom,drift,webkit	N/A-WEBVIEW	-	-	marquee
-A:196	archive	2026-07-10 fix/drag-hover-folder-blink (#242): drop-target highlight blinked during hover	dragleave fires per element not subtree	drag,hover,folder,blink	RULE	HONOURED-UNTESTED	-	dnd
+A:196	archive	2026-07-10 fix/drag-hover-folder-blink (#242): drop-target highlight blinked during hover	dragleave fires per element not subtree	drag,hover,folder,blink	RULE	HONOURED-TESTED	ui_workspace::the_drop_tint_holds_over_a_folder_and_skips_a_no_op_drop	dnd
 A:197	archive	2026-07-10 fix/terminal-shortcut-precedence (#249): app shortcuts died while terminal focused	Hidden textarea swallows global key handler	terminal,shortcut,ctrl,focus	RULE	HONOURED-TESTED	-	terminal
 A:198	archive	2026-07-10 fix/theme-switch-consistency (#251, #164): theme commit reverted itself	Global state mutated in $effect teardown with stale read	theme,revert,two attempts	N/A-WEBVIEW	-	-	themes-zoom
 A:199	archive	2026-07-10 fix/pane-split-hotkeys (#244): Super/Cmd bindings never fired on Linux	WebKitGTK never sets metaKey for Super	super,cmd,hotkey,linux,dead	N/A-WEBVIEW	-	-	keybindings
-A:200	archive	2026-07-10 fix/multi-file-dnd (#253): multi-file drag arrived as one concatenated path	WebKitGTK flattens text/uri-list on in-app drop	drag,multiple files,path not found	RULE	HONOURED-UNTESTED	-	dnd
+A:200	archive	2026-07-10 fix/multi-file-dnd (#253): multi-file drag arrived as one concatenated path	WebKitGTK flattens text/uri-list on in-app drop	drag,multiple files,path not found	RULE	HONOURED-TESTED	ui_workspace::a_selected_row_drags_the_whole_selection_in_every_view	dnd
 A:201	archive	Round: #255–#266 (2026-07-11)	Paint invalidation fails; inline style writes repaint	stale paint,terminal,theme,ghost	N/A-WEBVIEW	-	-	themes-zoom
 A:202	archive	fix/git-graph-refresh-and-remotes (#432): Graph refresh race, F5 ownership, remote checkout	Three uncoordinated reloads; skip-if-loading dropped refresh	graph,pull,stale,refresh,race	RULE	HONOURED-UNTESTED	-	git-graph
 A:203	archive	fix/git-graph-perf (#431): Author scan, coupled status scans, commit-file cache, cursor paging	One git-status-changed triggers several full status scans	git,slow,status scan,duplicate,perf	RULE	HONOURED-TESTED	-	git-graph
@@ -646,9 +646,9 @@ C:d52cb1cd5	commit	fix: user-theme-stylesheet — serve user themes as a stylesh
 C:f60830685	commit	fix: user-theme-lost-on-reinstall — settings writes before settings.json loads no longer overwrite it (#1986) 	early write overwrote file with defaults	settings,reset,defaults,theme lost	RULE	HONOURED-TESTED	-	settings
 C:e3b736a5e	commit	fix: clicking a pane no longer scrolls an overflowing workspace (#1983) (#1984)	activation reveal scrolled workspace on click	click,pane,scroll,jump,reveal	RULE	HONOURED-UNTESTED	-	tabs-panes
 C:b42448e66	commit	fix: every release is GitHub Latest and carries the bridge manifest (#1972) (#1973)	release channel manifest bridging	latest release,updater,bridge,manifest	N/A-INFRA	-	-	updater
-C:9294fd112	commit	fix: inline rename is pane-owned, so other panes never cancel it (#1960) (#1962)	rename session keyed by path across all panes	rename,dual pane,focus stolen,vanishes	RULE	HONOURED-UNTESTED	-	file-ops
+C:9294fd112	commit	fix: inline rename is pane-owned, so other panes never cancel it (#1960) (#1962)	rename session keyed by path across all panes	rename,dual pane,focus stolen,vanishes	RULE	HONOURED-TESTED	ui_file_views::f2_renames_in_the_split_pane_that_asked	file-ops
 C:0fb88710d	commit	fix: a window Modal in a hidden tab never owns input (#1959) (#1961)	hidden-tab dialog counted as open modal	modal,hidden tab,shortcuts dead,Ctrl+T	RULE	HONOURED-TESTED	ui_windows::a_confirmation_stays_in_the_tab_that_asked	keyboard-focus
-C:a7a5bdc13	commit	fix: delete confirmation is pane-owned, so it never opens in a hidden tab (#1956) (#1958)	window-wide flag opened dialog in every mounted pane	delete,no dialog,shortcuts dead,hidden tab	RULE	HONOURED-UNTESTED	-	file-ops
+C:a7a5bdc13	commit	fix: delete confirmation is pane-owned, so it never opens in a hidden tab (#1956) (#1958)	window-wide flag opened dialog in every mounted pane	delete,no dialog,shortcuts dead,hidden tab	RULE	HONOURED-TESTED	ui_windows::a_confirmation_stays_in_the_tab_that_asked	file-ops
 C:46cec8046	commit	fix: let light user themes show the window material (#1953) (#1954)	fallback card alpha in layout CSS	light theme,translucency,opaque,user theme	N/A-WEBVIEW	-	-	themes-zoom
 C:23984b1ea	commit	fix: restore green dev CI after plugin restart queue commits (#1955) (#1957)	direct pushes bypassed CI gates	fmt,clippy,file-size,flake	N/A-INFRA	-	-	other
 C:c24d51989	commit	fix: explain when Windows translucency takes effect (#1950) (#1951)	toast explaining Windows translucency timing	translucency,windows,settings,toast	N/A-WEBVIEW	-	-	themes-zoom
@@ -657,7 +657,7 @@ C:3bda72fdb	commit	fix(website): default to the Windows EXE installer (#1948) (#
 C:2d711c966	commit	fix: square shadow wedges at Floating Islands split-pane corners (#1944) (#1946)	ancestor clip vs rounded box-shadow	shadow,corner,wedge,split pane	N/A-WEBVIEW	-	-	tabs-panes
 C:04e3f64d7	commit	fix: reload a thumbnail when its file's contents change (#1937) (#1938)	thumbnail cache key lacked mtime+length version	thumbnail,stale,edited,cache	RULE	HONOURED-TESTED	-	thumbnails
 C:f8f41aa1b	commit	fix: clicking a fullscreen video pauses it instead of minimizing (#1926) (#1929)	surface click in fullscreen toggles play, not fullscreen	video,fullscreen,click,pause	RULE	HONOURED-TESTED	-	preview
-C:c52d99173	commit	fix: call the trash "Recycle Bin" on Windows (#1919) (#1928)	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-UNTESTED	-	trash
+C:c52d99173	commit	fix: call the trash "Recycle Bin" on Windows (#1919) (#1928)	platform-specific trash label via trashText	Trash,Recycle Bin,label,platform wording	RULE	HONOURED-TESTED	ui_trash::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about	trash
 C:b0664a76d	commit	fix: keep Windows Acrylic/Mica drawn while the window is unfocused (#1903) (#1922)	DWM backdrop needs active NCACTIVATE	mica,acrylic,blur,focus loss	RULE	FEATURE-NOT-PORTED	-	window-chrome
 C:fcc2dd9c4	commit	fix: clear plugin start failures once the package is disabled or removed (#1597) (#1915)	module-level failure map never pruned on disable	plugin alert,stale error,disabled,uninstall	RULE	HONOURED-TESTED	-	plugins
 C:c9248d576	commit	fix: quote PowerShell terminal paths verbatim (#1597) (#1912)	double quotes expand $ and brackets in PowerShell	powershell,cd,dollar,brackets,quoting	RULE	HONOURED-TESTED	-	terminal
@@ -683,7 +683,7 @@ C:8aefcc39b	commit	fix: rename word movement stops at every punctuation characte
 C:4b7f0bc7b	commit	fix: hide custom window controls on macOS (#1756) (#1758)	custom controls duplicated native traffic lights	window controls,duplicate,macOS,titlebar	RULE	HONOURED-TESTED	-	window-chrome
 C:2b6288874	commit	fix: Set as Wallpaper reaches macOS 26 displays and Spaces (#1731) (#1745)	JXA/plist wallpaper rewrite across displays and Spaces	wallpaper,macos,spaces,monitor	RULE	FEATURE-NOT-PORTED	-	macos
 C:16f6b3cb0	commit	fix: keep selection, preview and focus ring continuous across Ctrl+T (#1729) (#1743)	WebKit focus-visible heuristic after key press	focus ring,new tab,wkwebview	RULE	HONOURED-TESTED	-	keyboard-focus
-C:31fa14a9f	commit	fix: window shortcuts from text fields and Option+punctuation on macOS (#1741)	bound window chords pass through editable fields; macOS Option punctuation	ctrl-t,address bar,shortcut,option,macos	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:31fa14a9f	commit	fix: window shortcuts from text fields and Option+punctuation on macOS (#1741)	bound window chords pass through editable fields; macOS Option punctuation	ctrl-t,address bar,shortcut,option,macos	RULE	HONOURED-TESTED	ui_workspace::window_chords_work_from_the_address_and_filter_fields	keyboard-focus
 C:26a1f9307	commit	fix: no macOS autocorrect bubble in text fields (#1726) (#1740)	WKWebView autocorrect attributes on inputs	macos,autocorrect,text field	N/A-WEBVIEW	-	-	macos
 C:493afa49b	commit	fix: keep light-dark() native in release CSS so user themes work (#1728) (#1737)	Lightning CSS minifier polyfilled light-dark()	user theme blank,release build,css	N/A-WEBVIEW	-	-	themes-zoom
 C:b2cbba118	commit	fix: ignore ResizeObserver loop notices in crash handlers (#1725) (#1736)	benign browser error recorded as crash	false crash notice,resizeobserver	N/A-WEBVIEW	-	-	reports-diagnostics
@@ -833,7 +833,7 @@ C:32f831360	commit	fix: stop a reused symlink inode from disowning a new artifac
 C:252ef918a	commit	fix: keep plugin failures with the plugin that caused them (#782) (#783)	Plugin activation isolation and registry ordering	plugin, hang, ordering, storage	RULE	HONOURED-TESTED	-	plugins
 C:5cef5c6a4	commit	fix: replace zsh shim files atomically instead of rebuilding the directory (#779) (#780)	Shared zsh shim dir deleted by concurrent spawns	terminal, zsh, ZDOTDIR, race	SHARED-BACKEND	SHARED	-	terminal
 C:bbf742dc6	commit	fix: keep terminal input in order on its way to the PTY (#709) (#775)	Serialize PTY writes per terminal	swapped characters,pty,typing	SHARED-BACKEND	SHARED	-	terminal
-C:44d53520e	commit	fix: bind permanent deletion to the selected object (#739) (#762)	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	RULE	HONOURED-UNTESTED	-	file-ops
+C:44d53520e	commit	fix: bind permanent deletion to the selected object (#739) (#762)	Capture entry by no-replace rename then verify identity	rename aside,wrong data deleted,race	SHARED-BACKEND	SHARED	-	file-ops
 C:6f8b86fde	commit	fix: share entry admission with native rename inverses (#751)	share entry admission with native rename inverses	undo,rename,admission	RULE	HONOURED-UNTESTED	-	undo-redo
 C:db0bf7ac5	commit	fix: admit exact native Trash Undo and Redo effects (#750)	admit exact native Trash undo and redo effects	trash,undo,redo	RULE	HONOURED-UNTESTED	-	undo-redo
 C:20b1a4787	commit	fix: admission-gate cold recovery initializers (#742)	Retry gate lookup on concurrent init	admission.lock,entry limit,init race	SHARED-BACKEND	SHARED	-	file-ops
@@ -995,7 +995,7 @@ C:4e18cba6c	commit	fix: taller folder silhouette so tile folders match thumbnail
 C:bbca17c4a	commit	fix: terminal repaints on theme switch under WebKitGTK (#261)	WebKitGTK stale paint xterm	terminal,theme,repaint,WebKitGTK	N/A-WEBVIEW	-	-	terminal
 C:1f266798c	commit	fix: git graph context menu opaque + one-click reopen on other commits (#263)	CSS menu background and click handling	graph,context menu,transparent	N/A-WEBVIEW	-	-	git-graph
 C:c2c582d3d	commit	fix: app-bound Ctrl shortcuts win over the shell in the terminal (#260)	terminal key ownership	terminal,Ctrl+P,shortcut,focus	RULE	HONOURED-TESTED	-	terminal
-C:48ea0feac	commit	fix: inline new-folder editor renders inside the virtual list (#257)	inline create row in all views	new folder,inline,hidden,layout	RULE	HONOURED-UNTESTED	-	file-ops
+C:48ea0feac	commit	fix: inline new-folder editor renders inside the virtual list (#257)	inline create row in all views	new folder,inline,hidden,layout	RULE	HONOURED-TESTED	ui_workspace::rename_and_create_are_inline_in_every_view_even_in_an_empty_folder	file-ops
 C:4c20710e3	commit	fix: hairline border traces the active tab's fillet curves (#262)	CSS hairline geometry	tab,hairline,fillet	N/A-WEBVIEW	-	-	window-chrome
 C:8ace34fc8	commit	fix: cache-hit thumbnails paint full-res immediately, no pixelated fade (#259)	img element fade on remount	thumbnail,pixelated,flash	RULE	HONOURED-TESTED	-	thumbnails
 C:4775306ed	commit	fix: recover multi-file drops from WebKitGTK's flattened uri-list (#253)	parse flattened text/uri-list	drop,multi-file,uri-list,WebKitGTK	N/A-WEBVIEW	-	-	dnd
@@ -1006,7 +1006,7 @@ C:01cb5cd86	commit	fix: drive letter renders as a normal breadcrumb after the us
 C:8b8877fc0	commit	fix: active tab and fillets composite opaquely over background-solid (#243)	CSS compositing	tab,transparent,contrast	N/A-WEBVIEW	-	-	window-chrome
 C:c8b067d96	commit	fix: theme commits apply first try; terminal follows the painted theme (#251, #164)	theme picker state/DOM sync	theme,picker,preview,terminal	N/A-WEBVIEW	-	-	themes-zoom
 C:ade07b3ca	commit	fix(security): host-pin open_external_url and randomize AI job temp dirs	URL allowlist and temp dirs	open url,host pin,temp dir,AI	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
-C:1d503adc1	commit	fix: directory-into-itself guard fails closed when canonicalization fails	lexical fallback in dir-into-self check	paste into itself,canonicalize,symlink	RULE	HONOURED-UNTESTED	-	file-ops
+C:1d503adc1	commit	fix: directory-into-itself guard fails closed when canonicalization fails	lexical fallback in dir-into-self check	paste into itself,canonicalize,symlink	SHARED-BACKEND	SHARED	-	file-ops
 C:ba0bcff2b	commit	fix(security): harden ZIP extraction against symlink zip-slip and zip bombs	archive entry path validation	zip,extract,zip-slip,symlink	RULE	FEATURE-NOT-PORTED	-	file-ops
 C:1bc42db42	commit	fix: git status loading flag stays set until all pane fetches settle	pending counter vs boolean	git status,loading,concurrent	RULE	HONOURED-UNTESTED	-	git-status
 C:cdc1655ac	commit	fix: app shortcuts take precedence over the shell while terminal focused (#249)	terminal key ownership	terminal,shortcut,focus	RULE	HONOURED-TESTED	-	terminal
@@ -1112,7 +1112,7 @@ C:b3d087495	commit	fix(quick-open): stop selection jumping to the cursor on resu
 C:09f5cf017	commit	fix(build): align tauri crate (2.11.0) with @tauri-apps/api 2.11	Cargo.lock version bump	tauri version, lockfile, mismatch	N/A-INFRA	-	-	other
 C:8575bd8ad	commit	fix(ui): wrong-pane context menus in dual-pane mode; settings Escape	per-owner context menu; staged Escape in settings	context menu, dual pane, wrong pane, escape	RULE	HONOURED-TESTED	-	keyboard-focus
 C:a185f4ef8	commit	fix(dialogs): listener races, stale guards, lifecycle and a11y fixes	dialog Escape cancels safely; stale guards	conflict dialog, escape, stale, focus	RULE	HONOURED-TESTED	-	file-ops
-C:bd4ada48b	commit	fix(views): double-drop, rename guards, progressive rendering, view parity	drop on folder item must not also fire background drop	double drop, moved twice, folder drop, rename	RULE	HONOURED-UNTESTED	-	dnd
+C:bd4ada48b	commit	fix(views): double-drop, rename guards, progressive rendering, view parity	drop on folder item must not also fire background drop	double drop, moved twice, folder drop, rename	RULE	HONOURED-TESTED	ui_workspace::a_drop_on_a_folder_row_is_handled_once	dnd
 C:9e79cd049	commit	fix(state): navigation/refresh races, leaks, dual-pane bleed, durable writes	per-pane navigation generation guards stale loads	rapid navigation, stale listing, race, wrong folder	RULE	HONOURED-TESTED	-	navigation-history
 C:fc7740af1	commit	fix(domain+api): scoring, parsing, formatting fixes; mock parity; new pure modules	length-safe case folding and positive clamped fuzzy scores	fuzzy score, Turkish i, crash, negative score	RULE	HONOURED-TESTED	-	quick-open
 C:02b181f3f	commit	fix(backend): harden aux modules; enable CSP and trim capabilities	atomic temp+rename config writes	settings corrupt, crash mid-write, atomic write	RULE	HONOURED-UNTESTED	-	settings
@@ -1122,7 +1122,7 @@ C:cf3a23337	commit	fix(backend): transactional file ops, symlink safety, watcher
 C:4820bb9fa	commit	fix: hide MS Office temp files (~$) by default	hidden-name rule includes ~$ prefix	hidden, office temp, ~$, lock files	SHARED-BACKEND	SHARED	-	listing-backend
 C:8b8cb3cd5	commit	fix: details view name overflow + custom word-nav in rename input	filename-aware Ctrl+Arrow word boundaries	rename, ctrl+arrow, word boundary, underscore	RULE	UNCLEAR	-	file-ops
 C:3c79d53b5	commit	fix filename overflow in details view	CSS ellipsis on name column	filename overflow, details, ellipsis	N/A-WEBVIEW	-	-	file-list-views
-C:781670d86	commit	fix: suppress drop-target highlight when dragging to same folder	no highlight if all sources already in target	drop highlight, same folder, no-op	RULE	HONOURED-UNTESTED	-	dnd
+C:781670d86	commit	fix: suppress drop-target highlight when dragging to same folder	no highlight if all sources already in target	drop highlight, same folder, no-op	RULE	HONOURED-TESTED	ui_workspace::the_drop_tint_holds_over_a_folder_and_skips_a_no_op_drop	dnd
 C:de435b529	commit	fix(windows): UNC paths now drag through the plugin	native drag plugin accepts UNC	UNC, drag, plugin, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:bbfb9c5db	commit	fix(windows): bookmark dragover advertises a valid dropEffect	HTML5 dropEffect on dragover	bookmark, dragover, dropEffect	N/A-WEBVIEW	-	-	dnd
 C:00579f8f7	commit	fix(windows): engage native OLE drag and avoid UNC-path panics	vendored drag crate fixes OLE and UNC panic	OLE drag, UNC, panic, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
@@ -1153,7 +1153,7 @@ C:98d3b7c76	commit	fix: improve inactive tab visibility and active tab contrast	
 C:194f4788a	commit	fix: replace plain document icon with lined variant in sidebar	vibrancy island CSS styling	visual,styling,layout	N/A-WEBVIEW	-	-	sidebar-bookmarks
 C:c310146f1	commit	fix: vibrancy island colors derive from theme variables	vibrancy island CSS styling	visual,styling,layout	N/A-WEBVIEW	-	-	window-chrome
 C:c471f0c95	commit	fix: remove rounded corners from explorer pane in non-vibrancy mode	vibrancy island CSS styling	visual,styling,layout	N/A-WEBVIEW	-	-	window-chrome
-C:76ceaea96	commit	fix: PageUp/Down skips file nav when any modifier held, add Ctrl+PgUp/Down bindings	PageUp/Down ignored with modifiers	pageup,ctrl,modifier,navigation	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:76ceaea96	commit	fix: PageUp/Down skips file nav when any modifier held, add Ctrl+PgUp/Down bindings	PageUp/Down ignored with modifiers	pageup,ctrl,modifier,navigation	RULE	HONOURED-TESTED	domain::navigation::tests::modified_page_keys_are_not_file_navigation	keyboard-focus
 C:5ed07621a	commit	fix: uniform border styling across vibrancy islands	vibrancy island CSS styling	visual,styling,layout	N/A-WEBVIEW	-	-	window-chrome
 C:84740187d	commit	fix: polish tab border gap alignment and recalculation	vibrancy island CSS styling	visual,styling,layout	N/A-WEBVIEW	-	-	window-chrome
 C:12627f3c7	commit	fix: miller island needs flex + min-height for scrolling	flex layout	visual,styling,layout	N/A-WEBVIEW	-	-	miller-columns
@@ -1205,9 +1205,9 @@ C:a51964d28	commit	fix: add stopPropagation to SCM commit Enter handler	Enter in
 C:bdfa7052e	commit	fix: overlay X button on sidebar items to prevent hover height change	CSS hover layout shift	visual,coordinates,webview	N/A-WEBVIEW	-	-	sidebar-bookmarks
 C:1c61c2e4b	commit	fix: eliminate rename input layout shift with negative margin	CSS layout shift	visual,coordinates,webview	N/A-WEBVIEW	-	-	file-ops
 C:911505710	commit	fix: prune stale recent folders after delete/rename/move/paste	recent list drops removed paths	recent,stale,deleted,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
-C:48a999321	commit	fix: pass entries to confirmDelete after dialog closes	capture selection before dialog state clears	delete,confirm,dialog,empty	RULE	HONOURED-UNTESTED	-	file-ops
+C:48a999321	commit	fix: pass entries to confirmDelete after dialog closes	capture selection before dialog state clears	delete,confirm,dialog,empty	RULE	HONOURED-TESTED	ui_trash::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about	file-ops
 C:ffc471ed3	commit	fix: SCM row height stays constant on hover	CSS hover layout shift	visual,coordinates,webview	N/A-WEBVIEW	-	-	scm
-C:f47f110a1	commit	fix: dismiss delete modal immediately, move progress to toast	delete dialog closes then toast	delete,modal,progress,toast	RULE	HONOURED-UNTESTED	-	file-ops
+C:f47f110a1	commit	fix: dismiss delete modal immediately, move progress to toast	delete dialog closes then toast	delete,modal,progress,toast	RULE	HONOURED-TESTED	ui_trash::a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about	file-ops
 C:3c3860740	commit	fix: refresh inactive-tab explorers on directory-changed	inactive tabs still watch and refresh	tab,refresh,cut,stale	RULE	HONOURED-UNTESTED	-	tabs-panes
 C:c87163757	commit	fix: invalidate preview cache on mtime/size change	preview reloads when file changes	preview,stale,edit,cache	RULE	HONOURED-TESTED	-	preview
 C:d628da500	commit	fix: lazily prune non-existent recent folders in sidebar	recent list drops missing paths	recent,missing,sidebar,stale	RULE	HONOURED-TESTED	-	sidebar-bookmarks
@@ -1261,7 +1261,7 @@ C:3f0fff297	commit	fix: use native decorations on macOS for titlebar, drag, and 
 C:e52ff06b6	commit	fix: support macOS build (fork breaks WKWebView, platform-gate trash restore)	macOS build config	macos,build,fork,wkwebview	N/A-INFRA	-	-	macos
 C:414713913	commit	fix: mark thumbnail images as non-draggable to prevent native image drag	browser native image drag	thumbnail,image drag	N/A-WEBVIEW	-	-	thumbnails
 C:7d1f1b359	commit	fix: suppress browser drag preview so image drops don't become data URLs	browser drag image	drag preview,data url,image drop	N/A-WEBVIEW	-	-	dnd
-C:ffbe23a46	commit	fix: ArrowLeft goes up even in empty folders in miller+details (#fix/arrow-select-first-v2)	Left handled before empty-list early return	arrow left,empty folder,go up	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:ffbe23a46	commit	fix: ArrowLeft goes up even in empty folders in miller+details (#fix/arrow-select-first-v2)	Left handled before empty-list early return	arrow left,empty folder,go up	RULE	HONOURED-TESTED	ui_workspace::left_leaves_an_empty_folder	keyboard-focus
 C:1c7d65005	commit	fix: ArrowLeft goes up even in empty folders (miller+details)	duplicate of ffbe23a46	arrow left,empty folder	DUP	-	-	keyboard-focus
 C:04b784b31	commit	fix: remove slow-click-to-rename behavior (#fix/disable-slow-click-rename)	delayed rename on click of selected name	slow click,rename,selected name	RULE	HONOURED-UNTESTED	-	selection
 C:d51932385	commit	fix: folder preview reactively filters hidden files (#fix/preview-hidden-reactive)	preview children follow showHidden	preview,hidden files,folder	RULE	HONOURED-TESTED	-	preview
@@ -1282,9 +1282,9 @@ C:2f65e0175	commit	fix: folder preview respects hidden files setting	duplicate o
 C:8b668ff1f	commit	fix: limit preview to 200 lines and skip highlighting large files	duplicate of 8c847ab91	preview,200 lines	DUP	-	-	preview
 C:feef5ea1e	commit	fix: reduce breadcrumb caret spacing for tighter layout	CSS spacing	breadcrumb,spacing	N/A-WEBVIEW	-	-	breadcrumbs-address
 C:479e8c2c7	commit	fix: adapt syntax highlighting colors to light/dark theme (#fix/light-theme-preview)	highlight.js theme switch	syntax highlight,light theme,preview	RULE	FEATURE-NOT-PORTED	-	preview
-C:e925fe206	commit	fix: prevent chord suffix keys from triggering type-ahead navigation (#fix/chord-key-leak)	chord second key leaked into typeahead	chord,type-ahead,leak,keybinding	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:e925fe206	commit	fix: prevent chord suffix keys from triggering type-ahead navigation (#fix/chord-key-leak)	chord second key leaked into typeahead	chord,type-ahead,leak,keybinding	RULE	HONOURED-TESTED	ui_workspace::a_chord_suffix_never_type_aheads	keyboard-focus
 C:f4dd82399	commit	fix: reduce delete modal lag and thumbnail flicker in tiles view (#fix/tiles-delete-lag)	Svelte render cost/CSS	delete modal,lag,tiles	N/A-WEBVIEW	-	-	file-list-views
-C:4d9895cc3	commit	fix: allow new folder creation in empty directories (#fix/new-folder-empty-dir)	empty-state replaced create row	new folder,empty directory	RULE	HONOURED-UNTESTED	-	file-ops
+C:4d9895cc3	commit	fix: allow new folder creation in empty directories (#fix/new-folder-empty-dir)	empty-state replaced create row	new folder,empty directory	RULE	HONOURED-TESTED	ui_workspace::rename_and_create_are_inline_in_every_view_even_in_an_empty_folder	file-ops
 C:255f943a6	commit	fix: adapt syntax highlighting colors to light/dark theme	duplicate of 479e8c2c7	syntax highlight	DUP	-	-	preview
 C:de60f1718	commit	fix: prevent chord suffix keys from triggering type-ahead navigation	duplicate of e925fe206	chord,type-ahead	DUP	-	-	keyboard-focus
 C:9bae960b5	commit	fix: reduce delete modal lag and thumbnail flicker in tiles view	duplicate of f4dd82399	delete modal,lag	N/A-WEBVIEW	-	-	file-list-views
@@ -1300,7 +1300,7 @@ C:bf6f667d0	commit	fix: convert create_directory and rename_entry to async (#fix
 C:f0e25c577	commit	fix: convert create_directory and rename_entry to async	duplicate of bf6f667d0	rename,create,blocking	DUP	-	-	file-ops
 C:341b3320a	commit	fix: invalidate Miller columns cache on filesystem changes (#fix/miller-stale-folders)	stale miller cache	miller,stale,delete,watcher	RULE	HONOURED-TESTED	-	miller-columns
 C:4e1f2f79d	commit	fix: invalidate Miller columns cache on filesystem changes	duplicate of 341b3320a	miller,stale	DUP	-	-	miller-columns
-C:644c8390e	commit	fix: convert blocking Rust commands to async to prevent UI freezes (#fix/blocking-rust-commands)	sync Tauri commands block main thread	freeze,blocking,delete,copy	RULE	HONOURED-UNTESTED	-	file-ops
+C:644c8390e	commit	fix: convert blocking Rust commands to async to prevent UI freezes (#fix/blocking-rust-commands)	sync Tauri commands block main thread	freeze,blocking,delete,copy	RULE	HONOURED-TESTED	ui_trash::a_delete_runs_off_the_ui_thread	file-ops
 C:7259874c7	commit	fix: convert blocking Rust commands to async to prevent UI freezes	duplicate of 644c8390e	freeze,blocking	DUP	-	-	file-ops
 C:fe7338ca4	commit	fix: prevent extractError infinite recursion on non-AppError objects (#fix/extract-error-recursion)	TS IPC error extraction	error,recursion,ipc	N/A-WEBVIEW	-	-	other
 C:1e9ccb1a8	commit	fix: prevent extractError infinite recursion on non-AppError objects	duplicate of fe7338ca4	error,recursion	N/A-WEBVIEW	-	-	other
@@ -1354,7 +1354,7 @@ C:c883e77ee	commit	fix: fix undo-window-close test to use persisted helpers	vite
 C:0f1998e56	commit	fix: use persisted helpers in undo-window-close test	vitest localStorage plumbing	test,localStorage,vitest	N/A-INFRA	-	-	tabs-panes
 C:0746810fc	commit	fix: fix ctrl+shift+t for undoing window closes (#fix/undo-window-close)	closedTabStack stale vs persisted	reopen tab,ctrl+shift+t,stack	RULE	HONOURED-TESTED	-	tabs-panes
 C:af04fc117	commit	fix: refresh closedTabStack from localStorage before restore	stack not reloaded before restore	reopen tab,stack	DUP	-	-	tabs-panes
-C:a2d7f5d3a	commit	fix: fix multi-file drag and drop (#fix/multi-file-drag-drop)	drag moved only the dragged row	multi-select,drag,drop,move	RULE	HONOURED-UNTESTED	-	dnd
+C:a2d7f5d3a	commit	fix: fix multi-file drag and drop (#fix/multi-file-drag-drop)	drag moved only the dragged row	multi-select,drag,drop,move	RULE	HONOURED-TESTED	ui_workspace::a_selected_row_drags_the_whole_selection_in_every_view	dnd
 C:d68859846	commit	fix: support multi-file drag and drop	same as a2d7f5d3a	multi-select,drag,drop	DUP	-	-	dnd
 C:698b1f82b	commit	fix: hide nav icons when address bar space is limited (#fix/addressbar-responsive-icons)	nav buttons crowd the address bar	narrow window,nav icons,overflow	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:ac3f5effd	commit	fix: hide nav icons when address bar space is limited	same as 698b1f82b	narrow window,nav icons	DUP	-	-	breadcrumbs-address
@@ -1370,7 +1370,7 @@ C:53095e456	commit	fix: remove top margin when title bar is disabled (#fix/title
 C:12f0119ca	commit	fix: remove top spacer when window controls are disabled	titlebar spacer div	titlebar,spacer	N/A-WEBVIEW	-	-	window-chrome
 C:4adffee38	commit	fix: reduce spacing in small tiles mode (#fix/small-tiles-spacing)	CSS spacing	tiles,spacing	N/A-WEBVIEW	-	-	file-list-views
 C:f03d2200a	commit	fix: reduce spacing in small tiles mode for denser layout	CSS spacing	tiles,spacing	N/A-WEBVIEW	-	-	file-list-views
-C:909e1528c	commit	fix: close context menu after Cut/Copy actions	menu stayed open after action	context menu,cut,copy,close	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:909e1528c	commit	fix: close context menu after Cut/Copy actions	menu stayed open after action	context menu,cut,copy,close	RULE	HONOURED-TESTED	ui_workspace::the_context_menu_closes_after_cut_and_copy	keyboard-focus
 C:6e1a4cf20	commit	fix: close context menu after Cut/Copy actions	same as 909e1528c	context menu,cut,copy	DUP	-	-	keyboard-focus
 C:e2ed5bb44	commit	fix: resolve correct xdg handler for files by extension, not content	xdg-open sniffs content, .md opens as text/plain	open,xdg-open,markdown,wrong app	RULE	HONOURED-UNTESTED	-	linux-desktop-integration
 C:1b8c576d0	commit	fix: avoid UI flash on refresh when nothing changed	refresh reset loading state	refresh,flash,reload	RULE	HONOURED-UNTESTED	-	watcher-refresh
@@ -1386,7 +1386,7 @@ C:b35e26de7	commit	fix: dev.sh default path nukes caches directly instead of via
 C:444941d3e	commit	fix: sync SvelteKit before dev server start to prevent PostCSS errors	dev script	sveltekit,postcss	N/A-INFRA	-	-	other
 C:2cfaa5671	commit	fix: separate display size from backend genSize in ThumbnailImage	thumbnail size coupling	thumbnail,size	RULE	HONOURED-TESTED	-	thumbnails
 C:13519da66	commit	fix: pass None for quality in thumbnail test calls	test call signature	thumbnail,test	N/A-INFRA	-	-	thumbnails
-C:a3d087e8d	commit	fix: prevent type-ahead from hijacking keystrokes during inline rename	type-ahead ran while rename input focused	type-ahead,rename,keystrokes	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:a3d087e8d	commit	fix: prevent type-ahead from hijacking keystrokes during inline rename	type-ahead ran while rename input focused	type-ahead,rename,keystrokes	RULE	HONOURED-TESTED	ui_workspace::typing_in_the_rename_box_does_not_type_ahead	keyboard-focus
 C:40f13b2bc	commit	fix: use .targets() to actually suppress stdout logging in release	tauri log plugin config	logging,stdout,release	N/A-INFRA	-	-	other
 C:f2bd56ca0	commit	fix(e2e): update preview info test to match actual component	e2e spec	e2e,preview	N/A-INFRA	-	-	preview
 C:6895e29a4	commit	fix: only log to stdout in debug/dev builds	tauri log plugin	logging,stdout	N/A-INFRA	-	-	other
@@ -1405,13 +1405,13 @@ C:92c38331d	commit	fix: add cut/clipboard visual classes to ListView and TilesVi
 C:ddc8714fa	commit	fix: use multiline textarea for tiles view rename input	single-line input truncates tile name	tiles,rename,textarea	N/A-WEBVIEW	-	-	file-list-views
 C:5892db517	commit	fix: separate file and background context menus	one menu for both targets	context menu,background,file	RULE	HONOURED-UNTESTED	-	palette-commands
 C:a39e1aaae	commit	fix: make e2e tests view-mode agnostic	playwright specs	e2e,view mode	N/A-INFRA	-	-	file-list-views
-C:7fb49e5f0	commit	fix: add inline rename to list and tiles views	rename only in Details	rename,list,tiles	RULE	HONOURED-UNTESTED	-	file-ops
+C:7fb49e5f0	commit	fix: add inline rename to list and tiles views	rename only in Details	rename,list,tiles	RULE	HONOURED-TESTED	ui_workspace::rename_and_create_are_inline_in_every_view_even_in_an_empty_folder	file-ops
 C:81351127b	commit	fix: restore missing return in getFileExtensionLabel	TS regression	extension label,return	N/A-WEBVIEW	-	-	file-list-views
 C:28a01319d	commit	fix: handle long extensions and known extensionless files in icon labels	icon text label	extension label,icon	N/A-WEBVIEW	-	-	file-list-views
 C:8ebb0775a	commit	fix: prevent extensionless filenames from overflowing tile icons	CSS overflow	tiles,icon,overflow	N/A-WEBVIEW	-	-	file-list-views
 C:7654edeb3	commit	fix: prevent tile-item text overflow for long filenames	CSS overflow	tiles,overflow,filename	N/A-WEBVIEW	-	-	file-list-views
 C:0b18a53d8	commit	fix: eliminate navigation race when launched from CLI with stale saved state	saved path raced launch cwd	launch cwd,restore,race	RULE	HONOURED-TESTED	-	startup-session
-C:ed8b42f8e	commit	fix: focus selected item after navigation for arrow key support	DOM focus lost after nav	focus,arrow keys,navigation	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:ed8b42f8e	commit	fix: focus selected item after navigation for arrow key support	DOM focus lost after nav	focus,arrow keys,navigation	RULE	HONOURED-TESTED	ui_workspace::arrows_work_right_after_navigating_from_the_address_bar_or_a_crumb	keyboard-focus
 C:de3ac94a2	commit	fix: remove mica overlay and radial gradient due to banding artifacts	CSS gradient banding	mica,gradient,banding	N/A-WEBVIEW	-	-	themes-zoom
 C:2edadeac6	commit	fix: darken Horizon and Rapture theme backgrounds for compositor transparency	theme colours	theme,transparency	N/A-WEBVIEW	-	-	themes-zoom
 C:112119c68	commit	fix: make Horizon theme background closer to Ghostty	theme colour	theme,horizon	N/A-WEBVIEW	-	-	themes-zoom
@@ -1467,7 +1467,7 @@ C:6483db2aa	commit	fix: make directory listing commands async to prevent UI free
 C:af008e067	commit	fix: broadcast file changes on undo/redo for cross-pane refresh (tauri-vz1q)	undo does not refresh other panes	undo,redo,stale pane	RULE	HONOURED-TESTED	-	undo-redo
 C:7880e21fc	commit	fix: cross-window drag-and-drop via localStorage fallback (tauri-5dq0)	cross-window DnD payload	drag,cross window,drop	RULE	HONOURED-TESTED	ui_windows::a_drag_between_windows_moves_and_either_window_undoes_it	multi-window
 C:efcd206ea	commit	fix: implement undo for delete operations (tauri-15y5)	trash undo	undo,delete,restore	RULE	HONOURED-TESTED	-	undo-redo
-C:29091632a	commit	fix: ignore keyboard events from inputs in ExplorerPane handler	list shortcuts steal keys from text inputs	typing,input,shortcut,space	RULE	HONOURED-UNTESTED	-	keyboard-focus
+C:29091632a	commit	fix: ignore keyboard events from inputs in ExplorerPane handler	list shortcuts steal keys from text inputs	typing,input,shortcut,space	RULE	HONOURED-TESTED	ui_workspace::typing_in_the_rename_box_does_not_type_ahead	keyboard-focus
 C:0c4c164f4	commit	fix: path autocomplete trailing slash and dropdown clipping	trailing slash lists directory contents	autocomplete,trailing slash,address bar	RULE	HONOURED-TESTED	-	breadcrumbs-address
 C:5157bea49	commit	fix: show house icon in address bar breadcrumb for home directory	breadcrumb icon	breadcrumb,home icon	N/A-WEBVIEW	-	-	breadcrumbs-address
 C:4422cd756	commit	fix: remove 32px marquee boundary in list/tiles views	marquee start region	marquee,boundary	RULE	HONOURED-UNTESTED	-	marquee
@@ -1496,7 +1496,7 @@ C:efe4dbeff	commit	fix: use correct terminal-specific args for open in terminal	
 C:6949f9ac6	commit	fix: correct context menu position with CSS zoom and viewport clamping	menu clamped inside viewport	context menu,offscreen,clamp	RULE	HONOURED-UNTESTED	-	file-list-views
 C:b7854a5cb	commit	fix: resolve keyboard shortcut conflicts (F5, F6, Ctrl+Tab)	duplicate default shortcuts	shortcut,conflict,F5,Ctrl+Tab	RULE	HONOURED-TESTED	-	keybindings
 C:09a0d924e	commit	fix: Prevent triple paste by stopping event propagation	paste handled by multiple handlers	paste,duplicate,triple	N/A-WEBVIEW	-	-	clipboard
-C:b9765cd60	commit	fix: Use content_only mode for recursive directory copy/move	dir copy into same parent failed	copy folder,same directory,duplicate	RULE	HONOURED-UNTESTED	-	file-ops
+C:b9765cd60	commit	fix: Use content_only mode for recursive directory copy/move	dir copy into same parent failed	copy folder,same directory,duplicate	RULE	HONOURED-TESTED	ui_workspace::a_folder_pasted_beside_itself_is_one_full_copy	file-ops
 C:7dc203254	commit	fix: Use DOM-based hit testing for tiles view marquee selection	marquee hit-test via DOM rects	tiles,marquee,hit test	N/A-WEBVIEW	-	-	marquee
 C:3679e5b23	commit	fix: Enter key for delete dialog, go-up shortcut, thumbnail freeze	Enter confirms delete dialog	enter,delete dialog,confirm	RULE	HONOURED-TESTED	-	keyboard-focus
 C:4888cb5bb	commit	fix: Improve PNG thumbnail reliability with proper format detection	sniff image format not extension	png,thumbnail,format	SHARED-BACKEND	SHARED	-	thumbnails

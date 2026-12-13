@@ -650,9 +650,9 @@ fn tab_out_and_back_keeps_the_selection_in_every_view(cx: &mut TestAppContext) {
                 })
             })
         } else {
-            // The bar's last drawn button (Refresh is not drawn here).
-            with_window(cx, &fx, |w, cx| {
-                (0..4).any(|i| p.read(cx).nav_focus(i).is_focused(w))
+            // The bar's last stop: its last crumb.
+            with_window(cx, &fx, |w, _| {
+                w.within("nav-bar").try_find("control-ring").is_some()
             })
         };
         assert!(before, "{view:?}: for the control before the list");
@@ -2565,7 +2565,7 @@ fn tab_into_the_other_split_pane_makes_it_the_active_one(cx: &mut TestAppContext
             })
         };
         let mut reached = false;
-        for step in 0..24 {
+        for step in 0..60 {
             keys(cx, &fx, "tab");
             for p in [&left, &right] {
                 if in_pane(cx, p) {

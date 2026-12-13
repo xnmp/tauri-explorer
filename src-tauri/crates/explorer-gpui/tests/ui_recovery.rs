@@ -173,3 +173,52 @@ fn the_palette_command_opens_file_recovery(cx: &mut TestAppContext) {
     settle(cx, &fx);
     assert!(!shown(cx, &fx, "file-recovery"));
 }
+
+/// RN-7 (`keyboard-traversal.spec.ts`): the status bar's recovery notice
+/// (`FileRecoveryNotice.svelte`, a `<button>`) is the window's last Tab
+/// stop, drawing its ring; Enter opens File recovery.
+#[gpui_kit::test]
+fn the_recovery_notice_is_a_tab_stop_that_enter_opens(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    cx.simulate_keystrokes(fx.handle, "down");
+    settle(cx, &fx);
+    let ringed = |cx: &mut TestAppContext| {
+        cx.update_window(fx.handle, |_, w, _| {
+            w.within("file-recovery-notice")
+                .try_find("control-ring")
+                .is_some()
+        })
+        .unwrap()
+    };
+    // Backwards from the list: past the title bar's first stop, the
+    // window's order wraps round to the status bar.
+    let mut reached = false;
+    for _ in 0..80 {
+        cx.simulate_keystrokes(fx.handle, "shift-tab");
+        settle(cx, &fx);
+        if ringed(cx) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Shift+Tab reaches the notice, drawing its ring");
+    cx.simulate_keystrokes(fx.handle, "tab");
+    settle(cx, &fx);
+    assert!(
+        cx.update_window(fx.handle, |_, w, _| w.try_find(("tab", 0usize)).is_some())
+            .unwrap()
+            && !ringed(cx),
+        "the notice is the last stop: Tab wraps on"
+    );
+    cx.simulate_keystrokes(fx.handle, "shift-tab");
+    settle(cx, &fx);
+    assert!(ringed(cx));
+    cx.simulate_keystrokes(fx.handle, "enter");
+    settle(cx, &fx);
+    assert!(
+        texts(cx, &fx).iter().any(|t| t == "File recovery"),
+        "Enter opens File recovery"
+    );
+}

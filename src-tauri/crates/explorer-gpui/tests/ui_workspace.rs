@@ -2495,7 +2495,7 @@ fn tab_leaves_the_theme_and_option_pickers(cx: &mut TestAppContext) {
                     && with_window(cx, &fx, move |w, cx| {
                         p.read(cx).holds_focus(w, cx)
                             || ws.read(cx).sidebar_handle().is_focused(w)
-                            || w.try_find("sidebar-focus-ring").is_some()
+                            || w.try_find("control-ring").is_some()
                     })
                 {
                     left = true;
@@ -2549,7 +2549,7 @@ fn tab_reaches_the_sidebar_locations_and_enter_navigates(cx: &mut TestAppContext
     let ringed = |cx: &mut TestAppContext, id: &'static str| {
         cx.update_window(fx.handle, |_, w, _| {
             w.try_find(id)
-                .is_some_and(|_| w.within(id).try_find("sidebar-focus-ring").is_some())
+                .is_some_and(|_| w.within(id).try_find("control-ring").is_some())
         })
         .unwrap()
     };
@@ -2580,7 +2580,7 @@ fn tab_reaches_the_sidebar_locations_and_enter_navigates(cx: &mut TestAppContext
         .unwrap();
     let back_in = with_window(cx, &fx, move |w, _| {
         let id = SharedString::from(last_row);
-        w.within(id).try_find("sidebar-focus-ring").is_some()
+        w.within(id).try_find("control-ring").is_some()
     });
     assert!(back_in, "Shift+Tab walks back into the locations");
     for _ in 0..12 {
@@ -5380,8 +5380,11 @@ fn the_go_back_pill_takes_the_keyboard_as_a_button(cx: &mut TestAppContext) {
     keys(cx, &fx, "shift-tab");
     assert!(ring(cx).is_none(), "Shift+Tab moves on");
     assert!(
-        found(cx, &fx, "nav-focus-ring").is_some(),
-        "to the navigation bar's last button"
+        with_window(cx, &fx, |w, _| w
+            .within("nav-bar")
+            .try_find("control-ring")
+            .is_some()),
+        "to the navigation bar's last stop, its last crumb"
     );
     keys(cx, &fx, "tab");
     assert!(ring(cx).is_some(), "Tab comes back to the pill");
@@ -6951,5 +6954,248 @@ fn returning_to_a_tab_does_not_refade_the_empty_state(cx: &mut TestAppContext) {
     assert_eq!(
         back, whole,
         "tab switch replayed the fade: {back} of {whole}"
+    );
+}
+
+/// The stop holding the keyboard, found by the focus ring it draws: the
+/// ring's element (its id's debug form) and its region, named as
+/// `keyboard-traversal.spec.ts` names them. `None`: no ring shows.
+fn ringed_stop(cx: &mut TestAppContext, fx: &Fixture) -> Option<(String, &'static str)> {
+    use gpui_kit::test::TestQueryExt as _;
+    with_window(cx, fx, |w, _| {
+        let rings: Vec<Vec<String>> = w
+            .elements()
+            .into_iter()
+            .filter(|e| format!("{:?}", e.path().last()).contains("ring"))
+            .map(|e| e.path().iter().map(|id| format!("{id:?}")).collect())
+            .collect();
+        assert!(rings.len() <= 1, "one ring at a time: {rings:?}");
+        let path = rings.into_iter().next()?;
+        let within = |id: &str| path.iter().any(|p| *p == format!("Name({id:?})"));
+        let region = if within("title-bar") {
+            "tabs"
+        } else if within("sidebar-container") {
+            "sidebar"
+        } else if within("nav-bar") {
+            "address-bar"
+        } else if within("details-grid") {
+            "file-list"
+        } else if within("preview-dock") {
+            "preview"
+        } else if within("status-bar") {
+            "status"
+        } else if within("explorer-pane") {
+            "pane"
+        } else {
+            "other"
+        };
+        Some((path[path.len() - 2].clone(), region))
+    })
+}
+
+/// Presses `key` until the stop whose element's id (debug form) is `id`
+/// draws its ring.
+fn tab_to(cx: &mut TestAppContext, fx: &Fixture, key: &str, id: &str) -> bool {
+    for _ in 0..80 {
+        keys(cx, fx, key);
+        if ringed_stop(cx, fx).is_some_and(|(at, _)| at == id) {
+            return true;
+        }
+    }
+    false
+}
+
+/// RN-7 / DV-TAB-1 (`keyboard-traversal.spec.ts`): Tab walks one cycle of
+/// the window in the page's DOM order, every stop drawing its ring: the
+/// title bar's tabs and buttons, the sidebar, the pane (its section stop,
+/// its bar's buttons and breadcrumbs, each Details column's header button
+/// before its separator, the list), then the preview's separator and its
+/// content region; Shift+Tab walks the same cycle back.
+#[gpui_kit::test]
+fn tab_walks_the_windows_regions_in_the_pages_order(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |s| s.settings.show_preview_pane = true);
+    fs::write(fx.root.join("alpha/one.txt"), "one").unwrap();
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root.join("alpha")));
+    let mut cycle: Vec<(String, &'static str)> = Vec::new();
+    for step in 0..120 {
+        keys(cx, &fx, "tab");
+        let stop = ringed_stop(cx, &fx).unwrap_or_else(|| panic!("step {step}: a ring shows"));
+        if cycle.first() == Some(&stop) {
+            break;
+        }
+        cycle.push(stop);
+    }
+    // Shift+Tab: the same stops, backwards (focus is on the first again).
+    let walked = cycle.clone();
+    let mut back = Vec::new();
+    for _ in 1..walked.len() {
+        keys(cx, &fx, "shift-tab");
+        back.push(ringed_stop(cx, &fx).expect("a ring shows"));
+    }
+    let want: Vec<_> = walked[1..].iter().rev().cloned().collect();
+    assert_eq!(back, want, "Shift+Tab walks the cycle back");
+    let start = cycle
+        .iter()
+        .position(|(_, r)| *r == "tabs")
+        .expect("title bar stops");
+    cycle.rotate_left(start);
+    let mut runs: Vec<&str> = cycle.iter().map(|(_, r)| *r).collect();
+    runs.dedup();
+    assert_eq!(
+        runs,
+        [
+            "tabs",
+            "sidebar",
+            "pane",
+            "address-bar",
+            "file-list",
+            "preview"
+        ],
+        "{cycle:?}"
+    );
+    let order = |id: &str| {
+        cycle
+            .iter()
+            .position(|(at, _)| at.contains(id))
+            .unwrap_or_else(|| panic!("{id} is a stop: {cycle:?}"))
+    };
+    assert!(
+        order("\"tab\"") < order(r#"Name("new-tab")"#),
+        "the window tab, then New tab"
+    );
+    assert!(
+        order("\"up\"") < order(r#"Name("crumb-anchor")"#),
+        "the buttons, then the crumbs"
+    );
+    assert!(order("crumb-anchor") < order("crumb-caret"));
+    assert!(order("crumb-caret") < order("crumb-0"));
+    assert!(
+        order("col-Name") < order("resize-0"),
+        "a header, then its separator"
+    );
+    assert!(order("resize-0") < order("col-Date modified"));
+    assert!(order("preview-resize") < order("preview-content"));
+}
+
+/// The new stops press as the page's controls do: Enter on a crumb opens
+/// its folder, on a Details header sorts by it, on a window tab activates
+/// it; Space on New tab (a `<button>`) opens one on its release.
+#[gpui_kit::test]
+fn the_new_stops_take_enter_and_space(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("alpha/one.txt"), "one").unwrap();
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    select(cx, &fx, "a");
+    keys(cx, &fx, "enter");
+    assert!(
+        tab_to(cx, &fx, "shift-tab", r#"Name("crumb-anchor")"#),
+        "Shift+Tab reaches the anchor"
+    );
+    keys(cx, &fx, "enter");
+    assert_eq!(path(cx, &fx), s(&fx.root), "Enter on the anchor opens home");
+    assert!(
+        tab_to(cx, &fx, "tab", r#"Name("col-Name")"#),
+        "Tab reaches the Name header"
+    );
+    let before = names(cx, &fx);
+    keys(cx, &fx, "enter");
+    assert_ne!(
+        names(cx, &fx),
+        before,
+        "Enter sorts by Name, descending now"
+    );
+    assert!(
+        tab_to(cx, &fx, "tab", r#"Name("new-tab")"#),
+        "Tab reaches New tab"
+    );
+    let space = |cx: &mut TestAppContext, down: bool| {
+        let keystroke = gpui_kit::Keystroke::parse("space").unwrap();
+        with_window(cx, &fx, move |w, cx| {
+            w.dispatch_event(
+                if down {
+                    gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                        prefer_character_input: false,
+                    })
+                } else {
+                    gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke })
+                },
+                cx,
+            );
+        });
+        settle(cx, &fx);
+    };
+    space(cx, true);
+    assert_eq!(tab_count(cx, &fx), 1, "Space only arms the button");
+    space(cx, false);
+    assert_eq!(tab_count(cx, &fx), 2, "its release opens a tab");
+    assert!(tab_to(cx, &fx, "shift-tab", r#"Name("new-tab")"#));
+    assert!(
+        tab_to(cx, &fx, "shift-tab", r#"NamedInteger("tab", 0)"#),
+        "back to the first window tab"
+    );
+    keys(cx, &fx, "enter");
+    assert_eq!(
+        fx.ws.read_with(cx, |ws, _| ws.workspace().active_index()),
+        0,
+        "Enter activates it"
+    );
+    // F2 renames a split tab (`handleTabKeydown`, `canRenameTab`).
+    keys(cx, &fx, "ctrl-shift-d");
+    assert!(
+        tab_to(cx, &fx, "shift-tab", r#"NamedInteger("tab", 0)"#),
+        "back to the split tab"
+    );
+    keys(cx, &fx, "f2");
+    assert!(
+        found(cx, &fx, "tab-rename-input").is_some(),
+        "F2 renames it"
+    );
+}
+
+/// RN-7: the filter's input and its clear button (`FilterBar.svelte`, a
+/// `<button>` once there is text) sit between the breadcrumbs and the
+/// Details header in the Tab order; Enter on the clear button closes the
+/// bar.
+#[gpui_kit::test]
+fn tab_walks_the_filter_and_its_clear_button(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "a");
+    assert!(found(cx, &fx, "filter-bar").is_some());
+    keys(cx, &fx, "tab");
+    assert_eq!(
+        ringed_stop(cx, &fx).map(|(at, _)| at),
+        Some(r#"Name("filter-clear")"#.to_string()),
+        "the input, then its clear button"
+    );
+    keys(cx, &fx, "tab");
+    assert_eq!(
+        ringed_stop(cx, &fx).map(|(at, _)| at),
+        Some(r#"Name("col-Name")"#.to_string()),
+        "then the Details header"
+    );
+    keys(cx, &fx, "shift-tab");
+    keys(cx, &fx, "shift-tab");
+    assert_eq!(ringed_stop(cx, &fx), None, "back in the input");
+    keys(cx, &fx, "shift-tab");
+    assert_eq!(
+        ringed_stop(cx, &fx).map(|(at, _)| at),
+        Some(r#"Name("crumb-anchor")"#.to_string()),
+        "the breadcrumbs come before the filter"
+    );
+    assert!(tab_to(cx, &fx, "tab", r#"Name("filter-clear")"#));
+    keys(cx, &fx, "enter");
+    assert!(
+        found(cx, &fx, "filter-bar").is_none(),
+        "Enter closes the bar"
     );
 }

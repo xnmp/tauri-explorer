@@ -17,7 +17,7 @@ use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::model::github::{MergeMethod, PrRequest};
 use explorer_gpui::ui::actions::Run;
 use explorer_gpui::ui::git_pr;
-use gpui_kit::{AppContext as _, TestAppContext};
+use gpui_kit::{AppContext as _, Focusable as _, TestAppContext};
 
 struct Prs {
     fx: Fixture,
@@ -726,4 +726,45 @@ fn base_update_merges_are_muted_from_the_open_prs(cx: &mut TestAppContext) {
         g.read_with(cx, |g, cx| g.row_text_opacity(&base_update, cx)),
         Some(0.5)
     );
+}
+
+/// RN-9: the create dialog opens once the repository's identity is read.
+/// A tab left meanwhile keeps the keyboard, as the dialog belongs to its
+/// pane's tab (`Modal`'s `available()`); when that tab is back, the dialog
+/// takes the keyboard on its Title (`focusOwnedSurface`).
+#[gpui_kit::test]
+fn a_create_dialog_loaded_while_its_tab_is_hidden_leaves_the_keyboard_alone(
+    cx: &mut TestAppContext,
+) {
+    let t = prs(cx, FakeGitHub::with_prs(default_prs()));
+    let fx = &t.fx;
+    let g = graph(cx, fx);
+    right_click(cx, fx, "graph-ref-branch-release");
+    pick_menu_now(cx, fx, "Create pull request\u{2026}");
+    // A new tab before the read ends.
+    keys(cx, fx, "ctrl-t");
+    let title = g
+        .read_with(cx, |g, _| g.pr_dialog_inputs())
+        .expect("the dialog opened in its own tab")
+        .0[0]
+        .clone();
+    let other = fx.ws.read_with(cx, |ws, _| ws.active_pane());
+    let (in_other, on_title) = cx
+        .update_window(fx.handle, |_, w, cx| {
+            (
+                other.read(cx).holds_focus(w, cx),
+                title.read(cx).focus_handle(cx).is_focused(w),
+            )
+        })
+        .unwrap();
+    assert!(!on_title, "the hidden dialog took no keyboard");
+    assert!(in_other, "the shown tab's pane keeps it");
+    run(cx, fx, CommandId::PrevTab);
+    assert!(exists(cx, fx, "graph-pr-dialog"), "back with its tab");
+    let on_title = cx
+        .update_window(fx.handle, |_, w, cx| {
+            title.read(cx).focus_handle(cx).is_focused(w)
+        })
+        .unwrap();
+    assert!(on_title, "the dialog takes the keyboard with its tab");
 }

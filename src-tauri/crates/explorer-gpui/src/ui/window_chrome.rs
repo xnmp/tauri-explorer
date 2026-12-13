@@ -80,14 +80,14 @@ pub fn maximize_label(maximized: bool) -> &'static str {
 
 /// The three buttons, or `None` on macOS (traffic lights) or with the
 /// setting off.
-pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
+pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     if !draws_controls(cx) {
         return None;
     }
     let maximized = window.is_maximized();
     let lt = crate::ui::layout::tokens(window, cx);
     let ctrl_h = lt.tab.tab_height.min(CONTROL_HEIGHT);
-    let button = |control: Control| {
+    let mut button = |control: Control| {
         let glyph = match control {
             Control::Minimize => "win-minimize",
             Control::Maximize if maximized => "win-restore",
@@ -106,7 +106,7 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
             tk.c(|t| t.control_fill_secondary)
         };
         let size = f32::from(tk.px(10.));
-        div()
+        let el = div()
             .id(control.id())
             .test_support()
             .group(control.id())
@@ -131,27 +131,32 @@ pub fn controls(tk: &Tokens, window: &Window, cx: &App) -> Option<AnyElement> {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    match control {
-                        Control::Minimize => window.minimize_window(),
-                        Control::Maximize => window.zoom_window(),
-                        Control::Close => {
-                            crate::ui::app_state::AppState::mark_window_closing(
-                                window.window_handle().window_id().as_u64(),
-                                cx,
-                            );
-                            window.remove_window();
-                        }
-                    }
-                })
             })
             .children(icons::hover_swap(
                 control.id(),
                 icons::glyph(glyph, rest),
                 icons::glyph(glyph, hover),
                 size,
-            ))
+            ));
+        let press: crate::ui::keyed::Press = std::rc::Rc::new(move |window, cx| match control {
+            Control::Minimize => window.minimize_window(),
+            Control::Maximize => window.zoom_window(),
+            Control::Close => {
+                crate::ui::app_state::AppState::mark_window_closing(
+                    window.window_handle().window_id().as_u64(),
+                    cx,
+                );
+                window.remove_window();
+            }
+        });
+        // `.control-btn`s are `<button>`s, Tab stops on every platform.
+        let stop = crate::ui::keyed::Stop {
+            id: control.id().into(),
+            radius: tk.px(8.),
+            keys: crate::ui::keyed::Keys::Button,
+            click: cfg!(target_os = "linux"),
+        };
+        crate::ui::keyed::control(el, stop, press, tk, window, cx)
     };
     Some(
         div()

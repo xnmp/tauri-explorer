@@ -347,6 +347,9 @@ pub struct GitGraphView {
     /// The window whose toasts report an operation that outlives this view
     /// (hidden before it ended), as the WebView's window-level toasts do.
     toast_client: Option<ClientId>,
+    /// The pane showing it: its PR dialog takes the keyboard only while
+    /// that pane's tab is shown (`ui::modal::owner_shown`).
+    owner: Option<AnyWeakEntity>,
     _watch: Option<WatchSlot>,
     /// Redraws the network-operation banner (`ui::git_network`).
     _network: Subscription,
@@ -484,6 +487,7 @@ impl GitGraphView {
             ops: Rc::default(),
             fetching: false,
             toast_client: None,
+            owner: None,
             _watch: None,
             _network: cx.observe_global::<git_network::GitNetwork>(|_, cx| cx.notify()),
             pr: pr::PrPanel::new(root, cx),
@@ -783,9 +787,10 @@ impl GitGraphView {
     }
 
     /// Reports this graph's operation outcomes to window `client` once
-    /// the graph is gone.
-    pub fn with_toast_client(mut self, client: ClientId) -> Self {
+    /// the graph is gone; `owner` is the pane showing it.
+    pub fn with_toast_client(mut self, client: ClientId, owner: AnyWeakEntity) -> Self {
         self.toast_client = Some(client);
+        self.owner = Some(owner);
         self
     }
 

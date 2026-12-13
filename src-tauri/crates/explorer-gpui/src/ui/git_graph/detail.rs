@@ -450,6 +450,16 @@ impl GitGraphView {
             let focused = input.read(cx).focus_handle(cx).is_focused(window);
             let box_h = self.commit_box_height();
             let accent = tk.c(|t| t.accent);
+            // `.commit-box-btn:disabled { opacity: .5 }` fades the button as
+            // one group: each colour half itself over the panel, once.
+            let panel = tk.c(|t| t.background);
+            let fade = move |c: Hsla| {
+                if enabled {
+                    c
+                } else {
+                    panel.blend(c.opacity(0.5))
+                }
+            };
             // `.commit-box`: the meta column's box, 6px apart.
             div()
                 .id("graph-commit-box")
@@ -492,11 +502,12 @@ impl GitGraphView {
                         .bg(tk.c(|t| t.background))
                         .px(tk.px(8. - field::AREA_INSET))
                         .py(tk.px(6.))
-                        .text_size(tk.text_px(DETAIL_TEXT))
                         .child(
                             Textarea::new(&input)
                                 .appearance(false)
                                 .xsmall()
+                                // The kit's size would type 12px.
+                                .text_size(tk.text_px(DETAIL_TEXT))
                                 .line_height(tk.px(BOX_LINE))
                                 .h(tk.px(box_h - 14.)),
                         )
@@ -521,11 +532,10 @@ impl GitGraphView {
                             .py(tk.px(4.))
                             .line_height(tk.px(DETAIL_LINE))
                             .rounded(tk.px(RADIUS_SM))
-                            .bg(accent)
-                            .text_color(white())
+                            .bg(fade(accent))
+                            .text_color(fade(white()))
                             .text_size(tk.text_px(DETAIL_TEXT))
                             .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                            .when(!enabled, |d| d.opacity(0.5))
                             .when(enabled, |d| {
                                 d.cursor_pointer().on_click(cx.listener(
                                     |this, _: &ClickEvent, _, cx| {
@@ -533,7 +543,7 @@ impl GitGraphView {
                                     },
                                 ))
                             })
-                            .child(btn_label)
+                            .child(btn_label.clone().test_text(btn_label))
                             .a11y_disabled(!enabled),
                     ),
                 )
@@ -792,6 +802,7 @@ impl GitGraphView {
         // its full width until it alone overflows (`flex-none` + `max-w-full`).
         // Uses the regular app font (#499), NOT monospace!
         let (dir, name) = split_path(&file.path);
+        let drop = if dir.is_empty() { status_drop(cx) } else { 0. };
         let staged = working_staged.unwrap_or(false);
         let is_open = open_diff.is_some_and(|d| d.path == file.path && d.staged == staged);
         let hover = tk.c(|t| t.hover);
@@ -897,7 +908,7 @@ impl GitGraphView {
                             .test_support()
                             .flex()
                             .flex_1()
-                            .items_center()
+                            .items_start()
                             .gap(tk.px(8.))
                             .py(tk.px(2.))
                             .px(tk.px(4.))
@@ -919,8 +930,14 @@ impl GitGraphView {
                             }))
                             .child(
                                 div()
+                                    .id(SharedString::from(format!(
+                                        "graph-file-status-{}",
+                                        file.path
+                                    )))
+                                    .test_support()
                                     .flex_none()
                                     .w(tk.px(14.))
+                                    .mt(tk.px(drop))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(status_color)
                                     .child(file.status.clone().test_text(file.status.clone())),
@@ -959,6 +976,22 @@ impl GitGraphView {
             .children(diff_block)
             .into_any_element()
     }
+}
+
+/// How far a root file's status letter drops below its name: `.detail-file`
+/// aligns baselines and `.file-path`'s is its first item's, the empty
+/// `.file-dir`, whose baseline (no line box) is synthesized at its bottom
+/// edge, so the letter's baseline sits a whole line down: the letter moves
+/// by the part of its line under the baseline (PIX-3(e)).
+fn status_drop(cx: &App) -> f32 {
+    let ts = cx.text_system();
+    let id = ts.resolve_font(&gpui_kit::font(crate::ui::theme::UI_FONT));
+    let size = px(DETAIL_TEXT);
+    let (ascent, descent) = (
+        f32::from(ts.ascent(id, size)).abs(),
+        f32::from(ts.descent(id, size)).abs(),
+    );
+    (DETAIL_LINE - ascent - descent) / 2. + descent
 }
 
 /// Inline monospace unified diff block (`GitGraphCommitDetail.svelte` `.file-diff`, #221, #499).

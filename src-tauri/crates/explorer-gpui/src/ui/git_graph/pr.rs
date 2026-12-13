@@ -1058,24 +1058,14 @@ impl GitGraphView {
         );
 
         Some(
-            div()
-                .id("graph-pr-detail")
-                .test_support()
-                .relative()
-                .flex_1()
-                .min_w_0()
+            // `.commit-detail-inline.pr-detail-inline` around
+            // `.pr-detail-body` (a 4px column gap, 20px more right padding
+            // clearing the close button).
+            super::detail::inline_card("graph-pr-detail", tk)
                 .flex()
                 .flex_col()
                 .gap(tk.px(4.))
-                .ml(tk.px(12.))
-                .my(tk.px(4.))
-                .p(tk.px(10.))
-                .pr(tk.px(30.))
-                .rounded(tk.px(8.))
-                .border_1()
-                .border_color(tk.c(|t| t.divider))
-                .bg(tk.c(|t| t.card.over(t.background)))
-                .text_size(tk.text_px(12.))
+                .pr(tk.px(14. + 20.))
                 .child(
                     div()
                         .id("graph-pr-detail-close")

@@ -397,3 +397,43 @@ pub fn record_toasts(cx: &mut TestAppContext, fx: &Fixture) -> Toasts {
 pub fn has_toast(toasts: &Toasts, kind: ToastKind, msg: &str) -> bool {
     toasts.borrow().iter().any(|(k, m)| *k == kind && m == msg)
 }
+
+/// `git-graph-detail-layout.spec.ts`'s `expectExpansionAligned`, the
+/// largest error in window pixels: the open expansion `detail` starts at
+/// `expanded`'s row bottom, the next row starts its 6px (zoomed) bottom
+/// margin below it, and every painted row's lanes cell (where its vertex
+/// sits) is centred on the row. `oids` are the rows to look at.
+pub fn expansion_misalignment(
+    cx: &mut TestAppContext,
+    handle: AnyWindowHandle,
+    expanded: &str,
+    detail: &str,
+    oids: &[&str],
+    zoom: f32,
+) -> f32 {
+    let find = |cx: &mut TestAppContext, id: String| {
+        cx.update_window(handle, |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+    };
+    let row_b = find(cx, row(expanded)).expect("expanded row painted");
+    let det = find(cx, detail.to_string()).expect("expansion painted");
+    let mut rows: Vec<(f32, f32)> = Vec::new();
+    let mut worst = 0f32;
+    for oid in oids {
+        let Some(r) = find(cx, row(oid)) else {
+            continue;
+        };
+        let lanes = find(cx, format!("graph-lanes-{oid}")).expect("lanes cell painted");
+        let centre = |b: Bounds<gpui_kit::Pixels>| f32::from(b.origin.y + b.size.height / 2.);
+        worst = worst.max((centre(r) - centre(lanes)).abs());
+        rows.push((f32::from(r.top()), f32::from(r.bottom())));
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let next = rows
+        .iter()
+        .find(|(top, _)| *top > f32::from(row_b.top()) + 1.)
+        .expect("a row below the expansion");
+    worst
+        .max((f32::from(row_b.bottom()) - f32::from(det.top())).abs())
+        .max((f32::from(det.bottom()) + 6. * zoom - next.0).abs())
+}

@@ -332,6 +332,11 @@ pub fn glyph_svg(name: &str) -> Option<&'static str> {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.25"/><path d="M8 11V5M5 8L8 5L11 8" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>"#
         }
         // `ContextMenu.svelte`'s AI sparkle.
+        // `AiColumnDialog.svelte`'s `.header-icon` (20-unit box): a column
+        // with a sparkle.
+        "ai-column" => {
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none"><rect x="2.5" y="3.5" width="15" height="13" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M12 3.5V16.5" stroke="currentColor" stroke-width="1.4"/><path d="M14.75 7.5L15.3 8.7L16.5 9.25L15.3 9.8L14.75 11L14.2 9.8L13 9.25L14.2 8.7Z" fill="currentColor"/></svg>"#
+        }
         "menu-ai" => {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2.5L9.5 5.5L12.5 7L9.5 8.5L8 11.5L6.5 8.5L3.5 7L6.5 5.5L8 2.5Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>"#
         }
@@ -614,6 +619,7 @@ mod glyph_tests {
             "google-drive",
             "tux",
             "menu-ai",
+            "ai-column",
             "menu-trash-restore",
             "menu-trash-delete",
             "menu-trash-open-system",

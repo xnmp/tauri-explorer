@@ -170,32 +170,31 @@ pub fn build_prompt(query: &str, directory: &str, entries: &[Entry], now: &Now) 
     }
 }
 
-/// The first JSON value in `text`: the whole reply, a fenced block, or the
-/// outermost object, then the outermost array, inside prose.
-fn json_candidate(text: &str) -> Option<serde_json::Value> {
+/// The JSON values a reply may hold, in the order both AI replies are read
+/// (`candidates` in `ai-filter.ts` and `ai-column.ts`): the whole reply or
+/// its first fenced block, then the outermost object, then the outermost
+/// array inside prose.
+pub(crate) fn json_candidates(text: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
     let body = fenced(text).unwrap_or(text).trim();
-    if let Ok(v) = serde_json::from_str(body) {
-        return Some(v);
-    }
-    for (open, close) in [('{', '}'), ('[', ']')] {
-        if let (Some(start), Some(end)) = (body.find(open), body.rfind(close)) {
-            if end > start {
-                if let Ok(v) = serde_json::from_str(&body[start..=end]) {
-                    return Some(v);
-                }
-            }
-        }
-    }
-    None
+    let spans = [('{', '}'), ('[', ']')]
+        .into_iter()
+        .filter_map(move |(open, close)| {
+            let (start, end) = (body.find(open)?, body.rfind(close)?);
+            (end > start).then(|| &body[start..=end])
+        });
+    std::iter::once(body)
+        .chain(spans)
+        .filter_map(|source| serde_json::from_str(source).ok())
 }
 
+/// The first ```` ``` ```` block, without a `json` tag (any case).
 fn fenced(text: &str) -> Option<&str> {
     let start = text.find("```")?;
     let rest = &text[start + 3..];
-    let rest = rest
-        .strip_prefix("json")
-        .or_else(|| rest.strip_prefix("JSON"))
-        .unwrap_or(rest);
+    let rest = match rest.get(..4) {
+        Some(tag) if tag.eq_ignore_ascii_case("json") => &rest[4..],
+        _ => rest,
+    };
     let end = rest.find("```")?;
     Some(&rest[..end])
 }
@@ -212,7 +211,7 @@ pub struct Matches {
 /// unique case-insensitive match is accepted; anything else is ignored and
 /// counted. A reply without a names list is an error.
 pub fn parse_response(text: &str, sent: &[String]) -> Result<Matches, String> {
-    let value = json_candidate(text);
+    let value = json_candidates(text).next();
     let list = match &value {
         Some(serde_json::Value::Array(items)) => items,
         Some(serde_json::Value::Object(o)) => match o.get("names") {

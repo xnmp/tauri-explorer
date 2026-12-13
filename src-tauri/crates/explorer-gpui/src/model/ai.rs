@@ -102,6 +102,18 @@ pub struct TextRequest {
     pub expected_revision: Option<u64>,
 }
 
+/// One folder-agent job (`ai_agent_run`, #1884): the configured Claude Code
+/// or Codex CLI starts in `folder` with read-only file tools.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentRequest {
+    pub request_id: String,
+    pub folder: String,
+    pub instructions: String,
+    pub input: String,
+    pub max_output_tokens: u32,
+    pub timeout_ms: u64,
+}
+
 /// A profile check (`ai_connection_check`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
@@ -112,6 +124,12 @@ pub struct Check {
 pub trait TextService: Send + Sync {
     fn describe(&self, owner: OwnerCheck) -> Reply<Described>;
     fn generate(&self, caller: String, owner: OwnerCheck, request: TextRequest) -> Reply<String>;
+    /// Whether a CLI connection can run folder-agent jobs
+    /// (`ai_agent_describe`'s `available`).
+    fn describe_agent(&self, owner: OwnerCheck) -> Reply<bool>;
+    /// Runs one folder-agent job for `caller` ([`agent_caller`]); its reply
+    /// text.
+    fn run_agent(&self, caller: String, owner: OwnerCheck, request: AgentRequest) -> Reply<String>;
     fn cancel(&self, caller: &str, request_id: &str) -> bool;
     fn cancel_caller(&self, caller: &str);
     /// The configuration, credentials reduced to `hasCredential`.
@@ -173,6 +191,34 @@ impl TextService for Platform {
                 r.input,
                 r.max_output_tokens,
                 r.expected_revision,
+            )
+            .await
+            .map(|result| result.text)
+        })
+    }
+
+    fn describe_agent(&self, owner: OwnerCheck) -> Reply<bool> {
+        run(async move {
+            explorer_platform::ai::describe_agent_owned(owner)
+                .await
+                .map(|d| d.available)
+        })
+    }
+
+    fn run_agent(&self, caller: String, owner: OwnerCheck, r: AgentRequest) -> Reply<String> {
+        run(async move {
+            explorer_platform::ai::ai_agent_run(
+                caller,
+                owner,
+                r.request_id,
+                r.folder,
+                r.instructions,
+                r.input,
+                None,
+                r.max_output_tokens,
+                Some(r.timeout_ms),
+                None,
+                None,
             )
             .await
             .map(|result| result.text)
@@ -280,6 +326,12 @@ impl TextService for Refusing {
     fn generate(&self, _: String, _: OwnerCheck, _: TextRequest) -> Reply<String> {
         refused()
     }
+    fn describe_agent(&self, _: OwnerCheck) -> Reply<bool> {
+        Box::pin(async { Ok(false) })
+    }
+    fn run_agent(&self, _: String, _: OwnerCheck, _: AgentRequest) -> Reply<String> {
+        refused()
+    }
     fn cancel(&self, _: &str, _: &str) -> bool {
         false
     }
@@ -326,10 +378,16 @@ impl WindowOwner {
 }
 
 /// The caller identity of a window's core AI features (AI filter, AI
-/// rename, AI organize, AI columns): one per window, as the app's
+/// rename, AI organize): one per window, as the app's
 /// `window_caller(label)`.
 pub fn window_caller(window_id: u64) -> String {
     explorer_platform::ai::window_caller(&format!("gpui-{window_id}"))
+}
+
+/// The caller identity of a window's folder-agent jobs (AI columns): its
+/// own quota and cancellation records, as the app's `agent_caller(label)`.
+pub fn agent_caller(window_id: u64) -> String {
+    explorer_platform::ai::agent_caller(&format!("gpui-{window_id}"))
 }
 
 /// The Language models settings' caller for connection tests.
@@ -363,5 +421,10 @@ mod tests {
     fn window_callers_are_distinct_per_window() {
         assert_ne!(window_caller(1), window_caller(2));
         assert!(window_caller(1).starts_with("window:"));
+        assert_ne!(
+            agent_caller(1),
+            window_caller(1),
+            "agent jobs have their own"
+        );
     }
 }

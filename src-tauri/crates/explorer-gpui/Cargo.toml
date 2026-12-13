@@ -56,7 +56,16 @@ anyhow = "1"
 # (model::platform).
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `preserve_order`: JSON objects keep their key order, which AI Columns'
+# shared answer cache uses for oldest-first eviction (`domain::ai_column`);
+# declared here rather than inherited from the vendored GPUI's features.
+serde_json = { version = "1", features = ["preserve_order"] }
+# Insertion-ordered maps (already in the graph through gpui-pre-collections).
+indexmap = "2"
+# NFC/NFKD for AI Columns' name matching and column keys, as the WebView's
+# `String.normalize` (already in the graph through katex-rs; Unicode-3.0
+# approved with it).
+unicode-normalization = "0.1"
 dirs = "7"
 notify = "8"
 futures = "0.3"

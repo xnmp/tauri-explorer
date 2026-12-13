@@ -104,6 +104,25 @@ impl ColumnVisibility {
     }
 }
 
+/// Whether plugin column `id` shows (`pluginColumnShown`): shown until
+/// the user hides it.
+pub fn plugin_column_shown(
+    visibility: &std::collections::BTreeMap<String, bool>,
+    id: &str,
+) -> bool {
+    visibility.get(id) != Some(&false)
+}
+
+/// `togglePluginColumn`: the visibility with `id` flipped.
+pub fn toggle_plugin_column(
+    visibility: &std::collections::BTreeMap<String, bool>,
+    id: &str,
+) -> std::collections::BTreeMap<String, bool> {
+    let mut next = visibility.clone();
+    next.insert(id.to_string(), !plugin_column_shown(visibility, id));
+    next
+}
+
 /// The widest a Details column grows (`DETAIL_COLUMNS[*].max`).
 pub const COLUMN_MAX_WIDTH: f32 = 4096.0;
 
@@ -131,6 +150,19 @@ mod tests {
         for c in OptionalColumn::ALL {
             assert_eq!(v.shows(c), c != OptionalColumn::Opened, "{c:?}");
         }
+    }
+
+    #[test]
+    fn a_plugin_column_shows_until_hidden() {
+        let none = std::collections::BTreeMap::new();
+        assert!(plugin_column_shown(&none, "p:a"));
+        let hidden = toggle_plugin_column(&none, "p:a");
+        assert!(!plugin_column_shown(&hidden, "p:a"));
+        assert!(plugin_column_shown(&hidden, "p:b"));
+        assert!(plugin_column_shown(
+            &toggle_plugin_column(&hidden, "p:a"),
+            "p:a"
+        ));
     }
 
     #[test]

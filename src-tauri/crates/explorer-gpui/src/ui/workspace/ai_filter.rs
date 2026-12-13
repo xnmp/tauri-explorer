@@ -113,9 +113,9 @@ impl WindowAi {
                 cx.global_mut::<AppState>().ai_owners.remove(&client);
                 if !owner.is_closed() {
                     owner.close();
-                    AppState::get(cx)
-                        .ai
-                        .cancel_caller(&ai::window_caller(client));
+                    let service = AppState::get(cx).ai.clone();
+                    service.cancel_caller(&ai::window_caller(client));
+                    service.cancel_caller(&ai::agent_caller(client));
                 }
             }
         };

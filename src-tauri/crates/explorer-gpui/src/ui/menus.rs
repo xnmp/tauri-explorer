@@ -62,6 +62,12 @@ pub struct ToggleBookmark(pub String);
 #[action(namespace = explorer, no_json)]
 pub struct ToggleColumn(pub OptionalColumn);
 
+/// Shows or hides one plugin Details column (`pluginColumnVisibility`),
+/// for every pane.
+#[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
+#[action(namespace = explorer, no_json)]
+pub struct TogglePluginColumn(pub String);
+
 /// Opens the Open with… chooser for one file (wire path).
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = explorer, no_json)]
@@ -104,6 +110,8 @@ pub enum MenuCommand {
     CopyPath,
     ToggleBookmark(String),
     ToggleColumn(OptionalColumn),
+    /// A plugin column's toggle, by its id.
+    TogglePluginColumn(String),
     OpenWith(String),
     Compress,
     Extract {
@@ -184,6 +192,7 @@ impl MenuCommand {
             MenuCommand::CopyPath => Box::new(CopyPath),
             MenuCommand::ToggleBookmark(p) => Box::new(ToggleBookmark(p.clone())),
             MenuCommand::ToggleColumn(c) => Box::new(ToggleColumn(*c)),
+            MenuCommand::TogglePluginColumn(id) => Box::new(TogglePluginColumn(id.clone())),
             MenuCommand::OpenWith(p) => Box::new(OpenWith(p.clone())),
             MenuCommand::Compress => Box::new(CompressSelection),
             MenuCommand::Extract { here } => Box::new(ExtractArchive(*here)),
@@ -498,18 +507,41 @@ pub fn file_menu_entries(
 }
 
 /// The Details header's column chooser (`DetailsView.svelte`
-/// `.column-menu`): one check item per optional column.
+/// `.column-menu`): one check item per optional column, then one per
+/// offered plugin column `(id, label)`; then, under a separator, the
+/// plugins' actions `(key, label, enabled)` with an empty check column
+/// (#1884).
 pub fn column_menu_entries(
     visibility: &crate::domain::details_columns::ColumnVisibility,
+    plugin_visibility: &std::collections::BTreeMap<String, bool>,
+    plugin_columns: &[(String, String)],
+    actions: &[(String, String, bool)],
 ) -> Vec<MenuEntry<MenuCommand>> {
-    OptionalColumn::ALL
-        .into_iter()
-        .map(|column| {
-            MenuEntry::Item(
-                MenuItem::new(column.label(), MenuCommand::ToggleColumn(column))
-                    .checked(visibility.shows(column)),
-            )
-        })
+    let builtin = OptionalColumn::ALL.into_iter().map(|column| {
+        MenuEntry::Item(
+            MenuItem::new(column.label(), MenuCommand::ToggleColumn(column))
+                .checked(visibility.shows(column)),
+        )
+    });
+    let plugins = plugin_columns.iter().map(|(id, label)| {
+        MenuEntry::Item(
+            MenuItem::new(label.clone(), MenuCommand::TogglePluginColumn(id.clone())).checked(
+                crate::domain::details_columns::plugin_column_shown(plugin_visibility, id),
+            ),
+        )
+    });
+    let separator = (!actions.is_empty()).then_some(MenuEntry::Separator);
+    let actions = actions.iter().map(|(key, label, enabled)| {
+        MenuEntry::Item(
+            MenuItem::new(label.clone(), MenuCommand::Plugin(key.clone()))
+                .checked(false)
+                .disabled(!enabled),
+        )
+    });
+    builtin
+        .chain(plugins)
+        .chain(separator)
+        .chain(actions)
         .collect()
 }
 
@@ -1776,7 +1808,7 @@ mod tests {
     fn the_column_menu_checks_the_shown_columns() {
         use crate::domain::details_columns::{ColumnVisibility, OptionalColumn};
         let visibility = ColumnVisibility::default();
-        let entries = super::column_menu_entries(&visibility);
+        let entries = super::column_menu_entries(&visibility, &Default::default(), &[], &[]);
         assert_eq!(entries.len(), OptionalColumn::ALL.len());
         for (e, column) in entries.iter().zip(OptionalColumn::ALL) {
             let MenuEntry::Item(i) = e else { panic!() };

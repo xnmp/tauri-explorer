@@ -131,6 +131,7 @@ pub enum Overlay {
     Plugins(Entity<crate::ui::plugins_dialog::PluginsView>),
     Jobs(Entity<crate::ui::jobs_panel::JobsView>),
     ImageJob(Entity<crate::ui::image_jobs::ImageJobView>),
+    AiColumn(Entity<crate::ui::ai::columns::AiColumnView>),
     ImageEditor(Entity<crate::ui::image_editor::ImageEditorView>),
 }
 
@@ -149,6 +150,7 @@ impl Overlay {
             Overlay::Plugins(v) => v.clone().into(),
             Overlay::Jobs(v) => v.clone().into(),
             Overlay::ImageJob(v) => v.clone().into(),
+            Overlay::AiColumn(v) => v.clone().into(),
             Overlay::ImageEditor(v) => v.clone().into(),
         }
     }
@@ -2232,6 +2234,11 @@ impl WorkspaceView {
                     on_event(this, ev, w, cx)
                 })
             }
+            Overlay::AiColumn(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
             Overlay::ImageEditor(v) => {
                 cx.subscribe_in(v, window, move |this, v, ev: &DialogEvent, w, cx| {
                     v.update(cx, |v, cx| v.release(w, cx));
@@ -4281,6 +4288,17 @@ impl WorkspaceView {
         let view =
             cx.new(|cx| crate::ui::image_jobs::ImageJobView::new(kind, source, me, window, cx));
         self.set_overlay(Overlay::ImageJob(view), window, cx);
+    }
+
+    /// AI Columns' "Add AI column…" dialog.
+    pub fn open_ai_column(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.new(|cx| crate::ui::ai::columns::AiColumnView::new(window, cx));
+        self.set_overlay(Overlay::AiColumn(view), window, cx);
+    }
+
+    /// Settings, for a feature that needs a language model.
+    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_overlay(OverlayKind::Settings, window, cx);
     }
 
     /// "Crop Image…" for the active pane's one croppable image.

@@ -349,6 +349,7 @@ impl LanguageModelsView {
                         this.conflict = false;
                         this.status = Some(tc::SAVED.into());
                         this.sync_inputs(window, cx);
+                        crate::ui::ai::columns::connection_changed(cx);
                     }
                     Err(e) if e.code == "configuration_changed" || e.code == "conflict" => {
                         this.conflict = true;
@@ -416,6 +417,7 @@ impl LanguageModelsView {
                         this.draft = Some(draft);
                         this.error = None;
                         this.sync_inputs(window, cx);
+                        crate::ui::ai::columns::connection_changed(cx);
                     }
                     Err(e) => this.error = Some(e.message),
                 }

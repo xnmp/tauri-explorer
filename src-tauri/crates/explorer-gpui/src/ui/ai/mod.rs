@@ -1,8 +1,10 @@
 //! The AI built-in plugins (ADR 0033): AI Rename and AI Organize, as
 //! contributions to the shared `AI ›` submenu and the palette, over the
-//! host text service. Their dialog is `suggest`; the Language models
-//! settings are `language_models`.
+//! host text service, and AI Columns (`columns`), over its folder agent.
+//! Their dialog is `suggest`; the Language models settings are
+//! `language_models`.
 
+pub mod columns;
 pub mod language_models;
 pub mod suggest;
 

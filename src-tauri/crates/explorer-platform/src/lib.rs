@@ -64,6 +64,9 @@ pub mod load_diagnostics;
 #[cfg(feature = "native-codecs")]
 pub mod media_duration;
 pub mod media_magic;
+/// Returns large listings' freed heap to the OS (#1416); glibc only.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub mod memory_release;
 pub mod nano_banana;
 pub mod native_deadline;
 pub mod open_history;

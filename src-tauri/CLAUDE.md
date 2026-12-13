@@ -272,6 +272,15 @@ bus, and `tests/portal_lifecycle.rs` still runs the real binary on a private
 bus. `files::file_ops::path_matches_kind`/`check_paths_exist` are the
 platform's too; the app's `check_paths_exist` command forwards.
 
+The large-listing memory release (#1416) moved too (#2168): `memory_release`
+is compiled only for glibc (`all(target_os = "linux", target_env = "gnu")`,
+like the app's call sites). A shell calls `configure_allocator` once at
+startup (fixed mmap/trim thresholds) and `listing_encoded(entries)` after
+each listing; a 10k+ listing queues `malloc_trim(0)` on the platform executor
+now and once more at the next listing. `listing_freed` releases on the
+caller's thread after the app's `files::listing_reaper` frees a deferred
+listing. The app re-exports it at `crate::memory_release`.
+
 ## Crate and test layout
 
 - Rust test modules included with `#[path]` from production modules belong in `src-tauri/test_support/`, not Cargo's auto-discovered `src-tauri/tests/`. Keeping source-included modules under `tests/` makes `cargo clippy --all-targets` compile them again as standalone integration crates, where their `super`/`crate` imports are invalid.

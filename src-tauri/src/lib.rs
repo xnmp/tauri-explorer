@@ -105,7 +105,8 @@ pub fn run_process_supervisor() -> Option<i32> {
 }
 mod load_diagnostics;
 mod media_duration;
-mod memory_release;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) use explorer_platform::memory_release;
 mod nano_banana;
 mod palette;
 pub(crate) use explorer_platform::platform;
@@ -234,6 +235,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
         .unwrap_or(f64::NAN);
 
     // Keep large transient listing buffers from pinning glibc arenas (#1416).
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     memory_release::configure_allocator();
     // Avoid WebKitGTK's DMABuf Wayland protocol errors without giving up
     // composited painting (#1057); see webkit_renderer.

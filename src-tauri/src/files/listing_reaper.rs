@@ -44,8 +44,11 @@ static REAPER: LazyLock<Option<SyncSender<Entries>>> = LazyLock::new(|| {
         .name("listing-reaper".into())
         .spawn(move || {
             for entries in receive {
+                // Returning the freed pages is glibc-only (#1416).
+                #[cfg(all(target_os = "linux", target_env = "gnu"))]
                 let count = entries.len();
                 drop(entries);
+                #[cfg(all(target_os = "linux", target_env = "gnu"))]
                 crate::memory_release::listing_freed(count);
             }
         })

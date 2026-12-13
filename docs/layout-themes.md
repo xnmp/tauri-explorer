@@ -141,6 +141,7 @@ names are internal and change without notice; `data-region` names do not.
 | `app` | The whole window surface | |
 | `titlebar` | Title bar containing the tab strip | Floating Islands: `data-tab-hole="left right"` (the active tab's opening, CSS px) |
 | `tab-strip` | Window tab strip | |
+| `tab-list` | The row holding the tabs, exactly as wide as they are (Soft Cards draws its segmented-control track on it, #2137) | |
 | `tab` | One window tab | `aria-selected="true"` on the active tab |
 | `tab-fillet` | Curves joining the active tab to the content | `data-side="left\|right"` |
 | `tab-key-shadow` | Layouts whose active tab owns the window (Floating Islands, Default, Hairline Ledger): inline SVG under the tab strip holding the strip shade (with the active tab's hole and the shade pockets outside the surface's rounded top corners) and the tab's key shadow | |

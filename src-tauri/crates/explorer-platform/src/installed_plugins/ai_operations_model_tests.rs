@@ -725,6 +725,10 @@ struct Machine {
     broker_incarnations: BTreeMap<String, u64>,
     dirty_writes: BTreeMap<PathBuf, Vec<u8>>,
     custodyless: Vec<CustodylessSpool>,
+    /// Custody-less reservations attempted, refused ones included: a refused
+    /// reservation can keep its ledger row for cleanup, so a retry needs a
+    /// fresh request id, as a real caller's would be.
+    custodyless_attempts: usize,
     raw_slots: [Option<usize>; SLOTS],
     jobs: BTreeMap<String, JobRecord>,
     notices: BTreeMap<String, usize>,
@@ -864,6 +868,7 @@ impl Machine {
             broker_incarnations,
             dirty_writes: BTreeMap::new(),
             custodyless: vec![],
+            custodyless_attempts: 0,
             raw_slots: [None; SLOTS],
             jobs: BTreeMap::new(),
             notices: BTreeMap::new(),
@@ -2193,9 +2198,9 @@ impl Machine {
         let original = image_bytes(200 + slot);
         let request = format!(
             "custodyless-{}-{}",
-            self.incarnation,
-            self.custodyless.len()
+            self.incarnation, self.custodyless_attempts
         );
+        self.custodyless_attempts += 1;
         let handle = match self.store().reserve_host_spool(&owner, &request, 4096) {
             Ok((handle, _)) => handle,
             Err(error) if expected_capacity(&error) || self.sync_failure || self.unlink_failure => {
@@ -5397,6 +5402,22 @@ fn model_live_unknown_waits_for_both_worker_proofs() {
         m.apply(Command::WorkerActive(0, provider, false)).unwrap();
         m.quiesce().unwrap();
     }
+}
+/// Shrunk counterexample from the v0.39.0 dev-push CI run: a host-spool
+/// reservation refused under a directory-sync fault must not leave the ledger
+/// refusing the next reservation once the fault clears.
+#[test]
+fn model_custodyless_reserve_recovers_after_sync_fault() {
+    let mut m = Machine::durable();
+    for command in [
+        Command::DirectorySyncFailure(true),
+        Command::CustodylessReserve(0),
+        Command::DirectorySyncFailure(false),
+        Command::CustodylessReserve(0),
+    ] {
+        m.apply(command).unwrap();
+    }
+    m.quiesce().unwrap();
 }
 #[test]
 #[ignore = "deep property exploration; run explicitly for service/lifecycle changes"]

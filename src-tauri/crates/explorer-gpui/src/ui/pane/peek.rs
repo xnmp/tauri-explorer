@@ -630,7 +630,7 @@ impl PaneView {
             .aria_label(message.clone())
             .relative()
             .w_full()
-            .h(tk.px(self.state.row_metrics.details_row))
+            .h_full()
             .flex()
             .items_center()
             .pl(tk.px(pad))

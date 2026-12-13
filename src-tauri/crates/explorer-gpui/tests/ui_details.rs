@@ -783,6 +783,42 @@ fn the_first_row_starts_on_the_headers_bottom_edge(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-3(a): WebKit places the 32px rows at 44.8px steps at 140%, each
+/// edge snapped where it falls; a rounded 45px row height drifted 3px by
+/// row 18 (`main-details`), and the 19-row fixture overflowed by it.
+#[gpui_kit::test]
+fn rows_step_their_fractional_pitch_at_140_percent(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |s| s.zoom_level = 140.);
+    let names: Vec<String> = ["docs", "clip.mp4", "notes.txt", "photo.png"]
+        .into_iter()
+        .map(String::from)
+        .chain((0..10).map(|i| format!("z{i:03}.txt")))
+        .collect();
+    let first = find(cx, &fx, entry(&fx, &names[0])).expect("the first row");
+    for (k, name) in names.iter().enumerate() {
+        let row = find(cx, &fx, entry(&fx, name)).expect("a row in view");
+        let want = (k as f32 * 44.8).round();
+        let top = f32::from(row.top() - first.top());
+        assert!(
+            (top - want).abs() <= 0.5,
+            "row {k} ({name}) {top}px below the first, WebKit's {want}"
+        );
+        let bottom = ((k + 1) as f32 * 44.8).round();
+        assert!(
+            (f32::from(row.bottom() - first.top()) - bottom).abs() <= 0.5,
+            "row {k} ends where the next starts: {row:?}"
+        );
+    }
+    let pane = cx.update(|cx| fx.ws.read(cx).active_pane());
+    cx.update_window(fx.handle, |_, w, cx| {
+        common::layout::assert_clean(
+            &common::layout::pane_surface(w, pane.read(cx), cx),
+            "Details pitched at 140%",
+        )
+    })
+    .unwrap();
+}
+
 /// Polish #35: with the grid wider than the pane, the horizontal bar takes
 /// its own gutter, so the last row, scrolled fully into view, ends above
 /// the bar instead of half under it, at each zoom.

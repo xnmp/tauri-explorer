@@ -4504,10 +4504,11 @@ impl PaneView {
                 };
                 let row = self
                     .row_shell(pos, &texts, selected, &tk, cx)
-                    // `.file-item`: the whole list width, `row_h` (32px, 28px
-                    // Ledger, 22px Compact, 58px with row thumbnails).
+                    // `.file-item`: the whole list width, the list's pitched
+                    // `row_h` (32px, 28px Ledger, 22px Compact, 58px with row
+                    // thumbnails).
                     .w_full()
-                    .h(tk.px(row_h))
+                    .h_full()
                     .flex()
                     .items_center()
                     .pl(tk.px(DETAILS_INSET))
@@ -4582,7 +4583,7 @@ impl PaneView {
                     // The inset gutter resolves like the row it frames under
                     // a drag (`spring-rows.ts`' Details row wrapper).
                     let target = self.gutter_drop_target(pos, cx);
-                    let wrapper = div().w_full().px(tk.px(row_inset)).child(row);
+                    let wrapper = div().size_full().px(tk.px(row_inset)).child(row);
                     self.spring_gutter(wrapper, texts.path.clone(), target, cx)
                         .into_any_element()
                 } else {
@@ -4760,7 +4761,7 @@ impl PaneView {
             .map_or(13.0, |lt| lt.row_style.details_font_size);
         let cell = self.create_cell(peek::CaretGeometry::DETAILS, false, tk, cx);
         self.create_shell(tk)
-            .h(tk.px(self.state.row_metrics.details_row))
+            .h_full()
             .pl(tk.px(DETAILS_INSET))
             .pr(tk.px(DETAILS_INSET))
             .child(
@@ -5226,13 +5227,21 @@ impl PaneView {
                                 // grid's horizontal scroller; unrestricted,
                                 // GPUI turns it into a vertical scroll of
                                 // the rows.
-                                axis_locked(uniform_list(
-                                    "details-rows",
-                                    count,
-                                    cx.processor(|this, range, window, cx| {
-                                        this.render_details_rows(range, window, cx)
-                                    }),
-                                ))
+                                // Rows on WebKit's fractional pitch, each on
+                                // its snapped edges (44.8px at 140%, PIX-3(a)).
+                                axis_locked(
+                                    uniform_list(
+                                        "details-rows",
+                                        count,
+                                        cx.processor(|this, range, window, cx| {
+                                            this.render_details_rows(range, window, cx)
+                                        }),
+                                    )
+                                    .item_pitch(
+                                        px(0.),
+                                        px(self.state.row_metrics.details_row * tk.scale),
+                                    ),
+                                )
                                 .track_scroll(&self.rows_scroll)
                                 .size_full(),
                             ),

@@ -4596,7 +4596,8 @@ fn an_svg_render_past_its_deadline_is_killed_and_retried_on_return(cx: &mut Test
 }
 
 /// A PNG, BMP or WebP too large to decode whole here (its RGBA frame past
-/// the budget) whose own decode fits the platform's limits draws the
+/// the budget) that the platform can reduce (a non-interlaced PNG of any
+/// colour type, or a decode in its own colour type within its limits) draws the
 /// platform's display-sized rendition, docked and fullscreen, as the
 /// WebView previews it: never "Cannot preview image" (USER-4b).
 #[gpui_kit::test]
@@ -4618,11 +4619,20 @@ fn a_picture_too_large_to_decode_whole_draws_its_rendition(cx: &mut TestAppConte
             row[..w as usize / 2].fill(10);
         }
         grey.save(fx.root.join("wall.bmp")).unwrap();
+        drop(grey);
+        // Its RGBA decode passes the budget too: the platform reads its
+        // rows one band at a time (#2142).
+        let mut rgba = image::RgbaImage::from_pixel(w, h, image::Rgba([250, 250, 250, 255]));
+        for row in rgba.chunks_mut(w as usize * 4) {
+            row[..w as usize / 2 * 4].fill(10);
+        }
+        rgba.save(fx.root.join("veil.png")).unwrap();
     }
     refresh(cx, &fx);
     show_preview(cx, &fx);
     for (prefix, name) in [
         ("vas", "vast.png"),
+        ("vei", "veil.png"),
         ("wal", "wall.bmp"),
         ("wav", "wave.webp"),
     ] {

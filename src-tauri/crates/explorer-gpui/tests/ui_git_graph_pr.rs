@@ -31,6 +31,11 @@ struct Prs {
 /// `main` (checked out) with `release` beside it, `hotfix` (PR #15) and
 /// `feature` (PR #7) off `init`; GitHub is `fake`.
 fn prs(cx: &mut TestAppContext, fake: FakeGitHub) -> Prs {
+    prs_sized(cx, fake, (1400., 900.))
+}
+
+/// [`prs`] in a `size` window.
+fn prs_sized(cx: &mut TestAppContext, fake: FakeGitHub, size: (f32, f32)) -> Prs {
     let (dir, root, _other) = repo_with_origin();
     git(&root, &["branch", "-q", "release"]);
     git(&root, &["switch", "-q", "-c", "hotfix", "HEAD~1"]);
@@ -46,7 +51,7 @@ fn prs(cx: &mut TestAppContext, fake: FakeGitHub) -> Prs {
     git(&root, &["switch", "-q", "main"]);
     let head = rev(&root, "HEAD");
     let github = fake.clone();
-    let fx = open_with(cx, dir, root, move |s| s.github = Arc::new(github));
+    let fx = open_sized_with(cx, dir, root, size, move |s| s.github = Arc::new(github));
     show_graph(cx, &fx);
     Prs {
         fx,
@@ -674,6 +679,32 @@ fn opening_a_commit_closes_the_pr_dropdown_and_vice_versa(cx: &mut TestAppContex
     assert!(d.origin.y >= r.origin.y + r.size.height);
     assert!(d.origin.x > r.origin.x);
     assert!(d.origin.x + d.size.width <= r.origin.x + r.size.width + gpui_kit::px(1.));
+}
+
+/// `git-graph-detail-layout.spec.ts`: the PR dropdown in a narrow 150%
+/// window sits flush under its row like the commit details, the next row
+/// 6px below it, every vertex on its row (RN-5).
+#[gpui_kit::test]
+fn the_pr_dropdown_keeps_rows_and_vertices_aligned_in_a_narrow_zoomed_graph(
+    cx: &mut TestAppContext,
+) {
+    let t = prs_sized(cx, FakeGitHub::with_prs(default_prs()), (900., 720.));
+    let fx = &t.fx;
+    cx.update(|cx| {
+        explorer_gpui::ui::app_state::AppState::update_settings(cx, |s| s.zoom_level = 150.)
+    });
+    settle(cx, fx);
+    click(cx, fx, &badge(&t.feature, 7));
+    assert!(exists(cx, fx, "graph-pr-detail"));
+    let init = rev(&t.fx.root, "main~1");
+    let oids = [
+        t.head.as_str(),
+        t.hotfix.as_str(),
+        t.feature.as_str(),
+        init.as_str(),
+    ];
+    let off = expansion_misalignment(cx, fx.handle, &t.feature, "graph-pr-detail", &oids, 1.5);
+    assert!(off <= 1., "PR dropdown misaligned by {off}px");
 }
 
 #[gpui_kit::test]

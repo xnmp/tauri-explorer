@@ -51,6 +51,37 @@ impl Render for CommitGrip {
     }
 }
 
+/// `.commit-detail-inline`, the box of either inline expansion (commit
+/// details and the PR dropdown) right of the lanes: the window background
+/// in a divider border, `--radius-sm`, 10px 14px padding, 12px right and
+/// 6px bottom margins (the next row starts below them), body text and a
+/// soft drop shadow.
+pub(super) fn inline_card(id: &'static str, tk: &Tokens) -> base::ObservedElement<Stateful<Div>> {
+    div()
+        .id(id)
+        .test_support()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .px(tk.px(14.))
+        .py(tk.px(10.))
+        .mr(tk.px(12.))
+        .mb(tk.px(6.))
+        .rounded(tk.px(RADIUS_SM))
+        .border_1()
+        .border_color(tk.c(|t| t.divider))
+        .bg(tk.c(|t| t.background))
+        .shadow(vec![BoxShadow {
+            color: hsla(0., 0., 0., 0.15),
+            offset: point(px(0.), tk.px(4.)),
+            blur_radius: tk.px(16.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .text_size(tk.text_px(DETAIL_TEXT))
+        .line_height(tk.px(DETAIL_LINE))
+}
+
 impl GitGraphView {
     /// Ensures the uncommitted-changes inline commit textarea exists.
     pub(super) fn ensure_commit_input(
@@ -685,37 +716,13 @@ impl GitGraphView {
             }
         };
 
-        // `.commit-detail-inline`: the window background in a divider
-        // border, `--radius-sm`, 10px 14px padding, 12px right and 6px
-        // bottom margins, body text, a soft drop shadow, and the close (x)
-        // at 8px from the top and 10px from the right (`.detail-close`).
+        // The close (x) at 8px from the top and 10px from the right
+        // (`.detail-close`).
         Some(
-            div()
-                .id("graph-detail")
-                .test_support()
-                .relative()
-                .flex_1()
-                .min_w_0()
+            inline_card("graph-detail", tk)
                 .flex()
                 .items_start()
                 .gap(tk.px(18.))
-                .px(tk.px(14.))
-                .py(tk.px(10.))
-                .mr(tk.px(12.))
-                .mb(tk.px(6.))
-                .rounded(tk.px(RADIUS_SM))
-                .border_1()
-                .border_color(tk.c(|t| t.divider))
-                .bg(tk.c(|t| t.background))
-                .shadow(vec![BoxShadow {
-                    color: hsla(0., 0., 0., 0.15),
-                    offset: point(px(0.), tk.px(4.)),
-                    blur_radius: tk.px(16.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-                .text_size(tk.text_px(DETAIL_TEXT))
-                .line_height(tk.px(DETAIL_LINE))
                 .child(left_col)
                 .child(div().flex_1().min_w_0().child(files_col))
                 .child(

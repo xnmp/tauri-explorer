@@ -162,6 +162,9 @@ pub const PANEL_RISE_BY: f32 = 20.;
 /// `FilterBar.svelte`'s `filterIn`: a 150ms fade.
 pub const FILTER_FADE: Duration = Duration::from_millis(150);
 
+/// `ThumbnailImage.svelte`'s `.thumbnail-full` fade: `opacity 150ms ease`.
+pub const THUMBNAIL_FADE: Duration = Duration::from_millis(150);
+
 /// Fades `el` in over `duration`.
 pub fn fade_in<E: Styled + IntoElement + 'static>(
     el: E,
@@ -171,19 +174,23 @@ pub fn fade_in<E: Styled + IntoElement + 'static>(
     enter(el, id, duration, |el, t| el.opacity(t))
 }
 
-/// [`fade_in`] for a state that has been shown `elapsed` already: drawn
-/// anew after its fade (a tab shown again), it is whole at once.
+/// A fade in over `duration` on `easing` for a state that has been shown
+/// `elapsed` already: drawn anew after its fade (a tab shown again), it
+/// is whole at once.
 pub fn fade_in_after<E: Styled + IntoElement + 'static>(
     el: E,
     id: impl Into<ElementId>,
     duration: Duration,
     elapsed: Duration,
+    easing: impl Fn(f32) -> f32 + 'static,
 ) -> AnyElement {
     if elapsed >= duration {
-        el.into_any_element()
-    } else {
-        fade_in(el, id, duration).into_any_element()
+        return el.into_any_element();
     }
+    el.with_animation(id, Animation::new(duration).with_easing(easing), |el, t| {
+        el.opacity(t)
+    })
+    .into_any_element()
 }
 
 /// A repeating keyframe pulse on opacity: `rest` at 0% and 100%, `peak` at
@@ -236,10 +243,24 @@ pub fn transition<E: IntoElement + 'static>(
     on: bool,
     animate: impl FnOnce(E, f32) -> E + 'static,
 ) -> SpringAnimationElement<E> {
+    transition_from(el, id, on, on, animate)
+}
+
+/// [`transition`] for an element first drawn in state `from`, which its
+/// state stood in before it was drawn (a pane that was lit before its
+/// split put a frame around it): it moves to `on` at once.
+pub fn transition_from<E: IntoElement + 'static>(
+    el: E,
+    id: impl Into<ElementId>,
+    on: bool,
+    from: bool,
+    animate: impl FnOnce(E, f32) -> E + 'static,
+) -> SpringAnimationElement<E> {
     el.with_spring(
         id,
         SpringAnimation::new(TRANSITION_FAST)
             .to(on)
+            .from(from)
             .with_epsilon(0.01),
         move |el, phase| animate(el, phase.0.clamp(0., 1.)),
     )

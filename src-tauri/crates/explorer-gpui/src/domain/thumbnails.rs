@@ -209,8 +209,12 @@ impl Default for TileLayout {
 
 /// Decoded thumbnails kept (the platform's own LRU holds 512 data URIs).
 pub const CAPACITY: usize = 512;
-/// Loads in flight at once; more wait in the queue.
+/// Full (and turned) loads in flight at once; more wait in the queue.
 pub const CONCURRENT_LOADS: usize = 4;
+/// Micro loads in flight at once, a pool of their own
+/// (`thumbnail-loads.ts`: micro 8, full 4), so a cold folder's full loads
+/// do not wait behind its micros, nor its micros behind full loads.
+pub const CONCURRENT_MICRO_LOADS: usize = 8;
 /// Queued loads kept. The newest requests (tiles drawn last) win: a fast
 /// scroll through a big folder must not queue a load for every tile it
 /// passed (`thumbnail-loads.ts` drops work for tiles that left the view).
@@ -225,6 +229,31 @@ pub struct ThumbKey {
     /// size: an edit changes the key, even within one second (#2046).
     pub version: (Option<i64>, u32, u64),
     pub size: TileSize,
+    pub form: ThumbForm,
+}
+
+/// Which bitmap of the file a key loads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ThumbForm {
+    /// The thumbnail at the tier's size.
+    #[default]
+    Full,
+    /// `ThumbnailImage.svelte`'s micro thumbnail: 16px, drawn pixelated
+    /// while the full one loads, its load warming the full one's cache.
+    Micro,
+    /// A folder preview's back photo, drawn turned
+    /// (`domain::folder_preview::Tilt`).
+    Tilted(crate::domain::folder_preview::Tilt),
+}
+
+impl ThumbKey {
+    /// The same file's micro thumbnail.
+    pub fn micro(&self) -> Self {
+        Self {
+            form: ThumbForm::Micro,
+            ..self.clone()
+        }
+    }
 }
 
 /// Image extensions the backend makes thumbnails for (its
@@ -298,7 +327,8 @@ pub struct ThumbCache<T, V = ()> {
     order: VecDeque<(ThumbKey, Instant)>,
     /// Waiting loads, newest last.
     queue: VecDeque<ThumbKey>,
-    loading: usize,
+    /// In flight, full loads and micro loads ([`ThumbCache::pool`]).
+    loading: [usize; 2],
     /// Viewers of queued and loading keys only: a key that leaves the queue
     /// unloaded, fails or lands takes its waiters with it.
     waiters: HashMap<ThumbKey, HashSet<V>>,
@@ -310,7 +340,7 @@ impl<T: Clone, V> Default for ThumbCache<T, V> {
             slots: HashMap::new(),
             order: VecDeque::new(),
             queue: VecDeque::new(),
-            loading: 0,
+            loading: [0; 2],
             waiters: HashMap::new(),
         }
     }
@@ -351,16 +381,28 @@ impl<T: Clone, V: Eq + Hash> ThumbCache<T, V> {
         None
     }
 
-    /// The next loads to start, newest request first, up to the limit.
+    /// `key`'s pool and its limit: micro loads, or the rest.
+    fn pool(key: &ThumbKey) -> (usize, usize) {
+        match key.form {
+            ThumbForm::Micro => (1, CONCURRENT_MICRO_LOADS),
+            _ => (0, CONCURRENT_LOADS),
+        }
+    }
+
+    /// The next loads to start, newest request first, each pool up to its
+    /// limit.
     pub fn start_loads(&mut self) -> Vec<ThumbKey> {
         let mut started = Vec::new();
-        while self.loading < CONCURRENT_LOADS {
-            let Some(key) = self.queue.pop_back() else {
-                break;
-            };
-            self.slots.insert(key.clone(), Slot::Loading);
-            self.loading += 1;
-            started.push(key);
+        let mut at = self.queue.len();
+        while at > 0 {
+            at -= 1;
+            let (pool, limit) = Self::pool(&self.queue[at]);
+            if self.loading[pool] < limit {
+                let key = self.queue.remove(at).expect("in the queue");
+                self.slots.insert(key.clone(), Slot::Loading);
+                self.loading[pool] += 1;
+                started.push(key);
+            }
         }
         started
     }
@@ -372,7 +414,8 @@ impl<T: Clone, V: Eq + Hash> ThumbCache<T, V> {
         if !matches!(self.slots.get(&key), Some(Slot::Loading)) {
             return Finished::default();
         }
-        self.loading = self.loading.saturating_sub(1);
+        let (pool, _) = Self::pool(&key);
+        self.loading[pool] = self.loading[pool].saturating_sub(1);
         self.slots.insert(
             key.clone(),
             match value {
@@ -427,19 +470,20 @@ impl<T: Clone, V: Eq + Hash> ThumbCache<T, V> {
         self.slots.get(key)
     }
 
-    /// The ready bitmap for `path` at any version (tests, diagnostics).
+    /// The ready bitmaps for `path` at any version, micro thumbnails
+    /// aside (tests, diagnostics).
     pub fn ready_for_path(&self, path: &str) -> Vec<(&ThumbKey, &T)> {
         self.slots
             .iter()
             .filter_map(|(k, s)| match s {
-                Slot::Ready(v) if k.path == path => Some((k, v)),
+                Slot::Ready(v) if k.path == path && k.form != ThumbForm::Micro => Some((k, v)),
                 _ => None,
             })
             .collect()
     }
 
     pub fn loading(&self) -> usize {
-        self.loading
+        self.loading.iter().sum()
     }
 
     pub fn queued(&self) -> usize {
@@ -460,6 +504,7 @@ mod tests {
             path: format!("/p/{name}"),
             version: (Some(mtime), 0, 10),
             size: SMALL,
+            form: ThumbForm::Full,
         }
     }
 
@@ -613,6 +658,33 @@ mod tests {
         cache.finish(started[0].clone(), Some(7), now());
         assert_eq!(cache.request(&key("0.png", 1), (), now()), Some(7));
         assert_eq!(cache.start_loads().len(), 1, "a freed slot starts the next");
+    }
+
+    /// A cold folder asks for many micro thumbnails and, as they settle,
+    /// the full ones: each kind loads in its own pool, so neither waits
+    /// for the other's slots.
+    #[test]
+    fn micro_and_full_loads_fill_pools_of_their_own() {
+        let mut cache = ThumbCache::<u8>::default();
+        for i in 0..12 {
+            let k = key(&format!("{i}.png"), 1);
+            cache.request(&k, (), now());
+            cache.request(&k.micro(), (), now());
+        }
+        let started = cache.start_loads();
+        let micros = started
+            .iter()
+            .filter(|k| k.form == ThumbForm::Micro)
+            .count();
+        assert_eq!(micros, CONCURRENT_MICRO_LOADS);
+        assert_eq!(started.len() - micros, CONCURRENT_LOADS);
+        assert!(cache.start_loads().is_empty(), "both pools full");
+        let micro = started.iter().find(|k| k.form == ThumbForm::Micro).unwrap();
+        cache.finish(micro.clone(), Some(1), now());
+        let next = cache.start_loads();
+        assert_eq!(next.len(), 1, "a freed micro slot starts a micro");
+        assert_eq!(next[0].form, ThumbForm::Micro);
+        assert_eq!(cache.loading(), CONCURRENT_LOADS + CONCURRENT_MICRO_LOADS);
     }
 
     #[test]

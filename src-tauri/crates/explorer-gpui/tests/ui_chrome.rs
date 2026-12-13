@@ -615,31 +615,7 @@ fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
     let fx = fixture(cx, 1200., |_| {});
     run(cx, &fx, CommandId::SplitRight);
     cx.update(|cx| cx.set_reduce_motion(false));
-    // The painted alpha of each pane frame's own fill, `ms` later.
-    let fills = |cx: &mut TestAppContext, ms: u64| {
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(ms));
-        cx.update_window(fx.handle, |_, w, cx| {
-            w.render_frame(cx);
-            let scale = w.scale_factor();
-            let quads = w.painted_quads();
-            ["pane-frame-1", "pane-frame-2"].map(|id| {
-                let own = w.find(id).bounds();
-                quads
-                    .iter()
-                    .find(|q| {
-                        (q.bounds.origin.x.0 / scale - f32::from(own.origin.x)).abs() < 0.5
-                            && (q.bounds.origin.y.0 / scale - f32::from(own.origin.y)).abs() < 0.5
-                            && (q.bounds.size.width.0 / scale - f32::from(own.size.width)).abs()
-                                < 0.5
-                    })
-                    .and_then(|q| q.background.as_solid())
-                    .map(|c| c.a)
-                    .expect("the pane's own fill")
-            })
-        })
-        .unwrap()
-    };
+    let fills = |cx: &mut TestAppContext, ms: u64| pane_fills(cx, &fx, ms);
     let [inactive, active] = fills(cx, 0);
     assert!(
         (inactive / active - 0.7).abs() < 0.01,
@@ -659,6 +635,58 @@ fn a_split_pane_lights_up_over_the_fast_transition(cx: &mut TestAppContext) {
         "pane 2 fading down: {falling}"
     );
     assert_eq!(end, [active, inactive], "settled");
+}
+
+/// The painted alpha of each pane frame's own fill (panes 1 and 2), `ms`
+/// later.
+fn pane_fills(cx: &mut TestAppContext, fx: &Fixture, ms: u64) -> [f32; 2] {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(ms));
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        let scale = w.scale_factor();
+        let quads = w.painted_quads();
+        ["pane-frame-1", "pane-frame-2"].map(|id| {
+            let own = w.find(id).bounds();
+            quads
+                .iter()
+                .find(|q| {
+                    (q.bounds.origin.x.0 / scale - f32::from(own.origin.x)).abs() < 0.5
+                        && (q.bounds.origin.y.0 / scale - f32::from(own.origin.y)).abs() < 0.5
+                        && (q.bounds.size.width.0 / scale - f32::from(own.size.width)).abs() < 0.5
+                })
+                .and_then(|q| q.background.as_solid())
+                .map(|c| c.a)
+                .expect("the pane's own fill")
+        })
+    })
+    .unwrap()
+}
+
+/// AUD-7c: the pane a split frames was the lit lone pane, so its new
+/// frame starts lit and dims over `--transition-fast` as the new pane
+/// takes over (`.explorer-pane.inactive`'s transition), instead of
+/// snapping to inactive on its first frame.
+#[gpui_kit::test]
+fn splitting_dims_the_source_pane_over_the_fast_transition(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |_| {});
+    cx.update(|cx| cx.set_reduce_motion(false));
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::SplitRight));
+    let [source, incoming] = pane_fills(cx, &fx, 0);
+    assert!(
+        (source - incoming).abs() < 0.01,
+        "both start lit: {source} {incoming}"
+    );
+    let [dimming, _] = pane_fills(cx, &fx, 40);
+    assert!(
+        dimming < incoming && dimming > incoming * 0.7 + 0.001,
+        "dimming: {dimming} of {incoming}"
+    );
+    let [settled, lit] = pane_fills(cx, &fx, 200);
+    assert!(
+        (settled / lit - 0.7).abs() < 0.01,
+        "settled inactive: {settled} {lit}"
+    );
 }
 
 /// Leaving the window mid-drag drops the drag: the ratio stays where it

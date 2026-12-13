@@ -1658,6 +1658,45 @@ fn inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata(
     common::layout::assert_clean(&surface, "git graph expanded merge detail");
 }
 
+/// `git-graph-detail-layout.spec.ts`: a merge's details with their
+/// metadata open sit flush under the row, the next row 6px below them,
+/// and every vertex stays on its row (RN-5).
+#[gpui_kit::test]
+fn expanded_commit_metadata_keeps_rows_and_vertices_aligned(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    git_env(
+        &root,
+        &[
+            "merge",
+            "--no-ff",
+            "-q",
+            "-m",
+            "Merge feature into main",
+            "feature",
+        ],
+        Some(T0 + 300),
+    );
+    let merge = rev(&root, "HEAD");
+    let fx = open_sized(cx, dir, root, 1280., 720.);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, &row(&merge));
+    right_click(cx, &fx, "graph-header");
+    click(cx, &fx, "graph-toggle-detail-meta");
+    press(cx, &fx, "escape");
+    assert!(texts_in(cx, &fx, "graph-detail-meta")
+        .iter()
+        .any(|t| t.contains("merge of 2 parents")));
+    let oids = [
+        merge.as_str(),
+        o.feature.as_str(),
+        o.second.as_str(),
+        o.init.as_str(),
+    ];
+    let off =
+        common::graph::expansion_misalignment(cx, fx.handle, &merge, "graph-detail", &oids, 1.);
+    assert!(off <= 1., "commit details misaligned by {off}px");
+}
+
 #[gpui_kit::test]
 fn changed_files_overflow_stays_bounded_and_scrolls_to_last_file(cx: &mut TestAppContext) {
     let (dir, root, _) = repo();

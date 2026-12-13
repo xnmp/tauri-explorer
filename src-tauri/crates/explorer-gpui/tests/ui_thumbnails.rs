@@ -205,6 +205,8 @@ fn a_cached_thumbnail_paints_whole_on_the_first_frame_back(cx: &mut TestAppConte
         bounds(cx, &fx, ("tile-thumb", 1usize)).is_none(),
         "no tiles in Details"
     );
+    // Coming back later than the 150ms a fresh load fades in for (AUD-7c).
+    cx.executor().advance_clock(Duration::from_millis(200));
     cx.dispatch_action(fx.handle, Run::keys(CommandId::ViewTiles));
     cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
         .unwrap();
@@ -224,6 +226,106 @@ fn a_cached_thumbnail_paints_whole_on_the_first_frame_back(cx: &mut TestAppConte
         (at.opacity - 1.0).abs() < 1e-4,
         "painted whole, not faded in: {}",
         at.opacity
+    );
+}
+
+/// The opacities of the images painted over the thumbnail box at `pos`,
+/// in paint order (empty when its box is not drawn).
+fn painted_over(cx: &mut TestAppContext, fx: &Fixture, pos: usize) -> Vec<f32> {
+    let Some(thumb) = bounds(cx, fx, ("tile-thumb", pos)) else {
+        return Vec::new();
+    };
+    let (scale, painted) = cx
+        .update_window(fx.handle, |_, w, _| (w.scale_factor(), w.painted_images()))
+        .unwrap();
+    painted
+        .iter()
+        .filter(|s| {
+            let b = s.bounds;
+            (b.origin.x.0 / scale - f32::from(thumb.origin.x)).abs() < 1.0
+                && (b.origin.y.0 / scale - f32::from(thumb.origin.y)).abs() < 1.0
+                && (b.size.width.0 / scale - f32::from(thumb.size.width)).abs() < 1.0
+        })
+        .map(|s| s.opacity)
+        .collect()
+}
+
+/// AUD-7c, `ThumbnailImage.svelte`'s progressive load: a fresh image draws
+/// its pixelated micro thumbnail first; the full one, asked for once the
+/// micro settles (a warm disk cache hit, so often by the next frame),
+/// fades in over it for 150ms. Every frame from the first picture on has
+/// the micro whole underneath (never a blank box), and the fade ends on
+/// the full bitmap whole with the micro layer gone.
+#[gpui_kit::test]
+fn a_fresh_thumbnail_fades_in_over_its_pixelated_micro_layer(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    // A new image, so its loads start now.
+    png(&fx.root.join("zz.png"), 64, [0, 0, 255]);
+    fx.watcher.changed(&fx.root);
+    let micro = SharedString::from("micro-thumb-img-2");
+    let full = ("thumb-img", 2usize);
+    let mut frames: Vec<(bool, Vec<f32>)> = Vec::new();
+    cx.executor().allow_parking();
+    for _ in 0..2000 {
+        // One 8ms frame at a time: the loads land on the platform runtime.
+        cx.executor().advance_clock(Duration::from_millis(8));
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.simulate_next_frame(cx);
+            w.render_frame(cx)
+        })
+        .unwrap();
+        let drawn = (
+            bounds(cx, &fx, micro.clone()).is_some(),
+            painted_over(cx, &fx, 2),
+        );
+        let has_full = bounds(cx, &fx, full).is_some();
+        if drawn.0 || has_full {
+            frames.push(drawn);
+        }
+        if has_full {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Every frame with a picture has the micro thumbnail whole at the
+    // bottom: the full one never shows before it, nor fades from a blank.
+    assert!(!frames.is_empty(), "a picture was drawn");
+    for (micro_drawn, painted) in &frames {
+        assert!(
+            *micro_drawn && painted.first() == Some(&1.0),
+            "never a blank box: {frames:?}"
+        );
+    }
+    let (_, landing) = frames.last().unwrap();
+    assert_eq!(
+        landing.len(),
+        2,
+        "the full image over the micro: {landing:?}"
+    );
+    assert!(
+        landing[1] < 0.5,
+        "the full image starts its fade: {landing:?}"
+    );
+    cx.executor().advance_clock(Duration::from_millis(60));
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let mid = painted_over(cx, &fx, 2);
+    assert!(
+        mid.len() == 2 && mid[1] > landing[1] && mid[1] < 1.0,
+        "fading: {mid:?}"
+    );
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    assert_eq!(
+        painted_over(cx, &fx, 2),
+        [1.0],
+        "the full image whole, alone"
+    );
+    assert!(
+        bounds(cx, &fx, micro.clone()).is_none(),
+        "the micro layer is gone"
     );
 }
 

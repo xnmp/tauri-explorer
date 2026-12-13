@@ -10,7 +10,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 
 use crate::domain::folder_preview::PreviewImage;
-use crate::domain::thumbnails::TileSize;
+use crate::domain::thumbnails::{ThumbForm, TileSize};
 
 /// A decoded thumbnail, BGRA (GPUI's `RenderImage` layout).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,21 +33,57 @@ impl Bitmap {
 /// cannot make one (unsupported, too large, unreadable, gone, or no ffmpeg
 /// for a video). A video's is a frame and an audio file's its cover art,
 /// both made by the backend's ffmpeg (`getVideoThumbnailData`, #823).
-pub fn load(path: String, size: TileSize) -> impl Future<Output = Option<Bitmap>> {
+/// A micro thumbnail (`getMicroThumbnail`, which also makes the full one
+/// for the disk cache) comes scaled up by whole pixels, as
+/// `image-rendering: pixelated` draws it; a folder preview's back photo
+/// comes turned.
+pub fn load(path: String, size: TileSize, form: ThumbForm) -> impl Future<Output = Option<Bitmap>> {
+    use explorer_platform::thumbnails as platform;
     crate::model::platform::spawn(async move {
         let media = crate::domain::thumbnails::is_media(&path);
         let (generate, quality) = (Some(size.generate), Some(size.quality));
-        let uri = if media {
-            explorer_platform::thumbnails::get_video_thumbnail_data(path, generate, quality).await
-        } else {
-            explorer_platform::thumbnails::get_thumbnail_data(path, generate, quality).await
+        let uri = match form {
+            _ if media => platform::get_video_thumbnail_data(path, generate, quality).await,
+            ThumbForm::Micro => platform::get_micro_thumbnail(path, generate, quality).await,
+            _ => platform::get_thumbnail_data(path, generate, quality).await,
         }
         .ok()?;
-        tokio::task::spawn_blocking(move || decode_data_uri(&uri))
-            .await
-            .ok()
-            .flatten()
+        tokio::task::spawn_blocking(move || {
+            let bitmap = decode_data_uri(&uri)?;
+            Some(match form {
+                ThumbForm::Full => bitmap,
+                ThumbForm::Micro => pixelated(bitmap, size.display * 2),
+                ThumbForm::Tilted(tilt) => Bitmap {
+                    width: tilt.canvas_px(),
+                    height: tilt.canvas_px(),
+                    bgra: tilt.render(&bitmap.bgra, bitmap.width, bitmap.height),
+                },
+            })
+        })
+        .await
+        .ok()
+        .flatten()
     })
+}
+
+/// `bitmap` scaled up by a whole factor to at least `side` px on its long
+/// edge, each pixel a solid block (`image-rendering: pixelated`), so the
+/// GPU's smooth scaling blurs only the blocks' edges.
+fn pixelated(bitmap: Bitmap, side: u32) -> Bitmap {
+    let (w, h) = (bitmap.width.max(1), bitmap.height.max(1));
+    let k = side.div_ceil(w.max(h)).clamp(1, 32);
+    let mut bgra = Vec::with_capacity((w * k * h * k * 4) as usize);
+    for y in 0..h * k {
+        for x in 0..w * k {
+            let i = (((y / k) * w + x / k) * 4) as usize;
+            bgra.extend_from_slice(bitmap.bgra.get(i..i + 4).unwrap_or(&[0; 4]));
+        }
+    }
+    Bitmap {
+        width: w * k,
+        height: h * k,
+        bgra,
+    }
 }
 
 /// The images a folder tile previews (the platform's `get_folder_preview`:
@@ -108,6 +144,37 @@ mod tests {
     use super::*;
     use crate::domain::thumbnails::SMALL;
 
+    /// `image-rendering: pixelated`: each micro pixel becomes a solid
+    /// block, so two neighbours stay distinct after scaling up.
+    #[test]
+    fn a_micro_thumbnail_scales_up_in_whole_blocks() {
+        let micro = Bitmap {
+            width: 2,
+            height: 1,
+            bgra: vec![0, 0, 255, 255, 255, 0, 0, 255],
+        };
+        let big = pixelated(micro.clone(), 48);
+        assert_eq!((big.width, big.height), (48, 24));
+        let at = |x: u32, y: u32| big.rgba_at(x, y).unwrap();
+        assert_eq!(at(0, 0), [255, 0, 0, 255]);
+        assert_eq!(at(23, 23), [255, 0, 0, 255], "a solid block");
+        assert_eq!(at(24, 0), [0, 0, 255, 255], "a hard edge");
+        // A tiny source's blocks are capped at 32 px.
+        assert_eq!(pixelated(micro, 4096).width, 64);
+        let odd = pixelated(
+            Bitmap {
+                width: 0,
+                height: 0,
+                bgra: vec![],
+            },
+            32,
+        );
+        assert!(
+            odd.bgra.iter().all(|&b| b == 0),
+            "an empty source draws nothing"
+        );
+    }
+
     #[test]
     fn data_uris_decode_to_bgra_and_garbage_does_not() {
         let mut png = Vec::new();
@@ -139,7 +206,8 @@ mod tests {
             .save(&png)
             .unwrap();
         let wire = crate::domain::wire::to_wire(&png);
-        let bitmap = futures::executor::block_on(load(wire, SMALL)).expect("a thumbnail");
+        let bitmap =
+            futures::executor::block_on(load(wire, SMALL, ThumbForm::Full)).expect("a thumbnail");
         assert!(bitmap.width <= SMALL.generate && bitmap.height <= SMALL.generate);
         let [r, g, b, _] = bitmap.rgba_at(bitmap.width / 2, bitmap.height / 2).unwrap();
         assert!(
@@ -149,7 +217,11 @@ mod tests {
         let text = dir.path().join("a.txt");
         std::fs::write(&text, "x").unwrap();
         let none = |p: &std::path::Path| {
-            futures::executor::block_on(load(crate::domain::wire::to_wire(p), SMALL))
+            futures::executor::block_on(load(
+                crate::domain::wire::to_wire(p),
+                SMALL,
+                ThumbForm::Full,
+            ))
         };
         assert!(none(&text).is_none());
         assert!(none(&dir.path().join("gone.png")).is_none());

@@ -28,6 +28,11 @@ pub fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     bezier(y1, y2, (lo + hi) / 2.0)
 }
 
+/// CSS `ease` (`cubic-bezier(0.25, 0.1, 0.25, 1)`).
+pub fn ease(t: f32) -> f32 {
+    cubic_bezier(0.25, 0.1, 0.25, 1.0, t)
+}
+
 /// CSS `ease-in-out` (`cubic-bezier(0.42, 0, 0.58, 1)`).
 pub fn ease_in_out(t: f32) -> f32 {
     cubic_bezier(0.42, 0.0, 0.58, 1.0, t)

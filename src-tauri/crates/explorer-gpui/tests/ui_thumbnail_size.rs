@@ -533,6 +533,85 @@ fn a_folder_with_images_shows_its_photos_at_large(cx: &mut TestAppContext) {
     });
 }
 
+/// `.back-photo.left`'s and `.right`'s `rotate(-6deg)` and `rotate(6deg)`
+/// (RM-15): a folder with three images fans its back pair, each turned
+/// about its box's centre with clear, antialiased corners, painted over
+/// the turned bounds while the box itself stays put.
+#[gpui_kit::test]
+fn the_back_photos_fan_out_turned_six_degrees_each_way(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            let fan = root.join("fan");
+            fs::create_dir(&fan).unwrap();
+            png(&fan.join("a.png"), 64, RED);
+            png(&fan.join("b.png"), 64, [20, 200, 40]);
+            png(&fan.join("c.png"), 64, [20, 120, 230]);
+        },
+        |_| {},
+    );
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let alpha = |bytes: &[u8], w: usize, x: usize, y: usize| bytes[(y * w + x) * 4 + 3];
+    for (i, name, rgb, left) in [
+        (1, "b.png", [20, 200, 40], true),
+        (2, "c.png", [20, 120, 230], false),
+    ] {
+        let image = path(&fx, &format!("fan/{name}"));
+        wait_for(cx, &fx, name, |cx| {
+            !thumbs(cx, &image).is_empty()
+                && find(
+                    cx,
+                    &fx,
+                    id(format!("thumb-img-folder-{}-{i}", path(&fx, "fan"))),
+                )
+                .is_some()
+        });
+        let bitmap = thumbs(cx, &image).remove(0);
+        let size = bitmap.size(0);
+        let (w, h) = (size.width.0 as usize, size.height.0 as usize);
+        assert_eq!(w, h, "{name}: square");
+        let bytes = bitmap.as_bytes(0).unwrap();
+        for (x, y) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+            assert_eq!(alpha(bytes, w, x, y), 0, "{name}: clear corner ({x}, {y})");
+        }
+        assert!(near_rgb(centre_rgb(&bitmap), rgb), "{name}: the photo");
+        // The topmost opaque pixel: right of centre for the left photo
+        // (turned anticlockwise), left of it for the right one.
+        let top = (0..h)
+            .find_map(|y| (0..w).find(|&x| alpha(bytes, w, x, y) > 200))
+            .expect("painted");
+        assert_eq!(
+            top > w / 2,
+            left,
+            "{name}: turned the right way ({top} of {w})"
+        );
+        assert!(
+            (0..h).any(|y| (1..200).contains(&alpha(bytes, w, w / 2, y))),
+            "{name}: antialiased edge"
+        );
+        let photo_box = photo(cx, &fx, "fan", i).expect("the photo's box");
+        let painted = find(
+            cx,
+            &fx,
+            id(format!("thumb-img-folder-{}-{i}", path(&fx, "fan"))),
+        )
+        .unwrap();
+        assert!(
+            painted.size.width > photo_box.size.width * 1.09,
+            "{name}: the turned bounds {painted:?} {photo_box:?}"
+        );
+        let gap = painted.center() - photo_box.center();
+        assert!(
+            gap.x.abs() < px(0.6) && gap.y.abs() < px(0.6),
+            "{name}: centred on its box: {gap:?}"
+        );
+    }
+    // The front photo stays upright.
+    let front = thumbs(cx, &path(&fx, "fan/a.png")).remove(0);
+    let bytes = front.as_bytes(0).unwrap();
+    assert_eq!(bytes[3], 255, "the front photo is not turned");
+}
+
 /// Element `id` drawn inside element `scope`.
 fn holds(cx: &mut TestAppContext, fx: &Fixture, scope: &str, id: &str) -> usize {
     let scope = ElementId::from(SharedString::from(scope.to_string()));

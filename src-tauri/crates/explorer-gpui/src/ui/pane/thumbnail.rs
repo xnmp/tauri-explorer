@@ -23,11 +23,6 @@ use crate::ui::icons::{artwork_image, rgb_hex, Artwork};
 use crate::ui::theme::Tokens;
 use crate::ui::watch_slot::WatchSlot;
 
-/// Most folder previews watched at once per pane; a folder past the cap
-/// refreshes with its listing (DV2-R3). Set when every watch had its own
-/// inotify instance; they share one since WATCH-1.
-const MAX_PREVIEW_WATCHES: usize = 12;
-
 /// A folder's version as its parent lists it (modified seconds, nanos):
 /// part of its preview's cache key.
 type Listed = (Option<i64>, u32);
@@ -37,12 +32,12 @@ type Listed = (Option<i64>, u32);
 /// rewritten in place, or a first image added, changes nothing the parent's
 /// listing shows, so the folder itself is watched.
 ///
-/// The set follows what each frame draws
-/// (`folder_preview::preview_watch_set`): a folder on screen keeps its
-/// watch, so a frame showing more previews than the cap leaves the extra
-/// ones unwatched rather than evicting one still on screen, which would
-/// register again at the next frame, land, repaint and never settle.
-/// Bounded, and only folders of the listed folder are kept.
+/// The set is what the latest frame drew, as the WebView keeps a watch per
+/// tile near the viewport with no cap (DV2-R3): a folder on screen keeps
+/// its watch, so drawing the same screen again registers nothing
+/// (`docs/lessons/2022-gpui-preview-watch-thrash.md`), and one that left
+/// the screen lets go of its watch. Only folders of the listed folder are
+/// kept.
 #[derive(Default)]
 pub(super) struct PreviewWatches {
     /// Oldest first.
@@ -94,8 +89,8 @@ impl PaneView {
         }
     }
 
-    /// Keeps a watch on every folder the frame drew a preview for, up to
-    /// the cap, and lets go of the rest (`preview_watch_set`).
+    /// Keeps a watch on every folder the frame drew a preview for and lets
+    /// go of the rest.
     fn follow_preview_frame(&mut self, cx: &mut Context<Self>) {
         self.preview_watches.scheduled.set(false);
         let drawn = std::mem::take(&mut *self.preview_watches.drawn.borrow_mut());
@@ -115,13 +110,12 @@ impl PaneView {
         let excess = remembered.len().saturating_sub(MAX_REFUSED_PREVIEW_WATCHES);
         remembered.drain(..excess);
         let remembered = remembered.clone();
-        let held: Vec<String> = old.iter().map(|w| w.folder.clone()).collect();
-        let on_screen: Vec<String> = drawn
-            .iter()
-            .filter(|(f, _)| child(f) && !remembered.contains(f))
-            .map(|(f, _)| f.clone())
-            .collect();
-        let keep = folder_preview::preview_watch_set(&held, &on_screen, MAX_PREVIEW_WATCHES);
+        let mut keep: Vec<String> = Vec::new();
+        for (folder, _) in &drawn {
+            if child(folder) && !remembered.contains(folder) && !keep.contains(folder) {
+                keep.push(folder.clone());
+            }
+        }
         let latest = |folder: &str| {
             drawn
                 .iter()
@@ -131,19 +125,14 @@ impl PaneView {
         };
         let mut next = Vec::with_capacity(keep.len());
         for folder in keep {
-            let version = latest(&folder);
+            let version = latest(&folder).unwrap_or_default();
             match old.iter().position(|w| w.folder == folder) {
                 Some(i) => {
                     let watch = old.swap_remove(i);
-                    if let Some(version) = version {
-                        watch.listed.set(version);
-                    }
+                    watch.listed.set(version);
                     next.push(watch);
                 }
-                None => {
-                    let version = version.unwrap_or_default();
-                    next.push(self.watch_preview_folder(folder, version, cx));
-                }
+                None => next.push(self.watch_preview_folder(folder, version, cx)),
             }
         }
         // What `old` still holds is let go here, its guard with it.

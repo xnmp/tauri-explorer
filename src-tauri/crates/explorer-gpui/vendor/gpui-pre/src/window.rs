@@ -1277,6 +1277,10 @@ pub struct Window {
     focus_lost_path: SmallVec<[FocusId; 8]>,
     default_prevented: bool,
     mouse_position: Point<Pixels>,
+    // explorer-gpui patch: the pointer has left the window since it last
+    // moved here, so hover styles (which ignore the input modality) show
+    // nothing.
+    pub(crate) pointer_left: bool,
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
@@ -2476,6 +2480,7 @@ impl Window {
             focus_lost_path: SmallVec::new(),
             default_prevented: true,
             mouse_position,
+            pointer_left: false,
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
@@ -6269,6 +6274,19 @@ impl Window {
             _ => self.last_input_modality,
         };
         if self.last_input_modality != old_modality {
+            self.refresh();
+        }
+        // explorer-gpui patch: see `pointer_left`.
+        let pointer_left = match &event {
+            PlatformInput::MouseExited(_) => true,
+            PlatformInput::MouseMove(_)
+            | PlatformInput::MouseDown(_)
+            | PlatformInput::MouseUp(_)
+            | PlatformInput::Scroll(_) => false,
+            _ => self.pointer_left,
+        };
+        if pointer_left != self.pointer_left {
+            self.pointer_left = pointer_left;
             self.refresh();
         }
 

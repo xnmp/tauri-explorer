@@ -640,6 +640,41 @@ pub fn link_target(url: &str) -> LinkTarget {
     }
 }
 
+/// What the Markdown preview draws for an image (`markdown.ts`'s image
+/// renderer, which never emits `<img>`): a web image is a link reading
+/// "alt (image)" (its URL when it has no alt text), anything else its alt
+/// text, or its URL without one. Both are drawn as `.md-image-placeholder`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePlaceholder {
+    pub text: String,
+    /// The URL a click opens: web images only.
+    pub link: Option<String>,
+}
+
+pub fn image_placeholder(url: &str, alt: &str) -> ImagePlaceholder {
+    let trimmed = url.trim();
+    let web = trimmed
+        .get(..5)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http:"))
+        || trimmed
+            .get(..6)
+            .is_some_and(|p| p.eq_ignore_ascii_case("https:"));
+    if web {
+        let label = match alt.trim() {
+            "" => trimmed,
+            label => label,
+        };
+        return ImagePlaceholder {
+            text: format!("{label} (image)"),
+            link: Some(trimmed.to_string()),
+        };
+    }
+    ImagePlaceholder {
+        text: if alt.is_empty() { url } else { alt }.to_string(),
+        link: None,
+    }
+}
+
 /// How long a load runs before the preview shows its spinner
 /// (`PreviewPane.svelte` `showPreviewSpinner`): a quicker load never
 /// flashes one.
@@ -764,6 +799,38 @@ fn percent_decode(bytes: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    /// PR2-PR1-1 (`markdown.ts` image renderer).
+    #[test]
+    fn markdown_images_become_the_webviews_placeholders() {
+        use super::{image_placeholder, ImagePlaceholder};
+        let web = |text: &str, link: &str| ImagePlaceholder {
+            text: text.into(),
+            link: Some(link.into()),
+        };
+        let plain = |text: &str| ImagePlaceholder {
+            text: text.into(),
+            link: None,
+        };
+        assert_eq!(
+            image_placeholder("https://x.org/cat.png", "a cat"),
+            web("a cat (image)", "https://x.org/cat.png")
+        );
+        assert_eq!(
+            image_placeholder(" HTTP://x.org/a.png ", "  "),
+            web("HTTP://x.org/a.png (image)", "HTTP://x.org/a.png"),
+            "no alt: the trimmed URL, any case of the scheme"
+        );
+        assert_eq!(image_placeholder("dog.png", "a dog"), plain("a dog"));
+        assert_eq!(image_placeholder("/abs/dog.png", ""), plain("/abs/dog.png"));
+        assert_eq!(
+            image_placeholder("data:image/png;base64,AA", ""),
+            plain("data:image/png;base64,AA")
+        );
+        assert_eq!(image_placeholder("httpx://a", "x"), plain("x"));
+        assert_eq!(image_placeholder("file:///a.png", "f"), plain("f"));
+        assert_eq!(image_placeholder("", ""), plain(""));
+    }
+
     use super::*;
 
     /// PIX-2(f), preview-markdown of parity run 2026-12-13-143452: the

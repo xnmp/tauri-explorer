@@ -7390,3 +7390,20 @@ fn a_window_tab_keeps_the_keyboard_and_a_crumb_hands_it_to_the_list(cx: &mut Tes
     assert_eq!(path(cx, &fx), s(&fx.root), "Enter on the anchor opens home");
     assert!(on_list(cx), "the list takes the keyboard after a crumb");
 }
+
+/// KIT-C1-R4 review: only `ContextMenu.svelte`'s backdrop hands a right
+/// press on to what is under it; `SidebarSectionMenu.svelte`'s only
+/// closes, so a right press on a file row while the Bookmarks menu is open
+/// closes it and opens no file menu.
+#[gpui_kit::test]
+fn a_right_press_outside_a_section_menu_only_closes_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    with_window(cx, &fx, |w, cx| w.right_click("side-header-Bookmarks", cx));
+    settle(cx, &fx);
+    assert!(menu_open(cx, &fx), "the section menu");
+    let row = SharedString::from(format!("entry-{}", s(&fx.root.join("notes.txt"))));
+    with_window(cx, &fx, |w, cx| w.right_click(row, cx));
+    settle(cx, &fx);
+    settle(cx, &fx);
+    assert!(!menu_open(cx, &fx), "closed, and no file menu opened");
+}

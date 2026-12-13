@@ -1233,8 +1233,11 @@ pub const COMMANDS: &[CommandSpec] = &[
 /// Fixed secondary chords (`tabs.nextTab` alt Ctrl+PageDown, and the
 /// WebView's hard-wired window keys: Ctrl+, opens Settings and Ctrl+J the
 /// Jobs Panel, `window-keys.ts`).
-/// They are not rebindable; a user binding on the same keys takes them over
-/// (`domain/keybindings.rs`).
+/// They are not rebindable. A user binding on the same keys takes Ctrl+Page
+/// Up/Down over (`domain/keybindings.rs`); the window keys are resolved
+/// ahead of every binding (`domain::window_keys::surface_key`, FP-K1), so
+/// only a chord starting with them takes them, and these entries name them
+/// for the cheatsheet, the palette and the binding editor's conflicts.
 pub const ALT_SHORTCUTS: &[(CommandId, &str)] = &[
     (CommandId::NextTab, "ctrl-pagedown"),
     (CommandId::PrevTab, "ctrl-pageup"),

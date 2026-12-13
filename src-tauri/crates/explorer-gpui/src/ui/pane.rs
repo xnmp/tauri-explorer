@@ -1847,6 +1847,11 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The Recycle Bin is no folder: nothing is transferred into it (a
+        // drop on its background, `trash://`).
+        if trash::is_location(&wire::to_wire(&dest)) {
+            return;
+        }
         // The runner is a spawned task, so its callback into this pane
         // (finish_transfer) runs after this update has returned.
         let pane = cx.entity().downgrade();

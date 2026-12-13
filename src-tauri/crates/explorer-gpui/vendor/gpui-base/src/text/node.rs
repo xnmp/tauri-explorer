@@ -828,6 +828,9 @@ pub struct TextMark {
     /// `None` means the text is not highlighted.
     pub highlight: Option<Hsla>,
     pub link: Option<LinkMark>,
+    /// Text standing in for an image ([`super::MarkdownExtensions::image_text`]),
+    /// drawn in that hook's style, a link included.
+    pub image_text: bool,
 }
 
 impl TextMark {
@@ -879,6 +882,7 @@ impl TextMark {
         if let Some(link) = other.link {
             self.link = Some(link);
         }
+        self.image_text |= other.image_text;
     }
 }
 
@@ -1815,7 +1819,7 @@ impl Paragraph {
                 if let Some(link_mark) = style.link.clone() {
                     let link = node_cx.link(&link_mark, cx);
                     if link.is_some() {
-                        highlight.style.color = Some(node_cx.style.link());
+                        highlight.style.color = Some(link_color(style, node_cx));
                         highlight.style.underline = Some(link_underline(&node_cx.style));
                     }
                     links.push((inner_range.clone(), link_mark));
@@ -2960,6 +2964,17 @@ fn mark_text_color(highlight: Hsla, background: Hsla) -> Hsla {
 
 /// The highlight a text mark renders with. The link decoration is applied by
 /// the caller, which also has to record the link range.
+/// A link's colour: the view's link colour, or for text standing in for an
+/// image its own ([`super::MarkdownExtensions::image_text`]).
+fn link_color(mark: &TextMark, node_cx: &NodeContext) -> Hsla {
+    node_cx
+        .markdown_extensions
+        .image_text_style()
+        .color
+        .filter(|_| mark.image_text)
+        .unwrap_or_else(|| node_cx.style.link())
+}
+
 fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -> InlineHighlight {
     let mut highlight = HighlightStyle::default();
     if mark.bold {
@@ -3010,6 +3025,9 @@ fn mark_highlight(mark: &TextMark, node_cx: &NodeContext, cx: &App) -> InlineHig
         if color.a > 0.0 {
             highlight.color = Some(mark_text_color(color, cx.theme().tokens.colors.background));
         }
+    }
+    if mark.image_text {
+        highlight = highlight.highlight(node_cx.markdown_extensions.image_text_style());
     }
     InlineHighlight {
         style: highlight,
@@ -3181,7 +3199,7 @@ impl Paragraph {
                     if let Some(link_mark) = style.link.as_ref()
                         && let Some(link) = node_cx.link(link_mark, cx)
                     {
-                        highlight.style.color = Some(node_cx.style.link());
+                        highlight.style.color = Some(link_color(style, node_cx));
                         highlight.style.underline = Some(link_underline(&node_cx.style));
                         links.push((inner_range.clone(), link));
                     }
@@ -3329,7 +3347,7 @@ impl Paragraph {
                     object_style = object_style.highlight(mark_highlight(mark, node_cx, cx).style);
                     if let Some(link) = mark.link.as_ref().and_then(|link| node_cx.link(link, cx)) {
                         object_link = Some(link);
-                        object_style.color = Some(node_cx.style.link());
+                        object_style.color = Some(link_color(mark, node_cx));
                         object_style.underline = Some(link_underline(&node_cx.style));
                     }
                 }
@@ -3448,7 +3466,7 @@ impl Paragraph {
                 if let Some(link_mark) = &style.link {
                     let link = node_cx.link(link_mark, cx);
                     if let Some(link) = &link {
-                        highlight.style.color = Some(node_cx.style.link());
+                        highlight.style.color = Some(link_color(style, node_cx));
                         highlight.style.underline = Some(link_underline(&node_cx.style));
                         links.push((inner_range.clone(), link.clone()));
                     }

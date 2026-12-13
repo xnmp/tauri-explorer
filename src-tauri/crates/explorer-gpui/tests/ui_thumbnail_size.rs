@@ -733,8 +733,8 @@ fn a_refused_preview_folder_watch_is_tried_again(cx: &mut TestAppContext) {
     });
 }
 
-/// The folder previews' watch cap (`MAX_PREVIEW_WATCHES`).
-const PREVIEW_WATCH_CAP: usize = 12;
+/// More folder previews than the watch cap the shell once had (DV2-R3).
+const FORMER_PREVIEW_WATCH_CAP: usize = 12;
 
 fn preview_epoch(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> (u64, u64) {
     let p = path(fx, name);
@@ -786,17 +786,9 @@ impl Drop for Watchdog {
 }
 
 /// DV2 review: more folder previews on screen than the watch cap settle.
-/// Each frame used to evict a watched folder still on screen for another,
-/// whose registration landed, repainted the window and evicted again, for
-/// ever. Redrawing the same screen now registers nothing and starts no new
-/// preview epoch, and every watched folder is one on screen.
-#[gpui_kit::test]
-fn many_folder_previews_on_screen_settle_without_registering_again(cx: &mut TestAppContext) {
-    let _watchdog = Watchdog::new(
-        "many_folder_previews_on_screen_settle_without_registering_again",
-        Duration::from_secs(60),
-    );
-    let started = std::time::Instant::now();
+/// Sixteen picture folders, each holding one photo, at Large: more folder
+/// previews on screen than the old watch cap.
+fn many_preview_folders(cx: &mut TestAppContext) -> (Fixture, Vec<String>) {
     let names: Vec<String> = (0..16).map(|i| format!("a{i:02}")).collect();
     let fx = fixture_with(
         cx,
@@ -810,15 +802,32 @@ fn many_folder_previews_on_screen_settle_without_registering_again(cx: &mut Test
         |_| {},
     );
     set_size(cx, &fx, ThumbnailSize::Large);
-    let shown = |cx: &mut TestAppContext| -> Vec<String> {
-        names
-            .iter()
-            .filter(|n| folder_part(cx, &fx, "thumb", n).is_some())
-            .cloned()
-            .collect()
-    };
-    wait_for(cx, &fx, "more previews on screen than the cap", |cx| {
-        shown(cx).len() > PREVIEW_WATCH_CAP
+    (fx, names)
+}
+
+fn previews_shown(cx: &mut TestAppContext, fx: &Fixture, names: &[String]) -> Vec<String> {
+    names
+        .iter()
+        .filter(|n| folder_part(cx, fx, "thumb", n).is_some())
+        .cloned()
+        .collect()
+}
+
+/// Each frame used to evict a watched folder still on screen for another,
+/// whose registration landed, repainted the window and evicted again, for
+/// ever. Redrawing the same screen now registers nothing and starts no new
+/// preview epoch, and every folder on screen is watched (DV2-R3: no cap,
+/// as `FolderThumbnail.svelte` watches every tile near the viewport).
+#[gpui_kit::test]
+fn many_folder_previews_on_screen_settle_without_registering_again(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::new(
+        "many_folder_previews_on_screen_settle_without_registering_again",
+        Duration::from_secs(60),
+    );
+    let started = std::time::Instant::now();
+    let (fx, names) = many_preview_folders(cx);
+    wait_for(cx, &fx, "more previews on screen than the old cap", |cx| {
+        previews_shown(cx, &fx, &names).len() > FORMER_PREVIEW_WATCH_CAP
     });
     redraw(cx, &fx, 20);
     let dirs: Vec<PathBuf> = names.iter().map(|n| fx.root.join(n)).collect();
@@ -838,14 +847,18 @@ fn many_folder_previews_on_screen_settle_without_registering_again(cx: &mut Test
         epochs_before,
         "redrawing the same screen started new preview epochs"
     );
-    let on_screen = shown(cx);
+    let on_screen = previews_shown(cx, &fx, &names);
     let watched: Vec<&String> = names
         .iter()
         .zip(&dirs)
         .filter(|(_, d)| fx.watcher.live(d) > 0)
         .map(|(n, _)| n)
         .collect();
-    assert_eq!(watched.len(), PREVIEW_WATCH_CAP, "{watched:?}");
+    assert_eq!(
+        watched.len(),
+        on_screen.len(),
+        "every folder on screen is watched: {watched:?} of {on_screen:?}"
+    );
     assert!(
         watched.iter().all(|n| on_screen.contains(n)),
         "only folders on screen are watched: {watched:?} of {on_screen:?}"
@@ -855,6 +868,48 @@ fn many_folder_previews_on_screen_settle_without_registering_again(cx: &mut Test
         "{:?}",
         started.elapsed()
     );
+}
+
+/// DV2-R3: with more folder previews on screen than the old cap of 12, a
+/// photo rewritten in place in any of them (which the parent's listing
+/// does not show) is heard by that folder's own watch and its preview
+/// redrawn. The thirteenth and later folders used to get no watch.
+#[gpui_kit::test]
+fn every_preview_on_a_crowded_screen_follows_a_rewritten_photo(cx: &mut TestAppContext) {
+    let _watchdog = Watchdog::new(
+        "every_preview_on_a_crowded_screen_follows_a_rewritten_photo",
+        Duration::from_secs(60),
+    );
+    let (fx, names) = many_preview_folders(cx);
+    wait_for(cx, &fx, "more previews on screen than the old cap", |cx| {
+        previews_shown(cx, &fx, &names).len() > FORMER_PREVIEW_WATCH_CAP
+    });
+    redraw(cx, &fx, 5);
+    let on_screen = previews_shown(cx, &fx, &names);
+    for name in &on_screen {
+        let dir = fx.root.join(name);
+        let photo = path(&fx, &format!("{name}/p.png"));
+        wait_for(cx, &fx, "the photo's first thumbnail", |cx| {
+            !thumbs(cx, &photo).is_empty()
+        });
+        let folder_mtime = fs::metadata(&dir).unwrap().modified().unwrap();
+        png(&dir.join("p.png"), 64, [20, 200, 40]);
+        fs::File::open(&dir)
+            .unwrap()
+            .set_modified(folder_mtime)
+            .unwrap();
+        assert_eq!(
+            fx.watcher.changed(&dir),
+            1,
+            "{name}'s preview watch hears the rewrite ({} on screen)",
+            on_screen.len()
+        );
+        wait_for(cx, &fx, "the green rewrite", |cx| {
+            thumbs(cx, &photo)
+                .iter()
+                .any(|i| near_rgb(centre_rgb(i), [20, 200, 40]))
+        });
+    }
 }
 
 /// A preview folder's watch landing on a folder that did not change while

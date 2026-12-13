@@ -3505,3 +3505,75 @@ fn the_shortcut_list_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
         settle(cx, &fx);
     }
 }
+
+/// FP-K1 (`resolveWindowKey`): Ctrl+F stays the filter's after Filter
+/// Current Directory is rebound and does nothing while the filter is open
+/// (the keyboard stays where it is), and Ctrl+J, Ctrl+, and Ctrl+\ win over
+/// a user binding on the same keys unless it is a chord starting with them.
+#[gpui_kit::test]
+fn ctrl_f_and_the_window_keys_win_over_a_plain_user_binding(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bind = |cx: &mut TestAppContext, pairs: &[(&str, &str)]| {
+        cx.update(|cx| {
+            let mut ov = AppState::get(cx).store.keybindings.clone();
+            for (k, v) in pairs {
+                ov.insert(k.to_string(), Some(v.to_string()));
+            }
+            AppState::set_keybindings(cx, ov);
+        });
+        settle(cx, &fx);
+    };
+    let filter = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, cx| {
+            let st = &ws.active_pane().read(cx).state;
+            st.filter_open.then(|| st.filter().to_string())
+        })
+    };
+    bind(
+        cx,
+        &[
+            ("general.filterCurrentDir", "Ctrl+Shift+L"),
+            ("view.toggleSidebar", "Ctrl+J"),
+            ("view.toggleHidden", "Ctrl+,"),
+        ],
+    );
+    keys(cx, &fx, "ctrl-f");
+    assert_eq!(filter(cx), Some(String::new()), "Ctrl+F still opens it");
+    type_text(cx, &fx, "ta");
+    keys(cx, &fx, "enter");
+    keys(cx, &fx, "ctrl-f");
+    type_text(cx, &fx, "x");
+    assert_eq!(
+        filter(cx),
+        Some("ta".to_string()),
+        "Ctrl+F with the filter open left the keyboard on the list"
+    );
+    keys(cx, &fx, "escape");
+    assert_eq!(filter(cx), None);
+    keys(cx, &fx, "ctrl-shift-l");
+    assert_eq!(filter(cx), Some(String::new()), "the new binding works too");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "escape");
+
+    let sidebar = sidebar_shown(cx);
+    let hidden = cx.read(|cx| AppState::get(cx).settings.show_hidden);
+    keys(cx, &fx, "ctrl-j");
+    assert_eq!(overlay(cx, &fx), Some("jobs"), "Ctrl+J opens Jobs");
+    assert_eq!(sidebar_shown(cx), sidebar, "the user binding did not run");
+    keys(cx, &fx, "escape");
+    keys(cx, &fx, "ctrl-,");
+    assert_eq!(overlay(cx, &fx), Some("settings"), "Ctrl+, opens Settings");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).settings.show_hidden),
+        hidden,
+        "the user binding did not run"
+    );
+    keys(cx, &fx, "escape");
+    assert_eq!(overlay(cx, &fx), None);
+
+    // A chord starting with Ctrl+J takes it.
+    bind(cx, &[("view.toggleSidebar", "Ctrl+J Ctrl+B")]);
+    keys(cx, &fx, "ctrl-j ctrl-b");
+    assert_eq!(overlay(cx, &fx), None, "the chord kept Ctrl+J");
+    assert_eq!(sidebar_shown(cx), !sidebar, "the chord ran");
+}

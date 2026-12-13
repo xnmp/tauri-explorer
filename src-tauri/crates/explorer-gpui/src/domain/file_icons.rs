@@ -535,9 +535,28 @@ pub fn folder_svg(
     if let Some(badge) = badge {
         svg.push_str(badge);
     }
+    let glyph = if outline {
+        RepositoryGlyph::outline(large)
+    } else {
+        RepositoryGlyph::of(large)
+    };
+    svg.push_str(&emblem_svg(decoration, large, glyph, ink));
+    svg.push_str("</svg>");
+    svg
+}
+
+/// A folder's emblem (`FolderDecoration.svelte`) as SVG elements in its
+/// 48-unit (`large`) or 18-unit box: a linked folder's arrow, or a
+/// repository's branch glyph at `glyph`, both in `ink`.
+pub fn emblem_svg(
+    decoration: FolderDecoration,
+    large: bool,
+    glyph: RepositoryGlyph,
+    ink: &str,
+) -> String {
     match decoration {
-        FolderDecoration::None => {}
-        FolderDecoration::Linked => svg.push_str(&format!(
+        FolderDecoration::None => String::new(),
+        FolderDecoration::Linked => format!(
             r#"<path d="{}" stroke="{ink}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"#,
             if large {
                 "M18 34L30 22M30 22H21M30 22V31"
@@ -545,18 +564,9 @@ pub fn folder_svg(
                 "M7 12L11 8M11 8H8M11 8V11"
             },
             if large { 2.5 } else { 1.3 },
-        )),
-        FolderDecoration::Repository => svg.push_str(
-            &if outline {
-                RepositoryGlyph::outline(large)
-            } else {
-                RepositoryGlyph::of(large)
-            }
-            .svg(ink),
         ),
+        FolderDecoration::Repository => glyph.svg(ink),
     }
-    svg.push_str("</svg>");
-    svg
 }
 
 #[cfg(test)]

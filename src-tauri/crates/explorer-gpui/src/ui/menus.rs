@@ -1131,6 +1131,7 @@ impl Render for FileMenu {
         let tk = Tokens::get(cx);
         let m = self.style.metrics();
         let columns = self.style == MenuStyle::Columns;
+        let context = self.style == MenuStyle::Context;
         let chrome = self.style.chrome(&tk);
         let menu = div()
             .id(if columns { "column-menu" } else { "popup-menu" })
@@ -1169,7 +1170,7 @@ impl Render for FileMenu {
                 }
             }))
             .on_mouse_down_out(crate::ui::modal::outside_press(cx.listener(
-                |this, e: &MouseDownEvent, w, cx| {
+                move |this, e: &MouseDownEvent, w, cx| {
                     // A press in the open submenu is inside the menu.
                     let in_submenu = this.sub_row.is_some()
                         && this
@@ -1180,12 +1181,20 @@ impl Render for FileMenu {
                         return;
                     }
                     this.close(w, cx);
-                    // The backdrop's `contextmenu` closes the menu and hands
-                    // the press, a frame later, to what is under it.
-                    if e.button == MouseButton::Right {
-                        let press = e.clone();
-                        w.on_next_frame(move |w, cx| {
-                            w.dispatch_event(PlatformInput::MouseDown(press), cx);
+                    // `ContextMenu.svelte`'s backdrop `contextmenu` closes
+                    // the menu and hands the press to what is under it once
+                    // the menu is gone (`requestAnimationFrame`, then
+                    // `elementFromPoint`); the other menus' backdrops only
+                    // close. A frame's callbacks run before it is drawn and
+                    // a press is hit-tested against the last drawn frame, so
+                    // the press waits for the frame after the one that drops
+                    // the menu and its backdrop.
+                    if e.button == MouseButton::Right && context {
+                        let press = PlatformInput::MouseDown(e.clone());
+                        w.on_next_frame(move |w, _| {
+                            w.on_next_frame(move |w, cx| {
+                                w.dispatch_event(press, cx);
+                            });
                         });
                     }
                 },
@@ -1225,7 +1234,7 @@ impl Render for FileMenu {
             );
         // `ContextMenu.svelte`'s `menuReveal` (AUD-7); the other menus
         // appear at once.
-        let menu = if self.style == MenuStyle::Context {
+        let menu = if context {
             let key = ("context-menu-reveal", cx.entity_id().as_u64() as usize);
             crate::ui::motion::reveal(menu, key, tk.px(crate::ui::motion::MENU_DROP))
         } else {

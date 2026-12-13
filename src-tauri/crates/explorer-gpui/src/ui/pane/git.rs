@@ -42,6 +42,9 @@ pub(super) struct PaneGit {
     scm_choice: Option<bool>,
     /// The commit graph shown in place of the file list.
     graph: Option<(Entity<GitGraphView>, Subscription)>,
+    /// The repository of a graph hidden while the Git Commit Graph flag is
+    /// off: saved with the pane and shown again with the flag (W-R4).
+    hidden_graph: Option<String>,
     /// The graph was replaced or closed without a window at hand: the next
     /// render gives focus back if it went with the old graph.
     refocus: bool,
@@ -543,6 +546,39 @@ impl PaneView {
     /// The commit graph, when the pane shows it.
     pub fn graph(&self) -> Option<Entity<GitGraphView>> {
         self.git.graph.as_ref().map(|(g, _)| g.clone())
+    }
+
+    /// The repository of the pane's commit graph, shown or hidden by the
+    /// flag: what its saved leaf keeps (`persistTab`'s `gitGraph`).
+    pub fn saved_graph(&self, cx: &App) -> Option<String> {
+        self.graph()
+            .map(|g| g.read(cx).root().to_string())
+            .or_else(|| self.git.hidden_graph.clone())
+    }
+
+    /// Shows the graph of `root` while the flag is on, or keeps it hidden
+    /// until the flag comes on.
+    pub fn restore_graph_or_hide(&mut self, root: &str, cx: &mut Context<Self>) {
+        if AppState::get(cx).settings.enable_git_graph {
+            self.restore_graph(root, cx);
+        } else {
+            self.git.hidden_graph = Some(root.to_string());
+        }
+    }
+
+    /// The Git Commit Graph flag changed: a shown graph is hidden, keeping
+    /// its repository, and a hidden one shown again.
+    pub fn graph_flag_changed(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if on {
+            if let Some(root) = self.git.hidden_graph.take() {
+                self.restore_graph(&root, cx);
+            }
+        } else if let Some(root) = self.saved_graph(cx) {
+            self.git.hidden_graph = Some(root);
+            if self.git.graph.is_some() {
+                self.toggle_graph(window, cx);
+            }
+        }
     }
 
     /// `git.fetch`: fetch from every remote of the pane's repository as the

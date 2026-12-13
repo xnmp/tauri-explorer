@@ -725,8 +725,11 @@ fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
         shade: "#be8a00".into(),
         surface: "#ffffff".into(),
         decoration,
-        glyph: "#102030".into(),
-        arrow: "#ff00ff".into(),
+        ink: match decoration {
+            FolderDecoration::Repository => "#102030",
+            _ => "#ff00ff",
+        }
+        .into(),
     };
     let at = |cx: &mut TestAppContext, svg: String, x: f32, y: f32| {
         let art = Artwork::Markup {
@@ -779,6 +782,12 @@ fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
         assert!(
             near(at(cx, link, 24.0, 28.0), arrow, 4),
             "{outline}: the arrow"
+        );
+        let plain = front_layer_svg(&paint(outline, FolderDecoration::None));
+        assert_eq!(
+            at(cx, plain, 24.0, 28.0).3,
+            0,
+            "{outline}: nothing over a plain folder's photos"
         );
     }
 }

@@ -3272,3 +3272,139 @@ fn a_refused_peek_watch_is_tried_again(cx: &mut TestAppContext) {
     advance(cx, &fx, 500);
     assert_eq!(fx.watcher.live(&slow), 1, "the next update registered it");
 }
+
+/// L:1323 (`docs/lessons/1323-permanent-peek-drop.md`): a file row inside
+/// an open peek takes a drop into the peek's folder, in Details, List and
+/// Tiles, instead of passing it to the pane (which would leave the dropped
+/// file where it was).
+#[gpui_kit::test]
+fn a_drop_on_a_file_inside_a_peek_lands_in_the_peeks_folder(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        for name in ["d.txt", "l.txt", "t.txt"] {
+            fs::write(root.join(name), name).unwrap();
+        }
+    });
+    let alpha = fx.root.join("alpha");
+    for (view, name) in [
+        (CommandId::ViewDetails, "d.txt"),
+        (CommandId::ViewList, "l.txt"),
+        (CommandId::ViewTiles, "t.txt"),
+    ] {
+        run(cx, &fx, view);
+        if find(cx, &fx, id("entry", &alpha.join("one.txt"))).is_none() {
+            if view == CommandId::ViewTiles {
+                click(cx, &fx, id("entry", &alpha));
+                run(cx, &fx, CommandId::PeekFolder);
+            } else {
+                click(cx, &fx, id("caret", &alpha));
+            }
+        }
+        let from = id("entry", &fx.root.join(name));
+        let onto = id("entry", &alpha.join("one.txt"));
+        cx.update_window(fx.handle, |_, w, cx| w.drag_to(from, onto, cx))
+            .unwrap();
+        settle(cx, &fx);
+        assert!(
+            alpha.join(name).is_file(),
+            "{view:?}: {name} moved into alpha"
+        );
+        assert!(!fx.root.join(name).exists(), "{view:?}");
+    }
+}
+
+/// L:1330 (`docs/lessons/1330-list-peek-lineage.md`): a List card draws the
+/// open folder's own guide under its caret as well as a nested folder's
+/// guide under the nested caret, as Details does.
+#[gpui_kit::test]
+fn a_list_card_draws_its_folders_guide_and_the_nested_one(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    click(cx, &fx, id("caret", &alpha.join("inner")));
+    assert!(find(cx, &fx, id("entry", &alpha.join("inner/deep.txt"))).is_some());
+    let card = bounds(cx, &fx, id("list-card", &alpha));
+    let (quads, scale) = cx
+        .update_window(fx.handle, |_, w, _| (w.painted_quads(), w.scale_factor()))
+        .unwrap();
+    // Guides: 1.5px-wide filled lines (snapped to whole device pixels)
+    // inside the card.
+    let guides: Vec<f32> = quads
+        .iter()
+        .filter(|q| !q.background.is_transparent())
+        .filter(|q| q.bounds.size.width.0 / scale <= 2.5)
+        .map(|q| {
+            let b = q.bounds;
+            (
+                (b.origin.x.0 + b.size.width.0 / 2.0) / scale,
+                b.origin.y.0 / scale,
+            )
+        })
+        .filter(|(x, y)| {
+            *x >= f32::from(card.left())
+                && *x <= f32::from(card.right())
+                && *y >= f32::from(card.top()) - 4.0
+                && *y <= f32::from(card.bottom())
+        })
+        .map(|(x, _)| x)
+        .collect();
+    for folder in [alpha.clone(), alpha.join("inner")] {
+        let caret = f32::from(bounds(cx, &fx, id("caret", &folder)).center().x);
+        assert!(
+            guides.iter().any(|x| (x - caret).abs() <= 2.0),
+            "a guide under {}'s caret at {caret}: {guides:?}",
+            s(&folder)
+        );
+    }
+}
+
+/// L:1294, `1a1503a20`: a Tiles panel's tiles are the grid's own tiles,
+/// as wide and as tall as the tiles of the folder around it.
+#[gpui_kit::test]
+fn a_tiles_panels_tiles_are_the_grids_size(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewTiles);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("entry", &alpha));
+    run(cx, &fx, CommandId::PeekFolder);
+    let grid = bounds(cx, &fx, id("entry", &fx.root.join("notes.txt")));
+    let panel = bounds(cx, &fx, id("entry", &alpha.join("one.txt")));
+    // (A grid tile stretches 2px past `TileLayout::height` in its row; a
+    // panel tile keeps that height.)
+    assert!(
+        near(panel.size.width, grid.size.width, 1.0)
+            && near(panel.size.height, grid.size.height, 2.5),
+        "panel tile {panel:?} vs grid tile {grid:?}"
+    );
+}
+
+/// L:1240 (`docs/lessons/1240-folder-peek-list.md`): opening and closing a
+/// List card keeps its folder's row where it was, selected and keyed: the
+/// next arrow walks from it (into the card while open, past it when shut).
+#[gpui_kit::test]
+fn a_list_cards_header_stays_put_and_keyed_through_a_toggle(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::ViewList);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("entry", &alpha));
+    let header = bounds(cx, &fx, id("entry", &alpha));
+    run(cx, &fx, CommandId::PeekFolder);
+    assert!(find(cx, &fx, id("list-card", &alpha)).is_some(), "open");
+    assert_eq!(bounds(cx, &fx, id("entry", &alpha)), header);
+    assert_eq!(cursor(cx, &fx).as_deref(), Some("alpha"));
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    keys(cx, &fx, "down");
+    assert!(
+        cursor(cx, &fx).unwrap().starts_with("alpha/"),
+        "{:?}",
+        cursor(cx, &fx)
+    );
+    keys(cx, &fx, "up");
+    run(cx, &fx, CommandId::PeekFolder);
+    assert!(find(cx, &fx, id("list-card", &alpha)).is_none(), "shut");
+    assert_eq!(bounds(cx, &fx, id("entry", &alpha)), header);
+    assert_eq!(cursor(cx, &fx).as_deref(), Some("alpha"));
+    assert_eq!(selected(cx, &fx), ["alpha"]);
+    keys(cx, &fx, "down");
+    assert_eq!(cursor(cx, &fx).as_deref(), Some("beta"));
+}

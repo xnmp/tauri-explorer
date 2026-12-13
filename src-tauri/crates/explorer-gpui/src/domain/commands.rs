@@ -1540,7 +1540,9 @@ pub fn display_shortcut(keystrokes: &str) -> String {
                     "ctrl" => "Ctrl".to_string(),
                     "shift" => "Shift".to_string(),
                     "alt" => "Alt".to_string(),
-                    "cmd" | "super" => "Cmd".to_string(),
+                    // `formatShortcut` (#239): Cmd on macOS, Super elsewhere.
+                    "cmd" | "super" if cfg!(target_os = "macos") => "Cmd".to_string(),
+                    "cmd" | "super" => "Super".to_string(),
                     other => other.to_string(),
                 })
                 .collect();

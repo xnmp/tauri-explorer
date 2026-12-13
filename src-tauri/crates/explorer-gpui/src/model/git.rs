@@ -1090,6 +1090,29 @@ mod tests {
         );
     }
 
+    /// `1d76df8bd`: a status load (a watcher refresh) still running for the
+    /// folder left behind never overwrites the panel of the folder the
+    /// pane moved to, in either order of arrival.
+    #[test]
+    fn a_stale_scm_load_never_overwrites_the_next_folders_panel() {
+        let (_a, a) = repo();
+        let (_b, b) = repo();
+        let mut scm = ScmState::default();
+        let from_a = scm.request(&w(&a));
+        let from_b = scm.request(&w(&b));
+        assert!(!scm.apply(from_a, load_scm(&w(&a))), "superseded");
+        assert!(scm.summary().is_none(), "the old repo's rows never show");
+        assert!(scm.apply(from_b, load_scm(&w(&b))));
+        let root = |scm: &ScmState| scm.summary().and_then(|s| s.repo_root.clone());
+        assert_eq!(root(&scm), Some(w(&b)));
+        // A refresh of b in flight when the pane goes back to a.
+        let refresh_b = scm.request(&w(&b));
+        let back_to_a = scm.request(&w(&a));
+        assert!(scm.apply(back_to_a, load_scm(&w(&a))));
+        assert!(!scm.apply(refresh_b, load_scm(&w(&b))), "late refresh");
+        assert_eq!(root(&scm), Some(w(&a)));
+    }
+
     #[test]
     fn concurrent_index_writers_all_succeed() {
         // Two panes (or a panel reopened mid-operation) writing one index at

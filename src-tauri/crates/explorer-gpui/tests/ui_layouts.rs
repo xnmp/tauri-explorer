@@ -1908,3 +1908,68 @@ fn the_tab_outline_holds_while_a_tab_opens_and_closes(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// L:1891 (`docs/lessons/1891-islands-tab-accent.md`): the selected tab
+/// keeps its 2px accent top in the layouts that draw one, Floating Islands
+/// included (its seam takes only the tab's fill).
+#[gpui_kit::test]
+fn the_selected_tab_keeps_its_accent_top_under_the_island_seam(cx: &mut TestAppContext) {
+    for layout in [DEFAULT_ID, FLOATING_ISLANDS_ID] {
+        let fx = fixture(cx, 1200., layout);
+        set_zoom(cx, &fx, 100);
+        run(cx, &fx, CommandId::NewTab);
+        let tab = get_tab(cx, &fx, 1);
+        let accent = cx.read(|cx| {
+            explorer_gpui::ui::theme::hsla(explorer_gpui::ui::theme::Tokens::get(cx).t.accent)
+        });
+        let (painted, scale) = quads(cx, &fx);
+        let device = |v: Pixels| (f32::from(v) * scale).round();
+        let top = painted.iter().find(|q| {
+            q.bounds.origin.x.0.round() == device(tab.origin.x)
+                && q.bounds.origin.y.0.round() == device(tab.origin.y)
+                && q.bounds.size.width.0.round() == device(tab.size.width)
+                && (q.border_widths.top.0 / scale - 2.0).abs() < 0.25
+                && q.border_color == accent
+        });
+        assert!(top.is_some(), "{layout}: the selected tab's accent top");
+    }
+}
+
+/// L:2005, `4c7370e92` (`docs/lessons/2005-split-panes-shrink-to-fit.md`):
+/// three split panes in an 806px window shrink to fit it side by side;
+/// nothing overflows, so nothing scrolls, and clicking a pane leaves every
+/// pane where it was (L:1983's reveal has nothing to do).
+#[gpui_kit::test]
+fn split_panes_shrink_to_fit_a_narrow_window_and_a_click_moves_none(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 806., DEFAULT_ID);
+    set_zoom(cx, &fx, 100);
+    run(cx, &fx, CommandId::SplitRight);
+    run(cx, &fx, CommandId::SplitRight);
+    let window = window_size(cx, &fx);
+    let frames = |cx: &mut TestAppContext| {
+        (1..=3)
+            .map(|i| {
+                find(cx, &fx, SharedString::from(format!("pane-frame-{i}"))).expect("three panes")
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = frames(cx);
+    for (i, b) in before.iter().enumerate() {
+        assert!(
+            b.size.width > px(60.),
+            "pane {i} keeps a usable width: {b:?}"
+        );
+        assert!(
+            b.left() >= px(0.) && b.right() <= window.width,
+            "pane {i} inside the window: {b:?} in {window:?}"
+        );
+    }
+    for pair in before.windows(2) {
+        assert!(pair[0].right() <= pair[1].left(), "side by side: {pair:?}");
+    }
+    let target = SharedString::from("pane-frame-3");
+    cx.update_window(fx.handle, |_, w, cx| w.click(target, cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert_eq!(frames(cx), before, "the click moved no pane");
+}

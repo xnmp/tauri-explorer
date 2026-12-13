@@ -1834,3 +1834,39 @@ fn the_diffs_buttons_are_tab_stops_that_enter_presses(cx: &mut TestAppContext) {
         "Enter staged the first hunk: {cached}"
     );
 }
+
+// ── Fix-history rules (batch SCAR2) ────────────────────────────────────────
+
+/// A:019: a tree folder's Stage and Unstage take every file under it,
+/// nested folders included, and nothing outside it.
+#[gpui_kit::test]
+fn a_tree_folders_stage_and_unstage_take_every_file_under_it(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    fs::create_dir_all(root.join("src/lib")).unwrap();
+    fs::write(root.join("src/lib/util.ts"), "v1\n").unwrap();
+    git(&root, &["add", "src/lib/util.ts"]);
+    git(
+        &root,
+        &["commit", "-q", "-m", "util", "--", "src/lib/util.ts"],
+    );
+    fs::write(root.join("src/lib/util.ts"), "v2, edited\n").unwrap();
+    let fx = open(cx, dir, root, |s| s.settings.scm_tree_view = true);
+    let staged = |root: &Path| {
+        let mut names: Vec<String> = git(root, &["diff", "--cached", "--name-only"])
+            .lines()
+            .map(str::to_string)
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(staged(&fx.root), ["src/App.tsx"]);
+    click(cx, &fx, "scm-stage-folder-changes-src");
+    assert_eq!(
+        staged(&fx.root),
+        ["src/App.tsx", "src/index.css", "src/lib/util.ts"],
+        "the folder's own and its subfolder's changes, not README.md"
+    );
+    click(cx, &fx, "scm-unstage-folder-staged-src");
+    assert_eq!(staged(&fx.root), Vec::<String>::new());
+    assert!(has_row(cx, &fx, "changes", "src/lib/util.ts"));
+}

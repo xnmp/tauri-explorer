@@ -3581,3 +3581,123 @@ fn ctrl_f_and_the_window_keys_win_over_a_plain_user_binding(cx: &mut TestAppCont
     assert_eq!(overlay(cx, &fx), None, "the chord kept Ctrl+J");
     assert_eq!(sidebar_shown(cx), !sidebar, "the chord ran");
 }
+
+// ── Fix-history rules (batch SCAR2) ────────────────────────────────────────
+
+/// A:035, A:017: the sidebar and the Source Control panel have separate
+/// keys, each leaving the other alone, and every toggle reads the current
+/// state (a second press undoes the first), the palette's Toggle Files
+/// Sidebar included.
+#[gpui_kit::test]
+fn sidebar_and_scm_toggles_are_separate_and_follow_the_current_state(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert!(sidebar_shown(cx));
+    assert!(!exists(cx, &fx, "scm-panel"));
+    keys(cx, &fx, "ctrl-shift-g");
+    assert!(exists(cx, &fx, "scm-panel"), "Ctrl+Shift+G shows the panel");
+    assert!(sidebar_shown(cx), "and leaves the sidebar");
+    keys(cx, &fx, "ctrl-b");
+    assert!(!sidebar_shown(cx), "Ctrl+B hides the sidebar");
+    assert!(exists(cx, &fx, "scm-panel"), "and leaves the panel");
+    keys(cx, &fx, "ctrl-b");
+    assert!(sidebar_shown(cx), "a second Ctrl+B shows it again");
+    keys(cx, &fx, "ctrl-shift-g");
+    assert!(
+        !exists(cx, &fx, "scm-panel"),
+        "a second Ctrl+Shift+G hides it"
+    );
+    assert!(sidebar_shown(cx));
+    run(cx, &fx, CommandId::FocusFilesSidebar);
+    assert!(
+        !sidebar_shown(cx),
+        "Toggle Files Sidebar hides a shown sidebar"
+    );
+    run(cx, &fx, CommandId::FocusFilesSidebar);
+    assert!(sidebar_shown(cx), "and shows a hidden one");
+}
+
+/// `57d91c031`, `fdf7d29b2`, `1ac6b0172`: Super+Alt+L / ' / P / ; split
+/// the pane left, right, up and down (Super is GPUI's platform modifier
+/// on Linux and Windows, Cmd on macOS, so the defaults fire without the
+/// WebKitGTK workaround); the cheatsheet names the modifier as the
+/// WebView does (Super off macOS, never "Cmd" on Linux). Ctrl+M is New
+/// Pane at once, never a chord prefix, and the chords keep Alt+M.
+#[gpui_kit::test]
+fn the_super_alt_split_keys_and_alt_m_chords_work_and_read_as_the_webview(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let active_rect = |cx: &mut TestAppContext| {
+        fx.ws.read_with(cx, |ws, _| {
+            let tab = ws.workspace().active_tab();
+            let rects = tab.root.rects();
+            let r = rects.iter().find(|r| r.0 == tab.active).copied().unwrap();
+            (rects.len(), r.1 + r.3 / 2., r.2 + r.4 / 2.)
+        })
+    };
+    for (keystroke, dx, dy) in [
+        ("super-alt-l", -1., 0.),
+        ("super-alt-'", 1., 0.),
+        ("super-alt-p", 0., -1.),
+        ("super-alt-;", 0., 1.),
+    ] {
+        let (count, x, y) = active_rect(cx);
+        keys(cx, &fx, keystroke);
+        let (after, nx, ny) = active_rect(cx);
+        assert_eq!(after, count + 1, "{keystroke} split the pane");
+        assert!(
+            (nx - x) * dx >= 0. && (ny - y) * dy >= 0. && (nx - x, ny - y) != (0., 0.),
+            "{keystroke}: the new pane went the wrong way ({x},{y}) -> ({nx},{ny})"
+        );
+    }
+    let (count, ..) = active_rect(cx);
+    keys(cx, &fx, "ctrl-m");
+    assert_eq!(active_rect(cx).0, count + 1, "Ctrl+M adds a pane at once");
+
+    let address =
+        |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_address_bar);
+    let shown = address(cx);
+    keys(cx, &fx, "alt-m d");
+    assert_eq!(address(cx), !shown, "Alt+M D toggles the address bar");
+    keys(cx, &fx, "alt-m d");
+    assert_eq!(address(cx), shown);
+
+    keys(cx, &fx, "ctrl-/");
+    let texts = texts_in(cx, &fx, "cheatsheet");
+    let meta = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Super"
+    };
+    assert!(
+        texts.contains(&format!("{meta}+Alt+L")),
+        "Split Pane Left reads {meta}+Alt+L: {texts:?}"
+    );
+    if !cfg!(target_os = "macos") {
+        assert!(!texts.iter().any(|t| t.contains("Cmd")), "{texts:?}");
+    }
+}
+
+/// `08e3d437d`: while a shortcut is recording, every key goes to the
+/// recorder: a key bound to a window command (Ctrl+B, Ctrl+Shift+G) is
+/// recorded and never runs, and Escape cancels the recording only.
+#[gpui_kit::test]
+fn a_recording_swallows_window_keys(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenKeybindings);
+    type_text(cx, &fx, "copy");
+    assert!(sidebar_shown(cx));
+    for (stroke, shown) in [("ctrl-b", "Ctrl+B"), ("ctrl-shift-g", "Ctrl+Shift+G")] {
+        record(cx, &fx, "edit.copy", false);
+        keys(cx, &fx, stroke);
+        assert!(sidebar_shown(cx), "{stroke} did not toggle the sidebar");
+        assert!(!exists(cx, &fx, "scm-panel"), "{stroke} opened no panel");
+        assert!(
+            texts_in(cx, &fx, "kb-conflict-edit.copy")
+                .concat()
+                .contains("Conflicts with"),
+            "{stroke} was recorded ({shown})"
+        );
+        keys(cx, &fx, "escape");
+    }
+    assert_eq!(overlay(cx, &fx), Some("keybindings"));
+    assert_eq!(editor_query(cx, &fx), "copy");
+}

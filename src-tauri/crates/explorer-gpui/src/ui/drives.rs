@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use explorer_platform::files::drives::Drive;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Window};
 
@@ -19,11 +20,12 @@ const UNPUSHED_POLL: Duration = Duration::from_millis(1500);
 
 /// Starts the drive monitor for this process (the app calls it once).
 pub fn start(cx: &mut App) {
-    let (changed, mut changes) = futures::channel::mpsc::unbounded::<()>();
+    let changed = follow(cx, poll, || {
+        platform::spawn(explorer_platform::files::drives::list())
+    });
     #[cfg(target_os = "linux")]
     {
         platform::install();
-        let changed = changed.clone();
         explorer_platform::files::linux_volumes::init_monitor(
             move |_live| {
                 let _ = changed.unbounded_send(());
@@ -31,11 +33,38 @@ pub fn start(cx: &mut App) {
             platform::spawn_detached,
         );
     }
+    #[cfg(not(target_os = "linux"))]
+    drop(changed);
+}
+
+fn poll() -> Duration {
+    if explorer_platform::files::drives::updates_live() {
+        PUSHED_POLL
+    } else {
+        UNPUSHED_POLL
+    }
+}
+
+/// Keeps `AppState::drives` equal to `list`'s answer: lists at once, then
+/// again on each send to the returned channel (an insert or eject) and
+/// after every `poll()` as a backstop.
+pub fn follow<F, Fut, E>(
+    cx: &mut App,
+    poll: fn() -> Duration,
+    list: F,
+) -> futures::channel::mpsc::UnboundedSender<()>
+where
+    F: Fn() -> Fut + 'static,
+    Fut: std::future::Future<Output = Result<Vec<Drive>, E>> + 'static,
+    E: std::fmt::Display,
+{
+    let (changed, mut changes) = futures::channel::mpsc::unbounded::<()>();
+    // Held by the loop: with no monitor (not Linux) the channel must stay
+    // open, or `changes.next()` would end at once and spin.
+    let open = changed.clone();
     cx.spawn(async move |cx| loop {
-        // Held by the loop: with no monitor (not Linux) the channel must
-        // stay open, or `changes.next()` would end at once and spin.
-        let _open = &changed;
-        let listed = platform::spawn(explorer_platform::files::drives::list()).await;
+        let _open = &open;
+        let listed = list().await;
         cx.update(|cx| match listed {
             Ok(drives) => {
                 if AppState::get(cx).drives != drives {
@@ -45,12 +74,7 @@ pub fn start(cx: &mut App) {
             }
             Err(e) => eprintln!("explorer-gpui: drive list failed: {e}"),
         });
-        let poll = if explorer_platform::files::drives::updates_live() {
-            PUSHED_POLL
-        } else {
-            UNPUSHED_POLL
-        };
-        let timer = cx.background_executor().timer(poll).fuse();
+        let timer = cx.background_executor().timer(poll()).fuse();
         futures::pin_mut!(timer);
         futures::select! {
             _ = changes.next() => {}
@@ -58,6 +82,7 @@ pub fn start(cx: &mut App) {
         }
     })
     .detach();
+    changed
 }
 
 /// Mounts a discovered volume, then opens it in the active pane.

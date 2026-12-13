@@ -1073,6 +1073,24 @@ mod tests {
         assert_eq!(titles, ["Bookmarks", "Removable Drives", "Recent"]);
     }
 
+    /// `7f11b38d6` (#616): the Recycle Bin is a Bookmarks row, opening the
+    /// in-app location, unless the setting hides it.
+    #[test]
+    fn the_recycle_bin_row_follows_its_setting() {
+        let bin = |st: &AppState| {
+            sections(st, 0)[0]
+                .rows
+                .iter()
+                .filter(|r| r.label == "Recycle Bin")
+                .map(|r| r.path.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut st = state("/nonexistent-home");
+        assert_eq!(bin(&st), [crate::model::trash::LOCATION]);
+        st.settings.show_recycle_bin = false;
+        assert!(bin(&st).is_empty());
+    }
+
     /// The sidebar shows the platform's drive list as the WebView groups
     /// it: removable and unknown volumes (mounted or not), then cloud
     /// mounts; fixed and network drives stay out (L:546, A:071).

@@ -1398,3 +1398,26 @@ fn tab_reaches_the_sidebar_handle_and_the_pane_before_its_bar(cx: &mut TestAppCo
     want.push(Stop::List);
     assert_eq!(back, want, "Shift+Tab: the same stops backwards");
 }
+
+/// `9ce5e90bc`: a column's separator drag resizes it with the pointer and
+/// never below the column's minimum (Name 150, the others 80).
+#[gpui_kit::test]
+fn a_column_drag_follows_the_pointer_and_stops_at_its_minimum(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    for (i, min) in [(0usize, 150.), (1, 80.)] {
+        let before = width_of(cx, &fx, i);
+        let at = find(cx, &fx, id(format!("resize-{i}"))).unwrap().center();
+        with_window(cx, &fx, |w, cx| w.drag(at, point(at.x + px(40.), at.y), cx));
+        settle(cx, &fx);
+        assert!(
+            (width_of(cx, &fx, i) - (before + 40.)).abs() <= 1.,
+            "column {i} grows with the pointer"
+        );
+        let at = find(cx, &fx, id(format!("resize-{i}"))).unwrap().center();
+        with_window(cx, &fx, |w, cx| {
+            w.drag(at, point(at.x - px(2000.), at.y), cx)
+        });
+        settle(cx, &fx);
+        assert_eq!(width_of(cx, &fx, i), min, "column {i} stops at its minimum");
+    }
+}

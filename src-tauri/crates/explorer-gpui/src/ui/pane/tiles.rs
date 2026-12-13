@@ -358,23 +358,16 @@ impl PaneView {
     }
 
     /// One tile: icon, two-line name and Git chip, with its row gestures.
-    /// A panel's tile (`in_panel`) has no Git status: `TilePanelsView`'s
-    /// `panelTile` keys it by the pane's folder, not the panel's, so the
-    /// WebView draws no chip and no status colour there (PIX-2(k)).
     fn tile(
         &self,
         pos: usize,
         now: i64,
         tile_width: f32,
-        in_panel: bool,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.ask_empty(pos, cx);
-        let mut texts = self.entry_texts(pos, now, cx)?;
-        if in_panel {
-            texts.git = None;
-        }
+        let texts = self.entry_texts(pos, now, cx)?;
         let selected = self.state.selection.is_selected(&texts.path);
         let editing = matches!(&self.state.edit, Some(InlineEdit::Rename { path, .. }) if *path == texts.path);
         let open = self.state.is_open(&texts.path);
@@ -674,7 +667,7 @@ impl PaneView {
                                 let cell = div().flex_1().min_w_0();
                                 let tile = match at.checked_sub(creating) {
                                     _ if at >= end => None,
-                                    Some(pos) => this.tile(pos, now, tile_width, false, &tk, cx),
+                                    Some(pos) => this.tile(pos, now, tile_width, &tk, cx),
                                     None => Some(this.render_tile_create(&tk, cx)),
                                 };
                                 match tile {
@@ -777,7 +770,7 @@ impl PaneView {
                 let tile = if entry == CREATE_TILE {
                     Some(self.render_tile_create(tk, cx))
                 } else {
-                    self.tile(entry, now, x1 - x0, false, tk, cx)
+                    self.tile(entry, now, x1 - x0, tk, cx)
                 };
                 if let Some(tile) = tile {
                     let (top, height) = row_edges(row_y, self.state.tile_layout.row_pitch(), tk);
@@ -1038,14 +1031,8 @@ impl PaneView {
             .take((last_row.saturating_sub(first_row)) * cols)
             .filter_map(|(offset, &entry)| {
                 let (row, col) = (offset / cols, offset % cols);
-                let tile = self.tile(
-                    entry,
-                    now,
-                    spec.track - self.state.tile_layout.gap,
-                    true,
-                    tk,
-                    cx,
-                )?;
+                let tile =
+                    self.tile(entry, now, spec.track - self.state.tile_layout.gap, tk, cx)?;
                 Some(
                     div()
                         .absolute()

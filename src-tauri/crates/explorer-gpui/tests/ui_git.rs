@@ -567,9 +567,9 @@ fn names_take_their_git_tone_and_clean_names_the_text_colour(cx: &mut TestAppCon
 /// its parent folder, whose own repository answers, so the peeked entries
 /// get their statuses in Details and List, and an edit in the repo reaches
 /// them when the peek folder is rescanned. A Tiles panel's tile is keyed by
-/// the pane's folder (`TilePanelsView`'s `panelTile` passes no
-/// `directory`), so the WebView draws neither chip nor tint there
-/// (peek-tiles, PIX-2(k)).
+/// the panel's folder too, so it wears the same chip and tint (dev #2147
+/// fixed the WebView's `panelTile`, which keyed it by the pane's folder;
+/// PIX-2(k)).
 #[gpui_kit::test]
 fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -602,15 +602,14 @@ fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppC
         CommandId::ViewTiles,
     ] {
         run(cx, &fx, view);
-        let panel = view == CommandId::ViewTiles;
         assert_eq!(
             chip(cx, &fx, &demo, "tracked.txt").as_deref(),
-            (!panel).then_some("M"),
+            Some("M"),
             "{view:?}"
         );
         assert_eq!(
             chip(cx, &fx, &demo, "new.txt").as_deref(),
-            (!panel).then_some("U"),
+            Some("U"),
             "{view:?}"
         );
         assert_eq!(chip(cx, &fx, &demo, "clean.txt"), None, "{view:?}");
@@ -630,11 +629,7 @@ fn a_repository_peeked_from_outside_shows_its_entries_statuses(cx: &mut TestAppC
             .expect("the peeked name drawn");
         let t = cx.read(explorer_gpui::ui::theme::Tokens::get).t;
         let primary = explorer_gpui::ui::theme::hsla(t.text_primary);
-        assert_eq!(
-            ink == primary,
-            panel,
-            "{view:?}: a panel's name is untinted, a peek row's tinted"
-        );
+        assert_ne!(ink, primary, "{view:?}: the peeked name is tinted");
     }
     run(cx, &fx, CommandId::ViewDetails);
     // The peeked repository is watched as well as the folder, so a

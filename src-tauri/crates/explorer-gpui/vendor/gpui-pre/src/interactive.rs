@@ -732,17 +732,103 @@ pub enum ExternalDragPayload {
 /// Paths handed to the platform for a native file drag. Directory metadata is
 /// provided by the caller to avoid querying it when the platform drag starts.
 #[derive(Debug, Clone, Default, Eq, PartialEq)]
-pub struct FileDragPaths(SmallVec<[(PathBuf, bool); 2]>);
+pub struct FileDragPaths(SmallVec<[(PathBuf, bool); 2]>, Option<DragImage>);
 
 impl FileDragPaths {
     /// Creates a native file-drag payload from paths paired with whether each path is a directory.
     pub fn new(entries: impl IntoIterator<Item = (PathBuf, bool)>) -> Self {
-        Self(entries.into_iter().collect())
+        Self(entries.into_iter().collect(), None)
     }
 
     /// The dragged paths, each paired with whether it is a directory.
     pub fn entries(&self) -> &[(PathBuf, bool)] {
         &self.0
+    }
+
+    /// explorer-gpui patch: the picture the platform shows under the pointer
+    /// while the drag is outside the window, where it can (AUD-5).
+    pub fn with_image(mut self, image: DragImage) -> Self {
+        self.1 = Some(image);
+        self
+    }
+
+    /// explorer-gpui patch: see [`Self::with_image`].
+    pub fn image(&self) -> Option<&DragImage> {
+        self.1.as_ref()
+    }
+
+    /// explorer-gpui patch: the paths as `text/uri-list` (RFC 2483): one
+    /// `file://` URI per absolute path, every line ended by CRLF. A relative
+    /// path has no URI and is left out.
+    pub fn uri_list(&self) -> String {
+        self.0
+            .iter()
+            .filter_map(|(path, _)| file_uri(path))
+            .fold(String::new(), |mut list, uri| {
+                list.push_str(&uri);
+                list.push_str("\r\n");
+                list
+            })
+    }
+}
+
+/// explorer-gpui patch: `path` as a `file://` URI, as GLib's
+/// `g_filename_to_uri` writes it (the WebView's drag-out, `703ec8222`):
+/// every byte outside RFC 3986's unreserved characters, its sub-delims but
+/// `;`, `:`, `@` and `/` percent-encoded (GLib's `UNSAFE_PATH` table), so spaces, `#`, `%`, `?`, newlines,
+/// non-ASCII and non-UTF-8 names survive the receiver's parse.
+#[cfg(unix)]
+fn file_uri(path: &std::path::Path) -> Option<String> {
+    use std::os::unix::ffi::OsStrExt as _;
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut uri = String::from("file://");
+    for &byte in path.as_os_str().as_bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,=:@/".contains(&byte) {
+            uri.push(byte as char);
+        } else {
+            uri.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Some(uri)
+}
+
+/// See the Unix `file_uri`; elsewhere the `url` crate's file URI.
+#[cfg(not(unix))]
+fn file_uri(path: &std::path::Path) -> Option<String> {
+    url::Url::from_file_path(path).ok().map(String::from)
+}
+
+/// explorer-gpui patch: a drag image for an outbound OS drag (AUD-5):
+/// `size` device pixels at the source window's scale factor, as
+/// straight-alpha BGRA rows (the layout of a [`crate::RenderImage`] frame),
+/// and the pixel the pointer holds.
+#[derive(Clone, Eq, PartialEq)]
+pub struct DragImage {
+    /// Width and height in device pixels.
+    pub size: crate::Size<crate::DevicePixels>,
+    /// `size.width * size.height * 4` bytes, B G R A, alpha not premultiplied.
+    pub bgra: std::sync::Arc<[u8]>,
+    /// The pointer's pixel in the image.
+    pub hotspot: Point<crate::DevicePixels>,
+}
+
+impl DragImage {
+    /// Whether `bgra` holds exactly the pixels `size` names (a platform
+    /// shows no image otherwise).
+    pub fn is_valid(&self) -> bool {
+        let (w, h) = (self.size.width.0, self.size.height.0);
+        w > 0 && h > 0 && self.bgra.len() == (w as usize) * (h as usize) * 4
+    }
+}
+
+impl Debug for DragImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DragImage")
+            .field("size", &self.size)
+            .field("hotspot", &self.hotspot)
+            .finish_non_exhaustive()
     }
 }
 

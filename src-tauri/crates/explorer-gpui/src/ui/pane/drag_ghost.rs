@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use ::image::ImageEncoder as _;
 use gpui_kit::base::{TestSupportExt as _, TestTextExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -287,6 +288,207 @@ fn picture_box(
     })
 }
 
+/// What an entry drag hands the OS when it leaves the window (AUD-5): the
+/// paths, and this ghost as the drag image (USER-3b) where the platform
+/// shows one (Wayland; macOS draws its own icons). `viewer` is the source
+/// pane, which asked for the thumbnail.
+pub(crate) fn os_payload(
+    paths: &[std::path::PathBuf],
+    name: &str,
+    picture: Option<&GhostPicture>,
+    viewer: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) -> ExternalDragPayload {
+    let files = FileDragPaths::new(paths.iter().map(|p| (p.clone(), p.is_dir())));
+    let image = window
+        .can_show_external_drag_image()
+        .then(|| os_image(paths.len(), name, picture, viewer, window, cx))
+        .flatten();
+    ExternalDragPayload::Files(match image {
+        Some(image) => files.with_image(image),
+        None => files,
+    })
+}
+
+/// The ghost drawn on the CPU (an SVG through GPUI's own renderer, so the
+/// label is measured with the font it is drawn in), at the window's device
+/// scale. `None` when it cannot be drawn: the drag goes on without one.
+fn os_image(
+    count: usize,
+    name: &str,
+    picture: Option<&GhostPicture>,
+    viewer: EntityId,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<DragImage> {
+    let tk = Tokens::get(cx);
+    let scale = tk.scale * window.scale_factor();
+    let art = picture.and_then(|p| picture_art(p, scale, viewer, &tk, cx));
+    let renderer = cx.svg_renderer();
+    let measure = |text: &str, size: f32, weight: &str| {
+        let font = SvgTextFont {
+            family: crate::ui::theme::UI_FONT,
+            size,
+            weight,
+            style: "normal",
+        };
+        renderer.measure_text_width(text, &font).unwrap_or(0.0)
+    };
+    let label = geometry::fit_label(&geometry::label(count, name), geometry::LABEL_MAX, |t| {
+        measure(t, geometry::FONT, "400")
+    });
+    let badge = count.to_string();
+    let sheet = geometry::sheet(
+        count,
+        picture.map(|p| p.box_size),
+        measure(&label, geometry::FONT, "400"),
+        measure(&badge, geometry::BADGE_FONT, "600"),
+    );
+    let svg = sheet_svg(&sheet, &label, &badge, art.as_ref(), &tk, scale);
+    let parsed = renderer.parse_svg(svg.as_bytes()).ok()?;
+    let device = |v: f32| DevicePixels((v * scale).round().max(1.0) as i32);
+    let image = renderer
+        .render_parsed(
+            &parsed,
+            SvgSize::ExactSize(size(device(sheet.width), device(sheet.height))),
+        )
+        .ok()?;
+    let out = image.size(0);
+    Some(DragImage {
+        size: out,
+        bgra: Arc::from(image.as_bytes(0)?),
+        hotspot: point(device(sheet.hotspot.0), device(sheet.hotspot.1)),
+    })
+}
+
+/// A picture for the sheet: a PNG data URI, the side it is drawn at inside
+/// its box (design px), and whether it is a cropped, rounded thumbnail.
+struct Art {
+    href: String,
+    side: f32,
+    thumb: bool,
+}
+
+/// The picture the ghost shows: the thumbnail once the cache has it, else
+/// the entry's icon rasterised at `scale` device px per design px.
+fn picture_art(
+    p: &GhostPicture,
+    scale: f32,
+    viewer: EntityId,
+    tk: &Tokens,
+    cx: &mut App,
+) -> Option<Art> {
+    let thumb = p.thumb.as_ref().and_then(|key| {
+        crate::ui::thumbnails::request(key, viewer, cx).map(|i| (i, key.size.display as f32))
+    });
+    let (image, side, thumb) = match thumb {
+        Some((image, side)) => (image, side, true),
+        None => {
+            let device = (p.glyph * scale).round().max(1.0) as u32;
+            (rasterise(&icon_art(p, tk), device, cx)?, p.glyph, false)
+        }
+    };
+    let size = image.size(0);
+    let (w, h) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
+    let mut rgba = image.as_bytes(0)?.to_vec();
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px.swap(0, 2);
+    }
+    let mut png = Vec::new();
+    ::image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&rgba, w, h, ::image::ExtendedColorType::Rgba8)
+        .ok()?;
+    use base64::Engine as _;
+    let data = base64::engine::general_purpose::STANDARD.encode(png);
+    Some(Art {
+        href: format!("data:image/png;base64,{data}"),
+        side,
+        thumb,
+    })
+}
+
+/// The sheet as SVG in design px, drawn at `scale` device px per design px.
+fn sheet_svg(
+    sheet: &geometry::Sheet,
+    label: &str,
+    badge: &str,
+    art: Option<&Art>,
+    tk: &Tokens,
+    scale: f32,
+) -> String {
+    use std::fmt::Write as _;
+    let (w, h) = (sheet.width, sheet.height);
+    let mut svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="0 0 {w} {h}"><g opacity="{}">"#,
+        w * scale,
+        h * scale,
+        geometry::OPACITY
+    );
+    let radius = crate::ui::settings::RADIUS_SM;
+    for (i, p) in sheet.pictures.iter().enumerate() {
+        let Some(art) = art else { break };
+        let (cx, cy) = (p.x + p.side / 2.0, p.y + p.side / 2.0);
+        let (x, y, s) = (cx - art.side / 2.0, cy - art.side / 2.0, art.side);
+        let _ = write!(
+            svg,
+            r#"<g transform="rotate({} {cx} {cy})" opacity="{}">"#,
+            p.rotate_deg, p.opacity
+        );
+        let clip = if art.thumb {
+            let _ = write!(
+                svg,
+                r#"<clipPath id="c{i}"><rect x="{x}" y="{y}" width="{s}" height="{s}" rx="{radius}"/></clipPath>"#
+            );
+            format!(r#" clip-path="url(#c{i})""#)
+        } else {
+            String::new()
+        };
+        let _ = write!(
+            svg,
+            r#"<image x="{x}" y="{y}" width="{s}" height="{s}" preserveAspectRatio="xMidYMid slice" href="{}"{clip}/></g>"#,
+            art.href
+        );
+    }
+    let font = xml_escape(crate::ui::theme::UI_FONT);
+    if let Some((x, y, bw)) = sheet.badge {
+        let r = geometry::BADGE / 2.0;
+        let _ = write!(
+            svg,
+            r##"<rect x="{x}" y="{y}" width="{bw}" height="{}" rx="{r}" {}/><text x="{}" y="{}" font-family="{font}" font-size="{}" font-weight="600" text-anchor="middle" dominant-baseline="central" fill="#ffffff">{}</text>"##,
+            geometry::BADGE,
+            paint(tk.c(|t| t.accent)),
+            x + bw / 2.0,
+            y + r,
+            geometry::BADGE_FONT,
+            xml_escape(badge)
+        );
+    }
+    let _ = write!(
+        svg,
+        r#"<text x="{}" y="{}" font-family="{font}" font-size="{}" text-anchor="middle" dominant-baseline="central" xml:space="preserve" {}>{}</text></g></svg>"#,
+        sheet.label.0,
+        sheet.label.1,
+        geometry::FONT,
+        paint(tk.c(|t| t.text_primary)),
+        xml_escape(label)
+    );
+    svg
+}
+
+/// `fill` and `fill-opacity` attributes for `color`.
+fn paint(color: Hsla) -> String {
+    let c = Rgba::from(color);
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!(
+        r##"fill="#{:02x}{:02x}{:02x}" fill-opacity="{}""##,
+        byte(c.r),
+        byte(c.g),
+        byte(c.b),
+        c.a.clamp(0.0, 1.0)
+    )
+}
+
 fn side(size: TileSize, tk: &Tokens) -> f32 {
     f32::from(tk.px(size.display as f32))
 }
@@ -328,7 +530,12 @@ fn label_sheet(label: &str) -> Option<Artwork> {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
+    // A name may hold any character but NUL and '/': drop what XML 1.0
+    // cannot carry (control characters other than tab, LF and CR).
+    s.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'))
+        .collect::<String>()
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")

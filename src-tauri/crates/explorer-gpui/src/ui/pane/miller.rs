@@ -607,17 +607,27 @@ impl PaneView {
                         miller: true,
                     },
                 ),
-                move |d: &EntryDrag, pointer, _, cx| {
-                    crate::ui::mutations::drag_started(d, cx);
-                    let picture = Some(picture.clone());
-                    cx.new(|_| {
-                        super::drag_ghost::DragGhost::new(d.paths.len(), &ghost, picture, pointer)
-                    })
+                {
+                    let (ghost, picture) = (ghost.clone(), picture.clone());
+                    move |d: &EntryDrag, pointer, _, cx| {
+                        crate::ui::mutations::drag_started(d, cx);
+                        let picture = Some(picture.clone());
+                        cx.new(|_| {
+                            super::drag_ghost::DragGhost::new(
+                                d.paths.len(),
+                                &ghost,
+                                picture,
+                                pointer,
+                            )
+                        })
+                    }
                 },
             )
-            .external_drag_payload::<EntryDrag>(|d, _, _| {
-                let files = d.paths.iter().map(|p| (p.clone(), p.is_dir()));
-                Some(ExternalDragPayload::Files(FileDragPaths::new(files)))
+            .external_drag_payload::<EntryDrag>(move |d, w, cx| {
+                let viewer = d.source.pane;
+                let payload =
+                    super::drag_ghost::os_payload(&d.paths, &ghost, Some(&picture), viewer, w, cx);
+                Some(payload)
             });
         self.drop_into(row, entry.path, cx).into_any_element()
     }

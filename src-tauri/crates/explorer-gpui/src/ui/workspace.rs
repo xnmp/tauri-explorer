@@ -3899,6 +3899,14 @@ fn pointer_modality() -> impl IntoElement {
                     crate::ui::tooltip::pointer_left(window, cx);
                 }
             });
+            // The OS drag this window handed out (an entry drag that left
+            // it) ended: dropped in another app, refused or cancelled.
+            // Nothing of ours is in flight any more (AUD-5).
+            window.on_mouse_event(|e: &FileDropEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && matches!(e, FileDropEvent::Ended) {
+                    crate::ui::mutations::drag_ended(cx);
+                }
+            });
         },
     )
     .absolute()

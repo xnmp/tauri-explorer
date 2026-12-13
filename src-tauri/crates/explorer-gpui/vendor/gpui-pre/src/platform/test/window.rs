@@ -64,7 +64,10 @@ pub(crate) struct TestWindowState {
     appearance: WindowAppearance,
     decorations: Decorations,
     external_drag_files: Vec<(PathBuf, bool)>,
+    // explorer-gpui patch: every payload offered, image included.
+    external_drags: Vec<crate::ExternalDragPayload>,
     start_external_drag_result: bool,
+    shows_external_drag_image: bool,
 }
 
 #[derive(Clone)]
@@ -146,7 +149,9 @@ impl TestWindow {
             appearance: WindowAppearance::Light,
             decorations: Decorations::default(),
             external_drag_files: Vec::new(),
+            external_drags: Vec::new(),
             start_external_drag_result: false,
+            shows_external_drag_image: true,
         })))
     }
     pub fn simulate_close(&self) {
@@ -375,6 +380,17 @@ impl TestWindow {
 
     pub fn set_start_external_drag_result(&self, result: bool) {
         self.0.lock().start_external_drag_result = result;
+    }
+
+    /// explorer-gpui patch: whether the platform shows drag images (as
+    /// Wayland does; the default).
+    pub fn set_shows_external_drag_image(&self, shows: bool) {
+        self.0.lock().shows_external_drag_image = shows;
+    }
+
+    /// explorer-gpui patch: every outbound drag payload offered, oldest first.
+    pub fn external_drags(&self) -> Vec<crate::ExternalDragPayload> {
+        self.0.lock().external_drags.clone()
     }
 }
 
@@ -720,6 +736,10 @@ impl PlatformWindow for TestWindow {
         true
     }
 
+    fn can_show_external_drag_image(&self) -> bool {
+        self.0.lock().shows_external_drag_image
+    }
+
     fn start_external_drag(&self, payload: &crate::ExternalDragPayload) -> bool {
         let mut state = self.0.lock();
         match payload {
@@ -727,6 +747,7 @@ impl PlatformWindow for TestWindow {
                 state.external_drag_files.extend_from_slice(paths.entries());
             }
         }
+        state.external_drags.push(payload.clone());
         state.start_external_drag_result
     }
 

@@ -156,9 +156,254 @@ pub fn rotated_extent(w: f32, h: f32, deg: f32) -> (f32, f32) {
     (w * c + h * s, w * s + h * c)
 }
 
+/// The label's line box (`line-height: 1.5` on 13px).
+pub const LINE: f32 = FONT * 1.5;
+
+/// The widest a label runs: the ghost's `max-width` less its padding.
+pub const LABEL_MAX: f32 = MAX_WIDTH - 2.0 * PADDING;
+
+/// One picture box on the OS drag image, turned `rotate_deg` about its
+/// centre at `opacity` (under the sheet's own [`OPACITY`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub x: f32,
+    pub y: f32,
+    pub side: f32,
+    pub rotate_deg: f32,
+    pub opacity: f32,
+}
+
+/// The ghost as one picture, for the OS drag outside the window (AUD-5,
+/// USER-3b): the canvas holds every part, the fanned copies' turned corners
+/// and the badge's overhang included. Design pixels, origin at the canvas.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sheet {
+    pub width: f32,
+    pub height: f32,
+    /// The pointer's spot: the ghost's [`HOTSPOT`].
+    pub hotspot: (f32, f32),
+    /// The picture boxes, back to front (the order they paint).
+    pub pictures: Vec<Placed>,
+    /// The centre of the label's line.
+    pub label: (f32, f32),
+    /// The badge pill's top-left and width (its height is [`BADGE`]).
+    pub badge: Option<(f32, f32, f32)>,
+}
+
+/// Lays out the ghost of a drag of `count` entries as the window draws it:
+/// `picture` is the picture box's side (`None`: text alone, as a source
+/// with no picture drags), `label_width` the fitted label's width and
+/// `badge_width` the count's text width.
+pub fn sheet(count: usize, picture: Option<f32>, label_width: f32, badge_width: f32) -> Sheet {
+    let content = picture.map(|_| Content::of(count));
+    let (area_w, area_h) = match (&content, picture) {
+        (Some(Content::Stack { .. }), _) => (STACK_WIDTH, STACK_HEIGHT),
+        (_, Some(side)) => (side, side),
+        _ => (0.0, 0.0),
+    };
+    let label_w = label_width.clamp(0.0, LABEL_MAX);
+    let ghost_w = (area_w.max(label_w) + 2.0 * PADDING).min(MAX_WIDTH);
+    let gap = if area_h > 0.0 { GAP } else { 0.0 };
+    let ghost_h = PADDING + area_h + gap + LINE + PADDING;
+    // `align-items: center`: a picture wider than the box overflows both
+    // sides evenly.
+    let (ax, ay) = ((ghost_w - area_w) / 2.0, PADDING);
+    let side = picture.unwrap_or(0.0);
+    let (pictures, badge) = match content {
+        Some(Content::Single) => (
+            vec![Placed {
+                x: ax,
+                y: ay,
+                side,
+                rotate_deg: 0.0,
+                opacity: 1.0,
+            }],
+            None,
+        ),
+        Some(Content::Stack { layers, .. }) => {
+            let copies = layers
+                .iter()
+                .map(|l| Placed {
+                    x: ax + l.left,
+                    y: ay + l.top,
+                    side,
+                    rotate_deg: l.rotate_deg,
+                    opacity: l.opacity,
+                })
+                .collect();
+            let w = BADGE.max(badge_width.max(0.0) + 2.0 * BADGE_PAD);
+            let badge = (
+                ax + STACK_WIDTH - BADGE_RIGHT - w,
+                ay + STACK_HEIGHT - BADGE_BOTTOM - BADGE,
+                w,
+            );
+            (copies, Some(badge))
+        }
+        None => (Vec::new(), None),
+    };
+    let label = (ghost_w / 2.0, ay + area_h + gap + LINE / 2.0);
+    // The canvas: the ghost's box and everything drawn past it.
+    let (mut x0, mut y0, mut x1, mut y1) = (0.0f32, 0.0f32, ghost_w, ghost_h);
+    for p in &pictures {
+        let (w, h) = rotated_extent(p.side, p.side, p.rotate_deg);
+        let (cx, cy) = (p.x + p.side / 2.0, p.y + p.side / 2.0);
+        x0 = x0.min(cx - w / 2.0);
+        y0 = y0.min(cy - h / 2.0);
+        x1 = x1.max(cx + w / 2.0);
+        y1 = y1.max(cy + h / 2.0);
+    }
+    if let Some((bx, by, bw)) = badge {
+        x0 = x0.min(bx);
+        y0 = y0.min(by);
+        x1 = x1.max(bx + bw);
+        y1 = y1.max(by + BADGE);
+    }
+    let (dx, dy) = (-x0.floor(), -y0.floor());
+    Sheet {
+        width: (x1 + dx).ceil(),
+        height: (y1 + dy).ceil(),
+        hotspot: (HOTSPOT + dx, HOTSPOT + dy),
+        pictures: pictures
+            .into_iter()
+            .map(|p| Placed {
+                x: p.x + dx,
+                y: p.y + dy,
+                ..p
+            })
+            .collect(),
+        label: (label.0 + dx, label.1 + dy),
+        badge: badge.map(|(x, y, w)| (x + dx, y + dy, w)),
+    }
+}
+
+/// `text` cut to fit `max` (`text-overflow: ellipsis`): the longest prefix
+/// that fits with "…" after it, as `measure` reads widths.
+pub fn fit_label(text: &str, max: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(text) <= max {
+        return text.to_string();
+    }
+    let ends: Vec<usize> = text.char_indices().map(|(i, _)| i).skip(1).collect();
+    let (mut lo, mut hi) = (0usize, ends.len());
+    let cut = |n: usize| match n {
+        0 => "\u{2026}".to_string(),
+        n => format!("{}\u{2026}", &text[..ends[n - 1]]),
+    };
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if measure(&cut(mid)) <= max {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    cut(lo)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_sheet_is_the_ghost_with_the_hotspot_on_it() {
+        let s = sheet(1, Some(22.0), 50.0, 0.0);
+        // 8 + 50 + 8 wide; 8 + 22 + 4 + 19.5 + 8 tall.
+        assert_eq!((s.width, s.height), (66.0, 62.0));
+        assert_eq!(s.hotspot, (HOTSPOT, HOTSPOT));
+        assert_eq!(
+            s.pictures,
+            [Placed {
+                x: 22.0,
+                y: 8.0,
+                side: 22.0,
+                rotate_deg: 0.0,
+                opacity: 1.0
+            }]
+        );
+        assert_eq!(s.label, (33.0, 8.0 + 22.0 + 4.0 + LINE / 2.0));
+        assert_eq!(s.badge, None);
+    }
+
+    #[test]
+    fn a_long_label_is_held_to_the_max_width() {
+        let s = sheet(1, Some(22.0), 500.0, 0.0);
+        assert_eq!(s.width, MAX_WIDTH);
+    }
+
+    #[test]
+    fn a_text_only_sheet_has_no_picture_and_no_gap() {
+        let s = sheet(3, None, 40.0, 7.0);
+        assert!(s.pictures.is_empty() && s.badge.is_none());
+        assert_eq!(s.height, (2.0 * PADDING + LINE).ceil());
+        assert_eq!(s.label.1, PADDING + LINE / 2.0);
+    }
+
+    #[test]
+    fn a_stack_sheet_holds_every_turned_corner_and_the_badge() {
+        let s = sheet(5, Some(48.0), 40.0, 7.0);
+        assert_eq!(s.pictures.len(), MAX_LAYERS);
+        for p in &s.pictures {
+            let (w, h) = rotated_extent(p.side, p.side, p.rotate_deg);
+            let (cx, cy) = (p.x + p.side / 2.0, p.y + p.side / 2.0);
+            assert!(cx - w / 2.0 >= 0.0 && cy - h / 2.0 >= 0.0, "{p:?}");
+            assert!(cx + w / 2.0 <= s.width && cy + h / 2.0 <= s.height, "{p:?}");
+        }
+        let (bx, by, bw) = s.badge.expect("a badge");
+        assert!(bx >= 0.0 && by >= 0.0 && bx + bw <= s.width && by + BADGE <= s.height);
+        // The pill wraps its text: 7 + 2 * 4 is under the 18px minimum.
+        assert_eq!(bw, BADGE);
+        // The back copy runs past the ghost's right edge: the canvas grows.
+        assert!(s.width > STACK_WIDTH + 2.0 * PADDING, "{}", s.width);
+        assert_eq!(s.hotspot, (HOTSPOT, HOTSPOT));
+        // Back copy first: the front copy (index 0, turned -6°) paints last.
+        assert_eq!(s.pictures.last().map(|p| p.rotate_deg), Some(-6.0));
+    }
+
+    #[test]
+    fn a_wide_badge_grows_left_from_the_overhang() {
+        let right = |s: &Sheet| {
+            let (x, _, w) = s.badge.unwrap();
+            x + w - s.label.0
+        };
+        let narrow = sheet(5, Some(48.0), 40.0, 7.0);
+        let wide = sheet(usize::MAX, Some(48.0), 40.0, 120.0);
+        assert_eq!(wide.badge.unwrap().2, 128.0);
+        assert!((right(&narrow) - right(&wide)).abs() < 1e-4);
+        // It ran past the ghost's left edge, so the canvas grew left and the
+        // hotspot moved with it.
+        assert!(wide.badge.unwrap().0 >= 0.0);
+        assert!(wide.hotspot.0 > HOTSPOT);
+    }
+
+    #[test]
+    fn a_picture_wider_than_the_ghost_overflows_both_sides() {
+        let s = sheet(1, Some(128.0), 20.0, 0.0);
+        // The ghost holds 120; the picture overflows 4px each side, so the
+        // canvas starts 4px left of the ghost and the hotspot is 4px in.
+        assert_eq!(s.pictures[0].x, 0.0);
+        assert_eq!(s.width, 128.0);
+        assert_eq!(s.hotspot, (HOTSPOT + 4.0, HOTSPOT));
+        assert_eq!(s.label.0, 64.0);
+    }
+
+    /// One unit per char: a measure the cuts can be checked against.
+    fn chars(s: &str) -> f32 {
+        s.chars().count() as f32
+    }
+
+    #[test]
+    fn a_label_that_fits_is_kept_whole() {
+        assert_eq!(fit_label("notes.md", 8.0, chars), "notes.md");
+        assert_eq!(fit_label("", 0.0, chars), "");
+    }
+
+    #[test]
+    fn a_long_label_keeps_the_longest_prefix_with_an_ellipsis() {
+        assert_eq!(fit_label("abcdefghij", 5.0, chars), "abcd\u{2026}");
+        // Multi-byte names are cut on a character boundary.
+        assert_eq!(fit_label("日本語のファイル", 4.0, chars), "日本語\u{2026}");
+        // Too narrow for any of it: the ellipsis alone.
+        assert_eq!(fit_label("abc", 0.5, chars), "\u{2026}");
+    }
 
     #[test]
     fn a_single_drag_shows_the_picture_and_the_name() {

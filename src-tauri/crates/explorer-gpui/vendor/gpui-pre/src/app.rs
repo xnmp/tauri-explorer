@@ -869,6 +869,8 @@ impl GpuiMode {
 struct PlatformOwnedDrag {
     source_window: WindowId,
     state: PlatformOwnedDragState,
+    // explorer-gpui patch: the platform shows the payload's image.
+    image_shown: bool,
 }
 
 enum PlatformOwnedDragState {
@@ -3189,13 +3191,18 @@ impl App {
         }
     }
 
-    pub(crate) fn hand_active_drag_to_platform(&mut self, source_window: WindowId) -> bool {
+    pub(crate) fn hand_active_drag_to_platform(
+        &mut self,
+        source_window: WindowId,
+        image_shown: bool,
+    ) -> bool {
         let Some(drag) = self.active_drag.take() else {
             return false;
         };
         self.platform_owned_drag = Some(PlatformOwnedDrag {
             source_window,
             state: PlatformOwnedDragState::Suspended(drag),
+            image_shown,
         });
         true
     }
@@ -3231,6 +3238,18 @@ impl App {
         };
         platform_drag.state = PlatformOwnedDragState::Suspended(drag);
         true
+    }
+
+    /// explorer-gpui patch: whether the drag in flight is an OS drag back
+    /// over its source window that shows our drag image (AUD-5), so the
+    /// window does not draw the drag's view under it as well. Without our
+    /// image (macOS's system icons, or none drawn) the view stays.
+    pub(crate) fn platform_draws_drag(&self, window: WindowId) -> bool {
+        self.platform_owned_drag.as_ref().is_some_and(|drag| {
+            drag.source_window == window
+                && drag.image_shown
+                && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
+        })
     }
 
     pub(crate) fn end_platform_drag(&mut self, source_window: WindowId) -> bool {

@@ -368,10 +368,13 @@ impl TerminalPanel {
         let toggles: Vec<(CommandId, Vec<Stroke>)> =
             [CommandId::OpenTerminal, CommandId::ToggleTerminal]
                 .into_iter()
-                .filter_map(|id| {
-                    let keys = keybindings::effective(overrides, id)?;
-                    Some((id, keybindings::parse(&keys)?))
+                .filter_map(|id| Some((id, keybindings::effective(overrides, id)?)))
+                .flat_map(|(id, keys)| {
+                    keybindings::variants(&keys)
+                        .into_iter()
+                        .map(move |k| (id, k))
                 })
+                .filter_map(|(id, keys)| Some((id, keybindings::parse(&keys)?)))
                 .collect();
         let core_bound = |id: CommandId, stroke: &Stroke| {
             keybindings::bindings(overrides)
@@ -850,8 +853,7 @@ impl TerminalPanel {
         let lines = (dy / line_h).round() as i32;
         let (col, row) = self.report_cell(e.position, window, cx);
         let modes = self.session.mouse_modes();
-        let mac = cfg!(target_os = "macos");
-        match mouse::wheel(&modes, lines, mouse_mods(e.modifiers), col, row, mac) {
+        match mouse::wheel(&modes, lines, mouse_mods(e.modifiers), col, row) {
             Wheel::Send(bytes) => self.user_input(&bytes),
             Wheel::Scroll(lines) => self.session.scroll(lines),
             Wheel::Nothing => return,

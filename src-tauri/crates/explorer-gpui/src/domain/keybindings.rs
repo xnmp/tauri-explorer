@@ -63,10 +63,11 @@ const NAMED_KEYS: &[&str] = &[
     "decimal",
 ];
 
-/// The numeric keypad's operator keys: GPUI's name for each (Linux names a
-/// keypad key by its keysym, `kp_add` → "add") and the character the
-/// WebView records for it (`event.key`, no Shift: "Ctrl++" is the keypad
-/// plus, Shift+= is "Ctrl+Shift++"). Its digits are plain digits in both.
+/// The numeric keypad's operator keys: GPUI's name for each on Linux (a
+/// keypad keysym, `kp_add` → "add"; Windows and macOS report the
+/// character) and the character, its `event.key` in the WebView. A binding
+/// on the character also fires on the keypad key ([`variants`]). Its digits
+/// are plain digits everywhere.
 pub const KEYPAD: &[(&str, char)] = &[
     ("add", '+'),
     ("subtract", '-'),
@@ -136,17 +137,6 @@ fn gpui_shifted_key(key: &str) -> Option<char> {
         .map(|(_, s)| *s)
 }
 
-/// GPUI's keypad key for a WebView key recorded without Shift that only
-/// the keypad types so on a US layout ("+" and "*"; "-", "/" and "." are
-/// the main keys' too).
-fn keypad_only(key: &str) -> Option<&'static str> {
-    let c = single(key)?;
-    if !SHIFTED_PUNCTUATION.contains(&c) && !SHIFTED_DIGITS.iter().any(|(_, s)| *s == c) {
-        return None;
-    }
-    KEYPAD.iter().find(|(_, k)| *k == c).map(|(name, _)| *name)
-}
-
 const MODIFIER_KEYS: &[&str] = &[
     "shift", "control", "ctrl", "alt", "platform", "cmd", "super", "function", "fn",
 ];
@@ -208,17 +198,13 @@ fn stroke_from(mods: &[&str], key: &str, webview: bool) -> Option<Stroke> {
         }
         lower
     };
-    // "Shift+?" and "Shift+1" are GPUI's "?" and "!", which carry no Shift;
-    // "+" without Shift is the keypad's.
+    // "Shift+?" and "Shift+1" are GPUI's "?" and "!", which carry no Shift.
     let key = match gpui_shifted_key(&key).filter(|_| webview && s.shift) {
         Some(symbol) => {
             s.shift = false;
             symbol.to_string()
         }
-        None => match keypad_only(&key).filter(|_| webview && !s.shift) {
-            Some(name) => name.to_string(),
-            None => key,
-        },
+        None => key,
     };
     if key.trim().is_empty() || MODIFIER_KEYS.contains(&key.as_str()) || !known_key(&key) {
         return None;
@@ -339,8 +325,9 @@ pub fn recorded(ctrl: bool, alt: bool, shift: bool, cmd: bool, key: &str) -> Opt
 
 /// Every key spelling a binding on `keys` fires on, `keys` last: the
 /// WebView matches a "Ctrl" step on exactly one of Ctrl or Cmd (Super on
-/// Linux, through its tracked meta; `matchesShortcut`), and a "-", "/" or
-/// "." step on the main key or the keypad's (`event.key` is the same).
+/// Linux, through its tracked meta; `matchesShortcut`), and a keypad
+/// character's step ("+", "-", "*", "/", ".") on GPUI's Linux keypad key
+/// too (`event.key` is the character either way).
 /// Register the twins first, so an explicit binding on a twin's keys wins.
 pub fn variants(keys: &str) -> Vec<String> {
     let Some(steps) = parse(keys) else {
@@ -357,9 +344,7 @@ pub fn variants(keys: &str) -> Vec<String> {
                     ..s.clone()
                 });
             }
-            let keypad = KEYPAD
-                .iter()
-                .find(|(_, c)| single(&s.key) == Some(*c) && keypad_only(&s.key).is_none());
+            let keypad = KEYPAD.iter().find(|(_, c)| single(&s.key) == Some(*c));
             if let Some((name, _)) = keypad {
                 let more: Vec<Stroke> = out
                     .iter()
@@ -916,8 +901,7 @@ mod tests {
         );
         assert_eq!(from_webview("Alt+M B").as_deref(), Some("alt-m b"));
         assert_eq!(from_webview("Ctrl+-").as_deref(), Some("ctrl--"));
-        // The keypad's plus (TM-R2 item 1).
-        assert_eq!(from_webview("Ctrl++").as_deref(), Some("ctrl-add"));
+        assert_eq!(from_webview("Ctrl++").as_deref(), Some("ctrl-+"));
         assert_eq!(
             from_webview("Ctrl+Alt+ArrowLeft").as_deref(),
             Some("ctrl-alt-left")
@@ -1267,29 +1251,28 @@ mod tests {
     }
 
     /// TM review round 2, item 1: the WebView's "Ctrl++" (`event.key` "+"
-    /// without Shift) is the keypad plus, and Shift+= is "Ctrl+Shift++".
-    /// GPUI names the keypad's key "add" and reports Shift+= as "+", so the
-    /// two stay apart both ways. The keypad's "-", "/" and "." are the main
-    /// keys' to the WebView, so a binding on one fires on both.
+    /// without Shift) fires on the keypad plus, and on the "+" key of a
+    /// layout that types it unshifted. GPUI reports both as "+", as it does
+    /// US Shift+= (Shift dropped), except Linux's keypad, "add". So a "+"
+    /// binding also fires on "add", and the keypad's other operators the
+    /// same way; recorded from "add" it persists as the WebView's.
     #[test]
-    fn the_keypad_plus_stays_apart_from_shift_equals() {
-        assert_eq!(from_webview("Ctrl++").as_deref(), Some("ctrl-add"));
-        assert_eq!(to_webview("ctrl-add"), "Ctrl++");
-        assert_eq!(from_webview("Ctrl+Shift++").as_deref(), Some("ctrl-+"));
-        assert_eq!(to_webview("ctrl-+"), "Ctrl+Shift++");
-        assert_eq!(from_webview("Ctrl+*").as_deref(), Some("ctrl-multiply"));
-        assert_eq!(to_webview("ctrl-multiply"), "Ctrl+*");
-        // Recorded from GPUI's keypad plus, it persists as the WebView's.
+    fn a_plus_binding_fires_on_the_keypad_plus_too() {
+        let fires_on = |webview: &str| variants(&from_webview(webview).unwrap());
+        assert_eq!(
+            fires_on("Ctrl++"),
+            ["cmd-+", "ctrl-add", "cmd-add", "ctrl-+"]
+        );
+        assert_eq!(fires_on("Ctrl+Shift++"), fires_on("Ctrl++"));
+        assert_eq!(fires_on("Alt+*"), ["alt-multiply", "alt-*"]);
+        assert_eq!(fires_on("Alt+/"), ["alt-divide", "alt-/"]);
+        assert_eq!(variants("ctrl-add"), ["cmd-add", "ctrl-add"]);
         let keys = recorded(true, false, false, false, "add").unwrap();
         assert_eq!(to_webview(&keys), "Ctrl++");
-        assert_eq!(shortcut_label("ctrl-add"), "Ctrl++");
-        assert_eq!(shortcut_label("ctrl-+"), "Ctrl+Shift++");
-        assert_eq!(
-            variants("ctrl--"),
-            ["cmd--", "ctrl-subtract", "cmd-subtract", "ctrl--"]
-        );
-        assert_eq!(variants("alt-/"), ["alt-divide", "alt-/"]);
-        assert_eq!(variants("ctrl-add"), ["cmd-add", "ctrl-add"]);
+        assert_eq!(shortcut_label(&keys), "Ctrl++");
+        let keys = recorded(true, false, false, false, "+").unwrap();
+        assert_eq!(to_webview(&keys), "Ctrl+Shift++");
+        assert_eq!(shortcut_label(&keys), "Ctrl+Shift++");
         assert_eq!(to_webview("ctrl-subtract"), "Ctrl+-");
     }
 

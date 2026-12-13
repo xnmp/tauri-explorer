@@ -814,6 +814,34 @@ fn a_configured_toggle_chord_runs_from_a_focused_terminal(cx: &mut TestAppContex
     }
 }
 
+/// KIT2 review: a toggle bound on Ctrl also fires on Cmd from a focused
+/// terminal, as `matchesShortcut` lets "Ctrl" match either: Cmd+` hides
+/// and shows the shell, and a two-step toggle whose second step is
+/// "Ctrl+V" ends on Cmd+V.
+#[gpui_kit::test]
+fn a_ctrl_toggle_also_fires_on_cmd_from_a_focused_terminal(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    assert!(terminal_focused(cx, &fx));
+    keys(cx, &fx, "cmd-`");
+    assert!(!visible(cx, &fx), "Cmd+` hid the terminal");
+    keys(cx, &fx, "cmd-`");
+    assert!(visible(cx, &fx), "and showed it again");
+    let overrides = [(
+        "general.openTerminal".to_string(),
+        Some("Alt+M Ctrl+V".to_string()),
+    )]
+    .into_iter()
+    .collect();
+    cx.update(|cx| AppState::set_keybindings(cx, overrides));
+    settle(cx, &fx);
+    assert!(terminal_focused(cx, &fx));
+    keys(cx, &fx, "alt-m");
+    assert!(visible(cx, &fx), "the first step alone");
+    keys(cx, &fx, "cmd-v");
+    assert!(!visible(cx, &fx), "Alt+M Cmd+V hid the terminal");
+}
+
 /// LB:window-keyboard (`window-keyboard.spec.ts` "cold terminal import /
 /// deferred terminal layout preserves a newer dialog or filter
 /// interaction"): Quick Open or the filter, opened while the new shell is

@@ -23,7 +23,7 @@
 //!
 //! KIT-B-R2: the label's `text-shadow: 0 1px black` is a black copy of it
 //! 1px lower, under it (GPUI has no text shadow; GTK's has no blur), and
-//! it is in GTK's font family ([`gtk_family`]). The tooltip is the
+//! it is in GTK's font family ([`GtkFamily`]). The tooltip is the
 //! toolkit's, so the app's zoom does not scale it. The kit's tooltip
 //! (a popover bubble with a ring and shadow) appears nowhere.
 //!
@@ -59,6 +59,8 @@ use std::rc::Rc;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::*;
 
+#[cfg(target_os = "linux")]
+use crate::domain::gtk_font;
 use crate::domain::theme::Rgba;
 use crate::ui::theme::hsla;
 
@@ -426,66 +428,59 @@ impl Render for Tooltip {
 /// `tooltip * { text-shadow: 0 1px black }`.
 const SHADOW: Rgba = Rgba(0, 0, 0, 255);
 
-/// GTK's interface font family, which its tooltip label is in: the
-/// family `gtk-font-name` names ([`gtk_font`]), resolved by fontconfig as
-/// GTK resolves it (`Sans` is an alias). Read once per process; a family
-/// the text system cannot load, or a system with no GTK setting to read
-/// (macOS, Windows, no fontconfig tools), keeps the shell's UI face.
-pub fn gtk_family(cx: &App) -> SharedString {
-    static FAMILY: std::sync::OnceLock<Option<SharedString>> = std::sync::OnceLock::new();
-    FAMILY
-        .get_or_init(|| {
-            system_gtk_family()
-                .filter(|family| cx.text_system().all_font_names().contains(family))
-                .map(SharedString::from)
-        })
-        .clone()
-        .unwrap_or_else(|| crate::ui::theme::UI_FONT.into())
+/// GTK's interface font family, which its tooltip label is in, once
+/// [`resolve_gtk_family`] has found it; the shell's UI face until then, and
+/// wherever none is set (tests, macOS, Windows).
+pub struct GtkFamily(pub SharedString);
+
+impl Global for GtkFamily {}
+
+fn gtk_family(cx: &App) -> SharedString {
+    cx.try_global::<GtkFamily>()
+        .map_or_else(|| crate::ui::theme::UI_FONT.into(), |f| f.0.clone())
 }
 
-/// `gtk-font-name` as GTK 3 reads it, its family resolved by fontconfig.
-/// Depends on `gsettings` with GNOME's interface schema, or a
-/// `gtk-3.0/settings.ini`; with neither it is GTK's own `Sans 10`.
-#[cfg(target_os = "linux")]
-fn system_gtk_family() -> Option<String> {
-    use crate::domain::gtk_font;
-    let gsettings = std::process::Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.interface", "font-name"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|out| out.status.success())
-        .and_then(|out| {
-            gtk_font::gsettings_string(&String::from_utf8_lossy(&out.stdout)).map(str::to_string)
+/// Reads `gtk-font-name` off the UI thread at startup, as GTK 3 reads it:
+/// the desktop portal's `org.gnome.desktop.interface font-name` (GSettings,
+/// as GPUI reads the cursor theme), else `gtk-3.0/settings.ini`. The
+/// family is kept when the text system has it ([`gtk_font::family`]); a
+/// desktop with neither source, or an alias such as GTK's default `Sans`,
+/// keeps the UI face.
+pub fn resolve_gtk_family(cx: &mut App) {
+    #[cfg(target_os = "linux")]
+    {
+        let read = cx.background_executor().spawn(async {
+            let portal = async {
+                let settings = ashpd::desktop::settings::Settings::new().await.ok()?;
+                settings
+                    .read::<String>("org.gnome.desktop.interface", "font-name")
+                    .await
+                    .ok()
+            };
+            match portal.await {
+                Some(name) => Some(name),
+                None => {
+                    let dir = dirs::config_dir()?;
+                    let ini = std::fs::read_to_string(dir.join("gtk-3.0/settings.ini")).ok()?;
+                    gtk_font::settings_ini_font(&ini).map(str::to_string)
+                }
+            }
         });
-    let ini = || {
-        let dir = std::env::var_os("XDG_CONFIG_HOME")
-            .map(std::path::PathBuf::from)
-            .or_else(|| {
-                std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config"))
-            })?;
-        let text = std::fs::read_to_string(dir.join("gtk-3.0/settings.ini")).ok()?;
-        gtk_font::settings_ini_font(&text).map(str::to_string)
-    };
-    let description = gsettings
-        .or_else(ini)
-        .unwrap_or_else(|| gtk_font::GTK_DEFAULT.to_string());
-    let family = gtk_font::family(&description)?;
-    // A fontconfig pattern escapes its `-`, `:` and `,`.
-    let pattern: String = family
-        .chars()
-        .flat_map(|c| {
-            matches!(c, '\\' | '-' | ':' | ',')
-                .then_some('\\')
-                .into_iter()
-                .chain([c])
+        cx.spawn(async move |cx| {
+            let Some(description) = read.await else {
+                return;
+            };
+            cx.update(|cx| {
+                let names = cx.text_system().all_font_names();
+                if let Some(family) =
+                    gtk_font::family(&description, |n| names.iter().any(|f| f == n))
+                {
+                    cx.set_global(GtkFamily(family.into()));
+                }
+            });
         })
-        .collect();
-    crate::ui::theme::fc_match(&pattern)
-}
-
-#[cfg(not(target_os = "linux"))]
-fn system_gtk_family() -> Option<String> {
-    None
+        .detach();
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cx;
 }

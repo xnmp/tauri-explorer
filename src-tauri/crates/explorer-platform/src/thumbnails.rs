@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub mod png_rows;
 pub mod preview_rendition;
 
 /// Default thumbnail size (width and height in pixels)

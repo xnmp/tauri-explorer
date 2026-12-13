@@ -765,3 +765,163 @@ fn only_srgb_or_unspecified_cicp_counts_as_srgb() {
         );
     }
 }
+
+// ─── PNGs decoded row by row (#2142) ────────────────────────────────────────
+
+#[path = "png_fixtures.rs"]
+mod png_fixtures;
+use png_fixtures::{adam7_png, assemble, random_png, split_chunks, PNG_LAYOUTS};
+
+fn whole_then_downscaled(path: &Path, max_edge: u32) -> DynamicImage {
+    downscale(decode_image_ungated(path, max_edge).unwrap(), max_edge)
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
+
+    /// The row-by-row decode gives exactly the whole decode's downscale, for
+    /// every layout, size and reduction ratio (bands of uneven height
+    /// included).
+    #[test]
+    fn a_png_decoded_row_by_row_matches_the_whole_decode_downscaled(
+        width in 1u32..160,
+        height in 1u32..160,
+        layout in 0..PNG_LAYOUTS.len(),
+        trns: bool,
+        edge_fraction in 0.0f64..1.0,
+        seed: u64,
+    ) {
+        let longest = width.max(height);
+        proptest::prop_assume!(longest > 1);
+        let max_edge = 1 + ((longest - 1) as f64 * edge_fraction) as u32;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("source.png");
+        fs::write(&path, random_png((width, height), PNG_LAYOUTS[layout], trns, seed)).unwrap();
+
+        let streamed = decode_png_scaled(&path, max_edge).unwrap().expect("not interlaced");
+        let whole = whole_then_downscaled(&path, max_edge);
+        proptest::prop_assert_eq!(streamed.color(), whole.color());
+        proptest::prop_assert_eq!((streamed.width(), streamed.height()), (whole.width(), whole.height()));
+        proptest::prop_assert!(streamed.as_bytes() == whole.as_bytes(), "pixels differ");
+    }
+}
+
+#[test]
+fn an_interlaced_png_keeps_the_whole_decode() {
+    let fx = Fixture::new();
+    let image = opaque(600, 400);
+    fs::write(fx.path("adam7.png"), adam7_png(&image)).unwrap();
+    image.save(fx.path("plain.png")).unwrap();
+
+    assert!(
+        decode_png_scaled(&fx.path("adam7.png"), 256)
+            .unwrap()
+            .is_none(),
+        "Adam7 passes span the frame: not decoded row by row"
+    );
+    let interlaced = fs::read(rendition_path(&fx.resolve("adam7.png", 256).0)).unwrap();
+    let plain = fs::read(rendition_path(&fx.resolve("plain.png", 256).0)).unwrap();
+    assert!(interlaced == plain, "the same picture, the same rendition");
+}
+
+/// A 600×400 RGB PNG's chunks.
+fn png_chunks() -> Vec<([u8; 4], Vec<u8>)> {
+    let mut bytes = Vec::new();
+    PngEncoder::new(&mut bytes)
+        .write_image(
+            opaque(600, 400).as_raw(),
+            600,
+            400,
+            image::ExtendedColorType::Rgb8,
+        )
+        .unwrap();
+    split_chunks(&bytes).unwrap()
+}
+
+#[test]
+fn a_png_missing_its_end_is_an_error_not_a_rendition() {
+    let fx = Fixture::new();
+    let mut chunks = png_chunks();
+    assert_eq!(&chunks.pop().unwrap().0, b"IEND");
+    fs::write(fx.path("no-end.png"), assemble(&chunks)).unwrap();
+
+    assert!(resolve_preview_image(&fx.path("no-end.png"), 256, fx.cache.path()).is_err());
+    assert!(fx.cache_entries().is_empty());
+}
+
+#[test]
+fn a_png_with_a_wrong_zlib_checksum_is_an_error_not_a_rendition() {
+    let fx = Fixture::new();
+    let mut chunks = png_chunks();
+    // The Adler-32 closing the image data; every chunk CRC stays valid.
+    let idat = chunks
+        .iter_mut()
+        .rev()
+        .find(|(kind, _)| kind == b"IDAT")
+        .unwrap();
+    *idat.1.last_mut().unwrap() ^= 0x55;
+    fs::write(fx.path("adler.png"), assemble(&chunks)).unwrap();
+
+    assert!(resolve_preview_image(&fx.path("adler.png"), 256, fx.cache.path()).is_err());
+    assert!(fx.cache_entries().is_empty());
+}
+
+/// Past the decode budget as a whole frame (5800² × 8 B = 257 MiB > 256 MiB),
+/// with translucent pixels: the whole decode refused it.
+#[test]
+fn a_translucent_16_bit_png_too_large_to_decode_whole_gets_a_rendition() {
+    let fx = Fixture::new();
+    let side = 5800u32;
+    let file = File::create(fx.path("huge.png")).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), side, side);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Sixteen);
+    encoder.set_compression(png::Compression::Fastest);
+    let mut stream = encoder
+        .write_header()
+        .unwrap()
+        .into_stream_writer()
+        .unwrap();
+    // Left half opaque red, right half half-transparent blue.
+    let row: Vec<u8> = (0..side)
+        .flat_map(|x| match x < side / 2 {
+            true => [0xFF, 0xFF, 0, 0, 0, 0, 0xFF, 0xFF],
+            false => [0, 0, 0, 0, 0xFF, 0xFF, 0x80, 0x00],
+        })
+        .collect();
+    for _ in 0..side {
+        std::io::Write::write_all(&mut stream, &row).unwrap();
+    }
+    stream.finish().unwrap();
+    assert!(
+        decode_image_ungated(&fx.path("huge.png"), 1024).is_err(),
+        "the fixture must be refused whole"
+    );
+
+    let path = rendition_path(&fx.resolve("huge.png", 1024).0);
+    assert_eq!(path.extension().unwrap(), "png", "translucent: kept as PNG");
+    let rendition = image::open(&path).unwrap().to_rgba8();
+    assert_eq!(rendition.dimensions(), (1024, 1024));
+    assert_eq!(rendition.get_pixel(10, 500).0, [255, 0, 0, 255]);
+    assert_eq!(rendition.get_pixel(1000, 500).0, [0, 0, 255, 128]);
+}
+
+/// png 0.18 accepts a PLTE that is not whole RGB entries and then panics
+/// expanding it (found by `tests/png_rows_fuzz.rs`).
+#[test]
+fn a_png_whose_palette_is_not_whole_entries_is_an_error_not_a_panic() {
+    let fx = Fixture::new();
+    let png = random_png(
+        (600, 400),
+        (png::ColorType::Indexed, png::BitDepth::Eight),
+        false,
+        7,
+    );
+    let mut chunks = split_chunks(&png).unwrap();
+    let palette = chunks.iter_mut().find(|(kind, _)| kind == b"PLTE").unwrap();
+    palette.1.pop();
+    fs::write(fx.path("palette.png"), assemble(&chunks)).unwrap();
+
+    assert!(resolve_preview_image(&fx.path("palette.png"), 256, fx.cache.path()).is_err());
+    assert!(fx.cache_entries().is_empty());
+}

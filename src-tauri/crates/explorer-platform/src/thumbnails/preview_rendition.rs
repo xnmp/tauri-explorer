@@ -230,6 +230,12 @@ fn fitted_size(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
 /// colour of fully transparent pixels into the edges as dark halos.
 fn downscale(image: DynamicImage, max_edge: u32) -> DynamicImage {
     let (width, height) = fitted_size(image.width(), image.height(), max_edge);
+    reduce(image, width, height)
+}
+
+/// [`downscale`] to an exact size; also reduces a PNG's bands of rows as they
+/// are decoded ([`decode_png_scaled`]).
+fn reduce(image: DynamicImage, width: u32, height: u32) -> DynamicImage {
     if !image.color().has_alpha() {
         return image.thumbnail_exact(width, height);
     }
@@ -375,7 +381,14 @@ fn generate(
     cache_dir: &Path,
     cache_key: &str,
 ) -> Result<PathBuf, AppError> {
-    let mut image = downscale(decode_image_ungated(source, max_edge)?, max_edge);
+    let streamed = match header.format {
+        ImageFormat::Png => decode_png_scaled(source, max_edge)?,
+        _ => None,
+    };
+    let mut image = match streamed {
+        Some(image) => image,
+        None => downscale(decode_image_ungated(source, max_edge)?, max_edge),
+    };
     // Webviews honour JPEG EXIF orientation when they render the original, so
     // the rendition (which carries no EXIF) must be stored upright. Rotating
     // after the downscale touches a fraction of the pixels.
@@ -385,6 +398,20 @@ fn generate(
     let encoded = encode(&image, header.icc_profile.as_deref())?;
     drop(image);
     store(encoded, cache_dir, cache_key)
+}
+
+/// A non-interlaced PNG decoded row by row straight to its rendition size
+/// (#2142), so an RGBA or 16-bit frame too large to decode whole still gets
+/// one; the result equals the whole decode's `downscale`. None when
+/// interlaced: that keeps the whole decode, refused past the budget.
+fn decode_png_scaled(source: &Path, max_edge: u32) -> Result<Option<DynamicImage>, AppError> {
+    super::png_rows::decode_scaled(
+        BufReader::new(File::open(source)?),
+        &decode_limits(),
+        |width, height| fitted_size(width, height, max_edge),
+        &reduce,
+    )
+    .map_err(|e| image_error("Failed to decode PNG", e))
 }
 
 fn is_avif(path: &Path) -> bool {

@@ -34,11 +34,11 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 424 | 81 | 89 | 3 | 31 | 141 | 37 | 0 | 35 | 7 |
+| Lessons (`docs/lessons/`) | 424 | 81 | 89 | 3 | 31 | 143 | 35 | 0 | 35 | 7 |
 | Archive (`lessons_learnt.md`) | 222 | 57 | 19 | 3 | 7 | 90 | 40 | 0 | 6 | 0 |
-| Fix commits on `dev` | 882 | 262 | 148 | 48 | 42 | 230 | 90 | 0 | 59 | 3 |
+| Fix commits on `dev` | 882 | 262 | 148 | 48 | 42 | 231 | 89 | 0 | 59 | 3 |
 | Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 34 | 8 | 0 | 9 | 0 |
-| **Total** | 1718 | 419 | 369 | 57 | 84 | 495 | 175 | 0 | 109 | 10 |
+| **Total** | 1718 | 419 | 369 | 57 | 84 | 498 | 172 | 0 | 109 | 10 |
 
 Batch GG2 (2026-12-10: git graph network operations with Cancel, pull, remote branch delete, GitHub PR badges/dropdown/mutations, resolved author avatars with Gravatar consent, shared status scans, cache watch leases) moved 11 rows to HONOURED-TESTED: `L:1082-pr-action-verification`, `L:505-git-graph-tab-cache-capacity`, `L:514-git-avatar-image-validation`, `f6691c7bf`, `3f6b61ed4`, R:gg-04, R:gg-08, R:gg-09, R:gg-10 and R:gg-12 from FEATURE-NOT-PORTED, and A:203 from VIOLATED (the last VIOLATED row). Counts recomputed from the TSV.
 

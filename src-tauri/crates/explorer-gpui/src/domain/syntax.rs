@@ -283,7 +283,8 @@ fn rust_bindings(line: &str, tokens: &mut LineTokens) {
                 .map_or(range.end - start, |(i, _)| i);
             if start > range.start && len > 0 {
                 let name = start..start + len;
-                let after = (name.end < range.end).then(|| (name.end..range.end, TokenKind::Plain));
+                let after =
+                    (name.end < range.end).then_some((name.end..range.end, TokenKind::Plain));
                 tokens.splice(
                     n..=n,
                     [

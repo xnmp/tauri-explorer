@@ -572,6 +572,11 @@ pub struct TabSeam {
     /// Explicit leading padding on `[data-region="tab-strip"]` when a layout sets it
     /// (Soft Cards: 9px; Hairline Ledger: 0px; None: default lead / surface-radius clearance).
     pub strip_padding_left: Option<f32>,
+    /// The gaps the strip draws (`window-tab-bar.css`: 1px each, the
+    /// ledger's 0): `.tab-area`'s, before New tab and the search button,
+    /// and `.tab-list`'s, between tabs.
+    pub strip_gap: f32,
+    pub list_gap: f32,
     /// The tab list's `::before` box drawn behind the tabs (Soft Cards'
     /// segmented-control track); `None` where no layout gives it content.
     pub track: Option<TabTrack>,
@@ -2411,6 +2416,15 @@ impl LayoutTokens {
                     .get(&r.env, "[data-region=\"tab-strip\"]", "padding-left")
                     .and_then(|v| r.expand(&["[data-region=\"tab-strip\"]"], v))
                     .and_then(|v| px(&v)),
+                strip_gap: length(&["[data-region=\"tab-strip\"]"], "gap").unwrap_or(1.0),
+                list_gap: length(
+                    &[
+                        "[data-region=\"tab-list\"]",
+                        "[data-region=\"tab-strip\"] [role=\"tablist\"]",
+                    ],
+                    "gap",
+                )
+                .unwrap_or(1.0),
                 shade,
                 titlebar,
                 edge,
@@ -3372,6 +3386,13 @@ mod tests {
                 "Consolas"
             ]
         );
+        // The strip and its tablist close their 1px gaps (headless WebKit:
+        // tabs at 0/220/440, New tab at 664, `tabfade-notes.md`).
+        assert_eq!((t.tab.strip_gap, t.tab.list_gap), (0.0, 0.0));
+        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "soft-cards"] {
+            let o = tokens(other, "light", CTX).tab;
+            assert_eq!((o.strip_gap, o.list_gap), (1.0, 1.0), "{other}");
+        }
         // Inactive tabs pad 16/8; the active title is medium, not semibold.
         assert_eq!(t.tab.pad, [16.0, 8.0]);
         assert!(!t.tab.active_semibold);

@@ -35,11 +35,11 @@ use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
 use crate::ui::window_chrome;
 
-/// New tab: `.tab-area`'s 1px gap, its 4px margin and 30px
+/// New tab: its 4px margin and 30px, after `.tab-area`'s gap
 /// (`tabRoomAtFloor`'s buttons).
-const NEW_TAB_WIDTH: f32 = 35.;
-/// The tab search button: the area's 1px gap and 30px (`searchWidth`).
-const SEARCH_WIDTH: f32 = 31.;
+const NEW_TAB_WIDTH: f32 = 34.;
+/// The tab search button: 30px after the area's gap (`searchWidth`).
+const SEARCH_WIDTH: f32 = 30.;
 /// Title bar left free to drag the window by, however crowded the tabs
 /// (`TitleBar.svelte`: `.spacer { min-width: 32px }`, 16px in a window at
 /// most 500px wide, PIX-2(g)).
@@ -82,6 +82,8 @@ pub(super) struct TabStrip {
     search: Option<(Entity<TabSearch>, Subscription)>,
     /// The layout's lead before the first tab this frame.
     lead: Cell<crate::ui::layout::StripLead>,
+    /// The layout's strip and list gaps this frame (`TabSeam`).
+    gaps: Cell<(f32, f32)>,
     /// The window is at most [`NARROW_WINDOW`] wide this frame.
     narrow: Cell<bool>,
     /// The active tab and the tab viewport as this frame's prepaint laid
@@ -356,7 +358,11 @@ impl WorkspaceView {
         } else {
             DRAG_RESERVE
         };
-        let room = f32::from(self.tabs.area.get().size.width) / scale - NEW_TAB_WIDTH - reserve;
+        let (strip_gap, list_gap) = self.tabs.gaps.get();
+        let search_width = strip_gap + SEARCH_WIDTH;
+        let room = f32::from(self.tabs.area.get().size.width) / scale
+            - (strip_gap + NEW_TAB_WIDTH)
+            - reserve;
         // `WindowTabBar.svelte`'s `layoutFor`: the tabs' room with the
         // strip at its floor, and the start it can afford in that room.
         let (aligned, floor) = match self.tabs.lead.get() {
@@ -378,9 +384,10 @@ impl WorkspaceView {
                     count,
                     at_floor - (start(at_floor) - floor),
                     TAB_ACTIVE_MIN_WIDTH,
+                    list_gap,
                 ),
             );
-        let tabs_room = at_floor - if search { SEARCH_WIDTH } else { 0. };
+        let tabs_room = at_floor - if search { search_width } else { 0. };
         let lead = start(tabs_room);
         let space = tabs_room - (lead - floor);
         let minimum = if space > 0. {
@@ -388,12 +395,12 @@ impl WorkspaceView {
         } else {
             TAB_ACTIVE_MIN_WIDTH
         };
-        let layout = tab_strip::layout(count, space, minimum);
+        let layout = tab_strip::layout(count, space, minimum, list_gap);
         let trail = if layout.overflowing { TAB_BLEED } else { 0. };
         Geometry {
             layout,
             search,
-            room: (room - if search { SEARCH_WIDTH } else { 0. }).max(0.),
+            room: (room - if search { search_width } else { 0. }).max(0.),
             trail,
             arrows: layout.overflowing && space >= 240.,
             lead,
@@ -1249,6 +1256,7 @@ impl WorkspaceView {
         self.tabs
             .lead
             .set(crate::ui::layout::strip_lead(&lt, area_left));
+        self.tabs.gaps.set((lt.tab.strip_gap, lt.tab.list_gap));
         self.tabs
             .narrow
             .set(f32::from(window.viewport_size().width) <= NARROW_WINDOW);
@@ -1286,13 +1294,19 @@ impl WorkspaceView {
             tk.c(|t| t.card.over(t.background))
         };
         let strip = if raster {
-            crate::ui::theme::hsla(lt.tab.shade.over(under_tab))
+            lt.tab.shade.over(under_tab)
         } else if lt.tab.shade.3 > 0 {
-            tk.c(|t| t.tab_strip_shade())
+            tk.t.tab_strip_shade()
         } else {
             // No strip shade (Soft Cards): the tabs float on the window body.
-            crate::ui::theme::hsla(body)
+            body
         };
+        // What shows through an inactive tab, which its title fades into:
+        // the strip, under the track where the layout draws one, then the
+        // hover wash.
+        let behind = track.as_ref().map_or(strip, |t| t.fill.over(strip));
+        let behind_hovered = lt.tab.hover_fill.map_or(behind, |f| f.over(behind));
+        let strip = crate::ui::theme::hsla(strip);
         let inactive_text = lt
             .tab
             .inactive_text
@@ -1535,8 +1549,12 @@ impl WorkspaceView {
                             TitleFade::Fixed(pane_fill)
                         } else {
                             TitleFade::Hover {
-                                rest: strip,
-                                hover: pill,
+                                rest: crate::ui::theme::hsla(behind),
+                                hover: if hover_pill {
+                                    pill
+                                } else {
+                                    crate::ui::theme::hsla(behind_hovered)
+                                },
                             }
                         };
                         let d = match rename_field.clone() {
@@ -1654,10 +1672,10 @@ impl WorkspaceView {
         // keep their order.
         for c in self.tabs.closing.iter().rev() {
             let t = tab_slide::shrink(now.saturating_duration_since(c.at));
-            // Its width and the strip's 1px gap before it (held until it
+            // Its width and the strip's gap before it (held until it
             // leaves, as the WebView's outro element keeps it), in design
             // pixels.
-            excess += c.width * t + tab_strip::TAB_GAP;
+            excess += c.width * t + g.layout.gap;
             let ghost = closing_tab(
                 c,
                 t,
@@ -1829,7 +1847,7 @@ impl WorkspaceView {
                         .items_end()
                         .h_full()
                         .w(px((g.layout.total_width - deficit) * tk.scale))
-                        .gap(px(tab_strip::TAB_GAP * tk.scale))
+                        .gap(px(g.layout.gap * tk.scale))
                         .children(track.map(|t| tab_track(&t, tk)))
                         .children(tabs),
                 ),
@@ -1930,8 +1948,8 @@ impl WorkspaceView {
                     .inset_0()
                     .flex()
                     .items_end()
-                    // `.tab-area { gap: 1px }`.
-                    .gap(tk.px(1.))
+                    // `.tab-area { gap }`.
+                    .gap(tk.px(lt.tab.strip_gap))
                     .child(viewport)
                     .child(new_tab)
                     .children(search_button),
@@ -2247,8 +2265,8 @@ fn tab_icon(label: &TabLabel, selected: bool, tk: &Tokens, cx: &App) -> AnyEleme
 /// `.tab-title`: the repository name (dimmed, first to ellipsize), "›",
 /// then the folder; or the plain title. It takes the tab's free width, so
 /// the close button stays on the tab's right edge (#1705).
-/// The colour a tab title fades into at its right edge: the tab's own
-/// fill, which for an inactive tab changes to the hover pill.
+/// The colour a tab title fades into at its right edge: what is painted
+/// beneath it, which for an inactive tab changes on hover.
 #[derive(Clone, Copy)]
 enum TitleFade {
     Fixed(Hsla),
@@ -2331,7 +2349,8 @@ fn split_icon(split: &titlebar::SplitTabLabel, selected: bool, tk: &Tokens) -> A
 /// instead of an ellipsis (`mask-image`), so a shrinking tab loses letters
 /// smoothly. Under an inactive tab's hovered close button the fade widens
 /// to 34px, solid from 16px. GPUI has no masks, so the fade is a gradient
-/// from transparent to the tab's fill laid over the text's end.
+/// from transparent to the colour beneath the title laid over the text's
+/// end; any other colour shows as a block where the title has no ink.
 fn tab_title(
     label: TabLabel,
     i: usize,

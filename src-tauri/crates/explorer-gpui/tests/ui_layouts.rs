@@ -367,13 +367,14 @@ fn every_island_keeps_its_four_corners_clear(cx: &mut TestAppContext) {
     }
 }
 
-/// The colour the quads composite to at `p` (RGB, 0-1), solid fills only,
-/// painted in order over black: what the eye sees where a child paints a
+/// The colour the quads composite to at `p` (RGB, 0-1), solid fills and
+/// horizontal gradients (`common::paint::colour_at`), painted in order over
+/// black: what the eye sees where a child paints a
 /// translucent or faded fill (an inactive split pane fades to 70%).
 fn seen_at(quads: &[Quad], scale: f32, p: Point<f32>) -> [f32; 3] {
     let mut out = [0.0f32; 3];
     for q in quads {
-        if let Some(common::paint::Paint::Solid(c)) = common::paint::paint_at(q, scale, p) {
+        if let Some(c) = common::paint::colour_at(q, scale, p) {
             let c = c.to_rgb();
             for (o, v) in out.iter_mut().zip([c.r, c.g, c.b]) {
                 *o = *o * (1.0 - c.a) + v * c.a;
@@ -1122,6 +1123,162 @@ fn soft_cards_draws_segmented_tabs_and_washed_rows(cx: &mut TestAppContext) {
         sel.border_widths.left.0 == 0.0 || sel.border_color.is_transparent(),
         "no side bar"
     );
+}
+
+/// An inactive tab's title fade: its bounds and the gradient quad it paints
+/// (the topmost gradient with its left edge and width), by its index in
+/// paint order.
+fn title_fade(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    i: usize,
+) -> (Bounds<Pixels>, Vec<Quad>, usize, f32) {
+    let b = find(cx, fx, ("tab-fade", i)).unwrap_or_else(|| panic!("tab {i}'s fade"));
+    let (painted, scale) = quads(cx, fx);
+    let device = |v: Pixels| (f32::from(v) * scale).round();
+    let fade = painted
+        .iter()
+        .rposition(|q| {
+            q.bounds.origin.x.0.round() == device(b.origin.x)
+                && q.bounds.size.width.0.round() == device(b.size.width)
+                && q.background.as_solid().is_none()
+                && !q.background.is_transparent()
+        })
+        .expect("the fade paints a gradient");
+    (b, painted, fade, scale)
+}
+
+/// `.tab-title` fades out as a mask on its text (`window-tab-bar.css`), so
+/// where the title has no ink an inactive tab shows exactly what lies under
+/// it. The shell ramps into a colour instead, so that colour must be the
+/// one painted beneath: on Soft Cards' segmented track, the track over the
+/// backdrop, not the backdrop alone, which drew a lighter block at the end
+/// of every inactive title (`softcards-tabs-3`, run 2026-12-14-095856);
+/// under a hovered tab, its pill. At rest and hovered, regular and compact,
+/// in the layouts whose strip paints as quads.
+#[gpui_kit::test]
+fn an_inactive_tab_title_fades_into_what_is_painted_beneath_it(cx: &mut TestAppContext) {
+    use gpui_kit::point;
+    for (layout, compact) in [
+        (DEFAULT_ID, false),
+        (DEFAULT_ID, true),
+        ("soft-cards", false),
+        ("soft-cards", true),
+    ] {
+        let fx = fixture_with(cx, 1200., layout, move |s| {
+            s.show_window_controls = true;
+            s.zoom_level = 100.;
+            s.theme = "dark".into();
+            s.compact = compact;
+        });
+        run(cx, &fx, CommandId::NewTab);
+        run(cx, &fx, CommandId::NewTab);
+        for hovered in [false, true] {
+            let ctx = format!("{layout}, compact {compact}, hovered {hovered}");
+            if hovered {
+                cx.update_window(fx.handle, |_, w, cx| w.hover(("tab", 0usize), cx))
+                    .unwrap();
+                settle(cx, &fx);
+            }
+            let (b, painted, fade, scale) = title_fade(cx, &fx, 0);
+            let mut beneath = painted.clone();
+            beneath.remove(fade);
+            let y = f32::from(b.center().y);
+            for k in [0.25, 0.5, 0.75, 0.97] {
+                let p = point(f32::from(b.left()) + f32::from(b.size.width) * k, y);
+                let (seen, under) = (seen_at(&painted, scale, p), seen_at(&beneath, scale, p));
+                assert!(
+                    seen.iter().zip(&under).all(|(a, b)| (a - b).abs() < 0.006),
+                    "{ctx}: {k} into the fade shows {seen:?}, beneath it is {under:?}"
+                );
+            }
+            if layout == "soft-cards" && !hovered {
+                // What the user sees: the track's colour, as on its overhang
+                // before the first tab.
+                let track = get(cx, &fx, "tab-track");
+                let end = point(f32::from(b.right()) - 0.5, y);
+                let groove = point(f32::from(track.left()) + 1.5, y);
+                let (a, g) = (
+                    seen_at(&painted, scale, end),
+                    seen_at(&painted, scale, groove),
+                );
+                assert!(
+                    a.iter().zip(&g).all(|(a, b)| (a - b).abs() < 0.006),
+                    "{ctx}: the fade's end {a:?} is the track's {g:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A hovered Hairline Ledger tab paints no pill and no wash
+/// (`hairline-ledger.css` hides `::before` and sets no hover background),
+/// so its title fades into the same strip as at rest; the shell faded it
+/// into the hover pill's colour, a block the ledger never draws. (The
+/// ledger's strip is the seam raster, not quads, so the fade's colour is
+/// compared with itself at rest.)
+#[gpui_kit::test]
+fn a_hovered_ledger_tab_fades_into_the_strip_it_shows_at_rest(cx: &mut TestAppContext) {
+    use gpui_kit::point;
+    let fx = fixture_with(cx, 1200., "hairline-ledger", |s| {
+        s.show_window_controls = true;
+        s.zoom_level = 100.;
+    });
+    run(cx, &fx, CommandId::NewTab);
+    run(cx, &fx, CommandId::NewTab);
+    let end_colour = |cx: &mut TestAppContext| {
+        let (b, painted, fade, scale) = title_fade(cx, &fx, 0);
+        let p = point(f32::from(b.right()) - 0.05, f32::from(b.center().y));
+        common::paint::colour_at(&painted[fade], scale, p)
+            .expect("the fade's end")
+            .to_rgb()
+    };
+    let rest = end_colour(cx);
+    cx.update_window(fx.handle, |_, w, cx| w.hover(("tab", 0usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    let hover = end_colour(cx);
+    assert!(
+        [(rest.r, hover.r), (rest.g, hover.g), (rest.b, hover.b)]
+            .iter()
+            .all(|(a, b)| (a - b).abs() < 0.006),
+        "hovered, the fade ends in {hover:?}, at rest in {rest:?}"
+    );
+}
+
+/// `hairline-ledger.css` closes the strip's gaps (`gap: 0` on
+/// `[data-region="tab-strip"]` and its tablist). Headless WebKit lays three
+/// 220px tabs out at 0, 220 and 440 and New tab, after its 4px margin, at
+/// 664; Default's 1px gaps give 0, 221, 442 and 667 (tab boxes from the
+/// first tab's left edge; `tabfade-notes.md`). The shell kept Default's
+/// gaps, so the ledger's active third tab stood 2px right
+/// (`ledger-tabs-3`, run 2026-12-14-095856).
+#[gpui_kit::test]
+fn ledger_tabs_abut_where_webkit_lays_them_out(cx: &mut TestAppContext) {
+    for (layout, want) in [
+        ("hairline-ledger", [220., 440., 664.]),
+        (DEFAULT_ID, [221., 442., 667.]),
+    ] {
+        for zoom in [100u32, 140] {
+            let fx = fixture_with(cx, 1600., layout, |s| s.show_window_controls = true);
+            run(cx, &fx, CommandId::NewTab);
+            run(cx, &fx, CommandId::NewTab);
+            set_zoom(cx, &fx, zoom);
+            let z = zoom as f32 / 100.;
+            let tabs: Vec<_> = (0..3).map(|i| get_tab(cx, &fx, i)).collect();
+            let new_tab = get(cx, &fx, "new-tab");
+            let got = [tabs[1].left(), tabs[2].left(), new_tab.left()].map(|x| x - tabs[0].left());
+            for (g, w) in got.iter().zip(want) {
+                assert!(
+                    near(*g, w * z),
+                    "{layout} at {zoom}%: {got:?}, want {want:?} x {z}"
+                );
+            }
+            for t in &tabs {
+                assert!(near(t.size.width, 220. * z), "{layout} at {zoom}%: {t:?}");
+            }
+        }
+    }
 }
 
 /// Premium Theme Effects: the crumbs are 12px accent-tinted pills, 3px

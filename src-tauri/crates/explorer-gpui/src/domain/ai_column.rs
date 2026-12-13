@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use unicode_normalization::UnicodeNormalization as _;
 
 use crate::domain::paths::{directory_key, parent};
 
@@ -105,13 +106,16 @@ pub fn column_label(description: &str) -> String {
     clip(&upper, LABEL_MAX)
 }
 
-/// A key matching the Details seam's pattern, unique among `taken`. Letters
-/// outside ASCII become separators (the WebView first folds accents with
-/// NFKD; a column made here from "café" is `caf`, a valid key all the same).
+/// A key matching the Details seam's pattern, unique among `taken`: accents
+/// fold away (NFKD), other letters outside ASCII become separators.
 pub fn column_key<'a>(description: &str, taken: impl IntoIterator<Item = &'a str>) -> String {
     let used: HashSet<&str> = taken.into_iter().collect();
     let mut slug = String::new();
-    for c in normalize_description(description).to_lowercase().chars() {
+    let folded: String = normalize_description(description)
+        .nfkd()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect();
+    for c in folded.to_lowercase().chars() {
         if c.is_ascii_lowercase() || c.is_ascii_digit() {
             slug.push(c);
         } else if !slug.ends_with('-') {
@@ -341,7 +345,8 @@ fn reply_pairs(value: &Value, depth: u8) -> Vec<(Value, Value)> {
 }
 
 fn loose_name(name: &str) -> String {
-    let name = name.strip_prefix("./").unwrap_or(name);
+    let name: String = name.nfc().collect();
+    let name = name.strip_prefix("./").unwrap_or(&name);
     name.trim_end_matches('/').to_lowercase()
 }
 
@@ -793,6 +798,11 @@ mod tests {
         assert_eq!(got, vec![("report.pdf".into(), "a".into())]);
         assert!(parse_folder_reply("no json here", &asked).is_empty());
         assert!(parse_folder_reply("{}", &[]).is_empty());
+        // A name asked decomposed (macOS) matches its composed reply.
+        let nfd = names(&["cafe\u{301}.txt"]);
+        let got = parse_folder_reply(r#"{"caf\u00e9.txt":"x"}"#, &nfd);
+        assert_eq!(got, vec![(nfd[0].clone(), "x".to_string())]);
+        assert_eq!(column_key("Café crème", []), "cafe-creme");
         // A loose name matching two asked names is ambiguous: skipped.
         let twins = names(&["A.txt", "a.txt"]);
         assert!(parse_folder_reply(r#"{"a.TXT":"x"}"#, &twins).is_empty());

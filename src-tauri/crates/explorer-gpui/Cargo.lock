@@ -2565,6 +2565,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "turbojpeg",
+ "unicode-normalization",
  "url",
  "usvg 0.49.0",
  "windows-sys 0.61.2",

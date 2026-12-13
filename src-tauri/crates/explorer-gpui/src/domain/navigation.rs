@@ -248,6 +248,29 @@ mod tests {
         resolve_move(key, mods, l).map(|m| m.index)
     }
 
+    /// `76ceaea96`: Ctrl/Alt+PageUp/Down are not file navigation (they
+    /// belong to tab switching and other commands); plain and Shift pages move.
+    #[test]
+    fn modified_page_keys_are_not_file_navigation() {
+        for view in [ViewMode::Details, ViewMode::List, ViewMode::Tiles] {
+            let l = layout(view, 3, 60, Some(30));
+            for key in [NavKey::PageUp, NavKey::PageDown] {
+                for mods in [
+                    NavModifiers { ctrl: true, ..NONE },
+                    NavModifiers { alt: true, ..NONE },
+                ] {
+                    assert_eq!(resolve_nav(key, mods, l), None, "{view:?} {key:?} {mods:?}");
+                }
+                assert!(idx(key, NONE, l).is_some(), "{view:?} {key:?}");
+                let shift = NavModifiers {
+                    shift: true,
+                    ..NONE
+                };
+                assert!(idx(key, shift, l).is_some(), "{view:?} {key:?} shift");
+            }
+        }
+    }
+
     #[test]
     fn details_moves_by_rows_and_ignores_horizontal() {
         let l = layout(ViewMode::Details, 4, 20, Some(5));

@@ -552,6 +552,66 @@ fn the_delete_dialog_buttons_cancel_and_confirm(cx: &mut TestAppContext) {
     wait_for(cx, &fx, "the delete", move |_, _| !gone.exists());
 }
 
+/// `644c8390e`: the delete runs off the UI thread: the confirming key
+/// returns before the disk changes, and the trash work completes after.
+#[gpui_kit::test]
+fn a_delete_runs_off_the_ui_thread(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let zeta = fx.root.join("zeta.md");
+    select_file(cx, &fx, &zeta);
+    keys(cx, &fx, "delete");
+    cx.update_window(fx.handle, |_, w, cx| w.press("enter", cx))
+        .unwrap();
+    assert!(
+        zeta.exists(),
+        "the key handler did not delete on the UI thread"
+    );
+    let gone = zeta.clone();
+    wait_for(cx, &fx, "the delete", move |_, _| !gone.exists());
+    common::sandbox::assert_trashed_privately(&fx.root);
+}
+
+/// A:044, `48a999321`, A:045, `f47f110a1`, L:1919: Delete closes its
+/// dialog the moment it is confirmed and the trash work runs behind it,
+/// reporting in a toast that names the platform's trash ("trash" here,
+/// "Recycle Bin" on Windows). It deletes what the dialog asked about, even
+/// if the selection changed while the dialog was open.
+#[gpui_kit::test]
+fn a_confirmed_delete_closes_at_once_and_trashes_what_it_asked_about(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (notes, zeta) = (fx.root.join("notes.txt"), fx.root.join("zeta.md"));
+    let toasts = record_toasts(cx, &fx);
+    select_file(cx, &fx, &zeta);
+    keys(cx, &fx, "delete");
+    assert!(has_dialog(cx, &fx));
+    // The selection changes behind the dialog.
+    fx.ws.update(cx, |ws, cx| {
+        ws.active_pane().update(cx, |p, _| p.state.select_all())
+    });
+    // Hold the file-mutation queue, so the delete cannot finish yet.
+    let queue = cx.read(|cx| AppState::get(cx).transfers.clone());
+    let held = queue.try_lock().expect("nothing else is running");
+    press(cx, &fx, "enter");
+    assert!(!has_dialog(cx, &fx), "the dialog closed on confirm");
+    assert!(zeta.exists(), "while the delete is still waiting its turn");
+    drop(held);
+    let gone = zeta.clone();
+    wait_for(cx, &fx, "the delete", move |_, _| !gone.exists());
+    wait_for(cx, &fx, "its toast", |_, _| !toasts.borrow().is_empty());
+    common::sandbox::assert_trashed_privately(&fx.root);
+    assert!(notes.exists(), "the later selection was not deleted");
+    assert!(fx.root.join("alpha").exists());
+    let trash = if cfg!(windows) {
+        "Recycle Bin"
+    } else {
+        "trash"
+    };
+    assert_eq!(
+        toasts.borrow()[0],
+        (ToastKind::Success, format!("Moved to {trash}: zeta.md"))
+    );
+}
+
 /// PX6-N10: the WebView draws the bin as its file list in the pane's view
 /// mode (`state/trash-location.ts`): Details with "Date deleted" and
 /// "Original location" headers over each row's name and origin folder

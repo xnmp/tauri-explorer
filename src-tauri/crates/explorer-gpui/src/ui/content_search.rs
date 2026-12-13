@@ -358,7 +358,7 @@ impl ContentSearchView {
             return div().into_any_element();
         };
         let selected = ix == self.selected();
-        let mono = crate::ui::theme::mono_font(cx);
+        let mono = crate::ui::theme::mono_stack(crate::ui::theme::MonoStack::SearchMatch, cx);
         let on_accent = hsla(tk.t.text_on_accent);
         let hover = tk.c(|t| t.hover.over(t.background));
         let height = row_height(&row);
@@ -626,7 +626,7 @@ impl Render for ContentSearchView {
         let tk = Tokens::get(cx);
         prompt_placeholder(&self.input, Prompt::ContentSearch, &tk, cx);
         prompt_placeholder(&self.filter, Prompt::ContentFilter, &tk, cx);
-        let mono = crate::ui::theme::mono_font(cx);
+        let mono = crate::ui::theme::css_monospace(cx);
         let has_query = !self.query(cx).trim().is_empty();
         let file_count = self.results.files.len();
         // `Modal` `align="top"` with `topOffset="10vh"` and the card's

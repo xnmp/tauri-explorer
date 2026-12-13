@@ -1142,6 +1142,41 @@ fn a_remote_only_branch_checks_out_as_a_tracking_branch(cx: &mut TestAppContext)
 
 // ── Filters ─────────────────────────────────────────────────────────────────
 
+/// TEXT-O2 (`GitGraphBranchFilter.svelte:304-310`): `.bf-heading` is
+/// `--font-size-caption` (11px, `+page.svelte:384`) at 0.08em, in the
+/// popover's `font-weight: 400` (`.branch-popover`); the shell drew 10px
+/// semibold.
+#[gpui_kit::test]
+fn the_filter_headings_are_11px_regular(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    click(cx, &fx, "graph-filter-toggle");
+    let bar = ElementId::from(SharedString::from("graph-filter-bar"));
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        let headings: Vec<_> = cx
+            .update_window(fx.handle, |_, w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .filter(|t| {
+                        t.path().contains(&bar)
+                            && ["FORK POINT", "COMMITS", "BRANCHES"].contains(&t.text())
+                    })
+                    .map(|t| (t.text().to_string(), t.font_size(), t.font_weight()))
+                    .collect()
+            })
+            .unwrap();
+        assert_eq!(headings.len(), 3, "{zoom}%: {headings:?}");
+        for (text, size, weight) in headings {
+            let z = zoom as f32 / 100.;
+            assert!(
+                (f32::from(size) - 11. * z).abs() <= 0.01,
+                "{zoom}%: {text} at {size:?}, CSS 11px"
+            );
+            assert_eq!(weight, gpui_kit::FontWeight::NORMAL, "{zoom}%: {text}");
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn branch_filters_hide_other_lines(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);

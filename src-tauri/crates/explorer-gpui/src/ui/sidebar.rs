@@ -506,10 +506,13 @@ pub fn render(
                         })
                         .when(expanded, |d| {
                             d.child(
+                                // `.section-content { gap: 1px }`: rows and
+                                // gaps unrounded, as WebKit steps them
+                                // (52.5px at 150%, PX-H11).
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(tk.px(1.))
+                                    .gap(px(tk.scale))
                                     .pl(tk.px(4.))
                                     .children(section.rows.into_iter().enumerate().map(
                                         |(i, row)| {
@@ -652,7 +655,7 @@ fn render_row(
         .flex()
         .items_center()
         .gap(tk.px(10.))
-        .min_h(tk.px(style.item_min_height))
+        .min_h(px(style.item_min_height * tk.scale))
         .px(tk.px(style.item_pad_x))
         .py(tk.px(style.item_pad_y))
         .rounded(tk.px(style.item_radius))

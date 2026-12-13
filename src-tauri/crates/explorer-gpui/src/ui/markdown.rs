@@ -19,7 +19,7 @@ use gpui_kit::*;
 use crate::domain::preview::{link_target, mixed_line_box, EmMetrics, LinkTarget};
 use crate::domain::syntax::{self, LineTokens};
 use crate::domain::theme::{Rgba, ThemeTokens};
-use crate::ui::theme::{css_monospace, hsla, preview_code_font, Tokens};
+use crate::ui::theme::{css_monospace, hsla, mono_stack, MonoStack, Tokens};
 
 const HEADING: &str = "md-heading";
 const CODE: &str = "md-code";
@@ -418,7 +418,7 @@ fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) 
     let tk = Tokens::get(cx);
     let dark = tk.t.dark;
     let base = crate::domain::syntax::TokenKind::Plain.color(dark);
-    let code_font = preview_code_font(cx);
+    let code_font = mono_stack(MonoStack::Preview, cx);
     let line = mixed_line_box(
         font,
         LINE_HEIGHT,
@@ -713,7 +713,7 @@ fn text_style() -> TextViewStyle {
 fn inline_code_style(font: f32, cx: &App) -> StyleRefinement {
     let tk = Tokens::get(cx);
     StyleRefinement::default()
-        .font_family(preview_code_font(cx))
+        .font_family(mono_stack(MonoStack::Preview, cx))
         // `1em`: the kit's own inline code is 0.875em.
         .text_size(tk.text_px(font))
         .bg(tk.c(|t| t.hover))

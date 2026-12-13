@@ -304,13 +304,13 @@ impl GitGraphView {
         let heading = |text: &'static str| {
             div()
                 .pt(tk.px(4.))
-                .text_size(tk.text_px(10.))
                 // `.bf-heading { font-size: var(--font-size-caption);
-                // letter-spacing: 0.08em }` (11px).
+                // letter-spacing: 0.08em }` (11px) in `.branch-popover`'s
+                // weight 400 (TEXT-O2).
+                .text_size(tk.text_px(11.))
                 .letter_spacing(tk.tracking(0.08, 11.))
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(tk.c(|t| t.text_tertiary))
-                .child(text)
+                .child(text.test_text(text))
         };
 
         let mut rows: Vec<AnyElement> = vec![

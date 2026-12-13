@@ -3174,6 +3174,64 @@ fn the_settings_filter_sits_between_the_title_and_close_on_the_card(cx: &mut Tes
     );
 }
 
+/// TEXT-O4: `PluginsDialog.svelte:48`, `UserReportDialog.svelte:522` and
+/// `KeybindingsDialog.svelte:46` set only their `<h2>`'s size, so the UA's
+/// `h2 { font-weight: bold }` holds; Settings' `.dialog-header h2` sets 600
+/// (`SettingsDialog.svelte:599-601`). Run 2026-12-12-212333 at 140%:
+/// "Keyboard Shortcuts" 240px in the WebView, 236 in the shell's semibold,
+/// "Report Issue" 154 against 149. All four are 18px.
+#[gpui_kit::test]
+fn dialog_titles_take_their_headings_weight(cx: &mut TestAppContext) {
+    use gpui_kit::FontWeight;
+    let fx = fixture(cx);
+    zoom(cx, &fx, 140.);
+    for (command, scope, title, weight) in [
+        (
+            CommandId::OpenPlugins,
+            "plugins-header",
+            "Plugins",
+            FontWeight::BOLD,
+        ),
+        (
+            CommandId::ReportIssue,
+            "report-header",
+            "Report Issue",
+            FontWeight::BOLD,
+        ),
+        (
+            CommandId::OpenKeybindings,
+            "keybindings",
+            "Keyboard Shortcuts",
+            FontWeight::BOLD,
+        ),
+        (
+            CommandId::OpenSettings,
+            "settings-header",
+            "Settings",
+            FontWeight::SEMIBOLD,
+        ),
+    ] {
+        run(cx, &fx, command);
+        let want = ElementId::from(SharedString::from(scope));
+        let (size, got) = cx
+            .update_window(fx.handle, |_, w, _| {
+                gpui_kit::base::test_support::texts(w)
+                    .into_iter()
+                    .find(|t| t.path().contains(&want) && t.text() == title)
+                    .map(|t| (t.font_size(), t.font_weight()))
+            })
+            .unwrap()
+            .unwrap_or_else(|| panic!("{title:?} painted in {scope}"));
+        assert_eq!(got, weight, "{title}");
+        assert!(
+            (f32::from(size) - 18. * 1.4).abs() <= 0.01,
+            "{title}: {size:?}"
+        );
+        keys(cx, &fx, "escape");
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// `PX2-N15`: the Keyboard Shortcuts dialog lists the commands that have
 /// a default chord (`getAllCommands().filter(cmd => cmd.shortcut)`), keys
 /// as the WebView shows them ("←", not "Left"); its search field is 8px

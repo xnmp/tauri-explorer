@@ -189,19 +189,38 @@ pub fn css_monospace(cx: &App) -> SharedString {
         .unwrap_or_else(|| mono_font(cx))
 }
 
-/// The preview's code face (TEXT-O3): `PreviewTextDocument.svelte`'s
-/// `"Cascadia Code", "Fira Code", "Consolas", monospace` for `.preview-text`
-/// and Markdown `code`, so the first of them installed, else CSS's
-/// `monospace` ([`css_monospace`]). Resolved once per process.
-pub fn preview_code_font(cx: &App) -> SharedString {
-    static FAMILY: std::sync::OnceLock<Option<SharedString>> = std::sync::OnceLock::new();
-    FAMILY
+/// A monospace stack the WebView names before CSS's `monospace` (TEXT-O3).
+#[derive(Clone, Copy)]
+pub enum MonoStack {
+    /// `PreviewTextDocument.svelte:35,184`: `.preview-text` and Markdown
+    /// `code`.
+    Preview,
+    /// `PreviewDiffLines.svelte:62`, `ScmSection.svelte:382`: `ui-monospace,
+    /// SFMono-Regular, Menlo, monospace`. `ui-monospace` names no family
+    /// (WebKit maps it to SF Mono on macOS only), so it is skipped.
+    System,
+    /// `ContentSearchDialog.svelte:684`, `.match-row`.
+    SearchMatch,
+}
+
+/// The first family of `stack` installed, else CSS's `monospace`
+/// ([`css_monospace`]), as WebKit walks a `font-family` list. Resolved once
+/// per process and stack.
+pub fn mono_stack(stack: MonoStack, cx: &App) -> SharedString {
+    static FAMILIES: [std::sync::OnceLock<Option<SharedString>>; 3] =
+        [const { std::sync::OnceLock::new() }; 3];
+    let families: &[&str] = match stack {
+        MonoStack::Preview => &["Cascadia Code", "Fira Code", "Consolas"],
+        MonoStack::System => &["SFMono-Regular", "Menlo"],
+        MonoStack::SearchMatch => &["SF Mono", "Monaco", "Consolas"],
+    };
+    FAMILIES[stack as usize]
         .get_or_init(|| {
             let names = cx.text_system().all_font_names();
-            ["Cascadia Code", "Fira Code", "Consolas"]
-                .into_iter()
-                .find(|family| names.iter().any(|n| n == family))
-                .map(SharedString::from)
+            families
+                .iter()
+                .find(|family| names.iter().any(|n| n == *family))
+                .map(|family| SharedString::from(*family))
         })
         .clone()
         .unwrap_or_else(|| css_monospace(cx))

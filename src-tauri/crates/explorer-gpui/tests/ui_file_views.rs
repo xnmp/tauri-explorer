@@ -4611,6 +4611,81 @@ fn the_option_picker_header_is_as_tall_as_the_webviews(cx: &mut TestAppContext) 
     }
 }
 
+/// PIX-2(j) (`OptionPicker.svelte`): the card is its two 1px borders, the
+/// 59px header (16px padding round the ">"'s 27px line) and its 1px rule,
+/// and the list's 8px padding round 41px rows (10px padding round 14px on
+/// the page's 1.5), every length zoomed unrounded as WebKit lays it out:
+/// 3 + 239 x zoom with Tile View: Set Size's four options (parity
+/// picker-tile-size 210-547 at 140%, picker-tile-size-zoomed 188-488 at
+/// 125%). GPUI rounded each row's padding and line: 335 and 305px.
+#[gpui_kit::test]
+fn the_option_picker_is_as_tall_as_the_webviews_at_any_zoom(cx: &mut TestAppContext) {
+    for zoom in [100_f64, 125., 140.] {
+        let fx = fixture(cx, 3, (1100., 900.), move |s| s.zoom_level = zoom);
+        run(cx, &fx, CommandId::SetTileSize);
+        let dialog = find(cx, &fx, "option-picker").expect("picker");
+        let z = (zoom / 100.) as f32;
+        let height = f32::from(dialog.size.height);
+        assert!(
+            (height - (3. + 239. * z)).abs() <= 0.75,
+            "card {height}px at {zoom}% (WebView {})",
+            3. + 239. * z
+        );
+        let rows: Vec<Bounds<Pixels>> = (0..4)
+            .map(|i: usize| {
+                with_window(cx, &fx, move |w, _| {
+                    w.try_find(gpui_kit::ElementId::from(("option-picker-item", i)))
+                        .map(|e| e.bounds())
+                })
+                .expect("row")
+            })
+            .collect();
+        let list = find(cx, &fx, "option-picker-list").expect("options");
+        for (i, r) in rows.iter().enumerate() {
+            let top = f32::from(r.top() - list.top()) / z;
+            assert!(
+                (top - (8. + 41. * i as f32)).abs() <= 0.75 / z,
+                "row {i} at {top} design px at {zoom}%"
+            );
+            assert!(
+                (r.left() - list.left() - px(8. * z)).abs() <= px(1.),
+                "{r:?}"
+            );
+            assert!(
+                (list.right() - r.right() - px(8. * z)).abs() <= px(1.),
+                "{r:?}"
+            );
+        }
+        use common::layout::{Axis, Rect, Role};
+        let surface = with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            let vp = w.viewport_size();
+            let content = Rect::new(0., 0., f32::from(vp.width), f32::from(vp.height));
+            common::layout::collect(
+                w,
+                "option picker",
+                &["option-picker"],
+                content,
+                Axis::Y,
+                |id| {
+                    if id == "option-picker" || id == "option-picker-list" {
+                        Some(Role::Clip)
+                    } else if id.starts_with("option-picker-item") {
+                        Some(Role::Item)
+                    } else if id.starts_with("option-picker-current") {
+                        Some(Role::Part)
+                    } else {
+                        None
+                    }
+                },
+            )
+        });
+        assert!(surface.nodes.len() >= 6, "the picker was observed");
+        common::layout::assert_clean(&surface, &format!("option picker at {zoom}%"));
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// DV-P2 (`FileItem.svelte` `.clipboard-badge`): in Details a copied entry
 /// carries a 16px badge at the end of its name cell, inside the row, and a
 /// cut one carries it too; List and Tiles, whose rows are not

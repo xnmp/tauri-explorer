@@ -11,7 +11,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::domain::option_picker::{OptionList, PickerOption};
+use crate::domain::row_window::Rows;
 use crate::ui::field::{prompt_placeholder, Prompt, NORMAL_LINE};
+use crate::ui::frac_rows;
 use crate::ui::theme::Tokens;
 
 pub enum OptionPickerEvent {
@@ -56,7 +58,7 @@ impl OptionPicker {
                 InputEvent::Change => {
                     let q = input.read(cx).value().to_string();
                     this.list.set_query(&q);
-                    this.scroll.scroll_to_item(0);
+                    this.scroll.set_offset(point(px(0.), px(0.)));
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => this.choose(window, cx),
@@ -65,9 +67,7 @@ impl OptionPicker {
         );
         let list = OptionList::new(options);
         let scroll = ScrollHandle::new();
-        if let Some(i) = list.selected_index() {
-            scroll.scroll_to_item(i);
-        }
+        reveal_selected(&list, &scroll, Tokens::get(cx).scale);
         Self {
             input,
             list,
@@ -122,11 +122,28 @@ impl OptionPicker {
         }
         cx.stop_propagation();
         self.pointer_moved = false;
-        if let Some(i) = self.list.selected_index() {
-            self.scroll.scroll_to_item(i);
-        }
+        reveal_selected(&self.list, &self.scroll, Tokens::get(cx).scale);
         cx.notify();
     }
+}
+
+/// `.option-picker-item`: 10px padding round 14px text on the page's 1.5.
+const ROW: f32 = 41.;
+/// `.options-list { padding: 8px }` in `.options-container { max-height:
+/// 300px }`.
+const LIST_PADDING: f32 = 8.;
+const LIST_MAX: f32 = 300.;
+
+/// `scrollIntoView({ block: "nearest" })` on the highlighted row.
+fn reveal_selected(list: &OptionList, scroll: &ScrollHandle, zoom: f32) {
+    let Some(i) = list.selected_index() else {
+        return;
+    };
+    let content = list.visible().len() as f32 * ROW + 2. * LIST_PADDING;
+    let view = content.min(LIST_MAX);
+    let current = frac_rows::scroll_top(scroll, content, view, zoom);
+    let top = LIST_PADDING + ROW * i as f32;
+    frac_rows::reveal(scroll, current, view, top, top + ROW, zoom);
 }
 
 impl Render for OptionPicker {
@@ -138,22 +155,26 @@ impl Render for OptionPicker {
         let top = window.viewport_size().height * crate::ui::picker::top_offset(tk.scale);
         let selected = self.list.selected_index();
         let on_accent = tk.c(|t| t.text_on_accent);
-        let rows: Vec<AnyElement> = self
-            .list
-            .visible()
-            .iter()
-            .enumerate()
-            .map(|(i, option)| {
+        // `.option-picker-item`: 10px padding round 14px text on the page's
+        // 1.5, 41px rows at fractional pitches as WebKit steps them
+        // (`ui::frac_rows`); rounding each row's padding and line put the
+        // card's bottom 3px off at 125% and 140% (PIX-2(j)).
+        let options = self.list.visible();
+        let pitches = Rows::new(&vec![ROW; options.len()]);
+        let rows = frac_rows::column(&pitches, 0..options.len(), &tk, |i, height| {
+            let option = &options[i];
+            {
                 let is_selected = Some(i) == selected;
                 let label = option.label.clone();
                 div()
                     .id(("option-picker-item", i))
                     .test_support()
+                    .flex_none()
+                    .h(height)
                     .flex()
                     .items_center()
                     .gap(tk.px(12.))
                     .px(tk.px(12.))
-                    .py(tk.px(10.))
                     .rounded(tk.px(8.))
                     .cursor_pointer()
                     .when(is_selected, |d| {
@@ -204,9 +225,9 @@ impl Render for OptionPicker {
                         )
                     })
                     .into_any_element()
-            })
-            .collect();
-        let empty = rows.is_empty();
+            }
+        });
+        let empty = options.is_empty();
         div()
             .id("option-picker-backdrop")
             .test_support()
@@ -278,11 +299,11 @@ impl Render for OptionPicker {
                         div()
                             .id("option-picker-list")
                             .test_support()
-                            .max_h(tk.px(300.))
+                            .max_h(tk.px(LIST_MAX))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
-                            .p(tk.px(8.))
-                            .children(rows)
+                            .p(tk.px(LIST_PADDING))
+                            .when(!empty, |d| d.child(rows))
                             .when(empty, |d| {
                                 d.child(
                                     div()

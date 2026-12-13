@@ -33,6 +33,7 @@ use gpui_kit::*;
 
 use crate::domain::ai_column::{self as rules, Change, Definition, Entry, Stored};
 use crate::domain::contributions::{Contribution, Kind, Registry};
+use crate::domain::paths::directory_key;
 use crate::domain::toast::ToastKind;
 use crate::model::ai::{agent_caller, AgentRequest, AiError};
 use crate::ui::app_state::AppState;
@@ -89,15 +90,6 @@ impl Global for AiColumns {}
 
 fn state(cx: &mut App) -> &mut AiColumns {
     cx.default_global::<AiColumns>()
-}
-
-/// The folder key of a wire path's parent.
-fn folder_key(folder: &str) -> String {
-    folder.trim_end_matches(['/', '\\']).to_string()
-}
-
-fn parent_key(path: &str) -> String {
-    folder_key(crate::domain::paths::parent(path).as_deref().unwrap_or(""))
 }
 
 // ── Contributions ──────────────────────────────────────────────────────────
@@ -259,7 +251,7 @@ fn forget(column: &str, folder: Option<&str>, cx: &mut App) {
     let keys: Vec<(String, String)> = s
         .folders
         .keys()
-        .filter(|(c, f)| c == column && folder.is_none_or(|want| *f == folder_key(want)))
+        .filter(|(c, f)| c == column && folder.is_none_or(|want| *f == directory_key(want)))
         .cloned()
         .collect();
     let jobs: Vec<Job> = keys
@@ -353,7 +345,7 @@ fn refresh(folder: &str, window: &mut Window, cx: &mut App) {
         .collect();
     for id in ids {
         forget(&id, Some(folder), cx);
-        queue(Change::DropFolder(id, folder_key(folder)), cx);
+        queue(Change::DropFolder(id, folder.to_string()), cx);
     }
     cx.refresh_windows();
 }
@@ -376,7 +368,7 @@ pub struct CellRequest<'a> {
 /// Each row's value per column (`None`: empty, unknown or loading). Rows
 /// no job asked about yet start one job per column for the pane's folder.
 pub fn cells(req: &CellRequest<'_>, cx: &mut App) -> Vec<Vec<Option<String>>> {
-    let folder = folder_key(req.folder);
+    let folder = directory_key(req.folder);
     let mut out = vec![vec![None; req.columns.len()]; req.rows.len()];
     let mut listed: Option<Vec<Entry>> = None;
     for (j, key) in req.columns.iter().enumerate() {
@@ -396,7 +388,7 @@ pub fn cells(req: &CellRequest<'_>, cx: &mut App) -> Vec<Vec<Option<String>>> {
                 Some(value) => out[i][j] = Some(value.to_string()),
                 None if !rules::applies(&row.path) => {}
                 None => {
-                    let parent = parent_key(&row.path);
+                    let parent = rules::folder_of(&row.path);
                     let jobs = s
                         .folders
                         .entry((column.id.clone(), parent.clone()))
@@ -419,7 +411,7 @@ pub fn cells(req: &CellRequest<'_>, cx: &mut App) -> Vec<Vec<Option<String>>> {
             .is_some_and(|f| f.job.is_some());
         if !misses.is_empty() && !running {
             let listed = listed.get_or_insert_with(|| (req.listing)());
-            start_job(&column, &folder, &misses, listed, req.window, cx);
+            start_job(&column, req.folder, &misses, listed, req.window, cx);
         }
     }
     out
@@ -439,7 +431,7 @@ fn start_job(
     };
     let service = AppState::get(cx).ai.clone();
     let s = state(cx);
-    let key = (column.id.clone(), folder.to_string());
+    let key = (column.id.clone(), directory_key(folder));
     let stored = &s.stored;
     let asked = &s.folders.entry(key.clone()).or_default().asked;
     let plan = rules::plan_job(&column.description, priority, listed, asked, |e| {

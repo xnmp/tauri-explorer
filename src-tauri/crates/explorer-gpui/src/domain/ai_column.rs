@@ -12,6 +12,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::domain::paths::{directory_key, parent};
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
     /// Details-column key: `[a-z][a-z0-9-]{0,31}`, unique among the columns.
@@ -602,7 +604,8 @@ impl Stored {
             }
             Change::DropFolder(id, folder) => {
                 if let Some(values) = self.values.get_mut(id) {
-                    values.drop_paths(&|path| in_folder(path, folder));
+                    let folder = directory_key(folder);
+                    values.drop_paths(&|path| folder_of(path) == folder);
                 }
             }
             Change::Values(id, pairs) => {
@@ -627,12 +630,11 @@ pub enum Change {
     Values(String, Vec<(String, String)>),
 }
 
-/// Whether wire path `path` is a direct child of `folder`.
-pub fn in_folder(path: &str, folder: &str) -> bool {
-    let folder = folder.trim_end_matches(['/', '\\']);
-    path.strip_prefix(folder)
-        .and_then(|rest| rest.strip_prefix(['/', '\\']))
-        .is_some_and(|name| !name.is_empty() && !name.contains(['/', '\\']))
+/// The [`directory_key`] of `path`'s folder (`directoryKey(parentDir(path))`):
+/// compare it with a pane folder's key, never the spellings, since a
+/// Windows path may differ in case and separators.
+pub fn folder_of(path: &str) -> String {
+    directory_key(&parent(&directory_key(path)).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -811,7 +813,29 @@ mod tests {
         assert_eq!(stored.lookup(&col.id, &key), Some("A"));
         stored.apply(&Change::DropFolder(col.id.clone(), "/f/".into()));
         assert_eq!(stored.lookup(&col.id, &key), None);
-        assert!(in_folder("/f/a", "/f") && !in_folder("/f/a/b", "/f") && !in_folder("/fa", "/f"));
+    }
+
+    #[test]
+    fn windows_rows_belong_to_their_folder_whatever_the_spelling() {
+        let row = r"C:\Users\Me\b.pdf";
+        assert_eq!(folder_of(row), directory_key(r"C:\Users\Me"));
+        assert_eq!(folder_of(row), directory_key(r"c:\users\me\"));
+        assert_eq!(folder_of(r"C:\b.pdf"), directory_key(r"C:\"));
+        assert_eq!(folder_of("/f/a"), "/f");
+        assert_eq!(folder_of("/a"), "/");
+        // A refresh of a Windows folder drops its own answers only.
+        let col = create_column("invoice date", &[]).unwrap();
+        let mut stored = Stored::default();
+        stored.apply(&Change::Add(col.clone()));
+        let (own, nested) = ("1|t|C:\\A\\b.pdf", "1|t|C:\\A\\sub\\c.pdf");
+        let pairs = vec![
+            (own.to_string(), "x".into()),
+            (nested.to_string(), "y".into()),
+        ];
+        stored.apply(&Change::Values(col.id.clone(), pairs));
+        stored.apply(&Change::DropFolder(col.id.clone(), r"c:\a".into()));
+        assert_eq!(stored.lookup(&col.id, own), None);
+        assert_eq!(stored.lookup(&col.id, nested), Some("y"));
     }
 
     #[test]

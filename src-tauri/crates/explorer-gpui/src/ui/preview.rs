@@ -139,6 +139,9 @@ pub struct PreviewView {
     resize: DockResize,
     /// The separator's keyboard focus (`role="separator" tabindex="0"`).
     resize_focus: FocusHandle,
+    /// The content region's Tab stop (`role="region" tabindex="0"`, a
+    /// scroller the keyboard scrolls, WCAG 2.1.1, #797).
+    region_focus: FocusHandle,
     /// The last click on the content opened a link (`remember_link_clicks`).
     link_clicked: Arc<AtomicBool>,
     /// The HTML document shown (by load generation) and those gone, whose
@@ -209,6 +212,26 @@ impl Focusable for PreviewView {
     }
 }
 
+/// Where a key scrolls a region scrolled `y` down of `max`, with `page`
+/// showing, as the browser scrolls a focused scroller: an arrow by 40px,
+/// Page Up/Down and Space by 87.5% of the page, Home and End to the ends.
+/// `None`: not a scrolling key.
+fn keyboard_scroll(key: &str, shift: bool, y: f32, max: f32, page: f32) -> Option<f32> {
+    let step = (page * 0.875).max(1.);
+    let to = match key {
+        "down" => y + 40.,
+        "up" => y - 40.,
+        "pagedown" => y + step,
+        "pageup" => y - step,
+        "space" if shift => y - step,
+        "space" => y + step,
+        "home" => 0.,
+        "end" => max,
+        _ => return None,
+    };
+    Some(to.clamp(0., max.max(0.)))
+}
+
 impl PreviewView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         // A closed preview shows nothing: the SVG worker forgets it.
@@ -232,6 +255,7 @@ impl PreviewView {
             folder_scroll: UniformListScrollHandle::new(),
             resize: DockResize::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
+            region_focus: cx.focus_handle().tab_stop(true),
             link_clicked: Arc::default(),
             document: None,
             retired_documents: Vec::new(),
@@ -1946,10 +1970,42 @@ impl PreviewView {
                 .right(px(right))
                 .child(video::indicator("video-preview-marker", unit))
         });
+        // The region's `:focus-visible` ring, inset on its box.
+        let ring =
+            crate::ui::pane::FocusRing::focus_visible(&self.region_focus, window, cx).then(|| {
+                div()
+                    .id("preview-region-ring")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .border(tk.px(2.))
+                    .border_color(tk.c(|t| t.focus_stroke))
+            });
         div()
             .id("preview-content")
             .test_support()
             .when_some(region, |d, region| d.aria_label(region))
+            .track_focus(&self.region_focus)
+            // A press keeps the keyboard where it was (the list).
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                let page = f32::from(this.text_scroll.bounds().size.height);
+                let max = f32::from(this.text_scroll.max_offset().y);
+                let at = this.text_scroll.offset();
+                let modified = k.modifiers.control || k.modifiers.alt || k.modifiers.platform;
+                let to = (!modified)
+                    .then(|| {
+                        keyboard_scroll(&k.key, k.modifiers.shift, -f32::from(at.y), max, page)
+                    })
+                    .flatten();
+                if let Some(y) = to {
+                    cx.stop_propagation();
+                    this.text_scroll.set_offset(point(at.x, px(-y)));
+                    cx.notify();
+                }
+            }))
+            .children(ring)
             .relative()
             .flex_1()
             .min_h_0()
@@ -2231,6 +2287,35 @@ impl PreviewView {
             .size_full()
             .relative()
             .on_prepaint(move |b, _, _| frame_bounds.set(Some(b)))
+            // The separator's Tab stop, ahead of the content's as the
+            // page's handle is (`PreviewPane.svelte`); the handle itself is
+            // drawn after the content, over its edge.
+            .child(
+                div()
+                    .id("preview-resize-stop")
+                    .absolute()
+                    .size_0()
+                    .track_focus(&self.resize_focus)
+                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
+                        let m = &e.keystroke.modifiers;
+                        if m.control || m.alt || m.platform {
+                            return;
+                        }
+                        let Some(key) = DockKey::from_key(&e.keystroke.key) else {
+                            return;
+                        };
+                        let source = dock_source(&AppState::get(cx).settings, position);
+                        let Some(commits) = this.resize.key(key, &source) else {
+                            return;
+                        };
+                        this.resize_viewport = None;
+                        for commit in commits {
+                            save_dock_size(commit, cx);
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    })),
+            )
             .child(inner)
             .child(
                 resize_handle::<PreviewResize, EmptyDrag>("preview-resize", axis)
@@ -2240,7 +2325,6 @@ impl PreviewView {
                         &tk,
                         crate::ui::pane::FocusRing::focus_visible(&self.resize_focus, window, cx),
                     ))
-                    .track_focus(&self.resize_focus)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -2272,25 +2356,6 @@ impl PreviewView {
                             cx.notify();
                         }),
                     )
-                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, _, cx| {
-                        let m = &e.keystroke.modifiers;
-                        if m.control || m.alt || m.platform {
-                            return;
-                        }
-                        let Some(key) = DockKey::from_key(&e.keystroke.key) else {
-                            return;
-                        };
-                        let source = dock_source(&AppState::get(cx).settings, position);
-                        let Some(commits) = this.resize.key(key, &source) else {
-                            return;
-                        };
-                        this.resize_viewport = None;
-                        for commit in commits {
-                            save_dock_size(commit, cx);
-                        }
-                        cx.stop_propagation();
-                        cx.notify();
-                    }))
                     .on_drag(PreviewResize, |_, _, _, cx| cx.new(|_| EmptyDrag)),
             )
             .on_drag_move::<PreviewResize>(cx.listener(

@@ -28,6 +28,7 @@ pub mod image_jobs;
 pub mod jobs;
 pub mod jobs_panel;
 pub mod keybindings;
+pub mod keyed;
 pub mod layout;
 pub mod markdown;
 pub mod menus;

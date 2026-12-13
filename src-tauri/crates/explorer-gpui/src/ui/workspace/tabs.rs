@@ -29,6 +29,7 @@ use crate::domain::{paths, titlebar, wire};
 use crate::ui::actions;
 use crate::ui::app_state::AppState;
 use crate::ui::icons;
+use crate::ui::keyed;
 use crate::ui::pane::{folder_drop, EntryDrag, FolderDest, TrashDrag};
 use crate::ui::tab_search::{TabSearch, TabSearchEvent};
 use crate::ui::theme::Tokens;
@@ -1362,7 +1363,7 @@ impl WorkspaceView {
                 if is_dragged {
                     ghost = Some((tab_icon(&label, selected, tk), label.text()));
                 }
-                tab_face(("tab", i), tab_h, mono_font.clone(), tk)
+                let tab = tab_face(("tab", i), tab_h, mono_font.clone(), tk)
                     .group("tab")
                     .relative()
                     .left(tk.px(shifts.get(i).copied().unwrap_or(0.)))
@@ -1623,7 +1624,24 @@ impl WorkspaceView {
                             this.open_tab_menu(i, e.position, w, cx);
                         }),
                     )
-                    .into_any_element()
+                    // `handleTabKeydown`: F2 renames it.
+                    .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
+                        if e.keystroke.key == "f2" && !e.keystroke.modifiers.modified() {
+                            cx.stop_propagation();
+                            this.start_tab_rename(i, w, cx);
+                        }
+                    }));
+                // `role="tab" tabindex="0"`: Enter and Space activate it on
+                // their press (`handleTabKeydown`); the pointer has its own.
+                let activate =
+                    Self::keyed_press(cx, move |this, w, cx| this.activate_and_reveal(i, w, cx));
+                let stop = keyed::Stop {
+                    id: SharedString::from(format!("window-tab-{tab_id}")),
+                    radius: tk.px(8.),
+                    keys: keyed::Keys::KeyDown,
+                    click: false,
+                };
+                keyed::control(tab, stop, activate, tk, window, cx).into_any_element()
             })
             .collect();
         self.tabs.shown = shown;
@@ -1783,33 +1801,43 @@ impl WorkspaceView {
                 .hover(move |s| s.bg(pill).border_color(stroke).text_color(primary))
                 .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         };
+        // `.new-tab-btn` and `.tab-picker-btn` are `<button>`s.
+        let stop = |id: &'static str| keyed::Stop {
+            id: id.into(),
+            radius: px(6.),
+            keys: keyed::Keys::Button,
+            click: true,
+        };
         let new_tab = button("new-tab")
             .gtk_tooltip(match actions::shortcut(cx, CommandId::NewTab) {
                 Some(keys) => format!("New Tab ({})", display_shortcut(&keys)),
                 None => "New Tab".to_string(),
             })
-            .on_click(cx.listener(|this, _, w, cx| {
-                cx.stop_propagation();
-                this.run(CommandId::NewTab, w, cx)
-            }))
+            .relative()
             .child(Icon::new(IconName::Plus).with_size(tk.px(14.)));
+        let new_tab = keyed::control(
+            new_tab,
+            stop("new-tab"),
+            Self::keyed_press(cx, |this, w, cx| this.run(CommandId::NewTab, w, cx)),
+            tk,
+            window,
+            cx,
+        );
         let search_open = self.tabs.search.is_some();
         let anchor = self.tabs.search_button.clone();
         let search_button = g.search.then(|| {
-            button("tab-search-button")
+            let el = button("tab-search-button")
                 .when(search_open, |d| d.bg(pill).text_color(primary))
                 .gtk_tooltip("Search open tabs")
-                .on_click(cx.listener(|this, _, w, cx| {
-                    cx.stop_propagation();
-                    this.toggle_tab_search(w, cx);
-                }))
                 .child(
                     canvas(move |bounds, _, _| anchor.set(bounds), |_, _, _, _| {})
                         .absolute()
                         .size_full(),
                 )
                 .relative()
-                .child(Icon::new(IconName::ChevronDown).with_size(tk.px(14.)))
+                .child(Icon::new(IconName::ChevronDown).with_size(tk.px(14.)));
+            let toggle = Self::keyed_press(cx, |this, w, cx| this.toggle_tab_search(w, cx));
+            keyed::control(el, stop("tab-search-button"), toggle, tk, window, cx)
         });
 
         let area = self.tabs.area.clone();

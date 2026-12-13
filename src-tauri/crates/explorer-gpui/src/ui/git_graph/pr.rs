@@ -383,7 +383,13 @@ impl GitGraphView {
             })
             .collect();
         subs.push(cx.subscribe(&body, |_, _, _: &InputEvent, cx| cx.notify()));
-        if kind == PrActionKind::Create {
+        // Only in the tab the window shows: it was read asynchronously,
+        // and its tab may have been left meanwhile (RN-9).
+        let shown = self
+            .owner
+            .as_ref()
+            .is_none_or(|o| crate::ui::modal::owner_shown(o, window, cx));
+        if kind == PrActionKind::Create && shown {
             title.update(cx, |s, cx| s.focus(window, cx));
         }
         self.overlay_menu = None;
@@ -402,6 +408,16 @@ impl GitGraphView {
             _subs: subs,
         });
         cx.notify();
+    }
+
+    /// Where the keyboard goes when the graph gets it: an open create
+    /// dialog's Title (`Modal`'s initial focus, again when its tab is back),
+    /// else the graph.
+    pub fn focus_target(&self, cx: &App) -> FocusHandle {
+        match &self.pr.dialog {
+            Some(d) if d.kind == PrActionKind::Create => d.title.read(cx).focus_handle(cx),
+            _ => self.focus.clone(),
+        }
     }
 
     fn submit_pr_dialog(&mut self, cx: &mut Context<Self>) {

@@ -908,7 +908,7 @@ impl PaneView {
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         match self.graph() {
-            Some(graph) => graph.read(cx).focus_handle(cx).focus(window, cx),
+            Some(graph) => graph.read(cx).focus_target(cx).focus(window, cx),
             None => self.focus.focus(window, cx),
         }
     }
@@ -4692,7 +4692,12 @@ impl PaneView {
             .into_any_element()
     }
 
-    fn render_header(&self, tk: &Tokens, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(
+        &self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let sort = self.state.sort();
         let meta = self.state.meta_sort();
         // `.column-headers`: 6px/(16px + --layout-row-inset) padding on the
@@ -4756,6 +4761,7 @@ impl PaneView {
                 let primary = tk.c(|t| t.text_primary);
                 let hover = tk.c(|t| t.hover.over(t.background));
                 let label = self.column_label(col).to_uppercase();
+                let sorts = col.sort_field().is_some() || col.meta_sort().is_some();
                 let button = div()
                     .id(SharedString::from(format!(
                         "col-{}",
@@ -4808,22 +4814,39 @@ impl PaneView {
                             ),
                         )
                     })
-                    .when_some(col.sort_field(), |d, field| {
+                    .when(sorts, |d| {
                         d.cursor_pointer()
+                            .relative()
                             .hover(move |s| s.bg(hover).text_color(primary))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.sort_by(field, cx);
-                                cx.notify();
-                            }))
-                    })
-                    .when_some(col.meta_sort(), |d, field| {
-                        d.cursor_pointer()
-                            .hover(move |s| s.bg(hover).text_color(primary))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.sort_by_meta(field, cx);
-                                cx.notify();
-                            }))
                     });
+                // A sorting column's header is a `<button>` (Type and
+                // Resolution are `<div>`s): a Tab stop ahead of its
+                // separator, pressed by Enter and Space.
+                let button: AnyElement = if sorts {
+                    let pane = cx.weak_entity();
+                    let (field, meta) = (col.sort_field(), col.meta_sort());
+                    let press: crate::ui::keyed::Press = std::rc::Rc::new(move |_, cx| {
+                        pane.update(cx, |this, cx| {
+                            match (field, meta) {
+                                (Some(f), _) => this.sort_by(f, cx),
+                                (None, Some(m)) => this.sort_by_meta(m, cx),
+                                (None, None) => {}
+                            }
+                            cx.notify();
+                        })
+                        .ok();
+                    });
+                    let stop = crate::ui::keyed::Stop {
+                        id: format!("col-header-{i}").into(),
+                        radius: tk.px(btn_radius),
+                        keys: crate::ui::keyed::Keys::Button,
+                        click: true,
+                    };
+                    crate::ui::keyed::control(button, stop, press, tk, window, cx)
+                        .into_any_element()
+                } else {
+                    button.into_any_element()
+                };
                 let accent = tk.c(|t| t.accent.mix_transparent(30.0));
                 div()
                     .id(SharedString::from(format!("col-cell-{i}")))
@@ -5004,7 +5027,12 @@ impl PaneView {
             .collect()
     }
 
-    fn render_details(&mut self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_details(
+        &mut self,
+        tk: &Tokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let creating = self.is_creating();
         let count = self.details_row_count() + usize::from(creating);
         // Rows and header share one horizontal scroller: a pane narrower
@@ -5069,7 +5097,7 @@ impl PaneView {
                     .h_full()
                     .w_full()
                     .min_w(tk.px(self.details_width(cx)))
-                    .child(self.render_header(tk, cx))
+                    .child(self.render_header(tk, window, cx))
                     .child(
                         // The rows' port: `::-webkit-scrollbar` takes its
                         // gutter from the scrollport, so rows stop short of
@@ -5150,7 +5178,12 @@ impl PaneView {
     }
 
     /// The list's contents laid out in `size`, the size layout gave it.
-    fn render_body(&mut self, size: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_body(
+        &mut self,
+        size: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let origin = self.list_bounds.get().origin;
         self.list_bounds.set(Bounds { origin, size });
         if size != self.seen_viewport {
@@ -5164,7 +5197,7 @@ impl PaneView {
             _ if self.in_bin() => self.render_bin(&tk, cx),
             Some(p) => p,
             None => match self.state.view {
-                ViewMode::Details => self.render_details(&tk, cx),
+                ViewMode::Details => self.render_details(&tk, window, cx),
                 ViewMode::List => self.render_list(&tk, cx),
                 ViewMode::Tiles => self.render_tiles(&tk, cx),
             },
@@ -5912,8 +5945,8 @@ impl Render for PaneView {
         // from the last paint, a resize (or a folder change that resized
         // the list) drew one frame laid out for the old size (USER-5b).
         let this = cx.entity();
-        let body = container_query(move |size, _, cx| {
-            this.update(cx, |this, cx| this.render_body(size, cx))
+        let body = container_query(move |size, window, cx| {
+            this.update(cx, |this, cx| this.render_body(size, window, cx))
         });
         // A pane following `showScmPanel` builds its panel on first draw.
         self.sync_scm(window, cx);

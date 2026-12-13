@@ -5276,3 +5276,57 @@ fn the_docked_text_preview_scrolls_under_a_bar_beside_its_content(cx: &mut TestA
     settle(cx, &fx);
     assert!(text_thumb(cx, &fx).is_some(), "long text: a thumb");
 }
+
+/// RN-7 (`keyboard-traversal.spec.ts`): the preview's content is a Tab
+/// stop after its separator (`role="region" tabindex="0"`), drawing its
+/// ring; Page Down scrolls it from the keyboard and Home brings it back,
+/// while the list keeps its selection (the region owns its keys).
+#[gpui_kit::test]
+fn the_preview_content_is_a_tab_stop_that_scrolls_from_the_keyboard(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let text: String = (0..300).map(|i| format!("line {i}\n")).collect();
+    fs::write(fx.root.join("lines.txt"), text).unwrap();
+    run(cx, &fx, CommandId::Refresh);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    select(cx, &fx, "li");
+    show_preview(cx, &fx);
+    assert_eq!(selected_name(cx, &fx), ["lines.txt"]);
+    let top = text_box(cx, &fx, "line 0").expect("the first line shows");
+    let ringed = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, _| {
+            w.within("preview-content")
+                .try_find("preview-region-ring")
+                .is_some()
+        })
+    };
+    let mut reached = false;
+    for _ in 0..40 {
+        keys(cx, &fx, "tab");
+        if ringed(cx) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(
+        reached,
+        "Tab reaches the preview's content, drawing its ring"
+    );
+    keys(cx, &fx, "pagedown");
+    let after = text_box(cx, &fx, "line 0").map(|b| b.origin.y);
+    assert!(
+        after.is_none_or(|y| y < top.origin.y),
+        "Page Down scrolls the text: {top:?} -> {after:?}"
+    );
+    assert_eq!(
+        selected_name(cx, &fx),
+        ["lines.txt"],
+        "the list keeps its selection"
+    );
+    keys(cx, &fx, "home");
+    assert_eq!(
+        text_box(cx, &fx, "line 0").map(|b| b.origin.y),
+        Some(top.origin.y),
+        "Home scrolls back to the top"
+    );
+}

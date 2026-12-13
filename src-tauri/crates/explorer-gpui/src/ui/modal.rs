@@ -509,16 +509,16 @@ impl Stack {
     /// Whether `e` is on screen: it has no owner, or its owner is alive and
     /// in the tab the window shows (`Modal`'s `available()`).
     fn shows(&self, e: &Entry) -> bool {
-        match &e.owner {
-            None => true,
-            Some(owner) => {
-                owner.upgrade().is_some()
-                    && self
-                        .visible
-                        .as_ref()
-                        .is_none_or(|v| v.contains(&owner.entity_id()))
-            }
-        }
+        e.owner.as_ref().is_none_or(|o| self.shows_owner(o))
+    }
+
+    /// Whether pane `owner` is alive and in the tab the window shows.
+    fn shows_owner(&self, owner: &AnyWeakEntity) -> bool {
+        owner.upgrade().is_some()
+            && self
+                .visible
+                .as_ref()
+                .is_none_or(|v| v.contains(&owner.entity_id()))
     }
 
     /// The confirmation drawn and owning input: the top one on screen.
@@ -612,13 +612,11 @@ pub fn open_for(owner: AnyWeakEntity, spec: Dialog, window: &mut Window, cx: &mu
 /// whose pane is hidden leaves the screen and the keyboard, and one whose
 /// tab comes back takes the keyboard again.
 pub fn show_owners(visible: Vec<EntityId>, window: &mut Window, cx: &mut App) {
-    let Some(stack) = cx
+    let stack = cx
         .default_global::<Stacks>()
         .by_window
-        .get_mut(&client(window))
-    else {
-        return;
-    };
+        .entry(client(window))
+        .or_default();
     let before = stack.top().map(|e| e.id);
     stack.visible = Some(visible);
     // A closed pane's confirmation goes with it.
@@ -630,6 +628,14 @@ pub fn show_owners(visible: Vec<EntityId>, window: &mut Window, cx: &mut App) {
         let target = view.read(cx).initial_target();
         window.focus(&target, cx);
     }
+}
+
+/// Whether pane `owner`'s tab is the one `window` shows ([`show_owners`]):
+/// a surface the pane owns takes the keyboard only then.
+pub fn owner_shown(owner: &AnyWeakEntity, window: &Window, cx: &App) -> bool {
+    cx.try_global::<Stacks>()
+        .and_then(|s| s.by_window.get(&client(window)))
+        .map_or(owner.upgrade().is_some(), |s| s.shows_owner(owner))
 }
 
 /// Opens a conflict prompt: shown at once unless another is, else after

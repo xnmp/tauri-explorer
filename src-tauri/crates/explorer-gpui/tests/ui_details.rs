@@ -1133,6 +1133,10 @@ fn leaving_details_retires_the_drag_and_its_widths(cx: &mut TestAppContext) {
 enum Stop {
     /// A sidebar header or location (its keyboard ring drawn).
     SidebarItem,
+    /// A title bar control or a crumb (its keyboard ring drawn).
+    Control,
+    /// A Details column's header button (its keyboard ring drawn).
+    Header,
     Sidebar,
     Section,
     Nav(usize),
@@ -1155,8 +1159,20 @@ fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
     if with_window(cx, fx, |w, _| sidebar.is_focused(w)) {
         return Stop::Sidebar;
     }
-    if find(cx, fx, "sidebar-focus-ring").is_some() {
+    let ring_in = |cx: &mut TestAppContext, region: &'static str| {
+        with_window(cx, fx, |w, _| {
+            w.try_find(region)
+                .is_some_and(|_| w.within(region).try_find("control-ring").is_some())
+        })
+    };
+    if ring_in(cx, "sidebar-container") {
         return Stop::SidebarItem;
+    }
+    if ring_in(cx, "details-header") {
+        return Stop::Header;
+    }
+    if find(cx, fx, "control-ring").is_some() {
+        return Stop::Control;
     }
     let nav = (0..explorer_gpui::ui::pane::NAV_BUTTONS)
         .find(|i| with_window(cx, fx, |w, cx| pane.read(cx).nav_focus(*i).is_focused(w)));
@@ -1168,10 +1184,11 @@ fn stop(cx: &mut TestAppContext, fx: &Fixture) -> Stop {
         .map_or(Stop::Elsewhere, Stop::Separator)
 }
 
-/// The page's Tab order in a Details pane: the navigation bar's buttons,
-/// the header's separators, then the rows (`NavigationBar.svelte`'s
-/// `.nav-btn`s; `DetailsView.svelte`: `role="separator" tabindex="0"`,
-/// then the grid or its focused row). Tab walks through them to the list
+/// The page's Tab order in a Details pane: the navigation bar's buttons
+/// and crumbs, each sorting column's header button and separator, then the
+/// rows (`NavigationBar.svelte`'s `.nav-btn`s and `.crumb`s;
+/// `DetailsView.svelte`: `<button class="column-header">`, then
+/// `role="separator" tabindex="0"`, then the grid or its focused row). Tab walks through them to the list
 /// and Shift+Tab back, so the keyboard never stays among the separators,
 /// and on the list the arrows move the cursor instead of resizing Name.
 #[gpui_kit::test]
@@ -1205,13 +1222,37 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
     }
     let items = forward.iter().filter(|s| **s == Stop::SidebarItem).count();
     assert!(items > 0, "the sidebar's stops: {forward:?}");
-    let stops = items + 2 + buttons.len() + separators;
-    let mut want = vec![Stop::SidebarItem; items];
+    // The title bar's controls come before the sidebar.
+    let chrome = forward.iter().take_while(|s| **s == Stop::Control).count();
+    assert!(chrome > 0, "the title bar's stops: {forward:?}");
+    // Type and Resolution are no buttons (`<div class="column-header">`).
+    let sorts: Vec<bool> = (0..separators)
+        .map(|i| {
+            with_window(cx, &fx, |w, _| {
+                let cell = SharedString::from(format!("col-cell-{i}"));
+                let scoped = w.within(cell);
+                scoped.try_find("col-Type").is_none() && scoped.try_find("col-Resolution").is_none()
+            })
+        })
+        .collect();
+    let mut want = vec![Stop::Control; chrome];
+    want.extend(vec![Stop::SidebarItem; items]);
     want.extend([Stop::Sidebar, Stop::Section]);
     want.extend(buttons.iter().map(|i| Stop::Nav(*i)));
-    want.extend((0..separators).map(Stop::Separator));
+    // The root crumb (the fixture is home).
+    want.push(Stop::Control);
+    for (i, sorted) in sorts.iter().enumerate() {
+        if *sorted {
+            want.push(Stop::Header);
+        }
+        want.push(Stop::Separator(i));
+    }
     want.push(Stop::List);
-    assert_eq!(forward, want, "Tab: the bar, the separators, then the rows");
+    let stops = want.len() - 1;
+    assert_eq!(
+        forward, want,
+        "Tab: the bar, the headers and separators, then the rows"
+    );
 
     let name_w = width_of(cx, &fx, 0);
     let at = cursor(cx, &fx);
@@ -1225,10 +1266,9 @@ fn tab_walks_the_separators_and_reaches_the_rows(cx: &mut TestAppContext) {
         keys(cx, &fx, "shift-tab");
         back.push(stop(cx, &fx));
     }
-    let mut want: Vec<Stop> = (0..separators).rev().map(Stop::Separator).collect();
-    want.extend(buttons.iter().rev().map(|i| Stop::Nav(*i)));
-    want.extend([Stop::Section, Stop::Sidebar]);
-    want.extend(vec![Stop::SidebarItem; items]);
+    let mut want = forward.clone();
+    want.pop();
+    want.reverse();
     want.push(Stop::List);
     assert_eq!(back, want, "Shift+Tab: back through them to the rows");
 }

@@ -41,6 +41,7 @@ use crate::ui::cheatsheet::CheatsheetView;
 use crate::ui::content_search::{ContentSearchView, OpenMatch};
 use crate::ui::field;
 use crate::ui::keybindings::KeybindingsView;
+use crate::ui::keyed;
 use crate::ui::layout;
 use crate::ui::pane::{EntryDrag, PaneEvent, PaneView};
 use crate::ui::picker::{Picker, PickerEvent, PickerKind};
@@ -2988,6 +2989,17 @@ impl WorkspaceView {
         (stop, ring)
     }
 
+    /// A keyed control's press (`ui::keyed`) that runs `f` on the workspace.
+    pub(super) fn keyed_press(
+        cx: &Context<Self>,
+        f: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> crate::ui::keyed::Press {
+        let ws = cx.weak_entity();
+        std::rc::Rc::new(move |w, cx| {
+            ws.update(cx, |this, cx| f(this, w, cx)).ok();
+        })
+    }
+
     /// A navigation button's key outcome: the button's keys stop here.
     fn nav_key(
         &mut self,
@@ -3032,7 +3044,7 @@ impl WorkspaceView {
         id: PaneId,
         tk: &Tokens,
         lt: &LayoutTokens,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let pane_id = id;
@@ -3058,6 +3070,10 @@ impl WorkspaceView {
         let stops: Vec<FocusHandle> = (0..crate::ui::pane::NAV_BUTTONS)
             .map(|i| pane.read(cx).nav_focus(i).clone())
             .collect();
+        let ringed: Vec<bool> = stops
+            .iter()
+            .map(|h| crate::ui::pane::FocusRing::focus_visible(h, window, cx))
+            .collect();
         let button = |id: &'static str,
                       icon: &'static str,
                       enabled: bool,
@@ -3070,15 +3086,16 @@ impl WorkspaceView {
                 CommandId::GoForward => Some(1),
                 _ => None,
             };
-            let stop = &stops[match cmd {
+            let slot = match cmd {
                 CommandId::GoBack => 0,
                 CommandId::GoForward => 1,
                 CommandId::GoUp => 2,
                 _ => 3,
-            }];
+            };
+            let stop = &stops[slot];
             // `.nav-btn:focus-visible`: a 2px `--focus-stroke-outer`
             // outline 1px outside the button.
-            let ring = crate::ui::pane::FocusRing::focus_visible(stop, window, cx).then(|| {
+            let ring = ringed[slot].then(|| {
                 div()
                     .id("nav-focus-ring")
                     .test_support()
@@ -3249,34 +3266,39 @@ impl WorkspaceView {
                 )
                 // `.filter-clear`, shown once there is text: closes the bar.
                 .when(has_text, |d| {
-                    d.child(
-                        div()
-                            .id("filter-clear")
-                            .test_support()
-                            .flex_none()
-                            .size(tk.px(18.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .relative()
-                            .group("filter-clear")
-                            .rounded(tk.px(8.))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.close_filter(cx);
-                                this.focus_active(w, cx);
-                            }))
-                            // The WebView's own 12px cross in
-                            // `--text-tertiary`, `--text-primary` hovered.
-                            .children(crate::ui::icons::hover_swap(
-                                "filter-clear",
-                                crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
-                                crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
-                                f32::from(tk.px(12.)),
-                            )),
-                    )
+                    let clear = div()
+                        .id("filter-clear")
+                        .test_support()
+                        .flex_none()
+                        .size(tk.px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .relative()
+                        .group("filter-clear")
+                        .rounded(tk.px(8.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        // The WebView's own 12px cross in
+                        // `--text-tertiary`, `--text-primary` hovered.
+                        .children(crate::ui::icons::hover_swap(
+                            "filter-clear",
+                            crate::ui::icons::glyph("filter-clear", tk.t.text_tertiary),
+                            crate::ui::icons::glyph("filter-clear", tk.t.text_primary),
+                            f32::from(tk.px(12.)),
+                        ));
+                    // A `<button>`, after the input in the page's order.
+                    let stop = keyed::Stop {
+                        id: "filter-clear".into(),
+                        radius: tk.px(8.),
+                        keys: keyed::Keys::Button,
+                        click: true,
+                    };
+                    let close = Self::keyed_press(cx, |this, w, cx| {
+                        this.close_filter(cx);
+                        this.focus_active(w, cx);
+                    });
+                    d.child(keyed::control(clear, stop, close, tk, window, cx))
                 })
                 .test_support();
             // `filterIn` (AUD-7).
@@ -3404,14 +3426,32 @@ impl WorkspaceView {
             // `.crumb`: 13px medium, 3px/8px, `--breadcrumb-radius` (8px,
             // 12px pills with Premium Theme Effects, 4px Soft Cards, 0px
             // Hairline Ledger); the current folder semibold in the accent.
+            // A crumb's, the anchor's or a caret's Tab stop: each is a
+            // `<button>` (`NavigationBar.svelte`), keyed by its pane.
+            let crumb_stop = |id: &str, radius: f32| keyed::Stop {
+                id: format!("{id}-{pane_id}").into(),
+                radius: tk.px(radius),
+                keys: keyed::Keys::Button,
+                click: true,
+            };
+            // Activates the pane and opens `target` there.
+            let open_crumb = |target: String, cx: &Context<Self>| {
+                Self::keyed_press(cx, move |this, w, cx| {
+                    this.activate_pane(pane_id, w, cx);
+                    this.navigate_active_exact(&target, cx);
+                    this.focus_active(w, cx);
+                })
+            };
             let crumb = |id: String,
                          label: String,
                          target: String,
                          current: bool,
+                         window: &mut Window,
                          cx: &mut Context<Self>| {
-                div()
-                    .id(SharedString::from(id))
+                let el = div()
+                    .id(SharedString::from(id.clone()))
                     .test_support()
+                    .relative()
                     // `.crumb` is a `<button>`.
                     .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                     .px(tk.px(8.))
@@ -3452,13 +3492,9 @@ impl WorkspaceView {
                             }
                         }
                     }))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        cx.stop_propagation();
-                        this.activate_pane(pane_id, w, cx);
-                        this.navigate_active_exact(&target, cx);
-                        this.focus_active(w, cx);
-                    }))
-                    .child(label)
+                    .child(label);
+                let press = open_crumb(target, cx);
+                keyed::control(el, crumb_stop(&id, crumb_radius), press, tk, window, cx)
             };
             // `.crumb.root`: a 14px home outline, or the root folder.
             let anchor_icon = if anchor.label == "~" {
@@ -3529,10 +3565,11 @@ impl WorkspaceView {
                     this.activate_pane(pane_id, w, cx);
                     this.begin_address_edit(w, cx)
                 }))
-                .child(
-                    div()
+                .child({
+                    let el = div()
                         .id("crumb-anchor")
                         .test_support()
+                        .relative()
                         .flex_none()
                         .px(tk.px(4.))
                         .py(tk.px(3.))
@@ -3542,17 +3579,20 @@ impl WorkspaceView {
                         // `.crumb { cursor: pointer }` (the anchor is one).
                         .cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            cx.stop_propagation();
-                            this.activate_pane(pane_id, w, cx);
-                            this.navigate_active_exact(&anchor_target, cx);
-                            this.focus_active(w, cx);
-                        }))
                         .child(crate::ui::icons::artwork_image(
                             crate::ui::icons::glyph(anchor_icon, tk.t.text_tertiary),
                             f32::from(tk.px(14.)),
-                        )),
-                )
+                        ));
+                    let press = open_crumb(anchor_target, cx);
+                    keyed::control(
+                        el,
+                        crumb_stop("crumb-anchor", crumb_radius),
+                        press,
+                        tk,
+                        window,
+                        cx,
+                    )
+                })
                 .children(shown.into_iter().map(|slot| {
                     match slot {
                         None => div().px_1().child("\u{2026}").into_any_element(),
@@ -3570,9 +3610,10 @@ impl WorkspaceView {
                                 let open = self.caret_open(pane_id, &parent, cx);
                                 let bounds = std::rc::Rc::new(std::cell::Cell::new(None));
                                 let drawn = bounds.clone();
-                                div()
+                                let el = div()
                                     .id(("crumb-caret", i))
                                     .test_support()
+                                    .relative()
                                     .on_prepaint(move |b, _, _| drawn.set(Some(b)))
                                     .px(tk.px(2.))
                                     .py(tk.px(4.))
@@ -3586,25 +3627,21 @@ impl WorkspaceView {
                                             cx.stop_propagation();
                                         }
                                     }))
-                                    .on_click(cx.listener(move |this, _, w, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(at) = bounds.get() {
-                                            this.open_caret_picker(
-                                                pane_id,
-                                                parent.clone(),
-                                                at,
-                                                w,
-                                                cx,
-                                            );
-                                        }
-                                    }))
-                                    .child(Icon::new(IconName::ChevronRight).with_size(tk.px(12.)))
+                                    .child(Icon::new(IconName::ChevronRight).with_size(tk.px(12.)));
+                                let press = Self::keyed_press(cx, move |this, w, cx| {
+                                    if let Some(at) = bounds.get() {
+                                        this.open_caret_picker(pane_id, parent.clone(), at, w, cx);
+                                    }
+                                });
+                                let stop = crumb_stop(&format!("crumb-caret-{i}"), 3.);
+                                keyed::control(el, stop, press, tk, window, cx)
                             })
                             .child(crumb(
                                 format!("crumb-{i}"),
                                 wire::display(&crumbs[i].label),
                                 crumbs[i].path.clone(),
                                 i == last,
+                                window,
                                 cx,
                             ))
                             .into_any_element(),
@@ -3700,7 +3737,13 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    fn render_status(&self, tk: &Tokens, lt: &LayoutTokens, cx: &mut Context<Self>) -> AnyElement {
+    fn render_status(
+        &self,
+        tk: &Tokens,
+        lt: &LayoutTokens,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let pane = self.active_pane();
         let view = pane.read(cx);
         let s = &view.state;
@@ -3771,17 +3814,26 @@ impl WorkspaceView {
                                     .text_color(tk.c(|t| t.accent)),
                             )
                     }))
-                    // `FileRecoveryNotice.svelte`: opens File recovery.
+                    // `FileRecoveryNotice.svelte`: a `<button>` that opens
+                    // File recovery.
                     .children(recovery.map(|notice| {
-                        div()
+                        let el = div()
                             .id("file-recovery-notice")
                             .test_support()
+                            .relative()
                             .cursor_pointer()
                             .text_color(caution)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run(CommandId::FileRecovery, window, cx)
-                            }))
-                            .child(notice.clone().test_text(notice))
+                            .child(notice.clone().test_text(notice));
+                        let stop = keyed::Stop {
+                            id: "file-recovery-notice".into(),
+                            radius: tk.px(4.),
+                            keys: keyed::Keys::Button,
+                            click: true,
+                        };
+                        let open = Self::keyed_press(cx, |this, window, cx| {
+                            this.run(CommandId::FileRecovery, window, cx)
+                        });
+                        keyed::control(el, stop, open, tk, window, cx)
                     })),
             )
             // The path keeps its tail: it truncates at the start
@@ -4060,7 +4112,7 @@ impl Render for WorkspaceView {
         });
         let status = settings
             .show_status_bar
-            .then(|| self.render_status(&tk, &lt, cx));
+            .then(|| self.render_status(&tk, &lt, window, cx));
         let tabs = self.render_title_bar(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());

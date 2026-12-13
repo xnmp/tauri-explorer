@@ -494,7 +494,8 @@ impl PaneView {
 
     fn show_graph(&mut self, root: &str, cx: &mut Context<Self>) {
         let client = self.client;
-        let graph = cx.new(|cx| GitGraphView::new(root, cx).with_toast_client(client));
+        let owner = cx.weak_entity().into();
+        let graph = cx.new(|cx| GitGraphView::new(root, cx).with_toast_client(client, owner));
         let sub = cx.subscribe(&graph, |this: &mut Self, _, ev: &GraphEvent, cx| match ev {
             GraphEvent::Toast(kind, msg) => cx.emit(PaneEvent::Toast(*kind, msg.clone())),
             GraphEvent::RepoChanged => this.refresh_git(cx),

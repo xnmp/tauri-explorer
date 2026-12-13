@@ -203,11 +203,11 @@ network process (~26 MB).
 
 ### Changes
 
-- `src-tauri/src/memory_release.rs`: at startup, fix glibc's mmap and trim
+- `memory_release.rs` (now `src-tauri/crates/explorer-platform/src/`, #2168): at startup, fix glibc's mmap and trim
   thresholds at its own 128 KiB defaults (disabling the dynamic raise), and
   after a listing of 10k+ entries is encoded (and once more at the next
   listing, after the reply has been delivered) call `malloc_trim(0)`.
-  Linux/glibc only; a no-op elsewhere (macOS and Windows were not measured).
+  Linux/glibc only; not compiled elsewhere (macOS and Windows were not measured).
   Each alone left about 2-3× as much in the app process as both together
   (app anonymous memory after 20 opens of 100k: 220-264 MB with trimming
   alone, 135 MB with fixed thresholds alone, 84-91 MB with both; 314-346 MB

@@ -827,7 +827,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `thumbnails.rs` — thumbnail Tauri commands over `src-tauri/crates/explorer-platform/src/thumbnails.rs`, re-exporting the decode helpers other app modules use (#2027).
 - `thumbnails/preview_rendition.rs` — `get_preview_image` command and the asset-protocol scope for the rendition cache directory (`allow_rendition_directory`); renditions are made by `src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs`; scope tests in `src-tauri/test_support/preview_rendition_scope.rs` (#1054, #2027).
 - `media_duration.rs` — `get_media_durations` Tauri command over `src-tauri/crates/explorer-platform/src/media_duration.rs` (#995, #2040).
-- `memory_release.rs` — after a large listing reply is encoded (and once more at the next listing), returns glibc arenas' freed pages with `malloc_trim` on Linux/glibc; a no-op elsewhere (#1416).
 - `palette.rs` — `extract_palette` Tauri command over `src-tauri/crates/explorer-platform/src/palette.rs` (#203, #2068).
 - `wallpaper.rs` — `set_as_wallpaper` Tauri command over `src-tauri/crates/explorer-platform/src/wallpaper/mod.rs` (#2027).
 - `archive.rs` — zip compress/extract/cancel and listing Tauri commands over `src-tauri/crates/explorer-platform/src/archive.rs` (#2068): acquires the renderer owner and the window's recovery runtime, runs the platform job under `file_history::run_forward` (one forward history position) with `progress::AppEvents` as its progress sink. Its run-path tests (`src-tauri/test_support/archive_admission.rs`) need the app's history service.
@@ -907,7 +906,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 - `mod.rs` — files module root + re-exports; `FileEntry` incl. `is_git_repo` and `metadata_to_entry`'s one-stat-per-directory git-repo-root detection (#463).
 - `dir_listing.rs` — cached directory reads and fresh complete snapshots with owned observation, sorted in core's Name order (`sort_entries`, #2073); `is_directory_empty` forwards to `src-tauri/crates/explorer-platform/src/files/emptiness.rs`. Hot.
-- `directory_wire.rs` — binary listing encoding (TEL1 header + columns, an optional sub-second modified-time column flagged `nanos`, #2046) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to `memory_release.rs`.
+- `directory_wire.rs` — binary listing encoding (TEL1 header + columns, an optional sub-second modified-time column flagged `nanos`, #2046) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to the platform's `memory_release.rs` (glibc only).
 - `listing_reaper.rs` — frees large unshared listings on a background thread so the IPC reply is not held behind their drop (#1417).
 - `directory_cache.rs` — bounded shared directory snapshots; request-owned publication permits reject invalidated, evicted and superseded reads.
 - `src-tauri/crates/explorer-platform/src/files/move_session.rs` — the move effect for that engine: physical inspection, same-directory no-op, subtree rejection, un-prompted-overwrite refusal, and an incomplete source removal reported as uncertain rather than success.
@@ -1298,6 +1297,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `service_state/tests.rs` — private native ledger, custody, restart, corruption and commit-failure fixtures.
 - `service_state/test_fs.rs` — per-ledger filesystem fault and power-loss oracle for creation, partial writes, rename, and unlink; tracks entry and content durability separately.
 - `src-tauri/test_support/wire_path_listing_test.rs` — reserved-Unicode listing + rename regression (#1592) using the production listing and mutation; split from the wire-path codec tests in `explorer-platform`.
+- `memory_release.rs` — Linux/glibc only (#1416, moved #2168; the app re-exports it at `crate::memory_release`): `configure_allocator` fixes glibc's mmap/trim thresholds at startup; `listing_encoded` (after a 10k+ listing is encoded, and once more at the next listing) and `listing_freed` (after the app's `listing_reaper` frees one) return arenas' freed pages with `malloc_trim`. Policy tests in `test_support/memory_release.rs`.
 - `executor.rs` — the blocking-work executor seam replacing `tauri::async_runtime::spawn_blocking`: always one global multi-thread runtime (never the caller's), which the Tauri app points at its own runtime via `install` at startup (#2024).
 - `os_recent/mod.rs` — `opened_times`/`opened_times_blocking` and the `OsRecentSource` adapter seam (newest-wins merge across sources; macOS Spotlight / Windows Recent `.lnk` adapters pending, #1526).
 - `os_recent/xbel.rs` — Linux adapter: parses `$XDG_DATA_HOME/recently-used.xbel` (percent-decoded OsString bytes, newest of visited/modified), mtime+size-keyed parse cache, 8 MiB bound (#1526).
@@ -1506,6 +1506,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `issue_651_search_cache.rs` — Quick Open search-cache invalidation and TTL contracts (#651) for `search_cache.rs`.
 - `wire_path_test.rs` — wire-path bijection, canonicality and shared-vector contracts over `tests/fixtures/wire-path.json` (#1592).
 - `git_branch_status_tests.rs` — temp-repo `classify_branches` tests (merge, squash, partial squash, stale, protected trunk, bounded searches) for `git_branch_status.rs` (#1081; moved from `src-tauri/test_support/`, #2042).
+- `src-tauri/crates/explorer-platform/test_support/memory_release.rs` — large-listing release policy: small listings never release, a large one releases now and once more at the next listing (#1416).
 - `src-tauri/crates/explorer-platform/test_support/media_duration.rs` — MP4/MOV/Matroska header durations, unsupported/missing inputs and the real-ffmpeg fallback (#995).
 - `src-tauri/crates/explorer-platform/test_support/media_duration_bounds.rs` — parser and ffmpeg-probe bounds (Matroska sibling budget and element/segment boundaries, short `mvhd`, a fake ffmpeg killed at its deadline, `Duration:` text in paths/tags ignored; ADR 0028).
 - `src-tauri/crates/explorer-platform/test_support/watch_observation.rs` — native observation contracts over `NativeHarness` (moved from `src-tauri/test_support/`, #2046).

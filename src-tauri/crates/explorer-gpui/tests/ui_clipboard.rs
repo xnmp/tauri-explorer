@@ -27,8 +27,8 @@ use explorer_gpui::ui::pane::{PaneEvent, ToastKind};
 use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{
-    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, TestAppContext,
-    WindowBounds, WindowOptions,
+    px, size, AnyWindowHandle, AppContext as _, Bounds, Entity, Point, SharedString,
+    TestAppContext, WindowBounds, WindowOptions,
 };
 use tempfile::TempDir;
 
@@ -196,6 +196,27 @@ fn copy_publishes_the_files_to_the_system_clipboard(cx: &mut TestAppContext) {
         fx.root.join("notes.txt").exists(),
         "a copy leaves the source"
     );
+}
+
+/// `beeb9d157`: Copy chosen from the context menu reaches the system
+/// clipboard and the menu closes; closing it never abandons the copy.
+#[gpui_kit::test]
+fn copy_from_the_context_menu_reaches_the_clipboard_and_closes_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let id = SharedString::from(format!("entry-{}", s(&fx.root.join("notes.txt"))));
+    cx.update_window(fx.handle, |_, w, cx| w.right_click(id, cx))
+        .unwrap();
+    settle(cx, &fx);
+    // Open, Open with…, ─, Cut, Copy
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.within("popup-menu").click(4usize, cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    assert_eq!(fx.clipboard.os_paths(), [s(&fx.root.join("notes.txt"))]);
+    assert!(cx
+        .update_window(fx.handle, |_, w, _| w.try_find("popup-menu").is_none())
+        .unwrap());
 }
 
 /// Files another program copied paste as a Copy, never a move.

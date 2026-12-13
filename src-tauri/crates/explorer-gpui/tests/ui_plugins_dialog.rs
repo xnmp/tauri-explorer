@@ -181,6 +181,65 @@ fn a_start_failure_shows_on_its_row_until_the_package_is_disabled(cx: &mut TestA
         .contains(&failure.to_string()));
 }
 
+/// A catalogue whose enable and disable wait until the test releases them,
+/// as the platform's lifecycle does while it starts or stops a package.
+/// Like the platform's, its work starts only when its reply is awaited.
+#[derive(Clone)]
+struct Held {
+    inner: Memory,
+    gates: std::sync::Arc<std::sync::Mutex<Vec<futures::channel::oneshot::Sender<()>>>>,
+}
+
+impl explorer_gpui::model::plugins::Packages for Held {
+    fn list(&self) -> explorer_gpui::model::plugins::Reply<Vec<Package>> {
+        self.inner.list()
+    }
+    fn install(&self, path: String) -> explorer_gpui::model::plugins::Reply<Package> {
+        self.inner.install(path)
+    }
+    fn set_enabled(&self, id: String, enabled: bool) -> explorer_gpui::model::plugins::Reply<()> {
+        let (tx, rx) = futures::channel::oneshot::channel();
+        self.gates.lock().unwrap().push(tx);
+        let inner = self.inner.clone();
+        Box::pin(async move {
+            rx.await.ok();
+            inner.set_enabled(id, enabled).await
+        })
+    }
+    fn uninstall(&self, id: String) -> explorer_gpui::model::plugins::Reply<()> {
+        self.inner.uninstall(id)
+    }
+}
+
+/// `f57df1adb` (#151): a second switch while the first is still applying
+/// starts no second lifecycle change, so the two can never finish in the
+/// wrong order and leave the package in the state the switch did not show.
+#[gpui_kit::test]
+fn a_switch_while_another_applies_starts_no_second_change(cx: &mut TestAppContext) {
+    let packages = catalogue();
+    let held = Held {
+        inner: packages.clone(),
+        gates: Default::default(),
+    };
+    let seam = held.clone();
+    let fx = fixture(cx, Scripted::available(), &["notes.md"], &[], move |s| {
+        s.packages = std::sync::Arc::new(seam)
+    });
+    open(cx, &fx);
+    click(cx, &fx, "package-toggle-0");
+    click(cx, &fx, "package-toggle-0");
+    for gate in held.gates.lock().unwrap().drain(..) {
+        gate.send(()).ok();
+    }
+    fx.settle(cx);
+    assert_eq!(
+        packages.0.lock().unwrap().calls,
+        ["enable xnmp.trace-explorer true"],
+        "one change ran"
+    );
+    assert!(packages.0.lock().unwrap().packages[0].enabled);
+}
+
 #[gpui_kit::test]
 fn a_refused_enable_is_the_dialogs_error_and_the_package_stays_off(cx: &mut TestAppContext) {
     let packages = catalogue();

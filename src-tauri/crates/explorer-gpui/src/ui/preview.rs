@@ -1357,6 +1357,8 @@ impl PreviewView {
                         .map(|i| {
                             let (name, is_dir) = &rows[i];
                             div()
+                                .id(("preview-folder-row", i))
+                                .test_support()
                                 .h(tk_rows.px(FOLDER_ROW))
                                 .flex()
                                 .items_center()

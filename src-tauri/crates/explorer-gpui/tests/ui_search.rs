@@ -166,6 +166,31 @@ fn search(cx: &mut TestAppContext, fx: &Fixture, query: &str) {
     wait_for(cx, fx, "the search", |cx, fx| !read(cx, fx, |v| v.loading));
 }
 
+/// `5ed3e1224`: a search with thousands of matching rows lists them all
+/// but draws only those in view, so it never lags.
+#[gpui_kit::test]
+fn many_results_draw_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let bulk = fx.root.join("project/bulk");
+    fs::create_dir(&bulk).unwrap();
+    for i in 0..600 {
+        fs::write(bulk.join(format!("hit{i:03}.txt")), "needle here\n").unwrap();
+    }
+    search(cx, &fx, "needle");
+    wait_for(cx, &fx, "every file", |cx, fx| {
+        read(cx, fx, |v| v.rows().len()) >= 600
+    });
+    let drawn = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            (0..1200usize)
+                .filter(|i| w.try_find(("content-search-row", *i)).is_some())
+                .count()
+        })
+        .unwrap();
+    assert!(drawn > 0 && drawn < 100, "{drawn} rows drawn");
+}
+
 #[gpui_kit::test]
 fn typing_searches_file_contents_after_the_pause(cx: &mut TestAppContext) {
     let fx = fixture(cx);

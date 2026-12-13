@@ -301,15 +301,21 @@ fn only_new_windows_with_an_address_bar_focus_it(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn each_window_title_follows_its_own_folder(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    keys(cx, fx.handle, "ctrl-n");
-    let (child, child_ws) = new_window(cx, &[fx.handle]);
-    settle(cx, child);
-    press(cx, child, "escape");
-    navigate(cx, child, &child_ws, &fx.root.join("beta"));
-    navigate(cx, fx.handle, &fx.ws, &fx.root.join("alpha"));
     let title = |cx: &mut TestAppContext, h: AnyWindowHandle| {
         gpui_kit::VisualTestContext::from_window(h, cx).window_title()
     };
+    // R:state-11: every window carries its folder's title from creation,
+    // before any navigation.
+    // The fixture's root is home, which titles as `~`.
+    let root_title = "~ - Tauri Explorer".to_string();
+    assert_eq!(title(cx, fx.handle).as_deref(), Some(root_title.as_str()));
+    keys(cx, fx.handle, "ctrl-n");
+    let (child, child_ws) = new_window(cx, &[fx.handle]);
+    settle(cx, child);
+    assert_eq!(title(cx, child).as_deref(), Some(root_title.as_str()));
+    press(cx, child, "escape");
+    navigate(cx, child, &child_ws, &fx.root.join("beta"));
+    navigate(cx, fx.handle, &fx.ws, &fx.root.join("alpha"));
     assert_eq!(title(cx, child).as_deref(), Some("beta - Tauri Explorer"));
     assert_eq!(
         title(cx, fx.handle).as_deref(),

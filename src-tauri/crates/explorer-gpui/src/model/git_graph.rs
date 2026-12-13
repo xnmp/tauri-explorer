@@ -1524,6 +1524,27 @@ mod tests {
         assert!(g.position_of(UNCOMMITTED_OID).is_none(), "clean now");
     }
 
+    /// A:202 (#432): a reload asked for while another is still loading is
+    /// never dropped. The earlier load, read before the new commit, lands
+    /// after the second request and is refused; the second's lands and
+    /// shows the commit.
+    #[test]
+    fn a_reload_asked_for_mid_load_supersedes_it_and_lands() {
+        let (_d, root) = repo();
+        let mut g = loaded(&root, GraphFilter::default());
+        let (first, limit) = g.request_reload();
+        let stale = load_snapshot(&root, &g.filter.clone(), limit, &no_cancel());
+        commit(Path::new(&root), "c.txt", "after");
+        let (second, limit) = g.request_reload();
+        let fresh = load_snapshot(&root, &g.filter.clone(), limit, &no_cancel());
+        assert!(
+            !g.apply_reload(first, stale, 0),
+            "the earlier load is refused"
+        );
+        assert!(g.apply_reload(second, fresh, 0), "the later one lands");
+        assert_eq!(summaries(&g)[0], "after");
+    }
+
     #[test]
     fn a_reload_shows_topological_history_with_refs_and_lanes() {
         let (_d, root) = repo();

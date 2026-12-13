@@ -98,11 +98,22 @@ pub fn plan_still(canvas: (u32, u32), native_bytes: u64, decoder_bytes: u64) -> 
 
 /// Whether a still PNG, WebP or BMP of `canvas` too large to decode whole
 /// here can be shown from the platform's display-sized rendition
-/// (`get_preview_image`, USER-4b): the platform decodes it in its own
-/// colour type under these limits, then reduces it, so when that decode
-/// (`native_bytes`) fits them, though its RGBA frame would not.
-pub fn renders_scaled(canvas: (u32, u32), native_bytes: u64) -> bool {
-    frame_bytes(canvas).is_some() && native_bytes <= MAX_IMAGE_ALLOC_BYTES
+/// (`get_preview_image`, USER-4b): within the platform's sides, a PNG whose
+/// rows it streams (`rows_stream`, [`png_rows_stream`]) whatever its colour
+/// type; anything else it decodes whole in its own colour type under these
+/// limits, so when that decode (`native_bytes`) fits them, though its RGBA
+/// frame would not.
+pub fn renders_scaled(canvas: (u32, u32), native_bytes: u64, rows_stream: bool) -> bool {
+    frame_bytes(canvas).is_some() && (rows_stream || native_bytes <= MAX_IMAGE_ALLOC_BYTES)
+}
+
+/// Whether `bytes` open a PNG the platform's rendition reads row by row
+/// (`thumbnails::png_rows`, #2142): one not interlaced (Adam7), from the
+/// IHDR a PNG must open with.
+pub fn png_rows_stream(bytes: &[u8]) -> bool {
+    bytes.get(..8) == Some(PNG_SIGNATURE)
+        && bytes.get(12..16) == Some(&b"IHDR"[..])
+        && bytes.get(28) == Some(&0)
 }
 
 /// An animation's container, for what its frames decoder holds beside the
@@ -675,11 +686,13 @@ pub fn webp_animation(bytes: &[u8]) -> Result<Option<Animation>, Malformed> {
     }))
 }
 
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
 /// An APNG's canvas and frames (its `fcTL` chunks, at least the `acTL`
 /// count). `None` for a still PNG (no `acTL` before the image data) or
 /// bytes that are not PNG.
 pub fn apng_animation(bytes: &[u8]) -> Option<Animation> {
-    if bytes.get(0..8)? != b"\x89PNG\r\n\x1a\n" {
+    if bytes.get(0..8)? != PNG_SIGNATURE {
         return None;
     }
     let mut at = 8;
@@ -744,14 +757,35 @@ mod tests {
     #[test]
     fn a_still_past_the_budget_renders_scaled_when_the_platforms_decode_fits() {
         // RGB and grey decodes fit where their RGBA frame does not.
-        assert!(renders_scaled((8192, 8200), 8192 * 8200 * 3));
-        assert!(renders_scaled((16_384, 16_384), 16_384 * 16_384));
-        // RGBA8 and 16-bit decodes past the budget are refused there too.
-        assert!(!renders_scaled((8192, 8200), 8192 * 8200 * 4));
-        assert!(!renders_scaled((8192, 8192), 8192 * 8192 * 6));
-        assert!(!renders_scaled((16_385, 8), 16_385 * 8));
-        assert!(!renders_scaled((0, 8), 0));
-        assert!(!renders_scaled((8, 8), u64::MAX));
+        assert!(renders_scaled((8192, 8200), 8192 * 8200 * 3, false));
+        assert!(renders_scaled((16_384, 16_384), 16_384 * 16_384, false));
+        // RGBA8 and 16-bit decodes past the budget are refused there too,
+        // unless the platform streams their rows.
+        assert!(!renders_scaled((8192, 8200), 8192 * 8200 * 4, false));
+        assert!(!renders_scaled((8192, 8192), 8192 * 8192 * 6, false));
+        assert!(renders_scaled((8192, 8200), 8192 * 8200 * 4, true));
+        assert!(renders_scaled((16_384, 16_384), 16_384 * 16_384 * 8, true));
+        // Never past the platform's sides.
+        assert!(!renders_scaled((16_385, 8), 16_385 * 8, true));
+        assert!(!renders_scaled((0, 8), 0, true));
+        assert!(!renders_scaled((8, 8), u64::MAX, false));
+    }
+
+    #[test]
+    fn only_a_non_interlaced_png_streams_its_rows() {
+        let png = |interlace: u8| {
+            let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+            b.extend([0, 0, 0x20, 0, 0, 0, 0x20, 0x08, 16, 6, 0, 0, interlace]);
+            b
+        };
+        assert!(png_rows_stream(&png(0)));
+        assert!(!png_rows_stream(&png(1)), "Adam7");
+        assert!(!png_rows_stream(&png(0)[..28]), "cut short");
+        assert!(!png_rows_stream(b"GIF89a"));
+        assert!(!png_rows_stream(&[]));
+        let mut late = png(0);
+        late[12..16].copy_from_slice(b"tEXt");
+        assert!(!png_rows_stream(&late), "IHDR first");
     }
 
     #[test]

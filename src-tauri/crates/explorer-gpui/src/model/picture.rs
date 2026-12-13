@@ -157,7 +157,7 @@ fn probe_stream<R: Read + Seek>(mut input: R, len: u64) -> Result<Probe, NoPictu
         Sniff::Svg => probe_svg(&head),
         Sniff::Raster(format) => {
             input.seek(SeekFrom::Start(0)).map_err(fail)?;
-            probe_raster(&head, len, BufReader::new(input), format)
+            probe_raster(&head, len, BufReader::new(input), format, true)
         }
     }
 }
@@ -169,13 +169,15 @@ pub fn probe(bytes: &[u8]) -> Result<Probe, NoPicture> {
         Sniff::Svg if bytes.len() as u64 > SVG_MAX_SOURCE_BYTES => Err(NoPicture),
         Sniff::Svg => probe_svg(bytes),
         Sniff::Raster(format) => {
-            probe_raster(bytes, bytes.len() as u64, Cursor::new(bytes), format)
+            probe_raster(bytes, bytes.len() as u64, Cursor::new(bytes), format, false)
         }
     }
 }
 
 /// A raster's size from its header, refused when its plan is (the decode
-/// plans again from what it reads, and that plan is the guard). A JPEG's
+/// plans again from what it reads, and that plan is the guard), unless a
+/// file (`rendition`) can draw from the platform's rendition: bytes in
+/// memory (an SVG's embedded picture, which resvg decodes whole) cannot. A JPEG's
 /// decoder reads its whole input, so its size comes from its frame header
 /// (`SOFn`) instead, found by seeking over the segments before it.
 fn probe_raster<R: BufRead + Seek>(
@@ -183,6 +185,7 @@ fn probe_raster<R: BufRead + Seek>(
     len: u64,
     input: R,
     format: ImageFormat,
+    rendition: bool,
 ) -> Result<Probe, NoPicture> {
     let plan = match walk_frames(head, format)? {
         Some((kind, frames)) => {
@@ -198,15 +201,20 @@ fn probe_raster<R: BufRead + Seek>(
             let frame = jpeg_frame(input).ok_or(NoPicture)?;
             let held = len.saturating_add(frame.coefficient_bytes());
             match image_budget::plan_still(frame.size, frame.native_bytes(), held) {
-                Plan::Refuse if frame.renders_scaled() => (frame.size, Plan::Whole { frames: 1 }),
+                Plan::Refuse if rendition && frame.renders_scaled() => {
+                    (frame.size, Plan::Whole { frames: 1 })
+                }
                 plan => (frame.size, plan),
             }
         }
         None => {
             let decoder = raster_decoder(input, format)?;
             let (canvas, native) = (decoder.dimensions(), decoder.total_bytes());
+            let rows_stream = format == ImageFormat::Png && image_budget::png_rows_stream(head);
             match image_budget::plan_still(canvas, native, 0) {
-                Plan::Refuse if image_budget::renders_scaled(canvas, native) => {
+                Plan::Refuse
+                    if rendition && image_budget::renders_scaled(canvas, native, rows_stream) =>
+                {
                     (canvas, Plan::Whole { frames: 1 })
                 }
                 plan => (canvas, plan),
@@ -855,7 +863,7 @@ mod tests {
 
     /// A PNG whose header claims `w`×`h` (`depth`-bit RGBA): one empty
     /// IDAT, valid CRCs, so only the claimed size can refuse it.
-    fn claimed_png(w: u32, h: u32, depth: u8) -> Vec<u8> {
+    fn claimed_png(w: u32, h: u32, depth: u8, interlace: u8) -> Vec<u8> {
         fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
             out.extend((data.len() as u32).to_be_bytes());
             let start = out.len();
@@ -881,7 +889,7 @@ mod tests {
         let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
         let mut ihdr = w.to_be_bytes().to_vec();
         ihdr.extend(h.to_be_bytes());
-        ihdr.extend([depth, 6, 0, 0, 0]);
+        ihdr.extend([depth, 6, 0, 0, interlace]);
         chunk(&mut out, b"IHDR", &ihdr);
         chunk(
             &mut out,
@@ -932,16 +940,36 @@ mod tests {
     fn a_crafted_header_is_refused_before_decoding() {
         // Each fits w×h×4 in 256 MiB or names a side past 16384.
         assert!(
-            probe(&claimed_png(8192, 8192, 16)).is_err(),
+            probe(&claimed_png(8192, 8192, 16, 0)).is_err(),
             "16-bit 8192²: 512 MiB"
         );
-        assert!(decode(claimed_png(8192, 8192, 16)).is_err());
-        assert!(probe(&claimed_png(16_385, 1, 8)).is_err());
-        assert!(probe(&claimed_png(65_535, 65_535, 8)).is_err());
+        assert!(decode(claimed_png(8192, 8192, 16, 0)).is_err());
+        assert!(probe(&claimed_png(16_385, 1, 8, 0)).is_err());
+        assert!(probe(&claimed_png(65_535, 65_535, 8, 0)).is_err());
         assert_eq!(
-            probe(&claimed_png(8192, 8192, 8)).unwrap().pixels,
+            probe(&claimed_png(8192, 8192, 8, 0)).unwrap().pixels,
             Some((8192, 8192))
         );
+    }
+
+    /// Too large to decode whole, a non-interlaced PNG of any colour type
+    /// probes from a file, which draws the platform's rendition (USER-4b,
+    /// #2142). An interlaced one is refused, as there, and so are the same
+    /// bytes in memory (an SVG's embedded picture, decoded whole by resvg).
+    #[test]
+    fn only_a_file_draws_a_png_past_the_budget_from_its_rendition() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("vast.png");
+        for (depth, interlace, admitted) in [(8, 0, true), (16, 0, true), (16, 1, false)] {
+            let bytes = claimed_png(8192, 8200, depth, interlace);
+            std::fs::write(&file, &bytes).unwrap();
+            assert_eq!(
+                probe_file(&file).map(|p| p.pixels).ok(),
+                admitted.then_some(Some((8192, 8200))),
+                "{depth}-bit, interlace {interlace}"
+            );
+            assert!(probe(&bytes).is_err(), "{depth}-bit in memory");
+        }
     }
 
     #[test]

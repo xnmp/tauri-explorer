@@ -519,3 +519,32 @@ fn search_in_files_opens_ten_zoomed_vh_down_with_a_button_tall_header(cx: &mut T
         }
     }
 }
+
+/// PIX-2(u) (placeholder-content-search): the footer's secondary fill
+/// rounds with the card's bottom corners instead of squaring them (GPUI
+/// does not clip children to a rounded card).
+#[gpui_kit::test]
+fn the_footer_follows_the_cards_rounded_corners(cx: &mut TestAppContext) {
+    use common::paint::{painted_quads, same, top_paint, Paint};
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-shift-f");
+    let card = cx
+        .update_window(fx.handle, |_, w, _| w.find("content-search").bounds())
+        .unwrap();
+    let t = cx.read(|cx| ui::theme::Tokens::get(cx).t);
+    let footer = ui::theme::hsla(t.card_secondary.over(t.background));
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let footer_at = |x: f32, y: f32| {
+        matches!(top_paint(&quads, scale, gpui_kit::point(x, y)),
+            Some(Paint::Solid(c)) if same(c, footer))
+    };
+    let (l, r, b) = (
+        f32::from(card.left()),
+        f32::from(card.right()),
+        f32::from(card.bottom()),
+    );
+    assert!(footer_at(l + 30., b - 6.), "the footer's fill");
+    for (x, y) in [(l + 1.5, b - 1.5), (r - 1.5, b - 1.5)] {
+        assert!(!footer_at(x, y), "the corner at {x},{y} is rounded off");
+    }
+}

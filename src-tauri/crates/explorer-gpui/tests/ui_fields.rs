@@ -38,6 +38,7 @@ const FIELDS: &[(Field, usize)] = &[
     (Field::Report, 1),
     (Field::Report, 8),
     (Field::NewFolder, 1),
+    (Field::NewFolderTile, 1),
     (Field::TabRename, 1),
     (Field::SettingsSearch, 1),
     (Field::KeybindingsSearch, 1),
@@ -62,6 +63,7 @@ fn css_height(field: Field, rows: usize) -> f32 {
         // Inherits the page's `line-height: 1.5` (`font: inherit`).
         (Field::Report, n) => 18. + 13. * 1.5 * n as f32 + 2.,
         (Field::NewFolder, _) => 24.,
+        (Field::NewFolderTile, _) => normal(13.) + 2.,
         (Field::TabRename, _) => 4. + normal(12.) + 2.,
         // `.settings-search`: 5px 10px padding (`SettingsDialog.svelte:612`).
         (Field::SettingsSearch, _) => 10. + normal(13.) + 2.,

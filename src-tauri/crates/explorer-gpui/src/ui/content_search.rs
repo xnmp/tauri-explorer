@@ -939,6 +939,8 @@ impl Render for ContentSearchView {
                             .px(tk.px(16.))
                             .py(tk.px(10.))
                             .bg(card2)
+                            // GPUI does not clip to the card's corners.
+                            .rounded_b(tk.px(crate::ui::modal::RADIUS_LG - 1.))
                             .border_t_1()
                             .border_color(divider)
                             .child(

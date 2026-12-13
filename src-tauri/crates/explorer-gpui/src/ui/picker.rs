@@ -853,9 +853,10 @@ impl Picker {
                         .border_color(tk.c(|t| t.folder))
                         .pl(tk.px(10.))
                 })
-                // A selected row's icon turns white (`filter: brightness(0)
-                // invert(1)`), whatever the theme.
-                .child(if selected {
+                // A selected file's icon turns white (`.file-icon`'s
+                // `filter: brightness(0) invert(1)`), whatever the theme; a
+                // folder keeps its colour.
+                .child(if selected && !hit.is_dir {
                     div()
                         .id(("quick-open-icon-white", ix))
                         .test_support()

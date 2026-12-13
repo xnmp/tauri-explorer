@@ -7407,3 +7407,113 @@ fn a_right_press_outside_a_section_menu_only_closes_it(cx: &mut TestAppContext) 
     settle(cx, &fx);
     assert!(!menu_open(cx, &fx), "closed, and no file menu opened");
 }
+
+/// Each entry's painted top-left in pane `pane`, by element id.
+fn entry_places(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    pane: &str,
+) -> std::collections::HashMap<String, (f32, f32)> {
+    with_window(cx, fx, |w, _| {
+        common::layout::observed(w, pane)
+            .into_iter()
+            .filter(|o| o.id().starts_with("entry-"))
+            .map(|o| (o.id().to_string(), (o.rect.x0, o.rect.y0)))
+            .collect()
+    })
+}
+
+/// RN-11, `pane-creation-motion.spec.ts` ("a split source reflows on its
+/// first frame and glides entries into place", #1718): the split source
+/// lays out at its new size at once, and each moved entry is painted where
+/// it was on the first frame, between there and its new place part way,
+/// and exactly in its new place at the end, with no entry missing on any
+/// frame. The new pane's entries are in place from its first frame. In
+/// Tiles a split to the right narrows the grid; in List a split down
+/// shortens the column flow.
+#[gpui_kit::test]
+fn a_split_source_glides_its_entries_to_their_reflowed_places(cx: &mut TestAppContext) {
+    for (view, split) in [
+        (CommandId::ViewTiles, CommandId::SplitRight),
+        (CommandId::ViewList, CommandId::SplitDown),
+    ] {
+        let fx = fixture(cx);
+        for i in 0..40 {
+            fs::write(fx.root.join(format!("file{i:02}.txt")), "x").unwrap();
+        }
+        fx.watcher.changed(&fx.root);
+        cx.executor().advance_clock(Duration::from_secs(1));
+        settle(cx, &fx);
+        run(cx, &fx, view);
+        let before = entry_places(cx, &fx, "pane-1");
+        assert!(before.len() > 10, "{view:?}: {before:?}");
+        cx.update(|cx| cx.set_reduce_motion(false));
+        cx.dispatch_action(fx.handle, Run::keys(split));
+        let mut frames = Vec::new();
+        let mut incoming = Default::default();
+        for ms in [0, 40, 40, 40, 40, 160] {
+            cx.executor().advance_clock(Duration::from_millis(ms));
+            cx.run_until_parked();
+            with_window(cx, &fx, |w, cx| w.render_frame(cx));
+            frames.push(entry_places(cx, &fx, "pane-1"));
+            if frames.len() == 1 {
+                incoming = entry_places(cx, &fx, "pane-2");
+            }
+        }
+        let (first, end) = (&frames[0], frames.last().unwrap());
+        let incoming_first = incoming;
+        // Entries that moved by more than a tile's breadth.
+        let moved: Vec<&String> = before
+            .keys()
+            .filter(|k| {
+                end.get(*k).is_some_and(|to| {
+                    let from = before[*k];
+                    (to.0 - from.0).abs() + (to.1 - from.1).abs() > 30.
+                })
+            })
+            .collect();
+        assert!(!moved.is_empty(), "{view:?}: the split reflows the source");
+        for key in &moved {
+            let (from, to) = (before[*key], end[*key]);
+            let at0 = first[*key];
+            assert!(
+                (at0.0 - from.0).abs() < 1. && (at0.1 - from.1).abs() < 1.,
+                "{view:?} {key}: painted where it was on the first frame: {at0:?} vs {from:?}"
+            );
+            for (i, frame) in frames.iter().enumerate() {
+                let at = frame
+                    .get(*key)
+                    .copied()
+                    .unwrap_or_else(|| panic!("{view:?} {key}: drawn on frame {i}"));
+                let between = |a: f32, f: f32, t: f32| a >= f.min(t) - 0.5 && a <= f.max(t) + 0.5;
+                assert!(
+                    between(at.0, from.0, to.0) && between(at.1, from.1, to.1),
+                    "{view:?} {key}: frame {i} at {at:?} between {from:?} and {to:?}"
+                );
+            }
+            let mid = frames[2][*key];
+            let d = |p: (f32, f32)| (p.0 - to.0).abs() + (p.1 - to.1).abs();
+            assert!(
+                d(mid) > 1. && d(mid) < d(from) - 1.,
+                "{view:?} {key}: part way at 80ms: {mid:?} from {from:?} to {to:?}"
+            );
+        }
+        // The end is exact and still: the grid's rules hold, and nothing
+        // moves on.
+        cx.executor().advance_clock(Duration::from_millis(100));
+        with_window(cx, &fx, |w, cx| w.render_frame(cx));
+        assert_eq!(&entry_places(cx, &fx, "pane-1"), end, "{view:?}: settled");
+        let source = cx.read_entity(&fx.ws, |ws, _| ws.pane(1).expect("pane 1").clone());
+        let surface = with_window(cx, &fx, |w, cx| {
+            common::layout::pane_surface(w, source.read(cx), cx)
+        });
+        common::layout::assert_clean(&surface, &format!("{view:?} after the glide"));
+        // The new pane's entries were in place from its first frame.
+        assert_eq!(
+            incoming_first,
+            entry_places(cx, &fx, "pane-2"),
+            "{view:?}: the new pane"
+        );
+        cx.update(|cx| cx.set_reduce_motion(true));
+    }
+}

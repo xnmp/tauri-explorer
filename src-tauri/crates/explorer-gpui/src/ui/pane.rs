@@ -60,6 +60,7 @@ mod list;
 mod marquee;
 mod miller;
 mod peek;
+mod reflow;
 mod spring;
 mod thumbnail;
 mod tile_motion;
@@ -444,6 +445,10 @@ pub struct PaneView {
     /// again; manual wheel or pointer input, a view change and leaving the
     /// folder release it (`L:trace-virtual-viewport`).
     seen_viewport: Size<Pixels>,
+    /// Where the entries were painted when a split was about to resize
+    /// the pane, and the glide planned from it (`reflow`, RN-11).
+    glide_from: Option<crate::domain::entry_reflow::Positions>,
+    glide: Option<crate::domain::entry_reflow::Glide>,
     reveal_owner: Option<String>,
     /// The zoom (`Tokens::scale`) and the scrollbar gutter in design
     /// pixels, as of the last render.
@@ -777,6 +782,8 @@ impl PaneView {
             details_header_h: Rc::new(Cell::new(px(0.))),
             flow_scroll: ScrollHandle::new(),
             seen_viewport: size(px(800.), px(600.)),
+            glide_from: None,
+            glide: None,
             reveal_owner: None,
             zoom: Tokens::get(cx).scale,
             gutter: Tokens::get(cx).t.scrollbar().gutter,
@@ -5236,6 +5243,7 @@ impl PaneView {
                 self.reveal_cursor();
             }
         }
+        self.running_glide(window, cx);
         let tk = Tokens::in_window(window, cx);
         match self.render_placeholder(&tk, cx) {
             Some(p) => p,

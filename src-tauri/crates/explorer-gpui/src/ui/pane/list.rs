@@ -86,6 +86,62 @@ impl PaneView {
         )
     }
 
+    /// The visible entries' places in the List flow, for a split's glide
+    /// (`reflow`): design px within the list's viewport. `None` while open
+    /// Folder Peek cards shape the flow (they opt out, as in the WebView).
+    pub(super) fn list_places(&self, cx: &App) -> Option<crate::domain::entry_reflow::Positions> {
+        let zoom = self.zoom.max(0.01);
+        let slot = self.state.row_metrics.list_slot.max(1.0);
+        let creating = usize::from(self.is_creating());
+        let count = self.state.len() + creating;
+        let (width, height) = self.design_viewport();
+        let place = |at: usize, x: f32, y: f32| {
+            let pos = at.checked_sub(creating)?;
+            Some((self.state.path_at(pos), (x, y)))
+        };
+        if !AppState::get(cx).settings.folder_peek {
+            // Row-major rows of `classic_columns` tracks.
+            let columns = self.classic_list_columns(cx).max(1);
+            let rows = count.div_ceil(columns);
+            let overflows = rows as f32 * slot > height - PADDING_Y;
+            let gutter = if overflows { self.gutter } else { 0.0 };
+            let track = crate::domain::tile_grid::track(
+                width - 2.0 * PADDING_X - gutter,
+                columns,
+                CLASSIC_GAP,
+            );
+            let offset = self.rows_scroll.0.borrow().base_handle.offset();
+            let scroll = -(offset.y.to_f64() as f32) / zoom;
+            let first = (scroll / slot).floor().max(0.0) as usize;
+            let last = ((scroll + height) / slot).ceil() as usize + 1;
+            return Some(
+                (first * columns..(last * columns).min(count))
+                    .filter_map(|at| {
+                        let (row, column) = ((at / columns) as f32, (at % columns) as f32);
+                        let x = PADDING_X + column * (track + CLASSIC_GAP);
+                        place(at, x, PADDING_Y + row * slot - scroll)
+                    })
+                    .collect(),
+            );
+        }
+        if self.list_model().is_some() {
+            return None;
+        }
+        // Column-major: `flow_rows` slots a column.
+        let rows = self.flow_rows().max(1);
+        let (first, last) = self.visible_columns(count.div_ceil(rows));
+        let scroll_x = -(self.flow_scroll.offset().x.to_f64() as f32) / zoom;
+        Some(
+            (first * rows..(last * rows).min(count))
+                .filter_map(|at| {
+                    let (column, row) = ((at / rows) as f32, (at % rows) as f32);
+                    let x = PADDING_X + column * COLUMN_STRIDE - scroll_x;
+                    place(at, x, PADDING_Y + row * slot)
+                })
+                .collect(),
+        )
+    }
+
     /// The content offset of an open card.
     pub(super) fn card_top(&self, path: &str) -> f32 {
         self.peek.card_scroll.get(path).copied().unwrap_or(0.0)
@@ -428,6 +484,7 @@ impl PaneView {
             cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
                 let tk = Tokens::get(cx);
                 let now = AppState::now_ms();
+                let moment = cx.background_executor().now();
                 range
                     .map(|r| {
                         let start = r * columns;
@@ -446,6 +503,15 @@ impl PaneView {
                                     cx,
                                 ),
                                 None => Some(this.render_list_create_row(false, &tk, cx)),
+                            };
+                            // A split's glide (RN-11).
+                            let cell = match (&this.glide, at.checked_sub(creating)) {
+                                (Some(glide), Some(pos)) if at < end => super::reflow::glided(
+                                    cell,
+                                    glide.offset(&this.state.path_at(pos), moment),
+                                    tk.scale,
+                                ),
+                                _ => cell,
                             };
                             match item {
                                 Some(entry) => cell.child(entry),
@@ -504,12 +570,24 @@ impl PaneView {
         let columns = count.div_ceil(rows);
         let (first, last) = self.visible_columns(columns);
         let now = AppState::now_ms();
+        let moment = cx.background_executor().now();
         let children = (first..last)
             .flat_map(|c| (c * rows..((c + 1) * rows).min(count)).map(move |at| (c, at)))
             .filter_map(|(c, at)| {
                 let item = match at.checked_sub(creating) {
                     Some(pos) => self.list_entry(pos, 0, false, None, now, tk, cx)?,
                     None => self.render_list_create_row(true, tk, cx),
+                };
+                // A split's glide (RN-11): inside the slot, which is placed
+                // absolutely.
+                let item = match (&self.glide, at.checked_sub(creating)) {
+                    (Some(glide), Some(pos)) => super::reflow::glided(
+                        div().w_full().child(item),
+                        glide.offset(&self.state.path_at(pos), moment),
+                        tk.scale,
+                    )
+                    .into_any_element(),
+                    _ => item,
                 };
                 Some(
                     self.slot(c, at - c * rows, tk)

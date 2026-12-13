@@ -318,7 +318,8 @@ class Targets:
         """The pointer went to the row the type-ahead selected: after the
         right-click the selection bar has not moved (a click on any other
         row would have selected it)."""
-        before = next((t for t in self.found if t["target"] == "selected-row"), None)
+        # The last probe: `select_clicked` clicks the first row before the type-ahead.
+        before = next((t for t in reversed(self.found) if t["target"] == "selected-row"), None)
         if before is None:
             return
         img = load(shot)

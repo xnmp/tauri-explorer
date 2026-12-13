@@ -733,6 +733,36 @@ scene("drag-ghost-multi", "Drag ghost: every image tile", path="Photography Arch
       notes="USER-3: three copies of the thumbnail fanned at -6/0/+6 degrees (opacity 1/.75/.5), the "
             "18px accent count badge, 'N items'.")
 
+# Parity run 3 (2026-12-14): scenes for rows no scene covered.
+_TABS_3 = [("key", "ctrl+t"), ("wait", 1.0), ("key", "ctrl+t"), ("wait", 1.0)]
+layout_scene("default-tabs-3", "Default layout, three tabs", {"layoutTheme": "default"},
+             expect=FLUSH_RULES, steps=_TABS_3,
+             notes="RN-15: the Default layout's tab outline and fillets at rest with three tabs.")
+layout_scene("compact-tabs-3", "Default layout, Compact density, three tabs", {"layoutTheme": "default"},
+             settings={"compact": True}, expect=FLUSH_RULES, steps=_TABS_3,
+             notes="RN-14: the Compact tab outline at rest with three tabs.")
+layout_scene("ledger-tabs-3", "Hairline Ledger, three tabs", {"layoutTheme": "hairline-ledger"},
+             expect=FLUSH_RULES, steps=_TABS_3,
+             notes="RN-16: the Hairline Ledger tab outline at rest with three tabs.")
+scene("context-menu-shift-f10", "File context menu from the keyboard (Shift+F10)",
+      steps=select_clicked("notes") + [("key", "shift+F10"), ("wait", 1.0)],
+      notes="KIT-C1-R2: the keyboard menu opens at WebKit's anchor for the focused row (its left "
+            "edge, 1px above its bottom).")
+scene("details-header-menu", "Details column header menu",
+      steps=[("pointer", "move", "60", "107", "click", "right"), ("wait", 1.0)],
+      notes="KIT-B-R10: the header menu's columns, then the plugins' AI column actions under a "
+            "separator (Refresh disabled without a column). (60, 107) is the NAME header at the "
+            "user's zoom; adjust if the capture shows the press elsewhere.")
+scene("workspaces-dialog", "Workspaces: Manage...",
+      steps=palette("Workspaces: Manage...") + [("wait", 1.0)],
+      notes="NV-R1 / DLG-9: WorkspaceDialog.svelte's list (empty in a fresh profile), the save "
+            "form, 400px card.")
+scene("report-small-zoom125", "Report Issue in a 480x360 window at 125%", size=(480, 360),
+      settings={"zoomLevel": 125}, steps=palette("Report Issue") + [("wait", 1.0)],
+      notes="PX-2: the dialog's header and footer stay inside the window.")
+scene("sidebar-zoom150", "Sidebar at 150% zoom", settings={**KIT_B, "zoomLevel": 150},
+      notes="PX-H11: sidebar rows step 35px (CSS) at 150%, no drift down to Recycle Bin.")
+
 def describe() -> list[dict]:
     keep = ("name", "title", "notes", "size", "path", "geometry", "expect")
     out = []

@@ -31,6 +31,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::field;
 use crate::ui::modal::{dialog_button, ButtonSize, Kind};
 use crate::ui::theme::{hsla, Tokens};
+use crate::ui::tooltip::TooltipExt as _;
 
 /// What a picker answers: the chosen wire paths, or `None` (cancelled).
 pub type Answer = Option<Vec<String>>;
@@ -55,17 +56,12 @@ pub(crate) struct FilePicker {
 
 /// `respond`'s existence check (`check_paths_exist`): each path is still
 /// a file (a folder in directory mode), following symlinks.
-/// Retire-when: `files::file_ops::path_matches_kind` moves to
-/// `explorer-platform` (#2023) and this calls it.
 fn still_there(paths: &[String], directory: bool) -> bool {
     paths.iter().all(|path| {
-        std::fs::metadata(crate::domain::wire::native(path)).is_ok_and(|m| {
-            if directory {
-                m.is_dir()
-            } else {
-                m.is_file()
-            }
-        })
+        explorer_platform::files::file_ops::path_matches_kind(
+            &crate::domain::wire::native(path),
+            Some(directory),
+        )
     })
 }
 
@@ -529,6 +525,41 @@ impl WorkspaceView {
                                 .items_center()
                                 .gap(tk.px(8.))
                                 .child(views)
+                                .child(
+                                    // `.quick-open-trigger`.
+                                    div()
+                                        .id("picker-quick-open")
+                                        .test_support()
+                                        .flex()
+                                        .items_center()
+                                        .gap(tk.px(6.))
+                                        .h(tk.px(24.))
+                                        .px(tk.px(8.))
+                                        .rounded(tk.px(6.))
+                                        .border_1()
+                                        .border_color(tk.c(|t| t.control_stroke))
+                                        .bg(tk.c(|t| t.control_fill))
+                                        .text_size(tk.text_px(12.))
+                                        .text_color(tk.c(|t| t.text_secondary))
+                                        .hover(|d| {
+                                            d.bg(hsla(tk.t.control_fill_secondary))
+                                                .text_color(hsla(tk.t.text_primary))
+                                        })
+                                        .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                            window.prevent_default()
+                                        })
+                                        .gtk_tooltip("Quick Open (Ctrl+P)")
+                                        .child("Quick Open".test_text("Quick Open"))
+                                        .child(
+                                            div()
+                                                .text_size(tk.text_px(11.))
+                                                .opacity(0.75)
+                                                .child("Ctrl+P"),
+                                        )
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            this.run(CommandId::QuickOpen, w, cx)
+                                        })),
+                                )
                                 .child(
                                     div()
                                         .id("picker-close")

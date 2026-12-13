@@ -74,6 +74,9 @@ pub mod os_recent;
 pub mod palette;
 pub mod platform;
 pub mod plugin_job;
+/// The xdg-desktop-portal FileChooser backend (#2155).
+#[cfg(target_os = "linux")]
+pub mod portal;
 pub mod portal_mode;
 pub mod process_ext;
 #[cfg(unix)]

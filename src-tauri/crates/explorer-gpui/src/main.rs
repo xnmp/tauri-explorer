@@ -1,5 +1,6 @@
 //! `explorer-gpui [--new-tab] [PATH]` — the native GPUI shell (ADR 0032,
-//! user testing only).
+//! user testing only). `explorer-gpui --file-chooser-portal` serves the
+//! FileChooser portal (Linux; `ui::portal`).
 
 fn main() {
     // The Wayland clipboard owner is this binary started with a marker
@@ -11,6 +12,39 @@ fn main() {
     if let Some(code) = explorer_gpui::model::svg_raster::child_mode() {
         std::process::exit(code);
     }
+    // The FileChooser portal backend (Linux, D-Bus activated): its bus name
+    // is owned and served before GPUI starts, as the app owns it before GTK
+    // (#1995): xdg-desktop-portal answers nobody until its backends' names
+    // appear, and GPUI's start subscribes to the frontend's settings (off
+    // the main thread today, so first is the safe order, not a known
+    // deadlock). Nothing above writes the environment, and the platform
+    // runtime that serves the name lives as long as the process. Without
+    // the name this process can serve nothing.
+    #[cfg(target_os = "linux")]
+    if explorer_platform::portal_mode::is_portal_mode() {
+        // A picker needs a display: GPUI without one starts headless, and its
+        // pickers would wait unseen, holding the requester and this process
+        // for good. Exit as the GTK backend does (`ZED_HEADLESS` asks for
+        // headless on purpose).
+        if ["WAYLAND_DISPLAY", "DISPLAY", "ZED_HEADLESS"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_none())
+        {
+            eprintln!("explorer-gpui: no display to show a file picker on");
+            std::process::exit(1);
+        }
+        let claim =
+            explorer_gpui::model::platform::spawn(explorer_platform::portal::claim_bus_name());
+        let claimed = futures::executor::block_on(claim).unwrap_or_else(|error| {
+            eprintln!("explorer-gpui: could not own the FileChooser bus name: {error}");
+            std::process::exit(1)
+        });
+        return explorer_gpui::ui::run(explorer_gpui::ui::Launch {
+            start: None,
+            owner: None,
+            portal: Some(claimed),
+        });
+    }
     // Read before anything can change the working directory.
     let process = explorer_gpui::model::launch::Process::current();
     // Wire text (ADR 0031): a non-UTF-8 path argument names its folder.
@@ -20,6 +54,8 @@ fn main() {
         start,
         #[cfg(target_os = "linux")]
         owner: claim_profile(&args, &process),
+        #[cfg(target_os = "linux")]
+        portal: None,
     });
 }
 

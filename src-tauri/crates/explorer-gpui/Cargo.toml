@@ -145,6 +145,10 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_Debug", "Win32_System_Diagnostics_ToolHelp"] }
 
 [dev-dependencies]
+# The FileChooser portal suite's client side on a private bus
+# (tests/portal.rs); both already in the graph through explorer-platform.
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process"] }
 # The streaming search's walk gate and phase trace (model::quick_open tests),
 # and the interrupted-replacement seed File recovery's tests restore
 # (`files::recovery::native_probe`, tests/ui_recovery.rs).

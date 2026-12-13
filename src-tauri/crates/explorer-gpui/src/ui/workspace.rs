@@ -4238,17 +4238,21 @@ impl Render for WorkspaceView {
             // `executeCommand`: a command whose `when` is false does not
             // run, wherever in the window it would be handled (a pane's
             // file-list commands included) and however it was started.
-            // The recent-actions trail (#1688) records every command run,
-            // by its WebView id only. A command the rename box keeps (an
-            // exclusive field) is not run, so not recorded either. The
-            // palette's command history records where a command runs
-            // ([`Run::taken`]), for the origins that count.
+            // The recent-actions trail (#1688) records, by its WebView id
+            // only, every command `executeCommand` runs: the palette's and
+            // keyboard routing's, not a menu's (PICK2-R3). A command the
+            // rename box keeps (an exclusive field) is not run, so not
+            // recorded either. The palette's command history records where
+            // a command runs ([`Run::taken`]), for the same origins.
             .capture_action(cx.listener(|this, a: &Run, window, cx| {
                 if !this.admits(a.0, cx) {
                     cx.stop_propagation();
                     return;
                 }
-                if !this.modal_open(cx) && !this.active_pane().read(cx).edit_focused(window, cx) {
+                if a.1.records_use()
+                    && !this.modal_open(cx)
+                    && !this.active_pane().read(cx).edit_focused(window, cx)
+                {
                     explorer_platform::recent_actions::record(
                         crate::domain::commands::spec(a.0).key,
                     )

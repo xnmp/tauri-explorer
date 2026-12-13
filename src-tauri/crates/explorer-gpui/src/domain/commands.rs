@@ -1318,7 +1318,9 @@ pub enum Origin {
 }
 
 impl Origin {
-    /// Whether a run from here, once it ran, counts as a use.
+    /// Whether a run from here is `executeCommand`'s (the palette and key
+    /// routing call it, menus do not): once it ran, it counts as a use and
+    /// goes in the recent-actions trail.
     pub fn records_use(self) -> bool {
         matches!(self, Origin::Keys | Origin::Palette)
     }

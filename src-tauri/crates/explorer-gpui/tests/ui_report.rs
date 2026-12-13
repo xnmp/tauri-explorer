@@ -1074,6 +1074,31 @@ fn a_command_refused_by_an_open_dialog_is_not_recorded(cx: &mut TestAppContext) 
     assert!(explorer_platform::recent_actions::render().contains(key));
 }
 
+/// PICK2-R3: the WebView records an action only in `executeCommand`, which
+/// the palette and keyboard routing call and menus do not, so a command a
+/// menu runs is done but absent from the trail; the same command from the
+/// palette is recorded.
+#[gpui_kit::test]
+fn a_command_a_menu_runs_is_not_recorded(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::commands::CommandId;
+    use explorer_gpui::ui::actions::Run;
+    let fx = fixture(cx);
+    let key = "view.toggleSidebar";
+    let shown = |cx: &mut TestAppContext| cx.read(|cx| AppState::get(cx).settings.show_sidebar);
+    let before = shown(cx);
+    cx.dispatch_action(fx.handle, Run::menu(CommandId::ToggleSidebar));
+    settle(cx, &fx);
+    assert_ne!(shown(cx), before, "the menu ran it");
+    assert!(
+        !explorer_platform::recent_actions::render().contains(key),
+        "a menu run is not in the trail"
+    );
+    cx.dispatch_action(fx.handle, Run::palette(CommandId::ToggleSidebar));
+    settle(cx, &fx);
+    assert_eq!(shown(cx), before, "the palette ran it");
+    assert!(explorer_platform::recent_actions::render().contains(key));
+}
+
 /// Bounds of the observed elements named `ids`, in the open dialog's last
 /// frame, in design pixels (`scale` undoes the zoom).
 fn boxes(

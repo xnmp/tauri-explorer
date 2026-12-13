@@ -9,7 +9,7 @@
 
 use crate::error::AppError;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 /// Minimum spacing between progress emits, so a fast operation on many small
@@ -51,6 +51,7 @@ pub struct ProgressTracker<'a> {
     cancelled: Option<&'a AtomicBool>,
     last_emit: Instant,
     reporter: Option<&'a (dyn Fn(ByteProgress) + Send + Sync)>,
+    late_total: Option<&'a AtomicU64>,
 }
 
 impl<'a> ProgressTracker<'a> {
@@ -73,6 +74,7 @@ impl<'a> ProgressTracker<'a> {
             // Backdated so the very first chunk emits immediately.
             last_emit: Instant::now() - PROGRESS_EMIT_INTERVAL,
             reporter: None,
+            late_total: None,
         }
     }
 
@@ -80,6 +82,14 @@ impl<'a> ProgressTracker<'a> {
     pub fn report_to(mut self, reporter: &'a (dyn Fn(ByteProgress) + Send + Sync)) -> Self {
         self.app = None;
         self.reporter = Some(reporter);
+        self
+    }
+
+    /// A total that is still being counted while the work runs (#2160): 0
+    /// until known, then stored once. Emits report it once it arrives, so the
+    /// reported total goes from unknown (0) to known and never changes again.
+    pub fn total_from(mut self, total: &'a AtomicU64) -> Self {
+        self.late_total = Some(total);
         self
     }
 
@@ -106,7 +116,9 @@ impl<'a> ProgressTracker<'a> {
             let progress = ByteProgress {
                 job_id: self.job_id,
                 bytes_done: self.bytes_done,
-                bytes_total: self.bytes_total,
+                bytes_total: self
+                    .late_total
+                    .map_or(self.bytes_total, |total| total.load(Ordering::Relaxed)),
                 // Display text for the progress toast, not a path identity (#1592).
                 current_file: crate::wire_path::lossy(&crate::wire_path::encode_path(current_file))
                     .into_owned(),

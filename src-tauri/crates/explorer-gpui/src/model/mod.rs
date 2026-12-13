@@ -2,6 +2,7 @@
 //! filesystem mutations. Views hold these and render them.
 
 pub mod ai;
+pub mod app_log;
 pub mod atomic_file;
 pub mod avatars;
 pub mod background_jobs;
@@ -52,6 +53,8 @@ pub mod store;
 pub mod svg_raster;
 pub mod svg_worker;
 pub mod terminal;
+#[cfg(unix)]
+pub mod termination_signals;
 pub mod thumbnails;
 pub mod trash;
 pub mod user_report;

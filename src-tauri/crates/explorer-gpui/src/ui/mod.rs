@@ -794,11 +794,6 @@ pub fn run(launch: Launch) {
                 .and_then(|p| p.parent().map(|d| d.join("gpui-report-draft.json")));
             state.report =
                 crate::model::user_report::Drafts::load(state.report_draft_file.as_deref());
-            static RING: explorer_platform::recent_errors::RingLog =
-                explorer_platform::recent_errors::RingLog;
-            if log::set_logger(&RING).is_ok() {
-                log::set_max_level(log::LevelFilter::Warn);
-            }
             explorer_platform::load_diagnostics::set_app_version(about::VERSION);
             if let Some(dir) = state.crash_dir.clone() {
                 crate::model::crash::install_panic_hook(dir);
@@ -824,6 +819,23 @@ pub fn run(launch: Launch) {
                 let host = portal::serve(cx);
                 explorer_platform::portal::start_portal_service(host, claimed);
                 return;
+            }
+            // Unclean-exit detection (#1686): main process only, so after
+            // the portal branch; hand-offs exit before `run`.
+            if explorer_platform::session_marker::enabled() {
+                if let Some(dir) = crate::model::app_log::default_dir() {
+                    let (quit, mut quits) = futures::channel::mpsc::unbounded::<()>();
+                    crate::model::crash::start_session(dir, move || {
+                        let _ = quit.unbounded_send(());
+                    });
+                    cx.spawn(async move |cx| {
+                        use futures::StreamExt as _;
+                        if quits.next().await.is_some() {
+                            cx.update(|cx| cx.quit());
+                        }
+                    })
+                    .detach();
+                }
             }
             #[cfg(target_os = "linux")]
             if let Some(owner) = owner {

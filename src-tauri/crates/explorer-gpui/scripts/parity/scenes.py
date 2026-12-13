@@ -60,12 +60,15 @@ def select(name: str) -> list[tuple]:
     return [("type", name), ("wait", 1.0)]
 
 
-def select_docked(name: str) -> list[tuple]:
-    """Select by type-ahead with the preview docked top or bottom. There the
-    WebView starts with keyboard focus off the file list (its right dock does
-    not), so type-ahead would go nowhere and the two apps would preview
-    different files. Clicking the selected row first gives both apps the same
-    focused list."""
+def select_clicked(name: str) -> list[tuple]:
+    """Select by type-ahead after clicking the selected row, so both apps'
+    lists hold focus. The WebView's list misses type-ahead when the keys
+    come straight after launch with the keyboard held from launch (a race:
+    17 first-pass losses in run 2026-12-13-143452, PIX-2(v)), with the
+    preview docked top or bottom (keyboard focus starts off the list), and
+    after a palette view switch to List or Tiles (PIX-2(b)). Not for scenes
+    about a keyboard start (`miller-focus`) or where a click on the
+    selected folder acts (caret-less Folder Peek)."""
     return [("click_selected", "left"), ("wait", 0.8)] + select(name)
 
 
@@ -106,7 +109,7 @@ scene("miller", "Miller columns (2 layers)", path="explorer-demo-repo/src",
 PEEK = {"folderPeek": True, "folderPeekCarets": True}
 for mode in ("details", "list", "tiles"):
     scene(f"peek-{mode}", f"Folder Peek, {mode.title()} view", settings=PEEK,
-          steps=select("explorer") + view(mode) + palette("Peek into Folder") + [("wait", 1.0)],
+          steps=select_clicked("explorer") + view(mode) + palette("Peek into Folder") + [("wait", 1.0)],
           notes="explorer-demo-repo peeked open in place.")
 
 # Batch FP (FP-R2): the root's first three folders (columns 0, 1, 2) peeked
@@ -149,41 +152,41 @@ scene("tabs-overflow-fade-end", "Overflowing tab strip back at its first tab", s
             "does not.")
 
 PREVIEW = {"showPreviewPane": True, "previewPanePosition": "right"}
-scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select("landscape"), final_wait=2.0,
+scene("preview-image", "Preview pane: image", settings=PREVIEW, steps=select_clicked("landscape"), final_wait=2.0,
              expect={"regions": ["sidebar", "pane", "preview"]})
-scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=select("notes"), final_wait=2.0)
-scene("preview-markdown-math", "Preview pane: Markdown math", settings=PREVIEW, steps=select("math"), final_wait=3.0,
+scene("preview-markdown", "Preview pane: Markdown", settings=PREVIEW, steps=select_clicked("notes"), final_wait=2.0)
+scene("preview-markdown-math", "Preview pane: Markdown math", settings=PREVIEW, steps=select_clicked("math"), final_wait=3.0,
       notes="markdown-math.spec.ts: KaTeX inline and display formulas; prices and code stay text.")
-scene("preview-html", "Preview pane: HTML at Fit", settings=PREVIEW, steps=select("page"), final_wait=2.0,
+scene("preview-html", "Preview pane: HTML at Fit", settings=PREVIEW, steps=select_clicked("page"), final_wait=2.0,
       notes="html-preview.spec.ts: the zoom bar over the page laid out 1280px wide with its "
             "stylesheet (slate body, white card, teal h1, three cards a row) and scaled to fit; "
             "the script never turns it red (LB:html-preview-r1).")
-scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select("word_c"), final_wait=2.0)
-scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select("sales"), final_wait=2.0)
+scene("preview-code", "Preview pane: code", settings=PREVIEW, steps=select_clicked("word_c"), final_wait=2.0)
+scene("preview-csv", "Preview pane: CSV", settings=PREVIEW, steps=select_clicked("sales"), final_wait=2.0)
 
 # Batch PR1 (preview pane and dock): the dock at each edge, a restored tall
 # vertical dock at 150% in a 1280x900 window (#699), the minimum right dock
 # (frontmatter stacks) and Tiles beside an image preview.
 PR1_SIZE = (1280, 900)
 scene("preview-bottom", "Preview docked bottom: Markdown",
-      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select_docked("notes"), final_wait=2.0,
+      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select_clicked("notes"), final_wait=2.0,
       notes="Header and info share one row above the content; the separator on the dock's top edge.")
 scene("preview-top", "Preview docked top: image",
-      settings={**PREVIEW, "previewPanePosition": "top"}, steps=select_docked("landscape"), final_wait=2.0,
+      settings={**PREVIEW, "previewPanePosition": "top"}, steps=select_clicked("landscape"), final_wait=2.0,
       notes="The image follows the header row and fits the dock.")
 scene("preview-bottom-zoom150", "Preview docked bottom, 600px at 150% (#699)", size=PR1_SIZE,
       settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 600, "zoomLevel": 150},
-      steps=select_docked("notes"), final_wait=2.0,
+      steps=select_clicked("notes"), final_wait=2.0,
       notes="The dock yields to a 120px file-list floor; the list stays usable.")
 scene("preview-right-minimum", "Preview docked right at its minimum (160px)",
-      settings={**PREVIEW, "previewPaneWidth": 160}, steps=select("notes"), final_wait=2.0,
+      settings={**PREVIEW, "previewPaneWidth": 160}, steps=select_clicked("notes"), final_wait=2.0,
       notes="Name, badge and info rows truncate inside the pane; frontmatter keys stack over values.")
 scene("preview-right-minimum-zoom150", "Preview docked right at its minimum, 150%",
-      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 150}, steps=select("notes"), final_wait=2.0,
+      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 150}, steps=select_clicked("notes"), final_wait=2.0,
       notes="preview-containment.spec.ts: frontmatter keys stack over values; name and info stay inside.")
 scene("preview-bottom-minimum-zoom150", "Preview docked bottom at its minimum (120px), 150%",
       settings={**PREVIEW, "previewPanePosition": "bottom", "previewPaneHeight": 120, "zoomLevel": 150},
-      steps=select_docked("word_c"), final_wait=2.0,
+      steps=select_clicked("word_c"), final_wait=2.0,
       notes="preview-containment.spec.ts: the header row and at least two lines of content fit.")
 scene("preview-tiles-image", "Tiles beside an image preview", path="Photography Archive 2026",
       settings=PREVIEW, steps=view("tiles") + [("wait", 1.0), ("key", "Right"), ("wait", 1.5)],
@@ -192,16 +195,16 @@ scene("preview-tiles-image", "Tiles beside an image preview", path="Photography 
 # Batch PV-a: the PDF viewer (fixtures.py's one-page report.pdf). Its
 # toolbar at the regular, compact (#1583: under 331px) and minimal (under
 # 270px) densities, docked right and bottom, at 100% and 130%.
-scene("preview-pdf", "Preview pane: PDF", settings=PREVIEW, steps=select("report"), final_wait=3.0,
+scene("preview-pdf", "Preview pane: PDF", settings=PREVIEW, steps=select_clicked("report"), final_wait=3.0,
       notes="The toolbar (page count, zoom group, Fit, fullscreen) over the fitted white page and its shadow.")
 scene("preview-pdf-compact", "Preview pane: PDF at the 280px default (compact toolbar)",
-      settings={**PREVIEW, "previewPaneWidth": 280}, steps=select("report"), final_wait=3.0,
+      settings={**PREVIEW, "previewPaneWidth": 280}, steps=select_clicked("report"), final_wait=3.0,
       notes="pdf-preview-narrow-controls.spec.ts: one row, tighter spacing, every control.")
 scene("preview-pdf-minimal", "Preview pane: PDF at the 160px minimum (minimal toolbar)",
-      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 130}, steps=select("report"), final_wait=3.0,
+      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 130}, steps=select_clicked("report"), final_wait=3.0,
       notes="Page navigation and fullscreen only, on one row inside the pane.")
 scene("preview-pdf-bottom", "Preview docked bottom: PDF",
-      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select_docked("report"), final_wait=3.0,
+      settings={**PREVIEW, "previewPanePosition": "bottom"}, steps=select_clicked("report"), final_wait=3.0,
       notes="The page fits the short dock, centred under the toolbar.")
 
 # Batch PV-b: the video player, in fixtures.py's video folder. Each scene
@@ -213,21 +216,21 @@ scene("preview-pdf-bottom", "Preview docked bottom: PDF",
 # the cover art.
 VIDEO = "Parity video clips"  # fixtures.VIDEO_NAME
 scene("preview-video", "Preview pane: video, paused on its first frame", path=VIDEO,
-      settings=PREVIEW, steps=select("clip"), final_wait=3.0,
+      settings=PREVIEW, steps=select_clicked("clip"), final_wait=3.0,
       notes="video-preview.spec.ts: the red first frame fitted in the stage, the badge, "
             "the controls row (play, time, seek bar, speaker, fullscreen); the seek bar's "
             "20px white thumb on a 4px track (PV-b-P2).")
 scene("preview-video-fullscreen", "Video preview, fullscreen", path=VIDEO, settings=PREVIEW,
-      steps=select("clip") + [("wait", 2.0), ("click_preview", "left"), ("wait", 2.0)],
+      steps=select_clicked("clip") + [("wait", 2.0), ("click_preview", "left"), ("wait", 2.0)],
       final_wait=3.0,
       notes="video-click-fullscreen.spec.ts: still paused on the first frame, decoded at the "
             "larger size, the badge 52/12px from the top right.")
 scene("preview-video-narrow", "Video preview at the 160px minimum, 150%", path=VIDEO,
-      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 150}, steps=select("clip"),
+      settings={**PREVIEW, "previewPaneWidth": 160, "zoomLevel": 150}, steps=select_clicked("clip"),
       final_wait=3.0,
       notes="preview-containment.spec.ts (#972): the controls wrap; play and seek stay inside.")
 scene("preview-video-unsupported", "Video preview: a file it cannot play", path=VIDEO,
-      settings=PREVIEW, steps=select("broken"), final_wait=3.0,
+      settings=PREVIEW, steps=select_clicked("broken"), final_wait=3.0,
       notes="The unsupported message with borderless Download and Open externally, centred "
             "in the full-height stage over the controls (PV-b-P1), and the badge.")
 scene("tiles-video", "Tiles over videos and audio", path=VIDEO, steps=view("tiles"), final_wait=4.0,
@@ -241,34 +244,34 @@ scene("tiles-video", "Tiles over videos and audio", path=VIDEO, steps=view("tile
 # `verify` checks after the click that the selection bar did not move, so
 # both apps right-clicked the file the type-ahead chose.
 scene("image-fullscreen", "Image preview, fullscreen", settings=PREVIEW,
-      steps=select("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
+      steps=select_clicked("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
       final_wait=2.0, notes="Clicking the preview image opens it fullscreen.")
 scene("image-fullscreen-bottom", "Image preview fullscreen from the bottom dock",
       settings={**PREVIEW, "previewPanePosition": "bottom"},
-      steps=select_docked("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
+      steps=select_clicked("landscape") + [("wait", 1.5), ("click_preview", "left"), ("wait", 1.5)],
       final_wait=2.0, notes="Fullscreen covers the window whatever the docked height (#592).")
 scene("context-menu", "File context menu",
-      steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
+      steps=select_clicked("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
       notes="Right-click on notes.md (selected by type-ahead) in Details.")
 
 # Confirmation dialogs (batch DLG; `Modal.svelte` + `modal.css`, GPUI
 # `ui::modal`). Each scene only opens its dialog: none is ever confirmed (the
 # fixture is a private copy, but a scene must not change it).
 scene("dialog-delete", "Delete confirmation",
-      steps=select("notes") + [("key", "Delete"), ("wait", 1.0)], final_wait=1.0,
+      steps=select_clicked("notes") + [("key", "Delete"), ("wait", 1.0)], final_wait=1.0,
       notes="DeleteDialog.svelte for notes.md: centred warning circle, title and message with the "
             "name in bold, centred Cancel and red Delete, no close button.")
 scene("dialog-delete-permanent", "Permanent delete confirmation",
-      steps=select("notes") + [("key", "shift+Delete"), ("wait", 1.0)], final_wait=1.0,
+      steps=select_clicked("notes") + [("key", "shift+Delete"), ("wait", 1.0)], final_wait=1.0,
       notes="Shift+Delete: \"Permanently delete file?\", \"permanently deleted\" in bold.")
 scene("dialog-delete-multi", "Multiple delete confirmation",
-      steps=select("notes") + [("key", "shift+Down"), ("key", "shift+Down"), ("wait", 0.6),
+      steps=select_clicked("notes") + [("key", "shift+Down"), ("key", "shift+Down"), ("wait", 0.6),
                                ("key", "Delete"), ("wait", 1.0)], final_wait=1.0,
       notes="Three files: the count in the title and on Delete (3), the entry list.")
 # Copy summary.md from one long-named folder and paste it into the other,
 # which has its own summary.md: the paste stops at the conflict prompt.
 scene("dialog-conflict", "Paste conflict prompt",
-      steps=select("An even") + [("key", "Return"), ("wait", 1.5)] + select("summary")
+      steps=select_clicked("An even") + [("key", "Return"), ("wait", 1.5)] + select("summary")
       + [("key", "ctrl+c"), ("wait", 0.5), ("key", "ctrl+alt+Up"), ("wait", 1.5)]
       + select("Quarterly") + [("key", "Return"), ("wait", 1.5), ("key", "ctrl+v"), ("wait", 2.0),
                                # The modal's entrance animation and any hover state under the
@@ -281,7 +284,7 @@ scene("dialog-conflict", "Paste conflict prompt",
 
 # The image editor (batch IE): Crop Image… on the selected landscape.jpg,
 # full width and in a narrow window (the footer wraps under 700px).
-CROP = select("landscape") + palette("Crop Image") + [("wait", 2.0)]
+CROP = select_clicked("landscape") + palette("Crop Image") + [("wait", 2.0)]
 scene("crop-editor", "Image editor (Crop Image\u2026)", steps=CROP, final_wait=2.0,
       notes="Header, the fitted image with its shade, outline, edge bars and corner marks, "
             "the hint and zoom buttons, the pixel fields, Selected size, the footer.")
@@ -419,14 +422,14 @@ layout_scene("islands-miller", "Floating Islands, Miller columns hoisted", ISLAN
              expect={"regions": ["pane"]},
              notes="Without the sidebar, the Miller columns are an island of their own left of the pane.")
 layout_scene("islands-preview", "Floating Islands, preview island", ISLANDS,
-             settings=PREVIEW, steps=select("landscape"), final_wait=2.0,
+             settings=PREVIEW, steps=select_clicked("landscape"), final_wait=2.0,
              expect={"regions": ["sidebar", "pane", "preview"]})
 layout_scene("islands-terminal", "Floating Islands, terminal island", ISLANDS,
              expect={"regions": ["sidebar", "pane", "terminal"],
                      "stacks": [["sidebar", "terminal"], ["pane", "terminal"]]},
              steps=palette("Toggle Terminal") + [("wait", 2.5)])
 layout_scene("islands-context-menu", "Floating Islands, context menu", ISLANDS,
-             steps=select("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
+             steps=select_clicked("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
              notes="The menu opens at the pointer, above the islands (geometry.py ignores it: it overlaps the pane).")
 # Soft Cards (batch L2): bordered 8px cards on a darker backdrop, the tabs
 # small cards floating on it; its geometry is the cards' outlines.
@@ -475,7 +478,7 @@ scene("details-hscroll-end", "Details wider than a narrow pane, scrolled to the 
       notes="PS-35c: the last row ends above the horizontal scrollbar, never half under it.")
 for _mode in ("details", "list", "tiles"):
     scene(f"copied-{_mode}", f"A copied entry's mark, {_mode.title()} view",
-          steps=view(_mode) + select("notes") + [("key", "ctrl+c"), ("key", "Escape"), ("wait", 0.6)],
+          steps=view(_mode) + select_clicked("notes") + [("key", "ctrl+c"), ("key", "Escape"), ("wait", 0.6)],
           notes="LB:filelist: .in-clipboard: Details a faint blue wash and 20% blue border, "
                 "List and Tiles a 1px dashed accent outline inside the entry.")
 # Batch DV2. DV-P2: a cut entry's badge (caution colour, cut glyph) in
@@ -513,15 +516,15 @@ for _mode in ("details", "list"):
 # A:181 (batch PV-a2): the rename box in every view, as F2 opens it on a
 # short name, then with a long draft typed over the selected stem. DV-P5:
 # after the palette's view switch the WebView's type-ahead misses List and
-# Tiles, so the selected row is clicked first (`select_docked`), or the
+# Tiles, so the selected row is clicked first (`select_clicked`), or the
 # WebView renames the first entry and GPUI notes.md.
 for _mode in ("details", "list", "tiles"):
     scene(f"rename-{_mode}", f"Inline rename, {_mode.title()} view",
-          steps=view(_mode) + select_docked("notes") + [("key", "F2"), ("wait", 0.8)],
+          steps=view(_mode) + select_clicked("notes") + [("key", "F2"), ("wait", 0.8)],
           notes="A:181: Details/List an opaque box hugging the name (32-340px), its text where the "
                 "name's was; Tiles a box centred 2px above the name, 64-200px.")
     scene(f"rename-long-{_mode}", f"Inline rename with a long draft, {_mode.title()} view",
-          steps=view(_mode) + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+          steps=view(_mode) + select_clicked("notes") + [("key", "F2"), ("wait", 0.6),
                  ("type", "a renamed draft long enough to run past the name column and wrap"),
                  ("wait", 0.8)],
           notes="A:181: Details/List the box capped at 340px over the next columns, rows unmoved; "
@@ -532,7 +535,7 @@ for _mode in ("details", "list", "tiles"):
 # name, in Tiles at 100% and at 150%, and in List.
 for _typed, _tag in (("hyl", "typing"), ("hylian-crest", "typed")):
     scene(f"rename-tiles-{_tag}", f"Tiles rename mid-edit, '{_typed}.md'",
-          steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+          steps=view("tiles") + select_clicked("notes") + [("key", "F2"), ("wait", 0.6),
                  ("type", _typed), ("wait", 0.8)],
           notes=f"RN: the box centred on the notes.md tile, one line ('{_typed}.md', never broken "
                 "inside a word or '.md'), 64px wide for 'hyl.md' and about 8px wider than the text for "
@@ -540,19 +543,19 @@ for _typed, _tag in (("hyl", "typing"), ("hylian-crest", "typed")):
                 "item 57).")
 scene("rename-tiles-typed-zoomed", "Tiles rename mid-edit at 150%",
       settings={"zoomLevel": 150},
-      steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+      steps=view("tiles") + select_clicked("notes") + [("key", "F2"), ("wait", 0.6),
              ("type", "hylian-crest"), ("wait", 0.8)],
       notes="RN: as rename-tiles-typed, scaled: one line, a box about 36px tall, centred on the tile.")
 # TXT-R1: a run of spaces where the first row fills hangs past the box's
 # edge (`<textarea>` `white-space: pre-wrap`); 'from' starts the second row.
 scene("rename-tiles-hanging-spaces", "Tiles rename with spaces at a full row",
-      steps=view("tiles") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+      steps=view("tiles") + select_clicked("notes") + [("key", "F2"), ("wait", 0.6),
              ("type", "summer holiday photos" + " " * 20 + "from the lake"), ("wait", 0.8)],
       notes="TXT-R1: two rows, 'summer holiday photos' (the spaces hang past the right edge, "
             "the row centred by its glyphs) and 'from the lake.md'; no row starts with spaces "
             "and 'photos' is not taken down.")
 scene("rename-list-typed", "List rename mid-edit",
-      steps=view("list") + select_docked("notes") + [("key", "F2"), ("wait", 0.6),
+      steps=view("list") + select_clicked("notes") + [("key", "F2"), ("wait", 0.6),
              ("type", "hylian-crest"), ("wait", 0.8)],
       notes="RN: the one-line box starts where the name did and hugs 'hylian-crest.md'.")
 scene("new-folder-tiles", "Inline new folder, Tiles view",
@@ -614,7 +617,7 @@ scene("context-menu-submenu-flip", "View submenu flipped left and up, 120%",
 # Shift+Tab, WebKit's start point is the clicked node) and
 # after a keyboard pane switch (no row holds focus, so no ring in either pane).
 scene("focus-ring-tab-in", "Focus ring after Tab into the list",
-      steps=select("notes") + [("click_selected", "left"), ("wait", 0.6), ("key", "shift+Tab"),
+      steps=select_clicked("notes") + [("click_selected", "left"), ("wait", 0.6), ("key", "shift+Tab"),
                                ("wait", 0.4), ("key", "Tab"), ("wait", 0.8)],
       notes="PS-47: after a click, Shift+Tab then Tab leaves notes.md selected with NO ring in the WebView "
             "(WebKit starts from the clicked node, so Tab goes on past the list); GPUI matches.")

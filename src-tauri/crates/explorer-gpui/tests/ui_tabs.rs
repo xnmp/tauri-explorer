@@ -2166,3 +2166,35 @@ fn closing_the_overflowing_tab_keeps_the_controls_in_place(cx: &mut TestAppConte
         );
     }
 }
+
+/// PIX-2(g) (`TitleBar.svelte`: `.spacer { flex: 1; min-width: 32px }` in
+/// `.tab-room`): an overflowing strip leaves 32px after its last control,
+/// a free strip to drag the window by, then `.window-controls`'s 4px
+/// margin. The shell
+/// kept the 16px of the `max-width: 500px` query, so at 900px and 140% its
+/// arrow, New tab and search sat ~20px right of the WebView's
+/// (tabs-overflow-fade-end: x764/808/856 against 745/790/834).
+#[gpui_kit::test]
+fn an_overflowing_strip_keeps_the_webviews_32px_drag_room(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 900.);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140.));
+    open_tabs(cx, &fx, 40);
+    let search = find(cx, &fx, "tab-search-button").expect("the search button");
+    let controls = find(cx, &fx, "window-controls").expect("the window controls");
+    let room = f32::from(controls.left() - search.right()) / 1.4;
+    assert!(
+        (room - 36.).abs() <= 1.,
+        "{room} design px between the strip's controls and the window's"
+    );
+    // `@media (max-width: 500px) { .spacer { min-width: 16px } }`, on the
+    // window's width.
+    cx.simulate_window_resize(fx.handle, size(px(480.), px(720.)));
+    settle(cx, &fx);
+    let search = find(cx, &fx, "tab-search-button").expect("the search button");
+    let controls = find(cx, &fx, "window-controls").expect("the window controls");
+    let room = f32::from(controls.left() - search.right()) / 1.4;
+    assert!(
+        (room - 20.).abs() <= 1.,
+        "{room} design px in a 480px window"
+    );
+}

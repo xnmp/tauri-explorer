@@ -64,6 +64,12 @@ def base_settings() -> dict:
     """The user's settings (theme, zoom, premium) plus harness-wide pins."""
     path = USER_CONFIG / "settings.json"
     settings = json.loads(path.read_text()) if path.exists() else {}
+    # The shell keeps these panel widths in settings.json; the WebView keeps
+    # them in its localStorage (`explorer-miller-width`,
+    # `explorer-sidebar-width`), which the cage starts empty. Dropped, both
+    # apps start at the same defaults (PIX-2(v): `millerWidth: 177.2`).
+    for shell_only in ("millerWidth", "sidebarWidth"):
+        settings.pop(shell_only, None)
     settings.update(scene_defs.BASE_OVERRIDES)
     return settings
 

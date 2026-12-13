@@ -55,7 +55,9 @@ used to shrink the report images when present. Linux only.
 1. The user's `~/.config/tauri-explorer/settings.json` (read only), with
    `scenes.BASE_OVERRIDES` and the scene's `settings` on top, is written to a
    fresh private config dir, with copies of the user's `themes/` and `layouts/`.
-   Both shells read that same file. The same three bookmarks are seeded into
+   Both shells read that same file, less the shell's own panel widths
+   (`millerWidth`, `sidebarWidth`: the WebView keeps them in its
+   localStorage, which starts empty, PIX-2(v)). The same three bookmarks are seeded into
    both shells' stores.
 2. A new headless cage starts and `parityctl mode W H` sizes its output, so
    the maximized window is exactly the scene size (1600x1000, or 900x700 for

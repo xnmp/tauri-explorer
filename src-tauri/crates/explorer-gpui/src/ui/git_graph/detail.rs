@@ -798,7 +798,8 @@ impl GitGraphView {
             "D" => rgb(0xef4444).into(),
             "R" | "C" => rgb(0x60a5fa).into(),
             "T" => rgb(0xa78bfa).into(),
-            _ => tk.c(|t| t.accent),
+            // No `.s-U` rule: an untracked letter inherits the row text.
+            _ => tk.c(|t| t.text_primary),
         };
         // `.stage-btn`: 2px around a 12px plus/minus (`stageActionIcon`'s
         // 1.5/16 strokes), tertiary, `--radius-sm`; invisible until its row
@@ -915,7 +916,7 @@ impl GitGraphView {
                                     .w(tk.px(14.))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(status_color)
-                                    .child(file.status.clone()),
+                                    .child(file.status.clone().test_text(file.status.clone())),
                             )
                             .child(
                                 div()

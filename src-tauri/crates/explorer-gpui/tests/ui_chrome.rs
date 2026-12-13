@@ -926,11 +926,9 @@ fn row_of(cx: &mut TestAppContext, fx: &Fixture, name: &str) -> Bounds<Pixels> {
 /// `explorer.svelte.ts`: a folder that just listed selects its first entry
 /// ("1 selected" in the status bar). The keyboard focus ring
 /// (`FileList.svelte`: 2px `--focus-stroke-outer` at `-2px`) is
-/// `:focus-visible`: a fresh window's script-focused first row has it (no
-/// click yet; parity `miller` since the harness held a keyboard, PIX-1213b),
-/// the keyboard moving the cursor keeps it, a pointer press hides it
-/// (`domain::focus_ring`). The selected row's bar is the 3px
-/// `--selection-indicator-width` at the zoom.
+/// `:focus-visible`: a fresh window's row has none, the keyboard moving the
+/// cursor shows it, a pointer press hides it (`domain::focus_ring`). The
+/// selected row's bar is the 3px `--selection-indicator-width` at the zoom.
 #[gpui_kit::test]
 fn the_first_entry_starts_selected_and_the_ring_follows_the_keyboard(cx: &mut TestAppContext) {
     // The user's settings: Folder Peek off, so the bar is the row's edge.
@@ -946,21 +944,17 @@ fn the_first_entry_starts_selected_and_the_ring_follows_the_keyboard(cx: &mut Te
         "{:?}",
         texts_in(cx, &fx, "status-bar")
     );
-    let row = row_of(cx, &fx, "Documents");
-    let ring = find(cx, &fx, "focus-ring").expect("a fresh window's first row has the ring");
-    assert_eq!(
-        ring, row,
-        "the load-time ring covers the first row's outer edge"
-    );
-    let paints = top(
-        cx,
-        &fx,
-        point(f32::from(row.center().x), f32::from(row.top()) + 1.5),
-    );
     assert!(
-        is(paints.first(), c(t.focus_stroke)),
-        "load-time ring on the top edge: {}",
-        describe(&paints)
+        find(cx, &fx, "focus-ring").is_none(),
+        "a fresh window's first row is selected without the ring"
+    );
+    let row = row_of(cx, &fx, "Documents");
+    let y = f32::from(row.center().y);
+    let bar = top(cx, &fx, point(f32::from(row.left()) + 3.5, y));
+    assert!(
+        is(bar.first(), c(t.accent)),
+        "accent bar: {}",
+        describe(&bar)
     );
 
     // The keyboard moves the cursor: the ring, on the new cursor.

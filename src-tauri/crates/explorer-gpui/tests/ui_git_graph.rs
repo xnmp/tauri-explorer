@@ -709,7 +709,10 @@ fn uncommitted_changes_get_their_own_row(cx: &mut TestAppContext) {
         );
     }
     click(cx, &fx, &row("*"));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["CHANGES", "M a.txt"]);
+    assert_eq!(
+        texts_in(cx, &fx, "graph-detail"),
+        ["CHANGES", "M", "M a.txt"]
+    );
 }
 
 /// A long changed-file path stays on one line: the folder part truncates
@@ -753,13 +756,13 @@ fn selecting_a_row_lists_its_changed_files(cx: &mut TestAppContext) {
     let (fx, o) = shown(cx);
     assert!(!exists(cx, &fx, "graph-detail"));
     click(cx, &fx, &row(&o.second));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A b.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A b.txt"]);
     press(cx, &fx, "down");
     assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A a.txt"]);
     press(cx, &fx, "home");
     assert_eq!(selected(cx, &fx).as_deref(), Some(o.feature.as_str()));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A f.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A f.txt"]);
     press(cx, &fx, "escape");
     assert!(
         !exists(cx, &fx, "graph-detail"),
@@ -774,7 +777,7 @@ fn ctrl_up_and_down_follow_the_selected_line(cx: &mut TestAppContext) {
     // The feature line's parent is `init`, past `second` on another line.
     keys(cx, &fx, "ctrl-down");
     assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A a.txt"]);
     keys(cx, &fx, "ctrl-up");
     assert_ne!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
 }
@@ -1219,7 +1222,7 @@ fn the_palette_offers_live_git_targets_only_with_a_graph(cx: &mut TestAppContext
     );
     press(cx, &fx, "enter");
     assert_eq!(selected(cx, &fx).as_deref(), Some(o.init.as_str()));
-    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A a.txt"]);
+    assert_eq!(texts_in(cx, &fx, "graph-detail"), ["A", "A a.txt"]);
 }
 
 #[gpui_kit::test]
@@ -4105,4 +4108,59 @@ fn the_commit_menu_opens_at_the_pointer_while_zoomed(cx: &mut TestAppContext) {
         );
         press(cx, &fx, "escape");
     }
+}
+
+/// PIX-2(d) (`GitGraphColumnMenu.svelte`, `GitGraphCommitMenu.svelte`):
+/// `.commit-menu` and its `.menu-item` buttons set `--font-size-body`
+/// (14px) on a `<button>`'s normal line, so a row is 5px padding round
+/// 14 x 1.21: 26.9px, 37.7 at 140% (parity git-graph-column-menu: Author
+/// y40, Date 78). The shell drew 12px text on the page's 1.5 line (28px
+/// rows, 39 at 140%), and its menu came out 54px narrower.
+#[gpui_kit::test]
+fn the_column_menu_takes_the_webviews_14px_type(cx: &mut TestAppContext) {
+    let (fx, _) = shown(cx);
+    for zoom in [100u32, 140] {
+        set_zoom(cx, &fx, zoom);
+        right_click(cx, &fx, "graph-header");
+        let z = zoom as f32 / 100.;
+        let rows: Vec<_> = ["graph-col-author", "graph-col-date", "graph-col-commit"]
+            .iter()
+            .map(|id| bounds_of(cx, &fx, id))
+            .collect();
+        for r in &rows {
+            let h = f32::from(r.size.height) / z;
+            assert!((h - 26.94).abs() <= 0.6, "{zoom}%: row {h} design px");
+        }
+        let pitch = f32::from(rows[2].top() - rows[0].top()) / 2. / z;
+        assert!((pitch - 26.94).abs() <= 0.6, "{zoom}%: pitch {pitch}");
+        // "Mute base-update merges" at 14px, its check gutter and padding:
+        // the menu is wider than its 232px floor.
+        let menu = bounds_of(cx, &fx, "graph-column-menu");
+        let w = f32::from(menu.size.width) / z;
+        assert!(w > 232. + 20., "{zoom}%: menu {w} design px wide");
+        press(cx, &fx, "escape");
+    }
+}
+
+/// PIX-2(e) (`GitGraphCommitDetail.svelte`): `.file-status` colours only
+/// A, M, D, R/C and T (`.s-A` ...); an untracked file's `U` has no rule and
+/// inherits the row's text colour (`.detail-file { color: inherit }`), the
+/// primary text (parity git-graph-uncommitted: #53676d in selenized-light,
+/// where the shell drew it in the accent).
+#[gpui_kit::test]
+fn an_untracked_files_status_letter_takes_the_rows_text_colour(cx: &mut TestAppContext) {
+    let (fx, _) = commit_panel(cx);
+    let want = ElementId::from(SharedString::from("graph-file-new.txt"));
+    let colour = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.path().contains(&want) && t.text() == "U")
+                .map(|t| t.color())
+        })
+        .unwrap()
+        .expect("the U letter");
+    use explorer_gpui::ui::theme::Tokens;
+    let primary = cx.read(|cx| Tokens::get(cx).c(|t| t.text_primary));
+    assert_eq!(colour, primary);
 }

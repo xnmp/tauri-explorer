@@ -1381,13 +1381,52 @@ pub struct Availability {
     pub has_workspaces: bool,
     /// Quick Open's recent list has entries (`recentFilesStore.count > 0`).
     pub has_recent: bool,
+    /// The window is a file picker (`FilePicker.svelte`), which mounts no
+    /// command registry: only its own keys and the list's run
+    /// ([`runs_in_picker`]).
+    pub picking: bool,
+}
+
+/// The commands a file picker window runs: the keys `FilePicker.svelte`,
+/// `PickerPane.svelte` and its `FileList`/`NavigationBar` handle
+/// (navigation, opening, selection, views and sorts, the address bar, the
+/// filter and Quick Open). Nothing that changes files, settings, tabs or
+/// windows.
+pub fn runs_in_picker(id: CommandId) -> bool {
+    use CommandId::*;
+    matches!(
+        id,
+        GoBack
+            | GoForward
+            | GoUp
+            | GoHome
+            | Refresh
+            | FocusAddressBar
+            | OpenSelected
+            | SelectAll
+            | ClearSelection
+            | ViewDetails
+            | ViewList
+            | ViewTiles
+            | SortByName
+            | SortByModified
+            | SortBySize
+            | SortByType
+            | SortByLength
+            | PeekFolder
+            | CollapseAllPeeks
+            | QuickOpen
+            | FilterCurrentDir
+    )
 }
 
 /// Whether `id` is offered right now. Graph commands need the graph; the
 /// file list's Refresh gives F5 to the graph while it is shown; the graph
 /// toggle needs its feature flag (`when: settingsStore.enableGitGraph`).
 pub fn available(id: CommandId, ctx: Availability) -> bool {
-    if is_git_graph_scoped(id) {
+    if ctx.picking && !runs_in_picker(id) {
+        false
+    } else if is_git_graph_scoped(id) {
         ctx.graph_active
     } else if matches!(
         id,
@@ -2415,5 +2454,57 @@ mod tests {
             score_command("copy", "edit", "ctrl+c", &["duplicate"], "duplicate", 0.0),
             25 + 8
         );
+    }
+
+    #[test]
+    fn a_picker_window_runs_only_navigation_selection_and_view_commands() {
+        let picking = Availability {
+            picking: true,
+            has_selection: true,
+            can_go_up: true,
+            ..Default::default()
+        };
+        for id in [
+            CommandId::GoUp,
+            CommandId::OpenSelected,
+            CommandId::ViewTiles,
+            CommandId::QuickOpen,
+            CommandId::FilterCurrentDir,
+            CommandId::FocusAddressBar,
+        ] {
+            assert!(available(id, picking), "{id:?} runs in a picker");
+        }
+        for id in [
+            CommandId::Delete,
+            CommandId::Rename,
+            CommandId::NewFolder,
+            CommandId::Paste,
+            CommandId::NewTab,
+            CommandId::NewWindow,
+            CommandId::CommandPalette,
+            CommandId::OpenSettings,
+            CommandId::ToggleSidebar,
+            CommandId::ToggleHidden,
+        ] {
+            assert!(!available(id, picking), "{id:?} does not run in a picker");
+            assert!(
+                available(
+                    id,
+                    Availability {
+                        picking: false,
+                        ..picking
+                    }
+                ),
+                "{id:?} runs outside a picker"
+            );
+        }
+        // Its own availability still applies inside the picker.
+        assert!(!available(
+            CommandId::GoUp,
+            Availability {
+                can_go_up: false,
+                ..picking
+            }
+        ));
     }
 }

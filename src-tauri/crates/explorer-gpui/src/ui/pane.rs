@@ -320,6 +320,9 @@ pub enum PaneEvent {
     CloseDiff,
     /// The SCM panel re-read repository `root`.
     ScmLoaded(String),
+    /// A file picker's file was opened (double click, Enter, Quick Open):
+    /// the picker answers or takes its name instead of launching it.
+    Choose(String),
 }
 
 pub use crate::domain::toast::ToastKind;
@@ -1346,6 +1349,9 @@ impl PaneView {
     }
 
     pub fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.state.picking().is_some() {
+            return cx.emit(PaneEvent::Choose(path));
+        }
         AppState::update_history(
             cx,
             [
@@ -1470,7 +1476,11 @@ impl PaneView {
             self.plugin_widths.clear();
         }
         self.state.set_view(view);
-        AppState::update_settings(cx, |s| s.set_view_mode(view));
+        // A picker's view is its own (`FilePicker.svelte` sets the
+        // ephemeral explorer's view only).
+        if self.state.picking().is_none() {
+            AppState::update_settings(cx, |s| s.set_view_mode(view));
+        }
         self.sync_peek(cx);
         self.reveal_cursor();
     }
@@ -3272,6 +3282,10 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A file picker's list has no file menu (`disableContextMenu`).
+        if self.state.picking().is_some() {
+            return;
+        }
         let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
         let target = self.focus.clone();
         let ring = from_keyboard || FocusRing::shown(self.client, cx);

@@ -54,6 +54,7 @@ use crate::ui::theme_picker::Kind as ThemePickerKind;
 
 mod ai_filter;
 mod caret_picker;
+mod file_picker;
 mod history_menu;
 mod notices;
 mod tabs;
@@ -209,8 +210,12 @@ struct SplitOwner {
     epoch: u64,
 }
 
+pub use file_picker::Answer as PickerAnswer;
+
 pub struct WorkspaceView {
     model: Workspace,
+    /// Set when the window is a file picker (`ui::open_file_picker`).
+    file_picker: Option<file_picker::FilePicker>,
     /// Bumped when the window loses focus, dropping any split divider drag
     /// (`PaneSplit.svelte` cancels on `blur`).
     split_epoch: u64,
@@ -301,7 +306,19 @@ pub struct WorkspaceView {
 
 impl WorkspaceView {
     pub fn new(start: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::build(start, None, None, None, window, cx)
+        Self::build(start, None, None, None, None, window, cx)
+    }
+
+    /// A file picker window for `request`, starting in `start`, that
+    /// answers on `answer` (`ui::open_file_picker`).
+    pub fn file_picker_window(
+        start: String,
+        request: crate::domain::file_picker::PickerRequest,
+        answer: futures::channel::oneshot::Sender<PickerAnswer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::build(start, None, None, None, Some((request, answer)), window, cx)
     }
 
     fn build(
@@ -309,6 +326,10 @@ impl WorkspaceView {
         view_mode: Option<crate::domain::navigation::ViewMode>,
         restore_window: Option<SavedWindow>,
         tab_seed: Option<(SavedTab, Vec<ExpandedPaths>)>,
+        picker: Option<(
+            crate::domain::file_picker::PickerRequest,
+            futures::channel::oneshot::Sender<PickerAnswer>,
+        )>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -426,6 +447,7 @@ impl WorkspaceView {
         theme::apply_settings(&applied, window, cx);
         let mut view = Self {
             model: Workspace::new(1),
+            file_picker: None,
             panes: HashMap::new(),
             _pane_subs: HashMap::new(),
             next_pane: 2,
@@ -472,10 +494,15 @@ impl WorkspaceView {
             _retire_on_close: retire_on_close,
             backdrop: cx.new(|cx| crate::ui::backdrop::BackdropView::new(window, cx)),
         };
-        view.load_crash_notice(cx);
-        // An unreadable gpui-state.json was kept aside at start (W-R1).
-        if let Some(notice) = cx.global_mut::<AppState>().store_notice.take() {
-            view.show_toast(crate::domain::toast::ToastKind::Error, notice, cx);
+        if let Some((request, answer)) = picker {
+            let prefs = AppState::get(cx).store.file_picker;
+            view.start_picker(request, prefs, answer, window, cx);
+        } else {
+            view.load_crash_notice(cx);
+            // An unreadable gpui-state.json was kept aside at start (W-R1).
+            if let Some(notice) = cx.global_mut::<AppState>().store_notice.take() {
+                view.show_toast(crate::domain::toast::ToastKind::Error, notice, cx);
+            }
         }
         if let Some(saved) = restore_window {
             view.next_pane = 1;
@@ -502,6 +529,9 @@ impl WorkspaceView {
             if let Some(mode) = view_mode {
                 state.view = mode;
             }
+            if let Some(p) = &view.file_picker {
+                state = file_picker::picker_pane(state, &p.request, p.prefs);
+            }
             view.insert_pane(1, state, true, window, cx);
         }
         view.focus_active(window, cx);
@@ -520,6 +550,7 @@ impl WorkspaceView {
             request.view,
             request.restore_window,
             request.tab_seed,
+            None,
             window,
             cx,
         );
@@ -809,6 +840,10 @@ impl WorkspaceView {
     }
 
     fn persist_session(&self, cx: &mut App) {
+        // A picker is no part of the session.
+        if self.file_picker.is_some() {
+            return;
+        }
         let snapshot = self.capture_window(cx);
         AppState::record_window_session(self.client, snapshot, cx);
     }
@@ -1125,10 +1160,12 @@ impl WorkspaceView {
             }
         }
         let path = pane.read(cx).state.path().to_string();
-        window.set_window_title(&wire::display(&paths::window_title(
-            &path,
-            Some(&AppState::get(cx).home),
-        )));
+        if self.file_picker.is_none() {
+            window.set_window_title(&wire::display(&paths::window_title(
+                &path,
+                Some(&AppState::get(cx).home),
+            )));
+        }
     }
 
     fn on_pane_event(
@@ -1152,6 +1189,7 @@ impl WorkspaceView {
             // A pane's first folder is a visit too: the WebView's
             // `navigateTo` records the startup load and every new tab's.
             PaneEvent::Visited(path) => record_visit(path, cx),
+            PaneEvent::Choose(path) => self.picker_choose(path.clone(), window, cx),
             PaneEvent::Navigated(path) => {
                 let in_bin = crate::model::trash::is_location(path);
                 if self.model.active_pane() == id {
@@ -1160,7 +1198,9 @@ impl WorkspaceView {
                     } else {
                         wire::display(&paths::window_title(path, Some(&AppState::get(cx).home)))
                     };
-                    window.set_window_title(&title);
+                    if self.file_picker.is_none() {
+                        window.set_window_title(&title);
+                    }
                     self.close_filter(cx);
                 }
                 self.persist_session(cx);
@@ -1816,7 +1856,7 @@ impl WorkspaceView {
             InstallPlugin => {
                 self.open_overlay(OverlayKind::Plugins, window, cx);
                 if let Some((Overlay::Plugins(v), _)) = &self.overlay {
-                    v.update(cx, |v, cx| v.install(cx));
+                    v.update(cx, |v, cx| v.install(window, cx));
                 }
             }
             ShortcutCheatsheet => self.open_overlay(OverlayKind::Cheatsheet, window, cx),
@@ -2147,7 +2187,8 @@ impl WorkspaceView {
         Availability {
             graph_active: pane.graph().is_some(),
             git_graph_enabled: AppState::get(cx).settings.enable_git_graph,
-            address_bar_hidden: !AppState::get(cx).settings.show_address_bar,
+            address_bar_hidden: !AppState::get(cx).settings.show_address_bar
+                && self.file_picker.is_none(),
             peek_enabled: pane.state.capability()
                 != crate::domain::folder_peek::PeekCapability::None,
             peek_target: pane.state.peek_command_target().is_some(),
@@ -2167,6 +2208,7 @@ impl WorkspaceView {
             bookmarked: AppState::get(cx).store.is_bookmarked(pane.state.path()),
             has_workspaces: !AppState::get(cx).store.workspaces.is_empty(),
             has_recent: !AppState::get(cx).store.recent.is_empty(),
+            picking: self.file_picker.is_some(),
         }
     }
 
@@ -4040,7 +4082,15 @@ impl Render for WorkspaceView {
         let tk = Tokens::in_window(window, cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);
-        let settings = AppState::get(cx).settings.clone();
+        let mut settings = AppState::get(cx).settings.clone();
+        // A picker has its own sidebar switch, always its address bar, and
+        // no status bar or preview (`FilePicker.svelte`).
+        if let Some(prefs) = self.picker_prefs() {
+            settings.show_sidebar = prefs.show_sidebar;
+            settings.show_address_bar = true;
+            settings.show_status_bar = false;
+            settings.show_preview_pane = false;
+        }
         if !settings.show_preview_pane {
             // A hidden preview does not render: drop the pictures it let go.
             self.preview.update(cx, |p, cx| p.evict_images(window, cx));
@@ -4128,7 +4178,11 @@ impl Render for WorkspaceView {
         let status = settings
             .show_status_bar
             .then(|| self.render_status(&tk, &lt, window, cx));
-        let tabs = self.render_title_bar(&tk, window, cx);
+        let tabs = match self.render_picker_header(&tk, window, cx) {
+            Some(header) => Some(header),
+            None => self.render_title_bar(&tk, window, cx),
+        };
+        let picker_footer = self.render_picker_footer(&tk, window, cx);
         let picker = self.picker.as_ref().map(|(p, _)| p.clone());
         let theme_picker = self.theme_picker.as_ref().map(|(p, _)| p.clone());
         let option_picker = self.option_picker.as_ref().map(|(p, _)| p.clone());
@@ -4246,6 +4300,13 @@ impl Render for WorkspaceView {
             // palette's command history records where a command runs
             // ([`Run::taken`]), for the origins that count.
             .capture_action(cx.listener(|this, a: &Run, window, cx| {
+                // A picker's Escape (the list's ClearSelection) closes its
+                // filter, else cancels (`FilePicker.svelte`'s keydown).
+                if a.0 == CommandId::ClearSelection && this.file_picker.is_some() {
+                    cx.stop_propagation();
+                    this.picker_escape(window, cx);
+                    return;
+                }
                 if !this.admits(a.0, cx) {
                     cx.stop_propagation();
                     return;
@@ -4268,6 +4329,16 @@ impl Render for WorkspaceView {
                 }
             }))
             .on_action(cx.listener(|this, a: &TabAction, w, cx| this.run_tab(a.clone(), w, cx)))
+            // A picker's Escape where no binding took it (the sidebar, a
+            // header button, the name field).
+            .when(self.file_picker.is_some(), |d| {
+                d.on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                    if e.keystroke.key == "escape" && !this.modal_open(cx) {
+                        cx.stop_propagation();
+                        this.picker_escape(w, cx);
+                    }
+                }))
+            })
             .on_action(
                 cx.listener(|this, a: &ShowToast, _, cx| this.show_toast(a.0, a.1.clone(), cx)),
             )
@@ -4319,6 +4390,7 @@ impl Render for WorkspaceView {
                             .child(div().flex().flex_col().flex_1().min_w_0().child(body)),
                     ),
             )
+            .children(picker_footer)
             .children(status)
             .children(fullscreen.map(|p| {
                 // The overlay owns the pointer: a press must never fall

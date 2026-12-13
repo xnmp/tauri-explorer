@@ -110,6 +110,10 @@ pub struct Store {
     /// split tab saves one; "Workspaces: Open..." restores it.
     #[serde(default, deserialize_with = "lenient_workspaces")]
     pub workspaces: Vec<crate::domain::window_session::SavedWorkspace>,
+    /// The file picker's sidebar and Miller switches
+    /// (`explorer-file-picker-prefs`, a `localStorage` key in the WebView,
+    /// so per shell), lenient field by field.
+    pub file_picker: crate::domain::file_picker::PickerPrefs,
     /// Top-level fields this build does not know (a newer build's), kept
     /// so a save here does not drop them.
     #[serde(flatten)]

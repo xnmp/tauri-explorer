@@ -14,7 +14,7 @@ use explorer_gpui::ui::app_state::AppState;
 use explorer_gpui::ui::plugins_dialog::{PluginsView, EMPTY, WEB_ONLY};
 use explorer_gpui::ui::workspace::Overlay;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext};
+use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
 fn package(id: &str, name: &str, version: &str, enabled: bool) -> Package {
     Package {
@@ -211,11 +211,33 @@ fn install_plugin_picks_a_package_file_and_lists_it(cx: &mut TestAppContext) {
         explorer_gpui::domain::wire::to_wire(&file),
         package("demo.pkg", "Demo Package", "2.0.0", true),
     ));
+    let before = cx.windows();
     fx.palette(cx, "Install Plugin");
     fx.keys(cx, "enter");
-    assert!(cx.did_prompt_for_paths(), "the picker opened");
-    let picked = file.clone();
-    cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
+    // The app's own picker (`pick_file`), over package files only.
+    let picker = *cx
+        .windows()
+        .iter()
+        .find(|w| !before.contains(w))
+        .expect("the picker opened");
+    let ws = cx
+        .update(|cx| explorer_gpui::ui::workspace_of(picker, cx))
+        .unwrap();
+    common::settle(cx, picker, 3);
+    let listed = ws.read_with(cx, |ws, cx| {
+        let state = &ws.active_pane().read(cx).state;
+        (0..state.len())
+            .map(|i| state.path_at(i))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        listed,
+        [fx.path("demo.teplugin")],
+        "notes.md is not a package"
+    );
+    let row = format!("entry-{}", fx.path("demo.teplugin"));
+    cx.update_window(picker, |_, w, cx| w.double_click(row, cx))
+        .unwrap();
     fx.settle(cx);
     assert!(fx
         .texts_in(cx, "plugins-dialog")

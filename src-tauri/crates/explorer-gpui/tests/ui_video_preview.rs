@@ -22,7 +22,6 @@ use std::time::Duration;
 
 use explorer_gpui::domain::commands::CommandId;
 use explorer_gpui::domain::video_player::{Probe, VideoStream};
-use explorer_gpui::model::save_dialog::{PortalAnswer, SaveDialog, SavePortal, SaveRequest};
 use explorer_gpui::model::video::testing::{FakeDecoder, FakeMedia, FakeSink, ManualClock};
 use explorer_gpui::model::video::ProbeError;
 use explorer_gpui::model::watch::ManualWatcher;
@@ -1069,10 +1068,13 @@ fn unplayable_videos_explain_and_offer_download_and_open(cx: &mut TestAppContext
         [fx.root.join("broken.webm")],
         "opened externally"
     );
-    // A copy that cannot be written says so; the next attempt clears it.
-    click(cx, &fx, "video-download");
-    let nowhere = fx.root.join("missing-folder").join("copy.webm");
-    cx.simulate_new_path_selection(move |_| Some(nowhere));
+    // A copy that cannot be written (its folder vanished while the picker
+    // was open) says so; the next attempt clears it.
+    fs::create_dir(fx.root.join("zz-vanishing")).unwrap();
+    let picker = download(cx, &fx);
+    picker_open(cx, picker, &fx.root.join("zz-vanishing"));
+    fs::remove_dir(fx.root.join("zz-vanishing")).unwrap();
+    picker_click(cx, picker, "picker-confirm");
     for _ in 0..200 {
         settle(cx, &fx);
         if video(cx, &fx, |v| v.save_error().is_some()) {
@@ -1083,11 +1085,12 @@ fn unplayable_videos_explain_and_offer_download_and_open(cx: &mut TestAppContext
     let error = video(cx, &fx, |v| v.save_error().map(String::from)).unwrap();
     assert!(error.starts_with("Cannot save copy: "), "{error}");
     assert!(exists(cx, &fx, "video-save-error"));
-    // Download: the save dialog, then a copy.
-    click(cx, &fx, "video-download");
-    let target = fx.root.join("saved-copy.webm");
-    let chosen = target.clone();
-    cx.simulate_new_path_selection(move |_| Some(chosen));
+    // Download: the picker, then a copy.
+    fs::create_dir(fx.root.join("zz-copies")).unwrap();
+    let picker = download(cx, &fx);
+    picker_open(cx, picker, &fx.root.join("zz-copies"));
+    picker_click(cx, picker, "picker-confirm");
+    let target = fx.root.join("zz-copies").join("broken.webm");
     for _ in 0..200 {
         settle(cx, &fx);
         if target.exists() {
@@ -1107,93 +1110,67 @@ fn unplayable_videos_explain_and_offer_download_and_open(cx: &mut TestAppContext
     assert!(exists(cx, &fx, "video-open"));
 }
 
-/// A titled save dialog that answers from a queue, recording what it was
-/// asked.
-#[derive(Default)]
-struct FakePortal {
-    answers: Mutex<std::collections::VecDeque<anyhow::Result<PortalAnswer>>>,
-    asked: Mutex<Vec<SaveRequest>>,
+/// Clicks Download and returns the save picker it opens.
+fn download(cx: &mut TestAppContext, fx: &Fixture) -> AnyWindowHandle {
+    let before = cx.windows();
+    click(cx, fx, "video-download");
+    let picker = *cx
+        .windows()
+        .iter()
+        .find(|w| !before.contains(w))
+        .expect("Download opens the save picker");
+    picker_settle(cx, picker);
+    picker
 }
 
-impl SavePortal for FakePortal {
-    fn ask(
-        &self,
-        request: &SaveRequest,
-        _: &gpui_kit::Window,
-    ) -> futures::future::LocalBoxFuture<'static, anyhow::Result<PortalAnswer>> {
-        self.asked.lock().unwrap().push(request.clone());
-        let answer = self.answers.lock().unwrap().pop_front().expect("an answer");
-        Box::pin(async move { answer })
+fn picker_settle(cx: &mut TestAppContext, picker: AnyWindowHandle) {
+    for _ in 0..3 {
+        cx.run_until_parked();
+        let _ = cx.update_window(picker, |_, w, cx| w.render_frame(cx));
     }
 }
 
-/// PV-b-R3: the titled dialog asks "Save a copy of video"; dismissing it
-/// cancels, a failure of the dialog itself (the portal's "other"
-/// response, no portal) falls back to GPUI's prompt, and a chosen
-/// `file://` location is saved to.
+fn picker_click(cx: &mut TestAppContext, picker: AnyWindowHandle, id: &'static str) {
+    cx.update_window(picker, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    picker_settle(cx, picker);
+}
+
+/// Opens folder `dir` from the picker's list.
+fn picker_open(cx: &mut TestAppContext, picker: AnyWindowHandle, dir: &Path) {
+    let row = format!("entry-{}", explorer_gpui::domain::wire::to_wire(dir));
+    cx.update_window(picker, |_, w, cx| w.double_click(row, cx))
+        .unwrap();
+    picker_settle(cx, picker);
+}
+
+/// PV-b-R3: Download's picker is titled "Save a copy of video" on every
+/// platform (`pick_file({ mode: "save", title, filename })`), opens in the
+/// video's folder with its name, and Cancel saves nothing.
 #[gpui_kit::test]
-fn the_titled_save_dialog_cancels_falls_back_and_saves(cx: &mut TestAppContext) {
+fn download_asks_where_with_the_titled_picker_and_cancel_saves_nothing(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     open(cx, &fx, "br");
-    let portal = Arc::new(FakePortal::default());
-    cx.update(|cx| {
-        cx.global_mut::<AppState>().save_dialog = SaveDialog::Titled(portal.clone());
-    });
-    let answer = |a: anyhow::Result<PortalAnswer>| portal.answers.lock().unwrap().push_back(a);
-    let saved = |cx: &mut TestAppContext, target: &Path| {
-        for _ in 0..200 {
-            settle(cx, &fx);
-            if target.exists() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        false
-    };
-
-    answer(Ok(PortalAnswer::Cancelled));
-    click(cx, &fx, "video-download");
-    settle(cx, &fx);
-    assert!(
-        !cx.did_prompt_for_new_path(),
-        "dismissed: nothing else asks"
+    let picker = download(cx, &fx);
+    assert_eq!(
+        gpui_kit::VisualTestContext::from_window(picker, cx).window_title(),
+        Some("Save a copy of video".into())
     );
+    let ws = cx.update(|cx| ui::workspace_of(picker, cx)).unwrap();
+    let (folder, name) = ws.read_with(cx, |ws, cx| {
+        (
+            ws.active_pane().read(cx).state.path().to_string(),
+            ws.picker_name(cx),
+        )
+    });
+    assert_eq!(folder, explorer_gpui::domain::wire::to_wire(&fx.root));
+    assert_eq!(name.as_deref(), Some("broken.webm"));
+    let before: Vec<_> = fs::read_dir(&fx.root).unwrap().collect();
+    picker_click(cx, picker, "picker-cancel");
+    settle(cx, &fx);
+    assert!(!cx.windows().contains(&picker));
+    assert_eq!(fs::read_dir(&fx.root).unwrap().count(), before.len());
     assert_eq!(video(cx, &fx, |v| v.save_error().map(String::from)), None);
-    {
-        let asked = portal.asked.lock().unwrap();
-        assert_eq!(asked.len(), 1);
-        assert_eq!(asked[0].title, "Save a copy of video");
-        assert_eq!(asked[0].name, "broken.webm");
-        assert_eq!(asked[0].directory, fx.root);
-    }
-
-    answer(Err(anyhow::anyhow!("the portal answered: other")));
-    click(cx, &fx, "video-download");
-    settle(cx, &fx);
-    assert!(cx.did_prompt_for_new_path(), "a failed dialog falls back");
-    let fallback = fx.root.join("fallback-copy.webm");
-    let chosen = fallback.clone();
-    cx.simulate_new_path_selection(move |_| Some(chosen));
-    assert!(saved(cx, &fallback), "saved where GPUI's prompt chose");
-    assert_eq!(fs::read(&fallback).unwrap(), CLIP);
-
-    let target = fx.root.join("titled copy.webm");
-    answer(Ok(PortalAnswer::Chosen(
-        url::Url::from_file_path(&target).unwrap().to_string(),
-    )));
-    click(cx, &fx, "video-download");
-    assert!(saved(cx, &target), "saved where the portal chose");
-    assert_eq!(fs::read(&target).unwrap(), CLIP);
-    assert!(!cx.did_prompt_for_new_path());
-
-    answer(Ok(PortalAnswer::Chosen(
-        "https://example.invalid/x.webm".into(),
-    )));
-    click(cx, &fx, "video-download");
-    settle(cx, &fx);
-    let error = video(cx, &fx, |v| v.save_error().map(String::from)).unwrap();
-    assert!(error.contains("not a local file"), "{error}");
-    assert_eq!(portal.asked.lock().unwrap().len(), 4);
 }
 
 /// PV-b-P1: an unsupported video keeps the stage's full height above the

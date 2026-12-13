@@ -204,6 +204,10 @@ pub struct PaneState {
     /// are shown (ghosted) anyway.
     manual_hidden: Arc<ManualHidden>,
     show_manually_hidden: bool,
+    /// A file picker's request: the listing shows only what it can choose
+    /// or navigate (`setEntryFilter(pickerEntryFilter)`, #2087), whatever
+    /// the folder, under the Ctrl+F filter.
+    picking: Option<Arc<crate::domain::file_picker::PickerRequest>>,
     /// The shown order with this folder's manually hidden entries left
     /// out; `None` when none is hidden here.
     shown: Option<Vec<u32>>,
@@ -265,6 +269,7 @@ impl PaneState {
             meta_order: None,
             manual_hidden: Arc::default(),
             show_manually_hidden: false,
+            picking: None,
             shown: None,
             show_hidden: false,
             filter: String::new(),
@@ -643,6 +648,21 @@ impl PaneState {
                         .collect(),
                 );
             }
+            if let Some(request) = &self.picking {
+                let base = self.shown.as_deref().unwrap_or(order);
+                self.shown = Some(
+                    base.iter()
+                        .copied()
+                        .filter(|&i| {
+                            let row = arena.row_unchecked(i);
+                            request.lists(
+                                &crate::domain::wire::display(&row.name_wire()),
+                                row.is_dir(),
+                            )
+                        })
+                        .collect(),
+                );
+            }
             if let Some(names) = self.ai.names() {
                 let base = self.shown.as_deref().unwrap_or(order);
                 self.shown = Some(
@@ -862,6 +882,18 @@ impl PaneState {
             }
         }
         self.selection = sel;
+    }
+
+    /// Lists only what file picker `request` can choose or navigate.
+    pub fn set_picking(&mut self, request: crate::domain::file_picker::PickerRequest) {
+        self.picking = Some(Arc::new(request));
+        self.rebuild_positions();
+        self.rebuild_tree();
+    }
+
+    /// The file picker request this pane lists for, if any.
+    pub fn picking(&self) -> Option<&crate::domain::file_picker::PickerRequest> {
+        self.picking.as_deref()
     }
 
     /// Whether `name` in `folder` is manually hidden (shown ghosted).

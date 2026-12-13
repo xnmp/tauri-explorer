@@ -1098,6 +1098,42 @@ fn preview_font_size_is_a_slider(cx: &mut TestAppContext) {
     assert_eq!(settings_file(&fx)["previewFontSize"], Value::from(8.0));
 }
 
+/// PIX-2(q), settings-slider of parity run 2026-12-13-143452: WebKit's
+/// track spans the whole 140px range (x984-1180 at 140%, flush with the
+/// toggles' right edge), not the 120px a thumb's width short of it; at 12px
+/// on 8-24 the accent fill runs from its left end to the thumb's centre
+/// (x1040: 10px + a quarter of the 120px travel).
+#[gpui_kit::test]
+fn the_slider_track_spans_the_whole_range(cx: &mut TestAppContext) {
+    use common::paint::{painted_quads, same};
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::OpenSettings);
+    type_text(cx, &fx, "preview font");
+    let range = bounds(cx, &fx, "setting-slider-preview-font-size").expect("a slider");
+    let t = cx.read(|cx| Tokens::get(cx).t);
+    let p = explorer_gpui::ui::slider::paint(&t);
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let painted = |c: explorer_gpui::domain::theme::Rgba| {
+        let c = explorer_gpui::ui::theme::hsla(c);
+        quads
+            .iter()
+            .filter(|q| q.background.as_solid().is_some_and(|b| same(b, c)))
+            .map(|q| (q.bounds.origin.x.0 / scale, q.bounds.size.width.0 / scale))
+            .find(|(x, _)| (*x - f32::from(range.left())).abs() < 1.)
+            .unwrap_or_else(|| panic!("{c:?} painted at the range's left {range:?}"))
+    };
+    let (_, rail) = painted(p.track);
+    assert!(
+        (rail - 140.).abs() < 0.5,
+        "the track is the range's 140px: {rail}"
+    );
+    let (_, fill) = painted(p.fill);
+    assert!(
+        (fill - (10. + 0.25 * 120.)).abs() < 0.5,
+        "the fill ends under the thumb's centre: {fill}"
+    );
+}
+
 /// KIT-8: the range takes WebKit's keys once a press has focused it
 /// (`RangeInputType::handleKeydownEvent`): arrows a step, Page Up/Down a
 /// tenth of the range on the step, Home/End the ends, each written to

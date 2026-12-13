@@ -10,7 +10,7 @@ use explorer_gpui::domain::text_connections as tc;
 use explorer_gpui::ui::ai::language_models::{Field, LanguageModelsView};
 use explorer_gpui::ui::workspace::Overlay;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, Pixels, TestAppContext, VisualTestContext};
 
 fn settings(cx: &mut TestAppContext) -> (Fixture, Entity<LanguageModelsView>) {
     let fx = fixture(cx, Scripted::available(), &["a.txt"], &[], |_| {});
@@ -303,4 +303,78 @@ fn the_form_fits_a_narrow_window(cx: &mut TestAppContext) {
     ] {
         assert!(right(cx, id) <= gpui_kit::px(320.), "{id} fits");
     }
+}
+
+/// `TextProfileEditor.svelte`'s "Connection details" `fieldset`
+/// (`settings-form.css`): Name, Protocol, Model ID, then Timeout last, in
+/// a 1px divider card whose uppercase legend is notched into the top
+/// border 10px in, so the border shows beside the legend and not behind
+/// it; the fields span the card less its 16px padding.
+#[gpui_kit::test]
+fn the_connection_details_sit_in_a_legended_group(cx: &mut TestAppContext) {
+    use common::layout::{self, Axis, Rect, Role};
+    use common::paint::{painted_quads, same, top_paint, Paint};
+    use gpui_kit::{point, px, AppContext as _};
+    let (fx, _lm) = settings(cx);
+    click(cx, &fx, "lm-add");
+    let bounds =
+        |cx: &mut TestAppContext, id: &'static str| fx.with_window(cx, |w, _| w.find(id).bounds());
+    let group = bounds(cx, "lm-connection");
+    let legend = bounds(cx, "lm-connection-legend");
+    assert!(fx
+        .texts_in(cx, "lm-connection-legend")
+        .contains(&"CONNECTION DETAILS".to_string()));
+    let rows: Vec<_> = ["lm-name", "lm-protocol", "lm-model", "lm-timeout"]
+        .into_iter()
+        .map(|id| (id, bounds(cx, id)))
+        .collect();
+    for pair in rows.windows(2) {
+        assert!(
+            pair[0].1.top() < pair[1].1.top(),
+            "{} above {}",
+            pair[0].0,
+            pair[1].0
+        );
+    }
+    for (id, b) in &rows {
+        assert!(
+            (b.left() - group.left() - px(17.)).abs() < px(1.)
+                && (group.right() - b.right() - px(17.)).abs() < px(1.),
+            "{id} spans the group less 1px border and 16px padding: {b:?} in {group:?}"
+        );
+    }
+    assert_eq!(legend.left() - group.left(), px(10.), "{legend:?}");
+
+    // The border runs through the legend's middle: drawn right of the
+    // legend, hidden behind it.
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let divider = explorer_gpui::ui::theme::hsla(t.divider);
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let y = f32::from(legend.center().y);
+    let divider_at = |x: Pixels| {
+        matches!(top_paint(&quads, scale, point(f32::from(x), y)),
+            Some(Paint::Solid(c)) if same(c, divider))
+    };
+    assert!(
+        divider_at(legend.right() + px(20.)),
+        "the top border beside the legend"
+    );
+    assert!(
+        !divider_at(legend.left() + px(3.)),
+        "no border behind the legend"
+    );
+
+    let surface = cx
+        .update_window(fx.handle, |_, w, _| {
+            layout::collect(
+                w,
+                "lm-connection",
+                &["lm-connection"],
+                Rect::of(group),
+                Axis::Y,
+                |id| (id.starts_with("lm-") && id != "lm-connection").then_some(Role::Item),
+            )
+        })
+        .unwrap();
+    layout::assert_clean(&surface, "connection details");
 }

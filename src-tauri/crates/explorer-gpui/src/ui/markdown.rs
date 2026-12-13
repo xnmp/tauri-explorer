@@ -530,16 +530,21 @@ const LIST_INDENT: f32 = 22.0;
 /// a #ece3cc page, border #d5cdb8; a #0072d4 accent).
 const TASK_BOX_OPACITY: f32 = 0.5;
 
-/// The (fill, border) a task checkbox is drawn in before its half opacity: a
-/// checked box is the accent lightened by 21% (the engine's disabled accent),
-/// an unchecked one white with a grey 40% border.
+/// The (fill, border) a task checkbox is drawn in before its half opacity.
+/// Light: a checked box is the accent lightened by 21% (the engine's
+/// disabled accent), an unchecked one white with a grey 40% border. A dark
+/// colour scheme (`color-scheme: dark`, as the dark themes declare) draws
+/// the engine's dark native control; with no capture of it, the theme's own
+/// equivalents stand in (the accent; the control fill and stroke).
 pub fn task_box_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
-    let white = Rgba::hex(0xffffff);
-    if checked {
-        let fill = t.accent.mix(white, 79.);
-        (fill, fill)
-    } else {
-        (white, Rgba(118, 118, 118, 102))
+    match (t.dark, checked) {
+        (false, true) => {
+            let fill = t.accent.mix(Rgba::hex(0xffffff), 79.);
+            (fill, fill)
+        }
+        (false, false) => (Rgba::hex(0xffffff), Rgba(118, 118, 118, 102)),
+        (true, true) => (t.accent, t.accent),
+        (true, false) => (t.control_fill.over(t.background), t.control_stroke),
     }
 }
 
@@ -669,7 +674,7 @@ fn text_style() -> TextViewStyle {
 /// `.preview-markdown code { font-family: <mono>; font-size: 1em;
 /// background: var(--subtle-fill-secondary); padding: 1px 4px;
 /// border-radius: 3px }` (`PreviewTextDocument.svelte`).
-pub fn inline_code_style(cx: &App) -> StyleRefinement {
+fn inline_code_style(cx: &App) -> StyleRefinement {
     let tk = Tokens::get(cx);
     StyleRefinement::default()
         .font_family(mono_font(cx))

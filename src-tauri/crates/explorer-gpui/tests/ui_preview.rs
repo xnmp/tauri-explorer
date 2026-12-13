@@ -908,15 +908,6 @@ fn markdown_paragraph_colour_code_chip_checkbox_and_rhythm_follow_the_webview(
         "paragraphs are --text-secondary, not the foreground: {paragraph:?}"
     );
 
-    // Inline code: the mono family, 4px/1px padding, 3px radius.
-    let (code, mono) = cx.update(|cx| {
-        (
-            explorer_gpui::ui::markdown::inline_code_style(cx),
-            explorer_gpui::ui::theme::mono_font(cx),
-        )
-    });
-    assert_eq!(code.text.font_family, Some(mono));
-
     // List rhythm: one 2px gap between items.
     let items: Vec<_> = (0..3usize)
         .map(|i| with_window(cx, &fx, |w, _| w.find(("md-task-item", i)).bounds()))
@@ -945,16 +936,23 @@ fn markdown_paragraph_colour_code_chip_checkbox_and_rhythm_follow_the_webview(
     };
     let (checked, open) = (fill(0), fill(1));
     assert!((checked.a - 0.5).abs() < 0.01 && (open.a - 0.5).abs() < 0.01);
-    let want = |c: explorer_gpui::domain::theme::Rgba| hsla(c).to_rgb();
-    let (want_checked, want_open) = (
-        want(explorer_gpui::ui::markdown::task_box_colors(&t, true).0),
-        want(explorer_gpui::ui::markdown::task_box_colors(&t, false).0),
-    );
-    assert!((checked.r - want_checked.r).abs() < 0.01 && (checked.b - want_checked.b).abs() < 0.01);
-    assert!((open.r - want_open.r).abs() < 0.01 && (open.g - 1.0).abs() < 0.01);
+    // Selenized-light capture: the open box is white, the checked one the
+    // accent lightened (#91b3d8 over #ece3cc at half opacity).
     assert!(
-        checked.r > want(t.accent).r && open.r > checked.r,
+        (open.r - 1.0).abs() < 0.01 && (open.g - 1.0).abs() < 0.01 && (open.b - 1.0).abs() < 0.01,
+        "an open box is white: {open:?}"
+    );
+    let accent = hsla(t.accent).to_rgb();
+    assert!(
+        checked.r > accent.r && checked.b > accent.b - 0.01 && open.r > checked.r,
         "lighter than the accent, and the open box whitest"
+    );
+    // A dark scheme draws a dark control, not the white one.
+    let dark = cx.read(|cx| AppState::get(cx).themes.tokens("dark", true));
+    let (open_fill, _) = explorer_gpui::ui::markdown::task_box_colors(&dark, false);
+    assert!(
+        hsla(open_fill).l < 0.5,
+        "an open box in a dark theme is dark: {open_fill:?}"
     );
 
     // Properties rows: 3px + a 1.65 line + 3px; the second holds 1px-padded

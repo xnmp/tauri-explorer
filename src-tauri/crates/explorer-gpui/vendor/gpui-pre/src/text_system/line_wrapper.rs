@@ -1,4 +1,4 @@
-use crate::{FontId, Pixels, SharedString, TextRun, TextSystem, px};
+use crate::{FontId, LineLayout, Pixels, SharedString, TextRun, TextSystem, px};
 use collections::HashMap;
 use std::{borrow::Cow, iter, sync::Arc};
 use unicode_segmentation::UnicodeSegmentation;
@@ -395,61 +395,62 @@ impl LineWrapper {
         if let Some(truncate_ix) =
             self.should_truncate_line(&line, truncate_width, truncation_affix, truncate_from)
         {
-            let result = match truncate_from {
-                TruncateFrom::Start => SharedString::from(format!(
-                    "{truncation_affix}{}",
-                    &line[line.ceil_char_boundary(truncate_ix + 1)..]
-                )),
-                TruncateFrom::End => SharedString::from(format!(
-                    "{}{truncation_affix}",
-                    line[..truncate_ix]
-                        .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
-                )),
-                TruncateFrom::Middle => unreachable!("Middle truncation is handled above"),
-            };
-            let mut runs = runs.to_vec();
-            update_runs_after_truncation(&result, truncation_affix, &mut runs, truncate_from);
-            (result, Cow::Owned(runs))
+            Self::truncated_at(&line, truncate_ix, truncation_affix, runs, truncate_from)
         } else {
             (line, Cow::Borrowed(runs))
         }
     }
 
-    /// [`Self::truncate_line`] with the cut chosen by `fits`, which measures
-    /// a candidate result the way it is painted (shaped, with kerning). The
-    /// per-character sum `truncate_line` uses has no kerning, so it overstates
-    /// the line and cuts a glyph or more short of what WebKit's
-    /// `text-overflow: ellipsis` keeps (explorer-gpui patch, PX6-N3). Only
-    /// `TruncateFrom::End` is searched; the others are `truncate_line`'s.
+    /// `line` cut at `truncate_ix` with the affix in the cut's place.
+    fn truncated_at<'a>(
+        line: &str,
+        truncate_ix: usize,
+        truncation_affix: &str,
+        runs: &'a [TextRun],
+        truncate_from: TruncateFrom,
+    ) -> (SharedString, Cow<'a, [TextRun]>) {
+        let result = match truncate_from {
+            TruncateFrom::Start => SharedString::from(format!(
+                "{truncation_affix}{}",
+                &line[line.ceil_char_boundary(truncate_ix + 1)..]
+            )),
+            TruncateFrom::End => SharedString::from(format!(
+                "{}{truncation_affix}",
+                line[..truncate_ix]
+                    .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation())
+            )),
+            TruncateFrom::Middle => unreachable!("Middle truncation is handled by its caller"),
+        };
+        let mut runs = runs.to_vec();
+        update_runs_after_truncation(&result, truncation_affix, &mut runs, truncate_from);
+        (result, Cow::Owned(runs))
+    }
+
+    /// End truncation cut by the line's own shaped layout `shaped` (one line,
+    /// the whole of `line`): keeps the glyphs that end before
+    /// `truncate_width` less the affix. The per-character sum `truncate_line`
+    /// uses has no kerning, so it overstates the line and cuts a glyph or
+    /// more short of what WebKit's `text-overflow: ellipsis` keeps
+    /// (explorer-gpui patch, PX6-N3).
     pub fn truncate_line_shaped<'a>(
         &mut self,
         line: SharedString,
         truncate_width: Pixels,
         truncation_affix: &str,
         runs: &'a [TextRun],
-        truncate_from: TruncateFrom,
-        mut fits: impl FnMut(&str, &[TextRun]) -> bool,
+        shaped: &LineLayout,
     ) -> (SharedString, Cow<'a, [TextRun]>) {
-        let mut best =
-            self.truncate_line(line.clone(), truncate_width, truncation_affix, runs, truncate_from);
-        if truncate_from != TruncateFrom::End || !fits(&best.0, &best.1) {
-            return best;
+        if shaped.width <= truncate_width {
+            return (line, Cow::Borrowed(runs));
         }
-        // The widest budget `truncate_line` could still need to reach the
-        // honest cut: kerning is a few percent of the line.
-        let (mut low, mut high) = (truncate_width, truncate_width * 1.25 + Pixels::from(8.));
-        for _ in 0..8 {
-            let mid = (low + high) / 2.;
-            let candidate =
-                self.truncate_line(line.clone(), mid, truncation_affix, runs, truncate_from);
-            if candidate.0 != line && fits(&candidate.0, &candidate.1) {
-                best = candidate;
-                low = mid;
-            } else {
-                high = mid;
-            }
-        }
-        best
+        let affix_width = truncation_affix
+            .chars()
+            .map(|c| self.width_for_char(c))
+            .fold(px(0.0), |a, x| a + x);
+        let cut = shaped
+            .index_for_x((truncate_width - affix_width).max(px(0.)))
+            .unwrap_or(line.len());
+        Self::truncated_at(&line, cut, truncation_affix, runs, TruncateFrom::End)
     }
 
     /// Truncate text to fit within a given number of wrapped lines.

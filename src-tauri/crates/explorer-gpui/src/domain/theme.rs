@@ -232,24 +232,6 @@ impl ThemeTokens {
         }
     }
 
-    /// The disabled SCM Commit button (`.commit-btn:disabled { opacity: .4 }`,
-    /// `ScmCommitPanel.svelte`) as (fill, label): CSS fades the button as one
-    /// group, so each colour is its own 40% over the pane behind the panel.
-    pub fn disabled_commit_button(&self) -> (Rgba, Rgba) {
-        self.faded_primary_button(40.0, self.card.over(self.background))
-    }
-
-    /// A primary button faded as one CSS group to `percent` opacity over
-    /// `pane`, as (fill, label): each colour is its own `percent` over the
-    /// pane. Report Issue's disabled Submit is `.btn:disabled { opacity: .5 }`
-    /// over the modal card (`modal.css`).
-    pub fn faded_primary_button(&self, percent: f32, pane: Rgba) -> (Rgba, Rgba) {
-        (
-            self.accent.mix(pane, percent),
-            self.text_on_accent.mix(pane, percent),
-        )
-    }
-
     /// The title row's strip shade (`--default-strip-shade`, `default.css`)
     /// composited over the pane colour, which the active tab is cut out of.
     /// Light: `text-primary` 75% mixed with the accent, at 10%; dark: black
@@ -676,25 +658,6 @@ mod tests {
     }
 
     use super::*;
-
-    #[test]
-    fn a_disabled_commit_button_keeps_its_labels_contrast_with_its_fill() {
-        // Fading fill and label as one group (CSS `opacity`) keeps their
-        // spread at 40% of the enabled one; fading the label over the
-        // already faded fill (GPUI's per-paint opacity) leaves 16%.
-        for t in [LIGHT, DARK] {
-            let (fill, label) = t.disabled_commit_button();
-            let spread = |a: Rgba, b: Rgba| a.0.abs_diff(b.0) as f32;
-            let enabled = spread(t.accent, t.text_on_accent);
-            let faded = spread(fill, label);
-            assert!(
-                (faded - 0.4 * enabled).abs() <= 1.5,
-                "dark {}: {faded} vs 40% of {enabled}",
-                t.dark
-            );
-            assert_eq!((fill.3, label.3), (255, 255), "opaque");
-        }
-    }
 
     #[test]
     fn theme_ids_resolve_to_light_or_dark() {

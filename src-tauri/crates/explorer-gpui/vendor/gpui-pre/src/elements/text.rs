@@ -724,57 +724,49 @@ impl TextMeasure {
                     &runs,
                     truncate_from,
                 )
-            } else if let Some(unclipped) = window
-                .text_system()
-                .shape_text_with_spacing(
-                    text.clone(),
-                    font_size,
-                    &runs,
-                    None,
-                    None,
-                    text_style.letter_spacing,
-                )
-                .log_err()
-                && unclipped
-                    .iter()
-                    .all(|line| line.size(line_height).width <= truncate_width)
-            {
-                // The truncation decision below sums per-character advances,
-                // which overestimates the shaped width (no kerning), truncating
-                // text that fits exactly in its measured width. Skip truncation
-                // whenever the honestly-shaped text fits; the shaping result
-                // comes from the line layout cache when the same text was
-                // already measured untruncated this frame.
-                (text.clone(), Cow::Borrowed(runs.as_slice()))
             } else {
-                // explorer-gpui patch: the cut is the longest one that still
-                // fits when shaped (kerning), as WebKit's ellipsis keeps.
-                let text_system = window.text_system().clone();
-                let spacing = text_style.letter_spacing;
-                line_wrapper.truncate_line_shaped(
-                    text.clone(),
-                    truncate_width,
-                    &truncation_affix,
-                    &runs,
-                    truncate_from,
-                    |candidate, candidate_runs| {
-                        text_system
-                            .shape_text_with_spacing(
-                                SharedString::from(candidate.to_string()),
-                                font_size,
-                                candidate_runs,
-                                None,
-                                None,
-                                spacing,
-                            )
-                            .map(|lines| {
-                                lines
-                                    .iter()
-                                    .all(|line| line.size(line_height).width <= truncate_width)
-                            })
-                            .unwrap_or(false)
-                    },
-                )
+                let unclipped = window
+                    .text_system()
+                    .shape_text_with_spacing(
+                        text.clone(),
+                        font_size,
+                        &runs,
+                        None,
+                        None,
+                        text_style.letter_spacing,
+                    )
+                    .log_err();
+                match unclipped.as_ref().map(|lines| lines.as_slice()) {
+                    // The per-character sum `truncate_line` uses overestimates
+                    // the shaped width (no kerning), truncating text that fits
+                    // exactly in its measured width. Skip truncation whenever
+                    // the honestly-shaped text fits; the shaping comes from the
+                    // line layout cache when it was already measured this frame.
+                    Some(lines)
+                        if lines
+                            .iter()
+                            .all(|line| line.size(line_height).width <= truncate_width) =>
+                    {
+                        (text.clone(), Cow::Borrowed(runs.as_slice()))
+                    }
+                    // explorer-gpui patch: cut where the shaped line (kerning)
+                    // reaches the room, as WebKit's ellipsis keeps.
+                    Some([line]) if truncate_from == TruncateFrom::End => line_wrapper
+                        .truncate_line_shaped(
+                            text.clone(),
+                            truncate_width,
+                            &truncation_affix,
+                            &runs,
+                            &line.unwrapped_layout,
+                        ),
+                    _ => line_wrapper.truncate_line(
+                        text.clone(),
+                        truncate_width,
+                        &truncation_affix,
+                        &runs,
+                        truncate_from,
+                    ),
+                }
             }
         } else {
             (text.clone(), Cow::Borrowed(runs.as_slice()))

@@ -1216,18 +1216,7 @@ impl Render for ReportView {
                     &tk,
                 )
                 .test_support()
-                .when(!can_submit, |d| {
-                    // `.btn:disabled { opacity: .5 }` fades the button as
-                    // one group; GPUI's `opacity` would fade the label over
-                    // an already faded fill (paler than the WebView), so the
-                    // group's result is drawn directly.
-                    let (fill, label) = tk
-                        .t
-                        .faded_primary_button(50.0, crate::ui::modal::Card::Modal.fill_rgba(&tk.t));
-                    d.bg(crate::ui::theme::hsla(fill))
-                        .text_color(crate::ui::theme::hsla(label))
-                        .cursor_not_allowed()
-                })
+                .unavailable_over(!can_submit, 0.5, crate::ui::modal::dialog_pane(&tk.t))
                 .child(submit_label.test_text(if can_submit {
                     submit_label.to_string()
                 } else {

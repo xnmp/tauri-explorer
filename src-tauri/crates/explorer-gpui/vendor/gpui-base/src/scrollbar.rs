@@ -1898,17 +1898,24 @@ impl Element for Scrollbar {
 
                     window.on_mouse_event({
                         let bar_hitbox = state.bar_hitbox.clone();
-                        let scroller_hitbox = prepaint.hitbox.clone();
+                        // Only a bar that styles the scroller hover tracks it.
+                        let scroller_hitbox = self
+                            .styles
+                            .thumb_scroller_hover
+                            .is_some()
+                            .then(|| prepaint.hitbox.clone());
                         let scroll_handle = self.scroll_handle.clone();
                         let state = scrollbar_state.clone();
                         let max_fps_duration = Duration::from_secs_f64(1. / self.max_fps as f64);
 
                         move |event: &MouseMoveEvent, _, window, cx| {
                             let mut notify = false;
-                            let over_scroller = scroller_hitbox.is_hovered(window);
-                            if state.get().hovered_scroller != over_scroller {
-                                state.set(state.get().with_hovered_scroller(over_scroller));
-                                notify = true;
+                            if let Some(hitbox) = &scroller_hitbox {
+                                let over = hitbox.is_hovered(window);
+                                if state.get().hovered_scroller != over {
+                                    state.set(state.get().with_hovered_scroller(over));
+                                    notify = true;
+                                }
                             }
                             // When is hover to show mode or it was visible,
                             // we need to update the hovered state and increase the last_scroll_time.

@@ -349,12 +349,13 @@ fn truncation_keeps_the_longest_prefix_that_fits_when_shaped() {
                     room_px,
                     "…",
                     &[run(text.len())],
-                    gpui_kit::TruncateFrom::End,
-                    |t, runs| {
-                        let spaced =
-                            ts.layout_line_with_spacing(t, px(size), runs, None, px(spacing));
-                        f32::from(spaced.width) <= room
-                    },
+                    &ts.layout_line_with_spacing(
+                        &text,
+                        px(size),
+                        &[run(text.len())],
+                        None,
+                        px(spacing),
+                    ),
                 )
                 .0
         };
@@ -363,16 +364,18 @@ fn truncation_keeps_the_longest_prefix_that_fits_when_shaped() {
             "{kept} in {room}"
         );
         assert!(kept.len() >= per_char.len(), "{kept} vs {per_char}");
-        // Keeping one more character would overflow the room.
+        // Keeping two more characters would overflow the room. (One more may
+        // still fit: the cut is a single shaping of the whole line, which
+        // cannot see the kerning between the last kept glyph and the ellipsis.)
         let body = kept.trim_end_matches('…');
-        // The next cut a truncation could make: through the next character
-        // that is not whitespace or punctuation (those are trimmed).
-        let more = text[body.len()..]
-            .char_indices()
-            .find(|(_, c)| !(c.is_whitespace() || c.is_ascii_punctuation()))
-            .map(|(i, c)| body.len() + i + c.len_utf8())
-            .expect("a longer text");
-        let longer = format!("{}…", &text[..more]);
+        let next = |from: usize| {
+            text[from..]
+                .char_indices()
+                .find(|(_, c)| !(c.is_whitespace() || c.is_ascii_punctuation()))
+                .map(|(i, c)| from + i + c.len_utf8())
+                .expect("a longer text")
+        };
+        let longer = format!("{}…", &text[..next(next(body.len()))]);
         assert!(shaped(&longer) > room, "{longer} also fits in {room}");
         checked += 1;
         if kept.len() > per_char.len() {

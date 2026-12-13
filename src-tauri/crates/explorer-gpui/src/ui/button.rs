@@ -298,6 +298,40 @@ pub trait Unavailable: Styled + Sized {
         }
         self
     }
+
+    /// [`Self::unavailable`] for a button whose label contrasts strongly
+    /// with its fill (a primary button). CSS fades the button as one group:
+    /// each of fill, border and label is its own `opacity` over `pane`, the
+    /// surface behind, and `:hover:not(:disabled)` / `:active:not(:disabled)`
+    /// leave the colours alone. GPUI's `opacity` fades each paint on its
+    /// own, so the label would be faded over the already faded fill (paler
+    /// than the WebView). The colours are the element's own, set before.
+    fn unavailable_over(mut self, disabled: bool, opacity: f32, pane: Rgba) -> Self
+    where
+        Self: InteractiveElement,
+    {
+        if !disabled {
+            return self;
+        }
+        let behind = hsla(pane);
+        let fade = |c: Hsla| behind.blend(c.opacity(opacity));
+        let style = self.style();
+        let fill = style.background.as_ref().and_then(|f| match f {
+            Fill::Color(b) => b.as_solid(),
+        });
+        let (label, stroke) = (style.text.color, style.border_color);
+        if let Some(c) = fill {
+            self = self.bg(fade(c));
+        }
+        if let Some(c) = label {
+            self = self.text_color(fade(c));
+        }
+        if let Some(c) = stroke {
+            self = self.border_color(fade(c));
+        }
+        self.interactivity().clear_pointer_styles();
+        self.cursor_not_allowed()
+    }
 }
 
 impl<E: Styled> Unavailable for E {}

@@ -733,13 +733,27 @@ pub struct EntryFacts {
 }
 
 /// The (source, existing) facts of a platform conflict, whose times are
-/// the listing's ISO 8601 strings.
+/// the listing's local `%Y-%m-%dT%H:%M:%S` (no offset), read as local time
+/// as the WebView's `new Date(iso)` reads them (PIX-2(r): the age was
+/// missing); an RFC 3339 time is read with its offset.
 pub fn conflict_facts(conflict: &Conflict) -> (EntryFacts, EntryFacts) {
+    use chrono::TimeZone as _;
+    let parse = |modified: &str| {
+        chrono::DateTime::parse_from_rfc3339(modified)
+            .map(|t| t.timestamp_millis())
+            .ok()
+            .or_else(|| {
+                let naive =
+                    chrono::NaiveDateTime::parse_from_str(modified, "%Y-%m-%dT%H:%M:%S").ok()?;
+                chrono::Local
+                    .from_local_datetime(&naive)
+                    .earliest()
+                    .map(|t| t.timestamp_millis())
+            })
+    };
     let facts = |size: u64, modified: &str| EntryFacts {
         size: (size > 0).then_some(size),
-        modified_ms: chrono::DateTime::parse_from_rfc3339(modified)
-            .ok()
-            .map(|t| t.timestamp_millis()),
+        modified_ms: parse(modified),
     };
     (
         facts(conflict.source_size, &conflict.source_modified),

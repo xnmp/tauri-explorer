@@ -410,6 +410,68 @@ fn the_conflict_prompt_offers_all_when_another_item_follows(cx: &mut TestAppCont
     assert_eq!(*answers.borrow(), [Answer::Skip { all: true }]);
 }
 
+/// PIX-2(r): the platform's conflict times are the listing's local
+/// `%Y-%m-%dT%H:%M:%S` (`explorer-platform` `files::format_time`, no
+/// offset), which the WebView's `formatDate` reads as local time: its
+/// dialog-conflict capture shows "3w" beside each size; the shell showed
+/// no age.
+#[gpui_kit::test]
+fn the_conflict_prompt_shows_each_sides_age_from_the_listing_time(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let now = chrono::Local::now();
+    let then = (now - chrono::Duration::days(22))
+        .format("%Y-%m-%dT%H:%M:%S")
+        .to_string();
+    let spec = dialogs::conflict_dialog(
+        &Conflict {
+            source_modified: then.clone(),
+            dest_modified: then,
+            ..conflict(0)
+        },
+        now.timestamp_millis(),
+        Rc::new(|_| {}),
+    );
+    with_window(cx, &fx, |w, cx| modal::open(spec, w, cx));
+    settle(cx, &fx);
+    let facts = texts_in(cx, &fx, "modal-facts");
+    assert_eq!(
+        facts.iter().filter(|t| t.contains("3w")).count(),
+        2,
+        "both sides' age: {facts:?}"
+    );
+}
+
+/// PIX-2(r): `.conflict-actions` wraps with `gap: 8px` and breaks rows
+/// with a 0-height `width: 100%` `.separator`, a flex line of its own, so
+/// a row of buttons starts 16px under the one above (the WebView's Cancel
+/// sat 6px lower than the shell's, its dialog 6px taller).
+#[gpui_kit::test]
+fn the_conflict_prompts_button_rows_are_16px_apart(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for (remaining, pairs) in [
+        (0, vec![("conflict-replace", "conflict-cancel")]),
+        (
+            1,
+            vec![
+                ("conflict-replace", "conflict-replace-all"),
+                ("conflict-replace-all", "conflict-cancel"),
+            ],
+        ),
+    ] {
+        open_conflict(cx, &fx, remaining);
+        for (above, below) in pairs {
+            let (a, b) = with_window(cx, &fx, |w, _| {
+                (w.find(above).bounds(), w.find(below).bounds())
+            });
+            assert!(
+                (f32::from(b.top() - a.bottom()) - 16.).abs() <= 0.5,
+                "{remaining}: {below} 16px under {above}: {a:?} {b:?}"
+            );
+        }
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// A confirmation over another (a refused trash re-asking while one is
 /// open): only the top one is drawn and takes keys; closing it brings the
 /// one under back with the keyboard.

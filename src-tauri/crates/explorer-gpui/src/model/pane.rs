@@ -28,6 +28,56 @@ use crate::model::folders::{FolderListings, FolderLoad};
 use crate::model::peek::{self, PeekSession, Tree};
 use crate::model::preview::{PaneSelection, PreviewSubject};
 
+/// Display names by entry name ([`PaneState::apply_labeled_load`]).
+pub type Labels = HashMap<String, String>;
+
+/// A labeled listing's shown order (`sortEntries` and the filter over the
+/// entries' names, which are the labels): `base` without hidden labels
+/// unless shown, keeping labels that contain `filter` (case-insensitive),
+/// folders first, by `spec` with ties by label. Its Type sort is by label:
+/// the type column of such a listing is no file type.
+fn labeled_order(
+    arena: &DirArena,
+    base: &[u32],
+    labels: &Labels,
+    spec: SortSpec,
+    filter: &str,
+    show_hidden: bool,
+) -> Vec<u32> {
+    let needle = filter.trim().to_lowercase();
+    let label = |i: u32| {
+        let name = arena.row_unchecked(i).name_wire();
+        labels
+            .get(name.as_ref())
+            .cloned()
+            .unwrap_or_else(|| name.into_owned())
+    };
+    let mut rows: Vec<(u32, String)> = base
+        .iter()
+        .map(|&i| (i, label(i)))
+        .filter(|(_, l)| show_hidden || !l.starts_with('.'))
+        .filter(|(_, l)| needle.is_empty() || l.to_lowercase().contains(&needle))
+        .collect();
+    rows.sort_by(|(a, la), (b, lb)| {
+        let (ra, rb) = (arena.row_unchecked(*a), arena.row_unchecked(*b));
+        let directed = |ord: std::cmp::Ordering| match spec.direction {
+            SortDirection::Asc => ord,
+            SortDirection::Desc => ord.reverse(),
+        };
+        // As `DirArena::sort_indices`: ties go by name, ascending.
+        let by_name = || explorer_core::collation::cmp_wire_names(la, lb);
+        let ord = match spec.field {
+            SortField::Size => directed(ra.size().cmp(&rb.size())).then_with(by_name),
+            SortField::Modified => {
+                directed(ra.mtime_secs().cmp(&rb.mtime_secs())).then_with(by_name)
+            }
+            SortField::Name | SortField::Type => directed(by_name()),
+        };
+        rb.is_dir().cmp(&ra.is_dir()).then(ord)
+    });
+    rows.into_iter().map(|(i, _)| i).collect()
+}
+
 /// Type-ahead buffer idle reset (`use-type-ahead.svelte.ts`).
 pub const TYPE_AHEAD_RESET: Duration = Duration::from_millis(800);
 
@@ -118,6 +168,11 @@ impl EntryVisibility {
 pub struct PaneState {
     history: NavHistory,
     listing: Option<PaneModel>,
+    /// Display names by entry name, for a listing whose names are
+    /// identities: the Recycle Bin's opaque IDs (`trash://<id>`, L:863).
+    /// The views, the order, the filter, hidden entries and type-ahead read
+    /// these; `None` for a folder.
+    labels: Option<Arc<Labels>>,
     /// The listing was drawn from [`Self::folders`] on a return to its
     /// folder and the folder's own read has not landed yet.
     from_cache: bool,
@@ -196,6 +251,7 @@ impl PaneState {
         Self {
             history: NavHistory::new(path),
             listing: None,
+            labels: None,
             from_cache: false,
             folders: FolderListings::default(),
             positions: HashMap::new(),
@@ -243,6 +299,7 @@ impl PaneState {
         pane.miller = source.miller;
         pane.row_metrics = source.row_metrics;
         pane.tile_layout = source.tile_layout;
+        pane.labels = source.labels.clone();
         if let Some(listing) = &source.listing {
             pane.install(PaneModel::new(
                 Arc::clone(listing.arena()),
@@ -439,6 +496,26 @@ impl PaneState {
     /// Applies a finished scan. Returns false for a stale ticket (superseded
     /// by a later navigation or refresh) or a scan of another directory.
     pub fn apply_load(&mut self, ticket: u64, result: Result<Arc<DirArena>, LoadError>) -> bool {
+        self.land(ticket, result, None)
+    }
+
+    /// [`Self::apply_load`] for a listing whose entry names are identities,
+    /// shown by `labels` (the Recycle Bin).
+    pub fn apply_labeled_load(
+        &mut self,
+        ticket: u64,
+        arena: Arc<DirArena>,
+        labels: Arc<Labels>,
+    ) -> bool {
+        self.land(ticket, Ok(arena), Some(labels))
+    }
+
+    fn land(
+        &mut self,
+        ticket: u64,
+        result: Result<Arc<DirArena>, LoadError>,
+        labels: Option<Arc<Labels>>,
+    ) -> bool {
         match &self.pending {
             Some(p) if p.ticket == ticket => {}
             _ => return false,
@@ -448,6 +525,7 @@ impl PaneState {
         match result {
             Err(e) => {
                 self.error = Some(e);
+                self.labels = None;
                 self.listing = None;
                 self.positions.clear();
                 self.tree = None;
@@ -463,6 +541,7 @@ impl PaneState {
                     .take()
                     .is_some_and(|(t, before)| t == request.ticket && before == self.selection);
                 self.error = None;
+                self.labels = labels;
                 let same_dir = self
                     .listing
                     .as_ref()
@@ -533,13 +612,25 @@ impl PaneState {
                 Some(order) => order.as_slice(),
                 None => listing.visible_order(),
             };
+            if let Some(labels) = &self.labels {
+                self.shown = Some(labeled_order(
+                    arena,
+                    order,
+                    labels,
+                    self.sort(),
+                    &self.filter,
+                    self.show_hidden,
+                ));
+            }
             let hidden = (!self.show_manually_hidden)
                 .then(|| self.manual_hidden.names_in(listing.path_wire()))
                 .flatten()
                 .filter(|names| !names.is_empty());
             if let Some(names) = hidden {
                 self.shown = Some(
-                    order
+                    self.shown
+                        .as_deref()
+                        .unwrap_or(order)
                         .iter()
                         .copied()
                         .filter(|&i| {
@@ -799,7 +890,8 @@ impl PaneState {
     /// The substring the listing matches: none while the AI filter owns it
     /// (its query is in the box, not a name fragment).
     fn effective_filter(&self) -> String {
-        if self.ai.owns_listing() {
+        // A labeled listing filters by its labels (`rebuild_positions`).
+        if self.ai.owns_listing() || self.labels.is_some() {
             String::new()
         } else {
             self.filter.clone()
@@ -917,7 +1009,9 @@ impl PaneState {
     fn reproject(&mut self) {
         let (sort, hidden, filter) = (self.sort(), self.show_hidden, self.effective_filter());
         if let Some(listing) = &mut self.listing {
-            if listing.update_view(sort, hidden, filter) {
+            // The core's view of a labeled listing need not change for its
+            // filter to (`effective_filter`).
+            if listing.update_view(sort, hidden, filter) || self.labels.is_some() {
                 self.meta_order = None;
                 self.rebuild_positions();
                 self.rebuild_tree();
@@ -1260,6 +1354,16 @@ impl PaneState {
         self.listing.as_ref()
     }
 
+    /// The name `row` is shown by: its label in a labeled listing, else its
+    /// file name.
+    pub fn display_name(&self, row: &RowRef<'_>) -> String {
+        let name = row.name_wire();
+        self.labels
+            .as_ref()
+            .and_then(|labels| labels.get(name.as_ref()).cloned())
+            .unwrap_or_else(|| crate::domain::wire::display(&name))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -1308,7 +1412,7 @@ impl PaneState {
             .iter()
             .filter_map(|&idx| listing.arena().row(idx))
             .map(|row| crate::domain::quick_open::PaneEntry {
-                name: crate::domain::wire::display(&row.name_wire()),
+                name: self.display_name(&row),
                 path: row.path_wire(),
                 is_dir: row.is_dir(),
             })
@@ -1455,9 +1559,11 @@ impl PaneState {
         // Type-ahead stays at the folder's own level, never a peeked child.
         let found = (0..self.len()).find(|&i| {
             self.tree.as_ref().is_none_or(|t| t.depth(i) == 0)
-                && self
-                    .row(i)
-                    .is_some_and(|r| r.name_wire().to_lowercase().starts_with(&self.type_ahead))
+                && self.row(i).is_some_and(|r| {
+                    self.display_name(&r)
+                        .to_lowercase()
+                        .starts_with(&self.type_ahead)
+                })
         })?;
         let path = self.path_at(found);
         self.selection.select_only(path);
@@ -1520,6 +1626,70 @@ mod tests {
         (0..p.len())
             .map(|i| p.row(i).unwrap().name_wire().into_owned())
             .collect()
+    }
+
+    /// A labeled listing (the Recycle Bin's `trash://<id>` rows) is shown,
+    /// sorted, filtered, hidden and typed-ahead by its labels, never by the
+    /// identities its paths carry; two rows may share a label; a folder
+    /// loaded after it is shown by its own names again.
+    #[test]
+    fn a_labeled_listing_reads_its_labels_not_its_identities() {
+        let mut b = explorer_core::DirArenaBuilder::with_capacity("trash://".into(), 4);
+        // (id, label, is_dir, size)
+        let rows = [
+            ("c1", "zeta.md", false, 5),
+            ("a9", "Beta.txt", false, 7),
+            ("b2", "alpha.txt", false, 1),
+            ("f0", "folder", true, 0),
+            ("e3", ".dot", false, 1),
+        ];
+        for (id, _, dir, size) in rows {
+            b.push(
+                id.as_bytes(),
+                dir,
+                false,
+                false,
+                true,
+                None,
+                size,
+                None,
+                0,
+                None,
+            );
+        }
+        let labels: Labels = rows
+            .iter()
+            .map(|(id, l, ..)| (id.to_string(), l.to_string()))
+            .collect();
+        let mut p = PaneState::new("trash://");
+        let req = p.reload();
+        assert!(p.apply_labeled_load(req.ticket, Arc::new(b.build()), Arc::new(labels)));
+        let shown = |p: &PaneState| -> Vec<String> {
+            (0..p.len())
+                .map(|i| p.display_name(&p.row(i).unwrap()))
+                .collect()
+        };
+        assert_eq!(shown(&p), ["folder", "alpha.txt", "Beta.txt", "zeta.md"]);
+        assert_eq!(p.path_at(1), "trash://b2", "the path keeps the identity");
+        p.click_sort(SortField::Name);
+        assert_eq!(shown(&p), ["folder", "zeta.md", "Beta.txt", "alpha.txt"]);
+        p.click_sort(SortField::Size);
+        assert_eq!(shown(&p), ["folder", "alpha.txt", "zeta.md", "Beta.txt"]);
+        p.click_sort(SortField::Name);
+        p.set_show_hidden(true);
+        assert!(shown(&p).contains(&".dot".to_string()));
+        p.set_filter("TXT");
+        assert_eq!(shown(&p), ["alpha.txt", "Beta.txt"]);
+        p.set_filter("");
+        let now = Instant::now();
+        let at = p.type_ahead('z', now).expect("a label starting with z");
+        assert_eq!(p.display_name(&p.row(at).unwrap()), "zeta.md");
+        assert_eq!(p.own_entries()[at].name, "zeta.md");
+
+        let v = vfs();
+        let req = p.navigate("/root");
+        load(&mut p, &v, req);
+        assert_eq!(shown(&p), ["docs", "src", ".hidden", "a.txt", "b.txt"]);
     }
 
     #[test]

@@ -20,14 +20,14 @@
 //! recovery runtime and recorded in the window's Undo history; this module
 //! lists the trash and words the reports.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
+
+use explorer_core::dir_arena::{DirArena, DirArenaBuilder};
 
 pub use explorer_platform::files::batch::{FileBatchOutcome, FileFailure};
 use explorer_platform::files::trash_inventory;
 pub use explorer_platform::files::trash_inventory::{TrashEntry, TrashIssue, TrashListing};
 
-use crate::domain::selection::Selection;
-use crate::domain::status::KindCounts;
 use crate::domain::{paths, trash_label, wire};
 use crate::model::platform;
 
@@ -220,181 +220,53 @@ pub fn original_folder(original_path: Option<&str>) -> Option<String> {
     }
 }
 
-/// Recycle Bin columns, in display order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Column {
-    Name,
-    OriginalLocation,
-    Deleted,
-    Size,
+/// A trash listing as the pane lists it (`toTrashListing`,
+/// `domain/trash.ts`): one row per item, named by its opaque ID so its path
+/// is `trash://<id>` (`trashEntryPath`), with its kind, size and deletion
+/// time in the listing's modified column; and the items by ID, which hold
+/// the display names, origins and what restore and purge are given.
+pub struct BinListing {
+    pub arena: DirArena,
+    pub entries: HashMap<String, TrashEntry>,
 }
 
-/// The Recycle Bin view's state: the latest listing, its order, the
-/// selection (keyed by entry ID) and the load in flight.
-#[derive(Debug, Default)]
-pub struct RecycleBin {
-    entries: Vec<TrashEntry>,
-    /// Entry IDs in display order.
-    order: Vec<String>,
-    sort: Option<(Column, bool)>,
-    pub selection: Selection,
-    /// The keyboard is on the list itself, not on a row: the WebView's
-    /// `.file-list` takes the focus of a press off the rows (its
-    /// `clearSelection` keeps the cursor), and a row takes it back on a
-    /// press or an arrow key. Shift+F10 opens at whichever has it.
-    pub keys_on_list: bool,
-    loaded: bool,
-    error: Option<String>,
-    ticket: u64,
-}
-
-impl RecycleBin {
-    /// Starts a listing; [`RecycleBin::apply`] accepts only the latest.
-    pub fn begin_load(&mut self) -> u64 {
-        self.ticket += 1;
-        self.ticket
-    }
-
-    /// Applies a finished listing. Selected items that are gone drop out.
-    pub fn apply(&mut self, ticket: u64, result: Result<Vec<TrashEntry>, String>) -> bool {
-        if ticket != self.ticket {
-            return false;
+/// Builds the pane's listing of `entries` under [`LOCATION`]. An ID listed
+/// twice is listed once.
+pub fn bin_listing(entries: Vec<TrashEntry>) -> BinListing {
+    let mut arena = DirArenaBuilder::with_capacity(LOCATION.to_string(), entries.len());
+    let mut by_id = HashMap::with_capacity(entries.len());
+    for entry in entries {
+        if by_id.contains_key(&entry.id) {
+            continue;
         }
-        self.loaded = true;
-        match result {
-            Ok(entries) => {
-                self.entries = entries;
-                self.error = None;
-            }
-            Err(e) => {
-                self.entries.clear();
-                self.error = Some(e);
-            }
-        }
-        self.reorder();
-        let order = self.order.clone();
-        self.selection.retain_listed(order.as_slice());
-        true
+        let deleted = entry
+            .deleted_at
+            .as_deref()
+            .and_then(crate::model::mutations::iso_millis)
+            .map(|ms| ms.div_euclid(1000));
+        arena.push(
+            entry.id.as_bytes(),
+            entry.kind == "directory",
+            entry.is_symlink,
+            false,
+            true,
+            None,
+            entry.size,
+            deleted,
+            0,
+            None,
+        );
+        by_id.insert(entry.id.clone(), entry);
     }
-
-    /// Entering the bin selects its first entry, as entering a folder does
-    /// (`navigateInternal`): any earlier choice in it is dropped, and an
-    /// empty bin selects nothing.
-    pub fn select_first(&mut self) {
-        self.selection.reset();
-        if let Some(first) = self.order.first().cloned() {
-            self.selection.select_only(first);
-        }
-    }
-
-    pub fn is_loaded(&self) -> bool {
-        self.loaded
-    }
-
-    pub fn error(&self) -> Option<&str> {
-        self.error.as_deref()
-    }
-
-    /// Entry IDs in display order (the selection's rows).
-    pub fn order(&self) -> &[String] {
-        &self.order
-    }
-
-    pub fn entry(&self, id: &str) -> Option<&TrashEntry> {
-        self.entries.iter().find(|e| e.id == id)
-    }
-
-    /// Entries in display order.
-    pub fn rows(&self) -> impl Iterator<Item = &TrashEntry> {
-        self.order.iter().filter_map(|id| self.entry(id))
-    }
-
-    pub fn len(&self) -> usize {
-        self.order.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.order.is_empty()
-    }
-
-    /// The selected entries, in display order.
-    pub fn selected(&self) -> Vec<TrashEntry> {
-        self.selection
-            .ordered(self.order.as_slice())
-            .iter()
-            .filter_map(|id| self.entry(id).cloned())
-            .collect()
-    }
-
-    pub fn sort(&self) -> Option<(Column, bool)> {
-        self.sort
-    }
-
-    /// A header click: sort by `column`, flipping direction on a repeat.
-    pub fn click_sort(&mut self, column: Column) {
-        self.sort = Some(match self.sort {
-            Some((c, asc)) if c == column => (c, !asc),
-            _ => (column, true),
-        });
-        self.reorder();
-    }
-
-    /// Newest deletion first by default, as a trash usually reads.
-    fn reorder(&mut self) {
-        let mut rows: Vec<&TrashEntry> = self.entries.iter().collect();
-        // The listing's Name order (`explorer_core::collation`, #2073).
-        let by_name = |a: &TrashEntry, b: &TrashEntry| {
-            explorer_core::collation::cmp_wire_names(&a.name, &b.name)
-        };
-        match self.sort {
-            None => {
-                rows.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at).then_with(|| by_name(a, b)))
-            }
-            Some((column, asc)) => {
-                rows.sort_by(|a, b| {
-                    let ord = match column {
-                        Column::Name => by_name(a, b),
-                        Column::OriginalLocation => original_folder(a.original_path.as_deref())
-                            .cmp(&original_folder(b.original_path.as_deref())),
-                        Column::Deleted => a.deleted_at.cmp(&b.deleted_at),
-                        Column::Size => a.size.cmp(&b.size),
-                    }
-                    .then_with(|| by_name(a, b));
-                    if asc {
-                        ord
-                    } else {
-                        ord.reverse()
-                    }
-                });
-            }
-        }
-        let mut seen = HashSet::new();
-        self.order = rows
-            .into_iter()
-            .filter(|e| seen.insert(e.id.clone()))
-            .map(|e| e.id.clone())
-            .collect();
+    BinListing {
+        arena: arena.build(),
+        entries: by_id,
     }
 }
 
-/// Status-bar counts for bin entries: folders, files and the files' bytes.
-pub fn counts<'a>(entries: impl IntoIterator<Item = &'a TrashEntry>) -> KindCounts {
-    entries.into_iter().fold(KindCounts::default(), |mut c, e| {
-        if e.kind == "directory" {
-            c.folders += 1;
-        } else {
-            c.files += 1;
-            c.file_bytes += e.size;
-        }
-        c
-    })
-}
-
-/// The "Original location" cell text.
-pub fn location_text(entry: &TrashEntry) -> String {
-    original_folder(entry.original_path.as_deref())
-        .map(|f| wire::display(&f))
-        .unwrap_or_default()
+/// The ID behind a bin row's path (`trash://<id>`).
+pub fn entry_id(path: &str) -> Option<&str> {
+    path.strip_prefix(LOCATION).filter(|id| !id.is_empty())
 }
 
 /// The label a delete toast uses for `entries` (wire paths).
@@ -430,83 +302,35 @@ mod tests {
         assert_eq!(original_folder(None), None);
     }
 
+    /// `toTrashListing`: same-named items stay apart as `trash://<id>`
+    /// rows, folders and links keep their kind, file sizes stay, and the
+    /// deletion time (RFC 3339, or the XDG record's local time) is the
+    /// row's date; an ID listed twice is listed once.
     #[test]
-    fn listing_orders_newest_first_and_keeps_same_named_items_apart() {
-        let mut bin = RecycleBin::default();
-        let t = bin.begin_load();
-        let rows = vec![
-            entry("1", "a.txt", Some("/x/a.txt"), Some("2026-01-01T00:00:00Z")),
-            entry("2", "a.txt", Some("/y/a.txt"), Some("2026-03-01T00:00:00Z")),
-        ];
-        assert!(bin.apply(t, Ok(rows)));
-        assert_eq!(bin.order(), ["2", "1"]);
-        bin.click_sort(Column::OriginalLocation);
-        assert_eq!(bin.order(), ["1", "2"]);
-        bin.click_sort(Column::OriginalLocation);
-        assert_eq!(bin.order(), ["2", "1"]);
-    }
-
-    #[test]
-    fn the_name_sort_follows_the_listings_collation() {
-        let mut bin = RecycleBin::default();
-        let t = bin.begin_load();
-        let rows = vec![
-            entry("1", "zed", None, None),
-            entry("2", "Éclair", None, None),
-        ];
-        assert!(bin.apply(t, Ok(rows)));
-        bin.click_sort(Column::Name);
-        assert_eq!(bin.order(), ["2", "1"]);
-    }
-
-    #[test]
-    fn entering_the_bin_selects_its_first_entry() {
-        let mut bin = RecycleBin::default();
-        let t = bin.begin_load();
-        bin.apply(
-            t,
-            Ok(vec![
-                entry("1", "a", None, None),
-                entry("2", "b", None, None),
-            ]),
-        );
-        bin.selection.select_only("2".into());
-        bin.select_first();
+    fn the_bin_lists_each_item_by_id_with_its_kind_size_and_deletion_time() {
+        let mut folder = entry("2", "a.txt", Some("/y/a.txt"), Some("2026-03-01T00:00:00Z"));
+        folder.kind = "directory";
+        let mut file = entry("1", "a.txt", Some("/x/a.txt"), None);
+        file.size = 42;
+        let listing = bin_listing(vec![file.clone(), folder, file]);
+        let rows: Vec<_> = (0..listing.arena.len() as u32)
+            .map(|i| {
+                let r = listing.arena.row(i).unwrap();
+                (r.path_wire(), r.is_dir(), r.size(), r.mtime_secs())
+            })
+            .collect();
         assert_eq!(
-            bin.selection.cursor(),
-            bin.order().first().map(String::as_str)
+            rows,
+            [
+                ("trash://1".to_string(), false, 42, None),
+                ("trash://2".to_string(), true, 0, Some(1_772_323_200)),
+            ]
         );
-        assert_eq!(bin.selected().len(), 1, "an earlier choice is dropped");
-        let t = bin.begin_load();
-        bin.apply(t, Ok(Vec::new()));
-        bin.select_first();
-        assert!(bin.selection.is_empty(), "an empty bin selects nothing");
-    }
-
-    #[test]
-    fn a_stale_listing_is_ignored_and_vanished_items_leave_the_selection() {
-        let mut bin = RecycleBin::default();
-        let first = bin.begin_load();
-        let second = bin.begin_load();
-        assert!(!bin.apply(first, Ok(vec![entry("1", "a", None, None)])));
-        assert!(bin.apply(
-            second,
-            Ok(vec![
-                entry("1", "a", None, None),
-                entry("2", "b", None, None)
-            ])
-        ));
-        bin.selection
-            .select_paths(["1".to_string(), "2".to_string()]);
-        let third = bin.begin_load();
-        bin.apply(third, Ok(vec![entry("2", "b", None, None)]));
-        assert_eq!(
-            bin.selected()
-                .iter()
-                .map(|e| e.id.as_str())
-                .collect::<Vec<_>>(),
-            ["2"]
-        );
+        assert_eq!(listing.entries.len(), 2);
+        assert_eq!(listing.entries["2"].name, "a.txt");
+        assert_eq!(entry_id("trash://2"), Some("2"));
+        assert_eq!(entry_id(LOCATION), None);
+        assert_eq!(entry_id("/home/a"), None);
     }
 
     #[test]
@@ -554,18 +378,6 @@ mod tests {
         assert_eq!(report.trash_unavailable, ["/gvfs/b"]);
         assert!(report.success.is_none());
         assert!(report.error.unwrap().contains("/gvfs/b: no usable trash"));
-    }
-
-    #[test]
-    fn counts_split_folders_from_files_and_sum_file_bytes() {
-        let mut folder = entry("1", "d", None, None);
-        folder.kind = "directory";
-        folder.size = 4096;
-        let mut file = entry("2", "f", None, None);
-        file.size = 10;
-        let c = counts([&folder, &file]);
-        assert_eq!((c.folders, c.files, c.file_bytes), (1, 1, 10));
-        assert_eq!(counts([]), KindCounts::default());
     }
 
     #[test]

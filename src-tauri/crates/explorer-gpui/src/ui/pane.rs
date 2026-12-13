@@ -39,7 +39,7 @@ use crate::model::mutations::{self, TransferOutcome};
 use crate::model::pane::{
     vanished_fallback, EntryVisibility, InlineEdit, LoadError, LoadRequest, PaneState,
 };
-use crate::model::trash::{self, RecycleBin};
+use crate::model::trash::{self, TrashEntry};
 use crate::model::workspace::PaneId;
 use crate::ui::actions::{Run, FILE_LIST};
 use crate::ui::app_state::AppState;
@@ -577,12 +577,15 @@ pub struct PaneView {
     /// (`render_body`). Layout math is in design pixels: read its size
     /// through `design_viewport`.
     list_bounds: Rc<Cell<Bounds<Pixels>>>,
-    /// The Recycle Bin's list box (`bin-body`), as last laid out.
-    bin_list: Rc<Cell<Bounds<Pixels>>>,
+    /// The keyboard is on the list itself, not on a row: a press off the
+    /// rows focuses the WebView's `.file-list` (`tabindex="-1"`; its
+    /// `clearSelection` keeps the cursor), and a row takes the keyboard
+    /// back on a press or an arrow key. Shift+F10 opens at whichever has it.
+    keys_on_list: bool,
     /// The repository root of the listed folder, keyed by that folder.
     repo_root: Option<(String, String)>,
-    /// The Recycle Bin listing, while the pane shows `trash://`.
-    bin: RecycleBin,
+    /// The Recycle Bin's items by ID, while the pane shows `trash://`.
+    bin: std::sync::Arc<std::collections::HashMap<String, TrashEntry>>,
     /// The trash revision the bin last listed (`AppState::trash_revision`).
     bin_revision: u64,
     /// Folder Peek scans, watches and pointer state.
@@ -825,9 +828,9 @@ impl PaneView {
             file_menu: None,
             cursor_row: Rc::default(),
             list_bounds: Rc::default(),
-            bin_list: Rc::default(),
+            keys_on_list: false,
             repo_root: None,
-            bin: RecycleBin::default(),
+            bin: Default::default(),
             bin_revision: 0,
             peek: peek::PanePeek::default(),
             tile_motion: tile_motion::TileMotion::default(),
@@ -953,7 +956,7 @@ impl PaneView {
         let capability = self.wanted_capability(cx);
         self.state.set_capability(capability);
         if trash::is_location(&request.path) {
-            self.load_bin(request.ticket, request.path, cx);
+            self.load_bin(request.ticket, cx);
             return;
         }
         let LoadRequest { ticket, path } = request;
@@ -1333,7 +1336,9 @@ impl PaneView {
             return;
         };
         let (path, is_dir) = (row.path_wire(), row.is_dir());
-        if is_dir {
+        if self.bin_entry(&path).is_some() {
+            self.explain_trashed_open(cx);
+        } else if is_dir {
             self.navigate(&path, cx);
         } else {
             self.open_file(path, cx);
@@ -3168,6 +3173,7 @@ impl PaneView {
         }
         self.focus.focus(window, cx);
         cx.emit(PaneEvent::Activated);
+        self.keys_on_list = false;
         let Some(pos) = self.state.position_of(path) else {
             return cx.notify();
         };
@@ -3261,10 +3267,6 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The Recycle Bin's rows are no files: its own menu (`KIT-5`).
-        if self.in_bin() {
-            return self.open_bin_menu(at, from_keyboard, window, cx);
-        }
         let entries = menus::file_menu_entries(&MenuModel::of(self, cx), menus::hint(cx));
         let target = self.focus.clone();
         let ring = from_keyboard || FocusRing::shown(self.client, cx);
@@ -3292,20 +3294,16 @@ impl PaneView {
     /// Shift+F10: the menu opens at WebKit's keyboard anchor for the
     /// focused row (`EventHandler::sendContextMenuEventForKey`: the focused
     /// element's box, its left and 1px above its bottom), the row's own box
-    /// being the WebView's `.entry-item` (KIT-C1-R2), or in the Recycle Bin
-    /// its `.file-item` (KIT-B-R3); with the keyboard on the bin's list
-    /// rather than a row (after a press off the rows), the same anchor for
-    /// the list's box. With the cursor row out of view, at the list's
-    /// top-left.
+    /// being the WebView's `.entry-item` (KIT-C1-R2, KIT-B-R3); with the
+    /// keyboard on the list rather than a row (after a press off the rows),
+    /// the same anchor for the list's box. With the cursor row out of view,
+    /// at the list's top-left.
     fn open_file_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let tk = Tokens::get(cx);
         let at = match self.cursor_row.get() {
-            _ if self.in_bin() && self.bin.keys_on_list => {
-                let list = self.bin_list.get();
+            _ if self.keys_on_list => {
+                let list = self.list_bounds.get();
                 point(list.left(), list.bottom() - px(1.))
-            }
-            Some(row) if self.in_bin() => {
-                point(row.left() + tk.px(bin::ROW_INSET), row.bottom() - px(1.))
             }
             // The measured box is inside the entry's border: a row's 3px
             // selection edge on its left, a tile's bar under it.
@@ -3348,6 +3346,7 @@ impl PaneView {
         if claimed {
             return;
         }
+        self.keys_on_list = true;
         // A left press on the background starts a marquee; the band (empty
         // for a plain click) decides the selection on release.
         if e.button == MouseButton::Left && self.begin_marquee(e) {
@@ -3400,16 +3399,9 @@ impl PaneView {
             "pagedown" => Some(NavKey::PageDown),
             _ => None,
         };
-        if self.in_bin() {
-            if key.is_some_and(|key| self.bin_nav(key, mods.shift)) {
-                FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
-                cx.stop_propagation();
-                cx.notify();
-            }
-            return;
-        }
         if let Some(key) = key {
             if self.handle_nav(key, mods, cx) {
+                self.keys_on_list = false;
                 FocusRing::apply(self.client, RowFocusRing::keyboard_move, cx);
                 cx.stop_propagation();
             }
@@ -3642,9 +3634,15 @@ impl PaneView {
                 .place(pos)
                 .and_then(|place| self.peek_git_presentation(&place.parent, &row.name_wire(), cx))
         };
-        let name = wire::display(&row.name_wire());
+        let name = self.state.display_name(&row);
         let is_dir = row.is_dir();
         let modified = row.mtime_secs();
+        // A Recycle Bin row's Type column shows where it came from
+        // (`FileItem.svelte`: `entry.trash.originalFolder ?? "Unknown"`).
+        let trashed = self.bin_entry(&row.path_wire()).map(|e| {
+            trash::original_folder(e.original_path.as_deref())
+                .map_or_else(|| "Unknown".to_string(), |f| wire::display(&f))
+        });
         Some(RowTexts {
             path: row.path_wire(),
             date: modified
@@ -3653,22 +3651,23 @@ impl PaneView {
             date_title: modified
                 .map(explorer_core::format_local_iso)
                 .unwrap_or_default(),
-            kind: file_types::type_label(&name, is_dir),
+            kind: trashed.unwrap_or_else(|| file_types::type_label(&name, is_dir)),
             size: if is_dir {
                 EMPTY_CELL.into()
             } else {
                 format_size(row.size())
             },
             // Dotfiles, and entries hidden by hand while shown anyway.
-            hidden: explorer_core::is_hidden_name(row.name_bytes())
+            hidden: explorer_core::is_hidden_name(name.as_bytes())
                 || paths::parent(&row.path_wire())
                     .is_some_and(|folder| self.state.is_manually_hidden(&folder, &name)),
             // Listings carry no emptiness (#129): views ask for it lazily
             // ([`Self::ask_empty`]) and read the answer here.
             empty_dir: is_dir
                 && (row.is_empty() == Some(true)
-                    || crate::ui::resolutions::known_empty(&self.empty_key(pos, cx)?, cx)
-                        == Some(true)),
+                    || self.empty_key(pos, cx).is_some_and(|key| {
+                        crate::ui::resolutions::known_empty(&key, cx) == Some(true)
+                    })),
             cut: AppState::get(cx).clipboard.is_cut(&row.path_wire()),
             is_dir,
             is_git: row.is_git_repo(),
@@ -3687,6 +3686,10 @@ impl PaneView {
 
     /// The emptiness key of the folder at `pos` (`None` for a file).
     fn empty_key(&self, pos: usize, cx: &App) -> Option<crate::ui::resolutions::EmptyKey> {
+        // A trashed folder is not read for its contents.
+        if self.in_bin() {
+            return None;
+        }
         let row = self.state.row(pos)?;
         row.is_dir().then(|| {
             crate::ui::resolutions::empty_key(
@@ -3975,6 +3978,10 @@ impl PaneView {
     /// inside a peek drops into the peek's folder (#1323); a file of the
     /// listed folder leaves the drop to the pane background (None).
     fn row_drop_target(&self, pos: usize, path: &str, is_dir: bool) -> Option<String> {
+        // Nothing drops into a trashed folder.
+        if self.in_bin() {
+            return None;
+        }
         if is_dir {
             return Some(path.to_string());
         }
@@ -4035,7 +4042,7 @@ impl PaneView {
         } else {
             vec![native(&path)]
         };
-        let name = wire::display(paths::basename(&path));
+        let name = texts.name.clone();
         let picture = self.drag_picture(pos, texts, tk, cx);
         let is_dir = self.state.row(pos).is_some_and(|r| r.is_dir());
         let (left, right, hovered, clicked) =
@@ -4074,8 +4081,21 @@ impl PaneView {
             )
             .on_click(
                 cx.listener(move |this, e: &ClickEvent, _, cx| this.row_click(&clicked, e, cx)),
-            )
-            .on_drag(
+            );
+        el = if self.in_bin() {
+            // A Recycle Bin drag carries the items, which restore by ID
+            // where they land (#1554, L:1554): never a move by path.
+            let dragged = if selected {
+                self.bin_selected()
+            } else {
+                self.bin_entry(&path).cloned().into_iter().collect()
+            };
+            el.on_drag(bin::TrashDrag(dragged), move |d, pointer, _, cx| {
+                let picture = Some(picture.clone());
+                cx.new(|_| drag_ghost::DragGhost::new(d.0.len(), &name, picture, pointer))
+            })
+        } else {
+            el.on_drag(
                 EntryDrag::new(
                     drag_paths,
                     is_dir,
@@ -4101,7 +4121,8 @@ impl PaneView {
                 let payload =
                     drag_ghost::os_payload(&d.paths, &name, Some(&picture), viewer, w, cx);
                 Some(payload)
-            });
+            })
+        };
         if let Some(target) = self.row_drop_target(pos, &path, is_dir) {
             el = self.drop_into(el, target, cx);
         }
@@ -4967,6 +4988,10 @@ impl PaneView {
                 .get(k)
                 .map(|c| c.label.clone())
                 .unwrap_or_default(),
+            // The Recycle Bin's date is its deletion and its type column
+            // the original location (`DetailsView.svelte`'s `inTrash`).
+            Column::Date if self.in_bin() => "Date deleted".into(),
+            Column::Type if self.in_bin() => "Original location".into(),
             other => other.label().to_string(),
         }
     }
@@ -5193,7 +5218,6 @@ impl PaneView {
         }
         let tk = Tokens::get(cx);
         match self.render_placeholder(&tk, cx) {
-            _ if self.in_bin() => self.render_bin(&tk, cx),
             Some(p) => p,
             None => match self.state.view {
                 ViewMode::Details => self.render_details(&tk, window, cx),
@@ -5365,8 +5389,15 @@ impl PaneView {
     /// secondary text colour), "This folder is empty" at the body size,
     /// 12px apart, and the `.go-up-button` pill: a 14px chevron and "Go
     /// back" at 13px, 6px apart, padded 6px 14px in the control fill with a
-    /// 1px control stroke and the medium radius, 8px below the text.
+    /// 1px control stroke and the medium radius, 8px below the text. The
+    /// Recycle Bin says "The Trash is empty" (`trashText`: "Recycle Bin" on
+    /// Windows).
     fn empty_state(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
+        let empty = if self.in_bin() {
+            crate::domain::trash_label::platform_trash_text("The Trash is empty")
+        } else {
+            "This folder is empty".to_string()
+        };
         let ink = crate::ui::icons::rgb_hex(tk.t.text_secondary.over(tk.t.background));
         let folder = crate::ui::icons::Artwork::Markup {
             key: format!("empty-folder:{ink}"),
@@ -5390,7 +5421,7 @@ impl PaneView {
             .child(
                 div()
                     .text_size(tk.text_px(14.))
-                    .child("This folder is empty".test_text("This folder is empty")),
+                    .child(empty.clone().test_text(empty)),
             )
             .child(self.go_back_button(tk, cx))
             .into_any_element()

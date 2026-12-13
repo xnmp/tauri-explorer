@@ -229,7 +229,8 @@ impl PaneView {
             return;
         };
         let path = row.path_wire();
-        if trash::is_location(&path) {
+        // A trashed folder is no folder to read (`trash://<id>`).
+        if self.in_bin() {
             return;
         }
         let now = cx.background_executor().now();

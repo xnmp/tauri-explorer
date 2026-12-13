@@ -253,6 +253,10 @@ impl PaneView {
         texts: &RowTexts,
         size: TileSize,
     ) -> Option<ThumbKey> {
+        // Recycle Bin rows are no readable files (`trash://<id>`).
+        if self.in_bin() {
+            return None;
+        }
         let row = self.state.row(pos)?;
         Some(ThumbKey {
             path: texts.path.clone(),
@@ -306,7 +310,7 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> Option<FolderPreview> {
         let layout = self.state.tile_layout;
-        if !texts.is_dir || !layout.show_folder_thumbnails {
+        if !texts.is_dir || !layout.show_folder_thumbnails || self.in_bin() {
             return None;
         }
         let row = self.state.row(pos)?;

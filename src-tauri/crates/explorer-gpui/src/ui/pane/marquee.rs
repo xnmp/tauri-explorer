@@ -66,7 +66,7 @@ impl PaneView {
     /// selection). Returns false when no band can start here (the Details
     /// header, a view without one), so the caller handles the press.
     pub(super) fn begin_marquee(&mut self, e: &MouseDownEvent) -> bool {
-        if self.in_bin() || self.shows_placeholder() {
+        if self.shows_placeholder() {
             return false;
         }
         let container = rect(self.list_bounds.get());

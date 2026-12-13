@@ -118,6 +118,17 @@ pub fn app_recycle_bin() -> RecycleBinOpener {
     })
 }
 
+/// Lists the Recycle Bin (`listTrashLocation`).
+pub type TrashLister =
+    Rc<dyn Fn() -> LocalBoxFuture<'static, Result<crate::model::trash::TrashListing, String>>>;
+
+/// Every trash source, from the platform (`model::trash::list`). Tests narrow
+/// it to their own fixtures, so the user's real trash never reaches a test's
+/// rows or selection.
+pub fn platform_trash_lister() -> TrashLister {
+    Rc::new(|| Box::pin(crate::model::trash::list()))
+}
+
 /// "Open in System File Manager" (`openRecycleBinWithFeedback`): a
 /// failure is an error toast in the window that asked.
 pub fn open_recycle_bin(window: &Window, cx: &mut App) {

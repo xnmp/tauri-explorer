@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -481,31 +482,28 @@ pub fn plan_job(
 
 // ---- Persisted value cache -----------------------------------------------
 
-/// One column's values by revision key, oldest first.
+/// One column's values by revision key, oldest first: the order the
+/// storage file keeps (`cacheStore` evicts from its front).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ColumnValues(Vec<(String, String)>);
+pub struct ColumnValues(IndexMap<String, String>);
 
 impl ColumnValues {
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.0
-            .iter()
-            .rev()
-            .find(|(k, _)| k == key)
-            .map(|(_, v)| v.as_str())
+        self.0.get(key).map(String::as_str)
     }
 
     /// Stores `pairs` as the newest, evicting the oldest past `limit`.
     pub fn store(&mut self, pairs: &[(String, String)], limit: usize) {
         for (key, value) in pairs {
-            self.0.retain(|(k, _)| k != key);
-            self.0.push((key.clone(), value.clone()));
+            self.0.shift_remove(key);
+            self.0.insert(key.clone(), value.clone());
         }
         let over = self.0.len().saturating_sub(limit);
         self.0.drain(..over);
     }
 
     pub fn drop_paths(&mut self, drop: &impl Fn(&str) -> bool) {
-        self.0.retain(|(k, _)| !drop(value_key_path(k)));
+        self.0.retain(|k, _| !drop(value_key_path(k)));
     }
 
     pub fn len(&self) -> usize {
@@ -517,12 +515,11 @@ impl ColumnValues {
     }
 
     fn to_json(&self) -> Value {
-        Value::Object(
-            self.0
-                .iter()
-                .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-                .collect::<Map<_, _>>(),
-        )
+        let pairs = self
+            .0
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())));
+        Value::Object(pairs.collect())
     }
 }
 
@@ -555,8 +552,9 @@ impl Stored {
                 .filter(|(_, v)| v.is_string())
                 .filter_map(|(k, v)| display_value(v).map(|shown| (k.clone(), shown)))
                 .collect();
-            let over = pairs.len().saturating_sub(CACHE_LIMIT);
-            values.insert(column.id.clone(), ColumnValues(pairs[over..].to_vec()));
+            let mut kept = ColumnValues::default();
+            kept.store(&pairs, CACHE_LIMIT);
+            values.insert(column.id.clone(), kept);
         }
         Self { columns, values }
     }
@@ -843,6 +841,20 @@ mod tests {
         v.store(&[("k1".into(), "one".into()), ("k3".into(), "3".into())], 2);
         assert_eq!(v.get("k2"), None, "the oldest goes");
         assert_eq!(v.get("k1"), Some("one"));
+        // The file keeps them oldest first, whatever the keys' sort order.
+        let mut stored = Stored::default();
+        let col = create_column("x", &[]).unwrap();
+        stored.apply(&Change::Add(col.clone()));
+        let pairs =
+            [("b", "1"), ("a", "2"), ("c", "3")].map(|(k, v)| (k.to_string(), v.to_string()));
+        stored.apply(&Change::Values(col.id.clone(), pairs.to_vec()));
+        let text = Value::Object(stored.document()).to_string();
+        let back = Stored::parse(&text);
+        assert!(text.contains(r#"{"b":"1","a":"2","c":"3"}"#), "{text}");
+        assert_eq!(
+            back.values[&col.id].0.keys().collect::<Vec<_>>(),
+            ["b", "a", "c"]
+        );
         let key = value_key(&entry("a"));
         assert_eq!(value_key_path(&key), "/f/a");
         assert_eq!(value_key_path("junk"), "");

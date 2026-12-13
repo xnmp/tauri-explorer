@@ -32,6 +32,7 @@ use crate::model::preview::{
 };
 use crate::ui::app_state::AppState;
 use crate::ui::icons::entry_icon;
+use crate::ui::keyed;
 use crate::ui::markdown;
 use crate::ui::theme::Tokens;
 use crate::ui::tooltip::TooltipExt as _;
@@ -2105,7 +2106,7 @@ impl Render for PreviewView {
                 size: self.viewport,
             })
         });
-        let inner = match self.render_diff(vertical, &tk, mono, cx) {
+        let inner = match self.render_diff(vertical, &tk, mono, window, cx) {
             Some(diff) => diff,
             None => self.render_file(window, cx).into_any_element(),
         };
@@ -2193,6 +2194,45 @@ impl PreviewView {
                 }
             })
             .on_key_down(cx.listener(Self::key_down));
+        // `.fullscreen-exit` is a `<button>` before the content in the
+        // page's order: its stop is painted first, the button last.
+        let (exit_stop, exit) = self
+            .fullscreen
+            .then(|| {
+                let stop = keyed::Stop {
+                    id: "preview-fullscreen-exit".into(),
+                    radius: px(crate::ui::settings::RADIUS_SM),
+                    keys: keyed::Keys::Button,
+                    click: true,
+                };
+                let press = keyed::press(cx, |this, w, cx| this.set_fullscreen(false, w, cx));
+                // `.fullscreen-exit`: 28px, 12px from the corner, the
+                // subtle fill and control stroke. The fullscreen pane
+                // cancels the app zoom (`zoom: calc(1 / --app-zoom)`),
+                // so its chrome is in unscaled pixels.
+                let button = div()
+                    .id("preview-fullscreen-exit")
+                    .test_support()
+                    .absolute()
+                    .top(px(12.))
+                    .right(px(12.))
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(crate::ui::settings::RADIUS_SM))
+                    .border_1()
+                    .border_color(tk.c(|t| t.control_stroke))
+                    .cursor_pointer()
+                    .text_color(tk.c(|t| t.text_secondary))
+                    .bg(tk.c(|t| t.hover))
+                    .gtk_tooltip("Exit full screen (Esc)")
+                    .child(Icon::new(IconName::X).with_size(px(14.)));
+                let early = div().id("preview-fullscreen-exit-stop").absolute().size_0();
+                keyed::control_split(early, button, stop, press, &tk, window, cx)
+            })
+            .unzip();
+        let root = root.children(exit_stop);
         let root = if vertical {
             // A wide, short dock: name, badge and metadata share one row so
             // the content keeps the height.
@@ -2213,36 +2253,7 @@ impl PreviewView {
                 .children(sections)
         };
         if self.fullscreen {
-            return root
-                .child(
-                    // `.fullscreen-exit`: 28px, 12px from the corner, the
-                    // subtle fill and control stroke. The fullscreen pane
-                    // cancels the app zoom (`zoom: calc(1 / --app-zoom)`),
-                    // so its chrome is in unscaled pixels.
-                    div()
-                        .id("preview-fullscreen-exit")
-                        .test_support()
-                        .absolute()
-                        .top(px(12.))
-                        .right(px(12.))
-                        .size(px(28.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(crate::ui::settings::RADIUS_SM))
-                        .border_1()
-                        .border_color(tk.c(|t| t.control_stroke))
-                        .cursor_pointer()
-                        .text_color(tk.c(|t| t.text_secondary))
-                        .bg(tk.c(|t| t.hover))
-                        .gtk_tooltip("Exit full screen (Esc)")
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            cx.stop_propagation();
-                            this.set_fullscreen(false, w, cx);
-                        }))
-                        .child(Icon::new(IconName::X).with_size(px(14.))),
-                )
-                .into_any_element();
+            return root.children(exit).into_any_element();
         }
         // The body's divider on its docked edge; a layout may drop it
         // (Floating Islands: the island's own border bounds it).

@@ -212,14 +212,22 @@ impl ScmPanel {
         &self.filter
     }
 
+    /// `clearFilter`: empties the filter and focuses its input.
+    fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.state.filter.clear();
+        self.filter.update(cx, |f, cx| {
+            f.set_value("", window, cx);
+            f.focus_handle(cx).focus(window, cx);
+        });
+        cx.notify();
+    }
+
     /// Escape in the filter clears it and keeps the full list.
     fn filter_key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if e.keystroke.key == "escape" && crate::domain::git::scm_filter_active(&self.state.filter)
         {
             cx.stop_propagation();
-            self.state.filter.clear();
-            self.filter.update(cx, |f, cx| f.set_value("", window, cx));
-            cx.notify();
+            self.clear_filter(window, cx);
         }
     }
 
@@ -2208,6 +2216,36 @@ impl Render for ScmPanel {
                                 .line_height(relative(NORMAL_LINE)),
                         ),
                 )
+                // `.scm-filter-clear`: a `<button>` while the filter has text.
+                .when(git::scm_filter_active(&self.state.filter), |d| {
+                    let (hover, primary) = (tk.c(|t| t.hover), tk.c(|t| t.text_primary));
+                    let clear = div()
+                        .id("scm-filter-clear")
+                        .test_support()
+                        .relative()
+                        .flex_none()
+                        .size(tk.px(16.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(tk.px(4.))
+                        .cursor_pointer()
+                        .text_size(tk.text_px(14.))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .hover(move |s| s.bg(hover).text_color(primary))
+                        .gtk_tooltip("Clear filter (Esc)")
+                        .child("\u{d7}");
+                    let press = keyed::press(cx, |this, w, cx| this.clear_filter(w, cx));
+                    d.child(self.control(
+                        clear,
+                        "scm-filter-clear".into(),
+                        Keys::Button,
+                        press,
+                        &tk,
+                        window,
+                        cx,
+                    ))
+                })
         });
         let no_match = (empty == git::ScmEmpty::NoMatch).then(|| {
             div()

@@ -2198,3 +2198,84 @@ fn an_overflowing_strip_keeps_the_webviews_32px_drag_room(cx: &mut TestAppContex
         "{room} design px in a 480px window"
     );
 }
+
+/// The control holding the keyboard, by the ring it draws: its element's
+/// id (debug form).
+fn ringed(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        let rings: Vec<Vec<String>> = w
+            .elements()
+            .into_iter()
+            .filter(|e| format!("{:?}", e.path().last()).contains("control-ring"))
+            .map(|e| e.path().iter().map(|id| format!("{id:?}")).collect())
+            .collect();
+        assert!(rings.len() <= 1, "one ring at a time: {rings:?}");
+        rings.into_iter().next().map(|p| p[p.len() - 2].clone())
+    })
+    .unwrap()
+}
+
+/// RN-7 / DV-TAB-1 (`WindowTabBar.svelte`): the strip's scroll arrows are
+/// `<button>`s, the start one ahead of the tabs and the end one after
+/// them, before New tab, each drawing its ring while it is shown (a
+/// disabled button is no stop). Enter scrolls the strip and leaves the
+/// selection.
+#[gpui_kit::test]
+fn the_tab_scroll_arrows_are_tab_stops_around_the_tabs(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    open_tabs(cx, &fx, 60);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-scroll-left", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(find(cx, &fx, "tab-scroll-right").is_some(), "both shown");
+    let (left, right, new_tab) = (
+        r#"Name("tab-scroll-left")"#,
+        r#"Name("tab-scroll-right")"#,
+        r#"Name("new-tab")"#,
+    );
+    let mut order: Vec<String> = Vec::new();
+    for _ in 0..200 {
+        keys(cx, &fx, "tab");
+        let Some(id) = ringed(cx, &fx) else { continue };
+        if order.is_empty() && id != left {
+            continue;
+        }
+        order.push(id.clone());
+        if id == new_tab {
+            break;
+        }
+    }
+    assert_eq!(order.first().map(String::as_str), Some(left), "{order:?}");
+    assert!(
+        order[1].contains(r#"NamedInteger("tab", 0)"#),
+        "the start arrow, then the first tab: {order:?}"
+    );
+    let n = order.len();
+    assert_eq!(
+        order[n - 2],
+        right,
+        "the end arrow, then New tab: {order:?}"
+    );
+    assert_eq!(order[n - 1], new_tab);
+    assert_eq!(n, 60 + 3, "every tab between the arrows: {order:?}");
+    // Enter on the start arrow scrolls the strip, not the selection.
+    for _ in 0..120 {
+        if ringed(cx, &fx).as_deref() == Some(left) {
+            break;
+        }
+        keys(cx, &fx, "shift-tab");
+    }
+    assert_eq!(ringed(cx, &fx).as_deref(), Some(left));
+    let before = tab(cx, &fx, 59).left();
+    keys(cx, &fx, "enter");
+    assert!(
+        tab(cx, &fx, 59).left() > before,
+        "Enter scrolled the strip back"
+    );
+    assert_eq!(active_index(cx, &fx), 59, "selection unchanged");
+    assert_eq!(ringed(cx, &fx).as_deref(), Some(left), "it keeps the ring");
+}

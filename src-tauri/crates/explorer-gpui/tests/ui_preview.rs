@@ -5331,3 +5331,63 @@ fn the_preview_content_is_a_tab_stop_that_scrolls_from_the_keyboard(cx: &mut Tes
         "Home scrolls back to the top"
     );
 }
+
+/// RN-7 / DV-TAB-1 (`PreviewPane.svelte`): the fullscreen pane's exit
+/// button is a `<button>` before its content, so Tab from the keyboard's
+/// start of the pane reaches it first, drawing its ring; Enter and Space
+/// (on its release) leave fullscreen.
+#[gpui_kit::test]
+fn the_fullscreen_exit_is_the_first_tab_stop_and_enter_leaves_fullscreen(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    landscape(cx, &fx);
+    with_window(cx, &fx, |w, _| w.activate_window());
+    let ring = |cx: &mut TestAppContext| {
+        use gpui_kit::test::TestQueryExt as _;
+        with_window(cx, &fx, |w, _| {
+            w.elements()
+                .into_iter()
+                .filter(|e| format!("{:?}", e.path().last()).contains("control-ring"))
+                .map(|e| {
+                    let p: Vec<String> = e.path().iter().map(|id| format!("{id:?}")).collect();
+                    p[p.len() - 2].clone()
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    for key in ["enter", "space"] {
+        with_window(cx, &fx, |w, cx| w.click("preview-image", cx));
+        assert!(preview(cx, &fx, |p| p.is_fullscreen()), "{key}");
+        assert!(ring(cx).is_empty(), "{key}: no ring at rest");
+        keys(cx, &fx, "tab");
+        assert_eq!(
+            ring(cx),
+            [r#"Name("preview-fullscreen-exit")"#],
+            "{key}: Tab reaches the exit button first"
+        );
+        if key == "space" {
+            // A `<button>` presses on Space's release.
+            let ks = gpui_kit::Keystroke::parse("space").unwrap();
+            with_window(cx, &fx, |w, cx| {
+                w.dispatch_event(
+                    gpui_kit::PlatformInput::KeyDown(gpui_kit::KeyDownEvent {
+                        keystroke: ks.clone(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                )
+            });
+            assert!(preview(cx, &fx, |p| p.is_fullscreen()), "armed only");
+            with_window(cx, &fx, |w, cx| {
+                w.dispatch_event(
+                    gpui_kit::PlatformInput::KeyUp(gpui_kit::KeyUpEvent { keystroke: ks }),
+                    cx,
+                );
+            });
+            settle(cx, &fx);
+        } else {
+            keys(cx, &fx, key);
+        }
+        assert!(!preview(cx, &fx, |p| p.is_fullscreen()), "{key}: leaves");
+    }
+}

@@ -17,6 +17,7 @@ use crate::domain::git::DiffOp;
 use crate::domain::preview;
 use crate::domain::theme::Rgba;
 use crate::model::git::DiffTarget;
+use crate::ui::keyed;
 use crate::ui::theme::Tokens;
 
 impl PreviewView {
@@ -118,6 +119,7 @@ impl PreviewView {
         vertical: Option<Bounds<Pixels>>,
         tk: &Tokens,
         mono: SharedString,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let target = self.diff.target()?;
@@ -175,7 +177,7 @@ impl PreviewView {
                             .hunk_at(index)
                             .filter(|_| commit.is_none())
                             .map(|h| h.patch.clone());
-                        self.render_line(index, line, hunk, staged, added, tk, cx)
+                        self.render_line(index, line, hunk, staged, added, tk, window, cx)
                     })
                     .collect()
             })
@@ -202,6 +204,7 @@ impl PreviewView {
                 false,
                 DiffRequest::OpenFile,
                 tk,
+                window,
                 cx,
             ));
             if staged {
@@ -211,6 +214,7 @@ impl PreviewView {
                     false,
                     DiffRequest::Op(DiffOp::Unstage, None),
                     tk,
+                    window,
                     cx,
                 ));
             } else {
@@ -220,6 +224,7 @@ impl PreviewView {
                     false,
                     DiffRequest::Op(DiffOp::Stage, None),
                     tk,
+                    window,
                     cx,
                 ));
                 if !added {
@@ -229,12 +234,21 @@ impl PreviewView {
                         true,
                         DiffRequest::Op(DiffOp::Discard, None),
                         tk,
+                        window,
                         cx,
                     ));
                 }
             }
         }
-        actions.push(self.action_button("diff-close", "Close", false, DiffRequest::Close, tk, cx));
+        actions.push(self.action_button(
+            "diff-close",
+            "Close",
+            false,
+            DiffRequest::Close,
+            tk,
+            window,
+            cx,
+        ));
         let name_el = div()
             .id("preview-filename")
             .test_support()
@@ -405,6 +419,7 @@ impl PreviewView {
 
     /// `.diff-action-btn`: 3px 10px, a divider outline, 12px secondary
     /// text; hover fills it, and a danger button turns critical.
+    #[allow(clippy::too_many_arguments)]
     fn action_button(
         &self,
         id: &'static str,
@@ -412,15 +427,17 @@ impl PreviewView {
         danger: bool,
         request: DiffRequest,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let hover = tk.c(|t| t.hover);
         let primary = tk.c(|t| t.text_primary);
         let critical = tk.c(|t| t.status_text.critical);
         let critical_line = tk.c(|t| t.critical);
-        div()
+        let button = div()
             .id(id)
             .test_support()
+            .relative()
             .px(tk.px(10.))
             .py(tk.px(3.))
             .rounded(tk.px(4.))
@@ -437,11 +454,9 @@ impl PreviewView {
                     s.bg(hover).text_color(primary)
                 }
             })
-            .on_click(
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.request(request.clone(), cx)),
-            )
-            .child(label.test_text(label))
-            .into_any_element()
+            .child(label.test_text(label));
+        let press = keyed::press(cx, move |this, _, cx| this.request(request.clone(), cx));
+        keyed::control(button, button_stop(id.into(), tk), press, tk, window, cx).into_any_element()
     }
 
     /// One `.diff-line`: old and new line numbers in 36px gutters, the
@@ -456,6 +471,7 @@ impl PreviewView {
         staged: bool,
         added: bool,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (bg, sigil, sigil_color) = match line.kind {
@@ -490,7 +506,16 @@ impl PreviewView {
                 let mut buttons = Vec::new();
                 let mut push = |id: &'static str, label: &'static str, op: DiffOp, danger: bool| {
                     let patch = patch.clone();
-                    buttons.push(self.hunk_button((id, index), label, op, patch, danger, tk, cx));
+                    buttons.push(self.hunk_button(
+                        (id, index),
+                        label,
+                        op,
+                        patch,
+                        danger,
+                        tk,
+                        window,
+                        cx,
+                    ));
                 };
                 if staged {
                     push("hunk-unstage", "Unstage hunk", DiffOp::UnstageHunk, false);
@@ -563,11 +588,13 @@ impl PreviewView {
         patch: String,
         danger: bool,
         tk: &Tokens,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
+        let button = div()
             .id(id)
             .test_support()
+            .relative()
             .px(tk.px(3.))
             .py(tk.px(1.))
             .rounded(tk.px(4.))
@@ -581,11 +608,22 @@ impl PreviewView {
                 tk.c(|t| t.text_secondary)
             })
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.request(DiffRequest::Op(op, Some(patch.clone())), cx)
-            }))
-            .child(label.test_text(label))
-            .into_any_element()
+            .child(label.test_text(label));
+        let press = keyed::press(cx, move |this, _, cx| {
+            this.request(DiffRequest::Op(op, Some(patch.clone())), cx)
+        });
+        let stop = button_stop(format!("{}-{}", id.0, id.1).into(), tk);
+        keyed::control(button, stop, press, tk, window, cx).into_any_element()
+    }
+}
+
+/// `.diff-action-btn` and `.hunk-action` are `<button>`s.
+fn button_stop(id: SharedString, tk: &Tokens) -> keyed::Stop {
+    keyed::Stop {
+        id,
+        radius: tk.px(4.),
+        keys: keyed::Keys::Button,
+        click: true,
     }
 }
 

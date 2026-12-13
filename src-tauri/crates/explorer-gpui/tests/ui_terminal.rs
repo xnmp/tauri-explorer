@@ -2139,3 +2139,95 @@ fn measure_terminal_full_screen_frame(cx: &mut TestAppContext) {
         times[0]
     );
 }
+
+/// The terminal stop holding the keyboard, found by the ring it draws: the
+/// separator's (`"separator"`) or a control's (its element id).
+fn terminal_stop(cx: &mut TestAppContext, fx: &Fixture) -> Option<String> {
+    use gpui_kit::test::TestQueryExt as _;
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        let rings: Vec<Vec<String>> = w
+            .elements()
+            .into_iter()
+            .filter(|e| {
+                let last = format!("{:?}", e.path().last());
+                last.contains("control-ring") || last.contains("resize-focus-ring")
+            })
+            .map(|e| e.path().iter().map(|id| format!("{id:?}")).collect())
+            .collect();
+        assert!(rings.len() <= 1, "one ring at a time: {rings:?}");
+        let path = rings.into_iter().next()?;
+        if path.last().is_some_and(|l| l.contains("resize-focus-ring")) {
+            return path
+                .iter()
+                .any(|p| p.contains("terminal-panel"))
+                .then(|| "separator".to_string());
+        }
+        path.get(path.len().wrapping_sub(2))
+            .filter(|_| path.iter().any(|p| p.contains("terminal-panel")))
+            .map(|p| p.replace("Name(\"", "").replace("\")", ""))
+    })
+    .unwrap()
+}
+
+/// RN-7 / DV-TAB-1 (`TerminalPanel.svelte`): the panel's separator
+/// (`ResizeHandle`, first in the panel) and its Hide button (`.action-btn`,
+/// a `<button>`) are Tab stops in that order, each drawing its ring; Enter
+/// on Hide closes the panel.
+#[gpui_kit::test]
+fn tab_reaches_the_terminals_separator_then_its_hide_button(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    open_terminal(cx, &fx);
+    focus_files(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..80 {
+        keys(cx, &fx, "tab");
+        if let Some(stop) = terminal_stop(cx, &fx) {
+            if seen.last() != Some(&stop) {
+                seen.push(stop);
+            }
+            if seen.len() == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(seen, ["separator", "terminal-hide"], "in the page's order");
+    keys(cx, &fx, "enter");
+    assert!(!visible(cx, &fx), "Enter on Hide closes the panel");
+}
+
+/// RN-7 / DV-TAB-1: once the shell has exited its Restart button
+/// (`.restart-btn`) is a Tab stop with a ring, after Hide; Enter starts a
+/// new shell.
+#[gpui_kit::test]
+fn tab_reaches_the_restart_button_and_enter_starts_a_new_shell(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let panel = open_terminal(cx, &fx);
+    run_command_no_prompt(cx, &fx, "exit");
+    wait_until(cx, &fx, "exit and the end of output", |cx| {
+        panel.read_with(cx, |p, _| p.exited() && p.output_closed())
+    });
+    focus_files(cx, &fx);
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..80 {
+        keys(cx, &fx, "tab");
+        if let Some(stop) = terminal_stop(cx, &fx) {
+            let done = stop == "terminal-restart";
+            if seen.last() != Some(&stop) {
+                seen.push(stop);
+            }
+            if done {
+                break;
+            }
+        }
+    }
+    assert_eq!(seen, ["separator", "terminal-hide", "terminal-restart"]);
+    keys(cx, &fx, "enter");
+    wait_until(cx, &fx, "a new shell", |cx| {
+        !panel.read_with(cx, |p, _| p.exited())
+    });
+}

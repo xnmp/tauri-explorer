@@ -30,6 +30,7 @@ use crate::model::terminal::{
 };
 use crate::ui::actions::Run;
 use crate::ui::app_state::AppState;
+use crate::ui::keyed;
 use crate::ui::pane::EntryDrag;
 use crate::ui::theme::{hsla, mono_font, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
@@ -1211,11 +1212,26 @@ impl Render for TerminalPanel {
             .text_color(tk.c(|t| t.text_secondary))
             .hover(|s| s.bg(tk.c(|t| t.hover)))
             .gtk_tooltip("Hide terminal")
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(TerminalEvent::Hide)))
+            .relative()
             .child(crate::ui::icons::artwork_image(
                 crate::ui::icons::glyph("terminal-hide", tk.t.text_secondary),
                 f32::from(tk.px(14.)),
             ));
+        // `.action-btn` is a `<button>`.
+        let stop = |id: &'static str, radius: f32| keyed::Stop {
+            id: id.into(),
+            radius: tk.px(radius),
+            keys: keyed::Keys::Button,
+            click: true,
+        };
+        let hide = keyed::control(
+            hide,
+            stop("terminal-hide", 4.),
+            keyed::press(cx, |_, _, cx| cx.emit(TerminalEvent::Hide)),
+            &tk,
+            window,
+            cx,
+        );
         let header = div()
             .flex()
             .flex_none()
@@ -1234,6 +1250,33 @@ impl Render for TerminalPanel {
             )
             .child(hide);
         let exited = (self.phase == Phase::Exited).then(|| {
+            let restart = div()
+                .id("terminal-restart")
+                .test_support()
+                .relative()
+                .px(tk.px(14.))
+                .py(tk.px(4.))
+                .rounded(tk.px(4.))
+                .border_1()
+                .border_color(tk.c(|t| t.control_stroke))
+                .bg(tk.c(|t| t.control_fill))
+                .text_color(tk.c(|t| t.text_primary))
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+                .cursor_pointer()
+                .hover(|s| s.bg(tk.c(|t| t.control_fill_secondary)))
+                .child("Restart".test_text("Restart"));
+            let press = keyed::press(cx, |this, w, cx| {
+                this.restart(cx);
+                this.focus.focus(w, cx);
+            });
+            let restart = keyed::control(
+                restart,
+                stop("terminal-restart", 4.),
+                press,
+                &tk,
+                window,
+                cx,
+            );
             div()
                 .id("terminal-exited")
                 .test_support()
@@ -1250,26 +1293,7 @@ impl Render for TerminalPanel {
                 .text_color(tk.c(|t| t.text_secondary))
                 .text_size(tk.text_px(13.))
                 .child("Shell exited".test_text("Shell exited"))
-                .child(
-                    div()
-                        .id("terminal-restart")
-                        .test_support()
-                        .px(tk.px(14.))
-                        .py(tk.px(4.))
-                        .rounded(tk.px(4.))
-                        .border_1()
-                        .border_color(tk.c(|t| t.control_stroke))
-                        .bg(tk.c(|t| t.control_fill))
-                        .text_color(tk.c(|t| t.text_primary))
-                        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(tk.c(|t| t.control_fill_secondary)))
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            this.restart(cx);
-                            this.focus.focus(w, cx);
-                        }))
-                        .child("Restart".test_text("Restart")),
-                )
+                .child(restart)
         });
         let drop_fill = hsla(tk.t.accent.mix_transparent(8.0).over(palette.background));
         let accent = tk.c(|t| t.accent);
@@ -1285,6 +1309,17 @@ impl Render for TerminalPanel {
             .bg(hsla(palette.background))
             .rounded(inner)
             .when_some(rule, |d, rule| d.border_t_1().border_color(hsla(rule)))
+            // The separator's Tab stop, ahead of the header's as the
+            // page's handle is; the handle itself is drawn last, over the
+            // panel's edge.
+            .child(
+                div()
+                    .id("terminal-resize-stop")
+                    .absolute()
+                    .size_0()
+                    .track_focus(&self.separator)
+                    .on_key_down(cx.listener(Self::separator_key)),
+            )
             .child(header)
             .child(grid)
             .children(exited)
@@ -1322,7 +1357,6 @@ impl Render for TerminalPanel {
                         &tk,
                         crate::ui::pane::FocusRing::focus_visible(&self.separator, window, cx),
                     ))
-                    .track_focus(&self.separator)
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -1347,7 +1381,6 @@ impl Render for TerminalPanel {
                             cx.notify();
                         }),
                     )
-                    .on_key_down(cx.listener(Self::separator_key))
                     .on_drag(TerminalResize, |_, _, _, cx| cx.new(|_| ResizeGhost)),
             )
             .on_drag_move::<TerminalResize>(cx.listener(

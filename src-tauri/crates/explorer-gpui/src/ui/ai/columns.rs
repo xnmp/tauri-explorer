@@ -16,10 +16,11 @@
 //! written at once, values 1.5s after they arrive, each write re-read and
 //! merged so the other shell's columns survive. Answers are cached by path,
 //! size and mtime, so either shell's answers serve the other. A path is
-//! asked at most once per session until Refresh; errors go to the window
-//! once per column. A job runs only for the folder its pane lists (a Folder
-//! Peek child is not the agent's to read, as the WebView's
-//! `folder_not_open`). Closing the window cancels its jobs
+//! asked at most once per session until Refresh or a saved connection;
+//! errors go to the window once per column. A job runs only for the folder
+//! its pane lists (a Folder Peek child is not the agent's to read, as the
+//! WebView's `folder_not_open`), at most `AGENT_MAX_CONCURRENT` per window
+//! at a time. Closing the window cancels its jobs
 //! (`WindowAi`); a refresh, a removal or switching the plugin off cancels
 //! theirs.
 
@@ -60,9 +61,9 @@ struct FolderJobs {
     asked: HashSet<String>,
 }
 
+/// `request_id` is unique for the process (`next_job` never resets).
 #[derive(Clone)]
 struct Job {
-    id: u64,
     caller: String,
     request_id: String,
 }
@@ -83,8 +84,6 @@ struct AiColumns {
     /// Per-column registrations, replaced when the columns change.
     registered: Vec<String>,
     next_job: u64,
-    /// Bumped on each start: request ids are never reused across one.
-    incarnation: u64,
 }
 
 impl Global for AiColumns {}
@@ -199,7 +198,6 @@ fn sync(cx: &mut App) {
 
 /// The plugin was switched on: read its storage, then show its columns.
 pub fn started(cx: &mut App) {
-    state(cx).incarnation += 1;
     let read = AppState::get(cx).plugin_keys.storage(PLUGIN_ID);
     cx.spawn(async move |cx| {
         // Unreadable storage reads as no columns, as the WebView's load.
@@ -397,14 +395,13 @@ pub fn cells(req: &CellRequest<'_>, cx: &mut App) -> Vec<Vec<Option<String>>> {
                 Some(value) => out[i][j] = Some(value.to_string()),
                 // Only the pane's folder is asked: a Folder Peek child waits,
                 // unmarked, until its own folder is opened (`folder_not_open`).
-                None if rules::folder_of(&row.path) == folder => {
-                    if !s
+                None if rules::folder_of(&row.path) == folder
+                    && !s
                         .folders
                         .get(&key)
-                        .is_some_and(|f| f.asked.contains(&row.path))
-                    {
-                        misses.push(row.clone());
-                    }
+                        .is_some_and(|f| f.asked.contains(&row.path)) =>
+                {
+                    misses.push(row.clone())
                 }
                 None => {}
             }
@@ -456,9 +453,8 @@ fn start_job(
     };
     s.next_job += 1;
     let job = Job {
-        id: s.next_job,
         caller: agent_caller(client),
-        request_id: format!("ai-columns-{}-{}", s.incarnation, s.next_job),
+        request_id: format!("ai-columns-{}", s.next_job),
     };
     s.folders.get_mut(&key).expect("just made").job = Some(job.clone());
     let request = AgentRequest {
@@ -475,11 +471,11 @@ fn start_job(
         let result = reply.await;
         cx.update(|cx| {
             let s = state(cx);
-            let Some(jobs) = s
-                .folders
-                .get_mut(&key)
-                .filter(|f| f.job.as_ref().is_some_and(|j| j.id == job.id))
-            else {
+            let Some(jobs) = s.folders.get_mut(&key).filter(|f| {
+                f.job
+                    .as_ref()
+                    .is_some_and(|j| j.request_id == job.request_id)
+            }) else {
                 // Refreshed, removed or switched off meanwhile.
                 return;
             };

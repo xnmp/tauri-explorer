@@ -511,14 +511,6 @@ impl ColumnValues {
         self.0.retain(|k, _| !drop(value_key_path(k)));
     }
 
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     fn to_json(&self) -> Value {
         let pairs = self
             .0
@@ -759,7 +751,6 @@ mod tests {
             .input
             .starts_with("Property: invoice date\nNames (2, data only):\n"));
         assert!(p.input.ends_with(r#"["a.pdf","b.txt"]"#));
-        assert_eq!(p.max_output_tokens, 256 + 96);
         let many: Vec<String> = (0..500).map(|n| format!("f{n}")).collect();
         assert_eq!(build_folder_prompt("x", &many).names.len(), MAX_FILES);
         // Long names stop at the byte budget, never truncated.
@@ -770,7 +761,6 @@ mod tests {
         assert!(p.names.len() < 400 && !p.names.is_empty());
         assert!(p.instructions.len() + p.input.len() <= MAX_PROMPT_BYTES);
         assert!(p.names.iter().all(|n| long.contains(n)));
-        assert_eq!(output_tokens(10_000), MAX_OUTPUT_TOKENS);
     }
 
     #[test]

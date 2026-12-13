@@ -17,10 +17,12 @@
 //!   GPUI's own tooltip delay; a press or the pointer leaving hides it
 //!   (GPUI's tooltip machinery, as GTK).
 //!
-//! Not drawn: `text-shadow: 0 1px black` (GPUI has no text shadow), GTK's
-//! placement centred under the cursor (GPUI anchors the tooltip's corner at
-//! the pointer; [`Look::below`] moves it under a 24px cursor as GTK does),
-//! and the GTK font family (the shell's UI face instead). The tooltip is
+//! GTK places it centred under the cursor's box (PIX-2(o)): its top
+//! [`Look::below`] under the pointer, or above the box when it does not fit
+//! below, and inside the window (GTK's popup can leave it).
+//!
+//! Not drawn: `text-shadow: 0 1px black` (GPUI has no text shadow) and the
+//! GTK font family (the shell's UI face instead). The tooltip is
 //! the toolkit's, so the app's zoom does not scale it. The kit's tooltip
 //! (a popover bubble with a ring and shadow) appears nowhere.
 //!
@@ -75,8 +77,7 @@ pub struct Look {
     /// (about half an em).
     pub max_width: f32,
     /// How far under the pointer the tooltip's top sits: GTK anchors it
-    /// below the cursor's box (half a 24px cursor) plus its 4px gap; GPUI
-    /// adds 1px of its own.
+    /// below the cursor's box (half a 24px cursor) plus its 4px gap.
     pub below: f32,
 }
 
@@ -88,7 +89,7 @@ pub const LOOK: Look = Look {
     padding: 14.,
     font: 11. * 96. / 72.,
     max_width: 70. * (11. * 96. / 72.) * 0.5,
-    below: 15.,
+    below: 16.,
 };
 
 /// Attaches GTK's tooltip to an element (every tooltip in the shell goes
@@ -126,7 +127,12 @@ fn attach<E: TooltipExt>(el: E, text: SharedString, scope: Scope) -> E {
         let target = built.borrow().clone();
         let client = window.window_handle().window_id().as_u64();
         if Gate::admit(client, target.as_ref(), scope, cx) {
-            cx.new(|_| Tooltip { text: text.clone() }).into()
+            let at = window.mouse_position();
+            cx.new(|_| Tooltip {
+                text: text.clone(),
+                at,
+            })
+            .into()
         } else {
             cx.new(|_| Held).into()
         }
@@ -137,6 +143,8 @@ fn attach<E: TooltipExt>(el: E, text: SharedString, scope: Scope) -> E {
 /// A tooltip's text, drawn as GTK draws it.
 struct Tooltip {
     text: SharedString,
+    /// The pointer when it showed: GTK's tooltip stays put.
+    at: Point<Pixels>,
 }
 
 /// A tooltip GTK would not show: nothing drawn.
@@ -363,24 +371,34 @@ impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let l = LOOK;
         let text = self.text.clone();
-        div().pt(px(l.below)).child(
-            div()
-                .id("tooltip")
-                .test_support()
-                .max_w(px(l.max_width))
-                .p(px(l.padding))
-                .rounded(px(l.radius))
-                .bg(hsla(l.fill))
-                .border_1()
-                .border_color(hsla(l.stroke))
-                .font_family(crate::ui::theme::UI_FONT)
-                .text_size(px(l.font))
-                // GTK's own tooltip, not page text: no tracking.
-                .letter_spacing(px(0.))
-                .line_height(relative(crate::ui::field::NORMAL_LINE))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(hsla(l.text))
-                .child(text.clone().test_text(text)),
-        )
+        // The cursor's box, `below` round the pointer: the tooltip hangs
+        // centred under it, or sits over it when there is no room below.
+        let cursor = Bounds::new(
+            point(self.at.x, self.at.y - px(l.below)),
+            size(px(0.), px(2. * l.below)),
+        );
+        anchored()
+            .attach(cursor, Anchor::BottomCenter)
+            .anchor(Anchor::TopCenter)
+            .snap_to_window()
+            .child(
+                div()
+                    .id("tooltip")
+                    .test_support()
+                    .max_w(px(l.max_width))
+                    .p(px(l.padding))
+                    .rounded(px(l.radius))
+                    .bg(hsla(l.fill))
+                    .border_1()
+                    .border_color(hsla(l.stroke))
+                    .font_family(crate::ui::theme::UI_FONT)
+                    .text_size(px(l.font))
+                    // GTK's own tooltip, not page text: no tracking.
+                    .letter_spacing(px(0.))
+                    .line_height(relative(crate::ui::field::NORMAL_LINE))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(hsla(l.text))
+                    .child(text.clone().test_text(text)),
+            )
     }
 }

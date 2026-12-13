@@ -522,7 +522,16 @@ fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext
                 .collect()
         })
         .unwrap();
-    assert_eq!(listed, ["File Operations", "Copying", "notes.txt", "0%"]);
+    assert_eq!(
+        listed,
+        [
+            "File Operations",
+            "Cancel All",
+            "Copying",
+            "notes.txt",
+            "0%"
+        ]
+    );
     cx.update_window(fx.handle, |_, w, cx| w.click("conflict-replace", cx))
         .unwrap();
     settle(cx, &fx);
@@ -543,6 +552,31 @@ fn a_file_job_row_shows_its_status_mark_and_icon_buttons(cx: &mut TestAppContext
     .unwrap();
     settle(cx, &fx);
     assert!(!shown(cx, &fx, "jobs-panel"), "dismissed");
+}
+
+/// PIX-2(r) (`ProgressDialog.svelte:86-95`): while a file operation runs
+/// the header offers "Cancel All", which stops every running one; it goes
+/// once nothing runs.
+#[gpui_kit::test]
+fn cancel_all_in_the_panel_header_stops_the_running_copy(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    paused_copy(cx, &fx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    settle(cx, &fx);
+    let heading = bounds_of(cx, &fx, "jobs-panel-heading").expect("heading");
+    let all = bounds_of(cx, &fx, "jobs-cancel-all").expect("Cancel All while a copy runs");
+    assert!(all.left() > heading.right(), "{heading:?} {all:?}");
+    assert!(texts(cx, &fx).iter().any(|t| t == "Cancel All"));
+    cx.update_window(fx.handle, |_, w, cx| w.click("jobs-cancel-all", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "jobs-panel"), "the cancelled job left");
+    assert!(!shown(cx, &fx, "conflict-replace"), "its prompt closed");
+    assert_eq!(
+        fs::read_to_string(fx.root.join("alpha/notes.txt")).unwrap(),
+        "old"
+    );
 }
 
 /// `jobs-panel.spec.ts`: Cancel stops a running copy before it lands; the

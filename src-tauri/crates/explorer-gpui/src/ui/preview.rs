@@ -795,7 +795,9 @@ impl PreviewView {
     /// `.preview-header`: the name (14px semibold) over an uppercase accent
     /// pill naming the type, above a divider. A wide, short dock keeps them
     /// on one row so the content keeps its height.
-    fn render_header(&self, stacked: bool, tk: &Tokens) -> Option<AnyElement> {
+    /// `row_limit`: a top or bottom dock's header column, at most this
+    /// wide (`domain::preview::vertical_header_limit`); `None` stacks it.
+    fn render_header(&self, row_limit: Option<f32>, tk: &Tokens) -> Option<AnyElement> {
         let (name, badge) = self.header()?;
         let path: SharedString = self
             .subject()
@@ -807,23 +809,26 @@ impl PreviewView {
             div()
                 .flex()
                 .min_w_0()
-                .map(|d| {
-                    if stacked {
-                        d.flex_none()
-                            .flex_col()
-                            .items_start()
-                            .gap(tk.px(6.))
-                            .pt(tk.px(16.))
-                            .px(tk.px(info_inset(false)))
-                            .pb(tk.px(14.))
-                            .border_b_1()
-                            .border_color(tk.c(|t| t.divider.over(t.background)))
-                    } else {
-                        d.items_center()
-                            .gap(tk.px(8.))
-                            .px(tk.px(info_inset(true)))
-                            .py(tk.px(8.))
-                    }
+                // `.preview-header`'s rule stays in a top or bottom dock,
+                // so it runs on under the info column's.
+                .border_b_1()
+                .border_color(tk.c(|t| t.divider.over(t.background)))
+                .map(|d| match row_limit {
+                    None => d
+                        .flex_none()
+                        .flex_col()
+                        .items_start()
+                        .gap(tk.px(6.))
+                        .pt(tk.px(16.))
+                        .px(tk.px(info_inset(false)))
+                        .pb(tk.px(14.)),
+                    Some(limit) => d
+                        .flex_shrink_0()
+                        .max_w(tk.px(limit))
+                        .items_center()
+                        .gap(tk.px(8.))
+                        .px(tk.px(info_inset(true)))
+                        .py(tk.px(8.)),
                 })
                 .child(
                     div()
@@ -857,7 +862,13 @@ impl PreviewView {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(crate::ui::theme::hsla(accent))
                         .bg(crate::ui::theme::hsla(accent.mix_transparent(12.0)))
-                        .whitespace_nowrap()
+                        // Stacked, the `inline-flex` pill wraps its words
+                        // in a narrow pane; beside the info it keeps one
+                        // line (`.vertical` `.preview-type-badge`).
+                        .map(|d| match row_limit {
+                            None => d.max_w_full(),
+                            Some(_) => d.whitespace_nowrap(),
+                        })
                         .child(badge.to_uppercase()),
                 )
                 .into_any_element(),
@@ -878,7 +889,12 @@ impl PreviewView {
             .flex_col()
             .flex_none()
             .when(vertical, |d| {
-                d.gap(tk.px(2.))
+                // `minmax(0, 1fr)`: the rest of the row, labels at its
+                // start and values at its end.
+                d.flex_1()
+                    .min_w_0()
+                    .justify_center()
+                    .gap(tk.px(2.))
                     .px(tk.px(info_inset(true)))
                     .py(tk.px(8.))
                     .border_b_1()
@@ -2053,8 +2069,15 @@ impl PreviewView {
         // Fullscreen hides the header and info rows so the content fills
         // the window (`.preview-pane.fullscreen .preview-header`).
         let show_info = settings.show_preview_info && self.subject().is_some() && !self.fullscreen;
+        let row_limit = vertical.then(|| {
+            let frame = self
+                .frame_bounds
+                .get()
+                .map_or(self.viewport.width, |b| b.size.width);
+            crate::domain::preview::vertical_header_limit(f32::from(frame) / tk.scale.max(0.01))
+        });
         let header = show_info
-            .then(|| self.render_header(!vertical, &tk))
+            .then(|| self.render_header(row_limit, &tk))
             .flatten();
         let info = show_info.then(|| self.render_info(vertical, &tk));
         let sections = show_info
@@ -2118,8 +2141,7 @@ impl PreviewView {
                 div()
                     .flex()
                     .flex_none()
-                    .items_center()
-                    .justify_between()
+                    .w_full()
                     .children(header)
                     .children(info),
             )

@@ -775,6 +775,9 @@ impl FileMenu {
             Some(MenuEntry::Item(item)) => format!("{}-submenu", item.label.to_lowercase()),
             _ => "submenu".into(),
         };
+        // `.submenu { min-width: 120px }`, `.ai-submenu { min-width: 180px }`
+        // (the WebView's Columns submenu is 144px wide at 120%).
+        let min_width = if id == "ai-submenu" { 180. } else { 120. };
         let m = self.style.metrics();
         let flyout = BoxShadow {
             color: hsla(0., 0., 0., if tk.t.dark { 0.4 } else { 0.14 }),
@@ -820,7 +823,7 @@ impl FileMenu {
                             .occlude()
                             .flex()
                             .flex_col()
-                            .min_w(tk.px(200.))
+                            .min_w(tk.px(min_width))
                             .max_w(tk.px(360.))
                             .p(tk.px(m.padding))
                             .rounded(tk.px(m.radius))
@@ -1352,9 +1355,11 @@ impl FileMenu {
                                     .child(hint.clone().test_text(hint)),
                             )
                         })
+                        // `.menu-item svg` (`--text-secondary`) outranks
+                        // `.check-icon`'s accent.
                         .when(checked && m.check_lead.is_none(), |d| {
                             d.child(div().id(("menu-check", ix)).test_support().child(
-                                artwork_image(glyph("check", tk.t.accent), f32::from(tk.px(12.))),
+                                artwork_image(glyph("check", glyph_color), f32::from(tk.px(12.))),
                             ))
                         })
                         // `.submenu-arrow`: an 8px chevron in

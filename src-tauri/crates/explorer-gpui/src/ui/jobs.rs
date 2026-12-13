@@ -128,6 +128,21 @@ pub fn render(
                 cx.global_mut::<AppState>().jobs.dismiss();
             })
     });
+    // `.header-btn.cancel-all` (`ProgressDialog.svelte:86-95`): while a
+    // file operation runs, the header stops every running one.
+    let running: Vec<u64> = jobs
+        .iter()
+        .filter(|j| j.status == JobStatus::Running)
+        .map(|j| j.id)
+        .collect();
+    let cancel_all = (!running.is_empty()).then(|| {
+        crate::ui::settings::text_button("jobs-cancel-all", "Cancel All", tk)
+            .test_support()
+            .px(tk.px(10.))
+            .py(tk.px(4.))
+            .text_color(tk.c(|t| t.status_text.critical))
+            .on_click(move |_, _, cx| running.iter().for_each(|id| cancel(*id, cx)))
+    });
     // File operations first, then image jobs: one row each
     // (`ProgressDialog.svelte`'s `.operation-item`).
     let rows: Vec<AnyElement> = jobs
@@ -165,6 +180,7 @@ pub fn render(
                         .text_color(tk.c(|t| t.text_primary))
                         .child(title.test_text(title)),
                 )
+                .children(cancel_all)
                 .children(close),
         )
         .children(rows);

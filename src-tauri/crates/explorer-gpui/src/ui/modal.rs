@@ -1126,7 +1126,11 @@ impl Render for ModalView {
                     .mt(tk.px(look.actions_mt))
                     .flex()
                     .flex_col()
-                    .gap(tk.px(8.))
+                    // `.conflict-actions { flex-wrap: wrap; gap: 8px }`
+                    // breaks its rows with a 0-height, full-width
+                    // `.separator`, a line of its own: rows are two gaps
+                    // apart (PIX-2(r)).
+                    .gap(tk.px(16.))
                     .children(rows),
             );
         div()

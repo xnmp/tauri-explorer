@@ -24,7 +24,7 @@ use crate::domain::git_graph::{LineDirection, PaletteTarget};
 use crate::domain::layout::LayoutTokens;
 use crate::domain::preview::{DockMode, DockPosition};
 use crate::domain::settings::Settings;
-use crate::domain::status::{listing_summary, selection_summary};
+use crate::domain::status::{listing_summary, selection_summary, StatusItem};
 use crate::domain::toast::Toasts;
 use crate::domain::window_session::{
     prefers_pane_restore, push_closed_pane, ClosedPaneRecord, ClosedTabRecord, SavedAxis,
@@ -2182,6 +2182,7 @@ impl WorkspaceView {
                 }
                 DialogEvent::OpenSettings => this.open_overlay(OverlayKind::Settings, window, cx),
                 DialogEvent::OpenPlugins => this.open_overlay(OverlayKind::Plugins, window, cx),
+                DialogEvent::OpenLayoutsFolder => this.open_layouts_folder(window, cx),
             }
             cx.notify();
         };
@@ -2382,6 +2383,30 @@ impl WorkspaceView {
             Some((Overlay::ContentSearch(v), _)) => Some(v.clone()),
             _ => None,
         }
+    }
+
+    /// Settings' Layout "Open folder" (`LayoutThemeSetting.svelte`,
+    /// `ensure_layouts_dir`): makes the folder if it is missing and goes
+    /// there; a failure is a toast.
+    fn open_layouts_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let made = AppState::get(cx)
+            .layouts_dir
+            .clone()
+            .ok_or_else(|| "no settings folder".to_string())
+            .and_then(|dir| {
+                std::fs::create_dir_all(&dir)
+                    .map(|_| dir)
+                    .map_err(|e| e.to_string())
+            });
+        match made {
+            Ok(dir) => self.navigate_active(&crate::domain::wire::to_wire(&dir), cx),
+            Err(e) => self.show_toast(
+                crate::domain::toast::ToastKind::Error,
+                format!("Could not open the layouts folder: {e}"),
+                cx,
+            ),
+        }
+        self.focus_active(window, cx);
     }
 
     pub fn navigate_active(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -3722,7 +3747,7 @@ impl WorkspaceView {
                 div()
                     .flex()
                     .gap(tk.px(8.))
-                    .child(div().child(listing.clone().test_text(listing)))
+                    .child(status_item(listing, tk.c(|t| t.text_tertiary)))
                     .flex_none()
                     .whitespace_nowrap()
                     .children(selected.map(|sel| {
@@ -3736,9 +3761,10 @@ impl WorkspaceView {
                                     .child("|"),
                             )
                             .child(
-                                div()
-                                    .text_color(tk.c(|t| t.accent))
-                                    .child(sel.clone().test_text(sel)),
+                                // `.selected-info`: accent; its details stay
+                                // `.status-detail` tertiary.
+                                status_item(sel, tk.c(|t| t.text_tertiary))
+                                    .text_color(tk.c(|t| t.accent)),
                             )
                     }))
                     // `FileRecoveryNotice.svelte`: opens File recovery.
@@ -3779,6 +3805,18 @@ impl WorkspaceView {
             )
             .into_any_element()
     }
+}
+
+/// A status-bar item: its head in the inherited colour, its details in
+/// `.status-detail`'s `detail` colour, on one line as the inline spans run.
+fn status_item(item: StatusItem, detail: Hsla) -> Div {
+    let StatusItem { head, detail: rest } = item;
+    div()
+        .flex()
+        .child(div().child(head.clone().test_text(head)))
+        .when(!rest.is_empty(), |d| {
+            d.child(div().text_color(detail).child(rest.clone().test_text(rest)))
+        })
 }
 
 impl WorkspaceView {

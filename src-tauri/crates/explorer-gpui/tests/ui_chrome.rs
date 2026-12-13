@@ -2892,3 +2892,52 @@ fn clicking_a_hovered_inactive_pane_does_not_dip(cx: &mut TestAppContext) {
         hovered / active
     );
 }
+
+/// `StatusBar.svelte`: the counts' details are `.status-detail` spans in
+/// `--text-tertiary`, also inside the accent `.selected-info` (PIX-2(m):
+/// the WebView paints "(1 byte)" grey). Each detail runs on from its head
+/// on the same line, as the inline spans do.
+#[gpui_kit::test]
+fn status_bar_details_take_the_tertiary_colour_beside_their_head(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200., |s| s.view_mode = "details".into());
+    let notes = entry_id(cx, &fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| w.click(notes, cx))
+        .unwrap();
+    settle(cx, &fx);
+    let t = tokens(cx);
+    let bar = get(cx, &fx, "status-bar");
+    let texts = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && bar.contains(&t.bounds().center()))
+                .map(|t| (t.text().to_string(), t.color(), t.bounds()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    let get_text = |want: &str| {
+        texts
+            .iter()
+            .find(|(s, ..)| s == want)
+            .cloned()
+            .unwrap_or_else(|| panic!("{want:?} in {texts:?}"))
+    };
+    let (_, items, items_at) = get_text("5 items");
+    let (_, split, split_at) = get_text(" (2 folders, 3 files) \u{2014} 3 bytes");
+    let (_, chosen, chosen_at) = get_text("1 selected");
+    let (_, size, size_at) = get_text(" (1 byte)");
+    assert_eq!(items, c(t.text_secondary), "`.status-bar` text");
+    assert_eq!(split, c(t.text_tertiary), "listing details");
+    assert_eq!(chosen, c(t.accent), "`.selected-info`");
+    assert_eq!(size, c(t.text_tertiary), "selected size is a detail");
+    for ((head, detail), what) in [
+        ((items_at, split_at), "listing"),
+        ((chosen_at, size_at), "selection"),
+    ] {
+        assert!(
+            (f32::from(detail.left()) - f32::from(head.right())).abs() <= 0.5
+                && (f32::from(detail.top()) - f32::from(head.top())).abs() <= 0.5,
+            "{what}: the detail runs on from its head: {head:?} {detail:?}"
+        );
+    }
+}

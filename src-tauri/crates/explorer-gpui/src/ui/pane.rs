@@ -3546,22 +3546,25 @@ impl PaneView {
         crate::domain::tile_grid::columns(self.design_viewport().0, &self.state.tile_layout)
     }
 
-    /// Rows per List column, from the flow's height in design pixels. The
-    /// horizontal bar needs no rows of its own: the flow's 6px padding and
-    /// the entry's 2px inset below the last row are its 8px strip
-    /// (`tests/ui_layout_invariants.rs` holds rows clear of it).
+    /// The column flow's content height in design pixels: the scroller's
+    /// `contentRect` (`use-list-columns`), less its 6px padding and the 8px
+    /// horizontal bar `overflow-x: scroll` always takes (PIX-2(l)).
+    fn flow_height(&self) -> f32 {
+        self.design_viewport().1 - 2.0 * crate::domain::list_flow::PADDING_Y - self.gutter
+    }
+
+    /// Rows per List column, from the flow's content height.
     fn flow_rows(&self) -> usize {
-        use crate::domain::list_flow::{rows_for_height, PADDING_Y};
-        let height = self.design_viewport().1;
-        rows_for_height(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
+        crate::domain::list_flow::rows_for_height(
+            self.flow_height(),
+            self.state.row_metrics.list_slot,
+        )
     }
 
     /// Whether the column flow is shorter than its 4-row floor, so it also
     /// scrolls vertically (DV-PR1-1, `.list-scroller.short`).
     fn flow_short(&self) -> bool {
-        use crate::domain::list_flow::{is_short, PADDING_Y};
-        let height = self.design_viewport().1;
-        is_short(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
+        crate::domain::list_flow::is_short(self.flow_height(), self.state.row_metrics.list_slot)
     }
 
     /// Scrolls the column flow to show slot (`col`, `row`): sideways to its
@@ -3854,8 +3857,9 @@ impl PaneView {
             .items_center()
             .gap(tk.px(gap))
             // `.name-cell` is the whole Name column in Details (a grid
-            // cell), so a growing name has spare width to take.
-            .when(chip_at_end, |d| d.w_full())
+            // cell), `.list-item` its List cell (`width: 100%`), so a
+            // growing name has spare width to take.
+            .w_full()
             .min_w_0()
             .overflow_hidden()
             .pl(tk.px(indent))
@@ -3912,13 +3916,13 @@ impl PaneView {
                 return cell.into_any_element();
             }
         }
-        // Details (`FileItem.svelte` `.name-text { flex: 1 }`): the name
-        // takes the cell's spare width, so the Git chip sits at the cell's
-        // right end with its 8px margin (#1852), unless a peek button
-        // follows the name (`.name-cell:has(.peek-open) .name-text`). List
-        // keeps the chip straight after the name (`GitStatusBadge` after
-        // `[data-drag-name]` in `ListView.svelte`).
-        let name_grows = chip_at_end && trailing.is_none();
+        // The name takes the cell's spare width, so the Git chip sits at
+        // the cell's right end (Details with its 8px margin, #1852), unless
+        // a peek button follows the name: Details' `.name-text { flex: 1 }`
+        // but `.name-cell:has(.peek-open) .name-text`, List's
+        // `.list-item > [data-drag-name] { flex: 1 }` but
+        // `.list-entry:has(.peek-open) > [data-drag-name]` (PIX-2(k)).
+        let name_grows = trailing.is_none();
         cell = cell
             .child(
                 div()
@@ -5622,8 +5626,8 @@ struct NameDeco {
     trailing: Option<AnyElement>,
     /// Foreground colour override for inverted selected rows (Hairline Ledger).
     fg_override: Option<Hsla>,
-    /// Details: the name takes the cell's spare width, so the Git chip ends
-    /// the cell (`.name-cell`); List keeps it straight after the name.
+    /// Details (`.name-cell`): the chip's 8px margin and the clipboard
+    /// badge.
     chip_at_end: bool,
 }
 

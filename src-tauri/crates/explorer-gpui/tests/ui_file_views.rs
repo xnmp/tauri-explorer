@@ -716,6 +716,26 @@ fn a_space_armed_on_a_blurred_button_presses_nothing(cx: &mut TestAppContext) {
 
 /// "short scrollport keeps four reachable slots" (DV-PR1-1): a List pane
 /// under four slots tall keeps its 4-row columns and scrolls down to them:
+/// PIX-2(l): `use-list-columns` sizes the flow from the scroller's
+/// `contentRect`, its padding box less the 6px padding and the 8px
+/// horizontal bar `overflow-x: scroll` always shows (`::-webkit-scrollbar
+/// { height: 8px }`): rows = floor((height - 12 - 8) / 30). The shell
+/// counted the bar's 8px as room, so in 8 of every 30px of pane height a
+/// column held one row more than the WebView's (peek-list: portrait.png
+/// ended column 1).
+#[gpui_kit::test]
+fn a_list_column_leaves_the_horizontal_bar_its_8px(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 100, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    for height in 600..630 {
+        cx.simulate_window_resize(fx.handle, size(px(1100.), px(height as f32)));
+        settle(cx, &fx);
+        let pane = f32::from(list_box(cx, &fx).size.height);
+        let want = (((pane - 12. - 8.) / 30.).floor() as usize).max(4);
+        assert_eq!(flow_rows(cx, &fx), want, "a {pane}px pane");
+    }
+}
+
 /// the arrows reveal the fourth row inside the pane, a vertical wheel
 /// scrolls the rows down (not the columns sideways), and a taller window
 /// flows at the new height with no vertical offset.
@@ -4974,6 +4994,46 @@ fn submenus_flip_on_the_webviews_allowance_at_zoom(cx: &mut TestAppContext) {
         near_px(sub.top(), f32::from(row.top()) - 6. * zoom, 1.5),
         "downward: its top 6px above its row's: {sub:?} row {row:?}"
     );
+}
+
+/// PIX-2(n): `.submenu { min-width: 120px }`: the Columns and Icon Size
+/// submenus are as wide as the WebView's (1064..1208, 144px, at 120% in
+/// context-menu-submenu-flip), not the 200px the shell drew; wider content
+/// widens them. Their rows hold the layout invariants.
+#[gpui_kit::test]
+fn the_view_submenus_are_as_narrow_as_the_webviews(cx: &mut TestAppContext) {
+    for (zoom, want) in [(100f32, 120f32), (120., 144.)] {
+        let fx = tiles_at(cx, zoom as f64, (1400., 1100.));
+        let list = list_box(cx, &fx);
+        for (row, id) in [("List", "list-submenu"), ("Tiles", "tiles-submenu")] {
+            right_click_at(
+                cx,
+                &fx,
+                point(list.left() + px(400.), list.top() + px(200.)),
+            );
+            hover_row(cx, &fx, row);
+            let sub = find(cx, &fx, id).unwrap_or_else(|| panic!("the {row} submenu"));
+            // Icon Size's checked row is wider than 120px in the test
+            // text system's metrics, so its content sets its width.
+            let fits = match row {
+                "List" => near_px(sub.size.width, want, 1.),
+                _ => f32::from(sub.size.width) < 200. * zoom / 100. - 1.,
+            };
+            assert!(fits, "{zoom}%: {id} {want}px wide: {sub:?}");
+            let surface = with_window(cx, &fx, |w, _| {
+                use common::layout::{self, Axis, Rect, Role};
+                let b = Rect::of(sub);
+                let inset = (5. * zoom / 100.).floor();
+                let content = Rect::new(b.x0 + inset, b.y0 + inset, b.x1 - inset, b.y1 - inset);
+                layout::collect(w, id, &[id], content, Axis::Y, |id| {
+                    id.starts_with("submenu-item").then_some(Role::Item)
+                })
+            });
+            common::layout::assert_clean(&surface, &format!("{id} at {zoom}%"));
+            keys(cx, &fx, "escape");
+            keys(cx, &fx, "escape");
+        }
+    }
 }
 
 /// NV2-P1: a View row that opens a submenu ends as `ContextMenu.svelte`

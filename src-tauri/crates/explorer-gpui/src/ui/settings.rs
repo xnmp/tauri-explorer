@@ -33,6 +33,8 @@ pub enum DialogEvent {
     OpenSettings,
     /// Open the Plugins dialog in its place.
     OpenPlugins,
+    /// Close, and go to the layouts folder (made if missing).
+    OpenLayoutsFolder,
 }
 
 pub(crate) use crate::ui::modal::{backdrop, card, RADIUS_LG, RADIUS_SM};
@@ -872,17 +874,14 @@ impl SettingsView {
             description = format!("{description} ({blur}px)");
         }
         // A user layout (from the layouts folder) is chosen by Switch
-        // Layout...; the row names it, and says why a broken one falls back,
-        // offering "Reset to Default" (`LayoutThemeSetting.svelte`; the
-        // segmented control already resets a working layout).
-        let mut layout_fallback = false;
+        // Layout...; the row names it, and says why a broken one falls back
+        // (`LayoutThemeSetting.svelte`).
         if row.key == SettingKey::Layout {
             let state = AppState::get(cx);
             let layout = state.settings.layout_theme.clone();
             if !LAYOUT_OPTIONS.iter().any(|(v, _)| *v == layout) {
                 if let Some(why) = state.layouts.fallback_reason(&layout) {
                     description = format!("{description} (Using Default: {why}.)");
-                    layout_fallback = true;
                 } else {
                     let name = state.layouts.resolve(&layout).name.clone();
                     description = format!("{description} (current: \u{201c}{name}\u{201d})");
@@ -930,27 +929,53 @@ impl SettingsView {
                 .flex()
                 // `.layout-theme-setting`: the control, then its actions
                 // under it, right-aligned.
-                .when(layout_fallback, |d| d.flex_col().items_end().gap(tk.px(6.)))
-                .when(!layout_fallback, |d| d.items_center().justify_end())
+                .when(row.key == SettingKey::Layout, |d| {
+                    d.flex_col().items_end().gap(tk.px(6.))
+                })
+                .when(row.key != SettingKey::Layout, |d| {
+                    d.items_center().justify_end()
+                })
                 .child(self.render_control(row, tk, window, cx))
-                .when(layout_fallback, |d| {
-                    d.child(
-                        text_button("setting-layout-reset", "Reset to Default", tk)
-                            .test_support()
-                            .px(tk.px(8.))
-                            .py(tk.px(4.))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.set(
-                                    SettingKey::Layout,
-                                    SettingValue::Choice(crate::domain::layout::DEFAULT_ID.into()),
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
+                .when(row.key == SettingKey::Layout, |d| {
+                    d.child(self.render_layout_actions(tk, cx))
                 }),
         )
         .into_any_element()
+    }
+
+    /// `.layout-actions`: "Open folder", and "Reset to Default", disabled
+    /// on Default.
+    fn render_layout_actions(&self, tk: &Tokens, cx: &mut Context<Self>) -> Div {
+        let default = crate::domain::layout::DEFAULT_ID;
+        let on_default = AppState::get(cx).settings.layout_theme == default;
+        let action = |id: &'static str, label: &'static str| {
+            text_button(id, label, tk)
+                .test_support()
+                .px(tk.px(10.))
+                .py(tk.px(4.))
+                .text_size(tk.text_px(12.))
+        };
+        div()
+            .flex()
+            .gap(tk.px(6.))
+            .child(
+                action("setting-layout-open-folder", "Open folder")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::OpenLayoutsFolder))),
+            )
+            .child(
+                action("setting-layout-reset", "Reset to Default")
+                    .when(on_default, |d| d.opacity(0.5))
+                    .when(!on_default, |d| {
+                        d.on_click(cx.listener(move |this, _, window, cx| {
+                            this.set(
+                                SettingKey::Layout,
+                                SettingValue::Choice(default.into()),
+                                window,
+                                cx,
+                            );
+                        }))
+                    }),
+            )
     }
 
     fn render_section(

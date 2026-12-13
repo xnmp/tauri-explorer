@@ -1477,6 +1477,128 @@ mod trash {
     }
 }
 
+/// RN-7 / DV-TAB-1 (`ScmSidebarView.svelte`): every row is a
+/// `tabindex="0"` stop in the page, scrolled out of the panel or not, and
+/// focusing one scrolls it into view. Tab walks all of a long list in
+/// order, each row in view as it takes the ring, and Shift+Tab walks it
+/// back up.
+#[gpui_kit::test]
+fn tab_reaches_scm_rows_scrolled_out_of_view_and_scrolls_them_in(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    let count = 45;
+    for n in 0..count {
+        fs::write(root.join(format!("f{n:03}.txt")), "x").unwrap();
+    }
+    let fx = open(cx, dir, root, |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    let row = |n: usize| format!("scm-row-untracked-f{n:03}.txt");
+    assert!(
+        !exists(cx, &fx, row(count - 1)),
+        "the last row is not drawn"
+    );
+    let list = bounds_of(cx, &fx, "scm-sections");
+    // The rows the walk rings, each checked in view, until `until`.
+    let walk = |cx: &mut TestAppContext, key: &str, until: usize| {
+        let mut seen: Vec<usize> = Vec::new();
+        for _ in 0..(count * 10) {
+            keys(cx, &fx, key);
+            let Some((id, _)) = ringed(cx, &fx) else {
+                continue;
+            };
+            let Some(n) = (0..count).find(|n| id == name(&row(*n))) else {
+                continue;
+            };
+            let at = bounds_of(cx, &fx, &row(n));
+            assert!(
+                at.top() >= list.top() && at.bottom() <= list.bottom(),
+                "{} is scrolled into view: {at:?} in {list:?}",
+                row(n)
+            );
+            if seen.last() != Some(&n) {
+                seen.push(n);
+            }
+            if n == until {
+                break;
+            }
+        }
+        seen
+    };
+    let down = walk(cx, "tab", count - 1);
+    assert_eq!(down, (0..count).collect::<Vec<_>>(), "every row, in order");
+    assert!(!exists(cx, &fx, row(0)), "the first row is not drawn now");
+    let up = walk(cx, "shift-tab", 0);
+    assert_eq!(up, (0..count - 1).rev().collect::<Vec<_>>(), "and back up");
+}
+
+/// Whether the diff's region draws its `:focus-visible` ring.
+fn diff_region_ringed(cx: &mut TestAppContext, fx: &Fixture) -> bool {
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.within("preview-diff-region")
+            .try_find("preview-region-ring")
+            .is_some()
+    })
+    .unwrap()
+}
+
+/// RN-7 / DV-TAB-1 (`PreviewDiffView.svelte`): the diff's lines are a
+/// keyboard-focusable scroller (#797), so Tab reaches them after the diff's
+/// buttons and the keys scroll them as the browser scrolls a focused
+/// scroller: End to the last hunk, Home back to the first.
+#[gpui_kit::test]
+fn the_diff_region_is_a_tab_stop_its_keys_scroll(cx: &mut TestAppContext) {
+    let (dir, root) = repo();
+    let lines: Vec<String> = (1..=400).map(|n| format!("line {n}")).collect();
+    fs::write(root.join("long.txt"), lines.join("\n") + "\n").unwrap();
+    git(&root, &["add", "long.txt"]);
+    git(&root, &["commit", "-q", "-m", "long"]);
+    let edited: Vec<String> = (1..=400)
+        .map(|n| match n % 20 {
+            0 => format!("line {n} EDITED"),
+            _ => format!("line {n}"),
+        })
+        .collect();
+    fs::write(root.join("long.txt"), edited.join("\n") + "\n").unwrap();
+    let fx = open(cx, dir, root, |_| {});
+    cx.update_window(fx.handle, |_, w, _| w.activate_window())
+        .unwrap();
+    click(cx, &fx, "scm-row-changes-long.txt");
+    for _ in 0..60 {
+        if ringed(cx, &fx).is_some_and(|(id, _)| id == name("diff-close")) {
+            break;
+        }
+        keys(cx, &fx, "tab");
+    }
+    keys(cx, &fx, "tab");
+    assert!(diff_region_ringed(cx, &fx), "Tab reaches the diff region");
+    assert_eq!(ringed(cx, &fx), None, "and no button");
+    let hunks = hunk_buttons(cx, &fx, "hunk-stage");
+    assert!(hunks.len() > 10, "{}", hunks.len());
+    let top = |cx: &mut TestAppContext, id: &ElementId| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.find(id.clone()).bounds().origin.y
+        })
+        .unwrap()
+    };
+    let region = bounds_of(cx, &fx, "preview-diff-region");
+    let last = hunks.last().unwrap();
+    assert!(
+        top(cx, last) > region.bottom(),
+        "the last hunk starts below"
+    );
+    keys(cx, &fx, "end");
+    let at = top(cx, last);
+    assert!(
+        at >= region.top() && at < region.bottom(),
+        "End scrolls the last hunk in: {at:?} in {region:?}"
+    );
+    keys(cx, &fx, "home");
+    assert!(top(cx, &hunks[0]) >= region.top(), "Home scrolls back");
+    assert!(top(cx, last) > region.bottom());
+}
+
 /// The control drawing the keyboard ring now (`ui::keyed`'s
 /// `control-ring`), by its element id, and the ids it sits within.
 fn ringed(cx: &mut TestAppContext, fx: &Fixture) -> Option<(String, Vec<String>)> {
@@ -1699,6 +1821,9 @@ fn the_diffs_buttons_are_tab_stops_that_enter_presses(cx: &mut TestAppContext) {
         keys(cx, &fx, "tab");
         assert_eq!(ringed(cx, &fx).map(|(id, _)| id), Some(name(want)));
     }
+    // The `role="region" tabindex="0"` scroller holding the hunks.
+    keys(cx, &fx, "tab");
+    assert!(diff_region_ringed(cx, &fx), "Tab reaches the diff region");
     keys(cx, &fx, "tab");
     let first = ringed(cx, &fx).map(|(id, _)| id).unwrap_or_default();
     assert!(first.starts_with("NamedInteger(\"hunk-stage\""), "{first}");

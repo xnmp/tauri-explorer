@@ -430,6 +430,8 @@ impl Render for SuggestView {
                         .border_1()
                         .border_color(tk.c(|t| t.control_stroke.over(t.background)))
                         .text_size(tk.text_px(13.))
+                        // A <button>: letter-spacing: normal (UA stylesheet).
+                        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                         .text_color(tk.c(|t| t.text_primary))
                         .overflow_hidden()
                         .text_ellipsis()

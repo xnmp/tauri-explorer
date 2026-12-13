@@ -134,6 +134,7 @@ pub struct PreviewView {
     fullscreen: bool,
     focus: FocusHandle,
     text_scroll: ScrollHandle,
+    diff_scroll: ScrollHandle,
     folder_scroll: UniformListScrollHandle,
     /// The dock's resize gesture (`domain::dock_resize`): a drag's draft,
     /// saved once when it ends.
@@ -253,6 +254,7 @@ impl PreviewView {
             fullscreen: false,
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
+            diff_scroll: ScrollHandle::new(),
             folder_scroll: UniformListScrollHandle::new(),
             resize: DockResize::default(),
             resize_focus: cx.focus_handle().tab_stop(true),
@@ -1800,6 +1802,52 @@ impl PreviewView {
             .into_any_element()
     }
 
+    /// `el` as the content region's Tab stop (`role="region"
+    /// tabindex="0"`): the keyboard scrolls `scroll` as the browser scrolls
+    /// a focused scroller, its `:focus-visible` ring is inset on its box,
+    /// and a press keeps the keyboard where it was (the list).
+    fn region<E: InteractiveElement + ParentElement + Styled>(
+        &self,
+        el: E,
+        scroll: &ScrollHandle,
+        tk: &Tokens,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let ring =
+            crate::ui::pane::FocusRing::focus_visible(&self.region_focus, window, cx).then(|| {
+                div()
+                    .id("preview-region-ring")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .border(tk.px(2.))
+                    .border_color(tk.c(|t| t.focus_stroke))
+            });
+        let scroll = scroll.clone();
+        el.track_focus(&self.region_focus)
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
+            .on_key_down(cx.listener(move |_, e: &KeyDownEvent, _, cx| {
+                let k = &e.keystroke;
+                let page = f32::from(scroll.bounds().size.height);
+                let max = f32::from(scroll.max_offset().y);
+                let at = scroll.offset();
+                let modified = k.modifiers.control || k.modifiers.alt || k.modifiers.platform;
+                let to = (!modified)
+                    .then(|| {
+                        keyboard_scroll(&k.key, k.modifiers.shift, -f32::from(at.y), max, page)
+                    })
+                    .flatten();
+                if let Some(y) = to {
+                    cx.stop_propagation();
+                    scroll.set_offset(point(at.x, px(-y)));
+                    cx.notify();
+                }
+            }))
+            .children(ring)
+            .relative()
+    }
+
     fn render_body(
         &mut self,
         settings: &Settings,
@@ -1974,43 +2022,11 @@ impl PreviewView {
                 .right(px(right))
                 .child(video::indicator("video-preview-marker", unit))
         });
-        // The region's `:focus-visible` ring, inset on its box.
-        let ring =
-            crate::ui::pane::FocusRing::focus_visible(&self.region_focus, window, cx).then(|| {
-                div()
-                    .id("preview-region-ring")
-                    .test_support()
-                    .absolute()
-                    .inset_0()
-                    .border(tk.px(2.))
-                    .border_color(tk.c(|t| t.focus_stroke))
-            });
-        div()
+        let content = div()
             .id("preview-content")
             .test_support()
-            .when_some(region, |d, region| d.aria_label(region))
-            .track_focus(&self.region_focus)
-            // A press keeps the keyboard where it was (the list).
-            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
-                let k = &e.keystroke;
-                let page = f32::from(this.text_scroll.bounds().size.height);
-                let max = f32::from(this.text_scroll.max_offset().y);
-                let at = this.text_scroll.offset();
-                let modified = k.modifiers.control || k.modifiers.alt || k.modifiers.platform;
-                let to = (!modified)
-                    .then(|| {
-                        keyboard_scroll(&k.key, k.modifiers.shift, -f32::from(at.y), max, page)
-                    })
-                    .flatten();
-                if let Some(y) = to {
-                    cx.stop_propagation();
-                    this.text_scroll.set_offset(point(at.x, px(-y)));
-                    cx.notify();
-                }
-            }))
-            .children(ring)
-            .relative()
+            .when_some(region, |d, region| d.aria_label(region));
+        self.region(content, &self.text_scroll, tk, window, cx)
             .flex_1()
             .min_h_0()
             .flex()
@@ -2209,7 +2225,7 @@ impl PreviewView {
                 // `.fullscreen-exit`: 28px, 12px from the corner, the
                 // subtle fill and control stroke. The fullscreen pane
                 // cancels the app zoom (`zoom: calc(1 / --app-zoom)`),
-                // so its chrome is in unscaled pixels.
+                // so its chrome, ring included, is in unscaled pixels.
                 let button = div()
                     .id("preview-fullscreen-exit")
                     .test_support()
@@ -2229,7 +2245,8 @@ impl PreviewView {
                     .gtk_tooltip("Exit full screen (Esc)")
                     .child(Icon::new(IconName::X).with_size(px(14.)));
                 let early = div().id("preview-fullscreen-exit-stop").absolute().size_0();
-                keyed::control_split(early, button, stop, press, &tk, window, cx)
+                let unzoomed = Tokens { scale: 1., ..tk };
+                keyed::control_split(early, button, stop, press, &unzoomed, window, cx)
             })
             .unzip();
         let root = root.children(exit_stop);

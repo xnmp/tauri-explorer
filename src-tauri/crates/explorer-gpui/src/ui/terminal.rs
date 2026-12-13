@@ -137,7 +137,8 @@ fn owner_label(window: &Window) -> String {
 
 impl TerminalPanel {
     pub fn new(cwd: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
+        // xterm's textarea, after the panel's controls, is a Tab stop.
+        let focus = cx.focus_handle().tab_stop(true);
         let handle = window.window_handle();
         let this = cx.entity().downgrade();
         let intercept = cx.intercept_keystrokes(move |ev, window, cx| {

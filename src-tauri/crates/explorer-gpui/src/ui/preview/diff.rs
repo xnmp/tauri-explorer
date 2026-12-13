@@ -293,9 +293,9 @@ impl PreviewView {
         let lines_el = div()
             .id("preview-diff-lines")
             .test_support()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_scroll()
+            .track_scroll(&self.diff_scroll)
             .font_family(mono)
             .text_size(tk.text_px(11.))
             .line_height(tk.px(18.))
@@ -307,6 +307,17 @@ impl PreviewView {
                     .child(s.clone().test_text(s))
             }))
             .children(lines);
+        // `.preview-content`: the lines' scroller is the region's Tab stop.
+        let region = div()
+            .id("preview-diff-region")
+            .test_support()
+            .aria_label(format!("Diff of {}", target.path))
+            .flex_1()
+            .min_h_0()
+            .flex();
+        let lines_el = self
+            .region(region, &self.diff_scroll, tk, window, cx)
+            .child(lines_el);
         let path_el = div()
             .id("preview-diff-path")
             .test_support()

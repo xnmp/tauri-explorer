@@ -35,7 +35,7 @@ use crate::ui::app_state::AppState;
 use crate::ui::field::{prompt_placeholder, Prompt};
 use crate::ui::frac_rows;
 use crate::ui::keyed::{self, Keys};
-use crate::ui::pane::ToastKind;
+use crate::ui::pane::{FocusRing, ToastKind};
 use crate::ui::theme::{hsla, Tokens};
 use crate::ui::tooltip::TooltipExt as _;
 
@@ -67,6 +67,19 @@ enum ScmLine {
 }
 
 impl ScmLine {
+    /// Its Tab stop's id: each line is one (a header's or folder's button,
+    /// a `tabindex="0"` row).
+    fn stop_id(&self) -> String {
+        match self {
+            ScmLine::Header { section, .. } => header_id(*section),
+            ScmLine::Flat(section, entries, i) => row_id(*section, &entries[*i].path),
+            ScmLine::Tree(section, git::ScmTreeRow::Folder { dir, .. }) => folder_id(*section, dir),
+            ScmLine::Tree(section, git::ScmTreeRow::File { entry, .. }) => {
+                row_id(*section, &entry.path)
+            }
+        }
+    }
+
     /// Its tree depth: rows of the flat list and headers sit at 0.
     fn depth(&self) -> usize {
         match self {
@@ -138,6 +151,8 @@ pub struct ScmPanel {
     /// last frame (the rest are dropped).
     stops: std::cell::RefCell<std::collections::HashMap<String, FocusHandle>>,
     drawn: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// The stop holding the keyboard at the last frame.
+    revealed: Option<String>,
     /// The message box's height once its grip was dragged (design px).
     message_height: Option<f32>,
     /// A grip drag: the pointer's start y and the height then.
@@ -190,6 +205,7 @@ impl ScmPanel {
             focus: cx.focus_handle(),
             stops: Default::default(),
             drawn: Default::default(),
+            revealed: None,
             message_height: None,
             grip_origin: None,
             follow: None,
@@ -247,10 +263,10 @@ impl ScmPanel {
         cx.stop_propagation();
         let tree = AppState::get(cx).settings.scm_tree_view;
         if self.state.step_selection(tree, key == "down") {
+            // Its row takes the keyboard, and the frame scrolls it in.
             if let Some((section, path)) = self.state.selected().cloned() {
                 self.stop(&row_id(section, &path), cx).focus(window, cx);
             }
-            self.reveal_selected(tree, cx);
             cx.notify();
         }
     }
@@ -1046,26 +1062,10 @@ impl ScmPanel {
             .into_any_element()
     }
 
-    /// The selected row scrolled into view as `row.focus()` does
+    /// Line `k` scrolled into view as `row.focus()` does
     /// (`ScmSidebarView.svelte:151`): the least scroll that shows it,
     /// in the scroller as last laid out.
-    fn reveal_selected(&self, tree: bool, cx: &App) {
-        let Some((section, path)) = self.state.selected().cloned() else {
-            return;
-        };
-        let mut lines = Vec::new();
-        for s in Section::ALL {
-            self.section_lines(s, tree, &mut lines);
-        }
-        let Some(k) = lines.iter().position(|(line, _)| match line {
-            ScmLine::Flat(s, entries, i) => *s == section && entries[*i].path == path,
-            ScmLine::Tree(s, git::ScmTreeRow::File { entry, .. }) => {
-                *s == section && entry.path == path
-            }
-            _ => false,
-        }) else {
-            return;
-        };
+    fn reveal(&self, lines: &[(ScmLine, f32)], k: usize, cx: &App) {
         let heights: Vec<f32> = lines.iter().map(|(_, h)| *h).collect();
         let rows = Rows::new(&heights);
         let z = Tokens::get(cx).scale;
@@ -1199,7 +1199,7 @@ impl ScmPanel {
             })
             .collect();
         let hover = tk.c(|t| t.hover);
-        let id = format!("scm-section-{key}");
+        let id = header_id(section);
         let header = div()
             .id(SharedString::from(id.clone()))
             .test_support()
@@ -1292,7 +1292,7 @@ impl ScmPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = section.key();
-        let id = format!("scm-folder-{key}-{dir}");
+        let id = folder_id(section, dir);
         let shown = self.holds_focus(&id, window, cx);
         let entries: Vec<git::GitFileEntry> = paths
             .iter()
@@ -2164,8 +2164,41 @@ impl Render for ScmPanel {
         // so a window that just grew left the list blank below its old
         // height until something redrew it.
         let view = f32::from(window.viewport_size().height) / tk.scale;
+        // A line whose stop the keyboard just reached scrolls into view
+        // (`focus()`), once: a wheel may scroll it out again.
+        let focused = {
+            let stops = self.stops.borrow();
+            let id = stops.iter().find(|(_, h)| h.is_focused(window));
+            id.map(|(id, h)| (id.clone(), FocusRing::focus_visible(h, window, cx)))
+        };
+        let arrived = focused.as_ref().map(|(id, _)| id) != self.revealed.as_ref();
+        self.revealed = focused.as_ref().map(|(id, _)| id.clone());
+        let focused = focused.and_then(|(id, keyboard)| {
+            let k = lines.iter().position(|(line, _)| line.stop_id() == id)?;
+            Some((k, keyboard))
+        });
+        if let Some((k, true)) = focused.filter(|_| arrived) {
+            self.reveal(&lines, k, cx);
+        }
         let top = frac_rows::scroll_top(&self.scroll, rows.total(), view, tk.scale);
         let shown = rows.window(top, view, frac_rows::OVERSCAN);
+        // The lines out of the window keep the stops the keyboard can reach
+        // next, in the page's order: the first and last, those either side
+        // of the window, and the focused one.
+        let last = lines.len().saturating_sub(1);
+        let mut kept = vec![0, shown.start.saturating_sub(1), shown.end, last];
+        kept.extend(focused.map(|(k, _)| k));
+        kept.retain(|k| *k < lines.len() && !shown.contains(k));
+        kept.sort_unstable();
+        kept.dedup();
+        let (above, below): (Vec<usize>, Vec<usize>) =
+            kept.into_iter().partition(|k| *k < shown.start);
+        let stub = |k: usize, cx: &mut App| {
+            let stop = self.stop(&lines[k].0.stop_id(), cx);
+            div().absolute().size_0().track_focus(&stop)
+        };
+        let above: Vec<_> = above.into_iter().map(|k| stub(k, cx)).collect();
+        let below: Vec<_> = below.into_iter().map(|k| stub(k, cx)).collect();
         let this = &*self;
         let list = frac_rows::column(&rows, shown, &tk, |k, height| {
             this.render_line(&lines[k].0, lines[k].1, height, &tk, window, cx)
@@ -2270,7 +2303,9 @@ impl Render for ScmPanel {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
+                .children(above)
                 .child(list)
+                .children(below)
                 .children(no_match)
                 .when(clean, |d| {
                     d.child(
@@ -2291,4 +2326,14 @@ impl Render for ScmPanel {
 /// A file row's id: its element's and its Tab stop's.
 fn row_id(section: Section, path: &str) -> String {
     format!("scm-row-{}-{path}", section.key())
+}
+
+/// A section header's id: its element's and its Tab stop's.
+fn header_id(section: Section) -> String {
+    format!("scm-section-{}", section.key())
+}
+
+/// A tree folder's id: its element's and its Tab stop's.
+fn folder_id(section: Section, dir: &str) -> String {
+    format!("scm-folder-{}-{dir}", section.key())
 }

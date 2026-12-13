@@ -797,6 +797,15 @@ fn a_band_across_a_spills_column_break_takes_rows_in_both_columns(cx: &mut TestA
     })
     .unwrap();
     settle(cx, &fx);
+    // TEXT-O1: "+N more" is a `<button>`, its text at `letter-spacing:
+    // normal`, not the body's.
+    let (painted, webkit) = common::form_control_text_widths(cx, fx.handle, |t| {
+        t.starts_with('+') && t.ends_with(" more")
+    });
+    assert!(
+        (painted - webkit).abs() < 0.01,
+        "TEXT-O1 +N more: {painted} vs WebKit's {webkit}"
+    );
     cx.update_window(fx.handle, |_, w, cx| {
         w.click(SharedString::from(format!("list-more-{many}")), cx)
     })

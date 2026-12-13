@@ -767,6 +767,8 @@ impl PreviewView {
                 .h(tk.px(28.))
                 .px(tk.px(6.))
                 .rounded(tk.px(4.))
+                // A <button>: letter-spacing: normal (UA stylesheet).
+                .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                 .text_color(tk.c(|t| t.text_secondary))
                 .when(text, |d| d.text_size(tk.text_px(11.)))
                 .when(pressed, |d| {
@@ -789,7 +791,7 @@ impl PreviewView {
                         this.press_html(control, window, cx);
                     }
                 }))
-                .child(glyph.to_string())
+                .child(glyph.test_text(glyph.to_string()))
         };
         let label = html_zoom::label(zoom, pane);
         div()

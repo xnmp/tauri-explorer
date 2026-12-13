@@ -273,6 +273,24 @@ fn choosing_a_suggested_name_renames_the_file(cx: &mut TestAppContext) {
     assert!(suggest_phase(cx, &fx).is_none(), "the dialog closes");
 }
 
+/// TEXT-O1: the suggestions are `<button class="suggestion">`s: the UA
+/// stylesheet's `letter-spacing: normal`, not the body's -0.01em.
+#[gpui_kit::test]
+fn suggestion_buttons_have_form_control_tracking(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply("1. meeting-notes.md\n2. weekly-sync.md");
+    let fx = notes(cx, ai);
+    fx.right_click(cx, "notes.md");
+    fx.menu_click(cx, "AI");
+    fx.submenu_click(cx, "Suggest rename\u{2026}");
+    let (painted, webkit) =
+        common::form_control_text_widths(cx, fx.handle, |t| t == "meeting-notes.md");
+    assert!(
+        (painted - webkit).abs() < 0.01,
+        "TEXT-O1 AI suggestion: {painted} vs WebKit's {webkit}"
+    );
+}
+
 #[gpui_kit::test]
 fn without_a_model_the_dialog_points_to_settings(cx: &mut TestAppContext) {
     let fx = notes(cx, Scripted::default());

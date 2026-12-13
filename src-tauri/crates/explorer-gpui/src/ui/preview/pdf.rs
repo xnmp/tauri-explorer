@@ -776,6 +776,8 @@ impl PdfViewer {
             .h(u(28.))
             .px(u(pad))
             .rounded(u(4.))
+            // A <button>: letter-spacing: normal (UA stylesheet).
+            .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
             .text_color(tk.c(|t| t.text_secondary))
             .when(control == Control::Fit, |d| d.text_size(u(11.)))
             .when(!enabled, |d| d.opacity(0.4))
@@ -794,7 +796,7 @@ impl PdfViewer {
                     this.activate(control, cx);
                 }
             }))
-            .child(glyph)
+            .child(glyph.test_text(glyph))
             .into_any_element()
     }
 

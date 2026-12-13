@@ -112,6 +112,19 @@ fn shown(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<gpui_kit::ElementI
         .unwrap()
 }
 
+/// TEXT-O1: `FileRecoveryNotice.svelte` is a `<button>`, so the UA
+/// stylesheet's `letter-spacing: normal` applies, not the body's -0.01em.
+#[gpui_kit::test]
+fn the_recovery_notice_text_has_form_control_tracking(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let (painted, webkit) =
+        common::form_control_text_widths(cx, fx.handle, |t| t == "1 to recover");
+    assert!(
+        (painted - webkit).abs() < 0.01,
+        "TEXT-O1 recovery notice: {painted} vs WebKit's {webkit}"
+    );
+}
+
 /// The interrupted replacement is offered from the status bar; Inspect
 /// shows what is retained, and Restore puts the original back on disk.
 #[gpui_kit::test]

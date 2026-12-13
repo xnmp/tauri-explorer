@@ -181,6 +181,8 @@ impl Render for OpenWithView {
                             tk.c(|t| t.control_stroke.over(t.background))
                         })
                         .text_size(tk.text_px(13.))
+                        // A <button>: letter-spacing: normal (UA stylesheet).
+                        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
                         .text_color(tk.c(|t| t.text_primary))
                         .when(launching, |d| d.opacity(0.6))
                         .when(!launching, |d| {

@@ -146,6 +146,7 @@ pub struct TextSnapshot {
     color: gpui::Hsla,
     font_size: Pixels,
     font_weight: gpui::FontWeight,
+    letter_spacing: Pixels,
 }
 impl TextSnapshot {
     /// The text colour in force where it was painted (explorer-gpui patch).
@@ -159,6 +160,11 @@ impl TextSnapshot {
     /// The font weight in force where it was painted (explorer-gpui patch).
     pub fn font_weight(&self) -> gpui::FontWeight {
         self.font_weight
+    }
+    /// The letter spacing in force where it was painted (explorer-gpui
+    /// patch): the text is laid out that much wider per glyph.
+    pub fn letter_spacing(&self) -> Pixels {
+        self.letter_spacing
     }
     /// The GPUI path of the identified elements that contain the text.
     pub fn path(&self) -> &[ElementId] {
@@ -293,6 +299,7 @@ pub(crate) fn record_text(
         color: style.color,
         font_size: style.font_size.to_pixels(window.rem_size()),
         font_weight: style.font_weight,
+        letter_spacing: style.letter_spacing,
     };
     TEXTS.with(|texts| {
         texts

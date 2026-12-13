@@ -1984,6 +1984,53 @@ fn cheatsheet_rows_span_their_group(cx: &mut TestAppContext) {
     );
 }
 
+/// PIX-2(i): at 140% the WebView's rows step 36.3px (parity
+/// `cheatsheet`, run 2026-12-13-143452: kbd borders y60-87, 96-123, Copy to
+/// Undo 217px over six rows). The kbd chip is its two 1px borders, snapped
+/// to device pixels, round 18.5 zoomed px (1px padding each side and the
+/// li's inherited 16.5px line), and the li adds 3px either side: 2 + 25.9
+/// + 8.4. GPUI rounded the chip's 1.4px padding to 1px: rows stepped 35.
+#[gpui_kit::test]
+fn cheatsheet_rows_step_as_the_webviews_at_140_percent(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, Some(r#"{"zoomLevel": 140}"#));
+    run(cx, &fx, CommandId::ShortcutCheatsheet);
+    let label = texts_in(cx, &fx, "cheat-group-0")[0].clone();
+    let rows: Vec<Bounds<Pixels>> = (0..6)
+        .filter_map(|i| bounds(cx, &fx, &format!("cheat-{label}-{i}")))
+        .collect();
+    assert!(rows.len() >= 4, "{rows:?}");
+    let span = f32::from(rows[rows.len() - 1].top() - rows[0].top());
+    let pitch = span / (rows.len() - 1) as f32;
+    assert!((pitch - 36.3).abs() <= 0.35, "pitch {pitch} (WebView 36.3)");
+    for r in &rows {
+        assert!(
+            f32::from(r.size.height) >= 36. - 0.01,
+            "a row is at least the WebView's 36px: {r:?}"
+        );
+    }
+    use common::layout::{Axis, Rect, Role};
+    let surface = cx
+        .update_window(fx.handle, |_, w, cx| {
+            w.render_frame(cx);
+            let vp = w.viewport_size();
+            let content = Rect::new(0., 0., f32::from(vp.width), f32::from(vp.height));
+            common::layout::collect(w, "cheatsheet", &["cheatsheet"], content, Axis::Y, |id| {
+                if id == "cheatsheet" {
+                    Some(Role::Clip)
+                } else if id.starts_with("cheat-column-") || id.starts_with("cheat-group-") {
+                    Some(Role::Container)
+                } else if id.starts_with("cheat-") {
+                    Some(Role::Item)
+                } else {
+                    None
+                }
+            })
+        })
+        .unwrap();
+    assert!(surface.nodes.len() >= 8, "the sheet was observed");
+    common::layout::assert_clean(&surface, "cheatsheet at 140%");
+}
+
 /// A layout that cannot load says why and that Default stands in; "Reset to
 /// Default" saves Default (`LayoutThemeSetting.svelte`, layout-themes.spec).
 #[gpui_kit::test]

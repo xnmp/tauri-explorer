@@ -100,10 +100,17 @@ impl CheatsheetView {
                             .child(label.clone().test_text(label.clone())),
                     )
                     .child(
+                        // `kbd`: 1px borders, which WebKit snaps to the
+                        // device pixel, round 1px padding and the li's
+                        // 16.5px line, both zoomed unrounded (27.9px at
+                        // 140%, where rounding the padding stepped rows
+                        // 35px against 36.3, PIX-2(i)).
                         div()
                             .flex_none()
+                            .flex()
+                            .items_center()
+                            .h(px(2. + 18.5 * tk.scale))
                             .px(tk.px(6.))
-                            .py(tk.px(1.))
                             .rounded(tk.px(4.))
                             .border_1()
                             .border_color(tk.c(|t| t.control_stroke.over(t.background)))

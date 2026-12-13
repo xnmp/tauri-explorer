@@ -21,7 +21,11 @@ pub type Overrides = BTreeMap<String, Option<String>>;
 
 /// Fixed secondary chords the cheatsheet lists beside the registry's
 /// (`BUILTIN_ENTRIES` in `ShortcutCheatsheet.svelte`).
-pub const CHEATSHEET_ALTS: &[CommandId] = &[CommandId::OpenSettings, CommandId::ToggleDualPane];
+pub const CHEATSHEET_ALTS: &[CommandId] = &[
+    CommandId::OpenSettings,
+    CommandId::OpenJobsPanel,
+    CommandId::ToggleDualPane,
+];
 
 /// One key press of a binding, compared by meaning rather than spelling.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -977,6 +981,10 @@ mod tests {
         assert!(general
             .entries
             .contains(&("Settings".into(), "Ctrl+,".into())));
+        // `BUILTIN_ENTRIES`: Jobs Panel Ctrl+J (PIX-2(i)).
+        assert!(general
+            .entries
+            .contains(&("Jobs Panel".into(), "Ctrl+J".into())));
         let view = sheet.iter().find(|g| g.label == "View").unwrap();
         assert!(view
             .entries

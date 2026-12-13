@@ -300,6 +300,34 @@ fn adding_a_column_fills_it_from_one_folder_job(cx: &mut TestAppContext) {
     );
 }
 
+/// A Folder Peek child is not asked from the pane's folder (the agent reads
+/// only the folder it runs in), nor marked as asked: once its own folder is
+/// opened, its rows are asked.
+#[gpui_kit::test]
+fn a_peeked_folders_rows_are_asked_once_it_is_opened(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply(REPLY);
+    ai.reply(r#"{"inside.txt":"TXT"}"#);
+    let (fx, _) = columns_fixture(cx, ai);
+    std::fs::write(fx.root.join("Archive/inside.txt"), "x").unwrap();
+    add_column(cx, &fx, DESCRIPTION);
+    expect_filled(cx, &fx);
+    let caret = SharedString::from(format!("caret-{}", fx.path("Archive")));
+    fx.with_window(cx, |w, cx| w.click(caret, cx));
+    fx.settle(cx);
+    assert_eq!(cell(cx, &fx, "Archive/inside.txt").as_deref(), Some(""));
+    assert_eq!(fx.ai.ran().len(), 1, "a peeked folder starts no job");
+
+    let archive = fx.path("Archive");
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&archive, cx));
+    fx.settle(cx);
+    let ran = fx.ai.ran();
+    assert_eq!(ran.len(), 2, "opened, its rows are asked");
+    assert_eq!(asked(&ran[1].request.input), ["inside.txt"]);
+    assert_eq!(ran[1].request.folder, archive);
+    assert_eq!(cell(cx, &fx, "Archive/inside.txt").as_deref(), Some("TXT"));
+}
+
 /// Switching the plugin off takes its column away; on again, the stored
 /// column and answers return without a job (a relaunch's path). Refresh
 /// asks again; Remove takes the column and its storage away.

@@ -381,34 +381,27 @@ pub fn cells(req: &CellRequest<'_>, cx: &mut App) -> Vec<Vec<Option<String>>> {
         else {
             continue;
         };
+        let key = (column.id.clone(), folder.clone());
         let mut misses = Vec::new();
         for (i, row) in req.rows.iter().enumerate() {
             let s = state(cx);
             match s.stored.lookup(&column.id, &rules::value_key(row)) {
                 Some(value) => out[i][j] = Some(value.to_string()),
-                None if !rules::applies(&row.path) => {}
-                None => {
-                    let parent = rules::folder_of(&row.path);
-                    let jobs = s
+                // Only the pane's folder is asked: a Folder Peek child waits,
+                // unmarked, until its own folder is opened (`folder_not_open`).
+                None if rules::folder_of(&row.path) == folder => {
+                    if !s
                         .folders
-                        .entry((column.id.clone(), parent.clone()))
-                        .or_default();
-                    if jobs.asked.contains(&row.path) {
-                        continue;
-                    }
-                    if parent == folder {
+                        .get(&key)
+                        .is_some_and(|f| f.asked.contains(&row.path))
+                    {
                         misses.push(row.clone());
-                    } else {
-                        // Not the pane's folder: never asked (`folder_not_open`).
-                        jobs.asked.insert(row.path.clone());
                     }
                 }
+                None => {}
             }
         }
-        let running = state(cx)
-            .folders
-            .get(&(column.id.clone(), folder.clone()))
-            .is_some_and(|f| f.job.is_some());
+        let running = state(cx).folders.get(&key).is_some_and(|f| f.job.is_some());
         if !misses.is_empty() && !running {
             let listed = listed.get_or_insert_with(|| (req.listing)());
             start_job(&column, req.folder, &misses, listed, req.window, cx);

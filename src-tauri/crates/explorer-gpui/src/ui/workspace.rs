@@ -1176,6 +1176,14 @@ impl WorkspaceView {
                     cx.notify();
                 }
             }
+            // `ExplorerPane.svelte`'s pointer focus: a Ctrl press in another
+            // pane leaves the active one active, and focus in it (#31).
+            PaneEvent::AdditivePress => {
+                let active = self.active_pane();
+                if !active.read(cx).holds_focus(window, cx) {
+                    active.update(cx, |p, cx| p.focus(window, cx));
+                }
+            }
             // A pane's first folder is a visit too: the WebView's
             // `navigateTo` records the startup load and every new tab's.
             PaneEvent::Visited(path) => record_visit(path, cx),

@@ -12,6 +12,8 @@ fn main() {
     if let Some(code) = explorer_gpui::model::svg_raster::child_mode() {
         std::process::exit(code);
     }
+    // The log file and Report Issue's ring, before anything logs (RD-R1).
+    explorer_gpui::model::app_log::install();
     // The FileChooser portal backend (Linux, D-Bus activated): its bus name
     // is owned and served before GPUI starts, as the app owns it before GTK
     // (#1995): xdg-desktop-portal answers nobody until its backends' names

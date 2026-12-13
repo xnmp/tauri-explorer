@@ -6,9 +6,27 @@
 
 use std::path::{Path, PathBuf};
 
-/// `<data dir>/tauri-explorer-gpui/crashes`; `None` without a data dir.
+/// `<log dir>/crashes` (`model::app_log::default_dir`), where the app keeps
+/// its own; `None` without a data dir.
 pub fn default_dir() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("tauri-explorer-gpui").join("crashes"))
+    super::app_log::default_dir().map(|d| d.join("crashes"))
+}
+
+/// Unclean-exit detection (RD-NP1, the app's #1686): orderly exit on stop
+/// signals first, since an armed marker must never meet one under the
+/// default action, then this process's session marker in `<log dir>/sessions`
+/// and the review that publishes an ended session's report into
+/// `<log dir>/crashes`, where the notice offers it. The main process of a
+/// release build only (`session_marker::enabled`), after the portal branch;
+/// `AppState::app_quitting` disarms it.
+pub fn start_session(log_dir: PathBuf, request_exit: impl Fn() + Send + 'static) {
+    #[cfg(unix)]
+    if let Err(error) = super::termination_signals::install(request_exit) {
+        log::warn!("Termination signal handling is unavailable: {error}");
+    }
+    #[cfg(not(unix))]
+    drop(request_exit);
+    explorer_platform::session_marker::start(log_dir, env!("CARGO_PKG_VERSION"));
 }
 
 /// The report body, in the Tauri app's format (`src-tauri/src/crash_report.rs`)

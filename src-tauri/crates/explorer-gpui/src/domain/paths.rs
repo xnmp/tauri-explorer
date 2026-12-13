@@ -23,34 +23,216 @@ pub fn basename(path: &str) -> &str {
         .unwrap_or(if path.is_empty() { "" } else { "/" })
 }
 
+/// Which path grammar applies (`path.ts`, `navigation.ts`): POSIX, where `\`
+/// is a name character, or Windows, where `\` and `/` both separate and a
+/// path may start at a drive (`C:`) or a share (`\\server\share`). The free
+/// functions use [`Grammar::HOST`]; tests use [`Grammar::WINDOWS`] on any host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Grammar {
+    windows: bool,
+}
+
+/// A Windows path's root: how it is labelled as a crumb, the folder it
+/// opens (always with a separator, A:070), and the rest of the path.
+struct Root<'a> {
+    label: String,
+    path: String,
+    rest: &'a str,
+}
+
+impl Grammar {
+    pub const POSIX: Self = Self { windows: false };
+    pub const WINDOWS: Self = Self { windows: true };
+    pub const HOST: Self = Self {
+        windows: cfg!(windows),
+    };
+
+    fn is_sep(self, c: char) -> bool {
+        c == '/' || (self.windows && c == '\\')
+    }
+
+    /// The drive (`C:`, `C:\…`) or share (`\\srv\share\…`, either
+    /// separator) a Windows path starts at (`parseBreadcrumbs`' `UNC_PATH`).
+    fn root(self, path: &str) -> Option<Root<'_>> {
+        if !self.windows {
+            return None;
+        }
+        let b = path.as_bytes();
+        if b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            let rest = &path[2..];
+            if rest.is_empty() || rest.starts_with(['/', '\\']) {
+                let label = path[..2].to_string();
+                let path = format!("{label}\\");
+                return Some(Root { label, path, rest });
+            }
+        }
+        let tail = path.strip_prefix(['/', '\\'])?.strip_prefix(['/', '\\'])?;
+        let mut parts = tail.splitn(2, ['/', '\\']);
+        let server = parts.next().filter(|s| !s.is_empty())?;
+        let after = parts.next()?.trim_start_matches(['/', '\\']);
+        let share_len = after.find(['/', '\\']).unwrap_or(after.len());
+        let share = &after[..share_len];
+        if share.is_empty() {
+            return None;
+        }
+        let root = format!("\\\\{server}\\{share}");
+        Some(Root {
+            label: root.clone(),
+            path: root,
+            rest: &after[share_len..],
+        })
+    }
+
+    fn parts(self, path: &str) -> Vec<&str> {
+        path.split(|c| self.is_sep(c))
+            .filter(|s| !s.is_empty())
+            .collect()
+    }
+
+    /// `root` then `parts`, separated by `\`.
+    fn under(root: &Root, parts: &[&str]) -> String {
+        let mut out = root.path.clone();
+        for (i, part) in parts.iter().enumerate() {
+            if i > 0 || !out.ends_with('\\') {
+                out.push('\\');
+            }
+            out.push_str(part);
+        }
+        out
+    }
+
+    /// Parent directory, `None` at the root (`getParentPath`): a drive's
+    /// or share's root has none (C:834237fa4).
+    pub fn parent(self, path: &str) -> Option<String> {
+        if let Some(root) = self.root(path) {
+            let parts = self.parts(root.rest);
+            return (!parts.is_empty()).then(|| Self::under(&root, &parts[..parts.len() - 1]));
+        }
+        let trimmed = path.trim_end_matches('/');
+        if trimmed.is_empty() {
+            return None;
+        }
+        match trimmed.rfind('/') {
+            Some(0) => Some("/".into()),
+            Some(i) => Some(trimmed[..i].to_string()),
+            None => None,
+        }
+    }
+
+    /// Whether `path` is `dir` or lies inside it (whole segments only); a
+    /// Windows path compares by [`directory_key`] (case and separators).
+    pub fn is_within(self, path: &str, dir: &str) -> bool {
+        let (path, dir) = if self.windows {
+            (directory_key(path), directory_key(dir))
+        } else {
+            (path.to_string(), dir.trim_end_matches('/').to_string())
+        };
+        let dir = dir.trim_end_matches('/');
+        path == dir
+            || path
+                .strip_prefix(dir)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }
+
+    /// `joinPath`: a Windows folder keeps its separator style.
+    pub fn join(self, dir: &str, name: &str) -> String {
+        if dir.ends_with(|c| self.is_sep(c)) {
+            format!("{dir}{name}")
+        } else if self.windows && dir.contains('\\') && !dir.contains('/') {
+            format!("{dir}\\{name}")
+        } else {
+            format!("{dir}/{name}")
+        }
+    }
+
+    /// `rest`'s segments with `.` and `..` applied.
+    fn resolve(self, rest: &str) -> Vec<&str> {
+        let mut parts: Vec<&str> = Vec::new();
+        for seg in rest.split(|c| self.is_sep(c)) {
+            match seg {
+                "" | "." => {}
+                ".." => {
+                    parts.pop();
+                }
+                s => parts.push(s),
+            }
+        }
+        parts
+    }
+
+    /// Normalises typed address-bar text: tilde, trailing separators,
+    /// `.`/`..`; a bare drive letter is its root, `E:\` (A:070).
+    pub fn normalize_input(self, input: &str, home: Option<&str>) -> String {
+        let expanded = match (input.trim(), home) {
+            ("~", Some(h)) => h.to_string(),
+            (s, Some(h)) if s.starts_with("~/") => self.join(h, &s[2..]),
+            (s, _) => s.to_string(),
+        };
+        match self.root(&expanded) {
+            Some(mut root) => {
+                if root.label.len() == 2 {
+                    root.path = root.path.to_uppercase();
+                }
+                Self::under(&root, &self.resolve(root.rest))
+            }
+            None => format!("/{}", self.resolve(&expanded).join("/")),
+        }
+    }
+
+    /// Leading anchor plus one crumb per segment (`parseBreadcrumbs`, the
+    /// navigation bar's anchor). Under `home` the home prefix collapses into
+    /// the anchor (labelled "~"); otherwise the anchor is "/", opening a
+    /// Windows path's drive or share, which is its first crumb.
+    pub fn breadcrumbs(self, path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
+        let Some(root) = self.root(path) else {
+            return posix_breadcrumbs(path, home);
+        };
+        let mut crumbs = vec![Crumb {
+            label: root.label.clone(),
+            path: root.path.clone(),
+        }];
+        let parts = self.parts(root.rest);
+        for i in 0..parts.len() {
+            crumbs.push(Crumb {
+                label: parts[i].to_string(),
+                path: Self::under(&root, &parts[..=i]),
+            });
+        }
+        let home_crumbs = home
+            .filter(|h| self.is_within(path, h))
+            .and_then(|h| Some((h, self.root(h)?)))
+            .map(|(h, r)| (h, 1 + self.parts(r.rest).len()));
+        match home_crumbs {
+            Some((h, n)) => (
+                Crumb {
+                    label: "~".into(),
+                    path: h.to_string(),
+                },
+                crumbs.split_off(n.min(crumbs.len())),
+            ),
+            None => (
+                Crumb {
+                    label: "/".into(),
+                    path: root.path,
+                },
+                crumbs,
+            ),
+        }
+    }
+}
+
 /// Parent directory, `None` at the root.
 pub fn parent(path: &str) -> Option<String> {
-    let trimmed = path.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return None;
-    }
-    match trimmed.rfind('/') {
-        Some(0) => Some("/".into()),
-        Some(i) => Some(trimmed[..i].to_string()),
-        None => None,
-    }
+    Grammar::HOST.parent(path)
 }
 
 /// Whether `path` is `dir` or lies inside it (whole segments only).
 pub fn is_within(path: &str, dir: &str) -> bool {
-    let dir = dir.trim_end_matches('/');
-    path == dir
-        || path
-            .strip_prefix(dir)
-            .is_some_and(|rest| rest.starts_with('/'))
+    Grammar::HOST.is_within(path, dir)
 }
 
 pub fn join(dir: &str, name: &str) -> String {
-    if dir.ends_with('/') {
-        format!("{dir}{name}")
-    } else {
-        format!("{dir}/{name}")
-    }
+    Grammar::HOST.join(dir, name)
 }
 
 /// `~` / `~/x` → home-relative absolute path.
@@ -62,20 +244,9 @@ pub fn expand_tilde(input: &str, home: Option<&str>) -> String {
     }
 }
 
-/// Normalises typed address-bar text: tilde, trailing slashes, `.`/`..`.
+/// Normalises typed address-bar text (`Grammar::normalize_input`).
 pub fn normalize_input(input: &str, home: Option<&str>) -> String {
-    let expanded = expand_tilde(input.trim(), home);
-    let mut parts: Vec<&str> = Vec::new();
-    for seg in expanded.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            s => parts.push(s),
-        }
-    }
-    format!("/{}", parts.join("/"))
+    Grammar::HOST.normalize_input(input, home)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,9 +256,14 @@ pub struct Crumb {
     pub path: String,
 }
 
-/// Leading anchor plus one crumb per segment. Under `home` the home prefix
-/// collapses into the anchor (labelled "~"); otherwise the anchor is "/".
+/// Leading anchor plus crumbs (`Grammar::breadcrumbs`).
 pub fn breadcrumbs(path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
+    Grammar::HOST.breadcrumbs(path, home)
+}
+
+/// POSIX crumbs: under `home` the home prefix collapses into the anchor
+/// (labelled "~"); otherwise the anchor is "/".
+fn posix_breadcrumbs(path: &str, home: Option<&str>) -> (Crumb, Vec<Crumb>) {
     let home = home.filter(|h| !h.is_empty() && *h != "/");
     let (anchor, rest) = match home {
         Some(h) if path == h || path.starts_with(&format!("{}/", h.trim_end_matches('/'))) => (
@@ -397,6 +573,124 @@ mod tests {
         );
         assert_eq!(basename("/srv/a\\b"), "a\\b");
         assert_eq!(tab_title("/srv/a\\b"), "a\\b");
+    }
+
+    const W: Grammar = Grammar::WINDOWS;
+
+    fn crumb_pairs(crumbs: &[Crumb]) -> Vec<(&str, &str)> {
+        crumbs
+            .iter()
+            .map(|c| (c.label.as_str(), c.path.as_str()))
+            .collect()
+    }
+
+    /// A:070, C:51d4a6e47 (`normalizePathInput`): a bare drive letter is
+    /// its drive's root, never `/e:`; typed Windows paths keep their root.
+    #[test]
+    fn a_typed_drive_letter_or_share_keeps_its_windows_root() {
+        assert_eq!(W.normalize_input("e:", None), "E:\\");
+        assert_eq!(W.normalize_input(" E: ", None), "E:\\");
+        assert_eq!(
+            W.normalize_input("c:/Users/me/../you/", None),
+            "C:\\Users\\you"
+        );
+        assert_eq!(W.normalize_input("C:\\..", None), "C:\\");
+        assert_eq!(
+            W.normalize_input("\\\\srv\\share\\a\\..", None),
+            "\\\\srv\\share"
+        );
+        assert_eq!(
+            W.normalize_input("//srv/share/a", None),
+            "\\\\srv\\share\\a"
+        );
+        assert_eq!(
+            W.normalize_input("~/Docs", Some("C:\\Users\\me")),
+            "C:\\Users\\me\\Docs"
+        );
+        assert_eq!(
+            W.normalize_input("/a/../b", None),
+            "/b",
+            "a rooted POSIX spelling"
+        );
+        assert_eq!(
+            Grammar::POSIX.normalize_input("e:", None),
+            "/e:",
+            "a POSIX name"
+        );
+    }
+
+    /// C:834237fa4, `getParentPath`/`parentDir`: a drive's or a share's
+    /// root has no parent, a top-level folder's parent is its root.
+    #[test]
+    fn windows_parents_stop_at_the_drive_or_share_root() {
+        assert_eq!(W.parent("C:\\Users\\me"), Some("C:\\Users".into()));
+        assert_eq!(W.parent("C:\\Users\\"), Some("C:\\".into()));
+        assert_eq!(W.parent("C:/Users"), Some("C:\\".into()));
+        assert_eq!(W.parent("C:\\"), None);
+        assert_eq!(W.parent("C:"), None);
+        assert_eq!(W.parent("\\\\srv\\share\\d"), Some("\\\\srv\\share".into()));
+        assert_eq!(W.parent("\\\\srv\\share"), None);
+        assert_eq!(W.parent("//srv/share/"), None);
+        assert_eq!(W.parent("/a/b"), Some("/a".into()));
+        assert_eq!(W.parent("trash:/x"), Some("trash:".into()));
+    }
+
+    /// C:8e8b3d6e7, C:834237fa4, C:84ae52ca6 (`parseBreadcrumbs`, the
+    /// navigation bar's anchor): the drive or share is the first crumb, the
+    /// root anchor opens it, and the home collapse folds case and separators.
+    #[test]
+    fn windows_breadcrumbs_start_at_the_drive_or_share() {
+        let (anchor, crumbs) = W.breadcrumbs("C:\\Users\\me\\x", None);
+        assert_eq!((anchor.label.as_str(), anchor.path.as_str()), ("/", "C:\\"));
+        assert_eq!(
+            crumb_pairs(&crumbs),
+            [
+                ("C:", "C:\\"),
+                ("Users", "C:\\Users"),
+                ("me", "C:\\Users\\me"),
+                ("x", "C:\\Users\\me\\x")
+            ]
+        );
+        let (anchor, crumbs) = W.breadcrumbs("\\\\srv\\share\\a", None);
+        assert_eq!(anchor.path, "\\\\srv\\share");
+        assert_eq!(
+            crumb_pairs(&crumbs),
+            [
+                ("\\\\srv\\share", "\\\\srv\\share"),
+                ("a", "\\\\srv\\share\\a")
+            ]
+        );
+        let home = Some("C:\\Users\\me");
+        let (anchor, crumbs) = W.breadcrumbs("c:/users/ME/Docs", home);
+        assert_eq!(
+            (anchor.label.as_str(), anchor.path.as_str()),
+            ("~", "C:\\Users\\me")
+        );
+        assert_eq!(crumb_pairs(&crumbs), [("Docs", "c:\\users\\ME\\Docs")]);
+        let (anchor, crumbs) = W.breadcrumbs("C:\\Users\\me", home);
+        assert_eq!(anchor.label, "~");
+        assert!(crumbs.is_empty());
+        let (anchor, _) = W.breadcrumbs("C:\\Users\\meter", home);
+        assert_eq!(anchor.label, "/", "a sibling sharing the prefix");
+    }
+
+    /// `joinPath`: a Windows folder keeps its separator style.
+    #[test]
+    fn windows_joins_keep_the_folder_s_separators() {
+        assert_eq!(W.join("C:\\Users", "f"), "C:\\Users\\f");
+        assert_eq!(W.join("C:\\", "f"), "C:\\f");
+        assert_eq!(W.join("C:/Users", "f"), "C:/Users/f");
+        assert_eq!(Grammar::POSIX.join("/a\\", "f"), "/a\\/f");
+    }
+
+    /// `directoryKey`: a Windows folder lies within another whatever the
+    /// case or separators; whole segments only.
+    #[test]
+    fn windows_containment_folds_case_and_separators() {
+        assert!(W.is_within("C:\\Users\\Me\\x", "c:/users/me"));
+        assert!(W.is_within("C:\\Users\\Me", "c:\\users\\me\\"));
+        assert!(!W.is_within("C:\\Users\\Mex", "C:\\Users\\Me"));
+        assert!(!Grammar::POSIX.is_within("/A/b", "/a"));
     }
 
     #[test]

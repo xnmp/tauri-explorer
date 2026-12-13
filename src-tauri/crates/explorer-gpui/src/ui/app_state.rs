@@ -1053,8 +1053,11 @@ impl AppState {
     /// The app is quitting (an `on_app_quit` observer, which runs before
     /// GPUI releases the windows): from now on window closes keep the
     /// session as it is and push nothing onto the closed-window stack, and
-    /// the latest session is written before the process ends.
+    /// the latest session is written before the process ends. The session
+    /// marker goes first (`model::crash::start_session`).
     pub fn app_quitting(cx: &mut App) {
+        // First: every orderly exit removes the session marker (#1686).
+        explorer_platform::session_marker::disarm();
         if !cx.has_global::<AppState>() {
             return;
         }

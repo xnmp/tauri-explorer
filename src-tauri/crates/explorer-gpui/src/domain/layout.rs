@@ -543,16 +543,41 @@ impl Panel {
     }
 }
 
+/// `[data-region="tab-list"]::before`: a box behind the tabs, bottom-aligned
+/// in the list and overhanging it by `overhang` (left, right; Soft Cards'
+/// segmented-control track, #2137).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TabTrack {
+    pub overhang: [f32; 2],
+    pub height: f32,
+    pub radius: f32,
+    pub border: Option<Stroke>,
+    pub fill: Rgba,
+}
+
 /// The title row's tab seam (the active tab owns the window, #1785).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabSeam {
     /// The title bar's height (`[data-region="titlebar"]`, 38 / Soft Cards 34 / Compact 30).
     pub titlebar_height: f32,
-    /// One tab's height (`[data-region="tab"]`, 30 / HL 34 / SC 28 / Compact 26 / SC+Compact 24).
+    /// One tab's height (`[data-region="tab"]`, or Soft Cards' rule through
+    /// the strip and list: 30 / HL 34 / SC 22 / Compact 26 / SC+Compact 18).
     pub tab_height: f32,
+    /// A tab's `margin-bottom` above the strip's base (Soft Cards: the 3px
+    /// track padding; 0 elsewhere).
+    pub tab_margin_bottom: f32,
+    /// The window controls' height (`.control-btn`, 30; compact: the
+    /// layout's `--layout-compact-tab-height`, 26 / SC 24).
+    pub control_height: f32,
     /// Explicit leading padding on `[data-region="tab-strip"]` when a layout sets it
-    /// (Soft Cards: 6px; Hairline Ledger: 0px; None: default lead / surface-radius clearance).
+    /// (Soft Cards: 9px; Hairline Ledger: 0px; None: default lead / surface-radius clearance).
     pub strip_padding_left: Option<f32>,
+    /// The tab list's `::before` box drawn behind the tabs (Soft Cards'
+    /// segmented-control track); `None` where no layout gives it content.
+    pub track: Option<TabTrack>,
+    /// An inactive tab's own hover fill (Soft Cards' 6% wash), beside the
+    /// pill.
+    pub hover_fill: Option<Rgba>,
     /// The strip around the tabs.
     pub shade: Rgba,
     /// The title bar's own fill, under the shade (None: the window body).
@@ -1212,6 +1237,9 @@ const COMPONENT: &[Component] = &[
         "var(--layout-chrome-surface, var(--titlebar-surface))",
     ),
     c("[data-region=\"tab\"]", "height", "30px"),
+    // TitleBar.svelte `.control-btn`; `compact-density.css` sizes the
+    // buttons by aria-label.
+    c(CONTROL, "height", "30px"),
     c("[data-region=\"tab\"]", "border-radius", "8px 8px 0 0"),
     c(
         "[data-region=\"tab\"][aria-selected=\"true\"]",
@@ -1220,6 +1248,8 @@ const COMPONENT: &[Component] = &[
     ),
 ];
 
+/// A window control, as the compact sheet selects it.
+const CONTROL: &str = "[data-region=\"titlebar\"] button[aria-label=\"Close\"]";
 const RESIZE: &str = "[data-region=\"resize-handle\"]";
 const SPLIT_LINE: &str = "[data-region=\"split-divider\"]::before";
 const SPLIT_LINE_HOT: &str = "[data-region=\"split-divider\"]:is(:hover, :focus-visible)::before";
@@ -2343,16 +2373,39 @@ impl LayoutTokens {
                 .map(|b| b.color);
             let show_separator = !hidden("[data-region=\"tab\"]::after") && right_rule.is_none();
             let hover_pill = !hidden("[data-region=\"tab\"]::before");
+            const TRACK: &str = "[data-region=\"tab-list\"]::before";
+            let length = |chain: &[&str], prop: &str| r.value(chain, prop).and_then(|v| px(&v));
+            let track = r
+                .value(&[TRACK], "content")
+                .filter(|c| c != "none")
+                .map(|_| TabTrack {
+                    overhang: ["left", "right"].map(|side| -length(&[TRACK], side).unwrap_or(0.0)),
+                    height: length(&[TRACK], "height").unwrap_or(0.0),
+                    radius: r.radius(&[TRACK]),
+                    border: r.border(&[TRACK]),
+                    fill: r.fill(&[TRACK]),
+                });
             let pill_radius = r.var_px("radius-sm").unwrap_or(8.0);
             TabSeam {
                 titlebar_height: r
                     .value(&["[data-region=\"titlebar\"]"], "height")
                     .and_then(|v| px(&v))
                     .unwrap_or(38.0),
-                tab_height: r
-                    .value(tab_sel, "height")
-                    .and_then(|v| px(&v))
-                    .unwrap_or(30.0),
+                // Soft Cards scopes its height through the strip and list so
+                // it outranks the compact sheet's tab height.
+                tab_height: length(
+                    &[tab_sel[0], "[data-region=\"tab-strip\"] [data-region=\"tab-list\"] [data-region=\"tab\"]"],
+                    "height",
+                )
+                .unwrap_or(30.0),
+                tab_margin_bottom: length(tab_sel, "margin-bottom").unwrap_or(0.0),
+                control_height: length(&[CONTROL], "height").unwrap_or(30.0),
+                track,
+                hover_fill: r
+                    .value(&[&format!("{inactive}:hover")], "background")
+                    .and_then(|v| background(&v, r.theme.dark))
+                    .map(|b| flatten(&b))
+                    .filter(|c| c.3 > 0),
                 strip_padding_left: r
                     .cascade
                     .get(&r.env, "[data-region=\"tab-strip\"]", "padding-left")
@@ -3283,13 +3336,18 @@ mod tests {
         assert_eq!(c.row_style.details_font_size, 12.0);
         assert_eq!(c.row_style.cell_font_size, 12.0);
         assert_eq!((c.status_bar.height, c.row_height), (20.0, 22.0));
-        // A layout tunes its compact sizes: Soft Cards' 24px tab keeps it
-        // 6px below the 30px bar's top.
+        // The window controls take the compact tab height (`compact-density.css`).
+        assert_eq!(c.tab.control_height, 26.0);
+        // A layout tunes its compact sizes: Soft Cards' 24px track keeps it
+        // 6px below the 30px bar's top, its tabs 3px inside it (headless
+        // WebKit, DEVSYNC-7: bar 30, track y6 h24, tabs y9 h18).
         let soft = tokens("soft-cards", "light", Context::opaque(true, 1.0, true));
         assert_eq!(
             (soft.tab.titlebar_height, soft.tab.tab_height),
-            (30.0, 24.0)
+            (30.0, 18.0)
         );
+        assert_eq!(soft.tab.track.map(|t| t.height), Some(24.0));
+        assert_eq!(soft.tab.control_height, 24.0);
     }
 
     /// `hairline-ledger.css`: square, ruled, monospaced chrome; a selected
@@ -3384,8 +3442,9 @@ mod tests {
         assert_eq!((t.status_bar.height, t.status_bar.pad_x), (24.0, 14.0));
     }
 
-    /// `soft-cards.css`: quiet rounded cards; tabs float as small cards on
-    /// the backdrop; selection is an accent wash with a thin ring.
+    /// `soft-cards.css`: quiet rounded cards; the tabs are one segmented
+    /// control on the backdrop (#2137); selection is an accent wash with a
+    /// thin ring.
     #[test]
     fn soft_cards_restyles_its_components() {
         let themes = ThemeCatalog::default();
@@ -3398,8 +3457,42 @@ mod tests {
         assert!(t.sidebar.edge_fill.is_some() && t.panes.edge_fill.is_some());
         let fi = tokens(FLOATING_ISLANDS_ID, "dark", CTX);
         assert_eq!((fi.sidebar.edge_fill, fi.panes.edge_fill), (None, None));
-        assert_eq!((t.tab.titlebar_height, t.tab.tab_height), (34.0, 28.0));
-        assert_eq!((t.tab.tab_radius, t.tab.bottom_radius), (6.0, 6.0));
+        // The segmented control (headless WebKit, DEVSYNC-7, at 100%: bar
+        // 34; track x6 y6, 28 tall, 8px corners, 1px border, 3px past the
+        // tabs at each end; tabs y9, 22 tall, 5px corners, the first at x9).
+        assert_eq!((t.tab.titlebar_height, t.tab.tab_height), (34.0, 22.0));
+        assert_eq!(t.tab.tab_margin_bottom, 3.0);
+        assert_eq!((t.tab.tab_radius, t.tab.bottom_radius), (5.0, 5.0));
+        let track = t.tab.track.clone().expect("the tab list's ::before track");
+        assert_eq!(
+            (track.overhang, track.height, track.radius),
+            ([3.0, 3.0], 28.0, 8.0)
+        );
+        let edge = theme.text_primary.mix_transparent(10.0);
+        assert_eq!(
+            track.border,
+            Some(Stroke {
+                width: 1.0,
+                color: edge
+            })
+        );
+        // `--soft-cards-track`: 5% of the text colour on dark themes, and an
+        // inactive tab's hover wash 6%.
+        assert_eq!(track.fill, theme.text_primary.mix_transparent(5.0));
+        assert_eq!(
+            t.tab.hover_fill,
+            Some(theme.text_primary.mix_transparent(6.0))
+        );
+        // `.control-btn` keeps 30px whatever the tab's height.
+        assert_eq!(t.tab.control_height, 30.0);
+        for other in [DEFAULT_ID, FLOATING_ISLANDS_ID, "hairline-ledger"] {
+            let o = tokens(other, "dark", CTX).tab;
+            assert_eq!(
+                (o.track, o.hover_fill, o.tab_margin_bottom, o.control_height),
+                (None, None, 0.0, 30.0),
+                "{other}"
+            );
+        }
         assert_eq!(t.tab.active_top_width, Some(2.0), ".tab.active's 2px top");
         assert_eq!((t.tab.hover_pill, t.tab.pill_radius), (true, 8.0));
         let ledger = tokens("hairline-ledger", "dark", CTX);
@@ -3413,9 +3506,10 @@ mod tests {
         }
         assert!(!t.tab.active_accent_bar && !t.tab.fillets);
         assert!(t.tab.active_fill.is_some());
-        let edge = theme.text_primary.mix_transparent(10.0);
         assert_eq!(t.tab.active_border.map(|b| b.color), Some(edge));
-        assert_eq!(t.tab.strip_padding_left, Some(6.0));
+        // The gap plus the track's padding: the track, not the first tab,
+        // lines up with the sidebar card.
+        assert_eq!(t.tab.strip_padding_left, Some(9.0));
         assert_eq!(t.tab.surface_radius, 0.0);
         // The cards' top catch-light (dark themes only).
         let catch = Some(Rgba(255, 255, 255, 13));

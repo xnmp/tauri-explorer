@@ -86,7 +86,7 @@ pub fn controls(tk: &Tokens, window: &mut Window, cx: &mut App) -> Option<AnyEle
     }
     let maximized = window.is_maximized();
     let lt = crate::ui::layout::tokens(window, cx);
-    let ctrl_h = lt.tab.tab_height.min(CONTROL_HEIGHT);
+    let ctrl_h = lt.tab.control_height.min(CONTROL_HEIGHT);
     let mut button = |control: Control| {
         let glyph = match control {
             Control::Minimize => "win-minimize",

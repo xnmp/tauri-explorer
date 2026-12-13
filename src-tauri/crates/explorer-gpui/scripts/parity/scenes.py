@@ -432,9 +432,9 @@ layout_scene("islands-context-menu", "Floating Islands, context menu", ISLANDS,
              steps=select_clicked("notes") + [("click_selected", "right"), ("wait", 1.0)], verify="selected-row",
              notes="The menu opens at the pointer, above the islands (geometry.py ignores it: it overlaps the pane).")
 # Soft Cards (batch L2): bordered 8px cards on a darker backdrop, the tabs
-# small cards floating on it; its geometry is the cards' outlines.
+# segments of one track on it (#2137); its geometry is the cards' outlines.
 layout_scene("softcards-main", "Soft Cards, the user's theme", {"layoutTheme": "soft-cards"},
-             notes="Sidebar and pane cards 6px apart, the tab a card 6px in from the left.")
+             notes="Sidebar and pane cards 6px apart, the tab track 6px in from the left.")
 layout_scene("softcards-split", "Soft Cards, split panes", {"layoutTheme": "soft-cards"},
              expect={"regions": ["sidebar", "pane 1", "pane 2"]},
              steps=palette("Split Pane Right"),
@@ -744,6 +744,13 @@ layout_scene("compact-tabs-3", "Default layout, Compact density, three tabs", {"
 layout_scene("ledger-tabs-3", "Hairline Ledger, three tabs", {"layoutTheme": "hairline-ledger"},
              expect=FLUSH_RULES, steps=_TABS_3,
              notes="RN-16: the Hairline Ledger tab outline at rest with three tabs.")
+layout_scene("softcards-tabs-3", "Soft Cards, three tabs", {"layoutTheme": "soft-cards"},
+             steps=_TABS_3,
+             notes="DEVSYNC-7 (#2137): the segmented-control track 6px from the top and left, "
+                   "3px past the first and last of three 22px segments.")
+layout_scene("softcards-compact-tabs-3", "Soft Cards, Compact density, three tabs",
+             {"layoutTheme": "soft-cards"}, settings={"compact": True}, steps=_TABS_3,
+             notes="DEVSYNC-7 (#2137): the compact track is 24px, its segments 18px.")
 scene("context-menu-shift-f10", "File context menu from the keyboard (Shift+F10)",
       steps=select_clicked("notes") + [("key", "shift+F10"), ("wait", 1.0)],
       notes="KIT-C1-R2: the keyboard menu opens at WebKit's anchor for the focused row (its left "

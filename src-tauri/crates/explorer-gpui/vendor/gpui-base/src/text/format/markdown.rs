@@ -934,6 +934,29 @@ fn code_source_segments(
     )
 }
 
+/// An image drawn as text ([`MarkdownExtensions::image_text`]); returns the
+/// text.
+fn push_image_text(
+    source: &str,
+    paragraph: &mut Paragraph,
+    image: crate::text::ImageText,
+    node: &mdast::Node,
+    cx: &NodeContext,
+) -> String {
+    let mark = TextMark {
+        image_text: true,
+        link: image.link.map(|url| LinkMark {
+            url,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let text = image.text.to_string();
+    paragraph
+        .push(mapped_inline(source, text.clone(), node, cx).marks(vec![(0..text.len(), mark)]));
+    text
+}
+
 fn mapped_inline(
     source: &str,
     text: impl Into<SharedString>,
@@ -1090,19 +1113,30 @@ fn parse_paragraph(
             );
         }
         Node::Image(raw) => {
-            paragraph.push_image(ImageNode {
-                url: raw.url.clone().into(),
-                title: raw.title.clone().map(|t| t.into()),
-                alt: Some(raw.alt.clone().into()),
-                span: raw.position.as_ref().map(|position| Span {
-                    start: cx.offset + position.start.offset,
-                    end: cx.offset + position.end.offset,
-                }),
-                ..Default::default()
-            });
+            if let Some(image) = cx.markdown_extensions.image_as_text(&raw.url, &raw.alt) {
+                text = push_image_text(source, paragraph, image, node, cx);
+            } else {
+                paragraph.push_image(ImageNode {
+                    url: raw.url.clone().into(),
+                    title: raw.title.clone().map(|t| t.into()),
+                    alt: Some(raw.alt.clone().into()),
+                    span: raw.position.as_ref().map(|position| Span {
+                        start: cx.offset + position.start.offset,
+                        end: cx.offset + position.end.offset,
+                    }),
+                    ..Default::default()
+                });
+            }
         }
         Node::ImageReference(raw) => {
-            if let Some(definition) = cx.link_refs.get(raw.identifier.as_str()) {
+            let definition = cx.link_refs.get(raw.identifier.as_str()).cloned();
+            let image = definition.as_ref().and_then(|definition| {
+                cx.markdown_extensions
+                    .image_as_text(&definition.url, &raw.alt)
+            });
+            if let Some(image) = image {
+                text = push_image_text(source, paragraph, image, node, cx);
+            } else if let Some(definition) = definition {
                 paragraph.push_image(ImageNode {
                     url: definition.url.clone().into(),
                     title: definition.title.clone(),

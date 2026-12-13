@@ -11,12 +11,17 @@
 
 use std::ops::Range;
 
+use gpui_kit::base::text::ImageText;
 use gpui_kit::base::TestTextExt as _;
-use gpui_kit::component::text::{markdown_ast as mdast, MarkdownNode, TextView, TextViewStyle};
+use gpui_kit::component::text::{
+    markdown_ast as mdast, MarkdownExtensions, MarkdownNode, TextView, TextViewStyle,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::domain::preview::{link_target, mixed_line_box, EmMetrics, LinkTarget};
+use crate::domain::preview::{
+    image_placeholder, link_target, mixed_line_box, EmMetrics, LinkTarget,
+};
 use crate::domain::syntax::{self, LineTokens};
 use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::ui::theme::{css_monospace, hsla, mono_stack, MonoStack, Tokens};
@@ -60,6 +65,8 @@ pub struct InlineMarks {
     pub strike: bool,
     pub code: bool,
     pub link: bool,
+    /// An image's placeholder (`.md-image-placeholder`).
+    pub image: bool,
 }
 
 /// Phrasing content flattened to its text and the marks over byte ranges
@@ -97,9 +104,19 @@ impl Inline {
                 },
             ),
             mdast::Node::Break(_) => text(" ", marks),
-            // Markdown never draws images (`domain/markdown.ts`): the alt
-            // text stands in.
-            mdast::Node::Image(i) => text(&i.alt, marks),
+            // Markdown never draws images (`domain/markdown.ts`): its
+            // placeholder stands in.
+            mdast::Node::Image(i) => {
+                let placeholder = image_placeholder(&i.url, &i.alt);
+                text(
+                    &placeholder.text,
+                    InlineMarks {
+                        image: true,
+                        link: marks.link || placeholder.link.is_some(),
+                        ..marks
+                    },
+                )
+            }
             mdast::Node::Strong(n) => self.children(
                 &n.children,
                 InlineMarks {
@@ -142,25 +159,28 @@ impl Inline {
     }
 
     /// The runs as GPUI highlights: links in `--accent-text`, inline code
-    /// on the inline-code fill (`.preview-markdown code`).
+    /// on the inline-code fill (`.preview-markdown code`), an image's
+    /// placeholder as [`image_text_style`].
     fn highlights(&self, tk: &Tokens) -> Vec<(Range<usize>, HighlightStyle)> {
         self.runs
             .iter()
             .map(|(range, m)| {
-                (
-                    range.clone(),
-                    HighlightStyle {
-                        font_weight: m.bold.then_some(FontWeight::BOLD),
-                        font_style: m.italic.then_some(FontStyle::Italic),
-                        strikethrough: m.strike.then(|| StrikethroughStyle {
-                            thickness: px(1.),
-                            ..Default::default()
-                        }),
-                        color: m.link.then(|| tk.c(|t| t.accent)),
-                        background_color: m.code.then(|| tk.c(|t| t.hover)),
+                let style = HighlightStyle {
+                    font_weight: m.bold.then_some(FontWeight::BOLD),
+                    font_style: m.italic.then_some(FontStyle::Italic),
+                    strikethrough: m.strike.then(|| StrikethroughStyle {
+                        thickness: px(1.),
                         ..Default::default()
-                    },
-                )
+                    }),
+                    color: m.link.then(|| tk.c(|t| t.accent)),
+                    background_color: m.code.then(|| tk.c(|t| t.hover)),
+                    ..Default::default()
+                };
+                let style = match m.image {
+                    true => style.highlight(image_text_style(tk)),
+                    false => style,
+                };
+                (range.clone(), style)
             })
             .collect()
     }
@@ -497,36 +517,52 @@ fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) 
 
 /// `table` / `th` / `td` (`display: block; border-collapse: collapse`;
 /// `text-align: left` overrides a column's `:-:` / `--:`, so every cell
-/// is left-aligned):
-/// each column as wide as its widest cell, the table as wide as its
-/// columns (scrolling sideways when wider than the pane), 1px divider
-/// borders, `4px 8px` padding, and a header row on the subtle fill in
-/// primary semibold. Columns are laid out side by side, each a stack of
-/// its cells, so a column takes its content's width with no measuring;
-/// cells keep one line, so rows line up across columns.
-fn render_table(table: &TableBlock, font: f32, cx: &App) -> AnyElement {
+/// is left-aligned): 1px divider borders, `4px 8px` padding, cells
+/// centred vertically, and a header row on the subtle fill in primary
+/// semibold. The table lays out as WebKit's auto table layout does
+/// ([`column_widths`]): as wide as its content up to the pane, its cells
+/// wrapping until each column is down to its longest word, then scrolling
+/// sideways. Each row is a flex row whose cells start at their column's
+/// minimum and share the free width in proportion to `max - min`, so every
+/// row resolves to the same column edges and a wrapped cell makes its whole
+/// row taller.
+fn render_table(table: &TableBlock, font: f32, window: &Window, cx: &App) -> AnyElement {
     let tk = Tokens::get(cx);
-    let line = font * LINE_HEIGHT;
-    let cell_h = tk.px(line + 8.0 + 1.0);
     let columns = table.columns();
-    let column = |c: usize| {
+    let style = TextStyle {
+        font_size: tk.text_px(font).into(),
+        ..window.text_style()
+    };
+    // `padding: 4px 8px` and the cell's own 1px right border.
+    let chrome = f32::from(tk.px(8.)) * 2.0 + 1.0;
+    let widths = column_widths(table, columns, &style, &tk, window)
+        .into_iter()
+        .map(|(min, max)| (min + chrome, max + chrome))
+        .collect::<Vec<_>>();
+    let (min, max) = widths
+        .iter()
+        .fold((1.0, 1.0), |(a, b), (min, max)| (a + min, b + max));
+    let row = |(r, row): (usize, &Vec<Inline>)| {
         div()
-            .id(("md-table-col", c))
-            .test_support()
-            .flex_none()
             .flex()
-            .flex_col()
-            .children(table.rows.iter().enumerate().map(move |(r, row)| {
+            .w_full()
+            .children(widths.iter().enumerate().map(|(c, &(min, max))| {
                 let cell = row.get(c).cloned().unwrap_or_default();
                 let text = cell.text.clone();
                 div()
-                    .h(cell_h)
+                    .id(("md-cell", r * columns + c))
+                    .test_support()
+                    .flex_basis(px(min))
+                    .min_w(px(min))
+                    .flex_grow(max - min)
+                    .flex_shrink_0()
                     .px(tk.px(8.))
+                    .py(tk.px(4.))
                     .flex()
-                    .items_center()
-                    .whitespace_nowrap()
+                    .flex_col()
+                    .justify_center()
                     .border_b_1()
-                    .when(c + 1 < columns, |d| d.border_r_1())
+                    .border_r_1()
                     .border_color(tk.c(|t| t.divider))
                     .when(r == 0, |d| {
                         d.bg(tk.c(|t| t.hover.over(t.background)))
@@ -547,14 +583,85 @@ fn render_table(table: &TableBlock, font: f32, cx: &App) -> AnyElement {
         .child(
             div()
                 .flex_none()
+                .w_full()
+                .min_w(px(min))
+                .max_w(px(max))
                 .flex()
+                .flex_col()
+                .text_size(tk.text_px(font))
                 .border_t_1()
                 .border_l_1()
-                .border_r_1()
                 .border_color(tk.c(|t| t.divider))
-                .children((0..columns).map(column)),
+                .children(table.rows.iter().enumerate().map(row)),
         )
         .into_any_element()
+}
+
+/// Each column's (min-content, max-content) text width in `style`, the
+/// header row semibold: its longest unbreakable word, and its longest cell
+/// on one line, rounded up to whole pixels so the text laid out at exactly
+/// that width does not wrap.
+fn column_widths(
+    table: &TableBlock,
+    columns: usize,
+    style: &TextStyle,
+    tk: &Tokens,
+    window: &Window,
+) -> Vec<(f32, f32)> {
+    let mut widths = vec![(0.0_f32, 0.0_f32); columns];
+    for (r, row) in table.rows.iter().enumerate() {
+        let style = match r {
+            0 => style.clone().highlight(HighlightStyle {
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..Default::default()
+            }),
+            _ => style.clone(),
+        };
+        for (cell, slot) in row.iter().zip(widths.iter_mut()) {
+            let (min, max) = cell_widths(cell, &style, tk, window);
+            *slot = (slot.0.max(min), slot.1.max(max));
+        }
+    }
+    widths
+}
+
+/// A cell's text in `style` with its marks: (longest word, whole line).
+fn cell_widths(cell: &Inline, style: &TextStyle, tk: &Tokens, window: &Window) -> (f32, f32) {
+    if cell.text.is_empty() {
+        return (0.0, 0.0);
+    }
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for (range, highlight) in cell.highlights(tk) {
+        if at < range.start {
+            runs.push(style.to_run(range.start - at));
+        }
+        runs.push(style.clone().highlight(highlight).to_run(range.len()));
+        at = range.end;
+    }
+    if at < cell.text.len() {
+        runs.push(style.to_run(cell.text.len() - at));
+    }
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let line = window.text_system().layout_line_with_spacing(
+        cell.text.as_str(),
+        font_size,
+        &runs,
+        None,
+        style.letter_spacing,
+    );
+    let longest_word = words(&cell.text)
+        .map(|w| f32::from(line.x_for_index(w.end) - line.x_for_index(w.start)))
+        .fold(0.0, f32::max);
+    (longest_word.ceil(), f32::from(line.width).ceil())
+}
+
+/// The byte ranges of `text`'s whitespace-separated words.
+fn words(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    text.split_whitespace().map(move |w| {
+        let start = w.as_ptr() as usize - text.as_ptr() as usize;
+        start..start + w.len()
+    })
 }
 
 /// `.preview-markdown li input[type=checkbox]`: the native 13px box. A
@@ -695,6 +802,16 @@ pub fn open_link(url: &str, click: &ClickEvent, cx: &mut App) {
     }
 }
 
+/// `.preview-markdown .md-image-placeholder { color: var(--text-tertiary);
+/// font-style: italic }`, which wins over `a`'s colour.
+fn image_text_style(tk: &Tokens) -> HighlightStyle {
+    HighlightStyle {
+        color: Some(tk.c(|t| t.text_tertiary)),
+        font_style: Some(FontStyle::Italic),
+        ..Default::default()
+    }
+}
+
 /// The rich-text style the preview's Markdown is drawn in.
 fn text_style() -> TextViewStyle {
     TextViewStyle::default()
@@ -738,9 +855,20 @@ pub fn view(
     cx: &App,
 ) -> TextView {
     let tk = Tokens::get(cx);
-    // The WebView's Markdown never draws `<img>` (`domain/markdown.ts`):
-    // no file or network read, and no decode outside the budget.
-    links(TextView::markdown(id, source))
+    // The WebView's Markdown never draws `<img>` (`domain/markdown.ts`): an
+    // image is its placeholder text, so nothing is read or decoded; an
+    // inline HTML `<img>` draws nothing.
+    let images = MarkdownExtensions::default().image_text(
+        |url, alt| {
+            let placeholder = image_placeholder(url, alt);
+            ImageText {
+                text: placeholder.text.into(),
+                link: placeholder.link.map(Into::into),
+            }
+        },
+        image_text_style(&tk),
+    );
+    links(TextView::markdown(id, source).markdown_extensions(images))
         .image_source(|_| crate::ui::preview::picture::refused())
         .style(text_style())
         .inline_code_style(inline_code_style(font, cx))
@@ -756,9 +884,9 @@ pub fn view(
                 .map(|c| render_code(c, font, window, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
-        .markdown_block_renderer(TABLE, move |node, _, cx| {
+        .markdown_block_renderer(TABLE, move |node, window, cx| {
             node.data::<TableBlock>()
-                .map(|t| render_table(t, font, cx))
+                .map(|t| render_table(t, font, window, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
         .markdown_block_renderer(TASKS, move |node, _, cx| {
@@ -838,6 +966,16 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_image_in_a_table_is_its_placeholder_link() {
+        let src = "| A |\n| - |\n| ![cat](https://x.org/c.png) |\n";
+        let nodes = parse(src);
+        let t = nodes[0].data::<TableBlock>().unwrap();
+        assert_eq!(t.rows[1][0].text, "cat (image)");
+        let marks = t.rows[1][0].runs[0].1;
+        assert!(marks.image && marks.link, "{marks:?}");
+    }
+
+    #[test]
     fn tables_keep_their_cells_and_marks_and_images_their_alt_text() {
         let src =
             "| Column | **Value** |\n| :-- | --: |\n| `a` | [b](x) |\n| ![alt text](p.png) |\n";
@@ -852,8 +990,10 @@ mod tests {
         assert_eq!(
             texts,
             [vec!["Column", "Value"], vec!["a", "b"], vec!["alt text"]],
-            "an image stands as its alt text"
+            "a local image stands as its alt text"
         );
+        let image = t.rows[2][0].runs[0].1;
+        assert!(image.image && !image.link, "{image:?}");
         assert_eq!(t.columns(), 2, "a short row still has two columns");
         let bold = InlineMarks {
             bold: true,

@@ -2,9 +2,9 @@
 //! and Extra Large tile sizes a folder holding images shows up to three of
 //! them tucked into its folder glyph. The platform picks the images
 //! (`explorer_platform::thumbnails::get_folder_preview`); this module holds
-//! the glyph's two layers, where the photos sit, and which folders keep a
-//! watch for their preview. Pure.
+//! the glyph's two layers and where the photos sit. Pure.
 
+use crate::domain::file_icons::{emblem_svg, FolderDecoration, RepositoryGlyph};
 use crate::domain::thumbnails::ThumbKey;
 
 /// The folder glyph behind the photos: its tab and body, the same
@@ -17,10 +17,14 @@ pub fn back_layer_svg(fill: &str) -> String {
 }
 
 /// The front flap over the photos' lower edge, with its light lip, so they
-/// read as inside the folder's pocket.
-pub fn front_layer_svg(fill: &str) -> String {
+/// read as inside the folder's pocket, and the folder's emblem
+/// (`FolderDecoration surface="thumbnail"`): a link's arrow over the
+/// photos, or a repository's branch glyph on its side across the flap,
+/// knocked out in `knockout`.
+pub fn front_layer_svg(fill: &str, decoration: FolderDecoration, knockout: &str) -> String {
+    let emblem = emblem_svg(decoration, true, RepositoryGlyph::thumbnail(), knockout);
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z" fill="{fill}"/><path d="M2 37.5H46V39H2V37.5Z" fill="#fff" fill-opacity="0.35"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z" fill="{fill}"/><path d="M2 37.5H46V39H2V37.5Z" fill="#fff" fill-opacity="0.35"/>{emblem}</svg>"##
     )
 }
 
@@ -97,47 +101,6 @@ impl PreviewImage {
     }
 }
 
-/// The folders that keep a preview watch after a frame drew `drawn` (in
-/// draw order, possibly repeated), oldest first. `held` is the folders
-/// watched now, oldest first; at most `cap` are kept.
-///
-/// `FolderThumbnail.svelte` watches each visible folder tile. A drawn
-/// folder that holds a watch always keeps it, so the set settles however
-/// many folders a frame shows: past `cap` the extra drawn folders go
-/// unwatched (they refresh with their listing) instead of evicting a
-/// folder still on screen, which would register again at the next frame
-/// and never settle. Off-screen folders keep the room the drawn ones leave,
-/// the most recently drawn first.
-pub fn preview_watch_set<K: PartialEq + Clone>(held: &[K], drawn: &[K], cap: usize) -> Vec<K> {
-    let mut on_screen: Vec<&K> = Vec::new();
-    for folder in drawn {
-        if !on_screen.contains(&folder) {
-            on_screen.push(folder);
-        }
-    }
-    let already = on_screen.iter().filter(|f| held.contains(f)).count();
-    let mut room_new = cap.saturating_sub(already);
-    let mut kept: Vec<K> = Vec::new();
-    for folder in on_screen.iter().copied() {
-        if kept.len() == cap {
-            break;
-        }
-        if held.contains(folder) {
-            kept.push(folder.clone());
-        } else if room_new > 0 {
-            room_new -= 1;
-            kept.push(folder.clone());
-        }
-    }
-    let off_screen: Vec<&K> = held.iter().filter(|f| !kept.contains(f)).collect();
-    let room_off = cap - kept.len();
-    off_screen[off_screen.len().saturating_sub(room_off)..]
-        .iter()
-        .map(|f| (*f).clone())
-        .chain(kept)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,83 +129,12 @@ mod tests {
 
     #[test]
     fn the_layers_share_the_large_folder_icons_frame() {
-        for svg in [back_layer_svg("#e8a800"), front_layer_svg("#e8a800")] {
+        for svg in [
+            back_layer_svg("#e8a800"),
+            front_layer_svg("#e8a800", FolderDecoration::None, "#fff"),
+        ] {
             assert!(svg.contains(r#"viewBox="0 0 48 48""#));
             assert!(svg.contains("#e8a800"));
         }
-    }
-
-    fn names(range: std::ops::Range<usize>) -> Vec<String> {
-        range.map(|i| format!("f{i:02}")).collect()
-    }
-
-    fn same_set(a: &[String], b: &[String]) -> bool {
-        a.len() == b.len() && a.iter().all(|x| b.contains(x))
-    }
-
-    #[test]
-    fn more_folders_on_screen_than_the_cap_settle_after_one_frame() {
-        let drawn = names(0..16);
-        let first = preview_watch_set(&[], &drawn, 12);
-        assert_eq!(first, names(0..12), "the first twelve drawn");
-        // Every later frame of the same screen keeps exactly that set: no
-        // folder on screen is evicted for another, so nothing registers.
-        let mut held = first.clone();
-        for _ in 0..5 {
-            held = preview_watch_set(&held, &drawn, 12);
-            assert!(same_set(&held, &first), "{held:?}");
-        }
-    }
-
-    #[test]
-    fn a_folder_still_on_screen_is_never_dropped_for_a_new_one() {
-        let held = names(0..12);
-        // Scrolled one row up: f20..f23 appear first in draw order, f08..f11
-        // left the screen.
-        let drawn: Vec<String> = names(20..24).into_iter().chain(names(0..8)).collect();
-        let next = preview_watch_set(&held, &drawn, 12);
-        assert_eq!(next.len(), 12);
-        for f in names(0..8) {
-            assert!(next.contains(&f), "{f} is still on screen: {next:?}");
-        }
-        for f in names(20..24) {
-            assert!(next.contains(&f), "{f} took an off-screen folder's room");
-        }
-        // Scrolled so far that more than the cap is new: the held ones on
-        // screen stay, the new ones fill only what is left.
-        let drawn: Vec<String> = names(30..50).into_iter().chain(names(0..4)).collect();
-        let next = preview_watch_set(&held, &drawn, 12);
-        assert_eq!(next.len(), 12);
-        for f in names(0..4) {
-            assert!(next.contains(&f));
-        }
-        assert_eq!(next.iter().filter(|f| f.as_str() >= "f30").count(), 8);
-    }
-
-    #[test]
-    fn off_screen_folders_keep_the_room_left_most_recent_first() {
-        let held = names(0..6);
-        let next = preview_watch_set(&held, &names(10..14), 8);
-        assert_eq!(
-            next,
-            ["f02", "f03", "f04", "f05", "f10", "f11", "f12", "f13"].map(String::from),
-            "the oldest off-screen folders go first; drawn ones are newest"
-        );
-        // A frame that draws no preview keeps what fits.
-        assert_eq!(preview_watch_set(&held, &[], 4), names(2..6));
-        assert_eq!(preview_watch_set(&held, &[], 10), held);
-    }
-
-    #[test]
-    fn repeated_draws_and_a_zero_cap_are_handled() {
-        let drawn: Vec<String> = ["a", "b", "a", "b", "c"].map(String::from).to_vec();
-        assert_eq!(
-            preview_watch_set(&[], &drawn, 12),
-            ["a", "b", "c"].map(String::from)
-        );
-        assert!(preview_watch_set(&names(0..3), &drawn, 0).is_empty());
-        // A held set past a lowered cap shrinks to it, keeping what is drawn.
-        let next = preview_watch_set(&names(0..10), &names(5..10), 3);
-        assert_eq!(next, names(5..8));
     }
 }

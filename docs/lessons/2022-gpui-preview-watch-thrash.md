@@ -13,12 +13,13 @@ headless test of 16 picture folders never finished.
 
 Two rules came out of it:
 
-- A bounded watch set follows whole frames, not single draws. Tiles record
-  what they drew, and once the frame is drawn the set is reconciled
-  (`domain::folder_preview::preview_watch_set`): every folder on screen
-  keeps its watch, folders past the cap stay unwatched (they refresh with
-  their listing), and only off-screen folders are evicted. The same screen
-  drawn again registers nothing.
+- A watch set follows whole frames, not single draws. Tiles record what
+  they drew, and once the frame is drawn the set is reconciled
+  (`ui/pane/thumbnail.rs` `follow_preview_frame`): every folder on screen
+  keeps its watch and only off-screen folders are released. The same
+  screen drawn again registers nothing. (The cap of 12 went in DV2-R3: the
+  WebView has none, and watches share one inotify instance per filesystem,
+  so a folder past a cap only stopped following its photos.)
 - A landing re-read invalidates only when what it read differs from what is
   cached (the folder's own modified time, against the version its parent
   listed, and its preview images). An unchanged folder costs no repaint, so
@@ -31,4 +32,6 @@ returns to the test), `a_preview_watch_landing_on_an_unchanged_folder_starts_no_
 (fails with an unconditional invalidation),
 `a_photo_rewritten_while_its_preview_watch_registers_shows` and
 `a_file_added_to_an_empty_folder_while_its_preview_watch_registers_unghosts_it`
-(a change made while the watch registers is still caught).
+(a change made while the watch registers is still caught),
+`every_preview_on_a_crowded_screen_follows_a_rewritten_photo` (16 previews
+on screen all follow a rewrite).

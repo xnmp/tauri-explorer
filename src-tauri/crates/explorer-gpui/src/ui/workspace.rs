@@ -686,11 +686,10 @@ impl WorkspaceView {
                     state.peek = PeekSession::seeded(expanded.clone());
                 }
                 let pane = self.insert_pane(id, state, eager, window, cx);
-                // The graph comes back with its pane, while the feature is on.
-                if let Some(root) =
-                    git_graph.filter(|_| AppState::get(cx).settings.enable_git_graph)
-                {
-                    pane.update(cx, |p, cx| p.restore_graph(&root, cx));
+                // The graph comes back with its pane, hidden while the
+                // feature is off.
+                if let Some(root) = git_graph {
+                    pane.update(cx, |p, cx| p.restore_graph_or_hide(&root, cx));
                 }
                 leaf_ids.push(id);
                 Node::Leaf(id)
@@ -740,7 +739,7 @@ impl WorkspaceView {
                             Some(st.view),
                             st.peek.expanded.clone(),
                             // `persistTab` keeps the pane's `gitGraph` (#272).
-                            pane.graph().map(|g| g.read(cx).root().to_string()),
+                            pane.saved_graph(cx),
                         )
                     },
                 );
@@ -912,15 +911,15 @@ impl WorkspaceView {
                 pane.update(cx, |p, cx| p.git_setting_changed(window, cx));
             }
         }
-        if before.enable_git_graph && !now.enable_git_graph {
-            let shown: Vec<&Entity<PaneView>> = panes
-                .iter()
-                .filter(|p| p.read(cx).graph().is_some())
-                .collect();
-            for pane in shown {
-                pane.update(cx, |p, cx| p.toggle_graph(window, cx));
+        if before.enable_git_graph != now.enable_git_graph {
+            for pane in &panes {
+                pane.update(cx, |p, cx| {
+                    p.graph_flag_changed(now.enable_git_graph, window, cx)
+                });
             }
-            self.focus_active(window, cx);
+            if !now.enable_git_graph {
+                self.focus_active(window, cx);
+            }
         }
         if before.zoom_level != now.zoom_level {
             // The gesture's pixels per design pixel changed: end it where
@@ -2064,7 +2063,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> bool {
         use crate::domain::window_keys::{
-            surface_key, swallows_unmatched_suffix, KeyScope, SurfaceKey,
+            surface_key, swallows_unmatched_suffix, KeyScope, SurfaceKey, WindowKey,
         };
         let stack = window.context_stack();
         let within = |name: &str| stack.iter().any(|c| c.contains(name));
@@ -2074,6 +2073,9 @@ impl WorkspaceView {
             terminal: within("Terminal"),
             modal: self.modal_open(cx),
             chord_pending: window.has_pending_keystrokes(),
+            chord_prefix: !window
+                .possible_bindings_for_input(std::slice::from_ref(keystroke))
+                .is_empty(),
             filter_open: self.filter.is_some(),
         };
         // A chord's prefix, then a key that continues none of its bindings:
@@ -2096,16 +2098,41 @@ impl WorkspaceView {
                 return true;
             }
         }
-        match surface_key(&keystroke.key, scope) {
+        let m = &keystroke.modifiers;
+        let key = WindowKey {
+            key: &keystroke.key,
+            ctrl: m.control,
+            platform: m.platform,
+            alt: m.alt,
+            shift: m.shift,
+        };
+        let command = match surface_key(key, scope) {
             // `explorer.closeFilter()`: the bar closes and the full listing
             // returns; the keyboard stays where it was.
             Some(SurfaceKey::CloseFilter) => {
                 self.close_filter(cx);
                 cx.notify();
-                !within(crate::ui::menus::MENU_CONTEXT)
+                return !within(crate::ui::menus::MENU_CONTEXT);
             }
-            None => false,
+            // `explorer.openFilter()` unless it is open already.
+            Some(SurfaceKey::OpenFilter) => {
+                if self.filter.is_none() && self.admits(CommandId::FilterCurrentDir, cx) {
+                    self.open_filter(window, cx);
+                }
+                return true;
+            }
+            Some(SurfaceKey::OpenJobs) => CommandId::OpenJobsPanel,
+            Some(SurfaceKey::OpenSettings) => CommandId::OpenSettings,
+            Some(SurfaceKey::ToggleDualPane) => CommandId::ToggleDualPane,
+            None => return false,
+        };
+        // From a text field, an unavailable surface shortcut stays the
+        // field's key (`SURFACE_COMMANDS`).
+        if scope.input && !self.admits(command, cx) {
+            return false;
         }
+        self.run(command, window, cx);
+        true
     }
 
     /// Whether `id` may run now (`commands::available`).

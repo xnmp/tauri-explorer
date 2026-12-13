@@ -9,7 +9,7 @@ use std::{
     },
 };
 
-use gpui::{AnyElement, App, Div, IntoElement, SharedString, Window};
+use gpui::{AnyElement, App, Div, HighlightStyle, IntoElement, SharedString, Window};
 use markdown::{ParseOptions, mdast};
 
 use super::{InlineElement, InlineRenderContext};
@@ -34,6 +34,19 @@ pub type MarkdownBlockRenderFn =
 
 /// Builds the container of a [block surface](MarkdownExtensions::block_surface).
 pub type BlockSurfaceRenderFn = dyn Fn(&mut Window, &mut App) -> Div + Send + Sync;
+
+/// Text drawn in place of a Markdown image
+/// ([`MarkdownExtensions::image_text`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageText {
+    pub text: SharedString,
+    /// The URL a click opens, through the view's link hook and handler.
+    pub link: Option<SharedString>,
+}
+
+/// Turns an image's `(url, alt)` into the text drawn in its place. Runs at
+/// parse time, under the block parser contract.
+pub type ImageTextFn = dyn Fn(&str, &str) -> ImageText + Send + Sync;
 
 /// Parser for a single inline AST node; follows the block parser contract.
 type MarkdownInlineParserFn = MarkdownBlockParserFn;
@@ -255,6 +268,8 @@ pub struct MarkdownExtensions {
     inline_parsers: Vec<Arc<MarkdownInlineParserFn>>,
     inline_renderers: HashMap<SharedString, Arc<MarkdownInlineRenderFn>>,
     block_surfaces: HashMap<SharedString, Arc<BlockSurfaceRenderFn>>,
+    image_text: Option<Arc<ImageTextFn>>,
+    image_text_style: HighlightStyle,
     revision: u64,
     parser_revision: u64,
 }
@@ -301,6 +316,30 @@ impl MarkdownExtensions {
         self.disable_raw_html = !enabled;
         self.bump_revision();
         self
+    }
+
+    /// Draw every image as text instead of a picture: nothing is loaded or
+    /// decoded. `text` maps an image's URL and alt text to what is drawn
+    /// and the link it opens, if any; `style` is how it is drawn, its colour
+    /// winning over a link's. The style is read at render time, so a new one
+    /// needs no new parse.
+    pub fn image_text<F>(mut self, text: F, style: HighlightStyle) -> Self
+    where
+        F: Fn(&str, &str) -> ImageText + Send + Sync + 'static,
+    {
+        self.image_text = Some(Arc::new(text));
+        self.image_text_style = style;
+        self.bump_revision();
+        self
+    }
+
+    pub(crate) fn image_as_text(&self, url: &str, alt: &str) -> Option<ImageText> {
+        self.image_text.as_ref().map(|text| text(url, alt))
+    }
+
+    /// How text standing in for an image is drawn.
+    pub(crate) fn image_text_style(&self) -> HighlightStyle {
+        self.image_text_style
     }
 
     /// Register a parser for block-level Markdown AST nodes.
@@ -427,6 +466,7 @@ impl MarkdownExtensions {
             && self.enable_mdx == other.enable_mdx
             && self.enable_frontmatter == other.enable_frontmatter
             && self.disable_raw_html == other.disable_raw_html
+            && self.image_text.is_some() == other.image_text.is_some()
             && self.block_parsers.len() == other.block_parsers.len()
             && self.block_renderers.len() == other.block_renderers.len()
             && self.inline_parsers.len() == other.inline_parsers.len()

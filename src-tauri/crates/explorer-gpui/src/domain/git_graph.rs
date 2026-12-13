@@ -1409,13 +1409,48 @@ pub const DATE_COL_RESIZE: ResizeSize = ResizeSize {
     max: 220.0,
     default: 84.0,
 };
+/// The row font the Date column default is sized for (`--font-size-body`,
+/// `GitGraphCommitRow.svelte` `.commit-row`; `git-graph-view.ts`
+/// `GRAPH_ROW_FONT_PX`).
+pub const GRAPH_ROW_FONT_PX: f32 = 14.0;
+/// The widest glyph advance the Date default assumes (`GRAPH_WIDEST_GLYPH_EM`).
+const GRAPH_WIDEST_GLYPH_EM: f32 = 0.6;
+
+/// The Date column's default width (`graphDateColumnDefault`, #2101): the
+/// longest short date of any month (day 28, year included) at the widest
+/// glyph advance, plus 4px, within the column's resize range. A fixed 84px
+/// wrapped "17 Nov 2026" and sat 13-21px off the WebView's column.
+pub fn date_column_default(locale: DateLocale) -> f32 {
+    // Far enough from `now` that no date reads as an age.
+    let now_ms = 4_102_444_800_000;
+    let widest = (1..=12)
+        .map(|month| {
+            let day = days_from_civil(2026, month, 28);
+            format_graph_date_locale(day * 86_400, now_ms, locale)
+                .chars()
+                .count()
+        })
+        .max()
+        .unwrap_or(0);
+    let width = (widest as f32 * GRAPH_ROW_FONT_PX * GRAPH_WIDEST_GLYPH_EM).ceil() + 4.0;
+    DATE_COL_RESIZE.clamp(width)
+}
+
 pub const COMMIT_COL_WIDTH: f32 = 60.0;
 pub const PARENT_COL_WIDTH: f32 = 120.0;
 
-/// Automatic lane-derived graph gutter width before any manual resize.
+/// Automatic lane-derived graph clip width before any manual resize
+/// (`GitGraphView.svelte` `graphWidth`: `max(2, laneCount) * LANE_WIDTH`).
 pub fn auto_graph_width(lane_count: usize, lane_width: f32) -> f32 {
-    GRAPH_COL_RESIZE.clamp(lane_width * lane_count.max(1) as f32 + 8.0)
+    GRAPH_COL_RESIZE.clamp(lane_width * lane_count.max(2) as f32)
 }
+
+/// The lane column's outer width: the clip plus the row's 10px left padding
+/// and 2px (rows start their text at `graphWidth + 20` after the 8px gap;
+/// the inline card's `margin-left` is `graphWidth + 12`).
+pub const GRAPH_LANES_EXTRA: f32 = 12.0;
+/// Where the lane clip starts (`.graph-clip { left: 10px }`).
+pub const GRAPH_CLIP_LEFT: f32 = 10.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GraphColumnWidths {
@@ -1497,6 +1532,17 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// Civil (year, month 1-12, day) of a Unix day number (Howard Hinnant).
+/// Days since 1970-01-01 of a proleptic Gregorian date.
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -2693,7 +2739,7 @@ mod tests {
             min_w - (PARENT_COL_WIDTH + 16.0)
         );
         assert_eq!(auto_graph_width(1, 14.0), 28.0);
-        assert_eq!(auto_graph_width(4, 14.0), 64.0);
+        assert_eq!(auto_graph_width(4, 14.0), 56.0);
         let a = GraphViewportPosition {
             top: 100.0,
             left: 0.0,

@@ -28,6 +28,12 @@ pub const LIST_ENTRY_INSET: f32 = 4.0;
 /// The icon box of a row without thumbnails (`.icon`: 22px, a 16px glyph).
 pub const ICON_BOX: f32 = 22.0;
 pub const ICON_GLYPH: f32 = 16.0;
+/// A List entry's icon box (`ListView.svelte` / `ListColumnsView.svelte`
+/// `.list-icon`: 16px, `auto` with a thumbnail) and its gap to the name
+/// (`.list-entry { gap: 8px }`); Details' `.icon` box is 22px with a 10px gap.
+pub const LIST_ICON_BOX: f32 = 16.0;
+pub const LIST_ICON_GAP: f32 = 8.0;
+pub const DETAILS_ICON_GAP: f32 = 10.0;
 
 /// The row geometry Details and List lay out with, for one setting.
 #[derive(Debug, Clone, Copy, PartialEq)]

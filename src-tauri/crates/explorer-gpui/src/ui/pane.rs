@@ -3718,6 +3718,16 @@ impl PaneView {
         ))
     }
 
+    /// The icon-to-name gap: `.list-entry { gap: 8px }` in List, Details'
+    /// `.name-cell` 10px.
+    fn row_icon_gap(&self) -> f32 {
+        if self.state.view == ViewMode::List {
+            crate::domain::row_thumbnails::LIST_ICON_GAP
+        } else {
+            crate::domain::row_thumbnails::DETAILS_ICON_GAP
+        }
+    }
+
     fn name_cell_with(
         &self,
         pos: usize,
@@ -3750,10 +3760,19 @@ impl PaneView {
             fg_override,
             chip_at_end,
         } = deco;
+        // List's `.list-icon` is 16px with an 8px gap (`.list-entry`);
+        // thumbnails keep their box. Details' `.icon` is 22px, gap 10.
+        let list = self.state.view == ViewMode::List;
+        let icon_box = if list && !metrics.thumbnails {
+            crate::domain::row_thumbnails::LIST_ICON_BOX
+        } else {
+            metrics.icon_box
+        };
+        let gap = self.row_icon_gap();
         let mut cell = div()
             .flex()
             .items_center()
-            .gap(tk.px(10.))
+            .gap(tk.px(gap))
             // `.name-cell` is the whole Name column in Details (a grid
             // cell), so a growing name has spare width to take.
             .when(chip_at_end, |d| d.w_full())
@@ -3782,7 +3801,7 @@ impl PaneView {
                 )
                 .test_support()
                 .flex_none()
-                .size(tk.px(metrics.icon_box))
+                .size(tk.px(icon_box))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -4466,7 +4485,7 @@ impl PaneView {
         div()
             .flex()
             .items_center()
-            .gap(tk.px(10.))
+            .gap(tk.px(self.row_icon_gap()))
             .w_full()
             .min_w_0()
             .when(carets, |d| {

@@ -1353,39 +1353,38 @@ impl ScmPanel {
             .when(active, |d| d.font_weight(FontWeight::MEDIUM))
             .gtk_tooltip(tip.clone())
             .children(depth.map(|d| Self::depth_guides(d, tk)).unwrap_or_default())
+            // `.file-name { flex: 1 }` and `.file-dir` are siblings in the
+            // row (`ScmSection.svelte`): the name takes the spare width, so
+            // the directory hint sits right-aligned before the status letter.
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .flex()
-                    .items_baseline()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(shown_name.clone().test_text(shown_name)),
-                    )
-                    // `.row:hover .file-dir, .row.selected .file-dir
-                    // { display: none }`: the buttons take its place.
-                    .when(depth.is_none() && !dir.is_empty() && !selected, |d| {
-                        d.child(
-                            div()
-                                .ml(tk.px(6.))
-                                .min_w_0()
-                                .flex_shrink(1.)
-                                .text_ellipsis()
-                                .overflow_hidden()
-                                .text_size(tk.text_px(13. * 0.9))
-                                .text_color(tk.c(|t| t.text_tertiary))
-                                .group_hover("scm-row", |s| s.opacity(0.))
-                                .child(wire::display(dir)),
-                        )
-                    }),
+                    .text_ellipsis()
+                    .text_color(tk.c(|t| t.text_primary))
+                    .child(shown_name.clone().test_text(shown_name)),
             )
+            // `.row:hover .file-dir, .row.selected .file-dir
+            // { display: none }`: the buttons take its place.
+            .when(depth.is_none() && !dir.is_empty() && !selected, |d| {
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("scm-dir-{key}-{}", row.path)))
+                        .test_support()
+                        .ml(tk.px(6.))
+                        .min_w_0()
+                        .flex_shrink(1.)
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .text_size(tk.text_px(13. * 0.9))
+                        .text_color(tk.c(|t| t.text_tertiary))
+                        .group_hover("scm-row", |s| s.opacity(0.))
+                        .child(wire::display(dir)),
+                )
+            })
             .child(Self::status_letter(
                 format!("scm-letter-{key}-{}", row.path),
                 row.status,

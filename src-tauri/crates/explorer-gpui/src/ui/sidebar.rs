@@ -636,6 +636,12 @@ fn render_row(
             .size(tk.px(8.))
             .bg(crate::ui::theme::hsla(color))
             .into_any_element()
+    } else if matches!(row.drag, RowDrag::Bookmark | RowDrag::Recent)
+        && crate::domain::special_folders::special_folder_kind(&row.label).is_some()
+    {
+        // `NamedFolderIcon.svelte` (#1499): a bookmarked or recent special
+        // folder takes the icon pack's own special folder.
+        crate::ui::icons::entry_icon(tk, &row.label, true, false, false, 16.).into_any_element()
     } else {
         artwork_image(glyph(row.glyph, color), f32::from(tk.px(16.))).into_any_element()
     };

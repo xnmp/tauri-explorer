@@ -84,6 +84,7 @@ pub enum CommandId {
     ToggleTheme,
     SwitchTheme,
     SwitchLayout,
+    SwitchIconTheme,
     SetListColumns,
     SetTileSize,
     ToggleFloatingIslands,
@@ -600,6 +601,14 @@ pub const COMMANDS: &[CommandSpec] = &[
         ToggleFloatingIslands,
         "setting.toggle.floatingIslands",
         "Toggle Floating Islands Layout",
+        View,
+        None,
+        []
+    ),
+    cmd!(
+        SwitchIconTheme,
+        "view.switchIconTheme",
+        "Switch Icon Theme...",
         View,
         None,
         []

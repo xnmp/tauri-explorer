@@ -5,6 +5,7 @@
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{px, rgba, App, Global, Hsla, Pixels, SharedString, Window, WindowAppearance};
 
+use crate::domain::file_icons::IconPack;
 use crate::domain::settings::Settings;
 use crate::domain::theme::{Rgba, ThemeTokens};
 use crate::ui::app_state::AppState;
@@ -65,9 +66,41 @@ pub struct Tokens {
     pub t: ThemeTokens,
     /// Zoom level / 100.
     pub scale: f32,
+    /// The file icon pack drawn (`iconThemeStore.effectiveTheme`).
+    pub icon_pack: IconPack,
 }
 
 impl Global for Tokens {}
+
+/// Switch Icon Theme...'s live preview (`iconThemeStore.previewTheme`): an
+/// `iconTheme` choice drawn without saving it.
+#[derive(Clone, Default)]
+pub struct IconThemePreview(pub Option<String>);
+
+impl Global for IconThemePreview {}
+
+/// The pack drawn with theme tokens `t`: the picker's preview, else the
+/// saved `iconTheme`, resolved against the theme's suggestion.
+fn icon_pack(t: &ThemeTokens, cx: &App) -> IconPack {
+    let preview = cx
+        .try_global::<IconThemePreview>()
+        .and_then(|p| p.0.clone());
+    let choice = preview.unwrap_or_else(|| {
+        cx.try_global::<AppState>()
+            .map(|s| s.settings.icon_theme.clone())
+            .unwrap_or_default()
+    });
+    IconPack::parse(&choice).unwrap_or(t.icons.suggestion)
+}
+
+/// Draws icon theme `choice` without saving it (`None`: the saved one
+/// again), for Switch Icon Theme...'s preview and revert.
+pub fn preview_icon_theme(choice: Option<String>, cx: &mut App) {
+    cx.set_global(IconThemePreview(choice));
+    let mut tk = Tokens::get(cx);
+    tk.icon_pack = icon_pack(&tk.t, cx);
+    cx.set_global(tk);
+}
 
 impl Tokens {
     pub fn get(cx: &App) -> Tokens {
@@ -155,7 +188,7 @@ fn apply_theme(requested: &str, zoom: f32, window: &Window, cx: &mut App) {
     let scale = zoom / 100.0;
     let same = cx
         .try_global::<Tokens>()
-        .is_some_and(|tk| tk.t == t && tk.scale == scale)
+        .is_some_and(|tk| tk.t == t && tk.scale == scale && tk.icon_pack == icon_pack(&t, cx))
         && cx.try_global::<ActiveTheme>().is_some_and(|a| a.id == id);
     if !same {
         apply(t, &id, zoom, cx);
@@ -271,6 +304,7 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
     cx.set_global(Tokens {
         t,
         scale: zoom / 100.0,
+        icon_pack: icon_pack(&t, cx),
     });
     Theme::change(
         if t.dark {

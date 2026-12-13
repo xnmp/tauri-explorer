@@ -1,6 +1,6 @@
-//! Entry icons: the WebView's default Material pack (filled, multi-colour
-//! SVGs) and its two-tone folders, rasterised at the exact device size they
-//! are drawn at. GPUI's `svg()` paints a single-colour mask, so the artwork
+//! Entry icons in the active icon pack (`domain::file_icons::EntryArt`:
+//! Material, Classic, Minimal or Catppuccin, chosen by `Tokens::icon_pack`),
+//! rasterised at the exact device size they are drawn at. GPUI's `svg()` paints a single-colour mask, so the artwork
 //! goes through the SVG renderer into images instead, cached per artwork,
 //! colour and device size, which keeps icons crisp at every zoom and scale.
 
@@ -14,8 +14,7 @@ use gpui_kit::{
     SharedString, Styled as _, SvgSize, Window,
 };
 
-use crate::domain::file_icons::{self, FolderDecoration};
-use crate::domain::special_folders::{self, SpecialFolderKind};
+use crate::domain::file_icons::{self, EntryArt, FolderDecoration, IconPack};
 use crate::domain::theme::Rgba;
 use crate::ui::theme::Tokens;
 
@@ -28,37 +27,23 @@ impl Global for IconCache {}
 /// The artwork an entry draws, with everything that changes its pixels.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Artwork {
-    File(&'static str),
+    /// An entry's file or folder icon in a pack.
+    Entry(EntryArt),
     /// A single-colour WebView glyph ([`glyph_svg`]) painted in `color`
     /// (`#rrggbb`); its own opacities are kept.
-    Glyph {
-        name: &'static str,
-        color: String,
-    },
-    Folder {
-        large: bool,
-        fill: String,
-        decoration: FolderDecoration,
-        knockout: String,
-        /// A special-folder badge kind and its ink (`#rrggbb`).
-        badge: Option<(SpecialFolderKind, String)>,
-    },
+    Glyph { name: &'static str, color: String },
     /// Another artwork as a one-colour silhouette (`filter: brightness(0)
     /// invert(1)` makes a Quick Open icon white on its accent row).
-    Mono {
-        inner: Box<Artwork>,
-        color: String,
-    },
+    Mono { inner: Box<Artwork>, color: String },
     /// Ready-made SVG markup (colours resolved), cached under `key`, which
     /// must name everything that changes its pixels (the folder preview's
     /// layers).
-    Markup {
-        key: String,
-        svg: String,
-    },
+    Markup { key: String, svg: String },
 }
 
 impl Artwork {
+    /// What an entry draws in the window's icon pack (`FileIcon.svelte`).
+    /// `size` above 24px is the large (Tiles) art.
     pub fn for_entry(
         tokens: &Tokens,
         name: &str,
@@ -67,76 +52,30 @@ impl Artwork {
         is_symlink: bool,
         size: f32,
     ) -> Self {
-        if !is_dir {
-            return Artwork::File(file_icons::file_identity(name));
-        }
-        let decoration = FolderDecoration::of(is_symlink, is_git_repo);
-        // A repository folder takes the Git badge colour (`--icon-git-badge`,
-        // Git red where the theme sets none) and its glyph is knocked out in
-        // the window background, or the theme's `--icon-git-badge-glyph`
-        // (#1490).
-        let (fill, knockout) = match decoration {
-            FolderDecoration::Repository => (tokens.t.git_badge, tokens.t.git_badge_glyph),
-            _ => (tokens.t.folder, tokens.t.background),
-        };
-        // A link or repository keeps its emblem instead of a badge
-        // (`resolveSpecialFolderVariant`). The ink is the kind's hue pulled
-        // 30% toward the text colour, so it reads on light and dark.
-        let badge = match decoration {
-            FolderDecoration::None => special_folders::special_folder_kind(name).map(|kind| {
-                let text = tokens.t.text_primary.over(tokens.t.background);
-                (kind, rgb_hex(Rgba::hex(kind.hue()).mix(text, 70.0)))
-            }),
-            _ => None,
-        };
-        Artwork::Folder {
-            large: size > 24.0,
-            fill: rgb_hex(fill),
-            decoration,
-            knockout: rgb_hex(knockout),
-            badge,
-        }
+        Artwork::Entry(EntryArt::of(
+            tokens.icon_pack,
+            &tokens.t,
+            name,
+            is_dir,
+            FolderDecoration::of(is_symlink, is_git_repo),
+            size > 24.0,
+        ))
     }
 
-    fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         match self {
-            Artwork::File(id) => format!("file:{id}"),
+            Artwork::Entry(art) => format!("entry:{art:?}"),
             Artwork::Glyph { name, color } => format!("glyph:{name}:{color}"),
-            Artwork::Folder {
-                large,
-                fill,
-                decoration,
-                knockout,
-                badge,
-            } => format!("folder:{large}:{fill}:{decoration:?}:{knockout}:{badge:?}"),
             Artwork::Mono { inner, color } => format!("mono:{color}:{}", inner.key()),
             Artwork::Markup { key, .. } => format!("markup:{key}"),
         }
     }
 
-    fn svg(&self) -> Option<String> {
+    pub(crate) fn svg(&self) -> Option<String> {
         match self {
-            Artwork::File(id) => file_icons::material_svg(id).map(file_icons::resolve_css_vars),
+            Artwork::Entry(art) => art.svg(),
             Artwork::Glyph { name, color } => {
                 glyph_svg(name).map(|svg| svg.replace("currentColor", color))
-            }
-            Artwork::Folder {
-                large,
-                fill,
-                decoration,
-                knockout,
-                badge,
-            } => {
-                let badge = badge
-                    .as_ref()
-                    .map(|(kind, ink)| special_folders::badge_svg(*kind, *large, ink, knockout));
-                Some(file_icons::folder_svg(
-                    *large,
-                    fill,
-                    *decoration,
-                    knockout,
-                    badge.as_deref(),
-                ))
             }
             Artwork::Mono { inner, color } => inner.svg().map(|svg| silhouette(&svg, color)),
             Artwork::Markup { svg, .. } => Some(svg.clone()),
@@ -483,10 +422,12 @@ pub fn entry_icon(
     size: f32,
 ) -> impl IntoElement {
     let logical = (size * tokens.scale).round();
+    let art = Artwork::for_entry(tokens, name, is_dir, is_git_repo, is_symlink, size);
     // `MaterialFileIcon.svelte`: in Tiles a file with no artwork of its own
     // draws the label sheet with its extension in white bold (12/48 of the
     // icon for three letters or fewer, 9/48 beyond), baseline at 34/48.
-    if size > 24.0 {
+    // The other packs set their labels in the SVG (`EntryArt::svg`).
+    if size > 24.0 && tokens.icon_pack == IconPack::Material {
         if let Some(label) = file_icons::large_label(name, is_dir) {
             let font = if label.chars().count() <= 3 {
                 12.0
@@ -499,7 +440,11 @@ pub fn entry_icon(
                 .relative()
                 .flex_none()
                 .size(px(logical))
-                .child(artwork_image(Artwork::File("file-label"), logical))
+                .child(pack_marked(
+                    art_pack(&art),
+                    artwork_image(art, logical),
+                    logical,
+                ))
                 .child(
                     div()
                         .absolute()
@@ -519,18 +464,12 @@ pub fn entry_icon(
                 .into_any_element();
         }
     }
-    let art = Artwork::for_entry(tokens, name, is_dir, is_git_repo, is_symlink, size);
-    let repository = matches!(
-        art,
-        Artwork::Folder {
-            decoration: FolderDecoration::Repository,
-            ..
-        }
-    );
     // `.icon-html` (#821): html, htm and their upper-case spellings share
-    // the web-document glyph; tests find it in every view.
-    let html = !is_dir && file_icons::file_identity(name) == "html";
-    let image = artwork_image(art, logical);
+    // the web-document glyph in every pack; tests find it in every view.
+    let html = matches!(&art, Artwork::Entry(e) if e.is_html());
+    let repository =
+        is_dir && FolderDecoration::of(is_symlink, is_git_repo) == FolderDecoration::Repository;
+    let image = pack_marked(art_pack(&art), artwork_image(art, logical), logical);
     if html {
         return div()
             .id("icon-html")
@@ -552,6 +491,29 @@ pub fn entry_icon(
             .into_any_element()
     } else {
         image.into_any_element()
+    }
+}
+
+/// An entry's icon marked with the pack that drew it (`data-icon-theme`),
+/// as tests find it in every surface that draws one.
+fn pack_marked(pack: IconPack, image: impl IntoElement, logical: f32) -> impl IntoElement {
+    div()
+        .id(match pack {
+            IconPack::Material => "icon-material",
+            IconPack::Classic => "icon-classic",
+            IconPack::Minimal => "icon-minimal",
+            IconPack::Catppuccin => "icon-catppuccin",
+        })
+        .test_support()
+        .flex_none()
+        .size(px(logical))
+        .child(image)
+}
+
+fn art_pack(art: &Artwork) -> IconPack {
+    match art {
+        Artwork::Entry(e) => e.pack(),
+        _ => IconPack::Material,
     }
 }
 

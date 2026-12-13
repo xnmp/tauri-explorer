@@ -1,9 +1,13 @@
-//! Material icon-pack identity (`src/lib/domain/file-icon-identity.ts`):
-//! which artwork in `components/icons/material/*.svg` a file draws, and the
-//! SVG preparation the renderer needs. GPUI-free; the UI rasterises the
-//! result (`ui/icons.rs`).
+//! File icon identity (`src/lib/domain/file-icon-identity.ts`): which
+//! artwork in `components/icons/material/*.svg` a file draws, the folder
+//! art, and the SVG preparation the renderer needs; the packs
+//! ([`packs`]) build on it. GPUI-free; the UI rasterises the result
+//! (`ui/icons.rs`).
 
 use crate::domain::file_types::{self, IconCategory};
+
+mod packs;
+pub use packs::*;
 
 /// Every file identity the Material pack draws (`FILE_ICON_IDENTITIES`
 /// without `folder`, which has its own artwork).
@@ -247,6 +251,12 @@ pub fn large_label(name: &str, is_dir: bool) -> Option<String> {
 /// cannot parse. A `var()` without a fallback becomes `currentColor`;
 /// nested fallbacks resolve to their innermost literal.
 pub fn resolve_css_vars(svg: &str) -> String {
+    resolve_css_vars_with(svg, &|_| None)
+}
+
+/// [`resolve_css_vars`] with the properties `set` gives a value (`--name`
+/// to its value) taking it instead of their fallback.
+pub fn resolve_css_vars_with(svg: &str, set: &dyn Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(svg.len());
     let mut rest = svg;
     while let Some(start) = rest.find("var(") {
@@ -274,15 +284,63 @@ pub fn resolve_css_vars(svg: &str) -> String {
             return out;
         };
         let inner = &after[..end];
-        let value = match inner.find(',') {
-            Some(comma) => resolve_css_vars(inner[comma + 1..].trim()),
-            None => "currentColor".to_string(),
+        let (name, fallback) = match inner.find(',') {
+            Some(comma) => (inner[..comma].trim(), Some(inner[comma + 1..].trim())),
+            None => (inner.trim(), None),
         };
+        let value = set(name).unwrap_or_else(|| match fallback {
+            Some(fallback) => resolve_css_vars_with(fallback, set),
+            None => "currentColor".to_string(),
+        });
         out.push_str(&value);
         rest = &after[end + 1..];
     }
     out.push_str(rest);
     out
+}
+
+/// An artwork file split for nesting in a composed SVG: its viewBox width,
+/// its root's presentation attributes (` fill="none"`, ...) for a wrapping
+/// `<g>`, and its body. `None` for a file that is not one `<svg>`.
+pub fn svg_parts(svg: &str) -> Option<(f32, String, &str)> {
+    let open = svg.find("<svg")?;
+    let open_end = open + svg[open..].find('>')?;
+    let tag = &svg[open..open_end];
+    let close = svg.rfind("</svg>")?;
+    let attr = |name: &str| {
+        let key = format!(" {name}=\"");
+        let from = tag.find(&key)? + key.len();
+        Some(&tag[from..from + tag[from..].find('"')?])
+    };
+    let view = attr("viewBox")?
+        .split_whitespace()
+        .nth(2)?
+        .parse::<f32>()
+        .ok()?;
+    let paint = [
+        "fill",
+        "stroke",
+        "stroke-width",
+        "stroke-linecap",
+        "stroke-linejoin",
+    ]
+    .into_iter()
+    .filter_map(|n| attr(n).map(|v| format!(" {n}=\"{v}\"")))
+    .collect();
+    Some((view, paint, svg.get(open_end + 1..close)?))
+}
+
+/// Text for an SVG `<text>`: a name may hold any character but NUL and
+/// '/', so drop what XML 1.0 cannot carry (control characters other than
+/// tab, LF and CR) and escape markup.
+pub fn xml_escape(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r'))
+        .collect::<String>()
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// What a folder icon carries on its body (`getFolderDecoration`): a link
@@ -311,9 +369,9 @@ impl FolderDecoration {
 const REPOSITORY_GLYPH_NODES: [(f32, f32); 3] = [(-4.0, -6.0), (-4.0, 6.0), (4.0, -3.0)];
 
 /// Where a repository folder's branch glyph sits in the folder's viewBox
-/// (`repositoryEmblem('folder', size, 'filled')`): centred on the body and
-/// in its lower half, clear of the bottom-right corner where the Tiles peek
-/// caret is drawn (#1477, #1490).
+/// (`repositoryEmblem`): centred on the body and in its lower half, clear
+/// of the bottom-right corner where the Tiles peek caret is drawn (#1477,
+/// #1490).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RepositoryGlyph {
     /// The glyph's origin in viewBox units.
@@ -325,27 +383,47 @@ pub struct RepositoryGlyph {
     pub stroke: f32,
     /// Node disc radius in viewBox units.
     pub dot: f32,
+    /// Open (stroked, unfilled) nodes: an outline pack at a legible size.
+    pub ring: bool,
+}
+
+const fn emblem(cx: f32, cy: f32, unit: f32, stroke: f32, dot: f32, ring: bool) -> RepositoryGlyph {
+    RepositoryGlyph {
+        cx,
+        cy,
+        unit,
+        stroke,
+        dot,
+        ring,
+    }
 }
 
 impl RepositoryGlyph {
-    /// The glyph on the 48-unit (Tiles) or 18-unit (Details/List) folder.
+    /// The glyph on the filled (Material, Classic) 48-unit (Tiles) or
+    /// 18-unit (Details/List) folder.
     pub fn of(large: bool) -> Self {
         if large {
-            RepositoryGlyph {
-                cx: 24.0,
-                cy: 30.6,
-                unit: 1.05,
-                stroke: 3.0,
-                dot: 1.8,
-            }
+            emblem(24.0, 30.6, 1.05, 3.0, 1.8, false)
         } else {
-            RepositoryGlyph {
-                cx: 9.0,
-                cy: 10.5,
-                unit: 0.37,
-                stroke: 1.05,
-                dot: 0.72,
-            }
+            emblem(9.0, 10.5, 0.37, 1.05, 0.72, false)
+        }
+    }
+
+    /// Minimal's outline folder: its own 1.5-unit weight when large.
+    pub fn outline(large: bool) -> Self {
+        if large {
+            emblem(24.0, 29.4, 1.0, 1.5, 2.3, true)
+        } else {
+            emblem(9.0, 10.5, 0.36, 1.0, 0.6, false)
+        }
+    }
+
+    /// Catppuccin's 48-unit overlay on its 16-unit sprite folder.
+    pub fn catppuccin(large: bool) -> Self {
+        if large {
+            emblem(21.0, 27.25, 1.1, 3.0, 2.6, true)
+        } else {
+            emblem(21.0, 27.0, 1.0, 3.0, 1.9, false)
         }
     }
 
@@ -355,6 +433,32 @@ impl RepositoryGlyph {
         REPOSITORY_GLYPH_NODES
             .map(|(x, y)| (self.cx + x * self.unit, self.cy + y * self.unit, self.dot))
     }
+
+    /// The glyph stroked in `ink` (`FolderDecoration.svelte`): filled nodes,
+    /// or open rings whose lines stop at their edge
+    /// (`repositoryGlyphPath`).
+    pub fn svg(&self, ink: &str) -> String {
+        let r = self.dot / self.unit;
+        let gap = if self.ring { r } else { 0.0 };
+        let fill = if self.ring { "none" } else { ink };
+        let mut svg = format!(
+            r#"<g class="git-repo-emblem" transform="translate({cx} {cy}) scale({unit})" stroke="{ink}" stroke-width="{sw}" fill="none"><path d="M-4 {a}V{b}M4 {c}C4 1.5-4 0-4 2.5"/>"#,
+            cx = self.cx,
+            cy = self.cy,
+            unit = self.unit,
+            sw = self.stroke / self.unit,
+            a = gap - 6.0,
+            b = 6.0 - gap,
+            c = gap - 3.0,
+        );
+        for (x, y) in REPOSITORY_GLYPH_NODES {
+            svg.push_str(&format!(
+                r#"<circle cx="{x}" cy="{y}" r="{r}" fill="{fill}"/>"#
+            ));
+        }
+        svg.push_str("</g>");
+        svg
+    }
 }
 
 /// `#rrggbb` for an opaque colour.
@@ -362,58 +466,78 @@ pub fn hex(rgb: (u8, u8, u8)) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
 }
 
-/// The Material/Classic folder (`FolderIcon.svelte`): a filled body and a
-/// tab at 60% (small, 18-unit box) or a back panel at 85% and a front panel
-/// (large, 48-unit box), in `fill`. A linked folder carries the white arrow
-/// (`FolderDecoration.svelte`); a repository folder carries the branch
-/// glyph knocked out in `knockout` (the window background), with nodes at
-/// `REPOSITORY_GLYPH_NODES` and the emblem geometry of `repositoryEmblem`.
+/// The large folder's back panel and front panel (`FolderIcon.svelte`).
+const FOLDER_BACK: &str = "M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z";
+const FOLDER_FRONT: &str = "M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V20Z";
+
+/// A pack's folder (`FolderIcon.svelte`) in `fill`. Material and Classic
+/// draw it filled: a body and a tab at 60% (small, 18-unit box) or a back
+/// panel at 85% and a front panel (large, 48-unit box); Classic's large one
+/// adds its baked shadow and a white highlight on the front's top edge.
+/// Minimal draws its outline (`minimal/folder*.svg`). A linked folder
+/// carries the arrow (white on a filled folder, the folder's own colour on
+/// an outline); a repository folder carries the branch glyph in `ink` (the
+/// knocked-out background when filled, the Git colour as an outline).
 /// `badge` is a special-folder badge fragment
 /// ([`crate::domain::special_folders::badge_svg`]), drawn over the body.
 pub fn folder_svg(
+    pack: IconPack,
     large: bool,
     fill: &str,
     decoration: FolderDecoration,
-    knockout: &str,
+    ink: &str,
     badge: Option<&str>,
 ) -> String {
-    let mut svg = String::new();
-    if large {
-        svg.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none">"#);
-        svg.push_str(&format!(r#"<path d="M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z" fill="{fill}" opacity="0.85"/>"#));
-        svg.push_str(&format!(r#"<path d="M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V20Z" fill="{fill}"/>"#));
+    let view = if large { 48 } else { 18 };
+    let mut svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{view}" height="{view}" viewBox="0 0 {view} {view}" fill="none">"#
+    );
+    let outline = pack == IconPack::Minimal;
+    if outline {
+        let file = if large { "folder" } else { "folder-small" };
+        if let Some((_, attrs, body)) = artwork(("minimal", file)).and_then(svg_parts) {
+            svg.push_str(&format!("<g{attrs}>{body}</g>").replace("currentColor", fill));
+        }
+    } else if large {
+        if pack == IconPack::Classic {
+            svg.push_str(&format!(
+                r##"<g transform="translate(0 1.5)" opacity="0.2"><path d="{FOLDER_BACK}" fill="#000"/><path d="{FOLDER_FRONT}" fill="#000"/></g>"##
+            ));
+        }
+        svg.push_str(&format!(
+            r#"<path d="{FOLDER_BACK}" fill="{fill}" opacity="0.85"/>"#
+        ));
+        svg.push_str(&format!(r#"<path d="{FOLDER_FRONT}" fill="{fill}"/>"#));
+        if pack == IconPack::Classic {
+            svg.push_str(r##"<path d="M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V21.25H2V20Z" fill="#fff" opacity="0.25"/>"##);
+        }
     } else {
-        svg.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none">"#);
         svg.push_str(&format!(r#"<path d="M2.5 7.5C2.5 6.94772 2.94772 6.5 3.5 6.5H14.5C15.0523 6.5 15.5 6.94772 15.5 7.5V12.5C15.5 13.6046 14.6046 14.5 13.5 14.5H4.5C3.39543 14.5 2.5 13.6046 2.5 12.5V7.5Z" fill="{fill}"/>"#));
         svg.push_str(&format!(r#"<path d="M2 5.5C2 4.67157 2.67157 4 3.5 4H6.17157C6.43679 4 6.69114 4.10536 6.87868 4.29289L8.12132 4.29289C8.30886 4.10536 8.56321 4 8.82843 4H13C13.8284 4 14.5 4.67157 14.5 5.5V6.5H2V5.5Z" fill="{fill}" opacity="0.6"/>"#));
     }
     if let Some(badge) = badge {
         svg.push_str(badge);
     }
+    let arrow = if outline { fill } else { "#fff" };
     match decoration {
         FolderDecoration::None => {}
-        FolderDecoration::Linked => svg.push_str(if large {
-            r##"<path d="M18 34L30 22M30 22H21M30 22V31" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>"##
-        } else {
-            r##"<path d="M7 12L11 8M11 8H8M11 8V11" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"##
-        }),
-        FolderDecoration::Repository => {
-            let g = RepositoryGlyph::of(large);
-            let r = g.dot / g.unit;
-            svg.push_str(&format!(
-                r#"<g class="git-repo-emblem" transform="translate({cx} {cy}) scale({unit})" stroke="{knockout}" stroke-width="{sw}" fill="none"><path d="M-4 -6V6M4 -3C4 1.5-4 0-4 2.5"/>"#,
-                cx = g.cx,
-                cy = g.cy,
-                unit = g.unit,
-                sw = g.stroke / g.unit,
-            ));
-            for (x, y) in REPOSITORY_GLYPH_NODES {
-                svg.push_str(&format!(
-                    r#"<circle cx="{x}" cy="{y}" r="{r}" fill="{knockout}"/>"#
-                ));
+        FolderDecoration::Linked => svg.push_str(&format!(
+            r#"<path d="{}" stroke="{arrow}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"#,
+            if large {
+                "M18 34L30 22M30 22H21M30 22V31"
+            } else {
+                "M7 12L11 8M11 8H8M11 8V11"
+            },
+            if large { 2.5 } else { 1.3 },
+        )),
+        FolderDecoration::Repository => svg.push_str(
+            &if outline {
+                RepositoryGlyph::outline(large)
+            } else {
+                RepositoryGlyph::of(large)
             }
-            svg.push_str("</g>");
-        }
+            .svg(ink),
+        ),
     }
     svg.push_str("</svg>");
     svg
@@ -535,7 +659,7 @@ mod tests {
                 FolderDecoration::Linked,
                 FolderDecoration::Repository,
             ] {
-                let svg = folder_svg(large, "#e8a800", deco, "#f5f5f7", None);
+                let svg = folder_svg(IconPack::Material, large, "#e8a800", deco, "#f5f5f7", None);
                 let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
                 assert_eq!(tree.size().width(), if large { 48.0 } else { 18.0 });
             }
@@ -551,6 +675,7 @@ mod tests {
         for large in [false, true] {
             let side = if large { 48.0 } else { 18.0 };
             let svg = folder_svg(
+                IconPack::Material,
                 large,
                 "#336699",
                 FolderDecoration::Repository,
@@ -579,7 +704,14 @@ mod tests {
                 "{large}: {top}..{bottom}"
             );
 
-            let plain = folder_svg(large, "#336699", FolderDecoration::None, "#fafafa", None);
+            let plain = folder_svg(
+                IconPack::Material,
+                large,
+                "#336699",
+                FolderDecoration::None,
+                "#fafafa",
+                None,
+            );
             assert!(!plain.contains("<circle") && !plain.contains("git-repo-emblem"));
         }
     }

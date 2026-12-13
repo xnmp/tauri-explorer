@@ -1,6 +1,6 @@
-//! "Switch Theme..." and "Switch Layout..." (`ThemePicker.svelte`, #251,
-//! #164, #585, layouts #1306): the colour themes or the layouts in their
-//! catalog with a filter; moving the selection previews the choice live,
+//! "Switch Theme...", "Switch Icon Theme..." and "Switch Layout..."
+//! (`ThemePicker.svelte`, #251, #164, #585, layouts #1306): the colour
+//! themes, icon packs or layouts with a filter; moving the selection previews the choice live,
 //! Enter (or a click) commits it to `settings.json`, Escape (or a click
 //! outside) restores the saved one.
 
@@ -33,8 +33,14 @@ const LIST_MAX: f32 = 400.;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Color,
+    Icon,
     Layout,
 }
+
+/// `examples`: the files an icon row shows in its pack.
+const ICON_EXAMPLES: [&str; 4] = ["main.ts", "script.py", "files.zip", "notes.txt"];
+/// `.icon-samples`: four 16px icons 10px apart.
+const ICON_SAMPLES_W: f32 = 4. * 16. + 3. * 10.;
 
 impl EventEmitter<ThemePickerEvent> for ThemePicker {}
 
@@ -91,6 +97,18 @@ impl ThemePicker {
                     .id
                     .clone(),
                 "Select Color Theme",
+            ),
+            Kind::Icon => (
+                crate::domain::file_icons::ICON_THEMES
+                    .iter()
+                    .map(|(id, name, description)| Choice {
+                        id: id.to_string(),
+                        name: name.to_string(),
+                        description: description.to_string(),
+                    })
+                    .collect(),
+                state.settings.icon_theme.clone(),
+                "Select Icon Theme",
             ),
             Kind::Layout => (
                 state
@@ -165,6 +183,7 @@ impl ThemePicker {
         if let Some(id) = self.selected_id() {
             match self.kind {
                 Kind::Color => theme::preview(&id, window, cx),
+                Kind::Icon => theme::preview_icon_theme(Some(id), cx),
                 Kind::Layout => crate::ui::layout::preview(Some(id), cx),
             }
             window.refresh();
@@ -239,6 +258,7 @@ impl ThemePicker {
         let spacing = tk.body_tracking();
         let swatch = match self.kind {
             Kind::Color => tk.px(20.) + tk.px(12.),
+            Kind::Icon => tk.px(ICON_SAMPLES_W) + tk.px(12.),
             Kind::Layout => px(0.),
         };
         // The card's 1px border each side, as `theme-picker` draws it.
@@ -298,6 +318,7 @@ impl ThemePicker {
         if let Some(id) = self.selected_id() {
             match self.kind {
                 Kind::Color => AppState::update_settings(cx, |s| s.theme = id.clone()),
+                Kind::Icon => AppState::update_settings(cx, |s| s.icon_theme = id.clone()),
                 Kind::Layout => AppState::update_settings(cx, |s| s.layout_theme = id.clone()),
             }
             self.close(window, cx);
@@ -321,6 +342,7 @@ impl ThemePicker {
                 let settings = AppState::get(cx).settings.clone();
                 theme::apply_settings(&settings, window, cx);
             }
+            Kind::Icon => theme::preview_icon_theme(None, cx),
             Kind::Layout => crate::ui::layout::preview(None, cx),
         }
         window.refresh();
@@ -447,6 +469,30 @@ impl Render for ThemePicker {
                 // laid over the swatch's own fill as CSS
                 // `background-clip: border-box` does, which a GPUI quad
                 // does too (`PX3-N3`). Layouts have none.
+                // `.icon-samples` (`ThemePicker.svelte:208-211`): the
+                // examples in the row's pack (Follow Color Theme: the
+                // theme's suggestion).
+                .when(self.kind == Kind::Icon, |d| {
+                    let mut sample = tk;
+                    sample.icon_pack = crate::domain::file_icons::IconPack::parse(&choice.id)
+                        .unwrap_or(tk.t.icons.suggestion);
+                    d.child(
+                        div()
+                            .id(("icon-samples", i))
+                            .test_support()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(tk.px(10.))
+                            .children(ICON_EXAMPLES.iter().enumerate().map(|(k, name)| {
+                                div()
+                                    .id(("icon-sample", k))
+                                    .child(crate::ui::icons::entry_icon(
+                                        &sample, name, false, false, false, 16.,
+                                    ))
+                            })),
+                    )
+                })
                 .children(swatch.map(|t| {
                     div()
                         .id(("theme-swatch", i))

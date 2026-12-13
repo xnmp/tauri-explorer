@@ -249,7 +249,7 @@ L:29-drop-policy-differential	lesson	#29: differential drop policy and gesture i
 L:29-pane-dialog-lifetimes	lesson	TraceExplorer #29: pane dialog lifetime and input ownership	dialog scope/focus restore to active owner	dialog,focus,keyboard blocked,restore	RULE	HONOURED-TESTED	ui_windows::closing_the_tab_that_asked_retires_its_confirmation	keyboard-focus
 L:426-git-status-cancellation	lesson	Issue 426: cancelling abandoned Git status scans	git status child not cancelled/stale result	git status,cancel,slow,stale badges	RULE	HONOURED-TESTED	-	git-status
 L:457-windows-tauri-smoke-hang	lesson	#457 — Windows smoke hang: elevated WebView2 ignored the debug override	WebDriver smoke CI hang on WebView2	ci,windows,webdriver,timeout	N/A-INFRA	-	-	other
-L:480-slow-mount-git-repo-probes	lesson	Issue 480: Keep optional Git folder decoration off slow listings	per-child .git stat on UNC/9P	slow,network share,listing,UNC,wsl	RULE	VIOLATED	-	wsl-windows-paths
+L:480-slow-mount-git-repo-probes	lesson	Issue 480: Keep optional Git folder decoration off slow listings	per-child .git stat on UNC/9P	slow,network share,listing,UNC,wsl	RULE	HONOURED-UNTESTED-PLATFORM	-	wsl-windows-paths
 L:482-adaptive-watcher-refresh-backoff	lesson	#482: adaptive watcher refresh backoff	slow listing under churn re-scanned repeatedly	watcher,slow,cpu,refresh storm	RULE	HONOURED-TESTED	-	watcher-refresh
 L:493-macos-context-menu-zoom	lesson	Context-menu coordinates under macOS zoom	CSS zoom fixed-position coordinate conversion	context menu,zoom,macos,position	N/A-WEBVIEW	-	-	themes-zoom
 L:495-preview-image-fit	lesson	Preview image flex sizing (#495)	flex min-height on tall image	image,tall,overflow,preview scroll	N/A-WEBVIEW	-	-	preview
@@ -411,7 +411,7 @@ L:ai-ops-durable-completion-ordering	lesson	AI success commits through the seale
 L:ai-ops-legacy-ledger-test-contention	lesson	Legacy ledger convergence must exclude unrelated test contention	shared action mutex consumed test deadline	flaky test,ledger,timeout	N/A-INFRA	-	-	ai
 L:ai-ops-released-preparation-settlement	lesson	Released preparation custody does not settle presentation	job stuck Accepting after never-forwarded release	busy forever,crash before forward	SHARED-BACKEND	SHARED	-	ai
 L:fullscreen-preview-pane-width	lesson	Fullscreen preview must not resize the workspace	dock slot keeps size, pane lifted out	panes reflow,fullscreen,hidden title bar	RULE	HONOURED-TESTED	-	preview
-L:trace-31-cross-pane-selection	lesson	TraceExplorer #31: cross-pane selection without focus transfer	additive click in other pane stole shortcut focus	ctrl-click other pane,focus steals,split panes	RULE	FEATURE-NOT-PORTED	-	selection
+L:trace-31-cross-pane-selection	lesson	TraceExplorer #31: cross-pane selection without focus transfer	additive click in other pane stole shortcut focus	ctrl-click other pane,focus steals,split panes	RULE	HONOURED-TESTED	ui_cross_pane::ctrl_click_selects_and_toggles_across_panes_while_keeping_focus	selection
 L:trace-32-image-estimates	lesson	TraceExplorer #32: image timing cohorts	estimator from settled job history	job estimate,overdue,cohort	RULE	HONOURED-TESTED	-	plugins
 L:trace-virtual-viewport	lesson	Trace inspector and virtual viewport geometry	cursor reveal after viewport shrink	cursor offscreen,inspector resize,scroll jump	RULE	HONOURED-TESTED	-	file-list-views
 L:view-eligibility-barrier-lifetimes	lesson	File-view eligibility barrier lifetimes	first-paint hold tied to pane not explorer	spinner flash,tab switch,plugin view owner	N/A-WEBVIEW	-	-	plugins
@@ -484,7 +484,7 @@ A:066	archive	feat/allow-hiding-address-bar: New setting + command	showAddressBa
 A:067	archive	feat/drag-recent-bookmarks: Reuse existing Quick-Access drop target	recent entries draggable into bookmarks; dragend ordering	drag recent,bookmark,drop	RULE	HONOURED-TESTED	-	dnd
 A:068	archive	feat/remove-recent-paths: Hover-reveal remove on recent entries	frecency remove via sidebar row button	recent,remove,sidebar	RULE	HONOURED-TESTED	-	sidebar-bookmarks
 A:069	archive	fix/tab-bar-window-controls: Tab bar hosts the window controls	tab strip mounted when hosting controls	tab bar,window controls,layout jump	RULE	HONOURED-TESTED	-	window-chrome
-A:070	archive	fix/normalize-bare-drive-letter: Drive root must carry a separator	bare E: normalized to E:/ at address bar	drive letter,up one level,windows path	RULE	VIOLATED	-	wsl-windows-paths
+A:070	archive	fix/normalize-bare-drive-letter: Drive root must carry a separator	bare E: normalized to E:/ at address bar	drive letter,up one level,windows path	RULE	HONOURED-TESTED	explorer_gpui::domain::paths::tests::a_typed_drive_letter_or_share_keeps_its_windows_root	wsl-windows-paths
 A:071	archive	feat/sidebar-removable-drives: Platform-specific volume enumeration	scan /run/media and /media; macOS /Volumes; Windows drives	usb drive,removable,sidebar,mount	SHARED-BACKEND	SHARED	-	linux-desktop-integration
 A:072	archive	fix/quickopen-hover-selection: Don't let initial hover override keyboard selection	hover only wins after real pointer movement	quick open,hover,enter,wrong result	RULE	HONOURED-TESTED	ui_chrome::palette_hover_selects_only_after_a_deliberate_move, ui_chrome::quick_open_hover_selects_on_a_deliberate_move_only	quick-open
 A:073	archive	chore/drop-macos-intel-build: Dropped macos-13 Release Matrix Cell	CI runner queue	release,macos intel,ci	N/A-INFRA	-	-	other
@@ -1079,7 +1079,7 @@ C:ecf6c33c2	commit	fix(explorer): up-one-level shouldn't auto-enter single subfo
 C:052f796ce	commit	fix(icons): move WSL Tux to the address-bar anchor, not the file list	icon placement in Svelte components	WSL icon, address bar, tux	N/A-WEBVIEW	-	-	wsl-windows-paths
 C:6d8ead01f	commit	fix(windows): allow deleting files on WSL/UNC paths	path classification accepts UNC/WSL for delete	delete, UNC, WSL, windows path	SHARED-BACKEND	SHARED	-	wsl-windows-paths
 C:3527762c7	commit	fix(explorer): reword drive-removed message; skip auto-enter from breadcrumbs	breadcrumb nav bypasses auto-enter option	breadcrumb, auto-enter, ancestor, drive removed	RULE	HONOURED-TESTED	-	navigation-history
-C:aebf309f7	commit	fix(windows): standardize path separators to fix Ctrl+P duplicates	normalize separators before keying paths	duplicate, separators, backslash, Ctrl+P	RULE	VIOLATED	-	wsl-windows-paths
+C:aebf309f7	commit	fix(windows): standardize path separators to fix Ctrl+P duplicates	normalize separators before keying paths	duplicate, separators, backslash, Ctrl+P	RULE	HONOURED-TESTED	explorer_gpui::domain::quick_open::tests::one_windows_folder_in_two_spellings_is_listed_once	wsl-windows-paths
 C:c7af136e4	commit	fix(windows): gate context-menu zoom fix to the Chromium engine	engine-specific zoom coordinate math	context menu, zoom, WebView2, offset	N/A-WEBVIEW	-	-	themes-zoom
 C:ed335689d	commit	fix(windows): batch of explorer UX fixes	batch of Windows UX fixes (drive eject, sort, tux)	windows, drive removed, sort, history popup	RULE	HONOURED-UNTESTED-PLATFORM	-	wsl-windows-paths
 C:ba7810715	commit	fix(windows): suppress console windows from drive enumeration	CREATE_NO_WINDOW on spawned processes	console window flash, drives, windows	SHARED-BACKEND	SHARED	-	wsl-windows-paths
@@ -1103,7 +1103,7 @@ C:51b75c1af	commit	fix(windows dnd): separator-agnostic path equality for no-op 
 C:0bd82f8a3	commit	fix(windows dnd): no-op same-folder drops + re-enable cross-window drag	drop onto own folder or itself is no-op	drop, same folder, no-op, conflict dialog	RULE	HONOURED-TESTED	-	dnd
 C:db45aab5e	commit	fix(windows): drive in-app DnD via mouse pointer-drag (not HTML5/OLE)	pointer-event drag replaces HTML5 DnD	drag drop, pointer drag, OLE, windows	N/A-WEBVIEW	-	-	dnd
 C:6bc212268	commit	fix(windows): use HTML5 DnD for in-app drag-and-drop	choose HTML5 DnD on Windows	HTML5 DnD, windows, drag	N/A-WEBVIEW	-	-	dnd
-C:03cea04e8	commit	fix(windows): resolve deferred Windows issues + marquee zoom offset	batch of Windows path/clipboard/zoom fixes	windows, UNC, clipboard, marquee, zoom	RULE	VIOLATED	-	wsl-windows-paths
+C:03cea04e8	commit	fix(windows): resolve deferred Windows issues + marquee zoom offset	batch of Windows path/clipboard/zoom fixes	windows, UNC, clipboard, marquee, zoom	RULE	HONOURED-TESTED	explorer_gpui::domain::paths::tests::windows_joins_keep_the_folder_s_separators	wsl-windows-paths
 C:25d5bb845	commit	fix(archive): show created/extracted archive without a manual refresh	explicit post-mutation refresh must not be swallowed by watcher cooldown	refresh, new file not shown, F5, mutation	RULE	HONOURED-TESTED	-	watcher-refresh
 C:fe0b0db92	commit	fix(release): unbreak macOS + Linux release builds	CI/release workflow and Cargo fixes	release, macOS, linux, build	N/A-INFRA	-	-	other
 C:d86ee831c	commit	fix(ci): satisfy clippy 1.96 unnecessary_sort_by in search.rs	lint fix	clippy, sort_by, ci	N/A-INFRA	-	-	other
@@ -1126,7 +1126,7 @@ C:781670d86	commit	fix: suppress drop-target highlight when dragging to same fol
 C:de435b529	commit	fix(windows): UNC paths now drag through the plugin	native drag plugin accepts UNC	UNC, drag, plugin, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
 C:bbfb9c5db	commit	fix(windows): bookmark dragover advertises a valid dropEffect	HTML5 dropEffect on dragover	bookmark, dragover, dropEffect	N/A-WEBVIEW	-	-	dnd
 C:00579f8f7	commit	fix(windows): engage native OLE drag and avoid UNC-path panics	vendored drag crate fixes OLE and UNC panic	OLE drag, UNC, panic, windows	RULE	FEATURE-NOT-PORTED	-	wsl-windows-paths
-C:834237fa4	commit	fix: handle UNC paths in breadcrumb/parent-path navigation	parent/breadcrumb logic understands UNC roots	UNC, breadcrumb, parent path, up	RULE	VIOLATED	-	wsl-windows-paths
+C:834237fa4	commit	fix: handle UNC paths in breadcrumb/parent-path navigation	parent/breadcrumb logic understands UNC roots	UNC, breadcrumb, parent path, up	RULE	HONOURED-TESTED	explorer_gpui::domain::paths::tests::windows_parents_stop_at_the_drive_or_share_root	wsl-windows-paths
 C:c9f49b9ee	commit	fix: handle UNC paths in breadcrumb/parent-path navigation	duplicate commit of 834237fa4	UNC, breadcrumb, parent path	DUP	-	-	wsl-windows-paths
 C:26bf1956a	commit	fix: regenerate Windows ICO with multi-resolution PNG sub-frames	icon asset generation	icon, ico, taskbar	N/A-INFRA	-	-	other
 C:b397f3d8a	commit	fix: SCM panel shows nothing in repo subfolders due to trailing-slash mismatch	normalize repo_root trailing slash before prefix filter	scm, subfolder, empty panel, trailing slash	RULE	HONOURED-TESTED	-	scm
@@ -1249,13 +1249,13 @@ C:652c88d0b	commit	fix: hide nav buttons when address bar is hidden (#37 follow-
 C:a3a71e7da	commit	fix: E2E regressions from #38 CSS nesting and #32 mock drive naming	test fixture/CSS fix	e2e,mock,css	N/A-INFRA	-	-	other
 C:832ef0e76	commit	fix: default user-select: none on UI chrome (#38)	CSS user-select	text highlight,selection,chrome	N/A-WEBVIEW	-	-	window-chrome
 C:5ca49d760	commit	fix: keep tab bar visible with one tab when window controls are on (#34)	tab strip hosts window controls	tab bar,window controls,one tab	RULE	HONOURED-TESTED	-	window-chrome
-C:51d4a6e47	commit	fix: normalize bare drive letters in address bar (#33)	e: becomes E:/ before navigation	drive letter,address bar,windows,root	RULE	VIOLATED	-	wsl-windows-paths
+C:51d4a6e47	commit	fix: normalize bare drive letters in address bar (#33)	e: becomes E:/ before navigation	drive letter,address bar,windows,root	RULE	HONOURED-TESTED	explorer_gpui::domain::paths::tests::a_typed_drive_letter_or_share_keeps_its_windows_root	wsl-windows-paths
 C:af8580336	commit	fix: drop package-lock.json to unbreak cross-platform CI builds	lockfile conflict	ci,lockfile,release	N/A-INFRA	-	-	other
 C:40ba0775f	commit	fix: keep top selection in QuickOpen/palette until mouse moves	mouseMoved guard on mouseenter	hover,selection,palette,quick open	DUP	-	-	quick-open
 C:2a83b2603	commit	fix: handle Node 25 native localStorage in test setup (#29)			N/A-INFRA	-	-	other
 C:d6bdb63af	commit	fix: handle Node 25 native localStorage in test setup	vitest setup	node,localStorage,tests	N/A-INFRA	-	-	other
-C:84ae52ca6	commit	fix: show home icon and resolve "Root" button on Windows paths	Windows path breadcrumb root	windows,breadcrumb,root,home	RULE	VIOLATED	-	wsl-windows-paths
-C:8e8b3d6e7	commit	fix: handle Windows drive-letter paths in breadcrumb navigation	breadcrumb split on drive letters	windows,drive letter,breadcrumb	RULE	VIOLATED	-	wsl-windows-paths
+C:84ae52ca6	commit	fix: show home icon and resolve "Root" button on Windows paths	Windows path breadcrumb root	windows,breadcrumb,root,home	RULE	HONOURED-TESTED	explorer_gpui::domain::paths::tests::windows_breadcrumbs_start_at_the_drive_or_share	wsl-windows-paths
+C:8e8b3d6e7	commit	fix: handle Windows drive-letter paths in breadcrumb navigation	breadcrumb split on drive letters	windows,drive letter,breadcrumb	RULE	HONOURED-TESTED	explorer_gpui::domain::paths::tests::windows_breadcrumbs_start_at_the_drive_or_share	wsl-windows-paths
 C:20f7a69e7	commit	fix: restore Common-Controls v6 manifest dependency for Windows	build.rs manifest	windows,manifest,build	N/A-INFRA	-	-	other
 C:3f0fff297	commit	fix: use native decorations on macOS for titlebar, drag, and rounded corners	Tauri window decorations config	macos,titlebar,decorations	N/A-WEBVIEW	-	-	window-chrome
 C:e52ff06b6	commit	fix: support macOS build (fork breaks WKWebView, platform-gate trash restore)	macOS build config	macos,build,fork,wkwebview	N/A-INFRA	-	-	macos
@@ -1591,7 +1591,7 @@ R:themes-03	rule	Theme rules: - File-list Git status colours (tinted names and s
 R:tauri-01	rule	Native crate rules: All Tauri commands must be `async fn` (root `CLAUDE.md`). Most modules sit flat in `src/`,	async commands pointer	async,index	N/A-INFRA	-	-	other
 R:tauri-02	rule	Native crate rules: \| Module \| Rules \| \| --- \| --- \| \| `git_*.rs`, `github.rs`, `git_avatar.rs` \| `src/lib/com	pointer table	index	N/A-INFRA	-	-	other
 R:tauri-03	rule	Native crate rules: Window creation paths (Rust main, fresh child, parked warm window: `main.rs`, `window_laun	Rust main, child, warm window seed title	window title,flash,warm window	DUP	-	-	window-chrome
-R:tauri-04	rule	Unclean-exit marker (`session_marker.rs`, #1686): Every orderly exit path must run `release_process_resources`	disarm session marker; unclean-exit report	unclean exit,crash report,marker	RULE	FEATURE-NOT-PORTED	-	reports-diagnostics
+R:tauri-04	rule	Unclean-exit marker (`session_marker.rs`, #1686): Every orderly exit path must run `release_process_resources`	disarm session marker; unclean-exit report	unclean exit,crash report,marker	RULE	HONOURED-TESTED	session_marker::a_stop_signal_is_an_orderly_exit	reports-diagnostics
 R:tauri-05	rule	Crate and test layout: - Rust test modules included with `#[path]` from production modules belong in `src-taur	clippy all-targets	clippy,test layout	N/A-INFRA	-	-	other
 R:tauri-06	rule	Crate and test layout: - The native crate is a desktop application library with no Rust doctest examples; keep	qualification caches	doctest,cache	N/A-INFRA	-	-	other
 R:tauri-07	rule	Portable tests: Unix subprocess fixtures must execute checked-in launchers and read generated scripts as shell	ETXTBSY	ETXTBSY,fixture	N/A-INFRA	-	-	other

@@ -189,7 +189,9 @@ impl Default for GitGraphPrefs {
             branch_tracing: true,
             graph_width: None,
             author_width: crate::domain::git_graph::AUTHOR_COL_RESIZE.default,
-            date_width: crate::domain::git_graph::DATE_COL_RESIZE.default,
+            date_width: crate::domain::git_graph::date_column_default(
+                crate::model::git_graph::system_date_locale(),
+            ),
             repo_filters: std::collections::BTreeMap::new(),
         }
     }

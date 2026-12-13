@@ -554,6 +554,22 @@ fn hover(cx: &mut TestAppContext, fx: &Fixture, at: Point<gpui_kit::Pixels>) {
     settle(cx, fx);
 }
 
+/// PS-42b / PIX-1213 (j): in the flat list `.file-name { flex: 1 }` pushes
+/// `.file-dir` to the row's right end, 6px (the row gap) before the status
+/// letter, instead of leaving it straight after a short name.
+#[gpui_kit::test]
+fn the_flat_scm_directory_hint_is_right_aligned_before_the_status_letter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.scm_tree_view = false));
+    settle(cx, &fx);
+    let hint = bounds_of(cx, &fx, "scm-dir-changes-src/index.css").expect("directory hint");
+    let letter = bounds_of(cx, &fx, "scm-letter-changes-src/index.css").expect("letter");
+    assert!(
+        (letter.left() - hint.right() - px(6.)).abs() < px(1.),
+        "hint {hint:?} ends 6px before the letter {letter:?}"
+    );
+}
+
 /// The parity report's SCM findings, as `ScmCommitPanel.svelte` and
 /// `ScmSection.svelte` draw them: a full-width Commit button under Amend,
 /// the filter as a filled field with its icon, status letters in the

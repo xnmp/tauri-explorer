@@ -39,7 +39,8 @@ use crate::domain::git_graph::{
     segment_style, stretched_edge, vertex_marks, BranchStatus, GraphColumnWidths, GraphCommit,
     LineDirection, LineageTrace, MarkFill, OpenPrBase, PaletteAction, RefChips, RowGeometry,
     RowTraceState, Segment, StretchedEdge, Vertex, AUTHOR_COL_RESIZE, COMMIT_COL_WIDTH,
-    DATE_COL_RESIZE, GRAPH_COL_RESIZE, PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
+    DATE_COL_RESIZE, GRAPH_CLIP_LEFT, GRAPH_COL_RESIZE, GRAPH_LANES_EXTRA, GRAPH_ROW_FONT_PX,
+    PARENT_COL_WIDTH, UNCOMMITTED_DASH, UNCOMMITTED_OID,
 };
 use crate::domain::git_network::{is_cancellation, pull_offer_text};
 use crate::domain::panel_resize::{ResizeKey, ResizeSize};
@@ -1807,7 +1808,7 @@ impl GitGraphView {
     // ── Rendering ─────────────────────────────────────────────────────────
 
     fn lanes_width(&self, tk: &Tokens, cx: &App) -> Pixels {
-        tk.px(self.effective_graph_width(cx))
+        tk.px(self.effective_graph_width(cx) + GRAPH_LANES_EXTRA)
     }
 
     fn column_widths(&self, cx: &App) -> GraphColumnWidths {
@@ -1824,7 +1825,11 @@ impl GitGraphView {
     fn table_width_px(&self, tk: &Tokens, cx: &App) -> Pixels {
         let min_design = minimum_graph_table_width(&self.column_widths(cx));
         let min_px = f32::from(tk.px(min_design));
-        px(self.pane_width.max(min_px))
+        // `.graph-scroller { overflow-y: scroll }` reserves the scrollbar's
+        // gutter, so the table (and header) are that much narrower than the
+        // pane (`GitGraphView.svelte` `viewportWidth`).
+        let gutter = f32::from(tk.px(tk.t.scrollbar().gutter));
+        px((self.pane_width - gutter).max(min_px))
     }
 
     fn render_row(
@@ -1974,7 +1979,10 @@ impl GitGraphView {
             .h(tk.px(ROW_HEIGHT))
             .pr(tk.px(14.))
             .gap(tk.px(8.))
-            .text_size(tk.text_px(12.))
+            // `.commit-row { font-size: var(--font-size-body) }`
+            // (`GitGraphCommitRow.svelte`): 14px, not the 12px of the
+            // first port.
+            .text_size(tk.text_px(GRAPH_ROW_FONT_PX))
             .when_some(row_bg, |d, c| d.bg(c))
             .when(!selected, |d| d.hover(move |s| s.bg(hover_bg)))
             .when(row_dimmed, |d| d.opacity(0.2))
@@ -2527,7 +2535,7 @@ impl GitGraphView {
                             .gtk_tooltip(title.clone())
                             .child(label.clone().test_text(label))
                     }))
-                    .child(div().absolute().top_0().bottom_0().right(tk.px(-4.)).child(
+                    .child(div().absolute().top_0().bottom_0().right(tk.px(-3.)).child(
                         self.render_resize_handle("handle-graph", ResizeColumn::Graph, tk, cx),
                     )),
             )
@@ -3217,8 +3225,9 @@ fn lanes_canvas(
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 let h = bounds.size.height;
                 let lane_w = tk.px(LANE_WIDTH);
-                let x =
-                    |lane: usize| bounds.origin.x + tk.px(4.) + lane_w * lane as f32 + lane_w / 2.;
+                let x = |lane: usize| {
+                    bounds.origin.x + tk.px(GRAPH_CLIP_LEFT) + lane_w * lane as f32 + lane_w / 2.
+                };
                 let mid = bounds.origin.y + h / 2.;
                 let mut draw = |from: Point<Pixels>,
                                 to: Point<Pixels>,
@@ -3326,8 +3335,9 @@ fn expanded_lanes_canvas(
                 let row_h = f32::from(tk.px(ROW_HEIGHT));
                 let extra = f32::from(bounds.size.height);
                 let lane_w = tk.px(LANE_WIDTH);
-                let x =
-                    |lane: usize| bounds.origin.x + tk.px(4.) + lane_w * lane as f32 + lane_w / 2.;
+                let x = |lane: usize| {
+                    bounds.origin.x + tk.px(GRAPH_CLIP_LEFT) + lane_w * lane as f32 + lane_w / 2.
+                };
                 // Convert row-local coordinates (where row top = 0, expansion
                 // top = row_h, expansion bottom = row_h + extra) into canvas
                 // coordinates (where expansion top = bounds.origin.y).
@@ -3554,7 +3564,6 @@ impl Render for GitGraphView {
                             .child(
                                 div()
                                     .w(table_w)
-                                    .min_w_full()
                                     .h_full()
                                     .flex()
                                     .flex_col()

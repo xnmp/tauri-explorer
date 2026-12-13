@@ -3583,7 +3583,8 @@ fn the_new_folder_row_keeps_a_real_rows_layout(cx: &mut TestAppContext) {
                 && near(icon.top() - row.top(), real_icon.top() - real_row.top()),
             "{label}: icon offset {icon:?} in {row:?} vs {real_icon:?} in {real_row:?}"
         );
-        // A real row's name starts 10px after its icon box; the typed
+        // A real row's name starts one gap after its icon box (10px in
+        // Details, 8px in List); the typed
         // text starts there, the box pulled left by its 1px border and
         // 6px padding (`.new-folder-input`, `margin-left: -7px`; the
         // spec's `inputTextLeft`).
@@ -3591,7 +3592,8 @@ fn the_new_folder_row_keeps_a_real_rows_layout(cx: &mut TestAppContext) {
         assert!(
             near(
                 input.left() + px(7.) - row.left(),
-                real_icon.right() + px(10.) - real_row.left()
+                real_icon.right() + px(if view == CommandId::ViewList { 8. } else { 10. })
+                    - real_row.left()
             ),
             "{label}: the editor's text {input:?} starts where a name does"
         );
@@ -4690,6 +4692,48 @@ fn html_aliases_share_the_web_document_icon_in_every_view(cx: &mut TestAppContex
         for name in ["script.js", "scene.svg", "notes.txt", "Folder"] {
             assert!(icons_in(cx, name).is_empty(), "{view:?} {name}");
         }
+    }
+}
+
+// ── List entry inset (PIX-1213 a) ─────────────────────────────────────────
+
+/// `.list-entry { gap: 8px; padding: 4px 8px }` with a 3px selection border
+/// and a 16px `.list-icon` (`ListView.svelte`): the icon box is 16px wide,
+/// starts 11px inside the entry, and the name follows it by 8px. Details'
+/// 22px box and 10px gap made List names sit 11px right of the WebView's.
+#[gpui_kit::test]
+fn list_entry_icon_and_name_sit_where_the_webview_puts_them(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            // Not empty: an empty folder's icon is a dimmed `ghost-` one.
+            fs::create_dir(root.join("Folder")).unwrap();
+            fs::write(root.join("Folder").join("a.txt"), "x").unwrap();
+            fs::write(root.join("notes.txt"), "x").unwrap();
+        },
+        (1400., 800.),
+        |s| s.folder_peek = false,
+    );
+    run(cx, &fx, CommandId::ViewList);
+    for name in ["Folder", "notes.txt"] {
+        let row = find(cx, &fx, entry_id(&fx, name)).expect("row");
+        let icon = find(cx, &fx, format!("icon-{}", s(&fx.root.join(name)))).expect("icon");
+        let text = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .iter()
+                .find(|t| t.text() == name)
+                .map(|t| t.bounds())
+        })
+        .expect("name");
+        let near = |a: Pixels, b: f32, what: &str| {
+            assert!(
+                (f32::from(a) - b).abs() <= 0.5,
+                "{name}: {what} {a:?} != {b}"
+            );
+        };
+        near(icon.size.width, 16., "icon box width");
+        near(icon.left() - row.left(), 11., "icon inset");
+        near(text.left() - icon.right(), 8., "icon-to-name gap");
     }
 }
 

@@ -1767,6 +1767,77 @@ fn inline_commit_panel_stages_and_commits_from_uncommitted_row(cx: &mut TestAppC
     );
 }
 
+// ── PIX-1213 (b): the graph table as the WebView lays it out ───────────────
+
+/// `GitGraphView.svelte` / `GitGraphCommitRow.svelte` / `GitGraphHeader.svelte`
+/// at 100% zoom: the scroller reserves an 8px scrollbar gutter, rows and the
+/// header start their message at `graphWidth + 20`, the inline card sits at
+/// `graphWidth + 12` with a 12px right margin, rows are `--font-size-body`
+/// (14px) and the Date column is `graphDateColumnDefault` wide.
+#[gpui_kit::test]
+fn the_graph_table_matches_the_webview_geometry(cx: &mut TestAppContext) {
+    let (fx, o) = shown(cx);
+    set_zoom(cx, &fx, 100);
+    let root = bounds_of(cx, &fx, "git-graph");
+    let header = bounds_of(cx, &fx, "graph-header");
+    let gw = graph(cx, &fx).read_with(cx, |g, cx| g.effective_graph_width(cx));
+    let near = |a: gpui_kit::Pixels, b: f32, what: &str| {
+        assert!(
+            (f32::from(a) - b).abs() <= 1.0,
+            "{what}: {a:?} vs expected {b}"
+        );
+    };
+    near(root.right() - header.right(), 8., "scrollbar gutter");
+    near(
+        bounds_of(cx, &fx, "graph-header-message").left() - header.left(),
+        gw + 20.,
+        "header message starts at graphWidth + 20",
+    );
+    near(
+        bounds_of(cx, &fx, &row(&o.feature)).left() - header.left(),
+        0.,
+        "rows span the table",
+    );
+    near(
+        bounds_of(cx, &fx, &format!("graph-date-{}", o.feature))
+            .size
+            .width,
+        explorer_gpui::domain::git_graph::date_column_default(
+            explorer_gpui::model::git_graph::system_date_locale(),
+        ),
+        "date column default",
+    );
+    // Body type: the date's line box at 14px, not the 12px of the first port.
+    let oid_text = cx
+        .update_window(fx.handle, |_, w, _| {
+            let want = ElementId::from(SharedString::from(format!("graph-date-{}", o.feature)));
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|t| t.path().contains(&want))
+                .map(|t| t.bounds())
+        })
+        .unwrap()
+        .expect("oid text");
+    assert!(
+        (f32::from(oid_text.size.height) - 21.).abs() < 1.,
+        "row text is body-sized (14px), got line box {:?}",
+        oid_text.size
+    );
+
+    // The inline card.
+    click(cx, &fx, &row(&o.feature));
+    let card = bounds_of(cx, &fx, "graph-detail");
+    near(card.left() - header.left(), gw + 12., "card margin-left");
+    near(header.right() - card.right(), 12., "card margin-right");
+    // `.detail-meta-col`: 300px but at most 40% of the card's content box.
+    let inner = f32::from(card.size.width) - 2. * 14. - 2.;
+    let message = bounds_of(cx, &fx, "graph-detail-message").size.width;
+    assert!(
+        f32::from(message) <= (0.4 * inner).min(300.) + 1.,
+        "message column {message:?} within 40% of {inner}"
+    );
+}
+
 // ── Batch GG: header layout, column menu, zoom alignment, resize ────────────
 
 #[gpui_kit::test]
@@ -1851,7 +1922,7 @@ fn gutter_and_column_resize_drag_keyboard_zoom_and_retire(cx: &mut TestAppContex
     let (fx, o) = shown(cx);
     let g = graph(cx, &fx);
     let auto_w = g.read_with(cx, |g, cx| g.effective_graph_width(cx));
-    assert_eq!(auto_w, 36.0, "auto gutter width = 2 lanes * 14 + 8");
+    assert_eq!(auto_w, 28.0, "auto gutter width = max(2, lanes) * 14");
 
     // Drag handle-graph at 80% zoom (+40 screen px => +50 design px) and persist.
     set_zoom(cx, &fx, 80);

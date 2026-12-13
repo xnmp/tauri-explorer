@@ -3299,7 +3299,7 @@ impl PaneView {
     /// the same anchor for the list's box. With the cursor row out of view,
     /// at the list's top-left.
     fn open_file_menu_from_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let at = match self.cursor_row.get() {
             _ if self.keys_on_list => {
                 let list = self.list_bounds.get();
@@ -3651,7 +3651,15 @@ impl PaneView {
             date_title: modified
                 .map(explorer_core::format_local_iso)
                 .unwrap_or_default(),
-            kind: trashed.unwrap_or_else(|| file_types::type_label(&name, is_dir)),
+            // A plugin's file icon names its files' type (#1523).
+            kind: trashed.unwrap_or_else(|| {
+                AppState::get(cx)
+                    .plugins
+                    .registry
+                    .file_icon(&name, is_dir)
+                    .and_then(|icon| icon.type_name.clone())
+                    .unwrap_or_else(|| file_types::type_label(&name, is_dir))
+            }),
             size: if is_dir {
                 EMPTY_CELL.into()
             } else {
@@ -3848,6 +3856,7 @@ impl PaneView {
                 texts.is_git,
                 texts.is_symlink,
                 metrics.icon_glyph,
+                cx,
             )
             .into_any_element()
         });
@@ -4363,7 +4372,7 @@ impl PaneView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let now_ms = AppState::now_ms();
         let creating = self.is_creating();
         let widths: Vec<f32> = (0..COLUMN_COUNT + self.plugin_columns.len())
@@ -4555,7 +4564,12 @@ impl PaneView {
     }
 
     /// The create row's icon at `size` and the error its last submit met.
-    pub(super) fn create_parts(&self, size: f32, tk: &Tokens) -> (AnyElement, Option<String>) {
+    pub(super) fn create_parts(
+        &self,
+        size: f32,
+        tk: &Tokens,
+        cx: &App,
+    ) -> (AnyElement, Option<String>) {
         let is_dir = matches!(
             self.state.edit,
             Some(InlineEdit::Create { is_dir: true, .. })
@@ -4567,6 +4581,7 @@ impl PaneView {
             false,
             false,
             size,
+            cx,
         )
         .into_any_element();
         let error = self
@@ -4615,7 +4630,7 @@ impl PaneView {
         cx: &mut Context<Self>,
     ) -> Div {
         let metrics = self.state.row_metrics;
-        let (icon, error) = self.create_parts(metrics.icon_glyph, tk);
+        let (icon, error) = self.create_parts(metrics.icon_glyph, tk, cx);
         let carets = self.state.capability() != PeekCapability::None && self.carets_shown(cx);
         let editor = self
             .edit_input
@@ -5216,7 +5231,7 @@ impl PaneView {
                 self.reveal_cursor();
             }
         }
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         match self.render_placeholder(&tk, cx) {
             Some(p) => p,
             None => match self.state.view {
@@ -5919,7 +5934,7 @@ impl Render for PaneView {
         self.drop_orphaned_editor(window, cx);
         self.measure_draft(window, cx);
         self.cancel_vanished_drag(window, cx);
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         // `--layout-row-height` and Compact density set the rows' pitch
         // (`layoutStore.detailsRowHeight`, #1878).
         let lt = crate::ui::layout::tokens(window, cx);

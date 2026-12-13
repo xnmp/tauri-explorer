@@ -865,11 +865,11 @@ impl Picker {
                             &hit.name,
                             hit.is_dir,
                             crate::domain::theme::Rgba::hex(0xffffff),
-                            16.,
+                            16., cx,
                         ))
                         .into_any_element()
                 } else {
-                    icons::entry_icon(tk, &hit.name, hit.is_dir, false, false, 16.)
+                    icons::entry_icon(tk, &hit.name, hit.is_dir, false, false, 16., cx)
                         .into_any_element()
                 })
                 .child(
@@ -1227,7 +1227,7 @@ fn empty_text(kind: PickerKind, has_query: bool, searching: bool) -> Option<Empt
 
 impl Render for Picker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let commands = self.kind == PickerKind::Commands;
         let debug = AppState::get(cx).settings.quick_open_debug;
         prompt_placeholder(

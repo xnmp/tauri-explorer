@@ -4010,7 +4010,7 @@ impl Render for WorkspaceView {
         self.nav_keys = crate::ui::button_focus(std::mem::take(&mut self.nav_keys), window, |h| {
             h.is_focused(window)
         });
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         window.set_rem_size(tk.px(16.));
         let lt = layout::tokens(window, cx);
         let settings = AppState::get(cx).settings.clone();

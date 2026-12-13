@@ -641,7 +641,7 @@ fn render_row(
     {
         // `NamedFolderIcon.svelte` (#1499): a bookmarked or recent special
         // folder takes the icon pack's own special folder.
-        crate::ui::icons::entry_icon(tk, &row.label, true, false, false, 16.).into_any_element()
+        crate::ui::icons::entry_icon(tk, &row.label, true, false, false, 16., cx).into_any_element()
     } else {
         artwork_image(glyph(row.glyph, color), f32::from(tk.px(16.))).into_any_element()
     };

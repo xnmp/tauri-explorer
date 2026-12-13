@@ -9,6 +9,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::domain::file_icons::{pack_for, IconPack};
 use crate::domain::row_window::Rows;
 use crate::domain::theme_picker::{row_height, Choice, ThemeList};
 use crate::ui::app_state::AppState;
@@ -64,6 +65,9 @@ pub struct ThemePicker {
     /// row arrowed under it, never takes the selection.
     pointer_moved: bool,
     closed: bool,
+    /// The icon pack previewed in this window: it is drawn only while the
+    /// picker holds it ([`theme::preview_icon_pack`]).
+    icon_preview: Option<std::rc::Rc<IconPack>>,
     _sub: Subscription,
 }
 
@@ -158,6 +162,7 @@ impl ThemePicker {
             wrap_at: Default::default(),
             pointer_moved: false,
             closed: false,
+            icon_preview: None,
             _sub: sub,
         }
     }
@@ -183,7 +188,10 @@ impl ThemePicker {
         if let Some(id) = self.selected_id() {
             match self.kind {
                 Kind::Color => theme::preview(&id, window, cx),
-                Kind::Icon => theme::preview_icon_theme(Some(id), cx),
+                Kind::Icon => {
+                    let pack = pack_for(&id, Tokens::get(cx).t.icons.suggestion);
+                    self.icon_preview = Some(theme::preview_icon_pack(pack, window, cx));
+                }
                 Kind::Layout => crate::ui::layout::preview(Some(id), cx),
             }
             window.refresh();
@@ -342,7 +350,7 @@ impl ThemePicker {
                 let settings = AppState::get(cx).settings.clone();
                 theme::apply_settings(&settings, window, cx);
             }
-            Kind::Icon => theme::preview_icon_theme(None, cx),
+            Kind::Icon => self.icon_preview = None,
             Kind::Layout => crate::ui::layout::preview(None, cx),
         }
         window.refresh();
@@ -474,8 +482,7 @@ impl Render for ThemePicker {
                 // theme's suggestion).
                 .when(self.kind == Kind::Icon, |d| {
                     let mut sample = tk;
-                    sample.icon_pack = crate::domain::file_icons::IconPack::parse(&choice.id)
-                        .unwrap_or(tk.t.icons.suggestion);
+                    sample.icon_pack = pack_for(&choice.id, tk.t.icons.suggestion);
                     d.child(
                         div()
                             .id(("icon-samples", i))
@@ -488,7 +495,7 @@ impl Render for ThemePicker {
                                 div()
                                     .id(("icon-sample", k))
                                     .child(crate::ui::icons::entry_icon(
-                                        &sample, name, false, false, false, 16.,
+                                        &sample, name, false, false, false, 16., cx,
                                     ))
                             })),
                     )

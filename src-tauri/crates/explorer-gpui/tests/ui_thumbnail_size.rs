@@ -533,6 +533,73 @@ fn a_folder_with_images_shows_its_photos_at_large(cx: &mut TestAppContext) {
     });
 }
 
+/// Element `id` drawn inside element `scope`.
+fn holds(cx: &mut TestAppContext, fx: &Fixture, scope: &str, id: &str) -> usize {
+    let scope = ElementId::from(SharedString::from(scope.to_string()));
+    let id = ElementId::from(SharedString::from(id.to_string()));
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::snapshots(w)
+            .iter()
+            .filter(|e| e.visible() && e.path().contains(&scope) && e.path().last() == Some(&id))
+            .count()
+    })
+    .unwrap()
+}
+
+/// `FolderThumbnail.svelte`: a preview folder is drawn in the window's
+/// icon pack (`data-icon-theme`: filled for Material and Classic, the
+/// outline for Minimal and Catppuccin, `.outlined-folder`), and a repository's or a link's
+/// preview keeps its emblem or arrow (`FolderDecoration`, thumbnail
+/// surface), as its plain icon does.
+#[gpui_kit::test]
+fn folder_previews_follow_the_icon_pack_and_keep_their_decoration(cx: &mut TestAppContext) {
+    let fx = fixture_with(
+        cx,
+        |root| {
+            let project = root.join("project");
+            fs::create_dir(&project).unwrap();
+            png(&project.join("shot.png"), 64, RED);
+            let out = std::process::Command::new("git")
+                .args(["init", "-q"])
+                .current_dir(&project)
+                .output()
+                .expect("git");
+            assert!(out.status.success(), "{out:?}");
+            std::os::unix::fs::symlink(root.join("vacation"), root.join("album")).unwrap();
+        },
+        |_| {},
+    );
+    set_size(cx, &fx, ThumbnailSize::Large);
+    let thumb = |name: &str| format!("folder-thumb-{}", path(&fx, name));
+    for pack in ["material", "classic", "minimal", "catppuccin"] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.icon_theme = pack.into()));
+        wait_for(cx, &fx, "the three previews", |cx| {
+            ["vacation", "project", "album"]
+                .iter()
+                .all(|name| folder_part(cx, &fx, "thumb", name).is_some())
+        });
+        let mark = format!("icon-{pack}");
+        for (name, repo, linked) in [("vacation", 0, 0), ("project", 1, 0), ("album", 0, 1)] {
+            assert_eq!(holds(cx, &fx, &thumb(name), &mark), 1, "{pack} {name}");
+            assert_eq!(
+                holds(cx, &fx, &thumb(name), "outlined-folder"),
+                usize::from(matches!(pack, "minimal" | "catppuccin")),
+                "{pack} {name}: outlined"
+            );
+            assert_eq!(
+                holds(cx, &fx, &thumb(name), "git-repo-folder"),
+                repo,
+                "{pack} {name}: the repository's emblem"
+            );
+            assert_eq!(
+                holds(cx, &fx, &thumb(name), "linked-folder"),
+                linked,
+                "{pack} {name}: the link's arrow"
+            );
+        }
+    }
+}
+
 /// A folder without images keeps its plain folder icon, and that glyph is
 /// the size of a preview folder's (#148).
 #[gpui_kit::test]

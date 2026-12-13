@@ -9,7 +9,7 @@
 
 use super::{
     extension_label, file_identity, folder_svg, hex, material_svg, resolve_css_vars_with,
-    svg_parts, xml_escape, FolderDecoration, RepositoryGlyph,
+    symbol_entry, xml_escape, FolderDecoration, RepositoryGlyph, Sprite, Symbol,
 };
 use crate::domain::file_types::{self, IconCategory};
 use crate::domain::special_folders::{self, SpecialFolderKind};
@@ -42,6 +42,12 @@ impl IconPack {
             "catppuccin" => IconPack::Catppuccin,
             _ => return None,
         })
+    }
+
+    /// Whether the pack draws folders as outlines (`outlinedFolder`, the
+    /// photo folder's `.outlined-folder`).
+    pub fn outlines_folders(self) -> bool {
+        matches!(self, IconPack::Minimal | IconPack::Catppuccin)
     }
 }
 
@@ -77,13 +83,16 @@ pub const ICON_THEMES: &[(&str, &str, &str)] = &[
 
 /// The pack drawn for the `iconTheme` choice (`resolveIconTheme`): a pack
 /// is itself; `default` (or a value no pack names) follows the colour
-/// theme's `--theme-icon-pack` suggestion, whose legacy `default` meant the
-/// original Classic family, and anything else is Material.
-pub fn resolve_icon_theme(choice: &str, suggestion: &str) -> IconPack {
-    if let Some(pack) = IconPack::parse(choice) {
-        return pack;
-    }
-    let id = suggestion.trim();
+/// theme's suggestion ([`suggested_pack`]).
+pub fn pack_for(choice: &str, suggestion: IconPack) -> IconPack {
+    IconPack::parse(choice).unwrap_or(suggestion)
+}
+
+/// A colour theme's `--theme-icon-pack` as a pack: its legacy `default`
+/// meant the original Classic family, and anything no pack names is
+/// Material.
+pub fn suggested_pack(raw: &str) -> IconPack {
+    let id = raw.trim();
     let id = id.strip_prefix(['"', '\'']).unwrap_or(id);
     let id = id.strip_suffix(['"', '\'']).unwrap_or(id);
     IconPack::parse(id).unwrap_or(if id == "default" {
@@ -99,65 +108,54 @@ pub fn resolve_icon_theme(choice: &str, suggestion: &str) -> IconPack {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IconColors {
     pub file_tint: Option<Rgba>,
-    pub image: Option<Rgba>,
-    pub archive: Option<Rgba>,
-    pub code: Option<Rgba>,
-    pub media: Option<Rgba>,
-    pub executable: Option<Rgba>,
-    pub document: Option<Rgba>,
+    /// `--icon-<category>`, in [`TINTED`]'s order.
+    pub categories: [Option<Rgba>; 6],
+    /// `--icon-link-arrow`: a linked folder's arrow, over each pack's own
+    /// fallback.
+    pub link_arrow: Option<Rgba>,
     pub suggestion: IconPack,
 }
+
+/// The categories a theme may colour, with their variable's name.
+pub const TINTED: [(IconCategory, &str); 6] = [
+    (IconCategory::Image, "icon-image"),
+    (IconCategory::Archive, "icon-archive"),
+    (IconCategory::Code, "icon-code"),
+    (IconCategory::Media, "icon-media"),
+    (IconCategory::Executable, "icon-executable"),
+    (IconCategory::Document, "icon-document"),
+];
 
 impl IconColors {
     /// A theme that sets none of them (the bundled light and dark).
     pub const UNSET: IconColors = IconColors {
         file_tint: None,
-        image: None,
-        archive: None,
-        code: None,
-        media: None,
-        executable: None,
-        document: None,
+        categories: [None; 6],
+        link_arrow: None,
         suggestion: IconPack::Material,
     };
 
-    /// `var(--icon-file-tint, var(--icon-<category>))`: unset when both are.
-    fn tint(&self, category: Category, folder: Rgba) -> Option<Rgba> {
-        self.file_tint.or(match category {
-            Category::Folder => Some(folder),
-            Category::Code => self.code,
-            Category::Document => self.document,
-            Category::Image => self.image,
-            Category::Archive => self.archive,
-            Category::Media => self.media,
-            Category::Executable => self.executable,
-        })
+    /// `var(--icon-<category>)`.
+    pub fn category(&self, category: IconCategory) -> Option<Rgba> {
+        let i = TINTED.iter().position(|(c, _)| *c == category)?;
+        self.categories[i]
     }
-}
 
-/// A Material identity's paint category (`CATEGORIES`,
-/// `file-icon-identity.ts`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Category {
-    Folder,
-    Code,
-    Document,
-    Image,
-    Archive,
-    Media,
-    Executable,
-}
-
-pub fn identity_category(identity: &str) -> Category {
-    match identity {
-        "folder" => Category::Folder,
-        "markdown" | "pdf" | "word" | "spreadsheet" | "presentation" | "database" | "font"
-        | "shortcut" | "text" | "file" | "file-label" => Category::Document,
-        "image" => Category::Image,
-        "archive" => Category::Archive,
-        "audio" | "video" => Category::Media,
-        "executable" => Category::Executable,
-        _ => Category::Code,
+    /// `var(--icon-file-tint, var(--icon-<category>))` for a Material or
+    /// Catppuccin identity (`CATEGORIES`, `file-icon-identity.ts`): a
+    /// folder takes the folder colour; unset when both are.
+    fn tint(&self, identity: &str, folder: Rgba) -> Option<Rgba> {
+        let category = match identity {
+            "folder" => return self.file_tint.or(Some(folder)),
+            "markdown" | "pdf" | "word" | "spreadsheet" | "presentation" | "database" | "font"
+            | "shortcut" | "text" | "file" | "file-label" => IconCategory::Document,
+            "image" => IconCategory::Image,
+            "archive" => IconCategory::Archive,
+            "audio" | "video" => IconCategory::Media,
+            "executable" => IconCategory::Executable,
+            _ => IconCategory::Code,
+        };
+        self.file_tint.or(self.category(category))
     }
 }
 
@@ -227,8 +225,10 @@ pub struct Folder {
     pub large: bool,
     pub fill: String,
     pub decoration: FolderDecoration,
-    /// The repository glyph's ink: the knocked-out background on a filled
-    /// folder, the Git colour on an outline one.
+    /// The decoration's colour: the repository glyph's ink (the
+    /// knocked-out background on a filled folder, the Git colour on an
+    /// outline one), or the link arrow's (`--icon-link-arrow`, else white
+    /// on a filled folder and the folder's own colour on an outline).
     pub ink: String,
     pub badge: Option<(SpecialFolderKind, special_folders::BadgePaint)>,
 }
@@ -291,152 +291,42 @@ fn languages() -> &'static Languages {
     })
 }
 
-macro_rules! art {
-    ($dir:literal, $($name:literal),* $(,)?) => {
-        |name: &str| -> Option<&'static str> {
-            Some(match name {
-                $($name => include_str!(concat!(
-                    "../../../../../../src/lib/components/icons/", $dir, "/", $name, ".svg"
-                )),)*
-                _ => return None,
-            })
-        }
+/// An artwork's symbol in its pack's sprite, and the id as the sprite
+/// spells it (a runtime name such as `code-small` resolved to the sprite's
+/// own `'static` key).
+pub fn artwork((dir, name): (&str, &str)) -> Option<(&'static str, &'static Symbol)> {
+    let sprite = match dir {
+        "classic" => Sprite::Classic,
+        "minimal" => Sprite::Minimal,
+        "catppuccin" => Sprite::Catppuccin,
+        _ => return None,
     };
+    symbol_entry(sprite, name)
 }
 
-/// An artwork file's text.
-pub fn artwork((dir, name): ArtFile) -> Option<&'static str> {
-    match dir {
-        "classic" => art!(
-            "classic",
-            "archive",
-            "archive-small",
-            "badge",
-            "code",
-            "code-label",
-            "code-small",
-            "css",
-            "document",
-            "document-label",
-            "document-label-small",
-            "document-small",
-            "executable",
-            "executable-small",
-            "html",
-            "image",
-            "image-small",
-            "lang",
-            "lang-small",
-            "media",
-            "media-small",
-            "python",
-            "video",
-        )(name),
-        "minimal" => art!("minimal", "file", "file-small", "folder", "folder-small")(name),
-        "catppuccin" => art!(
-            "catppuccin",
-            "typescript",
-            "javascript",
-            "react-ts",
-            "react-js",
-            "python",
-            "rust",
-            "go",
-            "java",
-            "ruby",
-            "c",
-            "cpp",
-            "csharp",
-            "swift",
-            "kotlin",
-            "php",
-            "lua",
-            "html",
-            "css",
-            "sass",
-            "json",
-            "yaml",
-            "markdown",
-            "svelte",
-            "vue",
-            "shell",
-            "config",
-            "git",
-            "docker",
-            "image",
-            "archive",
-            "audio",
-            "video",
-            "pdf",
-            "word",
-            "spreadsheet",
-            "presentation",
-            "database",
-            "font",
-            "executable",
-            "shortcut",
-            "text",
-            "code",
-            "file",
-            "folder",
-            "folder-src",
-            "folder-lib",
-            "folder-app",
-            "folder-components",
-            "folder-tests",
-            "folder-docs",
-            "folder-node",
-            "folder-git",
-            "folder-github",
-            "folder-vscode",
-            "folder-config",
-            "folder-scripts",
-            "folder-assets",
-            "folder-images",
-            "folder-public",
-            "folder-dist",
-            "folder-packages",
-            "folder-utils",
-            "folder-styles",
-            "folder-api",
-            "folder-types",
-            "folder-docker",
-            "folder-temp",
-            "folder-fonts",
-            "folder-audio",
-            "folder-video",
-            "folder-download",
-            "folder-gdrive",
-        )(name),
-        _ => None,
-    }
-}
-
-/// Catppuccin's dark (Mocha) and light (Latte) palettes
-/// (`CatppuccinFileIcon.svelte`'s `--ctp-*`).
-const CATPPUCCIN: &[(&str, u32, u32)] = &[
-    ("blue", 0x89b4fa, 0x1e66f5),
-    ("sapphire", 0x74c7ec, 0x209fb5),
-    ("sky", 0x89dceb, 0x04a5e5),
-    ("red", 0xf38ba8, 0xd20f39),
-    ("peach", 0xfab387, 0xfe640b),
-    ("yellow", 0xf9e2af, 0xdf8e1d),
-    ("green", 0xa6e3a1, 0x40a02b),
-    ("mauve", 0xcba6f7, 0x8839ef),
-    ("pink", 0xf5c2e7, 0xea76cb),
-    ("text", 0xcdd6f4, 0x4c4f69),
-    ("flamingo", 0xf2cdcd, 0xdd7878),
-    ("maroon", 0xeba0ac, 0xe64553),
-    ("teal", 0x94e2d5, 0x179299),
-    ("overlay1", 0x7f849c, 0x8c8fa1),
-];
-
-/// A Catppuccin palette colour by name.
+/// A Catppuccin palette colour by name: `--ctp-<name>` in
+/// `CatppuccinFileIcon.svelte`'s dark (Mocha, `.catppuccin-file-icon`) or
+/// light (Latte, `.catppuccin-file-icon.light`) rule.
 pub fn catppuccin_color(name: &str, light: bool) -> Option<String> {
-    CATPPUCCIN
-        .iter()
-        .find(|(n, _, _)| *n == name)
-        .map(|&(_, dark, lite)| format!("#{:06x}", if light { lite } else { dark }))
+    type Palette = std::collections::HashMap<String, String>;
+    static PALETTES: std::sync::OnceLock<[Palette; 2]> = std::sync::OnceLock::new();
+    let palettes = PALETTES.get_or_init(|| {
+        let source = include_str!("../../../../../../src/lib/components/CatppuccinFileIcon.svelte");
+        let css = source.split_once("<style>").map_or("", |(_, css)| css);
+        let palette = |selector: &str| -> Palette {
+            crate::domain::theme_css::rules(css)
+                .into_iter()
+                .filter(|(s, _)| s == selector)
+                .flat_map(|(_, body)| crate::domain::theme_css::declarations(&body))
+                .filter_map(|(n, v)| Some((n.strip_prefix("--ctp-")?.to_string(), v)))
+                .collect()
+        };
+        [
+            palette(".catppuccin-file-icon"),
+            palette(".catppuccin-file-icon.light"),
+        ]
+    });
+    palettes[usize::from(light)].get(name).cloned()
 }
 
 /// Catppuccin artwork with its `var(--vscode-ctp-<name>)` strokes painted:
@@ -449,30 +339,6 @@ fn paint_catppuccin(svg: &str, light: bool, tint: Option<&str>, folder: Option<&
         own.map(str::to_string)
             .or_else(|| catppuccin_color(ctp, light))
     })
-}
-
-/// A Catppuccin special folder's glyph: its artwork without the shared
-/// folder outline (`catppuccinFolderGlyph`, `build-icon-sprites.mjs`), the
-/// first `<path>` stroked in the text colour whose path starts at (4.5,
-/// 4.5). `None` when the artwork lacks that outline.
-pub fn catppuccin_folder_glyph(svg: &str) -> Option<String> {
-    let mut from = 0;
-    while let Some(start) = svg[from..].find("<path").map(|i| i + from) {
-        let end = start + svg[start..].find('>')? + 1;
-        let tag = &svg[start..end];
-        let d = tag
-            .split_once(" d=\"")
-            .map(|(_, rest)| rest.trim_start_matches('M').trim_start());
-        let outline = tag.ends_with("/>")
-            && tag.contains(r#"stroke="var(--vscode-ctp-text)""#)
-            && d.is_some_and(|d| d.starts_with("4.5 4.5") || d.starts_with("4.5,4.5"));
-        if outline {
-            let rest = svg[end..].trim_start();
-            return Some(format!("{}{}", &svg[..start], rest));
-        }
-        from = end;
-    }
-    None
 }
 
 impl EntryArt {
@@ -511,11 +377,11 @@ impl EntryArt {
                     id,
                     large,
                     light: !t.dark,
-                    tint: c.tint(identity_category(id), t.folder).map(rgb),
+                    tint: c.tint(id, t.folder).map(rgb),
                     folder: folder.map(rgb),
                     decoration,
                     badge: special.map(|kind| (kind, rgb(t.background), c.file_tint.map(rgb))),
-                    link: rgb(t.folder),
+                    link: rgb(c.link_arrow.unwrap_or(t.folder)),
                     git: rgb(t.git_badge),
                 })
             }
@@ -523,6 +389,14 @@ impl EntryArt {
                 let (fill, ink) = match (decoration, pack) {
                     (FolderDecoration::Repository, IconPack::Minimal) => (t.git_badge, t.git_badge),
                     (FolderDecoration::Repository, _) => (t.git_badge, t.git_badge_glyph),
+                    (FolderDecoration::Linked, _) => (
+                        t.folder,
+                        c.link_arrow.unwrap_or(if pack == IconPack::Minimal {
+                            t.folder
+                        } else {
+                            Rgba(255, 255, 255, 255)
+                        }),
+                    ),
                     _ => (t.folder, t.background),
                 };
                 let badge = special.map(|kind| {
@@ -557,7 +431,7 @@ impl EntryArt {
                 };
                 EntryArt::Material {
                     id,
-                    tint: c.tint(identity_category(id), t.folder).map(rgb),
+                    tint: c.tint(id, t.folder).map(rgb),
                 }
             }
             IconPack::Classic | IconPack::Minimal => {
@@ -572,7 +446,7 @@ impl EntryArt {
         match self {
             EntryArt::Material { id, tint } => {
                 let svg = material_svg(id)?;
-                Some(resolve_css_vars_with(svg, &|name| {
+                Some(resolve_css_vars_with(&svg, &|name| {
                     (name == "--icon-pack-tint").then(|| tint.clone()).flatten()
                 }))
             }
@@ -618,9 +492,6 @@ fn rgb(c: Rgba) -> String {
     hex((c.0, c.1, c.2))
 }
 
-/// The brand glyphs `classic/` holds (`brands` in `languages.json`).
-const BRAND_FILES: [&str; 2] = ["python", "css"];
-
 /// Classic's or Minimal's file (`FileIcon.svelte` after the plugin,
 /// Material and Catppuccin branches).
 fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph {
@@ -638,7 +509,7 @@ fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph 
             .or(own)
             .map(rgb)
             .or_else(|| file_types::icon_color(name, false).map(str::to_string))
-            .unwrap_or_else(|| "#6d6d6d".into())
+            .unwrap_or_default()
     };
     let pack = if minimal {
         IconPack::Minimal
@@ -653,11 +524,19 @@ fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph 
         label,
     };
     if file_types::is_video(&ext) {
-        return glyph("video", if minimal { ink } else { tinted(c.media) }, None);
+        return glyph(
+            "video",
+            if minimal {
+                ink
+            } else {
+                tinted(c.category(IconCategory::Media))
+            },
+            None,
+        );
     }
     if let Some((id, color)) = lang.filter(|_| !minimal) {
-        if let Some(brand) = langs.brands.iter().find(|b| *b == id) {
-            if let Some(file) = BRAND_FILES.iter().find(|f| *f == brand) {
+        if langs.brands.contains(id) {
+            if let Some((file, _)) = artwork(("classic", id)) {
                 return glyph(file, color.clone(), None);
             }
         }
@@ -669,8 +548,7 @@ fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph 
             return glyph("badge", color.clone(), Some(label));
         }
     }
-    if let Some((id, color)) = lang.filter(|(id, _)| id == "html") {
-        debug_assert_eq!(id, "html");
+    if let Some((_, color)) = lang.filter(|(id, _)| id == "html") {
         return glyph("html", if minimal { ink } else { color.clone() }, None);
     }
     let text = |style| {
@@ -694,47 +572,47 @@ fn file_glyph(minimal: bool, t: &ThemeTokens, name: &str, large: bool) -> Glyph 
     }
     let category = file_types::icon_category(name, false);
     let (kind, color) = match category {
-        IconCategory::Image => ("image", tinted(c.image)),
-        IconCategory::Archive => ("archive", tinted(c.archive)),
+        IconCategory::Image => ("image", tinted(c.category(IconCategory::Image))),
+        IconCategory::Archive => ("archive", tinted(c.category(IconCategory::Archive))),
         _ if lang.is_some() => (
             "lang",
             lang.map(|(_, color)| color.clone()).unwrap_or_default(),
         ),
-        IconCategory::Code => ("code", tinted(c.code)),
-        IconCategory::Media => ("media", tinted(c.media)),
-        IconCategory::Executable => ("executable", tinted(c.executable)),
-        _ => ("document", tinted(c.document)),
+        IconCategory::Code => ("code", tinted(c.category(IconCategory::Code))),
+        IconCategory::Media => ("media", tinted(c.category(IconCategory::Media))),
+        IconCategory::Executable => ("executable", tinted(c.category(IconCategory::Executable))),
+        _ => ("document", tinted(c.category(IconCategory::Document))),
     };
-    if !large {
-        return match kind {
-            "lang" => glyph("lang-small", color, text(LabelStyle::LangSmall)),
-            "document" if !label.is_empty() && label.chars().count() <= 4 => glyph(
-                "document-label-small",
-                color,
-                text(LabelStyle::DocumentSmall),
-            ),
-            "image" => glyph("image-small", color, None),
-            "archive" => glyph("archive-small", color, None),
-            "code" => glyph("code-small", color, None),
-            "media" => glyph("media-small", color, None),
-            "executable" => glyph("executable-small", color, None),
-            _ => glyph("document-small", color, None),
-        };
-    }
-    match kind {
-        "lang" => glyph("lang", color, text(LabelStyle::Lang)),
-        "code" if !label.is_empty() => glyph("code-label", color, text(LabelStyle::Code)),
-        "document" if !label.is_empty() => {
-            glyph("document-label", color, text(LabelStyle::Document))
-        }
-        _ => glyph(kind, color, None),
-    }
+    // `FileIcon.svelte`: `${docLabel ? "document-label" : kind}-small`;
+    // `LargeFileArt.svelte`: `${kind}-label` for a labelled code or
+    // document file.
+    let doc_label = kind == "document" && !label.is_empty() && label.encode_utf16().count() <= 4;
+    let (file, style) = match (large, kind) {
+        (false, "lang") => ("lang-small".to_string(), Some(LabelStyle::LangSmall)),
+        (false, _) if doc_label => (
+            "document-label-small".to_string(),
+            Some(LabelStyle::DocumentSmall),
+        ),
+        (false, _) => (format!("{kind}-small"), None),
+        (true, "lang") => (kind.to_string(), Some(LabelStyle::Lang)),
+        (true, "code" | "document") if !label.is_empty() => (
+            format!("{kind}-label"),
+            Some(if kind == "code" {
+                LabelStyle::Code
+            } else {
+                LabelStyle::Document
+            }),
+        ),
+        (true, _) => (kind.to_string(), None),
+    };
+    let file = artwork(("classic", &file)).map_or(kind, |(file, _)| file);
+    glyph(file, color, style.and_then(text))
 }
 
 /// `fs` (`extFontSize`): 12, 10, 8.5 or 7 for labels of up to 2, 3, 4 or
 /// more characters.
 fn label_font(text: &str) -> f32 {
-    match text.chars().count() {
+    match text.encode_utf16().count() {
         0..=2 => 12.0,
         3 => 10.0,
         4 => 8.5,
@@ -799,7 +677,8 @@ impl Label {
 
 impl Glyph {
     fn svg(&self) -> Option<String> {
-        let (view, attrs, body) = svg_parts(artwork(self.file)?)?;
+        let (_, (view, attrs, body)) = artwork(self.file)?;
+        let view = *view;
         let paint = |color: &str, paper: &str| {
             resolve_css_vars_with(&format!("<g{attrs}>{body}</g>"), &|name| {
                 (name == "--icon-paper").then(|| paper.to_string())
@@ -833,7 +712,7 @@ impl Glyph {
 
 impl Catppuccin {
     fn svg(&self) -> Option<String> {
-        let (_, attrs, body) = svg_parts(artwork(("catppuccin", self.id))?)?;
+        let (_, (_, attrs, body)) = artwork(("catppuccin", self.id))?;
         let mut svg = String::from(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none">"#,
         );
@@ -845,13 +724,12 @@ impl Catppuccin {
         ));
         if let Some((kind, surface, file_tint)) = &self.badge {
             let b = special_folders::catppuccin_badge_box(self.large);
-            let outline = self
-                .folder
-                .clone()
-                .or_else(|| file_tint.clone())
-                .or_else(|| catppuccin_color("text", self.light))?;
-            let glyph = catppuccin_folder_glyph(artwork(("catppuccin", kind.catppuccin_id()))?)?;
-            let (_, gattrs, gbody) = svg_parts(&glyph)?;
+            // A folder always has its outline colour.
+            let outline = self.folder.as_deref()?;
+            // The sprite's `folder-<kind>-glyph`: the art without the shared
+            // folder outline (`catppuccinFolderGlyph`).
+            let (_, (_, gattrs, gbody)) =
+                artwork(("catppuccin", &format!("folder-{}-glyph", kind.id())))?;
             // The badge recomputes the palette with `--icon-pack-tint` set
             // to the file tint, so the glyph keeps its accent (#1491).
             let glyph = paint_catppuccin(
@@ -916,33 +794,16 @@ mod tests {
 
     #[test]
     fn follow_color_theme_resolves_the_suggestion() {
-        assert_eq!(
-            resolve_icon_theme("classic", "'minimal'"),
-            IconPack::Classic
-        );
-        assert_eq!(
-            resolve_icon_theme("default", "'minimal'"),
-            IconPack::Minimal
-        );
-        assert_eq!(
-            resolve_icon_theme("default", " \"catppuccin\" "),
-            IconPack::Catppuccin
-        );
-        assert_eq!(
-            resolve_icon_theme("default", "'default'"),
-            IconPack::Classic
-        );
-        assert_eq!(resolve_icon_theme("default", ""), IconPack::Material);
-        assert_eq!(
-            resolve_icon_theme("default", "'nonsense'"),
-            IconPack::Material
-        );
+        let resolve = |choice: &str, raw: &str| pack_for(choice, suggested_pack(raw));
+        assert_eq!(resolve("classic", "'minimal'"), IconPack::Classic);
+        assert_eq!(resolve("default", "'minimal'"), IconPack::Minimal);
+        assert_eq!(resolve("default", " \"catppuccin\" "), IconPack::Catppuccin);
+        assert_eq!(resolve("default", "'default'"), IconPack::Classic);
+        assert_eq!(resolve("default", ""), IconPack::Material);
+        assert_eq!(resolve("default", "'nonsense'"), IconPack::Material);
         // A value no pack names follows the theme like `default`.
-        assert_eq!(resolve_icon_theme("bogus", "'minimal'"), IconPack::Minimal);
-        assert_eq!(
-            resolve_icon_theme("", &"'".repeat(10_000)),
-            IconPack::Material
-        );
+        assert_eq!(resolve("bogus", "'minimal'"), IconPack::Minimal);
+        assert_eq!(resolve("", &"'".repeat(10_000)), IconPack::Material);
     }
 
     /// `FileIcon.svelte`'s dispatch order for Classic: video, brand,
@@ -1018,7 +879,7 @@ mod tests {
         );
         // Without the tint a category colour, else the row's own colour.
         let mut u = tokens(true);
-        u.icons.archive = Some(Rgba::hex(0xd65d0e));
+        u.icons.categories[1] = Some(Rgba::hex(0xd65d0e));
         let g = |t: &ThemeTokens, n| match EntryArt::of(
             IconPack::Classic,
             t,
@@ -1116,20 +977,109 @@ mod tests {
         }
     }
 
+    /// `--icon-link-arrow` colours a linked folder's arrow in every pack;
+    /// unset, Material and Classic draw it white and Minimal and Catppuccin
+    /// in the folder colour (`var(--icon-link-arrow, …)`).
     #[test]
-    fn every_language_brand_has_its_artwork() {
+    fn the_link_arrow_follows_icon_link_arrow() {
+        let arrow = |t: &ThemeTokens, pack, large| {
+            let svg = EntryArt::of(pack, t, "x", true, FolderDecoration::Linked, large)
+                .svg()
+                .unwrap();
+            let at = svg
+                .find("M18 34L30 22")
+                .or_else(|| svg.find("M7 12L11 8"))
+                .unwrap();
+            let stroke = &svg[at..][svg[at..].find("stroke=\"").unwrap() + 8..];
+            stroke[..7].to_string()
+        };
+        let mut t = tokens(false);
+        let folder = rgb(t.folder);
+        for large in [false, true] {
+            assert_eq!(arrow(&t, IconPack::Material, large), "#ffffff");
+            assert_eq!(arrow(&t, IconPack::Classic, large), "#ffffff");
+            assert_eq!(arrow(&t, IconPack::Minimal, large), folder);
+            assert_eq!(arrow(&t, IconPack::Catppuccin, large), folder);
+        }
+        t.icons.link_arrow = Some(Rgba::hex(0x123456));
+        for pack in [
+            IconPack::Material,
+            IconPack::Classic,
+            IconPack::Minimal,
+            IconPack::Catppuccin,
+        ] {
+            for large in [false, true] {
+                assert_eq!(arrow(&t, pack, large), "#123456", "{pack:?} {large}");
+            }
+        }
+    }
+
+    /// Every symbol the dispatch can ask for is in its pack's sprite: each
+    /// brand and identity, each Classic kind at both sizes with and without
+    /// a label, and each special folder's Catppuccin glyph.
+    #[test]
+    fn every_artwork_the_dispatch_draws_is_in_its_sprite() {
         let langs = languages();
         assert!(langs.languages.len() >= 20);
         for brand in &langs.brands {
-            let file = BRAND_FILES.iter().find(|f| *f == brand);
-            assert!(
-                file.is_some_and(|f| artwork(("classic", f)).is_some()),
-                "{brand}"
-            );
+            assert!(artwork(("classic", brand)).is_some(), "{brand}");
         }
-        for id in super::super::IDENTITIES {
+        for id in super::super::IDENTITIES.iter().chain(&["folder"]) {
             assert!(artwork(("catppuccin", id)).is_some(), "{id}");
         }
+        for kind in [
+            "image",
+            "archive",
+            "lang",
+            "code",
+            "media",
+            "executable",
+            "document",
+        ] {
+            for (large, labelled) in [(false, false), (true, false), (true, true)] {
+                let name = match kind {
+                    "image" => "a.png",
+                    "archive" => "a.zip",
+                    "lang" => "a.rs",
+                    "code" => "a.yaml",
+                    "media" => "a.mp3",
+                    "executable" => "a.exe",
+                    _ => {
+                        if labelled {
+                            "a.txt"
+                        } else {
+                            "README"
+                        }
+                    }
+                };
+                let g = glyph(IconPack::Classic, name, large);
+                assert!(artwork(g.file).is_some(), "{name} {large}: {:?}", g.file);
+            }
+        }
+        for (name, want) in [
+            ("notes.txt", "document-label-small"),
+            ("a.yaml", "code-small"),
+        ] {
+            assert_eq!(glyph(IconPack::Classic, name, false).file.1, want);
+        }
+        for name in ["clip.mkv", "index.html", "main.py", "app.ts"] {
+            for large in [false, true] {
+                assert!(
+                    artwork(glyph(IconPack::Classic, name, large).file).is_some(),
+                    "{name}"
+                );
+            }
+        }
+        for (kind, _, _) in special_folders::KINDS {
+            let glyph = format!("folder-{}-glyph", kind.id());
+            assert!(artwork(("catppuccin", &glyph)).is_some(), "{glyph}");
+            assert!(
+                crate::domain::file_icons::symbol(Sprite::FolderGlyphs, kind.id()).is_some(),
+                "{kind:?}"
+            );
+        }
+        assert!(artwork(("classic", "no-such-art")).is_none());
+        assert!(artwork(("elsewhere", "badge")).is_none());
     }
 
     #[test]
@@ -1153,7 +1103,7 @@ mod tests {
         assert!(dark.svg().unwrap().contains("#89b4fa"), "Mocha blue");
         assert!(light.svg().unwrap().contains("#1e66f5"), "Latte blue");
         let mut t = tokens(true);
-        t.icons.code = Some(Rgba::hex(0x83a598));
+        t.icons.categories[2] = Some(Rgba::hex(0x83a598));
         let tinted = EntryArt::of(
             IconPack::Catppuccin,
             &t,
@@ -1215,25 +1165,10 @@ mod tests {
         }
     }
 
+    /// A Catppuccin special folder's badge draws the sprite's glyph,
+    /// without the shared folder outline, in its own accent.
     #[test]
-    fn catppuccin_special_folder_glyphs_drop_only_the_outline() {
-        for (kind, _, _) in special_folders::KINDS {
-            let art = artwork(("catppuccin", kind.catppuccin_id())).unwrap();
-            let glyph = catppuccin_folder_glyph(art).unwrap_or_else(|| panic!("{kind:?}"));
-            assert_eq!(
-                art.matches("<path").count() - 1,
-                glyph.matches("<path").count(),
-                "{kind:?}"
-            );
-            assert!(
-                !glyph.contains("M 4.5,4.5") && !glyph.contains("M4.5 4.5"),
-                "{kind:?}"
-            );
-        }
-        assert_eq!(
-            catppuccin_folder_glyph("<svg><path d=\"M1 1\"/></svg>"),
-            None
-        );
+    fn catppuccin_special_folders_badge_their_own_glyph() {
         let src = EntryArt::of(
             IconPack::Catppuccin,
             &tokens(true),

@@ -627,14 +627,9 @@ impl ThemeTokens {
                 };
                 crate::domain::file_icons::IconColors {
                     file_tint: set("icon-file-tint"),
-                    image: set("icon-image"),
-                    archive: set("icon-archive"),
-                    code: set("icon-code"),
-                    media: set("icon-media"),
-                    executable: set("icon-executable"),
-                    document: set("icon-document"),
-                    suggestion: crate::domain::file_icons::resolve_icon_theme(
-                        "default",
+                    categories: crate::domain::file_icons::TINTED.map(|(_, name)| set(name)),
+                    link_arrow: set("icon-link-arrow"),
+                    suggestion: crate::domain::file_icons::suggested_pack(
                         &lookup("theme-icon-pack").unwrap_or_default(),
                     ),
                 }

@@ -14,7 +14,8 @@ use std::rc::Rc;
 use gpui_kit::{App, WeakEntity, Window};
 
 use crate::domain::contributions::{
-    self, Applies, Contribution, InfoSection, Kind, MenuGroup, Owner, PreviewFor, Registry,
+    self, Applies, Contribution, FileIcon, InfoSection, Kind, MenuGroup, Owner, PreviewFor,
+    Registry,
 };
 use crate::domain::toast::ToastKind;
 use crate::ui::app_state::AppState;
@@ -474,6 +475,33 @@ fn activate_demo(r: &mut Registry<Handler>, owner: &str) {
             .into(),
         },
     ));
+    // Its `.demorec` recordings' icon and Type text (#1523), drawn from
+    // the plugin's own `DEMO_ICON` markup.
+    let at = "registerFileIcon";
+    let icon = contributions::manifest_template(manifest::DEMO, "DEMO_ICON").and_then(|svg| {
+        FileIcon::new(
+            "demo.recording",
+            &["demorec"],
+            svg,
+            contributions::manifest_field(manifest::DEMO, at, "typeName"),
+        )
+        .ok()
+    });
+    if let Some(icon) = icon {
+        let _ = r.register(file_icon(owner, "demo.recording", icon));
+    }
+}
+
+/// A file-icon contribution: artwork the host draws. It runs nothing, so
+/// its handler is a no-op.
+pub fn file_icon(owner: &str, key: &str, icon: FileIcon) -> Contribution<Handler> {
+    Contribution {
+        key: key.into(),
+        owner: owner.into(),
+        label: key.into(),
+        kind: Kind::FileIcon(icon),
+        handler: Rc::new(|_, _, _| Ok(())),
+    }
 }
 
 /// Theme from Image plugin (`src/lib/plugins/theme-from-image/index.ts`, #203,

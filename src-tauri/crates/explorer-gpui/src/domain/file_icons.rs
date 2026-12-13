@@ -57,69 +57,14 @@ pub const IDENTITIES: &[&str] = &[
     "file",
 ];
 
-/// The Material SVG for a file identity, embedded from the WebView's own
-/// artwork (`src/lib/components/icons/material/*.svg`), so both shells draw
-/// the same file. Its tint is still a CSS `var()`: see [`resolve_css_vars`].
-pub fn material_svg(identity: &str) -> Option<&'static str> {
-    Some(match identity {
-        "typescript" => {
-            include_str!("../../../../../src/lib/components/icons/material/typescript.svg")
-        }
-        "javascript" => {
-            include_str!("../../../../../src/lib/components/icons/material/javascript.svg")
-        }
-        "react-ts" => include_str!("../../../../../src/lib/components/icons/material/react-ts.svg"),
-        "react-js" => include_str!("../../../../../src/lib/components/icons/material/react-js.svg"),
-        "python" => include_str!("../../../../../src/lib/components/icons/material/python.svg"),
-        "rust" => include_str!("../../../../../src/lib/components/icons/material/rust.svg"),
-        "go" => include_str!("../../../../../src/lib/components/icons/material/go.svg"),
-        "java" => include_str!("../../../../../src/lib/components/icons/material/java.svg"),
-        "ruby" => include_str!("../../../../../src/lib/components/icons/material/ruby.svg"),
-        "c" => include_str!("../../../../../src/lib/components/icons/material/c.svg"),
-        "cpp" => include_str!("../../../../../src/lib/components/icons/material/cpp.svg"),
-        "csharp" => include_str!("../../../../../src/lib/components/icons/material/csharp.svg"),
-        "swift" => include_str!("../../../../../src/lib/components/icons/material/swift.svg"),
-        "kotlin" => include_str!("../../../../../src/lib/components/icons/material/kotlin.svg"),
-        "php" => include_str!("../../../../../src/lib/components/icons/material/php.svg"),
-        "lua" => include_str!("../../../../../src/lib/components/icons/material/lua.svg"),
-        "html" => include_str!("../../../../../src/lib/components/icons/material/html.svg"),
-        "css" => include_str!("../../../../../src/lib/components/icons/material/css.svg"),
-        "sass" => include_str!("../../../../../src/lib/components/icons/material/sass.svg"),
-        "json" => include_str!("../../../../../src/lib/components/icons/material/json.svg"),
-        "yaml" => include_str!("../../../../../src/lib/components/icons/material/yaml.svg"),
-        "markdown" => include_str!("../../../../../src/lib/components/icons/material/markdown.svg"),
-        "svelte" => include_str!("../../../../../src/lib/components/icons/material/svelte.svg"),
-        "vue" => include_str!("../../../../../src/lib/components/icons/material/vue.svg"),
-        "shell" => include_str!("../../../../../src/lib/components/icons/material/shell.svg"),
-        "config" => include_str!("../../../../../src/lib/components/icons/material/config.svg"),
-        "git" => include_str!("../../../../../src/lib/components/icons/material/git.svg"),
-        "docker" => include_str!("../../../../../src/lib/components/icons/material/docker.svg"),
-        "image" => include_str!("../../../../../src/lib/components/icons/material/image.svg"),
-        "archive" => include_str!("../../../../../src/lib/components/icons/material/archive.svg"),
-        "audio" => include_str!("../../../../../src/lib/components/icons/material/audio.svg"),
-        "video" => include_str!("../../../../../src/lib/components/icons/material/video.svg"),
-        "pdf" => include_str!("../../../../../src/lib/components/icons/material/pdf.svg"),
-        "word" => include_str!("../../../../../src/lib/components/icons/material/word.svg"),
-        "spreadsheet" => {
-            include_str!("../../../../../src/lib/components/icons/material/spreadsheet.svg")
-        }
-        "presentation" => {
-            include_str!("../../../../../src/lib/components/icons/material/presentation.svg")
-        }
-        "database" => include_str!("../../../../../src/lib/components/icons/material/database.svg"),
-        "font" => include_str!("../../../../../src/lib/components/icons/material/font.svg"),
-        "executable" => {
-            include_str!("../../../../../src/lib/components/icons/material/executable.svg")
-        }
-        "shortcut" => include_str!("../../../../../src/lib/components/icons/material/shortcut.svg"),
-        "text" => include_str!("../../../../../src/lib/components/icons/material/text.svg"),
-        "code" => include_str!("../../../../../src/lib/components/icons/material/code.svg"),
-        "file" => include_str!("../../../../../src/lib/components/icons/material/file.svg"),
-        "file-label" => {
-            include_str!("../../../../../src/lib/components/icons/material/file-label.svg")
-        }
-        _ => return None,
-    })
+/// The Material SVG for a file identity: its symbol in the WebView's own
+/// sprite ([`Sprite::Material`]), so both shells draw the same artwork.
+/// Its tint is still a CSS `var()`: see [`resolve_css_vars`].
+pub fn material_svg(identity: &str) -> Option<String> {
+    let (view, attrs, body) = symbol(Sprite::Material, identity)?;
+    Some(format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{view}" height="{view}" viewBox="0 0 {view} {view}"{attrs}>{body}</svg>"#
+    ))
 }
 
 /// `EXTENSIONS` in `file-icon-identity.ts`.
@@ -299,35 +244,91 @@ pub fn resolve_css_vars_with(svg: &str, set: &dyn Fn(&str) -> Option<String>) ->
     out
 }
 
-/// An artwork file split for nesting in a composed SVG: its viewBox width,
-/// its root's presentation attributes (` fill="none"`, ...) for a wrapping
-/// `<g>`, and its body. `None` for a file that is not one `<svg>`.
-pub fn svg_parts(svg: &str) -> Option<(f32, String, &str)> {
-    let open = svg.find("<svg")?;
-    let open_end = open + svg[open..].find('>')?;
-    let tag = &svg[open..open_end];
-    let close = svg.rfind("</svg>")?;
-    let attr = |name: &str| {
-        let key = format!(" {name}=\"");
-        let from = tag.find(&key)? + key.len();
-        Some(&tag[from..from + tag[from..].find('"')?])
-    };
-    let view = attr("viewBox")?
-        .split_whitespace()
-        .nth(2)?
-        .parse::<f32>()
-        .ok()?;
-    let paint = [
-        "fill",
-        "stroke",
-        "stroke-width",
-        "stroke-linecap",
-        "stroke-linejoin",
-    ]
-    .into_iter()
-    .filter_map(|n| attr(n).map(|v| format!(" {n}=\"{v}\"")))
-    .collect();
-    Some((view, paint, svg.get(open_end + 1..close)?))
+/// The WebView's icon sprites (`src/lib/components/icons/*-sprite.svg`,
+/// built from the per-glyph files by `scripts/build-icon-sprites.mjs`),
+/// read as they are: no artwork is copied into Rust.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Sprite {
+    Material,
+    Classic,
+    Minimal,
+    Catppuccin,
+    /// The special-folder badge glyphs (24-unit, stroked).
+    FolderGlyphs,
+}
+
+/// A sprite symbol split for nesting in a composed SVG: its viewBox width,
+/// its presentation attributes (` fill="none"`, ...) for a wrapping `<g>`,
+/// and its body.
+pub type Symbol = (f32, String, &'static str);
+
+/// Symbol `id` of `sprite`.
+pub fn symbol(sprite: Sprite, id: &str) -> Option<&'static Symbol> {
+    symbol_entry(sprite, id).map(|(_, symbol)| symbol)
+}
+
+/// Symbol `id` of `sprite`, with the id as the sprite spells it.
+pub fn symbol_entry(sprite: Sprite, id: &str) -> Option<(&'static str, &'static Symbol)> {
+    type Symbols =
+        std::collections::HashMap<Sprite, std::collections::HashMap<&'static str, Symbol>>;
+    static SPRITES: std::sync::OnceLock<Symbols> = std::sync::OnceLock::new();
+    macro_rules! sprite {
+        ($file:literal) => {
+            include_str!(concat!("../../../../../src/lib/components/icons/", $file))
+        };
+    }
+    SPRITES
+        .get_or_init(|| {
+            [
+                (Sprite::Material, sprite!("material-sprite.svg")),
+                (Sprite::Classic, sprite!("classic-sprite.svg")),
+                (Sprite::Minimal, sprite!("minimal-sprite.svg")),
+                (Sprite::Catppuccin, sprite!("catppuccin-sprite.svg")),
+                (Sprite::FolderGlyphs, sprite!("folder-glyphs-sprite.svg")),
+            ]
+            .into_iter()
+            .map(|(sprite, text)| (sprite, symbols(text)))
+            .collect()
+        })
+        .get(&sprite)?
+        .get_key_value(id)
+        .map(|(id, symbol)| (*id, symbol))
+}
+
+/// Every `<symbol id="…">` of a sprite, by id.
+fn symbols(sprite: &'static str) -> std::collections::HashMap<&'static str, Symbol> {
+    let mut out = std::collections::HashMap::new();
+    let mut rest = sprite;
+    while let Some(open) = rest.find("<symbol ") {
+        let Some(tag_end) = rest[open..].find('>').map(|i| open + i) else {
+            break;
+        };
+        let tag = &rest[open..tag_end];
+        let Some(close) = rest[tag_end..].find("</symbol>").map(|i| tag_end + i) else {
+            break;
+        };
+        let attr = |name: &str| {
+            let key = format!(" {name}=\"");
+            let from = tag.find(&key)? + key.len();
+            Some(&tag[from..from + tag[from..].find('"')?])
+        };
+        let view = attr("viewBox").and_then(|v| v.split_whitespace().nth(2)?.parse::<f32>().ok());
+        if let (Some(id), Some(view)) = (attr("id"), view) {
+            let paint = [
+                "fill",
+                "stroke",
+                "stroke-width",
+                "stroke-linecap",
+                "stroke-linejoin",
+            ]
+            .into_iter()
+            .filter_map(|n| attr(n).map(|v| format!(" {n}=\"{v}\"")))
+            .collect();
+            out.insert(id, (view, paint, &rest[tag_end + 1..close]));
+        }
+        rest = &rest[close..];
+    }
+    out
 }
 
 /// Text for an SVG `<text>`: a name may hold any character but NUL and
@@ -385,6 +386,9 @@ pub struct RepositoryGlyph {
     pub dot: f32,
     /// Open (stroked, unfilled) nodes: an outline pack at a legible size.
     pub ring: bool,
+    /// Turned a quarter anticlockwise (`rotate(-90)`): lying on a photo
+    /// folder's front flap.
+    pub turned: bool,
 }
 
 const fn emblem(cx: f32, cy: f32, unit: f32, stroke: f32, dot: f32, ring: bool) -> RepositoryGlyph {
@@ -395,6 +399,7 @@ const fn emblem(cx: f32, cy: f32, unit: f32, stroke: f32, dot: f32, ring: bool) 
         stroke,
         dot,
         ring,
+        turned: false,
     }
 }
 
@@ -427,11 +432,23 @@ impl RepositoryGlyph {
         }
     }
 
+    /// The glyph on a photo folder's front flap, below its photos
+    /// (`thumbnail` surface), in every pack.
+    pub fn thumbnail() -> Self {
+        RepositoryGlyph {
+            turned: true,
+            ..emblem(24.0, 41.6, 0.33, 1.15, 0.72, false)
+        }
+    }
+
     /// The three node discs as (centre x, centre y, radius) in viewBox
     /// units; their union bounds the glyph's painted extent.
     pub fn nodes(&self) -> [(f32, f32, f32); 3] {
-        REPOSITORY_GLYPH_NODES
-            .map(|(x, y)| (self.cx + x * self.unit, self.cy + y * self.unit, self.dot))
+        REPOSITORY_GLYPH_NODES.map(|(x, y)| {
+            // rotate(-90) maps glyph (x, y) to (y, -x).
+            let (x, y) = if self.turned { (y, -x) } else { (x, y) };
+            (self.cx + x * self.unit, self.cy + y * self.unit, self.dot)
+        })
     }
 
     /// The glyph stroked in `ink` (`FolderDecoration.svelte`): filled nodes,
@@ -442,10 +459,11 @@ impl RepositoryGlyph {
         let gap = if self.ring { r } else { 0.0 };
         let fill = if self.ring { "none" } else { ink };
         let mut svg = format!(
-            r#"<g class="git-repo-emblem" transform="translate({cx} {cy}) scale({unit})" stroke="{ink}" stroke-width="{sw}" fill="none"><path d="M-4 {a}V{b}M4 {c}C4 1.5-4 0-4 2.5"/>"#,
+            r#"<g class="git-repo-emblem" transform="translate({cx} {cy}) scale({unit}){turn}" stroke="{ink}" stroke-width="{sw}" fill="none"><path d="M-4 {a}V{b}M4 {c}C4 1.5-4 0-4 2.5"/>"#,
             cx = self.cx,
             cy = self.cy,
             unit = self.unit,
+            turn = if self.turned { " rotate(-90)" } else { "" },
             sw = self.stroke / self.unit,
             a = gap - 6.0,
             b = 6.0 - gap,
@@ -467,17 +485,16 @@ pub fn hex(rgb: (u8, u8, u8)) -> String {
 }
 
 /// The large folder's back panel and front panel (`FolderIcon.svelte`).
-const FOLDER_BACK: &str = "M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z";
+pub(crate) const FOLDER_BACK: &str = "M2 10C2 7.2 3.79 5 6 5H14.34C15.4 5 16.42 5.5 17.17 6.5L20 10H42C44.21 10 46 12.2 46 15V38.75C46 41.5 44.21 43.75 42 43.75H6C3.79 43.75 2 41.5 2 38.75V10Z";
 const FOLDER_FRONT: &str = "M2 20C2 17.9 3.34 16.25 5 16.25H43C44.66 16.25 46 17.9 46 20V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V20Z";
 
 /// A pack's folder (`FolderIcon.svelte`) in `fill`. Material and Classic
 /// draw it filled: a body and a tab at 60% (small, 18-unit box) or a back
 /// panel at 85% and a front panel (large, 48-unit box); Classic's large one
 /// adds its baked shadow and a white highlight on the front's top edge.
-/// Minimal draws its outline (`minimal/folder*.svg`). A linked folder
-/// carries the arrow (white on a filled folder, the folder's own colour on
-/// an outline); a repository folder carries the branch glyph in `ink` (the
-/// knocked-out background when filled, the Git colour as an outline).
+/// Minimal draws its outline (the `folder*` symbols). A linked folder
+/// carries the arrow and a repository folder the branch glyph, both in
+/// `ink` ([`Folder::ink`]).
 /// `badge` is a special-folder badge fragment
 /// ([`crate::domain::special_folders::badge_svg`]), drawn over the body.
 pub fn folder_svg(
@@ -495,7 +512,7 @@ pub fn folder_svg(
     let outline = pack == IconPack::Minimal;
     if outline {
         let file = if large { "folder" } else { "folder-small" };
-        if let Some((_, attrs, body)) = artwork(("minimal", file)).and_then(svg_parts) {
+        if let Some((_, attrs, body)) = symbol(Sprite::Minimal, file) {
             svg.push_str(&format!("<g{attrs}>{body}</g>").replace("currentColor", fill));
         }
     } else if large {
@@ -518,11 +535,10 @@ pub fn folder_svg(
     if let Some(badge) = badge {
         svg.push_str(badge);
     }
-    let arrow = if outline { fill } else { "#fff" };
     match decoration {
         FolderDecoration::None => {}
         FolderDecoration::Linked => svg.push_str(&format!(
-            r#"<path d="{}" stroke="{arrow}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"#,
+            r#"<path d="{}" stroke="{ink}" stroke-width="{}" stroke-linecap="round" stroke-linejoin="round"/>"#,
             if large {
                 "M18 34L30 22M30 22H21M30 22V31"
             } else {
@@ -622,7 +638,7 @@ mod tests {
         }
     }
 
-    fn file_identity_artwork(id: &str) -> Option<&'static str> {
+    fn file_identity_artwork(id: &str) -> Option<String> {
         material_svg(id)
     }
 
@@ -644,7 +660,7 @@ mod tests {
     #[test]
     fn every_bundled_svg_parses_once_vars_are_resolved() {
         for id in IDENTITIES {
-            let svg = resolve_css_vars(material_svg(id).unwrap());
+            let svg = resolve_css_vars(&material_svg(id).unwrap());
             assert!(!svg.contains("var("), "{id} still has a var()");
             usvg::Tree::from_str(&svg, &usvg::Options::default())
                 .unwrap_or_else(|e| panic!("{id}: {e}"));

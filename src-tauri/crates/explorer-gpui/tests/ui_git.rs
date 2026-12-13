@@ -351,7 +351,8 @@ fn repository_folders_draw_the_git_folder_and_glyph_in_every_view_and_theme(
             // theme, at twice the drawn size.
             let device = (2.0 * width).round() as u32;
             let paint = |repository: bool, cx: &mut TestAppContext| {
-                let art = Artwork::for_entry(&tk, "f", true, repository, false, side);
+                let art =
+                    cx.read(|cx| Artwork::for_entry(&tk, "f", true, repository, false, side, cx));
                 cx.update(|cx| rasterise(&art, device, cx)).unwrap()
             };
             let (repo_img, plain_img) = (paint(true, cx), paint(false, cx));

@@ -58,6 +58,16 @@ const FOLDERS: [&str; 2] = ["src", "plain"];
 
 /// `user_themes`: `(file name, css)` in `<config>/themes/`.
 fn fixture_with(cx: &mut TestAppContext, user_themes: &[(&str, &str)]) -> Fixture {
+    fixture_in(cx, user_themes, |_| {})
+}
+
+/// [`fixture_with`], with `setup` adding to the files folder before the
+/// window opens.
+fn fixture_in(
+    cx: &mut TestAppContext,
+    user_themes: &[(&str, &str)],
+    setup: impl FnOnce(&Path),
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let base = fs::canonicalize(dir.path()).unwrap();
     let root = base.join("files");
@@ -73,8 +83,9 @@ fn fixture_with(cx: &mut TestAppContext, user_themes: &[(&str, &str)]) -> Fixtur
     for name in FOLDERS {
         fs::create_dir(root.join(name)).unwrap();
     }
+    setup(&root);
     let start = s(&root);
-    let (handle, ws) = cx.update(|cx| {
+    cx.update(|cx| {
         let mut state = AppState::new(Some(config.join("gpui-state.json")));
         state.blocking = explorer_gpui::ui::app_state::BlockingPool::Executor;
         state.home = start.clone();
@@ -82,6 +93,23 @@ fn fixture_with(cx: &mut TestAppContext, user_themes: &[(&str, &str)]) -> Fixtur
         state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
         ui::init(state, cx);
         cx.set_reduce_motion(true);
+    });
+    let (handle, ws) = open_window(cx, &start);
+    let fx = Fixture {
+        _dir: dir,
+        root,
+        config,
+        handle,
+        ws,
+    };
+    settle(cx, &fx);
+    fx
+}
+
+/// Opens a window on `start`, as the shell opens one.
+fn open_window(cx: &mut TestAppContext, start: &str) -> (AnyWindowHandle, Entity<WorkspaceView>) {
+    let start = start.to_string();
+    cx.update(|cx| {
         let opts = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: Point::default(),
@@ -93,16 +121,7 @@ fn fixture_with(cx: &mut TestAppContext, user_themes: &[(&str, &str)]) -> Fixtur
             cx.new(|cx| WorkspaceView::new(start, w, cx))
         })
         .expect("window")
-    });
-    let fx = Fixture {
-        _dir: dir,
-        root,
-        config,
-        handle,
-        ws,
-    };
-    settle(cx, &fx);
-    fx
+    })
 }
 
 fn fixture(cx: &mut TestAppContext) -> Fixture {
@@ -123,8 +142,10 @@ fn keys(cx: &mut TestAppContext, fx: &Fixture, keystrokes: &str) {
     settle(cx, fx);
 }
 
-fn pack(cx: &mut TestAppContext) -> IconPack {
-    cx.read(|cx| Tokens::get(cx).icon_pack)
+/// The pack the fixture's window draws in.
+fn pack(cx: &mut TestAppContext, fx: &Fixture) -> IconPack {
+    cx.update_window(fx.handle, |_, w, cx| Tokens::in_window(w, cx).icon_pack)
+        .unwrap()
 }
 
 fn set(cx: &mut TestAppContext, fx: &Fixture, theme: &str, icon_theme: &str) {
@@ -201,7 +222,7 @@ fn every_view_draws_the_chosen_pack(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     for want in PACKS {
         set(cx, &fx, "light", want.id());
-        assert_eq!(pack(cx), want);
+        assert_eq!(pack(cx, &fx), want);
         for view in [
             CommandId::ViewDetails,
             CommandId::ViewList,
@@ -323,6 +344,134 @@ fn special_folders_follow_the_pack_in_miller_and_the_tab_bar(cx: &mut TestAppCon
     }
 }
 
+fn git(dir: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git");
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+}
+
+/// `MillerColumns.svelte` hands each column entry to `FileIcon` whole: a
+/// repository's folder carries the Git folder and emblem, and a linked
+/// folder its arrow, in every pack, as in the file list. The flags are the
+/// listing's own (`is_git_repo`, `is_symlink`).
+#[gpui_kit::test]
+fn miller_entries_draw_repository_and_linked_folders(cx: &mut TestAppContext) {
+    let fx = fixture_in(cx, &[], |root| {
+        fs::create_dir(root.join("project")).unwrap();
+        git(&root.join("project"), &["init", "-q"]);
+        std::os::unix::fs::symlink(root.join("plain"), root.join("shortcut")).unwrap();
+    });
+    let src = s(&fx.root.join("src"));
+    cx.update(|cx| {
+        fx.ws.update(cx, |ws, cx| {
+            ws.active_pane().update(cx, |p, cx| p.navigate(&src, cx));
+        })
+    });
+    settle(cx, &fx);
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    let entry = |name: &str| format!("miller-entry-{}", s(&fx.root.join(name)));
+    for want in PACKS {
+        set(cx, &fx, "light", want.id());
+        for (name, repo, linked) in [("project", 1, 0), ("shortcut", 0, 1), ("plain", 0, 0)] {
+            let at = format!("{want:?} {name}");
+            assert_eq!(
+                found_in(cx, &fx, &entry(name), &mark(want)).len(),
+                1,
+                "{at}"
+            );
+            assert_eq!(
+                found_in(cx, &fx, &entry(name), "git-repo-folder").len(),
+                repo,
+                "{at}: the repository's folder"
+            );
+            assert_eq!(
+                found_in(cx, &fx, &entry(name), "linked-folder").len(),
+                linked,
+                "{at}: the linked folder"
+            );
+        }
+    }
+}
+
+/// `special-folder-badges.spec`: in every pack and view, a special
+/// folder's badge sits in its icon's bottom-left quarter, never under the
+/// Folder Peek caret or the Git status chip.
+#[gpui_kit::test]
+fn special_folder_badges_clear_the_caret_and_the_git_chip(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::special_folders::{catppuccin_badge_box, folder_badge_box};
+    let fx = fixture_in(cx, &[], |root| {
+        git(root, &["init", "-q"]);
+        fs::write(root.join("src").join("lib.rs"), "x").unwrap();
+    });
+    cx.update(|cx| {
+        AppState::update_settings(cx, |s| {
+            s.folder_peek = true;
+            s.folder_peek_carets = true;
+            s.show_git_status = true;
+        })
+    });
+    settle(cx, &fx);
+    let src = s(&fx.root.join("src"));
+    let row = format!("entry-{src}");
+    for want in PACKS {
+        set(cx, &fx, "light", want.id());
+        for view in [
+            CommandId::ViewDetails,
+            CommandId::ViewList,
+            CommandId::ViewTiles,
+        ] {
+            run(cx, &fx, view);
+            let at = format!("{want:?} {view:?}");
+            let large = view == CommandId::ViewTiles;
+            let icons = found_in(cx, &fx, &row, &mark(want));
+            assert_eq!(icons.len(), 1, "{at}");
+            let icon = icons[0].0;
+            // The badge's square in the icon's viewBox, mapped to the window.
+            let (b, view_units) = if want == IconPack::Catppuccin {
+                (catppuccin_badge_box(large), 16.0)
+            } else {
+                (folder_badge_box(large), if large { 48.0 } else { 18.0 })
+            };
+            let k = f32::from(icon.size.width) / view_units;
+            let (x0, y0) = (f32::from(icon.origin.x), f32::from(icon.origin.y));
+            let badge = Bounds {
+                origin: Point {
+                    x: px(x0 + k * b.x),
+                    y: px(y0 + k * b.y),
+                },
+                size: size(px(k * b.w), px(k * b.w)),
+            };
+            let centre = badge.center();
+            let mid = icon.center();
+            assert!(
+                centre.x < mid.x && centre.y > mid.y,
+                "{at}: bottom-left, {badge:?} in {icon:?}"
+            );
+            let overlaps = |a: Bounds<Pixels>, b: Bounds<Pixels>| {
+                a.left() < b.right()
+                    && b.left() < a.right()
+                    && a.top() < b.bottom()
+                    && b.top() < a.bottom()
+            };
+            for (part, id) in [
+                ("caret", format!("caret-{src}")),
+                ("git chip", format!("git-{src}")),
+            ] {
+                let found = found_in(cx, &fx, &row, &id);
+                assert_eq!(found.len(), 1, "{at}: the {part} is drawn");
+                assert!(
+                    !overlaps(badge, found[0].0),
+                    "{at}: badge {badge:?} under the {part} {:?}",
+                    found[0].0
+                );
+            }
+        }
+    }
+}
+
 /// Follow Color Theme (`resolveIconTheme`): `iconTheme: default` draws the
 /// colour theme's `--theme-icon-pack` (hacker suggests Minimal, Aurora
 /// Material, a legacy `'default'` Classic), Material where it suggests
@@ -350,15 +499,19 @@ fn follow_color_theme_draws_the_themes_suggested_pack(cx: &mut TestAppContext) {
         ("ctp", IconPack::Catppuccin),
     ] {
         set(cx, &fx, theme, "default");
-        assert_eq!(pack(cx), want, "{theme}");
+        assert_eq!(pack(cx, &fx), want, "{theme}");
     }
     set(cx, &fx, "hacker", "classic");
-    assert_eq!(pack(cx), IconPack::Classic, "an explicit pack wins");
+    assert_eq!(pack(cx, &fx), IconPack::Classic, "an explicit pack wins");
     // A colour theme's preview moves Follow Color Theme with it.
     set(cx, &fx, "light", "default");
     cx.update_window(fx.handle, |_, w, cx| ui::theme::preview("hacker", w, cx))
         .unwrap();
-    assert_eq!(pack(cx), IconPack::Minimal, "follows the previewed theme");
+    assert_eq!(
+        pack(cx, &fx),
+        IconPack::Minimal,
+        "follows the previewed theme"
+    );
 }
 
 /// `ThemePicker.svelte` in icon mode (Switch Icon Theme...): it lists the
@@ -424,7 +577,7 @@ fn switch_icon_theme_previews_commits_and_reverts(cx: &mut TestAppContext) {
     }
 
     keys(cx, &fx, "up");
-    assert_eq!(pack(cx), IconPack::Catppuccin, "previewed live");
+    assert_eq!(pack(cx, &fx), IconPack::Catppuccin, "previewed live");
     assert_eq!(
         cx.read(|cx| AppState::get(cx).settings.icon_theme.clone()),
         "default",
@@ -432,7 +585,7 @@ fn switch_icon_theme_previews_commits_and_reverts(cx: &mut TestAppContext) {
     );
     keys(cx, &fx, "escape");
     assert!(fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_none()));
-    assert_eq!(pack(cx), IconPack::Material, "reverted");
+    assert_eq!(pack(cx, &fx), IconPack::Material, "reverted");
 
     run(cx, &fx, CommandId::SwitchIconTheme);
     cx.update_window(fx.handle, |_, w, cx| w.input("minimal", cx))
@@ -441,7 +594,7 @@ fn switch_icon_theme_previews_commits_and_reverts(cx: &mut TestAppContext) {
     keys(cx, &fx, "enter");
     assert!(fx.ws.read_with(cx, |ws, _| ws.theme_picker().is_none()));
     assert_eq!(
-        pack(cx),
+        pack(cx, &fx),
         IconPack::Minimal,
         "committed on the first attempt"
     );
@@ -479,8 +632,7 @@ fn near(a: Rgba, b: Rgba, tol: i32) -> bool {
 fn each_pack_paints_its_own_artwork(cx: &mut TestAppContext) {
     let fx = fixture(cx);
     let art = |cx: &mut TestAppContext, name: &str, is_dir: bool, size: f32| {
-        let tk = cx.read(Tokens::get);
-        Artwork::for_entry(&tk, name, is_dir, false, false, size)
+        cx.read(|cx| Artwork::for_entry(&Tokens::get(cx), name, is_dir, false, false, size, cx))
     };
 
     set(cx, &fx, "light", "classic");
@@ -548,4 +700,222 @@ fn each_pack_paints_its_own_artwork(cx: &mut TestAppContext) {
         near(green, Rgba::hex(0x40a02b), 24),
         "Catppuccin glyph: {green:?}"
     );
+}
+
+/// `FolderThumbnail.svelte`'s two folder layers: filled (Material,
+/// Classic) the back panel is the shaded folder colour and the front flap
+/// the folder colour under a light lip; outlined (Minimal, Catppuccin) both
+/// are stroked in the folder colour, the back left open and the flap on the
+/// window background with no lip. A repository's glyph and a link's arrow
+/// lie on the flap.
+#[gpui_kit::test]
+fn photo_folder_previews_paint_filled_or_outlined(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::file_icons::{FolderDecoration, RepositoryGlyph};
+    use explorer_gpui::domain::folder_preview::{back_layer_svg, front_layer_svg, PreviewPaint};
+    let _fx = fixture(cx);
+    let (folder, shade, surface) = (
+        Rgba::hex(0xe8a800),
+        Rgba::hex(0xbe8a00),
+        Rgba::hex(0xffffff),
+    );
+    let (glyph, arrow) = (Rgba::hex(0x102030), Rgba::hex(0xff00ff));
+    let paint = |outline, decoration| PreviewPaint {
+        outline,
+        folder: "#e8a800".into(),
+        shade: "#be8a00".into(),
+        surface: "#ffffff".into(),
+        decoration,
+        glyph: "#102030".into(),
+        arrow: "#ff00ff".into(),
+    };
+    let at = |cx: &mut TestAppContext, svg: String, x: f32, y: f32| {
+        let art = Artwork::Markup {
+            key: svg.clone(),
+            svg,
+        };
+        pixel(cx, &art, 48.0, 4.0, x, y)
+    };
+    let filled = paint(false, FolderDecoration::None);
+    assert!(near(at(cx, back_layer_svg(&filled), 24.0, 25.0), shade, 2));
+    assert!(near(
+        at(cx, front_layer_svg(&filled), 24.0, 42.0),
+        folder,
+        2
+    ));
+    assert!(
+        !near(at(cx, front_layer_svg(&filled), 24.0, 38.6), folder, 8),
+        "the lip"
+    );
+
+    let outlined = paint(true, FolderDecoration::None);
+    assert_eq!(
+        at(cx, back_layer_svg(&outlined), 24.0, 25.0).3,
+        0,
+        "an open back"
+    );
+    assert!(
+        near(at(cx, back_layer_svg(&outlined), 2.0, 25.0), folder, 2),
+        "its stroke"
+    );
+    assert!(near(
+        at(cx, front_layer_svg(&outlined), 24.0, 42.0),
+        surface,
+        2
+    ));
+    assert!(
+        near(at(cx, front_layer_svg(&outlined), 24.0, 38.6), surface, 2),
+        "no lip"
+    );
+    assert!(
+        near(at(cx, front_layer_svg(&outlined), 2.0, 41.0), folder, 2),
+        "its stroke"
+    );
+
+    for outline in [false, true] {
+        let (x, y, _) = RepositoryGlyph::thumbnail().nodes()[2];
+        let repo = front_layer_svg(&paint(outline, FolderDecoration::Repository));
+        assert!(near(at(cx, repo, x, y), glyph, 4), "{outline}: the glyph");
+        let link = front_layer_svg(&paint(outline, FolderDecoration::Linked));
+        assert!(
+            near(at(cx, link, 24.0, 28.0), arrow, 4),
+            "{outline}: the arrow"
+        );
+    }
+}
+
+/// `plugin-file-icons-columns.spec` (the icon half, #1523): with the demo
+/// plugin on, its `.demorec` artwork replaces every pack's icon for such
+/// files in Details, List and Tiles, never for a folder of that name, and
+/// the Details Type column shows its type name; turning the plugin off
+/// gives the pack its icon back. The drawn artwork is the plugin's own
+/// markup (`DEMO_ICON`'s blue body).
+#[gpui_kit::test]
+fn a_plugins_file_icon_wins_over_every_pack(cx: &mut TestAppContext) {
+    let fx = fixture_in(cx, &[], |root| {
+        fs::write(root.join("final-game.demorec"), "x").unwrap();
+        fs::create_dir(root.join("archive.demorec")).unwrap();
+    });
+    cx.update(|cx| ui::plugins::set_enabled("demo", true, cx));
+    settle(cx, &fx);
+    let row = |name: &str| format!("entry-{}", s(&fx.root.join(name)));
+    let type_text = |cx: &mut TestAppContext, name: &str| {
+        let scope = gpui_kit::ElementId::from(SharedString::from(row(name)));
+        cx.update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.visible() && t.path().contains(&scope))
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap()
+    };
+    for want in PACKS {
+        set(cx, &fx, "light", want.id());
+        for view in [
+            CommandId::ViewDetails,
+            CommandId::ViewList,
+            CommandId::ViewTiles,
+        ] {
+            run(cx, &fx, view);
+            let at = format!("{want:?} {view:?}");
+            let game = row("final-game.demorec");
+            assert_eq!(
+                found_in(cx, &fx, &game, "plugin-file-icon").len(),
+                1,
+                "{at}"
+            );
+            assert!(found_in(cx, &fx, &game, &mark(want)).is_empty(), "{at}");
+            let folder = row("archive.demorec");
+            assert!(
+                found_in(cx, &fx, &folder, "plugin-file-icon").is_empty(),
+                "{at}"
+            );
+            assert_eq!(found_in(cx, &fx, &folder, &mark(want)).len(), 1, "{at}");
+            let other = row("notes.txt");
+            assert!(
+                found_in(cx, &fx, &other, "plugin-file-icon").is_empty(),
+                "{at}"
+            );
+        }
+    }
+    run(cx, &fx, CommandId::ViewDetails);
+    assert!(type_text(cx, "final-game.demorec").contains(&"Demo recording".to_string()));
+    assert!(!type_text(cx, "notes.txt").contains(&"Demo recording".to_string()));
+    let art = cx.read(|cx| {
+        Artwork::for_entry(
+            &Tokens::get(cx),
+            "final-game.demorec",
+            false,
+            false,
+            false,
+            16.,
+            cx,
+        )
+    });
+    assert!(near(
+        pixel(cx, &art, 32.0, 4.0, 6.0, 8.0),
+        Rgba::hex(0x2b5fd9),
+        3
+    ));
+
+    cx.update(|cx| ui::plugins::set_enabled("demo", false, cx));
+    settle(cx, &fx);
+    let game = row("final-game.demorec");
+    assert!(
+        found_in(cx, &fx, &game, "plugin-file-icon").is_empty(),
+        "off"
+    );
+    assert_eq!(
+        found_in(cx, &fx, &game, &mark(IconPack::Catppuccin)).len(),
+        1
+    );
+    assert!(!type_text(cx, "final-game.demorec").contains(&"Demo recording".to_string()));
+}
+
+/// The marks of `pack` drawn in window `handle`'s rows.
+fn marks_in(cx: &mut TestAppContext, handle: AnyWindowHandle, pack: IconPack) -> usize {
+    let mark = gpui_kit::ElementId::from(SharedString::from(mark(pack)));
+    cx.update_window(handle, |_, w, _| {
+        gpui_kit::base::test_support::snapshots(w)
+            .iter()
+            .filter(|e| {
+                e.visible()
+                    && e.path().last() == Some(&mark)
+                    && e.path().iter().any(|p| p.to_string().starts_with("entry-"))
+            })
+            .count()
+    })
+    .unwrap()
+}
+
+/// `iconThemeStore.previewTheme` is each window's own: a pack previewed in
+/// one window's Switch Icon Theme... is drawn there only, and closing that
+/// window without committing leaves every other window, and the next one
+/// opened, on the saved pack.
+#[gpui_kit::test]
+fn an_icon_preview_belongs_to_its_window_and_ends_with_it(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let start = s(&fx.root);
+    let (other, _) = open_window(cx, &start);
+    common::settle(cx, other, 3);
+    run(cx, &fx, CommandId::SwitchIconTheme);
+    keys(cx, &fx, "up");
+    common::settle(cx, other, 3);
+    assert!(
+        marks_in(cx, fx.handle, IconPack::Catppuccin) > 0,
+        "previewed here"
+    );
+    assert_eq!(marks_in(cx, other, IconPack::Catppuccin), 0, "not there");
+    assert!(marks_in(cx, other, IconPack::Material) > 0);
+
+    cx.update_window(fx.handle, |_, w, _| w.remove_window())
+        .unwrap();
+    common::settle(cx, other, 3);
+    assert_eq!(marks_in(cx, other, IconPack::Catppuccin), 0);
+    assert!(marks_in(cx, other, IconPack::Material) > 0);
+    let (next, _) = open_window(cx, &start);
+    common::settle(cx, next, 3);
+    assert_eq!(marks_in(cx, next, IconPack::Catppuccin), 0, "a new window");
+    assert!(marks_in(cx, next, IconPack::Material) > 0);
+    assert_eq!(saved_icon_theme(&fx), None, "nothing saved");
 }

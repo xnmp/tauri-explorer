@@ -321,8 +321,8 @@ impl PaneView {
     /// surface's `:hover` fill applies.
     fn render_tile_create(&self, tk: &Tokens, cx: &mut Context<Self>) -> AnyElement {
         let icon_size = self.state.tile_layout.icon();
-        let (icon, error) = self.create_parts(icon_size, tk);
-        let (spacer_icon, _) = self.create_parts(icon_size, tk);
+        let (icon, error) = self.create_parts(icon_size, tk, cx);
+        let (spacer_icon, _) = self.create_parts(icon_size, tk, cx);
         let spacer = self
             .tile_frame(div(), tk)
             .border_color(transparent_black())
@@ -465,6 +465,7 @@ impl PaneView {
                                     texts.is_git,
                                     texts.is_symlink,
                                     self.state.tile_layout.icon(),
+                                    cx,
                                 )
                                 .into_any_element(),
                             },
@@ -641,8 +642,8 @@ impl PaneView {
         let list = uniform_list(
             "tile-rows",
             rows,
-            cx.processor(move |this, range: std::ops::Range<usize>, _w, cx| {
-                let tk = Tokens::get(cx);
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                let tk = Tokens::in_window(window, cx);
                 let now = AppState::now_ms();
                 range
                     .map(|r| {
@@ -910,6 +911,7 @@ impl PaneView {
                     t.is_git,
                     t.is_symlink,
                     layout.icon(),
+                    cx,
                 ))
                 .child(
                     div()
@@ -964,7 +966,7 @@ impl PaneView {
                 .overflow_hidden()
                 .whitespace_nowrap()
                 .text_size(tk.text_px(13.))
-                .child(entry_icon(tk, &ghost.name, true, false, false, 16.))
+                .child(entry_icon(tk, &ghost.name, true, false, false, 16., cx))
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -1333,7 +1335,7 @@ impl PaneView {
             .overflow_hidden()
             .whitespace_nowrap()
             .text_size(tk.text_px(13.))
-            .child(entry_icon(tk, &name, true, false, false, 16.))
+            .child(entry_icon(tk, &name, true, false, false, 16., cx))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(name.clone()))
             .child(div().text_color(tk.c(|t| t.text_secondary)).child(format!(
                 "· {count} {}",

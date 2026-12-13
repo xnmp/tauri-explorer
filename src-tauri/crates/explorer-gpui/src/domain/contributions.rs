@@ -148,6 +148,108 @@ pub enum Kind {
         applies: PreviewFor,
         section: InfoSection,
     },
+    /// File icons (`registerFileIcon`, #1523): artwork for some extensions
+    /// that wins over every icon pack, and the Type column's text. It runs
+    /// nothing.
+    FileIcon(FileIcon),
+}
+
+/// A validated file-icon contribution (`normalizeFileIcon`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileIcon {
+    /// Lower case, without the dot, each once.
+    pub extensions: Vec<String>,
+    /// One self-contained `<svg>`, with its namespace.
+    pub svg: String,
+    /// The Details Type column's text for these files.
+    pub type_name: Option<String>,
+}
+
+/// A contribution's SVG may be at most 16 KiB (`MAX_ICON_SVG_BYTES`).
+pub const MAX_ICON_SVG_BYTES: usize = 16 * 1024;
+
+/// Control and bidirectional-override characters, which must not reorder
+/// the text the host shows around plugin text (`CONTROL`).
+fn is_control(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// The first `max` UTF-16 units of `text` (JavaScript's `slice(0, max)`),
+/// never splitting a character.
+fn utf16_prefix(text: &str, max: usize) -> &str {
+    let mut units = 0;
+    for (i, c) in text.char_indices() {
+        units += c.len_utf16();
+        if units > max {
+            return &text[..i];
+        }
+    }
+    text
+}
+
+impl FileIcon {
+    /// Validates a contribution as `normalizeFileIcon` does: 1-32
+    /// extensions matching `^[a-z0-9][a-z0-9_+-]{0,15}$` after trimming, a
+    /// leading dot dropped and lower-casing; markup that is one `<svg>`
+    /// element of at most 16 KiB (its namespace added when missing); the
+    /// type name stripped of control characters, trimmed and capped at 64.
+    /// The error names the first problem.
+    pub fn new(
+        id: &str,
+        extensions: &[&str],
+        svg: &str,
+        type_name: Option<&str>,
+    ) -> Result<Self, String> {
+        if extensions.is_empty() || extensions.len() > 32 {
+            return Err(format!("File icon {id} needs 1-32 extensions"));
+        }
+        let mut exts: Vec<String> = Vec::new();
+        for raw in extensions {
+            let ext = raw.trim();
+            let ext = ext.strip_prefix('.').unwrap_or(ext).to_lowercase();
+            if !exts.contains(&ext) {
+                exts.push(ext);
+            }
+        }
+        let valid = |e: &str| {
+            let b = e.as_bytes();
+            !b.is_empty()
+                && b.len() <= 16
+                && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+                && b[1..]
+                    .iter()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_+-".contains(c))
+        };
+        if let Some(bad) = exts.iter().find(|e| !valid(e)) {
+            return Err(format!("File icon {id} has an invalid extension \"{bad}\""));
+        }
+        let svg = svg.trim();
+        let lower = svg.to_ascii_lowercase();
+        let opens = lower.starts_with("<svg")
+            && lower[4..].starts_with(|c: char| c == '>' || c.is_whitespace());
+        if !opens || !lower.ends_with("</svg>") {
+            return Err(format!("File icon {id} must be <svg> markup"));
+        }
+        if svg.len() > MAX_ICON_SVG_BYTES {
+            return Err(format!("File icon {id} exceeds {MAX_ICON_SVG_BYTES} bytes"));
+        }
+        let head = &svg[..svg.find('>').unwrap_or(svg.len())];
+        let svg = if head.split_whitespace().any(|a| a.starts_with("xmlns=")) {
+            svg.to_string()
+        } else {
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg"{}"#, &svg[4..])
+        };
+        let type_name = type_name
+            .map(|t| t.chars().filter(|c| !is_control(*c)).collect::<String>())
+            .map(|t| utf16_prefix(t.trim(), 64).to_string())
+            .filter(|t| !t.is_empty());
+        Ok(FileIcon {
+            extensions: exts,
+            svg,
+            type_name,
+        })
+    }
 }
 
 /// One registration.
@@ -306,6 +408,22 @@ impl<H: Clone> Registry<H> {
             .collect()
     }
 
+    /// The plugin file icon for an entry (`fileIconRegistry.forEntry`): the
+    /// first registration in plugin order claiming its extension; never a
+    /// folder's.
+    pub fn file_icon(&self, name: &str, is_dir: bool) -> Option<&FileIcon> {
+        if is_dir {
+            return None;
+        }
+        let ext = crate::domain::file_types::extension(name);
+        self.sorted(|k| matches!(k, Kind::FileIcon(icon) if icon.extensions.contains(&ext)))
+            .into_iter()
+            .find_map(|c| match &c.kind {
+                Kind::FileIcon(icon) => Some(icon),
+                _ => None,
+            })
+    }
+
     /// The Preview-info sections for a subject (`itemsFor`), by plugin
     /// position, each filled in for the subject's `name`.
     pub fn preview_sections(&self, name: &str, is_dir: bool) -> Vec<(String, InfoSection)> {
@@ -373,11 +491,33 @@ pub fn manifest_field<'a>(source: &'a str, anchor: &str, key: &str) -> Option<&'
     (after.is_empty() || after.starts_with([',', '\n', '\r', '}', ';'])).then(|| &body[..end])
 }
 
+/// A plugin source's `const name = `…`;` template literal (the demo's
+/// `DEMO_ICON` artwork), so the shell draws the plugin's own markup rather
+/// than a copy. `None` when there is no such constant or the template
+/// interpolates (`${`) or escapes (`\`).
+pub fn manifest_template<'a>(source: &'a str, name: &str) -> Option<&'a str> {
+    let start = source.find(&format!("const {name} = `"))? + name.len() + 10;
+    let body = &source[start..];
+    let end = body.find('`')?;
+    let value = &body[..end];
+    (!value.contains("${") && !value.contains('\\')).then_some(value)
+}
+
 #[cfg(test)]
 mod tests {
     /// `PX3-N1`: the field's own literal, on its line or the next; the
     /// anchor picks a later field of the same name; anything that is not
     /// one plain literal is refused rather than shown half-read.
+    #[test]
+    fn a_manifest_template_is_its_plain_literal_or_nothing() {
+        let src = "const A = `<svg>a</svg>`;\nconst B = `x${y}`;\nconst C = `a\\`b`;";
+        assert_eq!(manifest_template(src, "A"), Some("<svg>a</svg>"));
+        assert_eq!(manifest_template(src, "B"), None, "interpolates");
+        assert_eq!(manifest_template(src, "C"), None, "escapes");
+        assert_eq!(manifest_template(src, "D"), None);
+        assert_eq!(manifest_template("const A = `open", "A"), None);
+    }
+
     #[test]
     fn a_manifest_field_is_its_literal_or_nothing() {
         let src = "export default definePlugin({\n  id: \"demo\",\n  name: \"Demo\",\n  description: \"Shows \u{2014} a demo:// folder.\",\n  settings: [{\n    label: \"Count\",\n    description:\n      \"How many.\",\n  }],\n});\n";
@@ -529,6 +669,104 @@ mod tests {
             },
             ..command(key, owner)
         }
+    }
+
+    fn icon(key: &str, owner: &str, extensions: &[&str], svg: &str) -> Contribution<u8> {
+        Contribution {
+            kind: Kind::FileIcon(FileIcon::new(key, extensions, svg, None).unwrap()),
+            ..command(key, owner)
+        }
+    }
+
+    /// `fileIconRegistry`: the first plugin in plugin order owns an
+    /// extension, whatever order they registered in; disposing it hands
+    /// the extension to the next claimant, then back to the built-in icon.
+    /// Folders and other extensions are never overridden; extensions match
+    /// in any case.
+    #[test]
+    fn file_icons_belong_to_the_first_plugin_in_order_and_never_to_folders() {
+        let mut r = Registry::default();
+        r.add_owner(owner("late", 2));
+        r.add_owner(owner("early", 1));
+        r.register(icon(
+            "late.rep",
+            "late",
+            &["rep", "replay"],
+            "<svg>late</svg>",
+        ))
+        .unwrap();
+        r.register(icon("early.rep", "early", &["rep"], "<svg>early</svg>"))
+            .unwrap();
+        let drawn = |r: &Registry<u8>, name: &str, is_dir: bool| {
+            r.file_icon(name, is_dir).map(|i| i.svg.clone())
+        };
+        let svg = |body: &str| {
+            Some(format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg">{body}</svg>"#
+            ))
+        };
+        assert_eq!(drawn(&r, "game.rep", false), svg("early"));
+        assert_eq!(drawn(&r, "GAME.REP", false), svg("early"));
+        assert_eq!(drawn(&r, "game.replay", false), svg("late"));
+        assert_eq!(drawn(&r, "game.rep", true), None, "a folder");
+        assert_eq!(drawn(&r, "rep", false), None, "no extension");
+        assert_eq!(drawn(&r, ".rep", false), None, "a dotfile");
+        assert_eq!(drawn(&r, "game.txt", false), None);
+        r.dispose("early");
+        assert_eq!(drawn(&r, "game.rep", false), svg("late"));
+        r.dispose("late");
+        assert_eq!(drawn(&r, "game.rep", false), None);
+    }
+
+    /// `normalizeFileIcon`'s rules, each refusal naming its problem.
+    #[test]
+    fn file_icon_contributions_are_validated_as_the_webview_validates_them() {
+        let ok = FileIcon::new(
+            "p.x",
+            &[" .REP ", "rep", "a_b+c-1"],
+            "<svg viewBox='0 0 1 1'></svg>",
+            Some("  Replay\u{202E}exe\u{0007}  "),
+        )
+        .unwrap();
+        assert_eq!(ok.extensions, ["rep", "a_b+c-1"]);
+        assert_eq!(
+            ok.svg,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox='0 0 1 1'></svg>"#
+        );
+        assert_eq!(ok.type_name.as_deref(), Some("Replayexe"));
+        let own_ns = r#"<SVG xmlns="http://www.w3.org/2000/svg"></SVG>"#;
+        assert_eq!(
+            FileIcon::new("p.x", &["a"], own_ns, None).unwrap().svg,
+            own_ns
+        );
+        // 64 UTF-16 units, an astral character counting two.
+        let long = format!("{}😀😀", "a".repeat(62));
+        assert_eq!(
+            FileIcon::new("p.x", &["a"], "<svg></svg>", Some(&long))
+                .unwrap()
+                .type_name,
+            Some(format!("{}😀", "a".repeat(62)))
+        );
+        assert_eq!(
+            FileIcon::new("p.x", &["a"], "<svg></svg>", Some(" \u{200E} "))
+                .unwrap()
+                .type_name,
+            None
+        );
+        let refused = |exts: &[&str], svg: &str| FileIcon::new("p.x", exts, svg, None).unwrap_err();
+        assert!(refused(&[], "<svg></svg>").contains("1-32 extensions"));
+        assert!(refused(&["a"; 33], "<svg></svg>").contains("1-32 extensions"));
+        for bad in ["", "-a", "a.b", "a b", "ab/c", "abcdefghijklmnopq", "é"] {
+            assert!(
+                refused(&[bad], "<svg></svg>").contains("invalid extension"),
+                "{bad:?}"
+            );
+        }
+        for bad in ["", "<svgx></svgx>", "<div></div>", "<svg>", "x<svg></svg>"] {
+            assert!(refused(&["a"], bad).contains("<svg> markup"), "{bad:?}");
+        }
+        let big = format!("<svg>{}</svg>", "x".repeat(MAX_ICON_SVG_BYTES));
+        assert!(refused(&["a"], &big).contains("exceeds"));
     }
 
     #[test]

@@ -1352,7 +1352,7 @@ impl PreviewView {
                 )
             })
             .child(
-                uniform_list("preview-folder-rows", rows.len(), move |range, _, _| {
+                uniform_list("preview-folder-rows", rows.len(), move |range, _, cx| {
                     range
                         .map(|i| {
                             let (name, is_dir) = &rows[i];
@@ -1363,7 +1363,7 @@ impl PreviewView {
                                 .gap(tk_rows.px(6.))
                                 .px(tk_rows.px(12.))
                                 .text_size(tk_rows.text_px(12.))
-                                .child(entry_icon(&tk_rows, name, *is_dir, false, false, 16.))
+                                .child(entry_icon(&tk_rows, name, *is_dir, false, false, 16., cx))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -2106,7 +2106,7 @@ fn zoom_pill(zoom: f32) -> Div {
 
 impl Render for PreviewView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let mono = crate::ui::theme::mono_stack(crate::ui::theme::MonoStack::System, cx);
         self.viewport = window.viewport_size();
         let position = dock_position(&AppState::get(cx).settings, window);
@@ -2138,7 +2138,7 @@ impl PreviewView {
     fn render_file(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.fetch_missing_rendition(cx);
         self.evict_images(window, cx);
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let settings = AppState::get(cx).settings.clone();
         let position = dock_position(&settings, window);
         let vertical = position.is_vertical() && !self.fullscreen;
@@ -2299,7 +2299,7 @@ impl PreviewView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let lt = crate::ui::layout::tokens(window, cx);
         let (axis, edge) = match position {
             DockPosition::Right => (Axis::Horizontal, HandleEdge::Leading),

@@ -41,6 +41,7 @@ pub enum SpecialFolderKind {
 
 use SpecialFolderKind as K;
 
+use crate::domain::file_icons::{symbol, Sprite};
 use crate::domain::theme::Rgba;
 
 /// `KINDS`: the names (matched case-insensitively) and badge hue per kind,
@@ -173,80 +174,38 @@ impl SpecialFolderKind {
         (self == K::Gdrive).then_some([0x43a047, 0xffb300, 0x1e88e5])
     }
 
-    /// The kind's Catppuccin artwork (`catppuccin/folder-<kind>.svg`).
-    pub fn catppuccin_id(self) -> &'static str {
+    /// The kind's name (`SpecialFolderKind`): its glyph's id in the
+    /// folder-glyph sprite, and Catppuccin's `folder-<id>` art.
+    pub fn id(self) -> &'static str {
         match self {
-            K::Src => "folder-src",
-            K::Lib => "folder-lib",
-            K::App => "folder-app",
-            K::Components => "folder-components",
-            K::Tests => "folder-tests",
-            K::Docs => "folder-docs",
-            K::Node => "folder-node",
-            K::Git => "folder-git",
-            K::Github => "folder-github",
-            K::Vscode => "folder-vscode",
-            K::Config => "folder-config",
-            K::Scripts => "folder-scripts",
-            K::Assets => "folder-assets",
-            K::Images => "folder-images",
-            K::Public => "folder-public",
-            K::Dist => "folder-dist",
-            K::Packages => "folder-packages",
-            K::Utils => "folder-utils",
-            K::Styles => "folder-styles",
-            K::Api => "folder-api",
-            K::Types => "folder-types",
-            K::Docker => "folder-docker",
-            K::Temp => "folder-temp",
-            K::Fonts => "folder-fonts",
-            K::Audio => "folder-audio",
-            K::Video => "folder-video",
-            K::Download => "folder-download",
-            K::Gdrive => "folder-gdrive",
-        }
-    }
-
-    /// The kind's glyph, a 24-unit stroked SVG from `icons/folder-glyphs/`.
-    pub fn glyph_svg(self) -> &'static str {
-        macro_rules! glyph {
-            ($name:literal) => {
-                include_str!(concat!(
-                    "../../../../../src/lib/components/icons/folder-glyphs/",
-                    $name,
-                    ".svg"
-                ))
-            };
-        }
-        match self {
-            K::Src => glyph!("src"),
-            K::Lib => glyph!("lib"),
-            K::App => glyph!("app"),
-            K::Components => glyph!("components"),
-            K::Tests => glyph!("tests"),
-            K::Docs => glyph!("docs"),
-            K::Node => glyph!("node"),
-            K::Git => glyph!("git"),
-            K::Github => glyph!("github"),
-            K::Vscode => glyph!("vscode"),
-            K::Config => glyph!("config"),
-            K::Scripts => glyph!("scripts"),
-            K::Assets => glyph!("assets"),
-            K::Images => glyph!("images"),
-            K::Public => glyph!("public"),
-            K::Dist => glyph!("dist"),
-            K::Packages => glyph!("packages"),
-            K::Utils => glyph!("utils"),
-            K::Styles => glyph!("styles"),
-            K::Api => glyph!("api"),
-            K::Types => glyph!("types"),
-            K::Docker => glyph!("docker"),
-            K::Temp => glyph!("temp"),
-            K::Fonts => glyph!("fonts"),
-            K::Audio => glyph!("audio"),
-            K::Video => glyph!("video"),
-            K::Download => glyph!("download"),
-            K::Gdrive => glyph!("gdrive"),
+            K::Src => "src",
+            K::Lib => "lib",
+            K::App => "app",
+            K::Components => "components",
+            K::Tests => "tests",
+            K::Docs => "docs",
+            K::Node => "node",
+            K::Git => "git",
+            K::Github => "github",
+            K::Vscode => "vscode",
+            K::Config => "config",
+            K::Scripts => "scripts",
+            K::Assets => "assets",
+            K::Images => "images",
+            K::Public => "public",
+            K::Dist => "dist",
+            K::Packages => "packages",
+            K::Utils => "utils",
+            K::Styles => "styles",
+            K::Api => "api",
+            K::Types => "types",
+            K::Docker => "docker",
+            K::Temp => "temp",
+            K::Fonts => "fonts",
+            K::Audio => "audio",
+            K::Video => "video",
+            K::Download => "download",
+            K::Gdrive => "gdrive",
         }
     }
 }
@@ -353,8 +312,7 @@ fn rgba_hex(c: Rgba) -> String {
 /// with the kind's glyph stroked in its ink (or its palette).
 pub fn badge_svg(kind: SpecialFolderKind, large: bool, paint: &BadgePaint) -> String {
     let b = folder_badge_box(large);
-    let inner =
-        crate::domain::file_icons::svg_parts(kind.glyph_svg()).map_or("", |(_, _, body)| body);
+    let inner = symbol(Sprite::FolderGlyphs, kind.id()).map_or("", |(_, _, body)| *body);
     let inner = crate::domain::file_icons::resolve_css_vars_with(inner, &|name| {
         let slot = ["a", "b", "c"]
             .iter()

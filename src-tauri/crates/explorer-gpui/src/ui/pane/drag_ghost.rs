@@ -81,7 +81,7 @@ impl DragGhost {
 
 impl Render for DragGhost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tk = Tokens::get(cx);
+        let tk = Tokens::in_window(window, cx);
         let placement = cx
             .try_global::<PlacementOverride>()
             .map_or(Placement::NATIVE, |o| o.0);
@@ -245,7 +245,7 @@ fn picture_box(
             ),
             None => match &p.folder {
                 Some(preview) => preview.element("drag-ghost-", viewer, tk, cx),
-                None => entry_icon(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph)
+                None => entry_icon(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph, cx)
                     .into_any_element(),
             },
         });
@@ -257,7 +257,7 @@ fn picture_box(
         None => {
             let logical = (p.glyph * tk.scale).round();
             let device = (logical * window.scale_factor()).round() as u32;
-            rasterise(&icon_art(p, tk), device, cx).map(|image| (image, false, logical))
+            rasterise(&icon_art(p, tk, cx), device, cx).map(|image| (image, false, logical))
         }
     };
     let turned = source.and_then(|(image, crop, logical)| {
@@ -322,7 +322,7 @@ fn os_image(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<DragImage> {
-    let tk = Tokens::get(cx);
+    let tk = Tokens::in_window(window, cx);
     let scale = tk.scale * window.scale_factor();
     let art = picture.and_then(|p| picture_art(p, scale, viewer, &tk, cx));
     let renderer = cx.svg_renderer();
@@ -386,7 +386,7 @@ fn picture_art(
         Some((image, side)) => (image, side, true),
         None => {
             let device = (p.glyph * scale).round().max(1.0) as u32;
-            (rasterise(&icon_art(p, tk), device, cx)?, p.glyph, false)
+            (rasterise(&icon_art(p, tk, cx), device, cx)?, p.glyph, false)
         }
     };
     let size = image.size(0);
@@ -498,9 +498,11 @@ fn side(size: TileSize, tk: &Tokens) -> f32 {
 /// `entry_icon` sets as text over the sheet; a turned copy has it in the
 /// SVG so it turns with the sheet. The other packs' labels are in their
 /// SVG already.
-fn icon_art(p: &GhostPicture, tk: &Tokens) -> Artwork {
-    let art = Artwork::for_entry(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph);
-    if p.glyph > 24.0 && tk.icon_pack == file_icons::IconPack::Material {
+fn icon_art(p: &GhostPicture, tk: &Tokens, cx: &App) -> Artwork {
+    let art = Artwork::for_entry(tk, &p.name, p.is_dir, p.is_git, p.is_symlink, p.glyph, cx);
+    // A plugin's artwork is its own: no sheet label.
+    let pack_art = matches!(art, Artwork::Entry(_));
+    if pack_art && p.glyph > 24.0 && tk.icon_pack == file_icons::IconPack::Material {
         if let Some(label) = file_icons::large_label(&p.name, p.is_dir) {
             if let Some(sheet) = label_sheet(&art, &label) {
                 return sheet;
@@ -517,7 +519,11 @@ fn label_sheet(sheet: &Artwork, label: &str) -> Option<Artwork> {
     let key = sheet.key();
     let sheet = sheet.svg()?;
     let close = sheet.rfind("</svg>")?;
-    let font = if label.chars().count() <= 3 { 12 } else { 9 };
+    let font = if label.encode_utf16().count() <= 3 {
+        12
+    } else {
+        9
+    };
     let text = format!(
         r##"<text x="24" y="34" text-anchor="middle" font-family="{}" font-weight="700" font-size="{font}" fill="#ffffff">{}</text>"##,
         crate::ui::theme::UI_FONT,

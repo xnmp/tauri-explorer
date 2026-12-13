@@ -48,6 +48,8 @@ fn folders_of(arena: &explorer_core::DirArena) -> Vec<ColumnEntry> {
         .map(|r| ColumnEntry {
             name: r.name_wire().into_owned(),
             path: r.path_wire(),
+            is_git_repo: r.is_git_repo(),
+            is_symlink: r.is_symlink(),
         })
         .collect();
     entries.sort_by(|a, b| explorer_core::collation::cmp_wire_names(&a.name, &b.name));

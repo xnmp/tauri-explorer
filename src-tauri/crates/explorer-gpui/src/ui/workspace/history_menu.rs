@@ -114,7 +114,7 @@ impl WorkspaceView {
                 .when(item.current, |d| d.bg(current_fill))
                 .hover(move |s| s.bg(hover))
                 .on_click(cx.listener(move |this, _, w, cx| this.choose_history(index, w, cx)))
-                .child(entry_icon(tk, &name, true, false, false, 14.))
+                .child(entry_icon(tk, &name, true, false, false, 14., cx))
                 .child(
                     div()
                         .flex_none()

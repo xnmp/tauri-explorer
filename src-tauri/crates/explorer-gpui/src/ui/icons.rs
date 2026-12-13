@@ -16,6 +16,7 @@ use gpui_kit::{
 
 use crate::domain::file_icons::{self, EntryArt, FolderDecoration, IconPack};
 use crate::domain::theme::Rgba;
+use crate::ui::app_state::AppState;
 use crate::ui::theme::Tokens;
 
 /// Rasterised icons by (artwork key, device pixels).
@@ -39,6 +40,8 @@ pub enum Artwork {
     /// must name everything that changes its pixels (the folder preview's
     /// layers).
     Markup { key: String, svg: String },
+    /// A plugin's file icon: its own self-contained SVG (`registerFileIcon`).
+    Plugin(String),
 }
 
 impl Artwork {
@@ -51,7 +54,15 @@ impl Artwork {
         is_git_repo: bool,
         is_symlink: bool,
         size: f32,
+        cx: &App,
     ) -> Self {
+        // A plugin's artwork for the extension wins over every pack (#1523).
+        let plugin = cx
+            .try_global::<AppState>()
+            .and_then(|state| state.plugins.registry.file_icon(name, is_dir));
+        if let Some(icon) = plugin {
+            return Artwork::Plugin(icon.svg.clone());
+        }
         Artwork::Entry(EntryArt::of(
             tokens.icon_pack,
             &tokens.t,
@@ -68,6 +79,12 @@ impl Artwork {
             Artwork::Glyph { name, color } => format!("glyph:{name}:{color}"),
             Artwork::Mono { inner, color } => format!("mono:{color}:{}", inner.key()),
             Artwork::Markup { key, .. } => format!("markup:{key}"),
+            Artwork::Plugin(svg) => {
+                use std::hash::{Hash as _, Hasher as _};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                svg.hash(&mut h);
+                format!("plugin:{:x}:{}", h.finish(), svg.len())
+            }
         }
     }
 
@@ -78,7 +95,7 @@ impl Artwork {
                 glyph_svg(name).map(|svg| svg.replace("currentColor", color))
             }
             Artwork::Mono { inner, color } => inner.svg().map(|svg| silhouette(&svg, color)),
-            Artwork::Markup { svg, .. } => Some(svg.clone()),
+            Artwork::Markup { svg, .. } | Artwork::Plugin(svg) => Some(svg.clone()),
         }
     }
 }
@@ -114,9 +131,10 @@ pub fn entry_silhouette(
     is_dir: bool,
     color: Rgba,
     size: f32,
+    cx: &App,
 ) -> impl IntoElement {
     let logical = (size * tokens.scale).round();
-    let inner = Artwork::for_entry(tokens, name, is_dir, false, false, size);
+    let inner = Artwork::for_entry(tokens, name, is_dir, false, false, size, cx);
     artwork_image(
         Artwork::Mono {
             inner: Box::new(inner),
@@ -412,7 +430,11 @@ pub fn rasterise(art: &Artwork, device_px: u32, cx: &mut App) -> Option<Arc<Rend
     image
 }
 
-/// An entry's icon at `size` design pixels (scaled by zoom).
+/// An entry's icon at `size` design pixels (scaled by zoom): a plugin's
+/// artwork for its extension, else the pack's. Each is marked as the
+/// WebView marks it (`img.plugin-file-icon`, `data-icon-theme`,
+/// `.icon-html`, `.git-repo-folder`, `.linked-folder`) so tests find it in
+/// every view.
 pub fn entry_icon(
     tokens: &Tokens,
     name: &str,
@@ -420,16 +442,39 @@ pub fn entry_icon(
     is_git_repo: bool,
     is_symlink: bool,
     size: f32,
-) -> impl IntoElement {
+    cx: &App,
+) -> AnyElement {
     let logical = (size * tokens.scale).round();
-    let art = Artwork::for_entry(tokens, name, is_dir, is_git_repo, is_symlink, size);
+    let marked = |id: String, child: AnyElement| {
+        div()
+            .id(SharedString::from(id))
+            .test_support()
+            .flex_none()
+            .size(px(logical))
+            .child(child)
+            .into_any_element()
+    };
+    let entry = match Artwork::for_entry(tokens, name, is_dir, is_git_repo, is_symlink, size, cx) {
+        Artwork::Entry(entry) => entry,
+        plugin => {
+            return marked(
+                "plugin-file-icon".into(),
+                artwork_image(plugin, logical).into_any_element(),
+            )
+        }
+    };
+    let html = entry.is_html();
+    let image = marked(
+        format!("icon-{}", entry.pack().id()),
+        artwork_image(Artwork::Entry(entry), logical).into_any_element(),
+    );
     // `MaterialFileIcon.svelte`: in Tiles a file with no artwork of its own
     // draws the label sheet with its extension in white bold (12/48 of the
     // icon for three letters or fewer, 9/48 beyond), baseline at 34/48.
     // The other packs set their labels in the SVG (`EntryArt::svg`).
     if size > 24.0 && tokens.icon_pack == IconPack::Material {
         if let Some(label) = file_icons::large_label(name, is_dir) {
-            let font = if label.chars().count() <= 3 {
+            let font = if label.encode_utf16().count() <= 3 {
                 12.0
             } else {
                 9.0
@@ -440,11 +485,7 @@ pub fn entry_icon(
                 .relative()
                 .flex_none()
                 .size(px(logical))
-                .child(pack_marked(
-                    art_pack(&art),
-                    artwork_image(art, logical),
-                    logical,
-                ))
+                .child(image)
                 .child(
                     div()
                         .absolute()
@@ -464,56 +505,15 @@ pub fn entry_icon(
                 .into_any_element();
         }
     }
-    // `.icon-html` (#821): html, htm and their upper-case spellings share
-    // the web-document glyph in every pack; tests find it in every view.
-    let html = matches!(&art, Artwork::Entry(e) if e.is_html());
-    let repository =
-        is_dir && FolderDecoration::of(is_symlink, is_git_repo) == FolderDecoration::Repository;
-    let image = pack_marked(art_pack(&art), artwork_image(art, logical), logical);
-    if html {
-        return div()
-            .id("icon-html")
-            .test_support()
-            .flex_none()
-            .size(px(logical))
-            .child(image)
-            .into_any_element();
-    }
-    if repository {
-        // `.git-repo-folder`: a repository's folder, findable by tests in
-        // every view the way the WebView specs find it.
-        div()
-            .id("git-repo-folder")
-            .test_support()
-            .flex_none()
-            .size(px(logical))
-            .child(image)
-            .into_any_element()
-    } else {
-        image.into_any_element()
-    }
-}
-
-/// An entry's icon marked with the pack that drew it (`data-icon-theme`),
-/// as tests find it in every surface that draws one.
-fn pack_marked(pack: IconPack, image: impl IntoElement, logical: f32) -> impl IntoElement {
-    div()
-        .id(match pack {
-            IconPack::Material => "icon-material",
-            IconPack::Classic => "icon-classic",
-            IconPack::Minimal => "icon-minimal",
-            IconPack::Catppuccin => "icon-catppuccin",
-        })
-        .test_support()
-        .flex_none()
-        .size(px(logical))
-        .child(image)
-}
-
-fn art_pack(art: &Artwork) -> IconPack {
-    match art {
-        Artwork::Entry(e) => e.pack(),
-        _ => IconPack::Material,
+    let mark = match (is_dir, FolderDecoration::of(is_symlink, is_git_repo)) {
+        _ if html => Some("icon-html"),
+        (true, FolderDecoration::Repository) => Some("git-repo-folder"),
+        (true, FolderDecoration::Linked) => Some("linked-folder"),
+        _ => None,
+    };
+    match mark {
+        Some(mark) => marked(mark.into(), image),
+        None => image,
     }
 }
 

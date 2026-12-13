@@ -2,7 +2,7 @@ import type { Component } from 'svelte';
 
 /** The large built-in file artwork variants, in FileIcon's precedence. */
 export type LargeFileArtKind = 'image' | 'archive' | 'lang' | 'code' | 'media' | 'executable' | 'document';
-export type LargeFileArtProps = { kind: LargeFileArtKind; label: string; fontSize: number; color?: string };
+export type LargeFileArtProps = { kind: LargeFileArtKind; label: string; fontSize: number; color?: string; sprite: string };
 
 let lazy = $state.raw<Component<LargeFileArtProps>>();
 let loading: Promise<unknown> | undefined;

@@ -12,7 +12,7 @@ export function renderIconSprite(icons, metadata = '') {
     const match = svg.match(/<svg\b([^>]*)>([\s\S]*?)<\/svg>/);
     const viewBox = match?.[1].match(/viewBox="([^"]+)"/)?.[1];
     if (!match || !viewBox) throw new Error(`Invalid icon: ${id}`);
-    const paint=['fill','stroke','stroke-width','stroke-linecap','stroke-linejoin'].map(name=>match[1].match(new RegExp(`\\b${name}="([^"]+)"`))?.[0]??'').filter(Boolean).join(' ');
+    const paint=['fill','stroke','stroke-width','stroke-linecap','stroke-linejoin','overflow'].map(name=>match[1].match(new RegExp(`\\b${name}="([^"]+)"`))?.[0]??'').filter(Boolean).join(' ');
     const body = match[2].replace(/\bid="([^"]+)"/g,`id="${id}-$1"`).replace(/url\(#([^)]*)\)/g,`url(#${id}-$1)`).replace(/\b((?:xlink:)?href)="#([^"]+)"/g,`$1="#${id}-$2"`);
     return `<symbol id="${id}" viewBox="${viewBox}"${paint?' '+paint:''}>${body}</symbol>`;
   });
@@ -34,7 +34,7 @@ export function catppuccinFolderGlyph(svg) {
   return svg.replace(CATPPUCCIN_FOLDER_OUTLINE, '');
 }
 
-/** @param {'material' | 'catppuccin' | 'folder-glyphs'} pack */
+/** @param {'material' | 'catppuccin' | 'folder-glyphs' | 'classic' | 'minimal'} pack */
 export async function buildIconSprite(pack) {
   const artworkDir = fileURLToPath(new URL(`../src/lib/components/icons/${pack}/`, import.meta.url));
   const filenames = (await readdir(artworkDir)).filter(name=>name.endsWith('.svg'));
@@ -45,7 +45,7 @@ export async function buildIconSprite(pack) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  for(const pack of /** @type {const} */ (['material','catppuccin','folder-glyphs'])) {
+  for(const pack of /** @type {const} */ (['material','catppuccin','folder-glyphs','classic','minimal'])) {
     const sprite = await buildIconSprite(pack);
     const output = fileURLToPath(new URL(`../src/lib/components/icons/${pack}-sprite.svg`, import.meta.url));
     if (process.argv.includes('--check')) {

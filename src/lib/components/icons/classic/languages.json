@@ -1,0 +1,31 @@
+{
+  "languages": {
+    "py": { "id": "python", "color": "#3776ab" },
+    "rs": { "id": "rust", "color": "#dea584" },
+    "go": { "id": "go", "color": "#00add8" },
+    "ts": { "id": "typescript", "color": "#3178c6" },
+    "tsx": { "id": "typescript", "color": "#3178c6" },
+    "js": { "id": "javascript", "color": "#f7df1e" },
+    "jsx": { "id": "javascript", "color": "#f7df1e" },
+    "java": { "id": "java", "color": "#ed8b00" },
+    "rb": { "id": "ruby", "color": "#cc342d" },
+    "cpp": { "id": "cpp", "color": "#659ad2" },
+    "c": { "id": "c", "color": "#a8b9cc" },
+    "cs": { "id": "csharp", "color": "#68217a" },
+    "swift": { "id": "swift", "color": "#f05138" },
+    "kt": { "id": "kotlin", "color": "#7f52ff" },
+    "php": { "id": "php", "color": "#777bb4" },
+    "html": { "id": "html", "color": "#e44d26" },
+    "htm": { "id": "html", "color": "#e44d26" },
+    "css": { "id": "css", "color": "#264de4" },
+    "json": { "id": "json", "color": "#f5a623" },
+    "md": { "id": "markdown", "color": "#083fa1" },
+    "sh": { "id": "shell", "color": "#4eaa25" },
+    "bash": { "id": "shell", "color": "#4eaa25" }
+  },
+  "brands": ["css", "python"],
+  "badges": {
+    "typescript": { "text": "TS", "ink": "#fff" },
+    "javascript": { "text": "JS", "ink": "#252830" }
+  }
+}

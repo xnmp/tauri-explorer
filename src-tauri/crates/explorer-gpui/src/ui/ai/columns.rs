@@ -213,12 +213,11 @@ pub fn started(cx: &mut App) {
             {
                 return;
             }
-            let pending = state(cx).pending.clone();
+            let s = state(cx);
             let mut stored = Stored::parse(&text);
-            for change in &pending {
-                stored.apply(change);
-            }
-            state(cx).stored = stored;
+            let moves = stored.replay(&s.pending, &[]);
+            rules::follow(&mut s.pending, &moves);
+            s.stored = stored;
             sync(cx);
         });
     })
@@ -549,14 +548,13 @@ fn flush(cx: &mut App) {
     }
     s.writing = true;
     let changes = std::mem::take(&mut s.pending);
+    let ours: Vec<String> = s.stored.columns.iter().map(|c| c.id.clone()).collect();
     let keys = AppState::get(cx).plugin_keys.clone();
     let work = crate::ui::mutations::tracked(
         async move {
             let text = keys.storage(PLUGIN_ID).await?;
             let mut file = Stored::parse(&text);
-            for change in &changes {
-                file.apply(change);
-            }
+            let moves = file.replay(&changes, &ours);
             keys.merge_storage(
                 PLUGIN_ID,
                 explorer_platform::config_merge::ConfigChanges {
@@ -566,14 +564,26 @@ fn flush(cx: &mut App) {
                 },
             )
             .await
+            .map(|()| moves)
         },
         cx,
     );
     cx.spawn(async move |cx| {
-        if let Err(e) = work.await {
-            log::warn!("[ai-columns] could not save: {e}");
-        }
+        let moves = work
+            .await
+            .inspect_err(|e| log::warn!("[ai-columns] could not save: {e}"))
+            .unwrap_or_default();
         cx.update(|cx| {
+            // Ours moved off an id the other shell took: its jobs and
+            // contributions follow.
+            for (from, to) in &moves {
+                forget(Some(from), None, cx);
+                state(cx).stored.rename(from, to);
+            }
+            if !moves.is_empty() {
+                rules::follow(&mut state(cx).pending, &moves);
+                sync(cx);
+            }
             state(cx).writing = false;
             if !state(cx).timer {
                 flush(cx);

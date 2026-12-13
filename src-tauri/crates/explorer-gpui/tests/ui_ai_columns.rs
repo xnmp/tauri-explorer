@@ -427,6 +427,74 @@ fn stored_columns_return_without_a_job_and_refresh_asks_again(cx: &mut TestAppCo
     assert_eq!(stored(&keys)["columns"], serde_json::json!([]));
 }
 
+/// `plugin.ai-columns.json` is shared with the WebView: a write from here
+/// keeps the other shell's columns and answers, and a column added here
+/// whose id the other shell took meanwhile moves to its own id rather than
+/// adopt that column and its answers (`column-store.ts`' rename).
+#[gpui_kit::test]
+fn the_other_shells_columns_survive_and_a_taken_id_moves(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.reply(REPLY);
+    ai.reply(REPLY);
+    let (fx, keys) = columns_fixture(cx, ai);
+    // The WebView wrote after this window read the file.
+    let theirs = serde_json::json!({
+        "version": 1,
+        "columns": [
+            {"id": "file-extension-in-caps", "label": "Extension?", "description": "File extension in CAPS?"},
+            {"id": "colour", "label": "Colour", "description": "colour"}
+        ],
+        "values": {
+            "file-extension-in-caps": {"1|t|/elsewhere/x": "THEIRS"},
+            "colour": {"1|t|/elsewhere/y": "red"}
+        }
+    });
+    keys.1
+        .lock()
+        .unwrap()
+        .insert("ai-columns".into(), theirs.as_object().unwrap().clone());
+    add_column(cx, &fx, DESCRIPTION);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    fx.settle(cx);
+
+    let moved = format!(
+        "plugin-cell-ai-columns.file-extension-in-caps-2:value-{}",
+        fx.path("report.pdf")
+    );
+    assert_eq!(fx.texts_in(cx, SharedString::from(moved)).concat(), "PDF");
+    let doc = stored(&keys);
+    let columns: Vec<(&str, &str)> = doc["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["id"].as_str().unwrap(),
+                c["description"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("file-extension-in-caps", "File extension in CAPS?"),
+            ("colour", "colour"),
+            ("file-extension-in-caps-2", "file extension in caps")
+        ]
+    );
+    assert_eq!(
+        doc["values"]["file-extension-in-caps"],
+        theirs["values"]["file-extension-in-caps"]
+    );
+    assert_eq!(doc["values"]["colour"], theirs["values"]["colour"]);
+    assert!(
+        doc["values"]["file-extension-in-caps-2"]
+            .to_string()
+            .contains("\"PDF\""),
+        "{doc}"
+    );
+}
+
 /// A failed job leaves the cells empty and says why once per column; its
 /// names are not asked again until Refresh. An unreadable reply says so.
 #[gpui_kit::test]

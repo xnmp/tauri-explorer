@@ -586,14 +586,49 @@ impl Stored {
         self.columns.iter().any(|c| c.id == column)
     }
 
+    /// Replays this window's `changes` on the file as read at write time.
+    /// A column added here whose id the other shell stored meanwhile (say
+    /// "Invoice date?" against "invoice date") takes a fresh id rather than
+    /// adopt that column and its answers; later changes follow it. Returns
+    /// the moves. `ours`: this window's column ids, never reused.
+    pub fn replay(&mut self, changes: &[Change], ours: &[String]) -> Vec<(String, String)> {
+        let mut moves = Vec::new();
+        for change in changes {
+            let mut change = change.clone();
+            follow(std::slice::from_mut(&mut change), &moves);
+            if let Change::Add(column) = &mut change {
+                if self.has(&column.id) {
+                    let taken = self.columns.iter().map(|c| c.id.as_str());
+                    let id = column_key(
+                        &column.description,
+                        taken.chain(ours.iter().map(String::as_str)),
+                    );
+                    moves.push((std::mem::replace(&mut column.id, id.clone()), id));
+                }
+            }
+            self.apply(&change);
+        }
+        moves
+    }
+
+    /// Moves a column and its answers to the id `to`.
+    pub fn rename(&mut self, from: &str, to: &str) {
+        if let Some(column) = self.columns.iter_mut().find(|c| c.id == from) {
+            column.id = to.to_string();
+        }
+        if let Some(values) = self.values.remove(from) {
+            self.values.insert(to.to_string(), values);
+        }
+    }
+
     /// Applies one change. The store applies each change to its copy at
     /// once and again to the file as read at write time, so another
     /// writer's columns survive.
     pub fn apply(&mut self, change: &Change) {
         match change {
             Change::Add(column) => {
-                // The other shell stored the same id meanwhile: its column
-                // (the same description, by the key's construction) stays.
+                // A stored id is never taken over: [`Stored::replay`] gives
+                // a column the other shell stored meanwhile a fresh id.
                 if !self.has(&column.id) {
                     self.columns.push(column.clone());
                 }
@@ -628,6 +663,25 @@ pub enum Change {
     /// A refresh: forget a column's values for one folder's entries.
     DropFolder(String, String),
     Values(String, Vec<(String, String)>),
+}
+
+impl Change {
+    fn column_mut(&mut self) -> &mut String {
+        match self {
+            Change::Add(column) => &mut column.id,
+            Change::Remove(id) | Change::DropFolder(id, _) | Change::Values(id, _) => id,
+        }
+    }
+}
+
+/// `changes` queued before columns moved to fresh ids now name them.
+pub fn follow(changes: &mut [Change], moves: &[(String, String)]) {
+    for change in changes {
+        let id = change.column_mut();
+        if let Some((_, to)) = moves.iter().find(|(from, _)| from == id) {
+            *id = to.clone();
+        }
+    }
 }
 
 /// The [`directory_key`] of `path`'s folder (`directoryKey(parentDir(path))`):

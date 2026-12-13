@@ -34,11 +34,11 @@ Caveats: the file:line references drift, because another agent is editing the sh
 
 | Source | Items | N/A-WEBVIEW | N/A-INFRA | DUP | SHARED-BACKEND | RULE: tested | RULE: untested | RULE: VIOLATED | RULE: not ported | RULE: unclear |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Lessons (`docs/lessons/`) | 426 | 79 | 89 | 3 | 34 | 153 | 27 | 0 | 34 | 7 |
-| Archive (`lessons_learnt.md`) | 222 | 57 | 19 | 3 | 8 | 105 | 24 | 0 | 6 | 0 |
-| Fix commits on `dev` | 884 | 262 | 148 | 48 | 44 | 254 | 67 | 0 | 58 | 3 |
-| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 34 | 8 | 0 | 9 | 0 |
-| **Total** | 1722 | 417 | 369 | 57 | 90 | 546 | 126 | 0 | 107 | 10 |
+| Lessons (`docs/lessons/`) | 426 | 81 | 89 | 3 | 36 | 164 | 12 | 0 | 34 | 7 |
+| Archive (`lessons_learnt.md`) | 222 | 57 | 19 | 3 | 9 | 115 | 13 | 0 | 6 | 0 |
+| Fix commits on `dev` | 884 | 263 | 148 | 48 | 50 | 278 | 36 | 0 | 58 | 3 |
+| Path-scoped CLAUDE.md rules | 190 | 19 | 113 | 3 | 4 | 38 | 4 | 0 | 9 | 0 |
+| **Total** | 1722 | 420 | 369 | 57 | 99 | 595 | 65 | 0 | 107 | 10 |
 
 Batch GG2 (2026-12-10: git graph network operations with Cancel, pull, remote branch delete, GitHub PR badges/dropdown/mutations, resolved author avatars with Gravatar consent, shared status scans, cache watch leases) moved 11 rows to HONOURED-TESTED: `L:1082-pr-action-verification`, `L:505-git-graph-tab-cache-capacity`, `L:514-git-avatar-image-validation`, `f6691c7bf`, `3f6b61ed4`, R:gg-04, R:gg-08, R:gg-09, R:gg-10 and R:gg-12 from FEATURE-NOT-PORTED, and A:203 from VIOLATED (the last VIOLATED row). Counts recomputed from the TSV.
 

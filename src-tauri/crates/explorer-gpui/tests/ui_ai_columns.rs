@@ -465,6 +465,30 @@ fn a_failed_job_reports_once_and_leaves_the_cells_empty(cx: &mut TestAppContext)
     );
 }
 
+/// A saved AI connection may answer where the old one failed: the failed
+/// folder is asked again without a Refresh (`ctx.text.subscribe`).
+#[gpui_kit::test]
+fn a_changed_connection_asks_failed_folders_again(cx: &mut TestAppContext) {
+    let ai = Scripted::available();
+    ai.fail("unavailable", "Claude Code is not installed");
+    ai.reply(REPLY);
+    let (fx, _) = columns_fixture(cx, ai);
+    add_column(cx, &fx, DESCRIPTION);
+    assert_eq!(cell(cx, &fx, "report.pdf").as_deref(), Some(""));
+    let vcx = &mut gpui_kit::VisualTestContext::from_window(fx.handle, cx);
+    vcx.simulate_resize(gpui_kit::size(px(1400.), px(3000.)));
+    fx.keys(cx, "ctrl-,");
+    cx.simulate_input(fx.handle, "LLM");
+    fx.settle(cx);
+    fx.with_window(cx, |w, cx| w.click("lm-save", cx));
+    fx.settle(cx);
+    assert_eq!(fx.ai.lock().saves.len(), 1, "the connection was saved");
+    fx.with_window(cx, |w, cx| w.click("settings-close", cx));
+    fx.settle(cx);
+    assert_eq!(fx.ai.ran().len(), 2, "the failed folder is asked again");
+    expect_filled(cx, &fx);
+}
+
 /// Without a folder-agent connection, Add AI column… opens Settings, where
 /// the Language models section lives, and no dialog or job.
 #[gpui_kit::test]

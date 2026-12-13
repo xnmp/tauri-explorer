@@ -227,15 +227,17 @@ pub fn started(cx: &mut App) {
 
 /// The plugin was switched off: its jobs stop; written state stays.
 pub fn stopped(cx: &mut App) {
-    let jobs: Vec<Job> = state(cx)
-        .folders
-        .drain()
-        .filter_map(|(_, f)| f.job)
-        .collect();
-    state(cx).reported.clear();
+    forget(None, None, cx);
     state(cx).registered.clear();
-    cancel(jobs, cx);
     flush(cx);
+}
+
+/// The AI connection changed: it may answer where the old one failed
+/// (`ctx.text.subscribe`), so every folder is asked again and may report
+/// again; cached answers stay.
+pub fn connection_changed(cx: &mut App) {
+    forget(None, None, cx);
+    cx.refresh_windows();
 }
 
 fn cancel(jobs: Vec<Job>, cx: &mut App) {
@@ -245,21 +247,26 @@ fn cancel(jobs: Vec<Job>, cx: &mut App) {
     }
 }
 
-/// The jobs of `column` (of one folder when `folder` is set), forgotten:
-/// their paths are asked again when their rows show.
-fn forget(column: &str, folder: Option<&str>, cx: &mut App) {
+/// The jobs of `column` (all when `None`; of one folder when `folder` is
+/// set) and its reported error, forgotten: their paths are asked again
+/// when their rows show.
+fn forget(column: Option<&str>, folder: Option<&str>, cx: &mut App) {
     let s = state(cx);
-    let keys: Vec<(String, String)> = s
-        .folders
-        .keys()
-        .filter(|(c, f)| c == column && folder.is_none_or(|want| *f == directory_key(want)))
-        .cloned()
-        .collect();
-    let jobs: Vec<Job> = keys
-        .iter()
-        .filter_map(|k| s.folders.remove(k).and_then(|f| f.job))
-        .collect();
-    s.reported.remove(column);
+    let mut jobs = Vec::new();
+    s.folders.retain(|(c, f), folder_jobs| {
+        let hit = column.is_none_or(|want| c == want)
+            && folder.is_none_or(|want| *f == directory_key(want));
+        if hit {
+            jobs.extend(folder_jobs.job.take());
+        }
+        !hit
+    });
+    match column {
+        Some(column) => {
+            s.reported.remove(column);
+        }
+        None => s.reported.clear(),
+    }
     cancel(jobs, cx);
 }
 
@@ -321,7 +328,7 @@ fn remove(id: &str, cx: &mut App) {
     if !state(cx).stored.has(id) {
         return;
     }
-    forget(id, None, cx);
+    forget(Some(id), None, cx);
     queue(Change::Remove(id.to_string()), cx);
     sync(cx);
 }
@@ -345,7 +352,7 @@ fn refresh(folder: &str, window: &mut Window, cx: &mut App) {
         .map(|c| c.id.clone())
         .collect();
     for id in ids {
-        forget(&id, Some(folder), cx);
+        forget(Some(&id), Some(folder), cx);
         queue(Change::DropFolder(id, folder.to_string()), cx);
     }
     cx.refresh_windows();

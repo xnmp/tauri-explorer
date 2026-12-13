@@ -589,6 +589,29 @@ pub fn vertical_content_floor(height: f32) -> f32 {
     96f32.min(0.4 * height)
 }
 
+/// A face's ascent and descent per em, both positive.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EmMetrics {
+    pub ascent: f32,
+    pub descent: f32,
+}
+
+/// The height of a line whose strut is in `strut`'s face and whose text is
+/// in `text`'s, both `size` px with a `line_height` factor (CSS 2.1 §10.8):
+/// each inline box is the line height centred on its face's ascent plus
+/// descent, the boxes share a baseline, and the line box spans both. A
+/// Markdown code block is such a line: the UA's `pre { font-family:
+/// monospace }` sets the strut, its `code` draws in the code stack
+/// (`PreviewTextDocument.svelte`), so a pair of faces whose ascent and
+/// descent split differently make every line taller than `line_height`.
+pub fn mixed_line_box(size: f32, line_height: f32, strut: EmMetrics, text: EmMetrics) -> f32 {
+    let line = size * line_height;
+    let half_leading = |m: EmMetrics| (line - (m.ascent + m.descent) * size) / 2.0;
+    let above = |m: EmMetrics| m.ascent * size + half_leading(m);
+    let below = |m: EmMetrics| m.descent * size + half_leading(m);
+    above(strut).max(above(text)) + below(strut).max(below(text))
+}
+
 /// What the preview does with a document's link (`markdown.ts` `safeUrl`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkTarget {
@@ -742,6 +765,31 @@ fn percent_decode(bytes: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PIX-2(f), preview-markdown of parity run 2026-12-13-143452: the
+    /// WebView's code block lines step ~32.2px at 140% (block 170px tall:
+    /// 2px border, 2 x 14px padding, a 11.2px bar, 4 lines), not the 27.7px
+    /// of a plain 1.65 line. Its `pre` strut is fontconfig's `monospace`
+    /// (Nimbus Mono PS: hhea 0.603 / 0.397) under Cascadia Code text
+    /// (0.928 / 0.234), whose baselines split the leading differently.
+    #[test]
+    fn a_code_line_spans_the_strut_and_the_code_face() {
+        let nimbus = EmMetrics {
+            ascent: 0.603,
+            descent: 0.397,
+        };
+        let cascadia = EmMetrics {
+            ascent: 0.927_734,
+            descent: 0.234_375,
+        };
+        let pitch = mixed_line_box(16.8, 1.65, nimbus, cascadia);
+        assert!((pitch - 32.2).abs() <= 0.5, "{pitch}");
+        // Either order, and one face alone is the plain line height.
+        assert_eq!(pitch, mixed_line_box(16.8, 1.65, cascadia, nimbus));
+        assert!((mixed_line_box(12.0, 1.65, cascadia, cascadia) - 19.8).abs() < 1e-4);
+        // Edge: no size, no line.
+        assert_eq!(mixed_line_box(0.0, 1.65, nimbus, cascadia), 0.0);
+    }
 
     #[test]
     fn rendition_edges_take_the_smallest_covering_bucket() {

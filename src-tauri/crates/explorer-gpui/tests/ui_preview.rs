@@ -741,9 +741,10 @@ fn markdown_headings_and_code_blocks_draw_like_the_webview(cx: &mut TestAppConte
         );
     }
     assert_eq!(lines[0].top() + lines[0].size.height, lines[1].top());
-    // 2 lines x 19.8 + 20px padding + 2px border: the long line did not wrap.
+    // 2 lines x 19.8 + 20px padding + 2px border + the 8px bar: the long
+    // line did not wrap.
     assert!(
-        (f32::from(code.size.height) - (2. * 12. * 1.65 + 22.)).abs() <= 1.,
+        (f32::from(code.size.height) - (2. * 12. * 1.65 + 22. + 8.)).abs() <= 1.,
         "no wrapping: {code:?}"
     );
     let drawn = with_window(cx, &fx, |w, _| {
@@ -869,6 +870,178 @@ fn markdown_tables_quotes_and_task_lists_draw_like_the_webview(cx: &mut TestAppC
     });
     assert!(surface.nodes.len() >= 6, "{:?}", surface.nodes);
     layout::assert_clean(&surface, "markdown preview");
+}
+
+/// PIX-2(f), `preview-markdown` of parity run 2026-12-13-143452, as
+/// `PreviewTextDocument.svelte` draws `notes.md`: inline code in a list
+/// item is a 1em chip with `padding: 1px 4px; border-radius: 3px` (GPUI drew
+/// a square, unpadded highlight); a blockquote sits `margin: 8px 0` after
+/// the list and keeps its paragraph's 6px bottom margin inside its
+/// `2px` padding (GPUI's quote started 2px early and ended 6px early); a
+/// code block wider than the pane grows the 8px horizontal bar under its
+/// padding (`overflow-x: auto`), a fitting one none.
+#[gpui_kit::test]
+fn markdown_code_chips_quotes_and_code_bars_follow_the_webview(cx: &mut TestAppContext) {
+    use common::paint::{painted_quads, same, top_paint, Paint};
+    use gpui_kit::{font, SharedString, TextRun};
+    let f32_bounds_of = |b: Bounds<gpui_kit::ScaledPixels>, scale: f32| {
+        Bounds::new(
+            point(b.origin.x.0 / scale, b.origin.y.0 / scale),
+            size(b.size.width.0 / scale, b.size.height.0 / scale),
+        )
+    };
+    let fx = fixture(cx);
+    let long = format!("let s = \"{}\";", "x".repeat(400));
+    let source = format!(
+        "- [x] Done\n- Inline `code` and a [link](https://example.com)\n\n\
+         > A quote.\n\n```rust\nfn main() {{}}\n{long}\n```\n\n```\nshort\n```\n"
+    );
+    fs::write(fx.root.join("zz-chip.md"), &source).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    select(cx, &fx, "zz-ch");
+    settle(cx, &fx);
+    let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
+    let item = with_window(cx, &fx, |w, _| w.find(("md-task-item", 1usize)).bounds());
+
+    // The chip: the code fill inside the item, 3px corners, `code` set at
+    // the 12px body size with 4px each side.
+    let code_w = with_window(cx, &fx, |w, cx| {
+        let family = explorer_gpui::ui::theme::preview_code_font(cx);
+        let run = TextRun {
+            len: 4,
+            font: font(family),
+            color: gpui_kit::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        f32::from(
+            w.text_system()
+                .shape_line(SharedString::from("code"), px(12.), &[run], None)
+                .width,
+        )
+    });
+    let (quads, scale) = painted_quads(cx, fx.handle);
+    let fill = explorer_gpui::ui::theme::hsla(t.hover);
+    let chip = quads
+        .iter()
+        .filter(|q| q.background.as_solid().is_some_and(|c| same(c, fill)))
+        .map(|q| f32_bounds_of(q.bounds, scale))
+        .find(|b| item.contains(&point(px(b.left() + 1.), px(b.top() + 1.))))
+        .unwrap_or_else(|| panic!("a code chip inside {item:?}"));
+    // Rounded by 3px: a corner's outermost pixel shows what is under the
+    // chip, half a pixel in from the corner along both edges it is filled.
+    let on = |x: f32, y: f32| match top_paint(&quads, scale, point(x, y)) {
+        Some(Paint::Solid(c)) => same(c, fill),
+        _ => false,
+    };
+    let (l, t0, r, b) = (chip.left(), chip.top(), chip.right(), chip.bottom());
+    assert!(on(l + 6., t0 + 6.), "the chip is filled: {chip:?}");
+    for (x, y) in [
+        (l + 0.3, t0 + 0.3),
+        (r - 0.3, t0 + 0.3),
+        (l + 0.3, b - 0.3),
+        (r - 0.3, b - 0.3),
+    ] {
+        assert!(!on(x, y), "a 3px corner at ({x}, {y}): {chip:?}");
+    }
+    assert!(
+        on(l + 3., t0 + 0.5) && on(l + 0.5, t0 + 3.),
+        "3px, not more: {chip:?}"
+    );
+    let chip_w = chip.size.width;
+    assert!(
+        // The test text system lays a run out to whole pixels.
+        (chip_w - (code_w + 8.)).abs() <= 1.,
+        "`code` at 1em plus 4px each side: {chip_w} for {code_w}"
+    );
+
+    // The quote: 8px after the item's line, 2px padding, text, then 6px +
+    // 2px before the 8px gap to the code block.
+    let texts = with_window(cx, &fx, |w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible())
+            .map(|t| (t.text().to_string(), t.bounds()))
+            .collect::<Vec<_>>()
+    });
+    let quote = texts
+        .iter()
+        .find(|(t, _)| t.contains("A quote"))
+        .map(|(_, b)| *b)
+        .expect("quote drawn");
+    let line = 12. * 1.65;
+    let before = f32::from(quote.top() - item.top());
+    assert!(
+        (before - (line + 8. + 2.)).abs() <= 0.5,
+        "the quote's text {before}px under the item's"
+    );
+    let offset = source.find("```rust").unwrap();
+    let code = with_window(cx, &fx, |w, _| w.find(("md-code", offset)).bounds());
+    let after = f32::from(code.top() - quote.bottom());
+    assert!(
+        (after - (6. + 2. + 8.)).abs() <= 0.5,
+        "the code block {after}px under the quote's text"
+    );
+
+    // The overflowing block: 2 lines, 20px padding, 2px border and the 8px
+    // bar; the fitting one has no bar.
+    assert!(
+        (f32::from(code.size.height) - (2. * line + 22. + 8.)).abs() <= 1.,
+        "a bar under the long line: {code:?}"
+    );
+    let short = source.rfind("```\nshort").unwrap();
+    let short = with_window(cx, &fx, |w, _| w.find(("md-code", short)).bounds());
+    assert!(
+        (f32::from(short.size.height) - (line + 22.)).abs() <= 1.,
+        "no bar under a fitting block: {short:?}"
+    );
+    let strip = with_window(cx, &fx, |w, _| {
+        w.within(gpui_kit::ElementId::from(("md-code", offset)))
+            .try_find("scrollbar-strip")
+            .map(|e| e.bounds())
+    })
+    .expect("the long block shows its bar");
+    assert!(
+        (strip.bottom() - code.bottom()).abs() <= px(1.5) && strip.left() >= code.left(),
+        "the bar runs along the block's bottom: {strip:?} in {code:?}"
+    );
+
+    // Layout invariants: the blocks stack inside the document.
+    use common::layout::{self, Axis, Rect, Role};
+    let doc = bounds(cx, &fx, "preview-document");
+    let surface = with_window(cx, &fx, |w, _| {
+        layout::collect(
+            w,
+            "markdown blocks",
+            &["preview-document"],
+            Rect::of(doc),
+            Axis::Y,
+            |id| {
+                let block = |p: &str| {
+                    id.strip_prefix(p)
+                        .is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
+                };
+                if id == "md-code-body" {
+                    Some(Role::Clip)
+                } else {
+                    (block("md-code-") || block("md-task-item-")).then_some(Role::Item)
+                }
+            },
+        )
+    });
+    assert!(surface.nodes.len() >= 4, "{:?}", surface.nodes);
+    // A code line runs on inside its sideways scroller, which clips it.
+    let mut surface = surface;
+    let nodes = surface.nodes.clone();
+    surface.texts.retain(|t| {
+        t.owner
+            .is_none_or(|o| !layout::is_sideways_scroller(&nodes[o].id))
+    });
+    layout::assert_clean(&surface, "markdown blocks");
 }
 
 /// PIX-1213 (c), `preview-markdown` of parity run 2026-12-13: paragraphs are

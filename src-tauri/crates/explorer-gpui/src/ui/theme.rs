@@ -189,6 +189,24 @@ pub fn css_monospace(cx: &App) -> SharedString {
         .unwrap_or_else(|| mono_font(cx))
 }
 
+/// The preview's code face (TEXT-O3): `PreviewTextDocument.svelte`'s
+/// `"Cascadia Code", "Fira Code", "Consolas", monospace` for `.preview-text`
+/// and Markdown `code`, so the first of them installed, else CSS's
+/// `monospace` ([`css_monospace`]). Resolved once per process.
+pub fn preview_code_font(cx: &App) -> SharedString {
+    static FAMILY: std::sync::OnceLock<Option<SharedString>> = std::sync::OnceLock::new();
+    FAMILY
+        .get_or_init(|| {
+            let names = cx.text_system().all_font_names();
+            ["Cascadia Code", "Fira Code", "Consolas"]
+                .into_iter()
+                .find(|family| names.iter().any(|n| n == family))
+                .map(SharedString::from)
+        })
+        .clone()
+        .unwrap_or_else(|| css_monospace(cx))
+}
+
 #[cfg(target_os = "linux")]
 fn platform_monospace() -> Option<String> {
     // Runtime detection: a system without fontconfig's tools keeps the

@@ -716,6 +716,26 @@ fn a_space_armed_on_a_blurred_button_presses_nothing(cx: &mut TestAppContext) {
 
 /// "short scrollport keeps four reachable slots" (DV-PR1-1): a List pane
 /// under four slots tall keeps its 4-row columns and scrolls down to them:
+/// PIX-2(l): `use-list-columns` sizes the flow from the scroller's
+/// `contentRect`, its padding box less the 6px padding and the 8px
+/// horizontal bar `overflow-x: scroll` always shows (`::-webkit-scrollbar
+/// { height: 8px }`): rows = floor((height - 12 - 8) / 30). The shell
+/// counted the bar's 8px as room, so in 8 of every 30px of pane height a
+/// column held one row more than the WebView's (peek-list: portrait.png
+/// ended column 1).
+#[gpui_kit::test]
+fn a_list_column_leaves_the_horizontal_bar_its_8px(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 100, (1100., 700.), |_| {});
+    run(cx, &fx, CommandId::ViewList);
+    for height in 600..630 {
+        cx.simulate_window_resize(fx.handle, size(px(1100.), px(height as f32)));
+        settle(cx, &fx);
+        let pane = f32::from(list_box(cx, &fx).size.height);
+        let want = (((pane - 12. - 8.) / 30.).floor() as usize).max(4);
+        assert_eq!(flow_rows(cx, &fx), want, "a {pane}px pane");
+    }
+}
+
 /// the arrows reveal the fourth row inside the pane, a vertical wheel
 /// scrolls the rows down (not the columns sideways), and a taller window
 /// flows at the new height with no vertical offset.

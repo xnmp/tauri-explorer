@@ -3466,22 +3466,25 @@ impl PaneView {
         crate::domain::tile_grid::columns(self.design_viewport().0, &self.state.tile_layout)
     }
 
-    /// Rows per List column, from the flow's height in design pixels. The
-    /// horizontal bar needs no rows of its own: the flow's 6px padding and
-    /// the entry's 2px inset below the last row are its 8px strip
-    /// (`tests/ui_layout_invariants.rs` holds rows clear of it).
+    /// The column flow's content height in design pixels: the scroller's
+    /// `contentRect` (`use-list-columns`), less its 6px padding and the 8px
+    /// horizontal bar `overflow-x: scroll` always takes (PIX-2(l)).
+    fn flow_height(&self) -> f32 {
+        self.design_viewport().1 - 2.0 * crate::domain::list_flow::PADDING_Y - self.gutter
+    }
+
+    /// Rows per List column, from the flow's content height.
     fn flow_rows(&self) -> usize {
-        use crate::domain::list_flow::{rows_for_height, PADDING_Y};
-        let height = self.design_viewport().1;
-        rows_for_height(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
+        crate::domain::list_flow::rows_for_height(
+            self.flow_height(),
+            self.state.row_metrics.list_slot,
+        )
     }
 
     /// Whether the column flow is shorter than its 4-row floor, so it also
     /// scrolls vertically (DV-PR1-1, `.list-scroller.short`).
     fn flow_short(&self) -> bool {
-        use crate::domain::list_flow::{is_short, PADDING_Y};
-        let height = self.design_viewport().1;
-        is_short(height - 2.0 * PADDING_Y, self.state.row_metrics.list_slot)
+        crate::domain::list_flow::is_short(self.flow_height(), self.state.row_metrics.list_slot)
     }
 
     /// Scrolls the column flow to show slot (`col`, `row`): sideways to its

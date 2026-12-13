@@ -708,7 +708,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_open_picker_window_keeps_the_idle_service_from_exiting() {
-        const IDLE: Duration = Duration::from_millis(20);
+        // Long enough that the first idle timer, armed when the service starts,
+        // cannot fire before `open_file` takes its holds on a loaded CI runner.
+        const IDLE: Duration = Duration::from_millis(250);
         let host = FakeHost::new(PickerOutcome::cancelled());
         let (backend, _started) = started_backend(host.clone(), IDLE);
         backend
@@ -722,7 +724,7 @@ mod tests {
             .await;
 
         // Answered, but its window is still closing.
-        tokio::time::sleep(IDLE * 10).await;
+        tokio::time::sleep(IDLE * 4).await;
         assert_eq!(host.exits(), 0);
 
         let exited = host.exited.notified();
@@ -730,7 +732,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(10), exited)
             .await
             .expect("the idle service exits once its last window is gone");
-        tokio::time::sleep(IDLE * 5).await;
+        tokio::time::sleep(IDLE * 2).await;
         assert_eq!(host.exits(), 1, "exit is requested once");
     }
 }

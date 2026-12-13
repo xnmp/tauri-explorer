@@ -13,6 +13,7 @@ use futures::StreamExt as _;
 use gpui_kit::*;
 
 use super::{PaneView, RowTexts};
+use crate::domain::file_icons::FolderDecoration;
 use crate::domain::folder_preview;
 use crate::domain::lazy_cache::Lookup;
 use crate::domain::row_thumbnails::{self, ROW_THUMBNAIL_TILE};
@@ -313,15 +314,18 @@ impl PaneView {
             _ => return None,
         };
         let side = layout.icon();
-        // A repository folder takes the Git badge colour, as its icon does.
-        let base = if texts.is_git {
-            tk.t.git_badge
-        } else {
-            tk.t.folder
+        // A repository folder takes the Git badge colour, as its icon does,
+        // and both keep their emblem; a link's wins.
+        let decoration = FolderDecoration::of(texts.is_symlink, texts.is_git);
+        let (base, knockout) = match decoration {
+            FolderDecoration::Repository => (tk.t.git_badge, tk.t.git_badge_glyph),
+            _ => (tk.t.folder, tk.t.background),
         };
         Some(FolderPreview {
             path: texts.path.clone(),
             side,
+            decoration,
+            knockout: rgb_hex(knockout),
             front: rgb_hex(base),
             back: rgb_hex(base.mix(Rgba(0, 0, 0, 255), folder_preview::BACK_SHADE)),
             photos: folder_preview::photo_boxes(side, images.len())
@@ -338,6 +342,8 @@ impl PaneView {
 pub(crate) struct FolderPreview {
     path: String,
     side: f32,
+    decoration: FolderDecoration,
+    knockout: String,
     front: String,
     back: String,
     photos: Vec<(usize, folder_preview::PhotoBox, ThumbKey)>,
@@ -355,7 +361,7 @@ impl FolderPreview {
     ) -> AnyElement {
         let (side, path) = (self.side, &self.path);
         let logical = (side * tk.scale).round();
-        let layer = |name: &str, svg: String, fill: &str| {
+        let layer = |name: &str, svg: String, key: String| {
             div()
                 .id(SharedString::from(format!("{prefix}folder-{name}-{path}")))
                 .test_support()
@@ -365,11 +371,18 @@ impl FolderPreview {
                 .size(tk.px(side))
                 .child(artwork_image(
                     Artwork::Markup {
-                        key: format!("folder-preview-{name}:{fill}"),
+                        key: format!("folder-preview-{name}:{key}"),
                         svg,
                     },
                     logical,
                 ))
+        };
+        // `.git-repo-folder` / `.linked-folder` on the preview, findable
+        // by tests as the plain icon's is.
+        let emblem = match self.decoration {
+            FolderDecoration::None => None,
+            FolderDecoration::Linked => Some("linked-folder"),
+            FolderDecoration::Repository => Some("git-repo-folder"),
         };
         let photos: Vec<AnyElement> = self
             .photos
@@ -409,14 +422,25 @@ impl FolderPreview {
             .child(layer(
                 "back",
                 folder_preview::back_layer_svg(&self.back),
-                &self.back,
+                self.back.clone(),
             ))
             .children(photos)
-            .child(layer(
-                "front",
-                folder_preview::front_layer_svg(&self.front),
-                &self.front,
-            ))
+            .child(
+                layer(
+                    "front",
+                    folder_preview::front_layer_svg(&self.front, self.decoration, &self.knockout),
+                    format!("{}:{:?}:{}", self.front, self.decoration, self.knockout),
+                )
+                .children(emblem.map(|id| {
+                    div()
+                        .id(id)
+                        .test_support()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                })),
+            )
             .into_any_element()
     }
 }

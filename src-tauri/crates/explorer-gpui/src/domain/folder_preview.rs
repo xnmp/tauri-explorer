@@ -4,6 +4,7 @@
 //! (`explorer_platform::thumbnails::get_folder_preview`); this module holds
 //! the glyph's two layers and where the photos sit. Pure.
 
+use crate::domain::file_icons::{emblem_svg, FolderDecoration, RepositoryGlyph};
 use crate::domain::thumbnails::ThumbKey;
 
 /// The folder glyph behind the photos: its tab and body, the same
@@ -16,10 +17,14 @@ pub fn back_layer_svg(fill: &str) -> String {
 }
 
 /// The front flap over the photos' lower edge, with its light lip, so they
-/// read as inside the folder's pocket.
-pub fn front_layer_svg(fill: &str) -> String {
+/// read as inside the folder's pocket, and the folder's emblem
+/// (`FolderDecoration surface="thumbnail"`): a link's arrow over the
+/// photos, or a repository's branch glyph on its side across the flap,
+/// knocked out in `knockout`.
+pub fn front_layer_svg(fill: &str, decoration: FolderDecoration, knockout: &str) -> String {
+    let emblem = emblem_svg(decoration, true, RepositoryGlyph::thumbnail(), knockout);
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z" fill="{fill}"/><path d="M2 37.5H46V39H2V37.5Z" fill="#fff" fill-opacity="0.35"/></svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none"><path d="M2 37.5H46V41.25C46 43.3 44.66 45 43 45H5C3.34 45 2 43.3 2 41.25V37.5Z" fill="{fill}"/><path d="M2 37.5H46V39H2V37.5Z" fill="#fff" fill-opacity="0.35"/>{emblem}</svg>"##
     )
 }
 
@@ -124,7 +129,10 @@ mod tests {
 
     #[test]
     fn the_layers_share_the_large_folder_icons_frame() {
-        for svg in [back_layer_svg("#e8a800"), front_layer_svg("#e8a800")] {
+        for svg in [
+            back_layer_svg("#e8a800"),
+            front_layer_svg("#e8a800", FolderDecoration::None, "#fff"),
+        ] {
             assert!(svg.contains(r#"viewBox="0 0 48 48""#));
             assert!(svg.contains("#e8a800"));
         }

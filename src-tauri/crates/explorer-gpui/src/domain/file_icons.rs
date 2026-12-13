@@ -325,6 +325,9 @@ pub struct RepositoryGlyph {
     pub stroke: f32,
     /// Node disc radius in viewBox units.
     pub dot: f32,
+    /// Turned a quarter anticlockwise (`rotate(-90)`), lying along the
+    /// folder preview's front flap.
+    pub turned: bool,
 }
 
 impl RepositoryGlyph {
@@ -337,6 +340,7 @@ impl RepositoryGlyph {
                 unit: 1.05,
                 stroke: 3.0,
                 dot: 1.8,
+                turned: false,
             }
         } else {
             RepositoryGlyph {
@@ -345,7 +349,22 @@ impl RepositoryGlyph {
                 unit: 0.37,
                 stroke: 1.05,
                 dot: 0.72,
+                turned: false,
             }
+        }
+    }
+
+    /// The glyph on a folder preview's front flap
+    /// (`repositoryEmblem('thumbnail', …)`): small, on its side, centred
+    /// across the flap below the photos.
+    pub fn thumbnail() -> Self {
+        RepositoryGlyph {
+            cx: 24.0,
+            cy: 41.6,
+            unit: 0.33,
+            stroke: 1.15,
+            dot: 0.72,
+            turned: true,
         }
     }
 
@@ -353,6 +372,7 @@ impl RepositoryGlyph {
     /// units; their union bounds the glyph's painted extent.
     pub fn nodes(&self) -> [(f32, f32, f32); 3] {
         REPOSITORY_GLYPH_NODES
+            .map(|(x, y)| if self.turned { (y, -x) } else { (x, y) })
             .map(|(x, y)| (self.cx + x * self.unit, self.cy + y * self.unit, self.dot))
     }
 }
@@ -390,33 +410,53 @@ pub fn folder_svg(
     if let Some(badge) = badge {
         svg.push_str(badge);
     }
+    svg.push_str(&emblem_svg(
+        decoration,
+        large,
+        RepositoryGlyph::of(large),
+        knockout,
+    ));
+    svg.push_str("</svg>");
+    svg
+}
+
+/// A folder's emblem (`FolderDecoration.svelte`) as SVG elements in its
+/// 48-unit (`large`) or 18-unit box: a linked folder's white arrow, or a
+/// repository's branch glyph at `glyph`, knocked out in `knockout`.
+pub fn emblem_svg(
+    decoration: FolderDecoration,
+    large: bool,
+    glyph: RepositoryGlyph,
+    knockout: &str,
+) -> String {
     match decoration {
-        FolderDecoration::None => {}
-        FolderDecoration::Linked => svg.push_str(if large {
+        FolderDecoration::None => String::new(),
+        FolderDecoration::Linked => if large {
             r##"<path d="M18 34L30 22M30 22H21M30 22V31" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>"##
         } else {
             r##"<path d="M7 12L11 8M11 8H8M11 8V11" stroke="#fff" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>"##
-        }),
+        }
+        .to_string(),
         FolderDecoration::Repository => {
-            let g = RepositoryGlyph::of(large);
+            let g = glyph;
             let r = g.dot / g.unit;
-            svg.push_str(&format!(
-                r#"<g class="git-repo-emblem" transform="translate({cx} {cy}) scale({unit})" stroke="{knockout}" stroke-width="{sw}" fill="none"><path d="M-4 -6V6M4 -3C4 1.5-4 0-4 2.5"/>"#,
+            let mut svg = format!(
+                r#"<g class="git-repo-emblem" transform="translate({cx} {cy}) scale({unit}){turn}" stroke="{knockout}" stroke-width="{sw}" fill="none"><path d="M-4 -6V6M4 -3C4 1.5-4 0-4 2.5"/>"#,
                 cx = g.cx,
                 cy = g.cy,
                 unit = g.unit,
+                turn = if g.turned { " rotate(-90)" } else { "" },
                 sw = g.stroke / g.unit,
-            ));
+            );
             for (x, y) in REPOSITORY_GLYPH_NODES {
                 svg.push_str(&format!(
                     r#"<circle cx="{x}" cy="{y}" r="{r}" fill="{knockout}"/>"#
                 ));
             }
             svg.push_str("</g>");
+            svg
         }
     }
-    svg.push_str("</svg>");
-    svg
 }
 
 #[cfg(test)]

@@ -839,13 +839,11 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `translucency/inactive_backdrop.rs` — Windows only (#1903): subclasses a translucent window so `WM_NCACTIVATE` deactivation still reaches tao but the frame is re-activated for DWM, keeping Acrylic/Mica drawn while the window is unfocused.
 - `user_report.rs` — `submit_user_report` command: supplies the report window's scale factor and the app version to `src-tauri/crates/explorer-platform/src/user_report.rs` (#2044).
 - `user_report_github.rs` — the report-token commands over `src-tauri/crates/explorer-platform/src/user_report_github.rs` (#1455, #2044).
-- `portal/parent_identifier.rs` — pure, bounded validation of X11 XIDs and Wayland exported handles.
-- `portal/parent.rs` — validates portal window identifiers and attaches GTK picker surfaces to native Wayland/X11 parents before mapping.
+- `portal/parent.rs` — attaches GTK picker surfaces to the native Wayland/X11 parents the platform's `portal/parent_identifier.rs` parses, before mapping.
 - `shared_history/mod.rs` — async IPC over the platform's shared-history store; chooses the database path.
 - `open_history.rs` — `read_open_history` / `write_open_history` Tauri commands over `src-tauri/crates/explorer-platform/src/open_history.rs` (#1525, #2040).
 - `os_recent/mod.rs` — `os_opened_times` Tauri command over `explorer-platform/src/os_recent/mod.rs` (#2024).
-- `portal.rs` — xdg-desktop-portal FileChooser backend (Linux); holds the process per request and executes the idle policy's timers, bus-name release and exit (#1427).
-- `portal/idle.rs` — pure idle-exit policy for the D-Bus-activated portal: request holds, generation-checked idle timers, open-window postponement, release-name-then-exit, replaced-executable fast exit (#1427).
+- `portal.rs` — the FileChooser portal's `PickerHost` (Linux): opens the picker window, resolves `picker_respond` tokens, drops the window hold on destroy and exits the app; the service is `src-tauri/crates/explorer-platform/src/portal.rs` (#2155).
 - `crash_report.rs` — crash commands, the `<app log dir>/crashes` folder and the panic hook; crash files and bodies in `src-tauri/crates/explorer-platform/src/crash_report.rs` (#184, #2044).
 - `session_marker.rs` — re-exports `src-tauri/crates/explorer-platform/src/session_marker.rs` (#2044); its real SIGKILL/SIGTERM helper-process test stays here (`src-tauri/test_support/session_marker_test.rs`) because it installs the app's signal wiring.
 - `termination_signals.rs` — Unix SIGTERM/SIGINT/SIGHUP → disarm the session marker and exit through the app's orderly path, falling back to the signal's default action after 5 s or on a second signal (#1686).
@@ -915,7 +913,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `src-tauri/crates/explorer-platform/src/files/move_session.rs` — the move effect for that engine: physical inspection, same-directory no-op, subtree rejection, un-prompted-overwrite refusal, and an incomplete source removal reported as uncertain rather than success.
 - `src-tauri/crates/explorer-platform/src/files/copy_session/worker.rs` — the copy effect: physical path/version inspection and observed native child execution without UI waits or size prewalks.
 - `src-tauri/crates/explorer-platform/test_support/session_cancellation.rs` — cross-platform deterministic copy/move cancellation at every shared session boundary, asserting exact filesystem residue and projected history.
-- `file_ops.rs` — read-only file commands (home directory, text/image reads, size estimate, existence checks); re-exports the platform's CRUD/copy/move engine.
+- `file_ops.rs` — read-only file commands (home directory, text/image reads, size estimate; `check_paths_exist` forwards to the platform); re-exports the platform's CRUD/copy/move engine.
 - `copy_session.rs` — re-exports the platform's ordered-session engine and its native copy `Work` (#2043).
 - `src-tauri/crates/explorer-platform/src/files/move_execution.rs` — forward/inverse move reservation, retained worker context and warning-preserving ownership settlement.
 - `src-tauri/src/files/admission.rs` — resolves a window's recovery `Runtime` (`runtime`) and re-exports the platform's admit → bind → execute → retire seam from `src-tauri/crates/explorer-platform/src/files/admission.rs` (#2043).
@@ -1429,6 +1427,9 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/gemini.rs` — shared Gemini API-key resolution for shelling out to the `gemini` CLI.
 - `src-tauri/crates/explorer-platform/src/config_paths.rs` — `config_root`, `config_dir` and symlink-following `resolve_write_target`, re-exported by the app's `config.rs`; `ConfigRootOverride` gives real-platform tests a private root (`cfg(test)`/`test-support`, #2076).
 - `src-tauri/crates/explorer-platform/src/portal_mode.rs` — `is_portal_mode`: whether this process is the Linux file-chooser portal backend, which never owns the plugin profile.
+- `src-tauri/crates/explorer-platform/src/portal.rs` — xdg-desktop-portal FileChooser D-Bus service (Linux, #2155): option parsing, URI replies, `claim_bus_name` (DoNotQueue, before the shell's GUI toolkit starts, #1995) and `start_portal_service` over the shell's `PickerHost`; holds the process per request and per picker window and executes the idle policy's timers, bus-name release and exit (#1427).
+- `src-tauri/crates/explorer-platform/src/portal/idle.rs` — pure idle-exit policy for the D-Bus-activated portal: request holds, generation-checked idle timers, open-window postponement, release-name-then-exit, replaced-executable fast exit (#1427).
+- `src-tauri/crates/explorer-platform/src/portal/parent_identifier.rs` — pure, bounded validation of X11 XIDs and Wayland exported handles.
 - `src-tauri/crates/explorer-platform/src/windows_console.rs` — `attach_parent_console` for the `--diagnostics` and `--install-plugin` command-line modes (Windows).
 - `src-tauri/crates/explorer-platform/src/installed_plugins/test_host.rs` — the synchronous recording `PluginHost` the Linux native fixtures initialize the plugin host with.
 
@@ -1447,7 +1448,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `src-tauri/crates/explorer-platform/src/files/copy_session.rs` — the ordered-session engine: async orchestration with a supervisor-owned per-item receipt ledger, generic over the `Work` effect; an observer exposes stable phase boundaries to deterministic cancellation contracts.
 - `src-tauri/crates/explorer-platform/src/files/copy_session/model.rs` — bounded ordered session intent, decisions and positional outcomes.
 - `src-tauri/crates/explorer-platform/src/files/copy_session/control.rs` — renderer-owned session registration, non-reused conflict nonces and cancellation wakeups.
-- `src-tauri/crates/explorer-platform/src/files/file_ops.rs` — CRUD: create/rename/copy/move/delete/symlink, streamed copies, cross-device moves and size walks.
+- `src-tauri/crates/explorer-platform/src/files/file_ops.rs` — CRUD: create/rename/copy/move/delete/symlink, streamed copies, cross-device moves and size walks; `path_matches_kind`/`check_paths_exist` kind checks (#2155).
 - `src-tauri/crates/explorer-platform/src/files/archive_plan.rs` — pure compress/extract intent: validated sources, the chosen output, its recovery claims (write subtree on the output, read subtrees on the inputs), admitted execution bindings and both refresh parents.
 - `src-tauri/crates/explorer-platform/src/files/move_plan.rs` — bounded move intent supplies source/target claims, admitted execution bindings and physical/requested refresh parents.
 - `src-tauri/crates/explorer-platform/src/files/entry_plan.rs` — pure owned targets/requests for directory/file creation, rename, new text and symlink creation; forward history and the owned worker consume the same plan; Linux admission binds execution paths while retaining stable alias presentation and both refresh parents.

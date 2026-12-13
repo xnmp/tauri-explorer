@@ -6,7 +6,7 @@ use gtk::{
     prelude::*,
 };
 
-use super::parent_identifier::{parse, Parent};
+use explorer_platform::portal::parent_identifier::{parse, Parent};
 
 pub(super) fn attach(
     window: &gtk::ApplicationWindow,

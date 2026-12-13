@@ -107,7 +107,8 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 
 [target.'cfg(target_os = "linux")'.dependencies]
 linux-raw-sys = { version = "0.12.1", default-features = false, features = ["general", "no_std"] }
-# UDisks2 / GVfs discovery and mounting (files::linux_volumes, ADR 0025).
+# UDisks2 / GVfs discovery and mounting (files::linux_volumes, ADR 0025) and
+# the xdg-desktop-portal FileChooser backend (portal).
 zbus = { version = "5", default-features = false, features = ["tokio"] }
 # "Open with" application discovery (files::open_with).
 gio = "0.22"

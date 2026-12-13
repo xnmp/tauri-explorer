@@ -972,7 +972,7 @@ C:ce96adea0	commit	fix: emit repo roots without trailing separator as cache keys
 C:df1540039	commit	fix: keep the child branch's color on first-parent edges (#368)	layout colour assignment for first-parent edge	graph,colour,edge,branch	RULE	HONOURED-TESTED	-	git-graph
 C:74bf4ff38	commit	fix: render tab fillets in floating islands mode (#361)	CSS fillet pseudo-elements	tab,fillet,islands,CSS	N/A-WEBVIEW	-	-	window-chrome
 C:1dfbd99e6	commit	fix: align fillet stroke ring with tab and baseline hairlines (#360)	SVG/CSS fillet stroke alignment	fillet,hairline,seam,tab	N/A-WEBVIEW	-	-	window-chrome
-C:e0f9371ed	commit	fix: tighten padding around tab close button (#363)	CSS padding	tab,close button,padding	N/A-WEBVIEW	-	-	tabs-panes
+C:e0f9371ed	commit	fix: tighten padding around tab close button (#363)	CSS padding	tab,close button,padding	RULE	HONOURED-TESTED	-	tabs-panes
 C:79a30a301	commit	fix: website version 1.3.3 (#358)	hardcoded website version	website,version	N/A-INFRA	-	-	other
 C:1b82cf556	commit	fix: macOS icon matches Square-logo framing (#354)	icon asset generation	macOS,icon,framing	N/A-INFRA	-	-	macos
 C:f68f93af0	commit	fix: hardcode /Applications in cask caveat (#353)	homebrew cask text	homebrew,cask,caveat	N/A-INFRA	-	-	macos

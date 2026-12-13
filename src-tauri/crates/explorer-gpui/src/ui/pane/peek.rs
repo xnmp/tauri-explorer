@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use crate::ui::tooltip::TooltipExt as _;
-use explorer_core::{OsVfs, Vfs};
+use explorer_core::OsVfs;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -178,9 +178,8 @@ impl PaneView {
         let executor = cx.background_executor().clone();
         let watched = self.peek.watches.get(&path).map(WatchSlot::landed);
         let disk = move || {
-            OsVfs
-                .scan_dir(&path, &crate::model::pane::listing_scan_options(&path))
-                .map(|(arena, _)| std::sync::Arc::new(arena))
+            crate::model::pane::read_listing(&path)
+                .map(std::sync::Arc::new)
                 .map_err(|e| match load_error(e) {
                     crate::model::pane::LoadError::NotFound => "Folder not found".to_string(),
                     crate::model::pane::LoadError::Other(m) => m,

@@ -5,7 +5,13 @@ use crate::{
     files::{self, file_ops, mutation::FileMutationReceipt, WorkerCompletion},
     progress::ProgressTracker,
 };
-use std::{fs, sync::Arc};
+use std::{
+    fs,
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc,
+    },
+};
 
 /// The native copy `Work`. Progress travels on the session's request channel
 /// (`ProgressTracker::report_to`), never as a global event, so it needs no
@@ -108,13 +114,10 @@ fn inspect(source: String, destination: String, remaining: usize) -> Result<Insp
         destination: crate::wire_path::encode_path(&destination).into_owned(),
         presentation,
         conflict,
-        // A folder's total is its tree's bytes, counted as the copy counts
-        // them, so its progress moves while it copies instead of jumping from
-        // 0 to 100 when it completes (#2086, #2106).
+        // A folder's total is counted while it copies (`CopyWork::execute`),
+        // never before: a whole-tree walk here held the copy's start (#2160).
         bytes: if source_meta.is_dir() {
-            let (mut files, mut bytes) = (0, 0);
-            file_ops::estimate_path_size(&physical_source, &mut files, &mut bytes);
-            bytes
+            0
         } else {
             source_meta.len()
         },
@@ -132,6 +135,15 @@ struct CopyWork {
 }
 impl CopyWork {
     fn execute(&mut self) -> Result<FileMutationReceipt, AppError> {
+        let source = self.inspection.native()?.0.into_owned();
+        with_concurrent_total(
+            self.inspection.bytes,
+            |stop| file_ops::tree_bytes_until(&source, stop),
+            |total| self.copy(total),
+        )
+    }
+
+    fn copy(&mut self, total: &AtomicU64) -> Result<FileMutationReceipt, AppError> {
         let mut tracker = ProgressTracker::new(
             None,
             "copy-progress",
@@ -140,7 +152,8 @@ impl CopyWork {
             self.inspection.bytes,
             Some(self.control.cancelled.cancellation_flag()),
         )
-        .report_to(self.progress.as_ref());
+        .report_to(self.progress.as_ref())
+        .total_from(total);
         let (source, destination) = self.inspection.native()?;
         let (source, destination) = (source.as_ref(), destination.as_ref());
         #[cfg(target_os = "linux")]
@@ -177,4 +190,32 @@ impl CopyWork {
             receipt
         })
     }
+}
+
+/// Runs `copy` at once while, if `known` is 0 (a folder, or an empty file),
+/// `walk` counts its byte total on a scoped thread (#2160): a folder's progress moves while it copies (#2086, #2106), and its
+/// start never waits for a size walk of a large or slow tree. `copy` sees
+/// `known` (0 = unknown) until the walk stores its total. When the copy ends
+/// first, the walk is told to stop, so returning waits at most one entry.
+pub(super) fn with_concurrent_total<R>(
+    known: u64,
+    walk: impl FnOnce(&AtomicBool) -> Option<u64> + Send,
+    copy: impl FnOnce(&AtomicU64) -> R,
+) -> R {
+    let (total, stop) = (AtomicU64::new(known), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        // A failed spawn only leaves the total unknown.
+        let _ = (known == 0).then(|| {
+            std::thread::Builder::new()
+                .name("copy-size-walk".into())
+                .spawn_scoped(scope, || {
+                    if let Some(bytes) = walk(&stop) {
+                        total.store(bytes, Ordering::Relaxed);
+                    }
+                })
+        });
+        let result = copy(&total);
+        stop.store(true, Ordering::Relaxed);
+        result
+    })
 }

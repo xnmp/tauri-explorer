@@ -1222,6 +1222,9 @@ impl WorkspaceView {
         let base_row = lt.tab.base_row;
         let bar_h = lt.tab.titlebar_height;
         let tab_h = lt.tab.tab_height;
+        let tab_mb = lt.tab.tab_margin_bottom;
+        let hover_fill = lt.tab.hover_fill.map(crate::ui::theme::hsla);
+        let track = lt.tab.track.clone();
         let fillets_on = lt.tab.fillets;
         let active_accent_bar = lt.tab.active_accent_bar;
         let active_border = lt.tab.active_border;
@@ -1348,7 +1351,7 @@ impl WorkspaceView {
                 if is_dragged {
                     ghost = Some((tab_icon(&label, selected, tk, cx), label.text()));
                 }
-                let tab = tab_face(("tab", i), tab_h, mono_font.clone(), tk)
+                let tab = tab_face(("tab", i), tab_h, tab_mb, mono_font.clone(), tk)
                     .group("tab")
                     .relative()
                     .left(tk.px(shifts.get(i).copied().unwrap_or(0.)))
@@ -1409,7 +1412,13 @@ impl WorkspaceView {
                             d.when(active_accent_bar, |d| d.border_color(transparent_black()))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(inactive_text)
-                                .hover(move |s| s.text_color(primary))
+                                .hover(move |s| {
+                                    let s = s.text_color(primary);
+                                    match hover_fill {
+                                        Some(fill) => s.bg(fill),
+                                        None => s,
+                                    }
+                                })
                                 .when(hover_pill, |d| {
                                     d.child(
                                         div()
@@ -1652,7 +1661,7 @@ impl WorkspaceView {
             let ghost = closing_tab(
                 c,
                 t,
-                tab_h,
+                [tab_h, tab_mb],
                 inactive_pad,
                 inactive_text,
                 mono_font.clone(),
@@ -1664,7 +1673,9 @@ impl WorkspaceView {
         let deficit = deficit - excess;
 
         let scroll = self.strip_scroll(scale);
-        let btn_h = tab_h.min(30.);
+        // `.new-tab-btn` is 30px; the compact sheet's control height stands
+        // in for its compact size.
+        let btn_h = lt.tab.control_height.min(30.);
         let arrow = |id: &'static str, glyph: &'static str, direction: f32| {
             let stroke = tk.c(|t| t.surface_stroke.over(t.tab_strip_shade()));
             div()
@@ -1810,12 +1821,16 @@ impl WorkspaceView {
                     // The list is as wide as its tabs draw (`--tab-list-width`)
                     // and shares that among them (`strip_share`).
                     div()
+                        .id("tab-list")
+                        .test_support()
+                        .relative()
                         .flex()
                         .flex_none()
                         .items_end()
                         .h_full()
                         .w(px((g.layout.total_width - deficit) * tk.scale))
                         .gap(px(tab_strip::TAB_GAP * tk.scale))
+                        .children(track.map(|t| tab_track(&t, tk)))
                         .children(tabs),
                 ),
             )
@@ -2116,14 +2131,14 @@ fn file_drop_target<E: Styled>(s: E, tk: &Tokens) -> E {
 fn closing_tab(
     c: &Closing,
     t: f32,
-    tab_h: f32,
+    [tab_h, tab_mb]: [f32; 2],
     pad: [f32; 2],
     text: Hsla,
     mono: Option<SharedString>,
     tk: &Tokens,
     cx: &App,
 ) -> AnyElement {
-    tab_face(("tab-closing", c.id as usize), tab_h, mono, tk)
+    tab_face(("tab-closing", c.id as usize), tab_h, tab_mb, mono, tk)
         .map(|d| strip_share(d, c.width * t, tk.scale))
         .pl(tk.px(pad[0] * t))
         .pr(tk.px(pad[1] * t))
@@ -2154,12 +2169,34 @@ fn strip_share<S: Styled>(d: S, width: f32, scale: f32) -> S {
         .min_w(px(0.))
 }
 
+/// The tab list's `::before` (Soft Cards' segmented-control track, #2137):
+/// behind the tabs, on the list's bottom, past its ends by the overhang, so
+/// it follows every slide, drag and scroll the list makes.
+fn tab_track(t: &crate::domain::layout::TabTrack, tk: &Tokens) -> AnyElement {
+    div()
+        .id("tab-track")
+        .test_support()
+        .absolute()
+        .left(tk.px(-t.overhang[0]))
+        .right(tk.px(-t.overhang[1]))
+        .bottom_0()
+        .h(tk.px(t.height))
+        .rounded(tk.px(t.radius))
+        .bg(crate::ui::theme::hsla(t.fill))
+        .when_some(t.border, |d, b| {
+            d.border(crate::ui::layout::len(tk, b.width))
+                .border_color(crate::ui::theme::hsla(b.color))
+        })
+        .into_any_element()
+}
+
 /// A tab's box and type, shared by the tabs and the closing ghosts:
 /// `.window-tab { font-size: 12px; letter-spacing: -0.01em }`
 /// (`window-tab-bar.css`): -0.12px, not the body's -0.14.
 fn tab_face(
     id: impl Into<ElementId>,
     tab_h: f32,
+    margin_bottom: f32,
     mono: Option<SharedString>,
     tk: &Tokens,
 ) -> gpui_kit::base::ObservedElement<Stateful<Div>> {
@@ -2171,6 +2208,7 @@ fn tab_face(
         .items_center()
         .gap(tk.px(8.))
         .h(tk.px(tab_h))
+        .mb(tk.px(margin_bottom))
         .when_some(mono, |d, f| d.font_family(f))
         .text_size(tk.text_px(12.))
         .letter_spacing(tk.tracking(-0.01, 12.))

@@ -32,11 +32,7 @@ __pycache__/
 .vagrant/
 test-screenshots/
 
-# bv (beads viewer) local config and caches
-.bv/
-
-# Dolt database files (added by bd init)
-.dolt/
+# Local database files
 *.db
 *.pid.lock
 
@@ -56,7 +52,6 @@ pkg/
 *.pkg.tar.zst
 src/tauri-explorer.desktop
 
-.beads/
 .archive/
 New folder/
 .abacus/
@@ -64,7 +59,6 @@ New folder/
 docs/explorer3 - Copy.jpg
 docs/handover.md
 docs/HANDOVER.md
-new_todo.md
 .claude/settings.local.json
 .rtk_tmp
 docs/potential_hooks.md

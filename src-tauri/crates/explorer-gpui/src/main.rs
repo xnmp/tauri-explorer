@@ -12,6 +12,10 @@ fn main() {
     if let Some(code) = explorer_gpui::model::svg_raster::child_mode() {
         std::process::exit(code);
     }
+    // Large listings' transient buffers must not pin glibc arenas (L:1416):
+    // fixed thresholds before any large allocation, as the app sets them.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    explorer_platform::memory_release::configure_allocator();
     // The log file and Report Issue's ring, before anything logs (RD-R1).
     explorer_gpui::model::app_log::install();
     // The FileChooser portal backend (Linux, D-Bus activated): its bus name

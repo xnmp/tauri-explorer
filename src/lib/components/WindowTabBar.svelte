@@ -641,7 +641,7 @@
       {/if}
       <div class="tab-viewport" class:bleed={!stripLayout.overflowing} class:ease-widths={easeWidths} class:fade-start={fadeStart} class:fade-end={fadeEnd} style:--tab-bleed={`${TAB_BLEED}px`} style:--tab-scroll-btn-w={showScrollButtons ? `${SCROLL_BUTTON_WIDTH}px` : "0px"} style:--tab-width-ease={`${motion.widthEaseMs}ms`} bind:this={tabViewport} bind:clientWidth={tabViewportWidth} onscroll={() => { tabScrollLeft = tabViewport?.scrollLeft ?? 0; }} onwheel={handleTabWheel}>
     <!-- A tablist owns only tabs; the new-tab button sits beside it (#785). -->
-    <div class="tab-list" role="tablist" aria-label="Tabs" class:reordering={reorder.to !== null} data-reorder-to={reorder.to} style:--tab-list-width={`${enteringLayout.totalWidth}px`}>
+    <div class="tab-list" data-region="tab-list" role="tablist" aria-label="Tabs" class:reordering={reorder.to !== null} data-reorder-to={reorder.to} style:--tab-list-width={`${enteringLayout.totalWidth}px`}>
     {#each tabs as tab, index (tab.id)}
       {@const display = windowTabsManager.getTabDisplay(tab)}
       <div

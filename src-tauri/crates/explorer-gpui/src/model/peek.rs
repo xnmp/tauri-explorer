@@ -460,6 +460,7 @@ pub fn filter_walk(vfs: &dyn Vfs, root: &str) -> HashMap<String, Vec<ScanEntry>>
             }
             continue;
         };
+        crate::model::pane::listing_read(arena.len());
         let listing: Vec<ScanEntry> = (0..arena.len() as u32)
             .filter_map(|i| arena.row(i))
             .map(|r| ScanEntry {

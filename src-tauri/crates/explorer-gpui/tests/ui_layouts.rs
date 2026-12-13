@@ -996,35 +996,62 @@ fn get_id(cx: &mut TestAppContext, fx: &Fixture, id: &str) -> Bounds<Pixels> {
     find(cx, fx, SharedString::from(id.to_string())).unwrap_or_else(|| panic!("{id} drawn"))
 }
 
-/// `soft-cards.css`: the tabs float on the backdrop as small 28px cards in
-/// a 34px bar, 6px in from the window's left; a selected row is a 4px
-/// accent wash without the side bar.
+/// `soft-cards.css` (#2137): the tabs are one segmented control. Headless
+/// WebKit (DEVSYNC-7, `devsync7-notes.md`) at 100%: a 34px bar; the track
+/// at x6 y6, 28 tall with 8px corners and a 1px edge, 3px past the first and
+/// last tab; every tab a 22px segment 3px inside it (y9), the active one a
+/// card with 5px corners; 30px window controls. An inactive tab's hover is
+/// a 6% wash. A selected row is a 4px accent wash without the side bar.
 #[gpui_kit::test]
-fn soft_cards_draws_card_tabs_and_washed_rows(cx: &mut TestAppContext) {
+fn soft_cards_draws_segmented_tabs_and_washed_rows(cx: &mut TestAppContext) {
+    use common::paint::{same, top_paint, Paint};
+    use gpui_kit::point;
     let fx = fixture_with(cx, 1200., "soft-cards", |s| {
         s.show_window_controls = true;
         s.zoom_level = 100.;
         s.theme = "dark".into();
     });
+    run(cx, &fx, CommandId::NewTab);
+    run(cx, &fx, CommandId::NewTab);
     let t = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).t);
-    assert!((height(cx, &fx, "title-bar") - 34.).abs() <= 0.5);
-    let tab = get_tab(cx, &fx, 0);
-    assert!((f32::from(tab.size.height) - 28.).abs() <= 0.5, "{tab:?}");
-    assert!(
-        near(tab.left(), 6.0),
-        "the first tab lines up with the cards: {tab:?}"
-    );
-    let (painted, scale) = quads(cx, &fx);
-    let card = fill_of(&painted, scale, tab).expect("the active tab is a card");
-    assert!((card.corner_radii.bottom_left.0 / scale - 6.0).abs() < 0.01);
-    // `.tab.active`'s 2px top outranks Soft Cards' 1px tab border; its
-    // colour is the card edge's, not the accent. Read what paints down the
-    // tab's middle and in from its left side.
-    use common::paint::{same, top_paint, Paint};
     let lt = cx
         .update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
         .unwrap();
+    assert!((height(cx, &fx, "title-bar") - 34.).abs() <= 0.5);
+    assert!((height(cx, &fx, "window-close") - 30.).abs() <= 0.5);
+    let track = get(cx, &fx, "tab-track");
+    assert!(
+        near(track.left(), 6.) && near(track.top(), 6.) && near(track.size.height, 28.),
+        "the track lines up with the cards: {track:?}"
+    );
+    let tabs: Vec<_> = (0..3).map(|i| get_tab(cx, &fx, i)).collect();
+    for tab in &tabs {
+        assert!(
+            near(tab.top(), 9.) && near(tab.size.height, 22.),
+            "a segment 3px inside the track: {tab:?}"
+        );
+        assert!(near(track.bottom() - tab.bottom(), 3.), "{tab:?}");
+    }
+    assert!(near(tabs[0].left(), 9.), "{:?}", tabs[0]);
+    assert!(near(track.right() - tabs[2].right(), 3.), "{track:?}");
+    let (painted, scale) = quads(cx, &fx);
+    let groove = fill_of(&painted, scale, track).expect("the track paints");
+    assert!(same(
+        groove.background.as_solid().expect("a solid track"),
+        ui::theme::hsla(lt.tab.track.clone().expect("a track").fill)
+    ));
     let edge = ui::theme::hsla(lt.tab.active_border.expect("a card border").color);
+    assert_eq!(
+        island_box(&painted, scale, track),
+        Some((8.0, 1.0, true)),
+        "8px corners and a 1px edge"
+    );
+    let tab = tabs[2];
+    let card = fill_of(&painted, scale, tab).expect("the active tab is a card");
+    assert!((card.corner_radii.bottom_left.0 / scale - 5.0).abs() < 0.01);
+    // `.tab.active`'s 2px top outranks Soft Cards' 1px tab border; its
+    // colour is the card edge's, not the accent. Read what paints down the
+    // tab's middle and in from its left side.
     let is_edge = |p: Point<f32>| matches!(top_paint(&painted, scale, p), Some(Paint::Solid(c)) if same(c, edge));
     let (x, y) = (f32::from(tab.center().x), f32::from(tab.top()));
     assert!(
@@ -1038,6 +1065,54 @@ fn soft_cards_draws_card_tabs_and_washed_rows(cx: &mut TestAppContext) {
         "1px sides"
     );
     assert!(!same(edge, ui::theme::hsla(t.accent)), "not the accent");
+    // The track's rounded corners show the backdrop, at 100% and 140%:
+    // no segment or child paints into them.
+    for zoom in [100, 140] {
+        set_zoom(cx, &fx, zoom);
+        let b = get(cx, &fx, "tab-track");
+        let (painted, scale) = quads(cx, &fx);
+        let at = |x: Pixels, y: Pixels| seen_at(&painted, scale, point(f32::from(x), f32::from(y)));
+        let d = px(1.5);
+        for (corner, inside, outside) in [
+            (
+                "top-left",
+                (b.left() + d, b.top() + d),
+                (b.left() - d, b.top() + d),
+            ),
+            (
+                "top-right",
+                (b.right() - d, b.top() + d),
+                (b.right() + d, b.top() + d),
+            ),
+            (
+                "bottom-left",
+                (b.left() + d, b.bottom() - d),
+                (b.left() - d, b.bottom() - d),
+            ),
+            (
+                "bottom-right",
+                (b.right() - d, b.bottom() - d),
+                (b.right() + d, b.bottom() - d),
+            ),
+        ] {
+            let (a, o) = (at(inside.0, inside.1), at(outside.0, outside.1));
+            assert!(
+                a.iter().zip(&o).all(|(x, y)| (x - y).abs() < 0.01),
+                "{zoom}%: the track's {corner} corner is clear: {a:?} vs {o:?}"
+            );
+        }
+    }
+    set_zoom(cx, &fx, 100);
+    // An inactive segment's hover wash (`--text-primary` at 6%).
+    cx.update_window(fx.handle, |_, w, cx| w.hover(("tab", 0usize), cx))
+        .unwrap();
+    settle(cx, &fx);
+    let (painted, scale) = quads(cx, &fx);
+    let wash = fill_of(&painted, scale, get_tab(cx, &fx, 0)).expect("the hovered tab's wash");
+    assert!(same(
+        wash.background.as_solid().expect("a solid wash"),
+        ui::theme::hsla(lt.tab.hover_fill.expect("a hover fill"))
+    ));
     let row = entry(&fx, "notes.md");
     click(cx, &fx, SharedString::from(row.clone()));
     let (painted, scale) = quads(cx, &fx);

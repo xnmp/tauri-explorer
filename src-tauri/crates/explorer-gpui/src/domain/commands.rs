@@ -126,6 +126,8 @@ pub enum CommandId {
     CloseTab,
     RestoreClosedTab,
     OpenWorkspace,
+    ManageWorkspaces,
+    SaveWorkspace,
     NextTab,
     PrevTab,
     QuickOpen,
@@ -1132,6 +1134,22 @@ pub const COMMANDS: &[CommandSpec] = &[
         []
     ),
     cmd!(
+        ManageWorkspaces,
+        "workspace.open",
+        "Workspaces: Manage...",
+        General,
+        None,
+        []
+    ),
+    cmd!(
+        SaveWorkspace,
+        "workspace.saveQuick",
+        "Workspaces: Save Current Layout",
+        General,
+        None,
+        []
+    ),
+    cmd!(
         OpenJobsPanel,
         "general.openJobsPanel",
         "Jobs Panel",
@@ -1327,7 +1345,9 @@ pub enum Origin {
 }
 
 impl Origin {
-    /// Whether a run from here, once it ran, counts as a use.
+    /// Whether a run from here is `executeCommand`'s (the palette and key
+    /// routing call it, menus do not): once it ran, it counts as a use and
+    /// goes in the recent-actions trail.
     pub fn records_use(self) -> bool {
         matches!(self, Origin::Keys | Origin::Palette)
     }

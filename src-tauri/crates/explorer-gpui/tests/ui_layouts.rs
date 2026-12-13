@@ -1587,3 +1587,324 @@ fn the_section_ring_follows_the_pane_boxs_corners(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// One cell of `tab-outline-matrix.ts` on Linux (no material): a layout, a
+/// theme and the compact density.
+#[derive(Clone, Copy, Debug)]
+struct OutlineCell {
+    layout: &'static str,
+    theme: &'static str,
+    compact: bool,
+}
+
+const fn outline_cell(layout: &'static str, theme: &'static str, compact: bool) -> OutlineCell {
+    OutlineCell {
+        layout,
+        theme,
+        compact,
+    }
+}
+
+/// `openCell`: a 1100px window in the cell with window controls (so one
+/// tab still draws the strip) and `count` tabs, `active` selected.
+fn outline_fixture(
+    cx: &mut TestAppContext,
+    cell: OutlineCell,
+    zoom: u32,
+    count: usize,
+    active: usize,
+) -> Fixture {
+    let fx = fixture_with(cx, 1100., cell.layout, move |s| {
+        s.theme = cell.theme.into();
+        s.compact = cell.compact;
+        s.show_window_controls = true;
+        s.zoom_level = zoom as f64;
+    });
+    for _ in 1..count {
+        run(cx, &fx, CommandId::NewTab);
+    }
+    cx.update_window(fx.handle, |_, w, cx| w.click(("tab", active), cx))
+        .unwrap();
+    // The pointer away from the strip.
+    cx.update_window(fx.handle, |_, w, cx| w.hover("status-bar", cx))
+        .unwrap();
+    settle(cx, &fx);
+    fx
+}
+
+fn outline_tokens(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+) -> Rc<explorer_gpui::domain::layout::LayoutTokens> {
+    cx.update_window(fx.handle, |_, w, cx| ui::layout::tokens(w, cx))
+        .unwrap()
+}
+
+/// `expectStatic` for a seam drawn as quads (Default's flat seam): read
+/// off what the frame composites, with the selected tab at `active`.
+///
+/// - outline: outside the tab's hole and feet, the bar's bottom row reads
+///   as the layout's outline colour over the surface, edge to edge (square
+///   corners), with no gap, step or colour change;
+/// - foot: under the tab's body, every row from one above the strip base
+///   to four below it reads as the tab's body (tab and surface are one);
+/// - shade: no strip shade below the outline: the rows under it read as
+///   the surface across the whole width, the corners included (no
+///   pockets).
+fn expect_outline(cx: &mut TestAppContext, fx: &Fixture, active: usize, what: &str) {
+    use explorer_gpui::domain::island_seam::TAB_FILLET;
+    let lt = outline_tokens(cx, fx);
+    if ui::layout::raster_seam(&lt) {
+        return expect_raster_outline(cx, fx, active, what);
+    }
+    assert!(
+        lt.tab.lift.is_none() && lt.tab.key.is_none() && lt.tab.active_shadows.is_empty(),
+        "{what}: flat, no tab shadow"
+    );
+    let (painted, scale) = quads(cx, fx);
+    let zoom = cx.read(|cx| AppState::get(cx).settings.zoom_level as f32 / 100.);
+    let width = f32::from(window_size(cx, fx).width);
+    let tab = common::paint::f32_bounds(get_tab(cx, fx, active));
+    let base = tab.bottom();
+    let row = lt.tab.base_row * zoom;
+    assert!(row > 0.0, "{what}: the bar keeps a row for the outline");
+    let seen = |x: f32, y: f32| seen_at(&painted, scale, Point::new(x, y));
+    let differs = |a: [f32; 3], b: [f32; 3]| {
+        a.iter()
+            .zip(b)
+            .map(|(a, b)| (a - b).abs() * 255.)
+            .fold(0., f32::max)
+    };
+    let surface = seen(tab.center().x, base + row + 1.5);
+    let e = lt.tab.edge;
+    let a = e.3 as f32 / 255.;
+    let outline: [f32; 3] =
+        std::array::from_fn(|k| [e.0, e.1, e.2][k] as f32 / 255. * a + surface[k] * (1. - a));
+    let hole = (
+        tab.left() - (TAB_FILLET + 3.) * zoom,
+        tab.right() + (TAB_FILLET + 3.) * zoom,
+    );
+    let rule = find(cx, fx, "sidebar-resize-line").map(common::paint::f32_bounds);
+    let beside_rule = |x: f32| rule.is_some_and(|r| x > r.left() - 1. && x < r.right() + 1.);
+    let mut x = 0.5;
+    while x < width {
+        if x < hole.0 || x > hole.1 {
+            let got = seen(x, base + row / 2.);
+            assert!(
+                differs(got, outline) <= 4.,
+                "{what}: the outline at x={x} reads {got:?}, a border reads {outline:?}"
+            );
+            for dy in [0.5, 1.5, 2.5] {
+                if beside_rule(x) {
+                    continue;
+                }
+                let below = seen(x, base + row + dy);
+                let under_tab = seen(tab.center().x, base + row + dy);
+                assert!(
+                    differs(below, under_tab) <= 1.,
+                    "{what}: shade below the outline at ({x}, +{dy}): {below:?} vs {under_tab:?}"
+                );
+            }
+        }
+        x += 1.0;
+    }
+    let body = seen(tab.center().x, base - 3. * zoom);
+    let mut x = (tab.left() + 2. * zoom).ceil() + 0.5;
+    while x < tab.right() - 2. * zoom {
+        for dy in [-0.5, 0.5, 1.5, 2.5, 3.5, 4.5] {
+            // The sidebar's rule below the bar is its content, which the
+            // spec hides (`SURFACE_ONLY`).
+            if dy > row && beside_rule(x) {
+                continue;
+            }
+            let got = seen(x, base + dy);
+            assert!(
+                differs(got, body) <= 3.,
+                "{what}: the foot at ({x}, {dy:+}) reads {got:?}, the tab's body {body:?}"
+            );
+        }
+        x += 1.0;
+    }
+}
+
+/// `expectStatic` for a seam drawn as a raster (Hairline Ledger's square
+/// seam on its paper, Floating Islands' rounded one), on the pixels the
+/// strip paints for this frame's tab and viewport:
+///
+/// - outline: outside the tab's hole and feet (and the surface's rounded
+///   corners), the row under the strip base is the outline's colour, edge
+///   to edge;
+/// - foot: under the tab's body the raster paints nothing from one row
+///   above the base down, so the tab and the surface are one;
+/// - shade: below the outline the raster paints only the pockets inside
+///   the surface's rounded corners (none where they are square);
+/// - shadow: none unless the layout casts one, and then heavier on the
+///   tab's right than on its left.
+fn expect_raster_outline(cx: &mut TestAppContext, fx: &Fixture, active: usize, what: &str) {
+    let lt = outline_tokens(cx, fx);
+    let zoom = cx.read(|cx| AppState::get(cx).settings.zoom_level as f32 / 100.);
+    let (_, device) = quads(cx, fx);
+    let bar = get(cx, fx, "title-row");
+    let tab = get_tab(cx, fx, active);
+    let seam = cx.read_entity(&fx.ws, |ws, _| ws.seam(&lt.tab, zoom, device, bar));
+    let scale = zoom * device;
+    let stroke = explorer_gpui::domain::island_seam::painted_stroke(scale);
+    let p = seam.rasterize(scale, stroke);
+    let contour = seam
+        .tab
+        .unwrap_or_else(|| panic!("{what}: the seam cuts the tab's hole"));
+    let left = f32::from(tab.left() - bar.left()) / zoom;
+    assert!(
+        (contour.left - left).abs() < 0.01,
+        "{what}: the hole at {} for the tab at {left}",
+        contour.left
+    );
+    let dev = |css: f32| (css * scale).floor() as i64;
+    let base = dev(seam.base);
+    // A 1px border as layout paints it: whole device pixels, at least one.
+    let thick = (scale.floor() as i64).max(1);
+    let (w, h) = (p.width as i64, p.height as i64);
+    let corner = dev(seam.surface_radius + 4.);
+    let hole = (
+        dev(contour.left - contour.fillet - 3.),
+        dev(contour.right + contour.fillet + 3.) + 1,
+    );
+    let at = |x: i64, y: i64| p.at(x as u32, y as u32);
+    for x in corner..w - corner {
+        if x >= hole.0 && x <= hole.1 {
+            continue;
+        }
+        for y in base..base + thick {
+            assert_eq!(at(x, y), seam.edge, "{what}: the outline at ({x}, {y})");
+        }
+        for y in base + thick..h {
+            assert_eq!(
+                at(x, y).3,
+                0,
+                "{what}: shade below the outline at ({x}, {y})"
+            );
+        }
+    }
+    for x in dev(contour.left + 2.).max(0)..dev(contour.right - 2.).min(w) {
+        for y in base - dev(1.)..h {
+            assert_eq!(at(x, y).3, 0, "{what}: the foot at ({x}, {y}) is painted");
+        }
+    }
+    let pocket = (0..corner).any(|x| (base + thick..h).any(|y| at(x, y).3 > 0));
+    assert_eq!(
+        pocket,
+        seam.surface_radius > 0.0,
+        "{what}: pockets only inside rounded corners"
+    );
+    // Beside the tab, where the strip has room on both sides of it.
+    let mid = dev((contour.top + seam.base) / 2.);
+    let (xl, xr) = (dev(contour.left - 2.), dev(contour.right + 2.));
+    if xl >= 0 && xr < w {
+        let (l, r) = (at(xl, mid), at(xr, mid));
+        if lt.tab.lift.is_none() && lt.tab.key.is_none() {
+            assert_eq!(
+                (l, r),
+                (seam.shade, seam.shade),
+                "{what}: flat, no tab shadow"
+            );
+        } else {
+            assert!(
+                l != seam.shade && r != seam.shade,
+                "{what}: a shadow round the tab"
+            );
+            assert!(r.0 <= l.0, "{what}: heavier on the right: {r:?} vs {l:?}");
+        }
+    }
+}
+
+/// The matrix's cells on Linux, where no material shows: Default and
+/// Hairline Ledger in both themes, and at compact density Default in both
+/// themes, Floating Islands light and Hairline Ledger dark. Floating
+/// Islands at the regular density is RN-2's (`hovering_a_tab_leaves_...`).
+const OUTLINE_CELLS: [OutlineCell; 8] = [
+    outline_cell(DEFAULT_ID, "light", false),
+    outline_cell(DEFAULT_ID, "dark", false),
+    outline_cell("hairline-ledger", "light", false),
+    outline_cell("hairline-ledger", "dark", false),
+    outline_cell(DEFAULT_ID, "light", true),
+    outline_cell(DEFAULT_ID, "dark", true),
+    outline_cell(FLOATING_ISLANDS_ID, "light", true),
+    outline_cell("hairline-ledger", "dark", true),
+];
+
+/// `tab-outline-matrix-default.spec.ts` / `-compact.spec.ts`
+/// (`atRestAndHover`, RN-15, RN-14): Default's seam at rest with 1, 3 and
+/// 12 tabs, hovering an inactive and the selected tab, and at 125% zoom.
+#[gpui_kit::test]
+fn the_tab_outline_holds_at_rest_and_on_hover(cx: &mut TestAppContext) {
+    for cell in OUTLINE_CELLS {
+        for (count, active, zoom) in [(1, 0, 100), (3, 1, 100), (12, 9, 100), (3, 1, 125)] {
+            let fx = outline_fixture(cx, cell, zoom, count, active);
+            let what = format!("{cell:?} {count} tabs at {zoom}%");
+            expect_outline(cx, &fx, active, &what);
+            if count == 3 {
+                for hovered in [0usize, 1] {
+                    cx.update_window(fx.handle, |_, w, cx| w.hover(("tab", hovered), cx))
+                        .unwrap();
+                    settle(cx, &fx);
+                    expect_outline(cx, &fx, active, &format!("{what}, hover {hovered}"));
+                }
+            }
+        }
+    }
+}
+
+/// `openingAndClosing` and `zoomed` for the flat cells (RN-15, RN-14):
+/// a tab opening, held at 15%, 50% and 85% of its slide in, and the
+/// selected tab closing, held at those points of its shrink, at 100% and
+/// 125%: every held frame keeps the outline, foot and shade.
+#[gpui_kit::test]
+fn the_tab_outline_holds_while_a_tab_opens_and_closes(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::tab_slide::{SLIDE_IN, SLIDE_OUT};
+    use std::time::Duration;
+    let held = |cx: &mut TestAppContext, fx: &Fixture, ms: u64| {
+        cx.executor().advance_clock(Duration::from_millis(ms));
+        cx.run_until_parked();
+        cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+            .unwrap();
+    };
+    for cell in OUTLINE_CELLS {
+        for zoom in [100, 125] {
+            for (what, id, slide) in [
+                ("opening", CommandId::NewTab, SLIDE_IN),
+                ("closing", CommandId::CloseTab, SLIDE_OUT),
+            ] {
+                // At 125% the spec holds the slide halfway only.
+                let fractions: &[f64] = if zoom == 100 {
+                    &[0.15, 0.5, 0.85]
+                } else {
+                    &[0.5]
+                };
+                for &fraction in fractions {
+                    let fx = outline_fixture(cx, cell, zoom, 3, 1);
+                    let closed = fx.ws.read_with(cx, |ws, _| ws.workspace().tabs()[1].id);
+                    cx.update(|cx| cx.set_reduce_motion(false));
+                    cx.dispatch_action(fx.handle, Run::keys(id));
+                    held(cx, &fx, (slide.as_millis() as f64 * fraction) as u64);
+                    let active = fx.ws.read_with(cx, |ws, _| ws.workspace().active_index());
+                    let case = format!("{cell:?} at {zoom}%, {what} at {fraction}");
+                    expect_outline(cx, &fx, active, &case);
+                    // The frame was held mid-slide.
+                    if id == CommandId::NewTab {
+                        let w = get_tab(cx, &fx, active).size.width;
+                        held(cx, &fx, 1000);
+                        let full = get_tab(cx, &fx, active).size.width;
+                        assert!(w < full, "{case}: {w:?} was still growing to {full:?}");
+                    } else {
+                        let ghost = ("tab-closing", closed as usize);
+                        assert!(
+                            find(cx, &fx, ghost).is_some(),
+                            "{case}: the closed tab still shrinks"
+                        );
+                    }
+                    cx.update(|cx| cx.set_reduce_motion(true));
+                }
+            }
+        }
+    }
+}

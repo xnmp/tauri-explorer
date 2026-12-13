@@ -669,7 +669,7 @@ impl Render for AiColumnView {
         backdrop("ai-column-backdrop", cx, |_: &mut Self, cx| {
             cx.emit(DialogEvent::Close)
         })
-        .child(
+        .child(crate::ui::motion::reveal(
             card("ai-column-dialog", 440., crate::ui::modal::Card::Panel, &tk)
                 .test_support()
                 .track_focus(&self.focus)
@@ -783,6 +783,9 @@ impl Render for AiColumnView {
                                 ),
                         ),
                 ),
-        )
+            "ai-column-reveal",
+            tk.px(1.),
+            crate::ui::motion::MODAL_CARD_QUICK,
+        ))
     }
 }

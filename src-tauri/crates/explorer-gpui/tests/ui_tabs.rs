@@ -1616,16 +1616,7 @@ fn pane_count(cx: &mut TestAppContext, fx: &Fixture) -> usize {
 }
 
 fn tab_texts(cx: &mut TestAppContext, fx: &Fixture, i: usize) -> Vec<String> {
-    let id = ElementId::from(("tab", i));
-    cx.update_window(fx.handle, |_, w, _| {
-        gpui_kit::base::test_support::texts(w)
-            .into_iter()
-            .filter(|t| t.visible() && t.path().contains(&id))
-            .map(|t| t.text().to_string())
-            .filter(|t| !t.is_empty())
-            .collect()
-    })
-    .unwrap()
+    texts_under(cx, fx, ("tab", i))
 }
 
 /// Whether the active tab's pane name `k` is drawn dimmed (`opacity: 0.5`).
@@ -1756,6 +1747,159 @@ fn a_split_tab_renames_and_reopens_as_a_workspace(cx: &mut TestAppContext) {
             wire(&fx.root.join("Documents"))
         ]
     );
+}
+
+fn click(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, cx| w.click(id, cx))
+        .unwrap();
+    settle(cx, fx);
+}
+
+/// Texts drawn inside the element `id`.
+fn texts_under(cx: &mut TestAppContext, fx: &Fixture, id: impl Into<ElementId>) -> Vec<String> {
+    let id = id.into();
+    cx.update_window(fx.handle, |_, w, _| {
+        gpui_kit::base::test_support::texts(w)
+            .into_iter()
+            .filter(|t| t.visible() && t.path().contains(&id))
+            .map(|t| t.text().to_string())
+            .filter(|t| !t.is_empty())
+            .collect()
+    })
+    .unwrap()
+}
+
+/// The dialog as a layout surface: its card in the window, the rows
+/// spanning the list, their parts inside them.
+fn workspaces_surface(cx: &mut TestAppContext, fx: &Fixture, context: &str) {
+    use common::layout::{Axis, Rect, Role};
+    cx.update_window(fx.handle, |_, w, _| {
+        let vp = w.viewport_size();
+        let content = Rect::new(0., 0., f32::from(vp.width), f32::from(vp.height));
+        let surface = common::layout::collect(
+            w,
+            "workspaces",
+            &["workspaces-dialog"],
+            content,
+            Axis::Y,
+            |id| {
+                if id == "workspaces-dialog" || id == "workspace-list" {
+                    Some(Role::Container)
+                } else if id.starts_with("workspace-item") || id.starts_with("workspaces-header") {
+                    Some(Role::Item)
+                } else if id.starts_with("workspace-") {
+                    Some(Role::Part)
+                } else {
+                    None
+                }
+            },
+        );
+        common::layout::assert_clean(&surface, context);
+        let list = w.try_find("workspace-list").expect("the list").bounds();
+        let mut ix = 0usize;
+        while let Some(row) = w.try_find(("workspace-item", ix)) {
+            let row = row.bounds();
+            assert!(
+                (row.left() - list.left()).abs() <= px(1.)
+                    && (row.right() - list.right()).abs() <= px(1.),
+                "{context}: row {ix} {row:?} spans the list {list:?}"
+            );
+            ix += 1;
+        }
+    })
+    .unwrap();
+}
+
+/// `WorkspaceDialog.svelte`: "Workspaces: Manage..." lists the saved
+/// layouts; "+ Save Current Layout" saves this window's tabs under a typed
+/// name (the same name updates it), the pencil renames a row, the cross
+/// deletes it, Escape steps back from a rename to the list and then closes,
+/// and clicking a row brings its layout back.
+#[gpui_kit::test]
+fn the_workspaces_dialog_saves_renames_deletes_and_restores(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 1200.);
+    let open = |cx: &mut TestAppContext| find(cx, &fx, "workspaces-dialog").is_some();
+    split_pictures_documents(cx, &fx);
+    run(cx, &fx, CommandId::ManageWorkspaces);
+    assert!(open(cx), "Manage... opens the dialog");
+    assert!(texts_under(cx, &fx, "workspaces-dialog")
+        .iter()
+        .any(|t| t == "No saved workspaces yet"));
+    keys(cx, &fx, "escape");
+    assert!(!open(cx));
+    run(cx, &fx, CommandId::SaveWorkspace);
+    assert!(open(cx), "Save Current Layout opens the dialog");
+    let save_as = |cx: &mut TestAppContext, name: &str| {
+        click(cx, &fx, "workspace-save-new");
+        assert!(
+            find(cx, &fx, "workspace-name-input").is_some(),
+            "the name field"
+        );
+        cx.update_window(fx.handle, |_, w, cx| w.input(name, cx))
+            .unwrap();
+        keys(cx, &fx, "enter");
+    };
+    save_as(cx, "Docs");
+    assert!(
+        find(cx, &fx, "workspace-save-form").is_none(),
+        "back to the list"
+    );
+    assert_eq!(texts_under(cx, &fx, ("workspace-name", 0usize)), ["Docs"]);
+    let meta = texts_under(cx, &fx, ("workspace-meta", 0usize)).concat();
+    assert!(meta.starts_with("1 tab \u{b7} "), "{meta}");
+    save_as(cx, "Other");
+    save_as(cx, "Docs");
+    assert!(
+        find(cx, &fx, ("workspace-item", 2usize)).is_none(),
+        "Docs updated, not added"
+    );
+    workspaces_surface(cx, &fx, "two workspaces");
+
+    // Rename by the pencil and Enter; Escape cancels a rename only.
+    let names = |cx: &mut TestAppContext| -> Vec<String> {
+        (0..2usize)
+            .flat_map(|i| texts_under(cx, &fx, ("workspace-name", i)))
+            .collect()
+    };
+    let docs = names(cx).iter().position(|n| n == "Docs").unwrap();
+    click(cx, &fx, ("workspace-rename-button", docs));
+    assert!(find(cx, &fx, ("workspace-rename", docs)).is_some());
+    keys(cx, &fx, "ctrl-a");
+    cx.update_window(fx.handle, |_, w, cx| w.input("Pictures and Documents", cx))
+        .unwrap();
+    keys(cx, &fx, "enter");
+    assert!(find(cx, &fx, ("workspace-rename", docs)).is_none());
+    assert!(
+        names(cx).contains(&"Pictures and Documents".to_string()),
+        "{:?}",
+        names(cx)
+    );
+    click(cx, &fx, ("workspace-rename-button", 0usize));
+    keys(cx, &fx, "escape");
+    assert!(open(cx), "Escape ends the rename, not the dialog");
+    assert!(find(cx, &fx, ("workspace-rename", 0usize)).is_none());
+
+    // Escape from the save form goes back to the list.
+    click(cx, &fx, "workspace-save-new");
+    keys(cx, &fx, "escape");
+    assert!(open(cx) && find(cx, &fx, "workspace-save-form").is_none());
+
+    let other = names(cx).iter().position(|n| n == "Other").unwrap();
+    click(cx, &fx, ("workspace-delete", other));
+    assert_eq!(names(cx), ["Pictures and Documents"]);
+    workspaces_surface(cx, &fx, "one workspace");
+    keys(cx, &fx, "escape");
+    assert!(!open(cx), "Escape on the list closes the dialog");
+
+    // A click on a row brings its two panes back and closes the dialog.
+    run(cx, &fx, CommandId::ToggleDualPane);
+    assert_eq!(pane_count(cx, &fx), 1);
+    run(cx, &fx, CommandId::ManageWorkspaces);
+    click(cx, &fx, ("workspace-info", 0usize));
+    assert!(!open(cx));
+    assert_eq!(pane_count(cx, &fx), 2, "the saved layout is back");
+    assert_eq!(tab_texts(cx, &fx, 0), ["Pictures", "Documents"]);
 }
 
 /// `pane-tabs.spec.ts` "single-pane tabs cannot be renamed by double-click";

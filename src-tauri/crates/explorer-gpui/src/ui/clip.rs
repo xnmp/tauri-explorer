@@ -1,5 +1,6 @@
 //! Clipping a child to a mask (`Clipped`): the floating rename box to its
-//! list's scroller, the context menu to the part its entrance has revealed.
+//! list's scroller, a context menu or dialog card to the part its entrance
+//! has revealed.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -22,10 +23,10 @@ pub struct Clipped {
     /// box's offset from its name, which its anchor works out from this
     /// frame's layout before the deferred box is placed (`None`: none).
     pub shift: Option<Rc<Cell<f32>>>,
-    /// How far the context menu's reveal has run and how far it drops
-    /// (`ui::motion::reveal`): the child is lifted by `reveal_lift` and
-    /// the mask follows its lifted box instead of `mask`'s value.
-    pub reveal: Option<(f32, Pixels)>,
+    /// How far a reveal (`ui::motion::reveal`) has run, how far it drops
+    /// and its clip's final outset: the child is lifted by `reveal_lift`
+    /// and the mask follows its lifted box instead of `mask`'s value.
+    pub reveal: Option<(f32, Pixels, Pixels)>,
 }
 
 impl Clipped {
@@ -68,13 +69,14 @@ impl Element for Clipped {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let lift = self.reveal.map_or(px(0.), |(t, drop)| {
+        let lift = self.reveal.map_or(px(0.), |(t, drop, outset)| {
             let lift = crate::ui::motion::reveal_lift(t, drop);
             let lifted = Bounds {
                 origin: point(bounds.origin.x, bounds.origin.y + lift),
                 size: bounds.size,
             };
-            self.mask.set(crate::ui::motion::reveal_mask(lifted, t));
+            self.mask
+                .set(crate::ui::motion::reveal_mask(lifted, t, outset));
             lift
         });
         let mut child = std::mem::replace(&mut self.child, Empty.into_any_element());

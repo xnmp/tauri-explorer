@@ -134,6 +134,7 @@ pub enum Overlay {
     ImageJob(Entity<crate::ui::image_jobs::ImageJobView>),
     AiColumn(Entity<crate::ui::ai::columns::AiColumnView>),
     ImageEditor(Entity<crate::ui::image_editor::ImageEditorView>),
+    Workspaces(Entity<crate::ui::workspaces_dialog::WorkspacesView>),
 }
 
 impl Overlay {
@@ -153,6 +154,7 @@ impl Overlay {
             Overlay::ImageJob(v) => v.clone().into(),
             Overlay::AiColumn(v) => v.clone().into(),
             Overlay::ImageEditor(v) => v.clone().into(),
+            Overlay::Workspaces(v) => v.clone().into(),
         }
     }
 }
@@ -1598,6 +1600,11 @@ impl WorkspaceView {
             }
             RestoreClosedTab => self.restore_closed_surface(window, cx),
             OpenWorkspace => self.open_workspace_picker(window, cx),
+            // `workspace.open` and `workspace.saveQuick` both open the
+            // dialog on its list.
+            ManageWorkspaces | SaveWorkspace => {
+                self.open_overlay(OverlayKind::Workspaces, window, cx)
+            }
             NextTab => {
                 self.end_address_edit(window, cx);
                 self.model.next_tab();
@@ -1943,7 +1950,12 @@ impl WorkspaceView {
 
     /// `windowTabsManager.restoreFromState(workspace.state)`: the window's
     /// tabs become the workspace's.
-    fn restore_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn restore_workspace(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(saved) = AppState::get(cx)
             .store
             .workspaces
@@ -2196,6 +2208,12 @@ impl WorkspaceView {
                 let me = cx.entity().downgrade();
                 Overlay::Jobs(cx.new(|cx| crate::ui::jobs_panel::JobsView::new(me, window, cx)))
             }
+            OverlayKind::Workspaces => {
+                let me = cx.entity().downgrade();
+                Overlay::Workspaces(
+                    cx.new(|cx| crate::ui::workspaces_dialog::WorkspacesView::new(me, window, cx)),
+                )
+            }
         };
         self.set_overlay(overlay, window, cx);
     }
@@ -2269,6 +2287,11 @@ impl WorkspaceView {
                 })
             }
             Overlay::AiColumn(v) => {
+                cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
+                    on_event(this, ev, w, cx)
+                })
+            }
+            Overlay::Workspaces(v) => {
                 cx.subscribe_in(v, window, move |this, _, ev: &DialogEvent, w, cx| {
                     on_event(this, ev, w, cx)
                 })
@@ -4240,17 +4263,21 @@ impl Render for WorkspaceView {
             // `executeCommand`: a command whose `when` is false does not
             // run, wherever in the window it would be handled (a pane's
             // file-list commands included) and however it was started.
-            // The recent-actions trail (#1688) records every command run,
-            // by its WebView id only. A command the rename box keeps (an
-            // exclusive field) is not run, so not recorded either. The
-            // palette's command history records where a command runs
-            // ([`Run::taken`]), for the origins that count.
+            // The recent-actions trail (#1688) records, by its WebView id
+            // only, every command `executeCommand` runs: the palette's and
+            // keyboard routing's, not a menu's (PICK2-R3). A command the
+            // rename box keeps (an exclusive field) is not run, so not
+            // recorded either. The palette's command history records where
+            // a command runs ([`Run::taken`]), for the same origins.
             .capture_action(cx.listener(|this, a: &Run, window, cx| {
                 if !this.admits(a.0, cx) {
                     cx.stop_propagation();
                     return;
                 }
-                if !this.modal_open(cx) && !this.active_pane().read(cx).edit_focused(window, cx) {
+                if a.1.records_use()
+                    && !this.modal_open(cx)
+                    && !this.active_pane().read(cx).edit_focused(window, cx)
+                {
                     explorer_platform::recent_actions::record(
                         crate::domain::commands::spec(a.0).key,
                     )
@@ -4382,6 +4409,7 @@ enum OverlayKind {
     Report,
     Plugins,
     Jobs,
+    Workspaces,
 }
 
 impl WorkspaceView {

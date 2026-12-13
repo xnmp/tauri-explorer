@@ -883,7 +883,8 @@ impl FileMenu {
                             .children(rows),
                         // `.submenu` takes the same `menuReveal`.
                         ("context-submenu-reveal", row),
-                        tk.px(crate::ui::motion::MENU_DROP),
+                        tk.px(1.),
+                        crate::ui::motion::MENU_REVEAL,
                     )),
             )
             .with_priority(1)
@@ -1236,7 +1237,7 @@ impl Render for FileMenu {
         // appear at once.
         let menu = if context {
             let key = ("context-menu-reveal", cx.entity_id().as_u64() as usize);
-            crate::ui::motion::reveal(menu, key, tk.px(crate::ui::motion::MENU_DROP))
+            crate::ui::motion::reveal(menu, key, tk.px(1.), crate::ui::motion::MENU_REVEAL)
         } else {
             menu.into_any_element()
         };

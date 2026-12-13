@@ -377,6 +377,37 @@ pub fn save_workspace(
     id
 }
 
+/// `workspacesStore.rename`: the workspace `id` takes `name` (trimmed;
+/// a blank name changes nothing) and is marked updated.
+pub fn rename_workspace(list: &mut [SavedWorkspace], id: &str, name: &str, now: i64) {
+    let name = name.trim();
+    if name.is_empty() {
+        return;
+    }
+    if let Some(w) = list.iter_mut().find(|w| w.id == id) {
+        w.name = name.to_string();
+        w.updated_at = now;
+    }
+}
+
+/// `workspacesStore.remove`.
+pub fn remove_workspace(list: &mut Vec<SavedWorkspace>, id: &str) {
+    list.retain(|w| w.id != id);
+}
+
+/// `WorkspaceDialog.svelte`'s `.workspace-meta`: the tab count and when it
+/// was last saved, as `toLocaleDateString(undefined, { month: "short",
+/// day: "numeric", hour: "2-digit", minute: "2-digit" })` writes it in
+/// English (`3 tabs · Dec 14, 03:15 PM`); `updated` is local time.
+pub fn workspace_meta(w: &SavedWorkspace, updated: chrono::NaiveDateTime) -> String {
+    let n = w.state.tabs.len();
+    let plural = if n == 1 { "" } else { "s" };
+    format!(
+        "{n} tab{plural} \u{b7} {}",
+        updated.format("%b %-d, %I:%M %p")
+    )
+}
+
 /// Validates and bounds a persisted multi-window session.
 pub fn normalize_session(windows: Vec<SavedWindow>) -> Vec<SavedWindow> {
     let mut budget = MAX_TOTAL_LAYOUT_NODES;
@@ -578,6 +609,51 @@ mod tests {
             ids.len(),
             list.len(),
             "ids stay unique within one millisecond"
+        );
+    }
+
+    #[test]
+    fn workspaces_rename_by_id_and_delete() {
+        let mut list = Vec::new();
+        let a = save_workspace(&mut list, "A", workspace_state("/a"), 1);
+        let b = save_workspace(&mut list, "B", workspace_state("/b"), 2);
+        rename_workspace(&mut list, &a, "  Work  ", 5);
+        let names: Vec<_> = list.iter().map(|w| w.name.as_str()).collect();
+        assert_eq!(names, ["B", "Work"], "renamed in place, trimmed");
+        assert_eq!(list[1].updated_at, 5);
+        rename_workspace(&mut list, &b, "   ", 6);
+        assert_eq!(
+            (list[0].name.as_str(), list[0].updated_at),
+            ("B", 2),
+            "blank keeps it"
+        );
+        rename_workspace(&mut list, "nope", "X", 7);
+        remove_workspace(&mut list, &b);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, a);
+        remove_workspace(&mut list, "nope");
+        assert_eq!(list.len(), 1);
+    }
+
+    #[test]
+    fn workspace_meta_counts_tabs_and_dates_the_last_save() {
+        let mut list = Vec::new();
+        save_workspace(&mut list, "A", workspace_state("/a"), 1);
+        let at = |h, m| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 4)
+                .unwrap()
+                .and_hms_opt(h, m, 0)
+                .unwrap()
+        };
+        assert_eq!(
+            workspace_meta(&list[0], at(15, 5)),
+            "1 tab \u{b7} Dec 4, 03:05 PM"
+        );
+        let tab = list[0].state.tabs[0].clone();
+        list[0].state.tabs.push(tab);
+        assert_eq!(
+            workspace_meta(&list[0], at(0, 30)),
+            "2 tabs \u{b7} Dec 4, 12:30 AM"
         );
     }
 

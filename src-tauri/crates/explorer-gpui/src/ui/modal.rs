@@ -61,6 +61,9 @@ pub enum Card {
     /// panel, not a modal): solid, surface stroke,
     /// `0 8px 32px rgba(0,0,0,.15)`.
     Progress,
+    /// `WorkspaceDialog.svelte` `.dialog`: solid, surface stroke,
+    /// `0 8px 32px rgba(0,0,0,.24)`.
+    Workspace,
     /// `KeybindingsDialog.svelte` / `PluginsDialog.svelte`: solid, surface
     /// stroke, `--shadow-dialog` (also the shell's own panels with no
     /// WebView stylesheet: cheatsheet, background jobs, AI suggestions,
@@ -149,6 +152,12 @@ impl Card {
                 stroke: hsla(t.surface_stroke.over(solid)),
                 radius: RADIUS_LG,
                 shadow: vec![shadow(tk, 0., 8., 32., 0., Rgba::with_alpha(0, 0.15))],
+            },
+            Card::Workspace => Chrome {
+                fill: hsla(solid),
+                stroke: hsla(t.surface_stroke.over(solid)),
+                radius: RADIUS_LG,
+                shadow: vec![shadow(tk, 0., 8., 32., 0., Rgba::with_alpha(0, 0.24))],
             },
             Card::Panel => Chrome {
                 fill: hsla(solid),
@@ -1230,7 +1239,17 @@ impl Render for ModalView {
                     this.dismiss(window, cx);
                 }
             }))
-            .child(card_el)
+            .child(match card {
+                // `.modal-card`'s `modal-card-in`; the conflict and SCM
+                // cards have no entrance.
+                Card::Modal | Card::ModalSolid | Card::Delete => crate::ui::motion::reveal(
+                    card_el,
+                    "modal-reveal",
+                    tk.px(1.),
+                    crate::ui::motion::MODAL_CARD_IN,
+                ),
+                _ => card_el.into_any_element(),
+            })
     }
 }
 

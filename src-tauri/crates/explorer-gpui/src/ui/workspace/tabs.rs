@@ -255,50 +255,29 @@ impl WorkspaceView {
     /// The island seam (`ui::layout::seam`): built at paint time from the
     /// active tab and viewport bounds this frame's prepaint recorded.
     fn seam_layer(&self, lt: &crate::domain::layout::LayoutTokens, tk: &Tokens) -> AnyElement {
-        use crate::domain::island_seam::{Contour, Seam, TAB_FILLET};
         let zoom = tk.scale;
         let t = lt.tab.clone();
-        let bar_h = t.titlebar_height;
-        let base = bar_h - t.base_row;
         let active = self.tabs.active_bounds.clone();
         let view = self.tabs.view_bounds.clone();
-        let height = tk.px(bar_h + t.surface_radius.max(1.0) + 1.0);
-        crate::ui::layout::seam(zoom, height, move |bounds, _| {
-            let css = |v: Pixels, from: Pixels| f32::from(v - from) / zoom;
-            let width = f32::from(bounds.size.width) / zoom;
-            let (x0, y0) = (bounds.origin.x, bounds.origin.y);
-            let view = view
-                .get()
-                .map(|v| (css(v.left(), x0), css(v.right(), x0)))
-                .unwrap_or((0.0, width));
-            let tab = active.get().and_then(|b| {
-                let left = css(b.left(), x0);
-                let tab_width = f32::from(b.size.width) / zoom;
-                let shown = left.max(view.0) + 1.0 <= (left + tab_width).min(view.1);
-                shown.then(|| {
-                    let fillet = if t.fillets { TAB_FILLET } else { 0.0 };
-                    let radius = t.tab_radius.min(tab_width / 2.0);
-                    (
-                        Contour::new(left, tab_width, css(b.top(), y0), base, radius, fillet),
-                        tab_width,
-                    )
-                })
-            });
-            Some(Seam {
-                width,
-                base,
-                surface_radius: t.surface_radius,
-                view,
-                presence: tab
-                    .map(|(_, w)| ((w - 2.0) / 16.0).clamp(0.0, 1.0))
-                    .unwrap_or(0.0),
-                tab: tab.map(|(c, _)| c),
-                shade: t.shade,
-                lift: t.lift,
-                key: t.key,
-                edge: t.edge,
-            })
+        let height = tk.px(t.titlebar_height + t.surface_radius.max(1.0) + 1.0);
+        crate::ui::layout::seam(zoom, height, move |bounds, window| {
+            let device = window.scale_factor();
+            Some(seam_in(&t, zoom, device, bounds, active.get(), view.get()))
         })
+    }
+
+    /// The seam the strip paints over `bar` (the title bar's box) at
+    /// `device` pixels per window pixel, for the selected tab and strip
+    /// viewport the last frame recorded.
+    pub fn seam(
+        &self,
+        t: &crate::domain::layout::TabSeam,
+        zoom: f32,
+        device: f32,
+        bar: Bounds<Pixels>,
+    ) -> crate::domain::island_seam::Seam {
+        let (active, view) = (self.tabs.active_bounds.get(), self.tabs.view_bounds.get());
+        seam_in(t, zoom, device, bar, active, view)
     }
 
     /// Each tab's eased slide-in progress this frame (1 when settled):
@@ -2494,4 +2473,59 @@ fn fillets(i: usize, last: bool, fill: Hsla, tk: &Tokens) -> Vec<AnyElement> {
         );
     }
     out
+}
+
+/// The seam over `bounds` (window pixels) with the selected tab at
+/// `active` and the strip's viewport at `view`, in the bar's CSS pixels.
+/// The strip base is the tab's bottom as layout placed it, on the device
+/// grid (`snapY`), so the outline's stroke covers whole device rows.
+fn seam_in(
+    t: &crate::domain::layout::TabSeam,
+    zoom: f32,
+    device: f32,
+    bounds: Bounds<Pixels>,
+    active: Option<Bounds<Pixels>>,
+    view: Option<Bounds<Pixels>>,
+) -> crate::domain::island_seam::Seam {
+    use crate::domain::island_seam::{Contour, Seam, TAB_FILLET};
+    let css = |v: Pixels, from: Pixels| f32::from(v - from) / zoom;
+    let scale = zoom * device;
+    let snap = |v: f32| (v * scale).round() / scale;
+    let base = snap(
+        active
+            .map(|b| css(b.bottom(), bounds.origin.y))
+            .unwrap_or(t.titlebar_height - t.base_row),
+    );
+    let width = f32::from(bounds.size.width) / zoom;
+    let (x0, y0) = (bounds.origin.x, bounds.origin.y);
+    let view = view
+        .map(|v| (css(v.left(), x0), css(v.right(), x0)))
+        .unwrap_or((0.0, width));
+    let tab = active.and_then(|b| {
+        let left = css(b.left(), x0);
+        let tab_width = f32::from(b.size.width) / zoom;
+        let shown = left.max(view.0) + 1.0 <= (left + tab_width).min(view.1);
+        shown.then(|| {
+            let fillet = if t.fillets { TAB_FILLET } else { 0.0 };
+            let radius = t.tab_radius.min(tab_width / 2.0);
+            (
+                Contour::new(left, tab_width, css(b.top(), y0), base, radius, fillet),
+                tab_width,
+            )
+        })
+    });
+    Seam {
+        width,
+        base,
+        surface_radius: t.surface_radius,
+        view,
+        presence: tab
+            .map(|(_, w)| ((w - 2.0) / 16.0).clamp(0.0, 1.0))
+            .unwrap_or(0.0),
+        tab: tab.map(|(c, _)| c),
+        shade: t.shade,
+        lift: t.lift,
+        key: t.key,
+        edge: t.edge,
+    }
 }

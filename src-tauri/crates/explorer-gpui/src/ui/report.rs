@@ -1231,73 +1231,80 @@ impl Render for ReportView {
             );
 
         backdrop("report-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            div()
-                .id("report-dialog")
-                .test_support()
-                .track_focus(&self.focus)
-                .key_context("ReportDialog")
-                .capture_key_down(cx.listener(Self::key))
-                .w(px(width))
-                .max_h(px(max_h))
-                .flex()
-                .flex_col()
-                .gap(tk.px(GAP))
-                .p(tk.px(PAD))
-                .overflow_hidden()
-                // `.modal-card.user-report-dialog`.
-                .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Modal, &tk))
-                // A release on the card is not a click on the backdrop.
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    div()
-                        .id("report-header")
-                        .test_support()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(tk.text_px(18.))
-                                .line_height(tk.px(18. * LINE))
-                                // The UA's `h2` weight (TEXT-O4).
-                                .font_weight(FontWeight::BOLD)
-                                .child("Report Issue".test_text("Report Issue")),
-                        )
-                        .child(
-                            div()
-                                .id("report-close")
-                                .test_support()
-                                .cursor_pointer()
-                                // `.close`: 22px type on a button's `normal`
-                                // line. No padding: the page's `* { padding:
-                                // 0 }` (`+page.svelte:346-350`) beats the
-                                // UA's `1px 6px`, so the glyph ends at the
-                                // card's padding edge (PX6-N4).
-                                .text_size(tk.text_px(22.))
-                                .line_height(tk.px(22. * 1.21))
-                                .text_color(tk.c(|t| t.text_primary))
-                                .child("\u{00D7}".test_text("\u{00D7}"))
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close))),
-                        ),
-                )
-                .child(
-                    // Only the body scrolls, under its own scrollbar.
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .child(body)
-                        .child(crate::ui::scrollbar::vertical(
-                            "report-vbar",
-                            &self.scroll,
-                            &tk,
-                        )),
-                )
-                .child(footer),
+            crate::ui::motion::reveal(
+                div()
+                    .id("report-dialog")
+                    .test_support()
+                    .track_focus(&self.focus)
+                    .key_context("ReportDialog")
+                    .capture_key_down(cx.listener(Self::key))
+                    .w(px(width))
+                    .max_h(px(max_h))
+                    .flex()
+                    .flex_col()
+                    .gap(tk.px(GAP))
+                    .p(tk.px(PAD))
+                    .overflow_hidden()
+                    // `.modal-card.user-report-dialog`.
+                    .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Modal, &tk))
+                    // A release on the card is not a click on the backdrop.
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .id("report-header")
+                            .test_support()
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(tk.text_px(18.))
+                                    .line_height(tk.px(18. * LINE))
+                                    // The UA's `h2` weight (TEXT-O4).
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("Report Issue".test_text("Report Issue")),
+                            )
+                            .child(
+                                div()
+                                    .id("report-close")
+                                    .test_support()
+                                    .cursor_pointer()
+                                    // `.close`: 22px type on a button's `normal`
+                                    // line. No padding: the page's `* { padding:
+                                    // 0 }` (`+page.svelte:346-350`) beats the
+                                    // UA's `1px 6px`, so the glyph ends at the
+                                    // card's padding edge (PX6-N4).
+                                    .text_size(tk.text_px(22.))
+                                    .line_height(tk.px(22. * 1.21))
+                                    .text_color(tk.c(|t| t.text_primary))
+                                    .child("\u{00D7}".test_text("\u{00D7}"))
+                                    .on_click(
+                                        cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        // Only the body scrolls, under its own scrollbar.
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(body)
+                            .child(crate::ui::scrollbar::vertical(
+                                "report-vbar",
+                                &self.scroll,
+                                &tk,
+                            )),
+                    )
+                    .child(footer),
+                "report-reveal",
+                tk.px(1.),
+                crate::ui::motion::MODAL_CARD_IN,
+            ),
         )
     }
 }

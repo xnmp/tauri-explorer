@@ -26,6 +26,13 @@ pub const LIGHT_DY: f32 = 2.5;
 pub const KEY_BLUR: f32 = 2.5;
 pub const LIFT_BLUR: f32 = 2.5;
 
+/// `paintedWidth(grid, 1)`: the outline's stroke as layout paints a 1px
+/// border at `scale` device pixels per CSS pixel, whole device pixels and
+/// at least one, in CSS pixels.
+pub fn painted_stroke(scale: f32) -> f32 {
+    (scale + 1e-6).floor().max(1.0) / scale
+}
+
 /// `tabStripPadding`: the lead that puts the first tab's foot past the
 /// surface's rounded top-left corner.
 pub fn strip_padding(surface_radius: f32, area_left: f32, fillet: f32) -> f32 {

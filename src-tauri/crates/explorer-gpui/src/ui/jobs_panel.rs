@@ -509,7 +509,7 @@ impl Render for JobsView {
         backdrop("background-jobs-backdrop", cx, |this: &mut Self, cx| {
             this.close(cx)
         })
-        .child(
+        .child(crate::ui::motion::reveal(
             card("background-jobs", 520., crate::ui::modal::Card::Panel, &tk)
                 .test_support()
                 .track_focus(&self.focus)
@@ -531,6 +531,9 @@ impl Render for JobsView {
                         }))
                         .children(body),
                 ),
-        )
+            "background-jobs-reveal",
+            tk.px(1.),
+            crate::ui::motion::MODAL_CARD_QUICK,
+        ))
     }
 }

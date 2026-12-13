@@ -792,3 +792,120 @@ fn focus_moved_out_of_a_dialog_comes_back(cx: &mut TestAppContext) {
     assert!(!is_open(cx, &fx), "Escape dismisses after coming back");
     assert_eq!(*ran.borrow(), 0);
 }
+
+/// The card `id`'s box in this frame and the clip its card quads paint in
+/// (window pixels; `None`: nothing of it is painted), and whether the
+/// window-wide backdrop is painted whole and unclipped.
+fn card_frame(
+    cx: &mut TestAppContext,
+    fx: &Fixture,
+    id: &'static str,
+) -> (Bounds<Pixels>, Option<Bounds<f32>>, bool) {
+    with_window(cx, fx, |w, cx| {
+        w.render_frame(cx);
+        let card = w.find(id).bounds();
+        let scale = w.scale_factor();
+        let viewport = w.viewport_size();
+        let to = |b: Bounds<gpui_kit::ScaledPixels>| {
+            Bounds::new(
+                gpui_kit::point(b.origin.x.0 / scale, b.origin.y.0 / scale),
+                size(b.size.width.0 / scale, b.size.height.0 / scale),
+            )
+        };
+        let near = |a: f32, b: Pixels| (a - f32::from(b)).abs() < 0.5;
+        let quads = w.painted_quads();
+        // GPUI paints a rounded box as pieces of one quad, each masked to
+        // its part: the card's clip is their union.
+        let clip = quads
+            .iter()
+            .filter(|q| {
+                let b = to(q.bounds);
+                near(b.origin.x, card.origin.x)
+                    && near(b.origin.y, card.origin.y)
+                    && near(b.size.width, card.size.width)
+                    && near(b.size.height, card.size.height)
+            })
+            .map(|q| to(q.content_mask.bounds))
+            .reduce(|a, b| a.union(&b));
+        let dim = ui::theme::modal_backdrop(ui::theme::Tokens::get(cx).t.dark);
+        let backdrop = quads.iter().any(|q| {
+            let (b, m) = (to(q.bounds), to(q.content_mask.bounds));
+            q.background
+                .as_solid()
+                .is_some_and(|c| common::paint::same(c, dim))
+                && near(b.size.width, viewport.width)
+                && near(b.size.height, viewport.height)
+                && near(m.size.height, viewport.height)
+        });
+        (card, clip, backdrop)
+    })
+}
+
+/// RN-10 (`modal-opening.spec.ts`; `modal.css`'s `modal-card-in`): the
+/// overlay is there, dimmed, from the dialog's first frame, while its card
+/// opens downward from its top edge and drops 6px into place: 250ms for a
+/// `.modal-card` (the delete confirmation), 150ms for `.settings-dialog`.
+/// A card with no entrance (the conflict prompt) and every card under
+/// reduced motion is whole at once.
+#[gpui_kit::test]
+fn a_dialog_card_reveals_downward_over_a_backdrop_there_at_once(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let fx = fixture(cx);
+    type Open<'a> = &'a dyn Fn(&mut TestAppContext);
+    let cases: [(&str, Duration, Open); 2] = [
+        ("delete-dialog", Duration::from_millis(250), &|cx| {
+            open_delete(cx, &fx, &file("a.txt"), false);
+        }),
+        ("settings", Duration::from_millis(150), &|cx| {
+            keys(cx, &fx, "ctrl-,")
+        }),
+    ];
+    for (id, duration, open) in cases {
+        cx.update(|cx| cx.set_reduce_motion(true));
+        open(cx);
+        let (settled, clip, _) = card_frame(cx, &fx, id);
+        let whole = clip.unwrap_or_else(|| panic!("{id}: reduced motion paints it at once"));
+        keys(cx, &fx, "escape");
+        assert!(!is_open(cx, &fx), "{id} closed");
+
+        cx.update(|cx| cx.set_reduce_motion(false));
+        open(cx);
+        let (start, clip, backdrop) = card_frame(cx, &fx, id);
+        assert!(backdrop, "{id}: the overlay is whole in the first frame");
+        assert_eq!(
+            start.top(),
+            settled.top() - px(6.),
+            "{id}: it starts 6px up"
+        );
+        assert_eq!(
+            clip, None,
+            "{id}: nothing of the card shows in its first frame"
+        );
+        cx.executor().advance_clock(duration / 25);
+        let (mid, clip, backdrop) = card_frame(cx, &fx, id);
+        assert!(backdrop, "{id}: the overlay stays whole");
+        let clip = clip.unwrap_or_else(|| panic!("{id}: part of the card shows"));
+        assert!(
+            mid.top() > start.top() && mid.top() < settled.top(),
+            "{id}: dropping, {mid:?}"
+        );
+        assert!(
+            clip.top() <= f32::from(mid.top()) + 0.5
+                && clip.bottom() > f32::from(mid.top()) + 1.
+                && clip.bottom() < f32::from(mid.bottom()) - 1.,
+            "{id}: the top of {mid:?} shows: {clip:?}"
+        );
+        cx.executor().advance_clock(duration);
+        let (end, clip, _) = card_frame(cx, &fx, id);
+        assert_eq!(end, settled, "{id}: in place");
+        assert_eq!(clip, Some(whole), "{id}: the whole card shows");
+        keys(cx, &fx, "escape");
+    }
+    // `ConflictDialog.svelte` has no entrance.
+    open_conflict(cx, &fx, 0);
+    let (_, clip, backdrop) = card_frame(cx, &fx, "conflict-dialog");
+    assert!(
+        backdrop && clip.is_some(),
+        "the conflict prompt is whole at once"
+    );
+}

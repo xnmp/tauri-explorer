@@ -43,6 +43,8 @@ const FIELDS: &[(Field, usize)] = &[
     (Field::SettingsSearch, 1),
     (Field::KeybindingsSearch, 1),
     (Field::PluginsSearch, 1),
+    (Field::WorkspaceName, 1),
+    (Field::WorkspaceRename, 1),
 ];
 
 /// The border-box height each class gets in the WebView (design px):
@@ -73,6 +75,10 @@ fn css_height(field: Field, rows: usize) -> f32 {
         // `line-height: 1.5` (`PluginsDialog.svelte:49`): 6 + 19.5 + 6 and
         // 1px edges, 33.5px (the WebView's 46px at 140%, `PX2-N16`).
         (Field::PluginsSearch, _) => 33.5,
+        // `.save-input`: 8px 12px, 14px (`WorkspaceDialog.svelte:228`);
+        // `.rename-input`: 4px 8px, 13px.
+        (Field::WorkspaceName, _) => 16. + normal(14.) + 2.,
+        (Field::WorkspaceRename, _) => 8. + normal(13.) + 2.,
     }
 }
 

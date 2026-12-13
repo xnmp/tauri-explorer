@@ -61,6 +61,11 @@ pub enum Field {
     KeybindingsSearch,
     /// `PluginsDialog.svelte` `.plugins-search` (the plugin filter).
     PluginsSearch,
+    /// `WorkspaceDialog.svelte` `.save-input` (a new workspace's name).
+    WorkspaceName,
+    /// `WorkspaceDialog.svelte` `.rename-input` (a workspace renamed in
+    /// its row).
+    WorkspaceRename,
 }
 
 /// How a focused field shows its focus.
@@ -287,6 +292,20 @@ impl Field {
             // `padding: 2px 6px; border: 1px solid var(--accent);
             // border-radius: 4px`, 12px, `outline: none`
             // (`window-tab-bar.css:502-514`).
+            // `padding: 8px 12px`, `--font-size-body` (14px), focus accent
+            // (`WorkspaceDialog.svelte:228-241`).
+            Field::WorkspaceName => Look {
+                pad: (8., 12.),
+                text: 14.,
+                line: line(14.),
+                ..base
+            },
+            // `.rename-input`: `width: 100%; font-size: 13px; padding: 4px
+            // 8px` over `.save-input`'s box.
+            Field::WorkspaceRename => Look {
+                pad: (4., 8.),
+                ..base
+            },
             Field::TabRename => Look {
                 pad: (2., 6.),
                 text: 12.,

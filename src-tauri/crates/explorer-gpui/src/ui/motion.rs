@@ -27,24 +27,56 @@ pub fn enter<E: IntoElement + 'static>(
     )
 }
 
-/// `ContextMenu.svelte`'s `menuReveal`: 140ms.
-pub const MENU_REVEAL: Duration = Duration::from_millis(140);
-/// `menuReveal`'s `margin-top: -6px` at its start.
-pub const MENU_DROP: f32 = 6.;
-/// `menuReveal` ends at `clip-path: inset(-40px)`, outset so the flyout
-/// shadow is not clipped in its last frames.
-const MENU_REVEAL_OUTSET: f32 = 40.;
+/// A box opening downward from its top edge while it drops into place:
+/// `clip-path` from `inset(0 0 100% 0)` to `inset(-outset)` and
+/// `margin-top` from `-drop` to 0, over `duration` on `easing`.
+#[derive(Clone, Copy)]
+pub struct Reveal {
+    pub duration: Duration,
+    pub easing: fn(f32) -> f32,
+    /// The clip's final outset (CSS px), so the shadow is not clipped in
+    /// the last frames.
+    pub outset: f32,
+}
 
-/// The part of `bounds` `menuReveal` shows at `t` (0..1, eased): its
-/// `clip-path` runs from `inset(0 0 100% 0)` to `inset(-40px)`, each edge
-/// interpolated, so the box opens downward from its top edge while the
-/// clip grows out to the shadow. `None` once it is done (no clip).
-pub fn reveal_mask(bounds: Bounds<Pixels>, t: f32) -> Option<Bounds<Pixels>> {
+fn quint(t: f32) -> f32 {
+    crate::domain::easing::cubic_bezier(0., 0., 0., 1., t)
+}
+
+/// `ContextMenu.svelte`'s `menuReveal`: 140ms, `cubic-bezier(0, 0, 0,
+/// 1)`, ending at `inset(-40px)`.
+pub const MENU_REVEAL: Reveal = Reveal {
+    duration: Duration::from_millis(140),
+    easing: quint,
+    outset: 40.,
+};
+/// `modal.css`'s `.modal-card`: `modal-card-in 250ms cubic-bezier(0.1,
+/// 0.9, 0.2, 1)`, ending at `inset(-80px)`.
+pub const MODAL_CARD_IN: Reveal = Reveal {
+    duration: Duration::from_millis(250),
+    easing: |t| crate::domain::easing::cubic_bezier(0.1, 0.9, 0.2, 1., t),
+    outset: 80.,
+};
+/// `modal-card-in` at `150ms cubic-bezier(0, 0, 0, 1)`: `.settings-dialog`,
+/// `Modal.svelte`'s `.plugin-dialog` and `JobsPanel.svelte`'s `.panel`.
+pub const MODAL_CARD_QUICK: Reveal = Reveal {
+    duration: Duration::from_millis(150),
+    easing: quint,
+    outset: 80.,
+};
+/// The reveals' `margin-top: -6px` at their start.
+pub const MENU_DROP: f32 = 6.;
+
+/// The part of `bounds` a reveal shows at `t` (0..1, eased): its
+/// `clip-path` runs from `inset(0 0 100% 0)` to `inset(-outset)`, each
+/// edge interpolated, so the box opens downward from its top edge while
+/// the clip grows out to the shadow. `None` once it is done (no clip).
+pub fn reveal_mask(bounds: Bounds<Pixels>, t: f32, outset: Pixels) -> Option<Bounds<Pixels>> {
     if !t.is_finite() || t >= 1. {
         return None;
     }
     let t = t.max(0.);
-    let out = px(MENU_REVEAL_OUTSET * t);
+    let out = outset * t;
     let height = bounds.size.height * t + out * 2.;
     Some(Bounds {
         origin: point(bounds.origin.x - out, bounds.origin.y - out),
@@ -62,23 +94,34 @@ pub fn reveal_lift(t: f32, drop: Pixels) -> Pixels {
     }
 }
 
-/// The context menu (or its submenu) entering: the box opens downward
-/// from its top edge ([`reveal_mask`]) while it drops `drop` (6px at the
-/// window's zoom) into place ([`reveal_lift`]). `key` tells one opening
-/// from the next.
-pub fn reveal(menu: impl IntoElement, key: impl Into<ElementId>, drop: Pixels) -> AnyElement {
+/// A context menu (or its submenu) or a dialog card entering as `how`:
+/// the box opens downward from its top edge ([`reveal_mask`]) while it
+/// drops `unit` x 6px (the window's zoomed pixel) into place
+/// ([`reveal_lift`]). `key` tells one opening from the next.
+pub fn reveal(
+    el: impl IntoElement,
+    key: impl Into<ElementId>,
+    unit: Pixels,
+    how: Reveal,
+) -> AnyElement {
+    let (drop, outset) = (unit * MENU_DROP, unit * how.outset);
     let clipped = crate::ui::clip::Clipped {
-        child: menu.into_any_element(),
+        child: el.into_any_element(),
         mask: Default::default(),
         painted: Default::default(),
         shift: None,
-        reveal: Some((0., drop)),
+        reveal: Some((0., drop, outset)),
     };
-    enter(clipped, key, MENU_REVEAL, move |mut c, t| {
-        c.reveal = Some((t, drop));
-        c
-    })
-    .into_any_element()
+    clipped
+        .with_animation(
+            key,
+            Animation::new(how.duration).with_easing(how.easing),
+            move |mut c, t| {
+                c.reveal = Some((t, drop, outset));
+                c
+            },
+        )
+        .into_any_element()
 }
 
 /// `modal.css`'s `modal-shake`: 300ms `ease-out`.
@@ -244,18 +287,18 @@ mod tests {
             size: size(px(220.), px(300.)),
         };
         assert_eq!(
-            reveal_mask(b, 0.),
+            reveal_mask(b, 0., px(40.)),
             Some(Bounds {
                 origin: b.origin,
                 size: size(px(220.), px(0.)),
             })
         );
-        let half = reveal_mask(b, 0.5).unwrap();
+        let half = reveal_mask(b, 0.5, px(40.)).unwrap();
         assert_eq!(half.origin, point(px(80.), px(30.)));
         assert_eq!(half.size, size(px(260.), px(190.)));
-        assert_eq!(reveal_mask(b, 1.), None);
-        assert_eq!(reveal_mask(b, f32::NAN), None);
-        assert_eq!(reveal_mask(b, -1.), reveal_mask(b, 0.));
+        assert_eq!(reveal_mask(b, 1., px(40.)), None);
+        assert_eq!(reveal_mask(b, f32::NAN, px(40.)), None);
+        assert_eq!(reveal_mask(b, -1., px(40.)), reveal_mask(b, 0., px(40.)));
         assert_eq!(reveal_lift(0., px(6.)), px(-6.));
         assert_eq!(reveal_lift(0.5, px(6.)), px(-3.));
         assert_eq!(reveal_lift(1., px(6.)), px(0.));

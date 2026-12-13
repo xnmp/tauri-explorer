@@ -1448,71 +1448,80 @@ impl Render for SettingsView {
             build_body(true, window, cx),
         );
         backdrop("settings-backdrop", cx, |_, cx| cx.emit(DialogEvent::Close)).child(
-            card("settings", 600., crate::ui::modal::Card::Settings, &tk)
-                .test_support()
-                .track_focus(&self.focus)
-                .capture_key_down(cx.listener(Self::key))
-                .on_action(cx.listener(Self::on_run))
-                // `.dialog-header` (`SettingsDialog.svelte:593-628`): the
-                // title, the filter (`flex: 1; max-width: 200px; margin: 0
-                // 12px`) and the close button, the space left over split
-                // between them (`justify-content: space-between`), so the
-                // filter sits between the two, not against the button.
-                .child(
-                    div()
-                        .id("settings-header")
-                        .test_support()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_between()
-                        .px(tk.px(20.))
-                        .py(tk.px(16.))
-                        .border_b_1()
-                        .border_color(tk.c(|t| t.divider.over(t.background)))
-                        // `.dialog-header h2 { font-weight: 600 }`.
-                        .child(dialog_title("Settings", &tk).font_weight(FontWeight::SEMIBOLD))
-                        .child(
-                            TextField::new("settings-filter", Field::SettingsSearch, &self.search)
+            crate::ui::motion::reveal(
+                card("settings", 600., crate::ui::modal::Card::Settings, &tk)
+                    .test_support()
+                    .track_focus(&self.focus)
+                    .capture_key_down(cx.listener(Self::key))
+                    .on_action(cx.listener(Self::on_run))
+                    // `.dialog-header` (`SettingsDialog.svelte:593-628`): the
+                    // title, the filter (`flex: 1; max-width: 200px; margin: 0
+                    // 12px`) and the close button, the space left over split
+                    // between them (`justify-content: space-between`), so the
+                    // filter sits between the two, not against the button.
+                    .child(
+                        div()
+                            .id("settings-header")
+                            .test_support()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_between()
+                            .px(tk.px(20.))
+                            .py(tk.px(16.))
+                            .border_b_1()
+                            .border_color(tk.c(|t| t.divider.over(t.background)))
+                            // `.dialog-header h2 { font-weight: 600 }`.
+                            .child(dialog_title("Settings", &tk).font_weight(FontWeight::SEMIBOLD))
+                            .child(
+                                TextField::new(
+                                    "settings-filter",
+                                    Field::SettingsSearch,
+                                    &self.search,
+                                )
                                 .flex_1()
                                 .max_w(tk.px(200.))
                                 .mx(tk.px(12.)),
-                        )
-                        .child(
-                            close_button(
-                                "settings-close",
-                                &tk,
-                                cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
                             )
-                            .test_support(),
-                        ),
-                )
-                .children(error.map(|e| {
-                    let text = format!("Settings could not be saved: {e}");
-                    div()
-                        .id("settings-error")
-                        .test_support()
-                        .px(tk.px(20.))
-                        .py(tk.px(8.))
-                        .text_size(tk.text_px(12.))
-                        .text_color(tk.c(|t| t.critical))
-                        .child(text.clone().test_text(text))
-                }))
-                // `.dialog-content`
-                .child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .child(body)
-                        .child(crate::ui::scrollbar::vertical(
-                            "settings-vbar",
-                            &self.scroll,
-                            &tk,
-                        )),
-                ),
+                            .child(
+                                close_button(
+                                    "settings-close",
+                                    &tk,
+                                    cx.listener(|_, _, _, cx| cx.emit(DialogEvent::Close)),
+                                )
+                                .test_support(),
+                            ),
+                    )
+                    .children(error.map(|e| {
+                        let text = format!("Settings could not be saved: {e}");
+                        div()
+                            .id("settings-error")
+                            .test_support()
+                            .px(tk.px(20.))
+                            .py(tk.px(8.))
+                            .text_size(tk.text_px(12.))
+                            .text_color(tk.c(|t| t.critical))
+                            .child(text.clone().test_text(text))
+                    }))
+                    // `.dialog-content`
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(body)
+                            .child(crate::ui::scrollbar::vertical(
+                                "settings-vbar",
+                                &self.scroll,
+                                &tk,
+                            )),
+                    ),
+                "settings-reveal",
+                tk.px(1.),
+                crate::ui::motion::MODAL_CARD_QUICK,
+            ),
         )
     }
 }

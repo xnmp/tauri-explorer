@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub mod png_rows;
 pub mod preview_rendition;
 
 /// Default thumbnail size (width and height in pixels)
@@ -930,10 +931,28 @@ fn decode_image_ungated(path: &Path, target_size: u32) -> Result<image::DynamicI
         return decode_avif(path);
     }
     let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    if reader.format() == Some(image::ImageFormat::Png) {
+        check_png_palette(path)?;
+    }
     reader.limits(decode_limits());
     reader
         .decode()
         .map_err(|e| AppError::Other(format!("Failed to decode image: {}", e)))
+}
+
+/// Reads a PNG's chunks up to its image data (no pixels) and refuses a
+/// palette png 0.18 would panic expanding (`png_rows::palette_ok`, #2142).
+fn check_png_palette(path: &Path) -> Result<(), AppError> {
+    let source = std::io::BufReader::new(fs::File::open(path)?);
+    let reader = png::Decoder::new_with_limits(source, png_rows::png_limits(&decode_limits()))
+        .read_info()
+        .map_err(|e| AppError::Other(format!("Failed to decode image: {}", e)))?;
+    match png_rows::palette_ok(reader.info()) {
+        true => Ok(()),
+        false => Err(AppError::Other(
+            "Failed to decode image: palette is not whole RGB entries".into(),
+        )),
+    }
 }
 
 /// Validate path for thumbnail generation (exists + supported format)

@@ -2049,6 +2049,87 @@ fn a_tab_showing_the_commit_graph_keeps_it_through_tear_off_and_reopen(cx: &mut 
     );
 }
 
+/// W-R4: a pane whose commit graph is hidden because the Git Commit Graph
+/// flag is off keeps the graph's repository in its saved leaf, whether the
+/// graph was restored from the session while the flag was off or the flag
+/// went off while it was shown, and the graph comes back once the flag is
+/// on again. It used to be dropped from the session.
+#[gpui_kit::test]
+fn a_graph_hidden_while_its_flag_is_off_is_kept_and_comes_back(cx: &mut TestAppContext) {
+    use explorer_gpui::domain::window_session::{SavedNode, SavedTab, SavedWindow};
+    let dir = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(dir.path()).unwrap();
+    fs::write(root.join("a.txt"), "a").unwrap();
+    git(&root, &["init", "-q", "-b", "main"]);
+    git(&root, &["add", "."]);
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "commit",
+            "-qm",
+            "c",
+        ],
+    );
+    let repo = s(&root);
+    cx.executor().allow_parking();
+    let opened = cx.update(|cx| {
+        let mut state = AppState::new(None);
+        state.blocking = BlockingPool::Executor;
+        state.home = repo.clone();
+        state.watcher = Rc::new(ManualWatcher::default());
+        state.launcher = Arc::new(|_: &Path, _: Option<u32>| Ok(()));
+        state.settings.enable_git_graph = false;
+        state.store.session = vec![SavedWindow {
+            tabs: vec![SavedTab {
+                layout: SavedNode::Leaf {
+                    path: repo.clone(),
+                    view: None,
+                    git_graph: Some(repo.clone()),
+                },
+                active_leaf: 0,
+                name: None,
+            }],
+            active_tab: 0,
+        }];
+        ui::init(state, cx);
+        cx.set_reduce_motion(true);
+        ui::open_session_windows(None, cx)
+    });
+    let (handle, ws) = opened.into_iter().next().unwrap();
+    settle(cx, handle);
+    let saved_graph = |cx: &mut TestAppContext| {
+        ws.read_with(cx, |ws, cx| match ws.capture_tab(0, cx).unwrap().0.layout {
+            SavedNode::Leaf { git_graph, .. } => git_graph,
+            other => panic!("{other:?}"),
+        })
+    };
+    assert_eq!(graph_root(cx, &ws), None, "hidden while the flag is off");
+    assert_eq!(
+        saved_graph(cx),
+        Some(repo.clone()),
+        "the saved leaf keeps the hidden graph"
+    );
+    let flag = |cx: &mut TestAppContext, on: bool| {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.enable_git_graph = on));
+        settle(cx, handle);
+    };
+    flag(cx, true);
+    assert_eq!(
+        graph_root(cx, &ws),
+        Some(repo.clone()),
+        "the graph comes back with its flag"
+    );
+    flag(cx, false);
+    assert_eq!(graph_root(cx, &ws), None, "the flag hides it again");
+    assert_eq!(saved_graph(cx), Some(repo.clone()), "and keeps it saved");
+    flag(cx, true);
+    assert_eq!(graph_root(cx, &ws), Some(repo));
+}
+
 /// `window-transfer-rejection.spec.ts`: rejected transfers (missing, destroyed,
 /// hidden, non-explorer picker, unready destination, closing destination, self
 /// transfer) retain the source tab with its split layout and live watchers

@@ -686,11 +686,10 @@ impl WorkspaceView {
                     state.peek = PeekSession::seeded(expanded.clone());
                 }
                 let pane = self.insert_pane(id, state, eager, window, cx);
-                // The graph comes back with its pane, while the feature is on.
-                if let Some(root) =
-                    git_graph.filter(|_| AppState::get(cx).settings.enable_git_graph)
-                {
-                    pane.update(cx, |p, cx| p.restore_graph(&root, cx));
+                // The graph comes back with its pane, hidden while the
+                // feature is off.
+                if let Some(root) = git_graph {
+                    pane.update(cx, |p, cx| p.restore_graph_or_hide(&root, cx));
                 }
                 leaf_ids.push(id);
                 Node::Leaf(id)
@@ -740,7 +739,7 @@ impl WorkspaceView {
                             Some(st.view),
                             st.peek.expanded.clone(),
                             // `persistTab` keeps the pane's `gitGraph` (#272).
-                            pane.graph().map(|g| g.read(cx).root().to_string()),
+                            pane.saved_graph(cx),
                         )
                     },
                 );
@@ -912,15 +911,15 @@ impl WorkspaceView {
                 pane.update(cx, |p, cx| p.git_setting_changed(window, cx));
             }
         }
-        if before.enable_git_graph && !now.enable_git_graph {
-            let shown: Vec<&Entity<PaneView>> = panes
-                .iter()
-                .filter(|p| p.read(cx).graph().is_some())
-                .collect();
-            for pane in shown {
-                pane.update(cx, |p, cx| p.toggle_graph(window, cx));
+        if before.enable_git_graph != now.enable_git_graph {
+            for pane in &panes {
+                pane.update(cx, |p, cx| {
+                    p.graph_flag_changed(now.enable_git_graph, window, cx)
+                });
             }
-            self.focus_active(window, cx);
+            if !now.enable_git_graph {
+                self.focus_active(window, cx);
+            }
         }
         if before.zoom_level != now.zoom_level {
             // The gesture's pixels per design pixel changed: end it where

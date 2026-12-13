@@ -1148,3 +1148,88 @@ fn shift_f10_after_a_press_off_the_rows_opens_the_background_menu_at_the_list(
     );
     press(cx, &fx, "escape");
 }
+
+/// USER-3b: a bin row drags with the ghost the WebView's `FileItem` row
+/// makes: the row's icon box over its name, not the name alone; a
+/// multi-drag fans the stack with a count.
+#[gpui_kit::test]
+fn a_bin_row_drags_with_its_icon_over_its_name(cx: &mut TestAppContext) {
+    use gpui_kit::{
+        point, px, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    };
+    let fx = fixture(cx);
+    trash(cx, &fx, &fx.root.join("zeta.md"));
+    open_bin(cx, &fx, 1);
+    let entry = bin_entries(cx, &fx).remove(0);
+    let row = cx
+        .update_window(fx.handle, |_, w, _| w.find(bin_row(&entry)).bounds())
+        .unwrap();
+    let from = point(row.left() + px(120.), row.center().y);
+    let to = from + point(px(40.), px(30.));
+    let send = |cx: &mut TestAppContext, e: gpui_kit::PlatformInput| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(e, cx);
+        })
+        .unwrap();
+    };
+    let moved = |at, held: bool| {
+        MouseMoveEvent {
+            position: at,
+            pressed_button: held.then_some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    send(cx, moved(from, false));
+    send(
+        cx,
+        MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=3 {
+        let f = step as f32 / 3.;
+        send(
+            cx,
+            moved(
+                point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f),
+                true,
+            ),
+        );
+    }
+    settle(cx, &fx);
+    let find = |cx: &mut TestAppContext, id: &'static str| {
+        cx.update_window(fx.handle, move |_, w, _| w.try_find(id).map(|e| e.bounds()))
+            .unwrap()
+    };
+    let picture = find(cx, "drag-ghost-picture").expect("the ghost carries the row's icon");
+    let label = find(cx, "drag-ghost-label").expect("and its name");
+    assert!(
+        (f32::from(picture.size.width) - 22.).abs() < 0.6,
+        "the Details icon box: {picture:?}"
+    );
+    assert!(
+        label.top() >= picture.bottom(),
+        "the name sits below the icon"
+    );
+    let drawn = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| {
+                    t.path()
+                        .contains(&gpui_kit::ElementId::from("drag-ghost-label"))
+                })
+                .map(|t| t.text().to_string())
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    assert_eq!(drawn, ["zeta.md"]);
+    cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
+        .unwrap();
+}

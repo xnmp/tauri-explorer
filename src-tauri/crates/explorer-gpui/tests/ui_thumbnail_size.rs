@@ -24,8 +24,8 @@ use explorer_gpui::ui::workspace::WorkspaceView;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt};
 use gpui_kit::{
     px, size, AnyWindowHandle, AppContext as _, Bounds, ElementId, Entity, InputEvent as _,
-    Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, RenderImage, SharedString,
-    TestAppContext, WindowBounds, WindowOptions,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
+    RenderImage, SharedString, TestAppContext, WindowBounds, WindowOptions,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -915,4 +915,71 @@ fn a_file_added_in_the_listed_mtime_tick_while_the_watch_registers_unghosts_the_
     wait_for(cx, &fx, "the folder no longer ghosted", |cx| {
         quiet(cx) == Some(false)
     });
+}
+
+/// USER-3b: a Tiles folder with a preview drags as the preview: the ghost
+/// draws the folder's back panel, its photos (real thumbnails) and its
+/// front flap in the tile's icon square, not the plain folder icon.
+#[gpui_kit::test]
+fn a_tiles_folder_preview_drags_as_the_preview(cx: &mut TestAppContext) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    let beach = path(&fx, "vacation/beach.png");
+    wait_for(cx, &fx, "the front photo's thumbnail", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 120, 230]))
+    });
+    let from = tile(cx, &fx, "vacation").center();
+    let to = from + gpui_kit::point(px(40.), px(30.));
+    let send = |cx: &mut TestAppContext, e: gpui_kit::PlatformInput| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(e, cx);
+        })
+        .unwrap();
+    };
+    let moved = |at, held: bool| {
+        MouseMoveEvent {
+            position: at,
+            pressed_button: held.then_some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    send(cx, moved(from, false));
+    mouse(cx, &fx, from, true);
+    for step in 1..=3 {
+        let f = step as f32 / 3.;
+        let at = gpui_kit::point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        send(cx, moved(at, true));
+    }
+    settle(cx, &fx);
+    let ghost_part = |cx: &mut TestAppContext, part: String| {
+        cx.update_window(fx.handle, move |_, w, _| {
+            w.within("drag-ghost").try_find(part).map(|e| e.bounds())
+        })
+        .unwrap()
+    };
+    let name = path(&fx, "vacation");
+    let square = ghost_part(cx, format!("drag-ghost-folder-thumb-{name}"))
+        .expect("the ghost draws the folder preview");
+    assert!(
+        near(square.size.width, 96.) && near(square.size.height, 96.),
+        "{square:?}"
+    );
+    for part in ["back", "front"] {
+        let layer = ghost_part(cx, format!("drag-ghost-folder-{part}-{name}"))
+            .unwrap_or_else(|| panic!("the ghost's {part} layer"));
+        assert_eq!(layer, square, "{part} covers the square");
+    }
+    let front = ghost_part(cx, format!("drag-ghost-folder-photo-{name}-0")).expect("front photo");
+    assert!(
+        square.contains(&front.origin) && front.right() <= square.right(),
+        "{front:?} in {square:?}"
+    );
+    cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
+        .unwrap();
 }

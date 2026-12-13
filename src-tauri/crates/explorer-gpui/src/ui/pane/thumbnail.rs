@@ -292,6 +292,19 @@ impl PaneView {
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let preview = self.folder_preview_of(pos, texts, tk, cx)?;
+        Some(preview.element("", cx.entity_id(), tk, cx))
+    }
+
+    /// What [`Self::folder_preview`] draws, as data a drag ghost can draw
+    /// again.
+    pub(super) fn folder_preview_of(
+        &self,
+        pos: usize,
+        texts: &RowTexts,
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Option<FolderPreview> {
         let layout = self.state.tile_layout;
         if !texts.is_dir || !layout.show_folder_thumbnails {
             return None;
@@ -313,13 +326,45 @@ impl PaneView {
         } else {
             tk.t.folder
         };
-        let front = rgb_hex(base);
-        let back = rgb_hex(base.mix(Rgba(0, 0, 0, 255), folder_preview::BACK_SHADE));
+        Some(FolderPreview {
+            path: texts.path.clone(),
+            side,
+            front: rgb_hex(base),
+            back: rgb_hex(base.mix(Rgba(0, 0, 0, 255), folder_preview::BACK_SHADE)),
+            photos: folder_preview::photo_boxes(side, images.len())
+                .into_iter()
+                .map(|(i, b)| (i, b, images[i].key(layout.tile)))
+                .collect(),
+        })
+    }
+}
+
+/// A folder tile's preview as the tile and a drag ghost of it draw it: the
+/// folder glyph's back panel, the photos, the front flap.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FolderPreview {
+    path: String,
+    side: f32,
+    front: String,
+    back: String,
+    photos: Vec<(usize, folder_preview::PhotoBox, ThumbKey)>,
+}
+
+impl FolderPreview {
+    /// The preview's element. `prefix` starts its element ids, so a drag
+    /// ghost's copy is told from the tile's own.
+    pub(crate) fn element(
+        &self,
+        prefix: &str,
+        viewer: EntityId,
+        tk: &Tokens,
+        cx: &mut App,
+    ) -> AnyElement {
+        let (side, path) = (self.side, &self.path);
         let logical = (side * tk.scale).round();
-        let path = texts.path.clone();
         let layer = |name: &str, svg: String, fill: &str| {
             div()
-                .id(SharedString::from(format!("folder-{name}-{path}")))
+                .id(SharedString::from(format!("{prefix}folder-{name}-{path}")))
                 .test_support()
                 .absolute()
                 .top_0()
@@ -333,13 +378,15 @@ impl PaneView {
                     logical,
                 ))
         };
-        let photos: Vec<AnyElement> = folder_preview::photo_boxes(side, images.len())
-            .into_iter()
-            .map(|(i, b)| {
-                let image =
-                    crate::ui::thumbnails::request(&images[i].key(layout.tile), cx.entity_id(), cx);
+        let photos: Vec<AnyElement> = self
+            .photos
+            .iter()
+            .map(|(i, b, key)| {
+                let image = crate::ui::thumbnails::request(key, viewer, cx);
                 div()
-                    .id(SharedString::from(format!("folder-photo-{path}-{i}")))
+                    .id(SharedString::from(format!(
+                        "{prefix}folder-photo-{path}-{i}"
+                    )))
                     .test_support()
                     .absolute()
                     .left(tk.px(b.left))
@@ -353,29 +400,31 @@ impl PaneView {
                             image,
                             b.side,
                             2.,
-                            SharedString::from(format!("thumb-img-folder-{path}-{i}")),
+                            SharedString::from(format!("{prefix}thumb-img-folder-{path}-{i}")),
                             tk,
                         )
                     }))
                     .into_any_element()
             })
             .collect();
-        Some(
-            div()
-                .id(SharedString::from(format!("folder-thumb-{path}")))
-                .test_support()
-                .relative()
-                .flex_none()
-                .size(tk.px(side))
-                .child(layer("back", folder_preview::back_layer_svg(&back), &back))
-                .children(photos)
-                .child(layer(
-                    "front",
-                    folder_preview::front_layer_svg(&front),
-                    &front,
-                ))
-                .into_any_element(),
-        )
+        div()
+            .id(SharedString::from(format!("{prefix}folder-thumb-{path}")))
+            .test_support()
+            .relative()
+            .flex_none()
+            .size(tk.px(side))
+            .child(layer(
+                "back",
+                folder_preview::back_layer_svg(&self.back),
+                &self.back,
+            ))
+            .children(photos)
+            .child(layer(
+                "front",
+                folder_preview::front_layer_svg(&self.front),
+                &self.front,
+            ))
+            .into_any_element()
     }
 }
 

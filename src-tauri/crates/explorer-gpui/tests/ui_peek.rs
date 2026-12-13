@@ -2580,6 +2580,46 @@ fn closing_a_tiles_panel_leaves_an_inert_ghost_that_collapses_and_goes(cx: &mut 
     assert!(find(cx, &fx, id("tile-outline-ghost", &alpha)).is_none());
 }
 
+/// DEVSYNC-4: a closing panel's ghost tiles draw a file link with its
+/// target's icon, as the live tiles did (`pagelink` has no extension of its
+/// own and nothing else in the panel is HTML). The ghost's tiles share one
+/// element path, so the test registry holds at most one.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_closing_panels_ghost_draws_a_file_link_with_its_targets_icon(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, |root| {
+        // The only HTML in the panel is the link's target's icon.
+        fs::write(root.join("page.html"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("page.html"), root.join("alpha/pagelink")).unwrap();
+    });
+    run(cx, &fx, CommandId::ViewTiles);
+    let alpha = fx.root.join("alpha");
+    click(cx, &fx, id("caret", &alpha));
+    let html_icons = |cx: &mut TestAppContext, within: SharedString| {
+        let icon = ElementId::from(SharedString::from("icon-html"));
+        cx.update_window(fx.handle, move |_, w, _| {
+            let within = ElementId::from(within);
+            gpui_kit::base::test_support::snapshots(w)
+                .iter()
+                .filter(|e| e.path().contains(&within) && e.path().last() == Some(&icon))
+                .count()
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        html_icons(cx, id("tile-panel", &alpha)),
+        1,
+        "the live panel: the link wears the page's icon"
+    );
+    motion(cx, true);
+    click(cx, &fx, id("caret", &alpha));
+    assert_eq!(
+        html_icons(cx, id("tile-panel-ghost", &alpha)),
+        1,
+        "the closing ghost draws the link alike"
+    );
+}
+
 /// `folder-peek-tiles.spec.ts` "interrupted toggles leave no ghost, faded
 /// panel or hidden tile": toggles at random intervals shorter and longer
 /// than the motion settle with no ghost, the drawn panels the open set,

@@ -445,6 +445,34 @@ fn drops_move_into_entries_and_column_folders(cx: &mut TestAppContext) {
     assert!(!fx.root.join("a/b/c/leaf.txt").exists());
 }
 
+/// A folder dragged out of a Miller column onto the sidebar's Bookmarks
+/// pins it (`miller-to-bookmarks`): the store gains the folder and the
+/// column's folder stays where it is.
+#[gpui_kit::test]
+fn a_miller_folder_dragged_onto_bookmarks_is_pinned(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    run(cx, &fx, CommandId::MillerLayers2);
+    let beta = fx.root.join("a/Beta");
+    let pinned = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            AppState::get(cx)
+                .store
+                .bookmarks
+                .contains(&s(&fx.root.join("a/Beta")))
+        })
+    };
+    assert!(!pinned(cx), "not pinned yet");
+    let section = id("side-section-Bookmarks".into());
+    with_window(cx, &fx, |w, cx| w.drag_to(entry_id(&beta), section, cx));
+    settle(cx, &fx);
+    assert!(pinned(cx), "the folder is pinned");
+    assert!(beta.is_dir(), "pinning moves nothing");
+    assert!(
+        find(cx, &fx, entry_id(&beta)).is_some(),
+        "and its column still lists it"
+    );
+}
+
 /// An ancestor dragged from a column onto the list's background (the folder
 /// it contains) is skipped, not reported as a failed paste; the folder
 /// stays where it is.

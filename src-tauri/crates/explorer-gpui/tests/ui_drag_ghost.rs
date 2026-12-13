@@ -46,6 +46,13 @@ fn fixture(cx: &mut TestAppContext, settings: impl FnOnce(&mut Settings)) -> Fix
         fs::write(root.join(f), "x").unwrap();
     }
     fs::create_dir_all(root.join("alpha/beta")).unwrap();
+    // A file link without an extension to an HTML page: it wears the
+    // page's icon.
+    #[cfg(unix)]
+    {
+        fs::write(root.join("page.html"), "x").unwrap();
+        std::os::unix::fs::symlink(root.join("page.html"), root.join("pagelink")).unwrap();
+    }
     let start = s(&root);
     let config_dir = tempfile::tempdir().unwrap();
     let config = fs::canonicalize(config_dir.path()).unwrap();
@@ -172,6 +179,31 @@ fn assert_hotspot(ghost: Bounds<Pixels>, pointer: Point<Pixels>, zoom: f32, ctx:
     assert!(
         close(off.x, px(30. * zoom)) && close(off.y, px(30. * zoom)),
         "{ctx}: pointer at {off:?} of the ghost, want 30×{zoom}"
+    );
+}
+
+/// Every icon painted inside the ghost, by element id.
+fn ghost_icons(cx: &mut TestAppContext, fx: &Fixture) -> Vec<String> {
+    let ghost = ElementId::from("drag-ghost");
+    cx.update_window(fx.handle, move |_, w, _| {
+        gpui_kit::base::test_support::snapshots(w)
+            .iter()
+            .filter(|e| e.path().contains(&ghost))
+            .filter_map(|e| match e.path().last() {
+                Some(ElementId::Name(n)) if n.starts_with("icon-") => Some(n.to_string()),
+                _ => None,
+            })
+            .collect()
+    })
+    .unwrap()
+}
+
+/// The pointer is on the ghost's centre (`translate(-50%, -50%)`).
+fn assert_centred(ghost: Bounds<Pixels>, pointer: Point<Pixels>, ctx: &str) {
+    let c = ghost.center();
+    assert!(
+        close(c.x, pointer.x) && close(c.y, pointer.y),
+        "{ctx}: ghost centre {c:?}, pointer {pointer:?}"
     );
 }
 
@@ -352,4 +384,69 @@ fn a_miller_entry_drags_its_folder_and_name(cx: &mut TestAppContext) {
     let picture = find(cx, &fx, "drag-ghost-picture").expect("the folder glyph");
     assert!(close(picture.size.width, px(16.)), "{:?}", picture.size);
     assert_eq!(texts_in(cx, &fx, "drag-ghost-label"), ["alpha"]);
+}
+
+/// USER-3b: on macOS and Windows the WebView's pointer drag centres the
+/// ghost on the pointer (`translate(-50%, -50%)`), single or stacked, at
+/// any zoom; Linux keeps its `setDragImage(ghost, 30, 30)`.
+#[gpui_kit::test]
+fn on_macos_and_windows_the_ghost_is_centred_on_the_pointer(cx: &mut TestAppContext) {
+    for zoom in [100., 150.] {
+        for multi in [false, true] {
+            let fx = fixture(cx, |s| s.zoom_level = zoom);
+            cx.update(|cx| {
+                explorer_gpui::ui::pane::drag_ghost::place_ghosts(
+                    explorer_gpui::domain::drag_ghost::Placement::Centred,
+                    cx,
+                )
+            });
+            run(cx, &fx, CommandId::ViewTiles);
+            if multi {
+                let first = entry_id(&fx, "a.md");
+                cx.update_window(fx.handle, |_, w, cx| w.click(first, cx))
+                    .unwrap();
+                let last = entry_id(&fx, "e.md");
+                cx.update_window(fx.handle, |_, w, cx| {
+                    w.click_with_options(
+                        last,
+                        gpui_kit::test::ClickOptions::new().with_modifiers(Modifiers::shift()),
+                        cx,
+                    )
+                })
+                .unwrap();
+                common::settle(cx, fx.handle, 3);
+            }
+            let row = find(cx, &fx, entry_id(&fx, "c.md")).expect("tile drawn");
+            let to = row.center() + point(px(40.), px(30.));
+            hold_drag(cx, &fx, row.center(), to);
+            let ghost = find(cx, &fx, "drag-ghost").expect("a ghost");
+            assert_centred(ghost, to, &format!("zoom {zoom} multi {multi}"));
+            end_drag(cx, &fx);
+        }
+    }
+}
+
+/// DEVSYNC-4: a file link's ghost wears its target's icon, not the icon of
+/// its own extensionless name.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_dragged_file_link_wears_its_targets_icon(cx: &mut TestAppContext) {
+    for view in [
+        CommandId::ViewDetails,
+        CommandId::ViewList,
+        CommandId::ViewTiles,
+    ] {
+        let fx = fixture(cx, |_| {});
+        run(cx, &fx, view);
+        let row = find(cx, &fx, entry_id(&fx, "pagelink")).expect("the link is drawn");
+        let from = row.center();
+        hold_drag(cx, &fx, from, from + point(px(40.), px(30.)));
+        assert_eq!(texts_in(cx, &fx, "drag-ghost-label"), ["pagelink"]);
+        let icons = ghost_icons(cx, &fx);
+        assert!(
+            icons.iter().any(|i| i == "icon-html"),
+            "{view:?}: the web-document icon, got {icons:?}"
+        );
+        end_drag(cx, &fx);
+    }
 }

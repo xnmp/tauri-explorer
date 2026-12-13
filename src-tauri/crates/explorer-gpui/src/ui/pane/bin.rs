@@ -607,13 +607,26 @@ impl PaneView {
                 } else {
                     vec![entry.clone()]
                 };
-                // Bin rows draw no icon: the ghost is its text alone.
-                let (count, ghost) = (
+                // The WebView's bin rows are `FileItem`s: their ghost is the
+                // row's icon over its name, like any Details row's.
+                let metrics = self.state.row_metrics;
+                let (count, ghost, picture) = (
                     dragged.len(),
                     dragged.first().map(|e| e.name.clone()).unwrap_or_default(),
+                    dragged.first().map(|e| super::drag_ghost::GhostPicture {
+                        name: e.name.clone(),
+                        is_dir: e.kind == "directory",
+                        is_git: false,
+                        is_symlink: e.is_symlink,
+                        box_size: metrics.icon_box,
+                        glyph: metrics.icon_glyph,
+                        thumb: None,
+                        folder: None,
+                    }),
                 );
                 let row = row.on_drag(TrashDrag(dragged), move |_, pointer, _, cx| {
-                    cx.new(|_| super::drag_ghost::DragGhost::new(count, &ghost, None, pointer))
+                    let picture = picture.clone();
+                    cx.new(|_| super::drag_ghost::DragGhost::new(count, &ghost, picture, pointer))
                 });
                 // The inset sits outside the row, so the row (and its
                 // selection) spans the list as a Details row does.

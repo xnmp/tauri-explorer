@@ -838,6 +838,7 @@ where
             box_size: 16.,
             glyph: 16.,
             thumb: None,
+            folder: None,
         };
         cx.new(|_| crate::ui::pane::drag_ghost::DragGhost::new(1, &label, Some(picture), pointer))
     })

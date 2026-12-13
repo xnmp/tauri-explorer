@@ -527,7 +527,8 @@ class InputHold:
     capabilities; wtype still types (its own keymap), and every pointer step
     runs on the held pointer through the hold's stdin.
 
-    Started after the app maps, killed by PID with the app: it carries the
+    Started before the app launches, so its window gets keyboard focus as
+    it maps (PIX-1213b), and killed by PID with the app: it carries the
     app's launch token, and `close` ends it by its own PID.
     """
 

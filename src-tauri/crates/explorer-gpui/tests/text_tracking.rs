@@ -387,3 +387,55 @@ fn truncation_keeps_the_longest_prefix_that_fits_when_shaped() {
         "kerning let at least one room keep a glyph more"
     );
 }
+
+/// CSS hangs the space at a line's end: it never pushes the word before it
+/// down. Both at 140% (12px is 16.8, the body's tracking -0.196), from
+/// parity run 2026-12-13-093229 (PIX-1213b):
+///
+/// - Report Issue's footnote (PX6-N4, `report-field-focused`) in the
+///   WebView's 590px box (text x500, field edge x1089) ends its first line
+///   "2 MiB each and"; GPUI counted the space after "and" and moved it down.
+/// - AI Organize's description (PX5-N1, `placeholder-plugins-dialog`) in
+///   its 798.6px column (text x353, the switch at x1174 less the row's 16px
+///   gap) ends its first line "filename, candidate".
+#[test]
+fn a_space_at_a_lines_end_hangs_as_in_css() {
+    let ts = text_system();
+    let (size, spacing) = (16.8, -0.196);
+    let cases = [
+        (
+            "PNG, JPEG, GIF, MP4, WebM, or MOV. Up to 3 attachments, 2 MiB each and 3 MiB total. Use short clips or lower-quality recordings. Failed attachments can be retried until this window closes.",
+            590.,
+            "3 MiB",
+        ),
+        (
+            "AI-suggested destinations \u{2014} right-click a file and pick where it belongs. Sends the filename, candidate folder paths (and, for text files, a short content preview) to Gemini only when you invoke the action.",
+            798.6,
+            "folder",
+        ),
+    ];
+    for (text, room, second) in cases {
+        // The box sits between the first line with and without its space.
+        let head = text.find(&format!(" {second}")).unwrap();
+        assert!(width(&ts, &text[..head], size, spacing) < room);
+        assert!(width(&ts, &text[..head + 1], size, spacing) > room);
+        let lines = ts
+            .shape_text_with_spacing(
+                SharedString::from(text),
+                px(size),
+                &[run(text.len())],
+                Some(px(room)),
+                None,
+                px(spacing),
+            )
+            .unwrap();
+        let line = &lines[0];
+        let first = line.wrap_boundaries()[0];
+        let glyph = line.unwrapped_layout.runs[first.run_ix].glyphs[first.glyph_ix].index;
+        assert!(
+            text[glyph..].starts_with(second),
+            "the second line starts at {:?}",
+            &text[glyph..]
+        );
+    }
+}

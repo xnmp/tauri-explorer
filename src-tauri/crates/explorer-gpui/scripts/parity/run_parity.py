@@ -386,14 +386,16 @@ def run_scene(app: str, binary: Path, scene: dict, sb: Sandbox, parityctl: Path,
     with Compositor(sb, parityctl, w, h) as comp:
         argv, extra = app_command(app, binary, sb, start)
         launch = uuid.uuid4().hex
+        # One keyboard and one pointer on the seat from before the app maps
+        # until it is killed (TILES-R1), as a real session has: the window
+        # gets keyboard focus as it maps, so the WebView's load-time script
+        # focus is `:focus` at once and records its ring (PIX-1213b).
+        comp.hold_input(launch)
         proc = sb.spawn(argv, comp.env(extra, launch), f"{app}-{scene['name']}.log")
         try:
             boot, booted = wait_stable(comp, scratch, scene.get("boot_wait", 3.0), 45)
             monitor.check()
             check_jail(sb, launch, binary)
-            # The app has mapped: from here one keyboard and one pointer
-            # stay on the seat until the app is killed (TILES-R1).
-            comp.hold_input(launch)
             # The theme check reads the window before any overlay dims it.
             if theme_vars is None:
                 theme_ok, theme_detail = False, f"theme {theme!r} not found in the user's themes or the app's"

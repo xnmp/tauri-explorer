@@ -10,9 +10,10 @@ use crate::{
 use gpui::{
     Anchor, App, Axis, Background, BorderStyle, Bounds, ContentMask, CursorStyle, Edges, Element,
     ElementId, EntityId, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IsZero,
-    LayoutId, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
-    Pixels, Point, Position, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent, TouchPhase,
-    UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative, size,
+    LayoutId, ListState, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    PaintQuad, Pixels, Point, Position, ScrollEvent, ScrollHandle, Size, Style, TouchDragEvent,
+    TouchPhase, UniformListScrollHandle, Window, fill, point, prelude::FluentBuilder, px, relative,
+    size,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1976,6 +1977,29 @@ impl Element for Scrollbar {
                             }
 
                             if notify {
+                                cx.notify(view_id);
+                            }
+                        }
+                    });
+
+                    // explorer-gpui patch: the pointer leaving the window
+                    // ends every hover, as CSS's `:hover` does; no move
+                    // follows to clear them.
+                    window.on_mouse_event({
+                        let state = scrollbar_state.clone();
+                        move |_: &MouseExitEvent, phase, _, cx| {
+                            let s = state.get();
+                            if phase.bubble()
+                                && s.dragged_axis.is_none()
+                                && (s.hovered_scroller
+                                    || s.hovered_axis.is_some()
+                                    || s.hovered_on_thumb.is_some())
+                            {
+                                state.set(
+                                    s.with_hovered_scroller(false)
+                                        .with_hovered(None, Instant::now())
+                                        .with_hovered_on_thumb(None),
+                                );
                                 cx.notify(view_id);
                             }
                         }

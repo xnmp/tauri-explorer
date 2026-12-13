@@ -589,7 +589,7 @@ impl Styled for TextField {
 
 /// The kit's multi-line editor insets its text by its own padding at
 /// `xsmall` (`Size::XSmall.input_px()`, 0 down), so the frame pads less.
-const AREA_INSET: f32 = 4.0;
+pub(crate) const AREA_INSET: f32 = 4.0;
 
 impl RenderOnce for TextField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {

@@ -17,6 +17,8 @@
 //!    CSS `repeat(n, minmax(0, 1fr))` lays them out.
 //! 4. **Gutter**: nothing sits under a scrollbar that shows (the
 //!    `scrollbar-strip` that `ui::scrollbar` draws while its bar shows).
+//!    A box holding the whole strip is the scroller's frame, as CSS's
+//!    `overflow: auto` box holds its own bar, not something under it.
 //! 5. **Text**: a label is laid out inside the item or part that owns it,
 //!    so it is wrapped or ellipsised, never painted past its cell.
 //! 6. **Image**: a picture (a thumbnail's bitmap) is painted inside the
@@ -409,6 +411,13 @@ pub fn check(s: &Surface) -> Vec<Violation> {
     for bar in &s.bars {
         for &i in &boxes {
             let Some(v) = visible[i] else { continue };
+            let frame = v.x0 <= bar.x0 + TOLERANCE
+                && v.y0 <= bar.y0 + TOLERANCE
+                && v.x1 >= bar.x1 - TOLERANCE
+                && v.y1 >= bar.y1 - TOLERANCE;
+            if frame {
+                continue;
+            }
             if let Some(o) = v.intersect(bar) {
                 if o.width() > TOLERANCE && o.height() > TOLERANCE {
                     push(

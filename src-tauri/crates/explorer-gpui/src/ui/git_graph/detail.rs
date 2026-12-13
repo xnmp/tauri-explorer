@@ -8,6 +8,7 @@
 use gpui_kit::base::A11yDisabledExt as _;
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -17,6 +18,7 @@ use crate::domain::wire;
 use crate::model::git_graph::{self as model, ChangedFile, FileDiffState, WorkingSection};
 use crate::model::git_graph_ops as ops;
 use crate::ui::app_state::AppState;
+use crate::ui::field::{self, Placeholder as _};
 use crate::ui::pane::ToastKind;
 use crate::ui::theme::{mono_font, Tokens};
 
@@ -27,6 +29,8 @@ use crate::ui::tooltip::TooltipExt as _;
 /// height (Inter, 14px: 17px a line) plus 6px padding and a 1px border
 /// on each side.
 pub const COMMIT_BOX_HEIGHT: f32 = 48.;
+/// Its row: Inter 14px's normal line.
+const BOX_LINE: f32 = 17.;
 /// Its `min-height` (the grip stops there).
 pub const COMMIT_BOX_MIN_HEIGHT: f32 = 44.;
 /// `.commit-detail-inline` text: `--font-size-body` at the body's 1.5 line
@@ -408,6 +412,7 @@ impl GitGraphView {
                 .into_any_element()
         } else {
             let input = self.ensure_commit_input(window, cx);
+            input.paint_placeholder(crate::ui::theme::hsla(field::UA_PLACEHOLDER), cx);
             let enabled = self.commit_enabled(cx);
             let btn_label = self.commit_button_label();
             let err = self.commit_error.clone();
@@ -440,7 +445,8 @@ impl GitGraphView {
                 .child(
                     // `.commit-box-input`: the window background, a divider
                     // border (accent while focused), `--radius-sm`, 6px 8px
-                    // padding, body text, two rows, `resize: vertical`.
+                    // padding, body text on its 17px normal line from the
+                    // top, two rows, `resize: vertical`, the UA placeholder.
                     div()
                         .id("graph-commit-message")
                         // A `<textarea>`'s I-beam over its padding (AUD-6).
@@ -453,12 +459,14 @@ impl GitGraphView {
                         .border_1()
                         .border_color(if focused { accent } else { tk.c(|t| t.divider) })
                         .bg(tk.c(|t| t.background))
-                        .px(tk.px(8.))
+                        .px(tk.px(8. - field::AREA_INSET))
                         .py(tk.px(6.))
                         .text_size(tk.text_px(DETAIL_TEXT))
                         .child(
                             Textarea::new(&input)
                                 .appearance(false)
+                                .xsmall()
+                                .line_height(tk.px(BOX_LINE))
                                 .h(tk.px(box_h - 14.)),
                         )
                         .child(self.render_commit_grip(tk, cx)),

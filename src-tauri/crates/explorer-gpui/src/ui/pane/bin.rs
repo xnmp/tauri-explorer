@@ -32,9 +32,13 @@ pub enum BinAction {
 }
 
 impl PaneView {
-    /// Whether the pane shows the Recycle Bin.
+    /// Whether the pane lists the Recycle Bin: what is listed, not where
+    /// the history points, so the bin's rows stay bin rows until the next
+    /// folder lands.
     pub fn in_bin(&self) -> bool {
-        trash::is_location(self.state.path())
+        self.state
+            .listing()
+            .is_some_and(|l| trash::is_location(l.path_wire()))
     }
 
     /// The trashed item a bin row's path names.
@@ -69,10 +73,7 @@ impl PaneView {
         self.load_task = Some(cx.spawn(async move |this, cx| {
             let listed = listed.await;
             this.update(cx, |this, cx| {
-                let shown = this
-                    .state
-                    .listing()
-                    .is_some_and(|l| trash::is_location(l.path_wire()));
+                let shown = this.in_bin();
                 let landed = match listed {
                     Ok(listing) => {
                         let issues = trash::issues_message(&listing.issues);

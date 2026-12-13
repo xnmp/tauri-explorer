@@ -3553,12 +3553,14 @@ impl Interactivity {
 
         // explorer-gpui patch: hover styles follow the pointer whatever the
         // last input was, as WebKit's `:hover` survives typing (PX6-N11);
-        // upstream drops them after any key until the mouse moves.
+        // upstream drops them after any key until the mouse moves. Once the
+        // pointer has left the window none shows, as WebKit clears `:hover`.
         if !cx.has_active_drag() {
             if let Some(group_hover) = self.group_hover_style.as_ref() {
                 let is_group_hovered =
                     if let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx) {
                         !window.last_input_was_touch()
+                            && !window.pointer_left
                             && group_hitbox_id.is_hovered_ignoring_last_input(window)
                     } else if let Some(element_state) = element_state.as_ref() {
                         !window.last_input_was_touch()
@@ -3579,6 +3581,7 @@ impl Interactivity {
             if let Some(hover_style) = self.hover_style.as_ref() {
                 let is_hovered = if let Some(hitbox) = hitbox {
                     !window.last_input_was_touch()
+                        && !window.pointer_left
                         && hitbox.id.is_hovered_ignoring_last_input(window)
                 } else if let Some(element_state) = element_state.as_ref() {
                     !window.last_input_was_touch()

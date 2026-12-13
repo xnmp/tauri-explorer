@@ -122,11 +122,26 @@ pub fn app_recycle_bin() -> RecycleBinOpener {
 pub type TrashLister =
     Rc<dyn Fn() -> LocalBoxFuture<'static, Result<crate::model::trash::TrashListing, String>>>;
 
-/// Every trash source, from the platform (`model::trash::list`). Tests narrow
-/// it to their own fixtures, so the user's real trash never reaches a test's
-/// rows or selection.
+/// Every trash source, from the platform (`model::trash::list`).
 pub fn platform_trash_lister() -> TrashLister {
     Rc::new(|| Box::pin(crate::model::trash::list()))
+}
+
+static DEFAULT_TRASH_LISTER: std::sync::OnceLock<fn() -> TrashLister> = std::sync::OnceLock::new();
+
+/// Makes `make` every new `AppState`'s lister in this process; the first
+/// call wins. The test sandbox (`tests/common/sandbox.rs`) installs one
+/// that lists only its private trash, so no suite ever lists the user's
+/// mount trashes.
+pub fn set_default_trash_lister(make: fn() -> TrashLister) -> bool {
+    DEFAULT_TRASH_LISTER.set(make).is_ok()
+}
+
+/// The lister a new `AppState` takes: the platform's unless replaced.
+pub fn default_trash_lister() -> TrashLister {
+    DEFAULT_TRASH_LISTER
+        .get()
+        .map_or_else(platform_trash_lister, |make| make())
 }
 
 /// "Open in System File Manager" (`openRecycleBinWithFeedback`): a

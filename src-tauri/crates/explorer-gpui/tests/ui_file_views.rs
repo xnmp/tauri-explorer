@@ -1098,6 +1098,21 @@ fn a_tiles_hover_fill_survives_typing(cx: &mut TestAppContext) {
     assert!(lit(cx), "the hover fill stays while typing");
     keys(cx, &fx, "down");
     assert!(lit(cx), "and after an arrow key");
+    // Once the pointer has left the window nothing is under it: typing
+    // keeps the tile unlit (WebKit clears `:hover` on leave).
+    with_window(cx, &fx, |w, cx| {
+        w.dispatch_event(
+            gpui_kit::PlatformInput::MouseExited(gpui_kit::MouseExitEvent {
+                position: tile.center(),
+                pressed_button: None,
+                modifiers: gpui_kit::Modifiers::default(),
+            }),
+            cx,
+        );
+    });
+    settle(cx, &fx);
+    keys(cx, &fx, "f");
+    assert!(!lit(cx), "no hover once the pointer has left the window");
 }
 
 /// KIT-C1-R4: an open menu lays a window-wide backdrop
@@ -1153,7 +1168,34 @@ fn an_open_menus_backdrop_keeps_the_list_under_it_unlit_and_unpressed(cx: &mut T
     );
     right_click_at(cx, &fx, first);
     assert!(find(cx, &fx, "popup-menu").is_some());
-    right_click_at(cx, &fx, probe);
+    // As the platform orders it: the press and release, then the next
+    // frame's callbacks run before that frame is drawn (the test app
+    // draws only after the closure).
+    with_window(cx, &fx, |w, cx| {
+        for down in [true, false] {
+            let event = if down {
+                gpui_kit::MouseDownEvent {
+                    button: gpui_kit::MouseButton::Right,
+                    position: probe,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                    first_mouse: false,
+                }
+                .to_platform_input()
+            } else {
+                gpui_kit::MouseUpEvent {
+                    button: gpui_kit::MouseButton::Right,
+                    position: probe,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }
+                .to_platform_input()
+            };
+            w.dispatch_event(event, cx);
+        }
+        w.simulate_next_frame(cx);
+    });
+    settle(cx, &fx);
     let again = find(cx, &fx, "popup-menu").expect("a menu for the pressed row");
     assert!(
         (again.left() - probe.x).abs() <= px(1.),

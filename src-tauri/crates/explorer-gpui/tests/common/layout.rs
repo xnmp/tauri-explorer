@@ -443,7 +443,10 @@ pub fn check(s: &Surface) -> Vec<Violation> {
             continue;
         }
         let owner = &s.nodes[o];
-        if !(t.rect.within_x(&owner.rect) && t.rect.within_y(&owner.rect)) {
+        let cut = owner.role == Role::Clip;
+        let fits = (t.rect.within_x(&owner.rect) || cut && s.scroll == Axis::X)
+            && (t.rect.within_y(&owner.rect) || cut && s.scroll == Axis::Y);
+        if !fits {
             push(
                 Rule::Text,
                 format!(

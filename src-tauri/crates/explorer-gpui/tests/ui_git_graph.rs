@@ -4262,3 +4262,24 @@ fn an_untracked_files_status_letter_takes_the_rows_text_colour(cx: &mut TestAppC
     let primary = cx.read(|cx| Tokens::get(cx).c(|t| t.text_primary));
     assert_eq!(colour, primary);
 }
+
+/// PIX-3(d): `.git-graph-view` paints no background of its own
+/// (`GitGraphView.svelte`): the pane's surface shows under the graph, as
+/// under the file list (#13171f under aurora, where the graph painted the
+/// window's #0d1117).
+#[gpui_kit::test]
+fn the_graph_body_shows_the_panes_surface(cx: &mut TestAppContext) {
+    let (fx, _) = fixture(cx);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.theme = "aurora".into()));
+    settle(cx, &fx);
+    let pane = bounds_of(cx, &fx, "explorer-pane");
+    let probe = gpui_kit::point(f32::from(pane.center().x), f32::from(pane.bottom()) - 40.);
+    let list = paint_at(cx, &fx, probe).expect("the list's surface");
+    run(cx, &fx, CommandId::GitShowGraph);
+    assert!(exists(cx, &fx, "git-graph"), "graph shown");
+    let graph = paint_at(cx, &fx, probe).expect("the graph's body");
+    assert!(
+        common::paint::same(graph, list),
+        "the graph's body {graph:?} is the pane's {list:?}"
+    );
+}

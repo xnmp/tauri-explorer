@@ -24,6 +24,7 @@ import { valueKey } from "$lib/domain/ai-column";
 import { aiColumnApplies, createColumnLoader, createOnceReporter, type AiColumnLoaderDeps } from "$lib/plugins/ai-columns/column-loader";
 import { createAiColumnStore } from "$lib/plugins/ai-columns/column-store";
 import { aiColumnsPlugin } from "$lib/plugins/ai-columns";
+import { detailColumnRegistry } from "$lib/plugins/detail-column-registry.svelte";
 
 const column = { id: "ext-caps", label: "Extension in caps", description: "file extension in caps" };
 const file = (name: string, size = 100, folder = "/docs"): FileEntry => ({ name, path: `${folder}/${name}`, kind: "file", size, modified: "2026-01-01T00:00:00Z" });
@@ -196,7 +197,9 @@ describe("AI column loader", () => {
 });
 
 describe("AI Columns plugin wiring", () => {
-  function fakeCtx(options: { available?: boolean; agent?: boolean } = {}) {
+  /** `open`: the folders open in this window's panes (the agent refuses others);
+   *  `quota`: jobs in flight before the agent refuses one (native: 2 + 4 queued). */
+  function fakeCtx(options: { available?: boolean; agent?: boolean; open?: string[]; quota?: number } = {}) {
     let saved: Record<string, unknown> = {};
     const menu = new Map<string, DetailColumnMenuItem>();
     const commands = new Map<string, Command>();
@@ -204,15 +207,24 @@ describe("AI Columns plugin wiring", () => {
     const disposed: string[] = [];
     const runs: { request: AgentRequest; signal?: AbortSignal }[] = [];
     const dialogs: { id: string; props?: Record<string, unknown> }[] = [];
-    let release: (() => void) | null = null;
+    let held: (() => void)[] = [];
     let hold = false;
+    const open = new Set(options.open ?? ["/docs"]);
+    let inFlight = 0;
+    let mostInFlight = 0;
     const ctx = {
       agent: options.agent === false ? undefined : {
         describe: vi.fn(async () => ({ available: options.available ?? true })),
+        accepts: (folder: string) => open.has(folder),
         run: vi.fn(async (request: AgentRequest, signal?: AbortSignal) => {
+          if (!open.has(request.folder)) throw { code: "folder_not_open", message: "not open" };
+          if (inFlight >= (options.quota ?? Infinity)) throw { code: "capacity_reached", message: "Text service queue is full for this caller" };
           runs.push({ request, signal });
-          if (hold) await new Promise<void>((resolve) => { release = resolve; });
-          return { ...(await echoAgent(request)), model: "haiku" };
+          mostInFlight = Math.max(mostInFlight, ++inFlight);
+          try {
+            if (hold) await new Promise<void>((resolve) => { held.push(resolve); });
+            return { ...(await echoAgent(request)), model: "haiku" };
+          } finally { inFlight -= 1; }
         }),
       },
       registerDetailColumns: vi.fn((provider: DetailColumnProvider) => {
@@ -228,7 +240,8 @@ describe("AI Columns plugin wiring", () => {
       storage: { get: async () => structuredClone(saved), set: async (value: Record<string, unknown>) => { saved = structuredClone(value); } },
       workspace: { getCurrentDirectory: () => "/docs" },
     } as unknown as PluginContext;
-    return { ctx, menu, commands, providers, disposed, runs, dialogs, holdJobs: () => { hold = true; }, release: () => release?.(), saved: () => saved, setSaved: (value: Record<string, unknown>) => { saved = structuredClone(value); } };
+    return { ctx, menu, commands, providers, disposed, runs, dialogs, holdJobs: () => { hold = true; }, release: () => { for (const resolve of held.splice(0)) resolve(); }, saved: () => saved,
+      openFolder: (folder: string) => open.add(folder), mostInFlight: () => mostInFlight, setSaved: (value: Record<string, unknown>) => { saved = structuredClone(value); } };
   }
 
   async function withColumn(f: ReturnType<typeof fakeCtx>) {
@@ -324,6 +337,49 @@ describe("AI Columns plugin wiring", () => {
     expect(f.commands.has("plugin.ai-columns.remove-invoice-date")).toBe(false);
     expect((f.saved().columns as { id: string; description: string }[]).map((column) => [column.id, column.description]))
       .toEqual([["invoice-date", "invoice date?"], ["invoice-date-2", "invoice date"]]);
+    aiColumnsPlugin.deactivate?.();
+  });
+
+  it("a peeked folder's rows are asked once that folder is opened (#2146)", async () => {
+    listing.entries.set("/docs", [file("a.pdf")]);
+    listing.entries.set("/docs/sub", [file("c.pdf", 100, "/docs/sub")]);
+    const f = fakeCtx();
+    const provider = await withColumn(f);
+    // Through the real Details-column seam, whose resolver keeps what a load settles.
+    const { registerDetailColumns } = await import("$lib/plugins/register-contributions");
+    const dispose = registerDetailColumns(provider.id, provider, () => {}, 0);
+    const columns = detailColumnRegistry.columnsFor([file("a.pdf")]);
+    const peeked = file("c.pdf", 100, "/docs/sub");
+    // A Folder Peek row: its folder is not open in a pane, so no job may ask about it.
+    detailColumnRegistry.request(peeked, columns, false);
+    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f.runs).toHaveLength(0);
+    f.openFolder("/docs/sub");
+    detailColumnRegistry.request(peeked, columns, false);
+    await vi.waitFor(() => expect(detailColumnRegistry.text(peeked, columns[0])).toBe("C.PDF"));
+    expect(f.ctx.toast.error).not.toHaveBeenCalled();
+    dispose();
+    aiColumnsPlugin.deactivate?.();
+  });
+
+  it("columns beyond the agent quota take turns instead of being refused (#2146)", async () => {
+    listing.entries.set("/docs", [file("a.pdf")]);
+    const f = fakeCtx({ quota: 6 });
+    const stored = Array.from({ length: 7 }, (_, i) => ({ id: `p${i}`, label: `P${i}`, description: `property ${i}` }));
+    f.setSaved({ version: 1, columns: stored, values: {} });
+    await aiColumnsPlugin.activate(f.ctx);
+    expect(f.providers.size).toBe(7);
+    f.holdJobs();
+    const loads = [...f.providers.values()].map((provider) => provider.load([file("a.pdf")], signal()));
+    // Each completion starts the next job until every column has had one.
+    for (let turn = 0; turn < 20 && f.runs.length < 7; turn++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      f.release();
+    }
+    f.release();
+    expect((await Promise.all(loads)).map(([value]) => text(value))).toEqual(Array(7).fill("A.PDF"));
+    expect(f.ctx.toast.error).not.toHaveBeenCalled();
+    expect(f.mostInFlight()).toBeLessThanOrEqual(2);
     aiColumnsPlugin.deactivate?.();
   });
 

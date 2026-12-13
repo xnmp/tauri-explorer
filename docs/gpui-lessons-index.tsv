@@ -1057,7 +1057,7 @@ C:feefb3084	commit	fix: hide desktop.ini (and Thumbs.db) by default (#160)	hidde
 C:304b53b65	commit	fix: Windows cd sync sent a corrupting Ctrl+U prefix (#150)	terminal cd command string	terminal,cd,Windows,Ctrl+U	RULE	HONOURED-TESTED	-	terminal
 C:f57df1adb	commit	fix: plugin enable/disable race leaving a disabled plugin active (#151)	serialize enable/disable, latest request wins	plugin, enable, disable, race, stale	RULE	HONOURED-TESTED	-	plugins
 C:434b54306	commit	fix: don't resurrect a cleared Gemini API key (#153)	cleared setting not rewritten by stale async save	api key, cleared, resurrected, plugin	RULE	HONOURED-TESTED	-	ai
-C:57613bf34	commit	fix: no panics on poisoned mutexes (#110)	recover from poison or map to error	panic, poisoned, mutex, crash	RULE	VIOLATED	-	other
+C:57613bf34	commit	fix: no panics on poisoned mutexes (#110)	recover from poison or map to error	panic, poisoned, mutex, crash	RULE	HONOURED-TESTED	-	other
 C:86e4ea339	commit	fix: align git status types with backend enum (#111)	TS union matched to serialized Rust enum	git status, enum, type mismatch, blank letter	N/A-WEBVIEW	-	-	git-status
 C:2b1b7bd73	commit	fix: remove screenshot-writing E2E specs (#121)	delete specs that write screenshots	e2e, screenshot, spec	N/A-INFRA	-	-	other
 C:730108bc6	commit	fix: slim the folder-preview flap so photos fill the folder (#148)	CSS sizing of folder thumbnail	folder thumbnail, flap, photos, size	N/A-WEBVIEW	-	-	thumbnails

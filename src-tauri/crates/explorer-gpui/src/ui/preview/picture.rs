@@ -28,6 +28,7 @@ use crate::domain::preview::{classify, data_url_bytes, is_data_url, PreviewKind}
 use crate::domain::wire;
 use crate::model::picture::{self, contained, Loaded, NoPicture};
 use crate::model::svg_worker::SvgWorker;
+use crate::model::LockExt;
 use crate::ui::app_state::AppState;
 
 type Drawn = Result<Arc<RenderImage>, ImageCacheError>;
@@ -64,7 +65,7 @@ impl Asset for PreviewPicture {
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
         let state = AppState::get(cx);
         let (svg, sizes) = (state.svg.clone(), state.decoded.clone());
-        let decode = sizes.lock().unwrap().start(&source);
+        let decode = sizes.lock_or_recover().start(&source);
         async move {
             let path = wire::native(&source);
             // An audio file's picture is its cover art (`audio-cover`).
@@ -88,8 +89,7 @@ impl Asset for PreviewPicture {
             let image = drawn.map(|frames| Arc::new(RenderImage::new(frames)));
             let handle = image.as_ref().ok().map(Arc::downgrade);
             sizes
-                .lock()
-                .unwrap()
+                .lock_or_recover()
                 .finish(&source, decode, pixels, handle);
             image.map_err(cannot_preview)
         }
@@ -118,7 +118,7 @@ pub fn evict(path: &str, window: &mut Window, cx: &mut App) {
 /// anything still holds it (taken before the cache lets go of it).
 fn forget(path: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     let state = AppState::get(cx);
-    let drawn = state.decoded.lock().unwrap().forget(path);
+    let drawn = state.decoded.lock_or_recover().forget(path);
     state.svg.forget(path);
     let image = drawn.and_then(|weak| weak.upgrade());
     cx.remove_asset::<PreviewPicture>(&path.to_string());
@@ -188,8 +188,7 @@ impl Document {
     /// The keys of the pictures it has decoded (or tried to).
     pub fn pictures(self: &Arc<Self>) -> Vec<DocumentImage> {
         self.decoded
-            .lock()
-            .unwrap()
+            .lock_or_recover()
             .iter()
             .map(|uri| DocumentImage {
                 doc: self.clone(),
@@ -240,7 +239,7 @@ impl Asset for DocumentPicture {
         let doc = image.doc.clone();
         let live = !doc.retired.load(Ordering::SeqCst);
         if live {
-            doc.decoded.lock().unwrap().push(image.uri.clone());
+            doc.decoded.lock_or_recover().push(image.uri.clone());
         }
         let svg = AppState::get(cx).svg.clone();
         async move {
@@ -259,7 +258,7 @@ impl Asset for DocumentPicture {
                 .await
                 .map_err(cannot_preview)?;
             let produced = picture::decoded_pixels(&frames) * RGBA;
-            if !doc.budget.lock().unwrap().reserve(produced) {
+            if !doc.budget.lock_or_recover().reserve(produced) {
                 return Err(ImageCacheError::Asset(SharedString::from(
                     "Past the document's picture budget",
                 )));
@@ -267,7 +266,7 @@ impl Asset for DocumentPicture {
             let drawn = Arc::new(RenderImage::new(frames));
             // Under the lock its eviction takes after retiring it: either
             // the eviction sees this picture, or this sees the retirement.
-            let mut held = doc.drawn.lock().unwrap();
+            let mut held = doc.drawn.lock_or_recover();
             if doc.retired.load(Ordering::SeqCst) {
                 return Err(retired());
             }
@@ -303,12 +302,12 @@ pub fn document_source(doc: &Arc<Document>, uri: &SharedUri) -> ImageSource {
 pub fn evict_document(doc: &Arc<Document>, window: &mut Window, cx: &mut App) {
     doc.retired.store(true, Ordering::SeqCst);
     // Taken before the cache lets go of them.
-    let drawn: Vec<_> = std::mem::take(&mut *doc.drawn.lock().unwrap())
+    let drawn: Vec<_> = std::mem::take(&mut *doc.drawn.lock_or_recover())
         .into_iter()
         .filter_map(|weak| weak.upgrade())
         .collect();
     let uris: std::collections::HashSet<SharedUri> =
-        std::mem::take(&mut *doc.decoded.lock().unwrap())
+        std::mem::take(&mut *doc.decoded.lock_or_recover())
             .into_iter()
             .collect();
     for uri in uris {

@@ -9,6 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
+use crate::model::LockExt;
 use serde_json::Value;
 
 pub type Reply<T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send>>;
@@ -121,12 +122,12 @@ fn ready<T: Send + 'static>(v: Result<T, String>) -> Reply<T> {
 
 impl Packages for Memory {
     fn list(&self) -> Reply<Vec<Package>> {
-        let inner = self.0.lock().unwrap();
+        let inner = self.0.lock_or_recover();
         ready(Ok(inner.packages.clone()))
     }
 
     fn install(&self, path: String) -> Reply<Package> {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.lock_or_recover();
         inner.calls.push(format!("install {path}"));
         let found = inner
             .installable
@@ -144,7 +145,7 @@ impl Packages for Memory {
     }
 
     fn set_enabled(&self, id: String, enabled: bool) -> Reply<()> {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.lock_or_recover();
         inner.calls.push(format!("enable {id} {enabled}"));
         if enabled {
             if let Some(e) = inner.enable_errors.get(&id) {
@@ -164,7 +165,7 @@ impl Packages for Memory {
     }
 
     fn uninstall(&self, id: String) -> Reply<()> {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.lock_or_recover();
         inner.calls.push(format!("uninstall {id}"));
         inner.packages.retain(|p| p.id != id);
         ready(Ok(()))

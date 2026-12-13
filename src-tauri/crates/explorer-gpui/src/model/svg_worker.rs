@@ -33,6 +33,7 @@ use futures::channel::oneshot;
 use crate::domain::image_budget::SVG_MAX_SIDE;
 use crate::model::picture::NoPicture;
 use crate::model::svg_raster::{self, Helper, Malformed};
+use crate::model::LockExt;
 
 type Answer = Box<dyn Any + Send>;
 type Reply = oneshot::Sender<Result<Answer, Outcome>>;
@@ -295,7 +296,7 @@ impl SvgWorker {
         let (reply, answer) = oneshot::channel();
         let lane = exchange.lane();
         let start = {
-            let mut state = self.shared.state.lock().unwrap();
+            let mut state = self.shared.state.lock_or_recover();
             let queue = &mut state.lanes[lane.index()];
             queue.jobs.push(Job {
                 path,
@@ -311,7 +312,7 @@ impl SvgWorker {
                 .spawn(move || drive(&shared, lane));
             if spawned.is_err() {
                 // No thread: the waiting jobs end unanswered, to retry.
-                let mut state = self.shared.state.lock().unwrap();
+                let mut state = self.shared.state.lock_or_recover();
                 let queue = &mut state.lanes[lane.index()];
                 queue.driving = false;
                 for job in std::mem::take(&mut queue.jobs) {
@@ -334,7 +335,7 @@ impl SvgWorker {
     /// an answer about it (killed, dropped): its cached failure must be
     /// forgotten so it is drawn again.
     pub fn want(&self, owner: u64, path: Option<&str>) -> bool {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self.shared.state.lock_or_recover();
         let before = match path {
             Some(path) => state.wanted.insert(owner, path.to_string()),
             None => state.wanted.remove(&owner),
@@ -358,14 +359,14 @@ impl SvgWorker {
     /// `path`'s picture left the shell's cache: nothing about it matters
     /// any more.
     pub fn forget(&self, path: &str) {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self.shared.state.lock_or_recover();
         take(&mut state.released, path);
         take(&mut state.retry, path);
     }
 
     /// Whether no job waits or runs.
     pub fn is_idle(&self) -> bool {
-        let state = self.shared.state.lock().unwrap();
+        let state = self.shared.state.lock_or_recover();
         state.lanes.iter().all(|q| !q.driving && q.jobs.is_empty())
     }
 
@@ -376,18 +377,18 @@ impl SvgWorker {
 
     /// The child running in `lane`.
     pub fn child_in(&self, lane: Lane) -> Option<u32> {
-        self.shared.state.lock().unwrap().lanes[lane.index()].child
+        self.shared.state.lock_or_recover().lanes[lane.index()].child
     }
 
     /// How the most recent jobs ended, oldest first.
     pub fn outcomes(&self) -> Vec<Outcome> {
-        self.shared.state.lock().unwrap().outcomes.clone()
+        self.shared.state.lock_or_recover().outcomes.clone()
     }
 
     /// How many previews it remembers as showing something, and pictures
     /// as released or to retry.
     pub fn remembered(&self) -> (usize, usize, usize) {
-        let state = self.shared.state.lock().unwrap();
+        let state = self.shared.state.lock_or_recover();
         (state.wanted.len(), state.released.len(), state.retry.len())
     }
 }
@@ -401,7 +402,7 @@ fn drive(shared: &Shared, lane: Lane) {
             reply,
         } = job;
         let (outcome, frame) = draw(shared, path.as_deref(), exchange, &reply);
-        let mut state = shared.state.lock().unwrap();
+        let mut state = shared.state.lock_or_recover();
         state.lanes[lane.index()].child = None;
         state.settle(path, outcome);
         drop(state);
@@ -412,7 +413,7 @@ fn drive(shared: &Shared, lane: Lane) {
 /// The newest job still wanted; superseded ones are dropped on the way.
 /// `None` (and the driver stops) when none waits.
 fn next(shared: &Shared, lane: Lane) -> Option<Job> {
-    let mut state = shared.state.lock().unwrap();
+    let mut state = shared.state.lock_or_recover();
     loop {
         let queue = &mut state.lanes[lane.index()];
         let Some(job) = queue.jobs.pop() else {
@@ -477,7 +478,7 @@ fn attempt(
         return not_started;
     };
     let child = &mut confined.child;
-    shared.state.lock().unwrap().lanes[exchange.lane().index()].child = Some(child.id());
+    shared.state.lock_or_recover().lanes[exchange.lane().index()].child = Some(child.id());
     let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
         stop(child);
         return not_started;
@@ -507,8 +508,8 @@ fn attempt(
         if started.elapsed() >= shared.deadline {
             break Err(Outcome::TimedOut);
         }
-        let unwanted =
-            reply.is_canceled() || path.is_some_and(|p| shared.state.lock().unwrap().superseded(p));
+        let unwanted = reply.is_canceled()
+            || path.is_some_and(|p| shared.state.lock_or_recover().superseded(p));
         if unwanted {
             break Err(Outcome::Superseded);
         }

@@ -422,13 +422,16 @@ fn a_starfield_theme_draws_eighty_twinkling_stars_and_keeps_asking_for_frames(
 
 #[gpui_kit::test]
 fn a_particles_theme_draws_sixty_drifting_dots(cx: &mut TestAppContext) {
+    // Measure the chrome's own accent-tinted marks first (before running
+    // the live fixture, since `animated(..., false)` turns on reduced
+    // motion on the shared `TestAppContext`).
+    let still = animated(cx, "hacker", false);
+    let chrome = dots(cx, &still, HACKER_ACCENT).len();
+    assert!(chrome <= 2, "{chrome}");
     let fx = animated(cx, "hacker", true);
     let first = dots(cx, &fx, HACKER_ACCENT);
     // Sixty dots (two may snap to one box), and the chrome's one small
     // accent-tinted mark.
-    let still = animated(cx, "hacker", false);
-    let chrome = dots(cx, &still, HACKER_ACCENT).len();
-    assert!(chrome <= 2, "{chrome}");
     assert!((56..=60).contains(&(first.len() - chrome)), "{first:?}");
     assert!(
         !dots_covered(cx, &fx, HACKER_ACCENT),
@@ -471,4 +474,142 @@ fn a_hidden_window_stops_asking_for_frames_and_resumes_when_shown(cx: &mut TestA
     cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
         .unwrap();
     assert!(keeps_asking(cx, &fx), "shown again: running");
+}
+
+/// AUD-1b(2): Default's `backdrop-filter: blur(60px) saturate(125%)` boosts
+/// the wallpaper's chroma, while a layout without `saturate()` leaves it
+/// untouched.
+#[gpui_kit::test]
+fn the_wallpaper_takes_the_app_roots_saturate_filter(cx: &mut TestAppContext) {
+    let coral = |path: &Path| {
+        let img = image::RgbaImage::from_pixel(64, 64, image::Rgba([180, 100, 80, 255]));
+        img.save(path).unwrap();
+    };
+    let center_bgra = |cx: &mut TestAppContext, fx: &Fixture| {
+        let image = cx
+            .update(|cx| fx.ws.read(cx).wallpaper_image(cx))
+            .expect("wallpaper drawn");
+        let s = image.size(0);
+        let (w, h) = (s.width.0 as usize, s.height.0 as usize);
+        let bytes = image.as_bytes(0).unwrap();
+        let i = ((h / 2) * w + (w / 2)) * 4;
+        (bytes[i + 2], bytes[i + 1], bytes[i])
+    };
+    let default = fixture(cx, false, move |s, root| {
+        let p = root.join("coral.png");
+        coral(&p);
+        s.background_image = explorer_gpui::domain::wire::to_wire(&p);
+    });
+    let (dr, _dg, db) = center_bgra(cx, &default);
+    let sharp = fixture(cx, false, move |s, root| {
+        let p = root.join("coral.png");
+        coral(&p);
+        s.background_image = explorer_gpui::domain::wire::to_wire(&p);
+        s.layout_theme = SHARP.into();
+    });
+    let (sr, sg, sb) = center_bgra(cx, &sharp);
+    assert_eq!((sr, sg, sb), (180, 100, 80), "no saturate: unchanged");
+    assert!(
+        dr > 185 && db < 75,
+        "Default saturate(125%) widens chroma: ({dr}, {db})"
+    );
+}
+
+/// AUD-1b(3): an animated GIF wallpaper keeps its frames, advances them on
+/// the clock while motion is allowed, and freezes under reduced motion.
+#[gpui_kit::test]
+fn an_animated_gif_wallpaper_advances_frames_and_freezes_under_reduced_motion(
+    cx: &mut TestAppContext,
+) {
+    use image::codecs::gif::GifEncoder;
+    use image::{Delay, Frame};
+
+    let write_gif = |path: &Path| {
+        let mut out = fs::File::create(path).unwrap();
+        let mut enc = GifEncoder::new(&mut out);
+        let delay = Delay::from_numer_denom_ms(100, 1);
+        let f0 = Frame::from_parts(
+            image::RgbaImage::from_pixel(32, 32, image::Rgba([220, 40, 40, 255])),
+            0,
+            0,
+            delay,
+        );
+        let f1 = Frame::from_parts(
+            image::RgbaImage::from_pixel(32, 32, image::Rgba([40, 40, 220, 255])),
+            0,
+            0,
+            delay,
+        );
+        enc.encode_frames([f0, f1]).unwrap();
+    };
+    let fx = fixture(cx, true, move |s, root| {
+        let p = root.join("anim.gif");
+        write_gif(&p);
+        s.background_image = explorer_gpui::domain::wire::to_wire(&p);
+        s.layout_theme = SHARP.into();
+    });
+    let image = cx
+        .update(|cx| fx.ws.read(cx).wallpaper_image(cx))
+        .expect("gif loaded");
+    assert_eq!(image.frame_count(), 2, "both frames kept");
+    let before = cx.update(|cx| fx.ws.read(cx).wallpaper_frame(cx));
+    cx.executor().advance_clock(Duration::from_millis(150));
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let after = cx.update(|cx| fx.ws.read(cx).wallpaper_frame(cx));
+    assert_ne!(before, after, "frame advanced after delay");
+    assert!(
+        keeps_asking(cx, &fx),
+        "keeps asking for frames while animated"
+    );
+
+    // Reduced motion freezes the current frame and stops asking for frames.
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        cx.refresh_windows();
+    });
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let frozen = cx.update(|cx| fx.ws.read(cx).wallpaper_frame(cx));
+    cx.executor().advance_clock(Duration::from_millis(300));
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    assert_eq!(
+        cx.update(|cx| fx.ws.read(cx).wallpaper_frame(cx)),
+        frozen,
+        "frozen under reduced motion"
+    );
+    assert!(!keeps_asking(cx, &fx), "idle under reduced motion");
+}
+
+/// AUD-1b(4): turning reduced motion on mid-run freezes the animated canvas
+/// at its last frame instead of clearing it, and stops asking for frames.
+#[gpui_kit::test]
+fn turning_reduced_motion_on_mid_run_freezes_the_canvas_instead_of_clearing_it(
+    cx: &mut TestAppContext,
+) {
+    let fx = animated(cx, "aurora", true);
+    let running = dots(cx, &fx, AURORA_TEXT);
+    assert!((76..=80).contains(&running.len()), "{running:?}");
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        cx.refresh_windows();
+    });
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    let frozen = dots(cx, &fx, AURORA_TEXT);
+    assert_eq!(frozen, running, "last frame stays painted");
+    assert!(
+        !dots_covered(cx, &fx, AURORA_TEXT),
+        "still visible through body"
+    );
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.update_window(fx.handle, |_, w, cx| w.render_frame(cx))
+        .unwrap();
+    assert_eq!(
+        dots(cx, &fx, AURORA_TEXT),
+        frozen,
+        "frozen canvas does not advance"
+    );
+    assert!(!keeps_asking(cx, &fx), "frozen canvas asks for no frames");
 }

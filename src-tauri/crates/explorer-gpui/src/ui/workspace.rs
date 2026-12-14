@@ -868,6 +868,10 @@ impl WorkspaceView {
         self.backdrop.read(cx).wallpaper_image()
     }
 
+    pub fn wallpaper_frame(&self, cx: &App) -> usize {
+        self.backdrop.read(cx).wallpaper_frame()
+    }
+
     /// The open Quick Open / command palette, if any.
     /// The address bar's folder suggestions, in display order.
     pub fn address_suggestions(&self) -> &[String] {

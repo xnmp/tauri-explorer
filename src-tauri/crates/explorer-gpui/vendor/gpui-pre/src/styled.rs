@@ -749,6 +749,13 @@ pub trait Styled: Sized {
         self
     }
 
+    /// explorer-gpui patch: where the text's wrapped lines may break (CSS
+    /// `word-break`), inherited by every child.
+    fn word_break(mut self, word_break: crate::WordBreak) -> Self {
+        self.text_style().word_break = Some(word_break);
+        self
+    }
+
     /// Sets the opacity of this element and its children.
     fn opacity(mut self, opacity: f32) -> Self {
         self.style().opacity = Some(opacity);

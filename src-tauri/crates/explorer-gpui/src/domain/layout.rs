@@ -748,8 +748,15 @@ pub struct Backdrop {
     /// `[data-region="app"]`'s `backdrop-filter` blur (CSS px), which also
     /// blurs the wallpaper under it.
     pub app_blur: f32,
-    /// The theme's animation and its colours, when it is drawn.
+    /// `[data-region="app"]`'s `backdrop-filter` `saturate()` factor
+    /// (`1.25` for `saturate(125%)`, `1.0` when omitted or over a material).
+    pub app_saturate: f32,
+    /// The theme's animation and its colours, when the layout lets it show
+    /// (whether or not motion is currently allowed, so turning reduced
+    /// motion on mid-run keeps the last frame visible and frozen).
     pub animation: Option<(bg_animation::Kind, bg_animation::Colors)>,
+    /// Whether animations may advance (`!prefers-reduced-motion`).
+    pub motion: bool,
 }
 
 impl Backdrop {
@@ -1863,19 +1870,27 @@ impl LayoutTokens {
             bg
         };
         let backdrop = {
-            let blur = |v: String| {
+            let blur = |v: &str| {
                 let at = v.find("blur(")? + 5;
                 px(v[at..].split(')').next()?.trim())
             };
+            let saturate = |v: &str| {
+                let at = v.find("saturate(")? + 9;
+                let arg = v[at..].split(')').next()?.trim();
+                let val = if let Some(pct) = arg.strip_suffix('%') {
+                    pct.trim().parse::<f32>().ok()? / 100.0
+                } else {
+                    arg.parse::<f32>().ok()?
+                };
+                (val.is_finite() && val >= 0.0).then_some(val)
+            };
             // A native material's window clears the app root's filter
             // (`[data-native-backdrop] .explorer`).
-            let app_blur = if ctx.material.is_some() {
-                0.0
-            } else {
-                r.value(&[APP], "backdrop-filter")
-                    .and_then(blur)
-                    .unwrap_or(0.0)
-            };
+            let filter = (ctx.material.is_none())
+                .then(|| r.value(&[APP], "backdrop-filter"))
+                .flatten();
+            let app_blur = filter.as_deref().and_then(blur).unwrap_or(0.0);
+            let app_saturate = filter.as_deref().and_then(saturate).unwrap_or(1.0);
             let colors = || {
                 Some(bg_animation::Colors {
                     primary: r.var_color("text-primary")?,
@@ -1900,14 +1915,18 @@ impl LayoutTokens {
                         != Some("none"),
                 opacity: inputs.bg_opacity.clamp(0.0, 1.0),
                 app_blur,
+                app_saturate,
                 // The canvas sits under the app root: its backdrop blur
                 // (60px in Default) dissolves 1px stars to nothing, so
-                // nothing is drawn (or stepped) there.
-                animation: (inputs.motion && seen && app_blur == 0.0)
+                // nothing is drawn (or stepped) there. Kept across
+                // reduced-motion switches so a running canvas can freeze
+                // its last frame instead of vanishing (`AUD-1b`).
+                animation: (seen && app_blur == 0.0)
                     .then(|| r.var("theme-bg-animation"))
                     .flatten()
                     .and_then(|v| bg_animation::Kind::parse(&v))
                     .and_then(|k| Some((k, colors()?))),
+                motion: inputs.motion,
             }
         };
         // With nothing behind it the window body is opaque: the base under
@@ -2736,6 +2755,7 @@ mod tests {
         let t = backdrop_tokens(DEFAULT_ID, "aurora", CTX, WALLPAPER);
         assert!(t.backdrop.wallpaper && t.backdrop.shown());
         assert_eq!(t.backdrop.app_blur, 60.0);
+        assert_eq!(t.backdrop.app_saturate, 1.25);
         assert_eq!(t.backdrop.base, Rgba(0x0d, 0x11, 0x17, 255));
         assert!(t.app.color.3 < 255, "the body lets the wallpaper through");
         assert_eq!(t.backdrop.opacity, 1.0);
@@ -2809,7 +2829,8 @@ mod tests {
         };
         assert_eq!(hacker(1.0), None);
         assert_eq!(hacker(0.5), Some(bg_animation::Kind::Particles));
-        // A theme without one, or reduced motion, draws none.
+        // A theme without one draws none; reduced motion stops stepping
+        // while keeping the animation slot so a running canvas can freeze.
         let none = BackdropInputs {
             wallpaper: false,
             ..WALLPAPER
@@ -2824,13 +2845,18 @@ mod tests {
                 ..none
             },
         );
-        assert!(!still.backdrop.shown());
+        assert!(!still.backdrop.motion);
+        assert!(still.backdrop.animation.is_some());
+        assert_eq!(still.backdrop.app_saturate, 1.0);
         assert_eq!(
             still.app,
             backdrop_tokens(SHARP, "aurora", CTX, NO_BACKDROP).app,
-            "nothing under it: the body is as before"
+            "same translucent body so a frozen canvas stays visible"
         );
-        assert_eq!(still.app.color.3, 255);
+        assert_eq!(
+            still.app.color.over(still.backdrop.base),
+            Rgba(0x0d, 0x11, 0x17, 255),
+        );
     }
 
     /// The body was `--background-solid` before AUD-1; now it is
@@ -2879,6 +2905,7 @@ mod tests {
         let t = backdrop_tokens(DEFAULT_ID, "aurora", ctx, WALLPAPER);
         assert_eq!(t.backdrop.base.3, 0);
         assert_eq!(t.backdrop.app_blur, 0.0);
+        assert_eq!(t.backdrop.app_saturate, 1.0);
         assert!(t.backdrop.animation.is_some());
     }
 

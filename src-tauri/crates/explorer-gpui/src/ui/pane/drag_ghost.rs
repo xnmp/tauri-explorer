@@ -19,7 +19,8 @@ use resvg::tiny_skia;
 use super::thumbnail::FolderPreview;
 use crate::domain::drag_ghost::{self as geometry, Content, Layer, Placement};
 use crate::domain::file_icons;
-use crate::domain::thumbnails::{ThumbKey, TileSize};
+use crate::domain::folder_preview::{self, PreviewPaint};
+use crate::domain::thumbnails::{ThumbForm, ThumbKey, TileSize};
 use crate::ui::icons::{entry_icon, rasterise, Artwork};
 use crate::ui::theme::Tokens;
 
@@ -261,8 +262,14 @@ fn picture_box(
         Some((image, size)) => Some((image, true, side(size, tk))),
         None => {
             let logical = (p.glyph * tk.scale).round();
-            let device = (logical * window.scale_factor()).round() as u32;
-            rasterise(&icon_art(p, tk, cx), device, cx).map(|image| (image, false, logical))
+            let device = (logical * window.scale_factor()).round().max(1.0) as u32;
+            match &p.folder {
+                Some(folder) => composite_folder(folder, device, viewer, cx)
+                    .map(|image| (image, false, logical)),
+                None => {
+                    rasterise(&icon_art(p, tk, cx), device, cx).map(|image| (image, false, logical))
+                }
+            }
         }
     };
     let turned = source.and_then(|(image, crop, logical)| {
@@ -391,7 +398,14 @@ fn picture_art(
         Some((image, side)) => (image, side, true),
         None => {
             let device = (p.glyph * scale).round().max(1.0) as u32;
-            (rasterise(&icon_art(p, tk, cx), device, cx)?, p.glyph, false)
+            match &p.folder {
+                Some(folder) => (
+                    composite_folder(folder, device, viewer, cx)?,
+                    p.glyph,
+                    false,
+                ),
+                None => (rasterise(&icon_art(p, tk, cx), device, cx)?, p.glyph, false),
+            }
         }
     };
     let size = image.size(0);
@@ -563,6 +577,157 @@ fn corner_radius(crop: bool, radius: f32, logical: f32, side: f32) -> f32 {
 struct Rotated(Vec<(RotatedKey, Arc<RenderImage>)>);
 impl Global for Rotated {}
 
+/// The rotated ghost copies currently cached (tests: inspect pixels of
+/// turned copies).
+pub fn rotated_copies(cx: &App) -> Vec<Arc<RenderImage>> {
+    cx.try_global::<Rotated>()
+        .map(|c| c.0.iter().map(|(_, i)| i.clone()).collect())
+        .unwrap_or_default()
+}
+
+type FolderCompositeKey = (PreviewPaint, u32, Vec<Option<ImageId>>);
+
+#[derive(Default)]
+struct FolderComposites(Vec<(FolderCompositeKey, Arc<RenderImage>)>);
+impl Global for FolderComposites {}
+
+/// Composites a Tiles folder preview (back flap, cached photos, front flap)
+/// onto one BGRA `device`×`device` bitmap so rotated multi-drag copies
+/// (`USER-3b`) and the Wayland OS drag image (`AUD-5b`) show the folder's
+/// photos instead of falling back to the plain folder icon.
+fn composite_folder(
+    folder: &FolderPreview,
+    device: u32,
+    viewer: EntityId,
+    cx: &mut App,
+) -> Option<Arc<RenderImage>> {
+    if device == 0 || folder.side <= 0.0 {
+        return None;
+    }
+    let photos: Vec<_> = folder
+        .photos
+        .iter()
+        .map(|(_, b, key)| {
+            (
+                *b,
+                key.form,
+                crate::ui::thumbnails::request(key, viewer, cx),
+            )
+        })
+        .collect();
+    let key: FolderCompositeKey = (
+        folder.paint.clone(),
+        device,
+        photos
+            .iter()
+            .map(|(_, _, img)| img.as_ref().map(|i| i.id))
+            .collect(),
+    );
+    if let Some((_, hit)) = cx
+        .try_global::<FolderComposites>()
+        .and_then(|c| c.0.iter().find(|(k, _)| *k == key))
+    {
+        return Some(hit.clone());
+    }
+    let back = rasterise(
+        &Artwork::Markup {
+            key: format!("folder-preview-back:{:?}", folder.paint),
+            svg: folder_preview::back_layer_svg(&folder.paint),
+        },
+        device,
+        cx,
+    )?;
+    let front = rasterise(
+        &Artwork::Markup {
+            key: format!("folder-preview-front:{:?}", folder.paint),
+            svg: folder_preview::front_layer_svg(&folder.paint),
+        },
+        device,
+        cx,
+    )?;
+    let mut canvas = tiny_skia::Pixmap::new(device, device)?;
+    let paint = tiny_skia::PixmapPaint {
+        quality: tiny_skia::FilterQuality::Bilinear,
+        ..Default::default()
+    };
+    let draw_full = |canvas: &mut tiny_skia::Pixmap, image: &RenderImage| {
+        let s = image.size(0);
+        let (w, h) = (i32::from(s.width) as u32, i32::from(s.height) as u32);
+        let Some(bytes) = image.as_bytes(0) else {
+            return;
+        };
+        let Some(pm) = bgra_to_pixmap(bytes, w, h, false, 0.0) else {
+            return;
+        };
+        let t = tiny_skia::Transform::from_scale(
+            device as f32 / w.max(1) as f32,
+            device as f32 / h.max(1) as f32,
+        );
+        canvas.draw_pixmap(0, 0, pm.as_ref(), &paint, t, None);
+    };
+    draw_full(&mut canvas, &back);
+    let scale = device as f32 / folder.side;
+    for (b, form, image) in &photos {
+        let Some(image) = image else {
+            continue;
+        };
+        let s = image.size(0);
+        let (pw, ph) = (i32::from(s.width) as u32, i32::from(s.height) as u32);
+        let Some(bytes) = image.as_bytes(0) else {
+            continue;
+        };
+        let (pm, x, y, dest) = match form {
+            ThumbForm::Tilted(tilt) => {
+                let Some(pm) = bgra_to_pixmap(bytes, pw, ph, false, 0.0) else {
+                    continue;
+                };
+                let extent = tilt.extent();
+                let x = (b.left + (tilt.side as f32 - extent) / 2.0) * scale;
+                let y = (b.top + (tilt.side as f32 - extent) / 2.0) * scale;
+                (pm, x, y, extent * scale)
+            }
+            _ => {
+                let sq = pw.min(ph).max(1) as f32;
+                let radius = if b.side > 0.0 { 2.0 * sq / b.side } else { 0.0 };
+                let Some(pm) = bgra_to_pixmap(bytes, pw, ph, true, radius) else {
+                    continue;
+                };
+                (pm, b.left * scale, b.top * scale, b.side * scale)
+            }
+        };
+        let t = tiny_skia::Transform::from_translate(x, y).pre_scale(
+            dest / pm.width().max(1) as f32,
+            dest / pm.height().max(1) as f32,
+        );
+        canvas.draw_pixmap(0, 0, pm.as_ref(), &paint, t, None);
+    }
+    draw_full(&mut canvas, &front);
+    let data = pixmap_to_bgra(canvas);
+    let buffer = ::image::ImageBuffer::from_raw(device, device, data)?;
+    let out = Arc::new(RenderImage::new([::image::Frame::new(buffer)]));
+    let cache = &mut cx.default_global::<FolderComposites>().0;
+    cache.push((key, out.clone()));
+    if cache.len() > ROTATED_CAP {
+        let evicted: Vec<_> = cache
+            .drain(..cache.len() - ROTATED_CAP)
+            .map(|(_, i)| i)
+            .collect();
+        cx.defer(move |cx| {
+            for window in cx.windows() {
+                for image in &evicted {
+                    let image = image.clone();
+                    window
+                        .update(cx, |_, w, _| {
+                            w.drop_image(image).ok();
+                        })
+                        .ok();
+                }
+            }
+        });
+    }
+    Some(out)
+}
+
 /// `image` turned `deg` (clockwise) about its centre on a canvas that holds
 /// every corner; `crop` first takes its centred square.
 fn rotated(
@@ -618,6 +783,54 @@ fn rotated(
     Some(out)
 }
 
+/// Straight-alpha BGRA to a premultiplied `tiny_skia::Pixmap` (preserving
+/// BGRA byte order, since compositing and rotation are channel-symmetric).
+fn bgra_to_pixmap(
+    bgra: &[u8],
+    w: u32,
+    h: u32,
+    crop: bool,
+    radius: f32,
+) -> Option<tiny_skia::Pixmap> {
+    if bgra.len() < (w as usize) * (h as usize) * 4 {
+        return None;
+    }
+    let (sx, sy, sw, sh) = if crop {
+        let s = w.min(h);
+        ((w - s) / 2, (h - s) / 2, s, s)
+    } else {
+        (0, 0, w, h)
+    };
+    let mut src = tiny_skia::Pixmap::new(sw, sh)?;
+    for (o, px) in src.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = (o as u32 % sw, o as u32 / sw);
+        let i = (((sy + y) * w + sx + x) * 4) as usize;
+        let a = u32::from(bgra[i + 3]);
+        for c in 0..3 {
+            px[c] = ((u32::from(bgra[i + c]) * a + 127) / 255) as u8;
+        }
+        px[3] = a as u8;
+    }
+    if radius > 0.0 {
+        round_corners(&mut src, radius);
+    }
+    Some(src)
+}
+
+/// Un-premultiplies a `tiny_skia::Pixmap` back to straight-alpha bytes.
+fn pixmap_to_bgra(pixmap: tiny_skia::Pixmap) -> Vec<u8> {
+    let mut data = pixmap.take();
+    for px in data.as_chunks_mut::<4>().0 {
+        let a = u32::from(px[3]);
+        if a > 0 && a < 255 {
+            for c in px.iter_mut().take(3) {
+                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
+            }
+        }
+    }
+    data
+}
+
 /// A straight-alpha BGRA `w`×`h` bitmap turned `deg` clockwise about its
 /// centre, bilinear, onto the smallest canvas that holds it (transparent
 /// around it). `crop` first takes the centred square; `radius` rounds the
@@ -631,30 +844,8 @@ pub(crate) fn rotate_bgra(
     crop: bool,
     radius: f32,
 ) -> Option<(Vec<u8>, u32, u32)> {
-    if bgra.len() < (w as usize) * (h as usize) * 4 {
-        return None;
-    }
-    let (sx, sy, sw, sh) = if crop {
-        let s = w.min(h);
-        ((w - s) / 2, (h - s) / 2, s, s)
-    } else {
-        (0, 0, w, h)
-    };
-    let mut src = tiny_skia::Pixmap::new(sw, sh)?;
-    // tiny-skia works premultiplied; the channel order is immaterial to
-    // a rotation.
-    for (o, px) in src.data_mut().as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = (o as u32 % sw, o as u32 / sw);
-        let i = (((sy + y) * w + sx + x) * 4) as usize;
-        let a = u32::from(bgra[i + 3]);
-        for c in 0..3 {
-            px[c] = ((u32::from(bgra[i + c]) * a + 127) / 255) as u8;
-        }
-        px[3] = a as u8;
-    }
-    if radius > 0.0 {
-        round_corners(&mut src, radius);
-    }
+    let src = bgra_to_pixmap(bgra, w, h, crop, radius)?;
+    let (sw, sh) = (src.width(), src.height());
     let (ew, eh) = geometry::rotated_extent(sw as f32, sh as f32, deg);
     let (ow, oh) = (ew.ceil() as u32, eh.ceil() as u32);
     let mut out = tiny_skia::Pixmap::new(ow, oh)?;
@@ -671,16 +862,7 @@ pub(crate) fn rotate_bgra(
         transform,
         None,
     );
-    let mut data = out.take();
-    for px in data.as_chunks_mut::<4>().0 {
-        let a = u32::from(px[3]);
-        if a > 0 && a < 255 {
-            for c in px.iter_mut().take(3) {
-                *c = ((u32::from(*c) * 255 + a / 2) / a).min(255) as u8;
-            }
-        }
-    }
-    Some((data, ow, oh))
+    Some((pixmap_to_bgra(out), ow, oh))
 }
 
 /// Clears the pixmap outside its rounded rectangle (anti-aliased).

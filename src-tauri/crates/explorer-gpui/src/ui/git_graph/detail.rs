@@ -411,6 +411,7 @@ impl GitGraphView {
                     .flex_col()
                     .gap(tk.px(3.))
                     .text_color(tk.c(|t| t.text_secondary))
+                    .word_break(WordBreak::BreakAll)
                     .child(
                         div()
                             .font_family(mono.clone())

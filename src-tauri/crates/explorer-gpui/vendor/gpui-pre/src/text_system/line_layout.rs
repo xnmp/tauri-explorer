@@ -230,6 +230,7 @@ impl LineLayout {
         text: &str,
         wrap_width: Pixels,
         max_lines: Option<usize>,
+        word_break: crate::WordBreak,
         scratch: &mut WrapScratch,
     ) -> SmallVec<[WrapBoundary; 1]> {
         let mut boundaries = SmallVec::new();
@@ -254,8 +255,12 @@ impl LineLayout {
                 .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index)),
         );
         break_indices.clear();
-        break_indices
-            .extend(LineWrapper::break_indices(text).filter(|index| glyph_indices.contains(index)));
+        // explorer-gpui patch: the breaks `word_break` allows.
+        break_indices.extend(
+            LineWrapper::break_indices_for(text, word_break)
+                .into_iter()
+                .filter(|index| glyph_indices.contains(index)),
+        );
         let mut glyphs = self
             .runs
             .iter()
@@ -660,6 +665,7 @@ impl LineLayoutCache {
         wrap_width: Option<Pixels>,
         max_lines: Option<usize>,
         letter_spacing: Pixels,
+        word_break: crate::WordBreak,
     ) -> Arc<WrappedLineLayout>
     where
         Text: AsRef<str>,
@@ -674,6 +680,7 @@ impl LineLayoutCache {
             max_lines,
             force_width: None,
             letter_spacing,
+            word_break,
         } as &dyn AsCacheKeyRef;
 
         let state = self.state.borrow();
@@ -701,6 +708,7 @@ impl LineLayoutCache {
                     text.as_ref(),
                     wrap_width,
                     max_lines,
+                    word_break,
                     &mut self.wrap_scratch.borrow_mut(),
                 )
             } else {
@@ -719,6 +727,7 @@ impl LineLayoutCache {
                 max_lines,
                 force_width: None,
                 letter_spacing,
+                word_break,
             });
 
             let mut state = self.state.borrow_mut();
@@ -753,6 +762,7 @@ impl LineLayoutCache {
             max_lines: None,
             force_width,
             letter_spacing,
+            word_break: crate::WordBreak::Normal,
         } as &dyn AsCacheKeyRef;
 
         let state = self.state.borrow();
@@ -789,6 +799,7 @@ impl LineLayoutCache {
                 max_lines: None,
                 force_width,
                 letter_spacing,
+                word_break: crate::WordBreak::Normal,
             });
             let layout = Arc::new(layout);
             current_frame.lines.insert(key.clone(), layout.clone());
@@ -922,6 +933,7 @@ struct CacheKey {
     max_lines: Option<usize>,
     force_width: Option<Pixels>,
     letter_spacing: Pixels,
+    word_break: crate::WordBreak,
 }
 
 #[derive(Copy, Clone, PartialEq, Eq, Hash)]
@@ -933,6 +945,7 @@ struct CacheKeyRef<'a> {
     max_lines: Option<usize>,
     force_width: Option<Pixels>,
     letter_spacing: Pixels,
+    word_break: crate::WordBreak,
 }
 
 impl PartialEq for dyn AsCacheKeyRef + '_ {
@@ -959,6 +972,7 @@ impl AsCacheKeyRef for CacheKey {
             max_lines: self.max_lines,
             force_width: self.force_width,
             letter_spacing: self.letter_spacing,
+            word_break: self.word_break,
         }
     }
 }

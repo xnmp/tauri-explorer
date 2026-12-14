@@ -1327,6 +1327,10 @@ fn the_card_is_capped_at_480_and_its_controls_take_the_webviews_sizes(cx: &mut T
 /// and its 1px borders, 44px at 140% where "Attach from clipboard" is 38
 /// (parity report-field-focused: 764-807 and 715-752). As a button-tall
 /// box it made the heading row 7px shorter and the footnote 10px higher.
+/// PIX-4(j): a label also keeps the body's -0.01em tracking (a button's UA
+/// `letter-spacing: normal` drops it): 152.9px wide in headless WebKit with
+/// the app's Inter (213.2 at 140%; as a button 155.8 and 217.3),
+/// report-field-focused: WebView 213, GPUI 218.
 #[gpui_kit::test]
 fn add_images_is_a_label_as_tall_as_the_webviews(cx: &mut TestAppContext) {
     for zoom in [100f32, 140.] {
@@ -1355,6 +1359,14 @@ fn add_images_is_a_label_as_tall_as_the_webviews(cx: &mut TestAppContext) {
             (add_h - (2. + 30. * z)).abs() <= 0.75,
             "{zoom}%: Add images {add_h}px, WebView {}",
             2. + 30. * z
+        );
+        // The test text system's face is not Inter, so the label's width is
+        // judged against its own unspaced run: 21 glyphs at -0.14px.
+        let (painted, unspaced) =
+            common::form_control_text_widths(cx, fx.handle, |t| t == "Add images and videos");
+        assert!(
+            (unspaced - painted - 21. * 0.14 * z).abs() < 0.2,
+            "{zoom}%: Add images keeps the body's tracking: {painted} vs {unspaced} unspaced"
         );
         assert!(
             add.top() - attach.bottom() >= px(8. * z - 0.75),

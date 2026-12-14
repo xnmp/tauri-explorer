@@ -284,7 +284,7 @@ fn fetch_open_prs(owner: &str, repo: &str) -> Result<Vec<PrInfo>, String> {
     if let Some(token) = github_token() {
         match fetch_open_prs_graphql(
             &crate::http_timeouts::bounded_agent(),
-            GRAPHQL_URL,
+            &format!("{}/graphql", crate::service_endpoints::github_api()),
             owner,
             repo,
             &token,
@@ -304,10 +304,11 @@ fn fetch_open_prs(owner: &str, repo: &str) -> Result<Vec<PrInfo>, String> {
 }
 
 fn rest_url(owner: &str, repo: &str) -> String {
-    format!("https://api.github.com/repos/{owner}/{repo}/pulls?state=open&per_page=100")
+    format!(
+        "{}/repos/{owner}/{repo}/pulls?state=open&per_page=100",
+        crate::service_endpoints::github_api()
+    )
 }
-
-const GRAPHQL_URL: &str = "https://api.github.com/graphql";
 
 /// GET the open PRs for `owner/repo` via the REST list endpoint. Mirrors
 /// `update_check.rs`'s ureq pattern: a `User-Agent` header (GitHub rejects
@@ -654,7 +655,7 @@ fn run_gh_with_accepted_exit(
     accepts_exit: fn(bool, Option<i32>) -> bool,
     fallback_error: &str,
 ) -> Result<String, AppError> {
-    let mut command = Command::new("gh");
+    let mut command = Command::new(crate::service_endpoints::gh());
     command
         .no_console()
         .args(args)
@@ -1380,9 +1381,11 @@ fn execute_pr_action(
 }
 
 pub async fn git_pr_action(repo_root: String, request: PrAction) -> Result<String, AppError> {
-    crate::executor::spawn_blocking(move || execute_pr_action(&repo_root, request, Path::new("gh")))
-        .await
-        .map_err(uncertain_pr_mutation)?
+    crate::executor::spawn_blocking(move || {
+        execute_pr_action(&repo_root, request, &crate::service_endpoints::gh())
+    })
+    .await
+    .map_err(uncertain_pr_mutation)?
 }
 
 /// Repository identity the create dialog displays and the backend rechecks.

@@ -422,7 +422,10 @@ fn other_toasts_never_replace_the_in_flight_indicator(cx: &mut TestAppContext) {
     assert!(has_toast(cx, &fx, ToastKind::Progress, "Submitting report"));
     release.send(()).unwrap();
     settle(cx, &fx);
-    assert!(has_toast(cx, &fx, ToastKind::Success, "Issue #5470"));
+    assert!(
+        has_toast(cx, &fx, ToastKind::Success, "Report submitted")
+            && texts(cx, &fx).contains(&"Issue #5470".to_string())
+    );
 }
 
 /// "failed submission preserves the draft in the GitHub fallback" and "a
@@ -576,7 +579,10 @@ fn the_text_survives_a_restart_until_it_is_sent(cx: &mut TestAppContext) {
     );
     open(cx, &fx);
     keys(cx, &fx, "ctrl-enter");
-    assert!(has_toast(cx, &fx, ToastKind::Success, "Issue #5470"));
+    assert!(
+        has_toast(cx, &fx, ToastKind::Success, "Report submitted")
+            && texts(cx, &fx).contains(&"Issue #5470".to_string())
+    );
     let reloaded = explorer_gpui::model::user_report::Drafts::load(Some(&file));
     assert_eq!(reloaded.text().title, "", "sent text is cleared on disk");
 }
@@ -676,7 +682,10 @@ fn a_video_survives_a_failed_report_and_is_sent_on_retry(cx: &mut TestAppContext
     let sent = sent(&fx);
     let retried = sent.last().unwrap().attachments.clone().unwrap();
     assert_eq!(retried[0].media_type, "video/mp4");
-    assert!(has_toast(cx, &fx, ToastKind::Success, "Issue #7"));
+    assert!(
+        has_toast(cx, &fx, ToastKind::Success, "Report submitted")
+            && texts(cx, &fx).contains(&"Issue #7".to_string())
+    );
 }
 
 // ── Diagnostics ──────────────────────────────────────────────────────────

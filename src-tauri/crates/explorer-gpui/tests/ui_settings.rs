@@ -268,6 +268,15 @@ fn settings_file(fx: &Fixture) -> Value {
     serde_json::from_slice(&fs::read(fx.config.join("settings.json")).unwrap()).unwrap()
 }
 
+/// The overrides in `keybindings.json` (KEYS-R1): the file without its
+/// ledger stamp.
+fn kb_file(fx: &Fixture) -> Value {
+    let mut file: Value =
+        serde_json::from_slice(&fs::read(fx.config.join("keybindings.json")).unwrap()).unwrap();
+    file.as_object_mut().unwrap().remove("$version");
+    file
+}
+
 fn state_file(fx: &Fixture) -> Value {
     serde_json::from_slice(&fs::read(store_path(&fx.config)).unwrap()).unwrap()
 }
@@ -1523,10 +1532,7 @@ fn a_rebound_key_runs_the_command_and_the_old_key_no_longer_does(cx: &mut TestAp
     assert!(texts_in(cx, &fx, "picker").contains(&"Ctrl+Shift+Y".to_string()));
     keys(cx, &fx, "escape");
 
-    assert_eq!(
-        state_file(&fx)["keybindings"]["edit.copy"],
-        Value::from("Ctrl+Shift+Y")
-    );
+    assert_eq!(kb_file(&fx)["edit.copy"], Value::from("Ctrl+Shift+Y"));
     let restarted = reloaded(&fx);
     assert_eq!(
         restarted.store.keybindings.get("edit.copy"),
@@ -1558,7 +1564,7 @@ fn a_recorded_cmd_shortcut_persists_as_the_webviews_ctrl_and_fires_on_either(
     };
     rebind(cx, "cmd-alt-shift-y");
     assert_eq!(
-        state_file(&fx)["keybindings"]["view.toggleHidden"],
+        kb_file(&fx)["view.toggleHidden"],
         Value::from("Ctrl+Shift+Alt+Y")
     );
     assert!(!hidden_shown(cx));
@@ -1571,7 +1577,7 @@ fn a_recorded_cmd_shortcut_persists_as_the_webviews_ctrl_and_fires_on_either(
 
     rebind(cx, "ctrl-cmd-u");
     assert_eq!(
-        state_file(&fx)["keybindings"]["view.toggleHidden"],
+        kb_file(&fx)["view.toggleHidden"],
         Value::from("Ctrl+Meta+U")
     );
     keys(cx, &fx, "ctrl-u");
@@ -1638,7 +1644,7 @@ fn a_conflict_is_reported_and_override_displaces_the_other_command(cx: &mut Test
         Some(vec![fx.root.join("notes.txt")]),
         "Ctrl+V copies now"
     );
-    assert_eq!(state_file(&fx)["keybindings"]["edit.paste"], Value::Null);
+    assert_eq!(kb_file(&fx)["edit.paste"], Value::Null);
 }
 
 #[gpui_kit::test]
@@ -1944,15 +1950,15 @@ fn a_pre_2105_profile_keeps_its_chords_until_reset(cx: &mut TestAppContext) {
         "view.switchTheme": null,
         "recent.openRecent": null,
     });
-    assert_eq!(state_file(&fx)["keybindings"], pinned);
-    let stamp: Value = serde_json::from_slice(
-        &fs::read(explorer_gpui::model::store::keybindings_version_path(
-            &store_path(&fx.config),
-        ))
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(stamp, Value::from(1));
+    // KEYS-R1: the pins go to `keybindings.json`, stamped, and the
+    // legacy stamp file beside `gpui-state.json` is gone.
+    assert_eq!(kb_file(&fx), pinned);
+    let file: Value =
+        serde_json::from_slice(&fs::read(fx.config.join("keybindings.json")).unwrap()).unwrap();
+    assert_eq!(file["$version"], Value::from(1));
+    assert!(
+        !explorer_gpui::model::store::keybindings_version_path(&store_path(&fx.config)).exists()
+    );
 
     keys(cx, &fx, "ctrl-b");
     assert!(sidebar_shown(cx), "Ctrl+B is not bound here");
@@ -2323,7 +2329,11 @@ fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut Tes
     cx.simulate_new_path_selection(move |_| Some(target));
     settle(cx, &fx);
     let file: Value = serde_json::from_str(&fs::read_to_string(&exported).unwrap()).unwrap();
-    assert_eq!(file, serde_json::json!({"navigation.goUp": "Ctrl+Shift+Y"}));
+    // #2176: the export is `keybindings.json`'s document, stamp included.
+    assert_eq!(
+        file,
+        serde_json::json!({"$version": 1, "navigation.goUp": "Ctrl+Shift+Y"})
+    );
 
     click(cx, &fx, "kb-reset-navigation.goUp");
     // As the WebView shows it (`formatShortcut`: arrows as glyphs).
@@ -2343,10 +2353,7 @@ fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut Tes
         ["Imported 1 shortcuts"]
     );
     assert_eq!(shown_shortcut(cx, &fx, "navigation.goUp"), ["Ctrl+Shift+Y"]);
-    assert_eq!(
-        state_file(&fx)["keybindings"]["navigation.goUp"],
-        Value::from("Ctrl+Shift+Y")
-    );
+    assert_eq!(kb_file(&fx)["navigation.goUp"], Value::from("Ctrl+Shift+Y"));
 
     // Swapped defaults import after Reset All without a conflict between
     // the two halves; an unknown id is reported, not applied.
@@ -2374,13 +2381,13 @@ fn export_and_import_round_trip_bindings_and_report_skipped_entries(cx: &mut Tes
     run(cx, &fx, CommandId::OpenKeybindings);
     let broken = fx.config.with_file_name("broken.json");
     fs::write(&broken, "{ not json").unwrap();
-    let saved = state_file(&fx)["keybindings"].clone();
+    let saved = kb_file(&fx).clone();
     import(cx, broken);
     assert_eq!(
         texts_in(cx, &fx, "kb-import-status"),
         ["Import failed: file is not valid JSON"]
     );
-    assert_eq!(state_file(&fx)["keybindings"], saved);
+    assert_eq!(kb_file(&fx), saved);
 }
 
 /// LB:custom-chord-recording (`custom-chord-recording.spec.ts` "recorder
@@ -2435,13 +2442,7 @@ fn an_unfinished_chord_times_out_and_outside_clicks_or_blur_cancel_it(cx: &mut T
     VisualTestContext::from_window(fx.handle, cx).deactivate_window();
     settle(cx, &fx);
     assert!(!recording(cx), "leaving the window cancels");
-    assert_eq!(
-        state_file(&fx)
-            .get("keybindings")
-            .cloned()
-            .unwrap_or_default(),
-        serde_json::json!({})
-    );
+    assert_eq!(kb_file(&fx), serde_json::json!({}));
 }
 
 /// LB:separate-shortcut-settings (`separate-shortcut-settings.spec.ts`
@@ -2530,13 +2531,7 @@ fn a_chord_on_a_window_key_says_so_and_then_runs_instead_of_it(cx: &mut TestAppC
         "{warning:?}"
     );
     click(cx, &fx, "kb-cancel-navigation.goUp");
-    assert_eq!(
-        state_file(&fx)
-            .get("keybindings")
-            .cloned()
-            .unwrap_or_default(),
-        serde_json::json!({})
-    );
+    assert_eq!(kb_file(&fx), serde_json::json!({}));
 
     let file = fx.config.with_file_name("window-chord.json");
     fs::write(&file, r#"{"navigation.goUp": "Ctrl+J M"}"#).unwrap();
@@ -2706,81 +2701,6 @@ fn background_settings_writes_never_land_over_newer_ones(cx: &mut TestAppContext
         AppState::app_quitting(cx);
     });
     assert_eq!(settings_file(&fx)["backgroundOpacity"], Value::from(25));
-}
-
-/// The command history in `gpui-state.json`: each command's WebView id
-/// and its number of recorded uses.
-fn command_history_on_disk(fx: &Fixture) -> Vec<(String, usize)> {
-    let json: Value =
-        serde_json::from_str(&fs::read_to_string(store_path(&fx.config)).unwrap_or_default())
-            .unwrap_or(Value::Null);
-    json["commandFrecency"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|e| {
-                    (
-                        e["id"].as_str().unwrap_or_default().to_string(),
-                        e["accesses"].as_array().map_or(0, Vec::len),
-                    )
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// PICK2 review: a use of a command (the palette's history, PQO-R1) is not
-/// worth a whole-store write and fsync each: a held key repeats its
-/// command ~30 times a second. Uses coalesce into one write once they stop
-/// for `IDLE_STORE_WRITE`; quitting writes what is still waiting, and the
-/// timer then writes nothing more.
-#[gpui_kit::test]
-fn command_uses_coalesce_into_one_store_write_and_quitting_flushes_them(cx: &mut TestAppContext) {
-    use explorer_gpui::domain::commands::spec;
-    use explorer_gpui::ui::app_state::IDLE_STORE_WRITE;
-    let fx = fixture(cx);
-    let writes = |cx: &mut TestAppContext| cx.read(AppState::store_writes);
-    let key = |cx: &mut TestAppContext, id| {
-        cx.read(|cx| {
-            explorer_gpui::domain::keybindings::effective(&AppState::get(cx).store.keybindings, id)
-                .expect("bound")
-        })
-    };
-    let zoom_in = key(cx, CommandId::ZoomIn);
-    let zoom_out = key(cx, CommandId::ZoomOut);
-    let before = writes(cx);
-    for i in 0..12 {
-        // Key repeat: 33ms apart.
-        cx.simulate_keystrokes(fx.handle, if i % 2 == 0 { &zoom_in } else { &zoom_out });
-        settle(cx, &fx);
-        cx.executor().advance_clock(Duration::from_millis(33));
-    }
-    settle(cx, &fx);
-    assert_eq!(writes(cx), before, "nothing written while the key repeats");
-    cx.executor().advance_clock(IDLE_STORE_WRITE);
-    settle(cx, &fx);
-    assert_eq!(writes(cx), before + 1, "one write once the uses stopped");
-    let on_disk = command_history_on_disk(&fx);
-    assert!(
-        on_disk.contains(&(spec(CommandId::ZoomIn).key.to_string(), 6))
-            && on_disk.contains(&(spec(CommandId::ZoomOut).key.to_string(), 6)),
-        "{on_disk:?}"
-    );
-
-    // A use still waiting is written when the app quits.
-    let hidden = key(cx, CommandId::ToggleHidden);
-    cx.simulate_keystrokes(fx.handle, &hidden);
-    settle(cx, &fx);
-    let before = writes(cx);
-    cx.update(AppState::app_quitting);
-    assert_eq!(writes(cx), before + 1);
-    assert!(
-        command_history_on_disk(&fx).contains(&(spec(CommandId::ToggleHidden).key.to_string(), 1)),
-        "the quit wrote it"
-    );
-    cx.executor().advance_clock(IDLE_STORE_WRITE * 2);
-    settle(cx, &fx);
-    assert_eq!(writes(cx), before + 1, "the timer found it written");
 }
 
 fn plugin_active(cx: &mut TestAppContext, id: &str) -> bool {
@@ -3799,4 +3719,241 @@ fn a_recording_swallows_window_keys(cx: &mut TestAppContext) {
     }
     assert_eq!(overlay(cx, &fx), Some("keybindings"));
     assert_eq!(editor_query(cx, &fx), "copy");
+}
+
+// KEYS-R1 (#2176): the overrides live in `keybindings.json`, which the
+// WebView reads and writes too (`tests/state/keybindings-file.test.ts`).
+
+fn kb_path(fx: &Fixture) -> PathBuf {
+    fx.config.join("keybindings.json")
+}
+
+/// The whole file, stamp included.
+fn kb_document(fx: &Fixture) -> Value {
+    serde_json::from_slice(&fs::read(kb_path(fx)).unwrap()).unwrap()
+}
+
+/// The config watcher reports `keybindings.json` (another shell, an editor).
+fn kb_changed(cx: &mut TestAppContext, fx: &Fixture) {
+    assert_eq!(fx.config_watch.changed("keybindings.json"), 1);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, fx);
+}
+
+/// The chord `id` runs on now, GPUI spelling.
+fn bound(cx: &mut TestAppContext, id: CommandId) -> Option<String> {
+    cx.read(|cx| explorer_gpui::ui::actions::shortcut(cx, id))
+}
+
+fn set_override(cx: &mut TestAppContext, fx: &Fixture, id: &str, keys: Option<&str>) {
+    cx.update(|cx| {
+        let mut next = AppState::get(cx).store.keybindings.clone();
+        next.insert(id.into(), keys.map(str::to_string));
+        AppState::set_keybindings(cx, next);
+    });
+    settle(cx, fx);
+}
+
+/// A profile the shell used before `keybindings.json` moves its overrides
+/// and stamp there once (`planKeybindingsLoad`'s legacy seed); the next
+/// store write drops them from `gpui-state.json`, so deleting the new file
+/// later stays a reset.
+#[gpui_kit::test]
+fn the_shells_old_overrides_move_to_keybindings_json_once(cx: &mut TestAppContext) {
+    let fx = fixture_prepared(cx, None, |base| {
+        let config = base.join("config");
+        fs::write(
+            store_path(&config),
+            r#"{"bookmarks":["/b"],"keybindings":{"edit.copy":"Ctrl+Shift+Y","edit.paste":null}}"#,
+        )
+        .unwrap();
+        fs::write(config.join("gpui-keybindings-version.json"), "1").unwrap();
+    });
+    assert_eq!(
+        kb_document(&fx),
+        serde_json::json!({"$version": 1, "edit.copy": "Ctrl+Shift+Y", "edit.paste": null})
+    );
+    assert_eq!(bound(cx, CommandId::Copy).as_deref(), Some("ctrl-shift-y"));
+    assert_eq!(bound(cx, CommandId::Paste), None);
+    assert!(!fx.config.join("gpui-keybindings-version.json").exists());
+    cx.update(|cx| AppState::update_store(cx, |_| {}));
+    let state = state_file(&fx);
+    assert_eq!(state.get("keybindings"), None, "no longer kept there");
+    assert_eq!(state["bookmarks"], serde_json::json!(["/b"]));
+
+    fs::remove_file(kb_path(&fx)).unwrap();
+    let restarted = reloaded(&fx);
+    assert!(
+        restarted.store.keybindings.is_empty(),
+        "a reset, not a re-seed"
+    );
+}
+
+/// `keybindingsStore.save`: each change merges only its commands, so a
+/// command another shell wrote meanwhile is kept (and adopted); Reset All
+/// removes the overrides and never the stamp; a restart reads them back.
+#[gpui_kit::test]
+fn overrides_round_trip_through_keybindings_json_per_command(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    assert_eq!(
+        kb_document(&fx),
+        serde_json::json!({"$version": 1}),
+        "stamped"
+    );
+    set_override(cx, &fx, "edit.copy", Some("Ctrl+Shift+Y"));
+    set_override(cx, &fx, "edit.paste", None);
+    // The WebView writes a command of its own (no watcher event yet).
+    let mut other = kb_document(&fx);
+    other["navigation.goUp"] = Value::from("Alt+M M");
+    fs::write(kb_path(&fx), other.to_string()).unwrap();
+    cx.update(|cx| {
+        let next = explorer_gpui::domain::keybindings::reset(
+            &AppState::get(cx).store.keybindings,
+            CommandId::Copy,
+        );
+        AppState::set_keybindings(cx, next);
+    });
+    settle(cx, &fx);
+    assert_eq!(
+        kb_document(&fx),
+        serde_json::json!({"$version": 1, "edit.paste": null, "navigation.goUp": "Alt+M M"})
+    );
+    assert_eq!(
+        bound(cx, CommandId::GoUp).as_deref(),
+        Some("alt-m m"),
+        "adopted"
+    );
+    assert_eq!(bound(cx, CommandId::Copy).as_deref(), Some("ctrl-c"));
+    let restarted = reloaded(&fx);
+    assert_eq!(restarted.store.keybindings.get("edit.paste"), Some(&None));
+    assert_eq!(
+        restarted.store.keybindings.get("navigation.goUp"),
+        Some(&Some("Alt+M M".to_string()))
+    );
+    cx.update(|cx| AppState::set_keybindings(cx, Default::default()));
+    settle(cx, &fx);
+    assert_eq!(kb_document(&fx), serde_json::json!({"$version": 1}));
+}
+
+/// `reloadFromDisk`: an edit by the other shell or by hand rebinds the
+/// window's keys at once, and deleting the file resets to the defaults
+/// without recreating it.
+#[gpui_kit::test]
+fn an_edit_or_deletion_of_keybindings_json_applies_live(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(
+        kb_path(&fx),
+        r#"{"$version": 1, "view.toggleSidebar": "Ctrl+Alt+B", "junk": 7}"#,
+    )
+    .unwrap();
+    kb_changed(cx, &fx);
+    assert!(sidebar_shown(cx));
+    keys(cx, &fx, "ctrl-b");
+    assert!(sidebar_shown(cx), "the old key no longer toggles");
+    keys(cx, &fx, "ctrl-alt-b");
+    assert!(!sidebar_shown(cx), "the edited key does");
+    keys(cx, &fx, "ctrl-alt-b");
+    assert!(cx.read(|cx| !AppState::get(cx).store.keybindings.contains_key("junk")));
+
+    fs::remove_file(kb_path(&fx)).unwrap();
+    kb_changed(cx, &fx);
+    keys(cx, &fx, "ctrl-b");
+    assert!(!sidebar_shown(cx), "the default is back");
+    assert!(!kb_path(&fx).exists(), "a read never recreates the file");
+    // The next change recreates it whole: the seed carries the stamp.
+    set_override(cx, &fx, "edit.paste", None);
+    assert_eq!(
+        kb_document(&fx),
+        serde_json::json!({"$version": 1, "edit.paste": null})
+    );
+}
+
+/// A file that is not a JSON object (at startup or after an edit) keeps the
+/// current bindings, shows in the editor and is never written over; a
+/// change made meanwhile stays pending and lands once the file is fixed.
+/// The old overrides stay in `gpui-state.json` for the next launch.
+#[gpui_kit::test]
+fn a_malformed_keybindings_json_is_never_written_over(cx: &mut TestAppContext) {
+    let fx = fixture_prepared(cx, None, |base| {
+        let config = base.join("config");
+        fs::write(config.join("keybindings.json"), "{ not json").unwrap();
+        fs::write(store_path(&config), r#"{"keybindings":{"edit.copy":"F5"}}"#).unwrap();
+    });
+    assert_eq!(
+        bound(cx, CommandId::Copy).as_deref(),
+        Some("ctrl-c"),
+        "the defaults"
+    );
+    assert_eq!(fs::read_to_string(kb_path(&fx)).unwrap(), "{ not json");
+    run(cx, &fx, CommandId::OpenKeybindings);
+    assert!(
+        texts_in(cx, &fx, "keybindings-error")
+            .iter()
+            .any(|t| t.starts_with("keybindings.json could not be used")),
+        "shown in the editor"
+    );
+    keys(cx, &fx, "escape");
+    set_override(cx, &fx, "navigation.goUp", Some("F2"));
+    assert_eq!(
+        bound(cx, CommandId::GoUp).as_deref(),
+        Some("f2"),
+        "live here"
+    );
+    assert_eq!(fs::read_to_string(kb_path(&fx)).unwrap(), "{ not json");
+    cx.update(|cx| AppState::update_store(cx, |_| {}));
+    assert_eq!(
+        state_file(&fx)["keybindings"],
+        serde_json::json!({"edit.copy": "F5"})
+    );
+
+    fs::write(kb_path(&fx), r#"{"$version": 1, "edit.cut": null}"#).unwrap();
+    kb_changed(cx, &fx);
+    assert_eq!(
+        kb_document(&fx),
+        serde_json::json!({"$version": 1, "edit.cut": null, "navigation.goUp": "F2"})
+    );
+    assert_eq!(bound(cx, CommandId::Cut), None, "the fix is adopted");
+    assert_eq!(
+        cx.read(|cx| AppState::get(cx).keybindings_error.clone()),
+        None
+    );
+
+    fs::write(kb_path(&fx), "[1, 2]").unwrap();
+    kb_changed(cx, &fx);
+    assert_eq!(bound(cx, CommandId::GoUp).as_deref(), Some("f2"), "kept");
+    assert!(cx.read(|cx| AppState::get(cx).keybindings_error.is_some()));
+    assert_eq!(fs::read_to_string(kb_path(&fx)).unwrap(), "[1, 2]");
+}
+
+/// Ledger parity: a file written before the ledger (no stamp) gets exactly
+/// the pins the WebView's `migrateKeybindings` writes for it, its own
+/// override kept, and the stamp; the next launch pins nothing again.
+#[gpui_kit::test]
+fn an_unstamped_keybindings_json_gets_the_webviews_pins(cx: &mut TestAppContext) {
+    let fx = fixture_prepared(cx, None, |base| {
+        fs::write(
+            base.join("config").join("keybindings.json"),
+            r#"{"view.toggleSidebar": "F9"}"#,
+        )
+        .unwrap();
+    });
+    let pinned = serde_json::json!({
+        "$version": 1,
+        "view.toggleSidebar": "F9",
+        "general.openTerminal": "Alt+M T",
+        "view.toggleScmPanel": "Alt+M G",
+        "view.toggleMillerColumns": "Alt+M E",
+        "general.openKeybindings": null,
+        "view.switchTheme": null,
+        "recent.openRecent": null,
+    });
+    assert_eq!(kb_document(&fx), pinned);
+    assert_eq!(bound(cx, CommandId::ToggleSidebar).as_deref(), Some("f9"));
+    let text = fs::read_to_string(kb_path(&fx)).unwrap();
+    reloaded(&fx);
+    assert_eq!(
+        fs::read_to_string(kb_path(&fx)).unwrap(),
+        text,
+        "not rewritten"
+    );
 }

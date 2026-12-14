@@ -41,11 +41,6 @@ pub struct AppState {
     /// `store.session` changed since the file last got it: a deferred write
     /// is scheduled ([`AppState::record_window_session`]).
     session_dirty: bool,
-    /// When the store's idle write is due ([`AppState::update_store_idle`]);
-    /// `None` once a write carried the change.
-    idle_write_due: Option<std::time::Instant>,
-    /// The idle write's timer is running.
-    idle_write_waiting: bool,
     /// The app is quitting (`App::shutdown` ran the quit observers): the
     /// windows it now releases are not closed by the user, so they stay in
     /// the session and none enters the closed-window stack.
@@ -100,6 +95,15 @@ pub struct AppState {
     pub history: Option<crate::model::history::Access>,
     /// Requests to `history`, in order, one at a time.
     history_link: crate::model::history::Link,
+    /// The palette's command history in the same database (PICK2-R1):
+    /// `None` keeps it in this process (tests); the app installs the one
+    /// both shells use (`ui::run`).
+    pub command_history: Option<crate::model::history::CommandAccess>,
+    /// Requests to `command_history`, in order, one at a time.
+    command_link: crate::model::history::Link<crate::model::history::CommandRequest>,
+    /// Bumped when a reply changed `store.command_frecency`: an open
+    /// palette ranks again.
+    pub command_history_revision: u64,
     /// Where blocking filesystem work (listings, probes, transfers) runs.
     pub blocking: BlockingPool,
     /// The SVG rasteriser for previewed pictures: one child process at a
@@ -229,6 +233,16 @@ pub struct AppState {
     /// (a refused file): [`sync_keyed`] sends them with every later merge.
     manual_hidden_unsaved: BTreeSet<String>,
     folder_views_unsaved: BTreeSet<String>,
+    /// The `keybindings.json` ledger stamp this shell writes as the seed of
+    /// a missing or blank file (`model::keybindings_file`); the overrides
+    /// themselves are `store.keybindings`.
+    keybindings_version: u64,
+    /// The commands changed here that no merge has written yet (a refused
+    /// file): [`sync_keyed`] sends them with every later merge.
+    keybindings_unsaved: BTreeSet<String>,
+    /// Why `keybindings.json` could not be read or written (shown in the
+    /// Keyboard Shortcuts editor, as `settings_error` in Settings).
+    pub keybindings_error: Option<String>,
     /// Sets the desktop wallpaper (the platform's backends in the app; a
     /// recording double in tests, never the real desktop).
     pub wallpaper: crate::ui::file_actions::WallpaperSetter,
@@ -475,9 +489,8 @@ impl AppState {
         // this session keeps its state in memory (W-R1).
         let persist = opened.as_ref().is_none_or(|o| o.persist);
         let saved_to = store_path.clone().filter(|_| persist);
-        // An in-memory profile is a fresh one: the keybinding ledger pins
-        // nothing there.
-        let store = opened.map(|o| o.store).unwrap_or_default();
+        let legacy_keybindings = opened.as_ref().and_then(|o| o.legacy_keybindings.clone());
+        let mut store = opened.map(|o| o.store).unwrap_or_default();
         let mut settings = Settings::default();
         let mut settings_file = None;
         if let Some(store_path) = &store_path {
@@ -492,6 +505,22 @@ impl AppState {
         let config_dir = settings_file
             .as_ref()
             .and_then(|f| f.path().parent().map(Path::to_path_buf));
+        // An in-memory profile is a fresh one: no file, nothing pinned.
+        let mut keybindings_version = crate::domain::keybinding_migration::CURRENT_VERSION;
+        let mut keybindings_error = None;
+        if let Some(dir) = &config_dir {
+            let path = dir.join(crate::model::keybindings_file::FILE_NAME);
+            let loaded = crate::model::keybindings_file::load(&path, legacy_keybindings.as_ref());
+            store.keybindings = loaded.bindings;
+            keybindings_version = loaded.version;
+            keybindings_error = loaded.error.map(|e| {
+                log::warn!("{} left as it is: {e}", path.display());
+                e.to_string()
+            });
+            if let (Some(store_path), true) = (&saved_to, loaded.legacy_merged) {
+                store.forget_legacy_keybindings(store_path);
+            }
+        }
         let (mut folder_views, mut manual_hidden) = Default::default();
         sync_keyed(
             config_dir
@@ -500,7 +529,9 @@ impl AppState {
                 .as_deref(),
             &mut folder_views,
             &mut BTreeSet::new(),
-        );
+            None,
+        )
+        .ok();
         sync_keyed(
             config_dir
                 .as_ref()
@@ -508,7 +539,9 @@ impl AppState {
                 .as_deref(),
             &mut manual_hidden,
             &mut BTreeSet::new(),
-        );
+            None,
+        )
+        .ok();
         let layouts_dir = themes_dir
             .as_ref()
             .and_then(|d| d.parent())
@@ -541,8 +574,6 @@ impl AppState {
             store_writer: Default::default(),
             store_generation: 0,
             session_dirty: false,
-            idle_write_due: None,
-            idle_write_waiting: false,
             quitting: false,
             home,
             clipboard: Default::default(),
@@ -564,6 +595,9 @@ impl AppState {
             prune: Coalesce::default(),
             history: None,
             history_link: Default::default(),
+            command_history: None,
+            command_link: Default::default(),
+            command_history_revision: 0,
             blocking: BlockingPool::Platform,
             svg: Arc::default(),
             pdf_reader: crate::model::pdf::platform_reader(),
@@ -609,6 +643,9 @@ impl AppState {
             folder_views,
             manual_hidden_unsaved: BTreeSet::new(),
             folder_views_unsaved: BTreeSet::new(),
+            keybindings_version,
+            keybindings_unsaved: BTreeSet::new(),
+            keybindings_error,
             wallpaper: crate::ui::file_actions::refusing_wallpaper(),
             terminal: crate::ui::file_actions::refusing_terminal(),
             recycle_bin: crate::ui::file_actions::refusing_recycle_bin(),
@@ -873,7 +910,10 @@ impl AppState {
             path.as_deref(),
             &mut state.manual_hidden,
             &mut state.manual_hidden_unsaved,
-        ) {
+            None,
+        )
+        .unwrap_or(false)
+        {
             cx.refresh_windows();
         }
     }
@@ -913,7 +953,10 @@ impl AppState {
             path.as_deref(),
             &mut state.folder_views,
             &mut state.folder_views_unsaved,
-        ) {
+            None,
+        )
+        .unwrap_or(false)
+        {
             cx.refresh_windows();
         }
     }
@@ -934,45 +977,6 @@ impl AppState {
         Self::schedule_session_write(cx);
     }
 
-    /// As [`AppState::update_store_soon`] for changes that may come many
-    /// times a second and need not reach the disk at once: the palette's
-    /// command history records each command run, and a held key repeats
-    /// one ~30 times a second. The file is written once the changes stop
-    /// for [`IDLE_STORE_WRITE`] (a trailing debounce), or sooner by any
-    /// other write of the store, quitting's included. A crash can lose the
-    /// last [`IDLE_STORE_WRITE`] of such changes; nothing else waits.
-    pub fn update_store_idle(cx: &mut App, f: impl FnOnce(&mut Store)) {
-        let due = cx.background_executor().now() + IDLE_STORE_WRITE;
-        let state = cx.global_mut::<AppState>();
-        f(&mut state.store);
-        if state.store_path.is_none() {
-            return;
-        }
-        state.idle_write_due = Some(due);
-        if std::mem::replace(&mut state.idle_write_waiting, true) {
-            return;
-        }
-        let executor = cx.background_executor().clone();
-        cx.spawn(async move |cx| {
-            // Sleep until the latest change has been quiet long enough.
-            while let Some(due) = cx.update(|cx| cx.global::<AppState>().idle_write_due) {
-                let now = executor.now();
-                if now >= due {
-                    break;
-                }
-                executor.timer(due - now).await;
-            }
-            cx.update(|cx| {
-                let state = cx.global_mut::<AppState>();
-                state.idle_write_waiting = false;
-                if state.idle_write_due.take().is_some() {
-                    Self::schedule_session_write(cx);
-                }
-            })
-        })
-        .detach();
-    }
-
     /// How many times the store file was written (a write skipped as older
     /// than one already on disk does not count). For tests of the write
     /// coalescing.
@@ -987,7 +991,6 @@ impl AppState {
             return;
         };
         self.session_dirty = false;
-        self.idle_write_due = None;
         self.store_generation += 1;
         let written = self.store.to_bytes().and_then(|bytes| {
             self.store_writer
@@ -1018,8 +1021,6 @@ impl AppState {
             let Some(path) = state.store_path.clone() else {
                 return;
             };
-            // This snapshot carries any change waiting for the idle write.
-            state.idle_write_due = None;
             let bytes = match state.store.to_bytes() {
                 Ok(bytes) => bytes,
                 Err(e) => {
@@ -1537,13 +1538,61 @@ impl AppState {
             .and_then(|f| f.path().parent().map(Path::to_path_buf))
     }
 
-    /// Replaces the keybinding overrides, persists them and rebinds keys.
+    /// Replaces the keybinding overrides, merges the commands that changed
+    /// into `keybindings.json` (with any still unsaved) and rebinds keys
+    /// (`keybindingsStore.save`).
     pub fn set_keybindings(cx: &mut App, overrides: Overrides) {
-        if AppState::get(cx).store.keybindings == overrides {
+        let path = AppState::get(cx).config_file(crate::model::keybindings_file::FILE_NAME);
+        let state = cx.global_mut::<AppState>();
+        if state.store.keybindings == overrides {
             return;
         }
-        AppState::update_store(cx, |s| s.keybindings = overrides);
+        if path.is_some() {
+            state
+                .keybindings_unsaved
+                .extend(shared_config::changed_keys(
+                    &state.store.keybindings.object(),
+                    &overrides.object(),
+                ));
+        }
+        state.store.keybindings = overrides;
+        Self::sync_keybindings(cx);
         crate::ui::actions::rebind(cx);
+    }
+
+    /// The ledger stamp `keybindings.json` carries (Export writes it too).
+    pub fn keybindings_version(cx: &App) -> u64 {
+        AppState::get(cx).keybindings_version
+    }
+
+    /// Adopts `keybindings.json` after it changed on disk (another shell, a
+    /// hand edit; `keybindingsStore.reloadFromDisk`): a deleted file resets
+    /// to the defaults, a refused one keeps the current bindings.
+    pub fn reload_keybindings(cx: &mut App) {
+        if Self::sync_keybindings(cx) {
+            crate::ui::actions::rebind(cx);
+            cx.refresh_windows();
+        }
+    }
+
+    /// One merge of `keybindings.json` (`sync_keyed`): the unsaved commands
+    /// at their live values, seeded with the whole document; whether the
+    /// live overrides changed. A refusal is kept for the editor to show.
+    fn sync_keybindings(cx: &mut App) -> bool {
+        let path = AppState::get(cx).config_file(crate::model::keybindings_file::FILE_NAME);
+        let state = cx.global_mut::<AppState>();
+        let seed = crate::model::keybindings_file::document(
+            &state.store.keybindings,
+            state.keybindings_version,
+        );
+        let synced = sync_keyed(
+            path.as_deref(),
+            &mut state.store.keybindings,
+            &mut state.keybindings_unsaved,
+            Some(seed),
+        );
+        state.keybindings_error = synced.as_ref().err().map(ToString::to_string);
+        synced.unwrap_or(false)
     }
 
     /// Drops recent and frecency entries whose paths no longer exist
@@ -1710,6 +1759,88 @@ impl AppState {
         Self::run_history(cx);
     }
 
+    /// The palette ran command `id` (its WebView id; `trackCommandUsage`):
+    /// ranked here at once, and recorded in the shared command history off
+    /// the UI thread.
+    pub fn record_command(cx: &mut App, id: &str) {
+        let now = Self::now_ms();
+        let state = cx.global_mut::<AppState>();
+        state.store.track_command(id, now);
+        if state.command_history.is_some() {
+            state
+                .command_link
+                .push(crate::model::history::CommandRequest::Record {
+                    id: id.to_string(),
+                    at_ms: now,
+                });
+            Self::run_command_history(cx);
+        }
+    }
+
+    /// Reads the shared command history again (another window or shell may
+    /// have run commands): at startup and when the palette opens, as the
+    /// WebView's `refreshCommandHistory`.
+    pub fn refresh_command_history(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        if state.command_history.is_some() {
+            state
+                .command_link
+                .push(crate::model::history::CommandRequest::List);
+            Self::run_command_history(cx);
+        }
+    }
+
+    /// Runs the next queued command-history request, unless one is running.
+    /// Until the database has answered once, each request carries the
+    /// store's legacy history for its one-time import.
+    fn run_command_history(cx: &mut App) {
+        let state = cx.global_mut::<AppState>();
+        let Some(access) = state.command_history.clone() else {
+            return;
+        };
+        let Some(request) = state.command_link.take_next() else {
+            return;
+        };
+        let seed = state.store.legacy_command_history();
+        let seeded = seed.is_some();
+        let task = Self::spawn_blocking(cx, move || access(seed, request));
+        cx.spawn(async move |cx| {
+            let reply = task.await;
+            cx.update(|cx| Self::command_history_landed(cx, reply, seeded));
+        })
+        .detach();
+    }
+
+    fn command_history_landed(
+        cx: &mut App,
+        reply: Result<Vec<crate::domain::frecency::CommandUse>, String>,
+        seeded: bool,
+    ) {
+        use crate::model::history::Landed;
+        let state = cx.global_mut::<AppState>();
+        let landed = state.command_link.landed(reply.is_ok());
+        let took_seed = seeded && reply.is_ok();
+        match (landed, reply) {
+            (Landed::Failed { report: true }, Err(e)) => {
+                log::warn!("shared command history unavailable, uses stay in this session: {e}");
+            }
+            (Landed::Show, Ok(history)) if history != state.store.command_frecency => {
+                state.store.command_frecency = history;
+                state.command_history_revision += 1;
+            }
+            _ => {}
+        }
+        // The database holds the legacy history now (`listCommandHistory`
+        // then `removePersisted`): the file stops keeping it.
+        if took_seed {
+            Self::update_store_soon(cx, |s| {
+                s.unknown
+                    .remove(crate::model::store::LEGACY_COMMAND_HISTORY);
+            });
+        }
+        Self::run_command_history(cx);
+    }
+
     pub fn now_ms() -> i64 {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1743,9 +1874,6 @@ pub const FOLDER_VIEWS_FILE: &str = "folder-views.json";
 /// The manually hidden entries file (`manual-hidden.svelte.ts`).
 pub const MANUAL_HIDDEN_FILE: &str = "manual-hidden.json";
 
-/// How long [`AppState::update_store_idle`]'s changes wait for quiet before
-/// the store is written.
-pub const IDLE_STORE_WRITE: std::time::Duration = std::time::Duration::from_millis(1500);
 /// How long a failed deferred session write waits before it is tried again.
 pub const SESSION_WRITE_RETRY: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -1761,7 +1889,7 @@ fn commit_keyed<T: KeyedDocument>(
         unsaved.extend(shared_config::changed_keys(&live.object(), &next.object()));
     }
     *live = Arc::new(next);
-    sync_keyed(path, live, unsaved);
+    let _ = sync_keyed(path, live, unsaved, None);
 }
 
 /// Merges this window's unsaved folders into the per-folder file at `path`
@@ -1771,36 +1899,36 @@ fn commit_keyed<T: KeyedDocument>(
 /// read that waits for other writers' merges as a write does. A missing file
 /// is no folders (deleting it is a reset); a file the merge refuses (corrupt,
 /// blank, unreadable) is left alone and nothing is adopted, so the folders
-/// stay unsaved until the next change or reload. Returns whether `live`
-/// changed.
+/// stay unsaved until the next change or reload. A write carries `seed` (the
+/// whole document, for a missing or blank file); a read never does, so it
+/// cannot recreate a deleted file. Returns whether `live` changed.
 fn sync_keyed<T: KeyedDocument>(
     path: Option<&Path>,
-    live: &mut Arc<T>,
+    live: &mut T,
     unsaved: &mut BTreeSet<String>,
-) -> bool {
+    seed: Option<serde_json::Map<String, serde_json::Value>>,
+) -> Result<bool, explorer_platform::config_merge::MergeError> {
     let Some(path) = path else {
-        return false;
+        return Ok(false);
     };
     let file_keys = if unsaved.is_empty() {
         Vec::new()
     } else {
         file_keys(path)
     };
-    let changes = shared_config::changes_for_keys(&**live, unsaved, &file_keys);
-    let text = match shared_config::merge_at(path, &changes) {
-        Ok(text) => text,
-        Err(e) => {
-            log::warn!("{} left as it is: {e}", path.display());
-            return false;
-        }
-    };
+    let mut changes = shared_config::changes_for_keys(&*live, unsaved, &file_keys);
+    if !unsaved.is_empty() {
+        changes.seed = seed;
+    }
+    let text = shared_config::merge_at(path, &changes)
+        .inspect_err(|e| log::warn!("{} left as it is: {e}", path.display()))?;
     unsaved.clear();
     let next = T::parse(&text);
-    if **live == next {
-        return false;
+    if *live == next {
+        return Ok(false);
     }
-    *live = Arc::new(next);
-    true
+    *live = next;
+    Ok(true)
 }
 
 /// The keys of the JSON object in `path` as written; none when it is

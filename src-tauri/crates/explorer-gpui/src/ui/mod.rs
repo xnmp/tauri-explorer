@@ -218,15 +218,16 @@ fn watch_settings(cx: &mut App) {
         let Some((_guard, mut changes)) = registration.await else {
             return;
         };
-        // Settings, themes, layouts, folder views and hidden entries were
-        // read for the first frame, before the watch: they are read again,
-        // for an edit made while it registered.
+        // Settings, themes, layouts, folder views, hidden entries and
+        // keybindings were read for the first frame, before the watch: they
+        // are read again, for an edit made while it registered.
         cx.update(|cx| {
             AppState::reload_settings(cx);
             AppState::reload_user_themes(cx);
             AppState::reload_user_layouts(cx);
             AppState::reload_folder_views(cx);
             AppState::reload_manual_hidden(cx);
+            AppState::reload_keybindings(cx);
         });
         while let Some(name) = changes.next().await {
             let mut kinds = vec![config_watch::reload_for(&name)];
@@ -250,6 +251,9 @@ fn watch_settings(cx: &mut App) {
             }
             if kinds.contains(&Reload::ManualHidden) {
                 cx.update(AppState::reload_manual_hidden);
+            }
+            if kinds.contains(&Reload::Keybindings) {
+                cx.update(AppState::reload_keybindings);
             }
         }
     })
@@ -766,6 +770,8 @@ pub fn run(launch: Launch) {
             state.open_history_file = crate::model::open_history::Persistence::platform();
             // Recent files and folder frecency: the WebView's database.
             state.history = Some(crate::model::history::platform());
+            // The palette's command history: the same database (PICK2-R1).
+            state.command_history = Some(crate::model::history::platform_commands());
             state.crash_dir = crate::model::crash::default_dir();
             // Report Issue: the relay with this shell's version, the
             // GitHub fallback, this session's warnings and a draft that

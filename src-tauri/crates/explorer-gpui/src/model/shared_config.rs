@@ -72,6 +72,19 @@ pub trait KeyedDocument: PartialEq {
     }
 }
 
+/// A shared document as the live state holds it (`folder_views`).
+impl<T: KeyedDocument> KeyedDocument for std::sync::Arc<T> {
+    fn parse(text: &str) -> Self {
+        std::sync::Arc::new(T::parse(text))
+    }
+    fn object(&self) -> Map<String, Value> {
+        (**self).object()
+    }
+    fn fold(key: &str) -> String {
+        T::fold(key)
+    }
+}
+
 /// The keys whose values differ between `a` and `b`.
 pub fn changed_keys(a: &Map<String, Value>, b: &Map<String, Value>) -> BTreeSet<String> {
     a.keys()

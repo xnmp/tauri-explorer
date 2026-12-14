@@ -286,7 +286,7 @@ impl KeybindingsView {
     /// (`exportKeybindings`, which downloads it).
     fn export(&mut self, cx: &mut Context<Self>) {
         self.cancel(cx);
-        let text = keybindings::export(&overrides(cx));
+        let text = keybindings::export(&overrides(cx), AppState::keybindings_version(cx));
         let dir = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_default();
@@ -882,6 +882,22 @@ impl Render for KeybindingsView {
                         )
             .test_support()),
                 )
+                // As Settings shows a settings.json it cannot save: the
+                // shortcuts stay as they are (the WebView toasts this).
+                .children(AppState::get(cx).keybindings_error.clone().map(|e| {
+                    let text = format!(
+                        "{} could not be used, keeping the current shortcuts: {e}",
+                        crate::model::keybindings_file::FILE_NAME
+                    );
+                    div()
+                        .id("keybindings-error")
+                        .test_support()
+                        .px(tk.px(20.))
+                        .py(tk.px(8.))
+                        .text_size(tk.text_px(12.))
+                        .text_color(tk.c(|t| t.critical))
+                        .child(text.clone().test_text(text))
+                }))
                 // `.dialog-content` > `.keybindings-settings`
                 .child(
                     div()

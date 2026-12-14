@@ -15,6 +15,11 @@
 //!   snapshot, which replaces the view once no later change is waiting.
 //! - A database that cannot be opened, is locked past its timeout or does
 //!   not parse leaves the view as it is: the session goes on in memory.
+//!
+//! The palette's command history (PICK2-R1, #2178) is the same database's
+//! `command_history` table, through its own requests ([`CommandRequest`],
+//! [`CommandAccess`]) and queue: each command run is recorded there, and the
+//! list replaces `Store::command_frecency` as the folder lists do.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -24,6 +29,7 @@ use explorer_platform::shared_history::model::{
     Collection, Mutation, ObservedEntry, RecentEntry as SharedRecent, Snapshot,
 };
 
+use crate::domain::frecency::CommandUse;
 use crate::domain::paths;
 use crate::model::store::{FrecencyEntry, RecentEntry, Store};
 
@@ -256,6 +262,70 @@ fn prunes(entries: Vec<(String, u64)>, collection: impl Fn() -> Collection) -> V
     out
 }
 
+/// A request to the palette's command history.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CommandRequest {
+    /// Read it (`listCommandHistory`).
+    List,
+    /// Command `id` ran at `at_ms` (`recordCommandAccess`).
+    Record { id: String, at_ms: i64 },
+}
+
+/// One blocking request to the command history; `seed` is this shell's
+/// legacy history, which the database imports only while it holds no
+/// command. Returns the history after it.
+pub type CommandAccess = Arc<
+    dyn Fn(Option<Vec<CommandUse>>, CommandRequest) -> Result<Vec<CommandUse>, String>
+        + Send
+        + Sync,
+>;
+
+/// The command history both shells use (`store::default_path`).
+pub fn platform_commands() -> CommandAccess {
+    Arc::new(|seed, request| {
+        let path = explorer_platform::shared_history::store::default_path()?;
+        command_access(&path, seed, request)
+    })
+}
+
+/// A command history at `path` (tests: a temp file).
+pub fn commands_at(path: PathBuf) -> CommandAccess {
+    Arc::new(move |seed, request| command_access(&path, seed, request))
+}
+
+fn command_access(
+    path: &std::path::Path,
+    seed: Option<Vec<CommandUse>>,
+    request: CommandRequest,
+) -> Result<Vec<CommandUse>, String> {
+    use explorer_platform::shared_history::model::CommandAccesses;
+    use explorer_platform::shared_history::store;
+    let seed: Vec<CommandAccesses> = seed
+        .unwrap_or_default()
+        .into_iter()
+        .map(|e| CommandAccesses {
+            id: e.id,
+            accesses: e.accesses.into_iter().map(|t| t as f64).collect(),
+        })
+        .collect();
+    let listed = match request {
+        CommandRequest::List => store::list_command_history(path, seed)?,
+        CommandRequest::Record { id, at_ms } => {
+            if !seed.is_empty() {
+                store::list_command_history(path, seed)?;
+            }
+            store::record_command_access(path, id, at_ms.max(0) as f64)?
+        }
+    };
+    Ok(listed
+        .into_iter()
+        .map(|e| CommandUse {
+            id: e.id,
+            accesses: e.accesses.into_iter().map(|t| t as i64).collect(),
+        })
+        .collect())
+}
+
 /// One request to the database.
 pub struct Job {
     pub mutation: Option<Mutation>,
@@ -264,12 +334,22 @@ pub struct Job {
 }
 
 /// The per-process queue to the database: one request at a time, in the
-/// order they were made.
-#[derive(Default)]
-pub struct Link {
-    queue: VecDeque<Job>,
+/// order they were made. `J` is a request ([`Job`], or a
+/// [`CommandRequest`] for the command history).
+pub struct Link<J = Job> {
+    queue: VecDeque<J>,
     busy: bool,
     failing: bool,
+}
+
+impl<J> Default for Link<J> {
+    fn default() -> Self {
+        Self {
+            queue: VecDeque::new(),
+            busy: false,
+            failing: false,
+        }
+    }
 }
 
 /// What became of a reply.
@@ -283,13 +363,13 @@ pub enum Landed {
     Failed { report: bool },
 }
 
-impl Link {
-    pub fn push(&mut self, job: Job) {
+impl<J> Link<J> {
+    pub fn push(&mut self, job: J) {
         self.queue.push_back(job);
     }
 
     /// The next request to run, unless one is running.
-    pub fn take_next(&mut self) -> Option<Job> {
+    pub fn take_next(&mut self) -> Option<J> {
         if self.busy {
             return None;
         }

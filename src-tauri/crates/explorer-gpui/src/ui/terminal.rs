@@ -1023,7 +1023,7 @@ impl TerminalPanel {
             bg = Some(palette.selection.over(bg.unwrap_or(palette.background)));
         }
         let mut f = font(family.clone());
-        f.features = cell_features();
+        f.features = crate::ui::theme::no_ligatures();
         if span.bold {
             f.weight = FontWeight::BOLD;
         }
@@ -1054,22 +1054,6 @@ struct LineRuns {
     text: String,
     runs: Vec<TextRun>,
     wide: Vec<(u16, SharedString, TextRun)>,
-}
-
-/// Font features of every terminal run: standard (`liga`) and contextual
-/// (`calt`) ligatures off, so each character keeps its own cell as in
-/// xterm.js (no ligatures by default). With them on, a font such as Nimbus
-/// Mono PS shapes `fi`/`ffi` to one glyph and every later column paints
-/// left of the cell the pointer and the cursor use. One shared list, since
-/// a run is built per span per frame.
-fn cell_features() -> FontFeatures {
-    static OFF: std::sync::LazyLock<FontFeatures> = std::sync::LazyLock::new(|| {
-        FontFeatures(std::sync::Arc::new(vec![
-            ("liga".into(), 0),
-            ("calt".into(), 0),
-        ]))
-    });
-    OFF.clone()
 }
 
 /// A button the terminal reports (xterm.js reports the first three).

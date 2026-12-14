@@ -474,6 +474,7 @@ fn render_code(block: &CodeBlock, font: f32, window: &mut Window, cx: &mut App) 
                     .px(tk.px(12.))
                     .py(tk.px(10.))
                     .font_family(code_font.clone())
+                    .font_features(crate::ui::theme::no_ligatures())
                     .text_size(tk.text_px(font))
                     .text_color(hsla(base))
                     .children(block.lines.iter().enumerate().map(|(i, line)| {

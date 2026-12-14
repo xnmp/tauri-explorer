@@ -245,10 +245,55 @@ pub fn highlight(code: &str, lang: Option<&str>) -> Option<Vec<LineTokens>> {
         push(at..line.len(), classify(stack.as_slice(), &line[at..]));
         if syntax.name == "Rust" {
             rust_bindings(line, &mut tokens);
+            tokens = rust_calls(line, tokens);
         }
         out.push(tokens);
     }
     Some(out)
+}
+
+/// highlight.js's Rust grammar classes every called name (`name(`,
+/// `.name(`, `Path::name(`) as `title.function.invoke`, drawn as a title;
+/// syntect leaves a path call plain and a method call `support.function`
+/// (the built-in colour). A macro (`name!(`) stays a built-in, and only
+/// plain or built-in text is looked at, so strings and comments stay out.
+fn rust_calls(line: &str, tokens: LineTokens) -> LineTokens {
+    let mut out: LineTokens = Vec::with_capacity(tokens.len());
+    let mut push = |range: Range<usize>, kind: TokenKind| match out.last_mut() {
+        Some((last, k)) if *k == kind && last.end == range.start => last.end = range.end,
+        _ if range.is_empty() => {}
+        _ => out.push((range, kind)),
+    };
+    for (range, kind) in tokens {
+        if !matches!(kind, TokenKind::Plain | TokenKind::BuiltIn) {
+            push(range, kind);
+            continue;
+        }
+        let mut at = range.start;
+        let text = &line[range.clone()];
+        let mut chars = text.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            if !(c == '_' || c.is_alphabetic()) {
+                continue;
+            }
+            let start = range.start + i;
+            let mut end = start + c.len_utf8();
+            while let Some(&(j, d)) = chars.peek() {
+                if !(d == '_' || d.is_alphanumeric()) {
+                    break;
+                }
+                end = range.start + j + d.len_utf8();
+                chars.next();
+            }
+            if line[end..].trim_start().starts_with('(') {
+                push(at..start, kind);
+                push(start..end, TokenKind::Title);
+                at = end;
+            }
+        }
+        push(at..range.end, kind);
+    }
+    out
 }
 
 /// highlight.js's Rust grammar classes the name after `let` (or `let mut`)
@@ -375,6 +420,44 @@ mod tests {
         assert_eq!(kind(&tokens, "let note"), TokenKind::Comment);
         assert_eq!(kind(&tokens, "let x"), TokenKind::String);
         assert_eq!(kind(&tokens, "v {}"), TokenKind::Plain);
+    }
+
+    /// PIX-4(d), preview-code of parity run 2026-12-14-125409: hljs draws
+    /// every called name as a title (purple in GitHub Light): methods,
+    /// path calls and plain calls, where GPUI drew methods orange and
+    /// `HashMap::new` plain. Macros stay built-ins; a name not called, a
+    /// string and a comment keep their classes.
+    #[test]
+    fn rust_calls_take_the_title_class() {
+        let tokens = kinds_of(
+            "let m = HashMap::new();\nfor w in text.split_whitespace() {}\n\
+             *c.entry(w).or_insert(0) += 1;\nlet n = word_counts (\"x(\");\n\
+             println!(\"{w}\"); // f(x)\nlet v: Vec<_> = it.into_iter().collect();",
+            "rust",
+        );
+        let exact = |text: &str| {
+            tokens
+                .iter()
+                .find(|(t, _)| t == text)
+                .unwrap_or_else(|| panic!("{text} alone in {tokens:?}"))
+                .1
+        };
+        for name in [
+            "new",
+            "split_whitespace",
+            "entry",
+            "or_insert",
+            "word_counts",
+            "into_iter",
+            "collect",
+        ] {
+            assert_eq!(exact(name), TokenKind::Title, "{name} in {tokens:?}");
+        }
+        assert_eq!(kind(&tokens, "println!"), TokenKind::BuiltIn);
+        assert_eq!(kind(&tokens, "\"x(\""), TokenKind::String);
+        assert_eq!(kind(&tokens, "// f(x)"), TokenKind::Comment);
+        assert_ne!(kind(&tokens, "HashMap"), TokenKind::Title);
+        assert_ne!(kind(&tokens, "text"), TokenKind::Title);
     }
 
     #[test]

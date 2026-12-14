@@ -1463,6 +1463,46 @@ fn markdown_properties_and_task_items_sit_where_webkit_puts_them_on_a_1x_display
     }
 }
 
+/// PIX-4(d), `preview-code` of parity run 2026-12-14-125409: the WebView
+/// prints `->` as two characters in Cascadia Code, where GPUI shaped the
+/// arrow ligature. Code and plain text, and a Markdown code block, are
+/// laid out with standard and contextual ligatures off. The test text
+/// system shapes no ligature, so the painted text's features are the
+/// contract.
+#[gpui_kit::test]
+fn code_text_is_shaped_without_ligatures(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    fs::write(fx.root.join("zz-arrow.rs"), "fn f() -> u8 { 1 }\n").unwrap();
+    fs::write(
+        fx.root.join("zz-block.md"),
+        "```rust\nfn g() -> u8 { 2 }\n```\n",
+    )
+    .unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    for (file, line) in [
+        ("zz-a", "fn f() -> u8 { 1 }"),
+        ("zz-b", "fn g() -> u8 { 2 }"),
+    ] {
+        select(cx, &fx, file);
+        let features = with_window(cx, &fx, |w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .find(|x| x.text() == line)
+                .map(|x| x.font_features().tag_value_list().to_vec())
+        })
+        .unwrap_or_else(|| panic!("{file}: {line:?} drawn"));
+        for tag in ["liga", "calt"] {
+            assert!(
+                features.iter().any(|(t, v)| t == tag && *v == 0),
+                "{file}: {tag} is not off: {features:?}"
+            );
+        }
+    }
+}
+
 /// `.preview-info` docked right: 11px rows with 8px/16px padding, a
 /// divider under each but the last (a 34px pitch), spanning the pane, with
 /// labels at the left and values flush right.

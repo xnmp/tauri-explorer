@@ -33,6 +33,8 @@ pub const ICON_GLYPH: f32 = 16.0;
 /// (`.list-entry { gap: 8px }`); Details' `.icon` box is 22px with a 10px gap.
 pub const LIST_ICON_BOX: f32 = 16.0;
 pub const LIST_ICON_GAP: f32 = 8.0;
+/// A List name's line (`.name-list` on the body's 1.5 at 13px).
+pub const LIST_NAME_LINE: f32 = 19.5;
 pub const DETAILS_ICON_GAP: f32 = 10.0;
 
 /// The row geometry Details and List lay out with, for one setting.
@@ -47,6 +49,11 @@ pub struct RowMetrics {
     pub list_slot: f32,
     /// A List entry's height inside its slot.
     pub list_entry: f32,
+    /// A classic List entry's height (`ListView.svelte`'s `.list-item`):
+    /// sized by its content at its slot's top (`.list-row { align-items:
+    /// start }`), so the name's line sets it where no thumbnail does
+    /// (29.5px in a 30px slot, 25.5 in 26 under Compact; headless WebKit).
+    pub list_classic_entry: f32,
     /// The icon box beside a row's name.
     pub icon_box: f32,
     /// The file icon's size inside that box (folders and files without a
@@ -81,6 +88,11 @@ impl RowMetrics {
             },
             list_slot,
             list_entry: list_slot - LIST_ENTRY_INSET,
+            list_classic_entry: if thumbnails {
+                list_slot - LIST_ENTRY_INSET
+            } else {
+                list_slot - LIST_ENTRY_INSET - LIST_ICON_BOX + LIST_NAME_LINE
+            },
             icon_box: if thumbnails {
                 ROW_THUMBNAIL_SIZE
             } else {
@@ -125,6 +137,16 @@ mod tests {
             (58.0, 62.0, 58.0, 48.0)
         );
         assert_eq!(on.icon_glyph, on.icon_box, "icons fill the thumbnail box");
+        // Classic List: the name's line, or the thumbnail, plus 4px
+        // padding and 1px borders (headless WebKit: 29.5, 58; Compact 25.5).
+        assert_eq!(
+            (off.list_classic_entry, on.list_classic_entry),
+            (29.5, 58.0)
+        );
+        assert_eq!(
+            RowMetrics::for_layout(false, 22.0, true).list_classic_entry,
+            25.5
+        );
         assert_eq!(ROW_THUMBNAIL_TILE.display as f32, ROW_THUMBNAIL_SIZE);
         assert_eq!(RowMetrics::default(), off);
     }

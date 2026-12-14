@@ -686,6 +686,9 @@ type FirstDrawn = (SharedString, Bounds<Pixels>);
 /// `.new-folder-input`'s `margin-left: -7px` in Details and List: its 1px
 /// border and 6px padding (`InlineNewFolder.svelte:269-272`).
 const NEW_FOLDER_LEAD: f32 = 7.0;
+/// The classic List's create row at least: `.new-folder-input { height:
+/// 24px }` in `.list-inline-new-folder`'s 4px padding and 1px borders.
+const CLASSIC_CREATE_ROW: f32 = 34.0;
 
 /// Where the inline field is drawn ([`PaneView::editor`]).
 #[derive(Debug, Clone, Copy)]
@@ -4241,6 +4244,8 @@ impl PaneView {
         // `.file-item.selected`: accent 8% with a 3px accent bar and square
         // left corners (overridden by `LayoutTokens::row_style` for Soft Cards
         // and Hairline Ledger); at rest every corner takes `row_style.radius`.
+        // A List entry keeps its corners, so its bar's ends curve
+        // (`.list-item:where(.selected)`, PIX-4(m)).
         let ring = self.ring_row.as_deref() == Some(path.as_str());
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         let row_rule = self
@@ -4278,7 +4283,7 @@ impl PaneView {
                     tk.c(|t| t.accent)
                 })
                 .map(|d| {
-                    if draw_bar {
+                    if draw_bar && self.state.view != ViewMode::List {
                         d.rounded_r(tk.px(row_radius))
                     } else {
                         d.rounded(tk.px(row_radius))
@@ -4821,8 +4826,11 @@ impl PaneView {
     }
 
     /// `InlineNewFolder variant="list"`: List's create row in the first
-    /// slot, `.list-entry`'s box (26px in the 30px slot), the error
-    /// overlaid below in the column flow instead of widening the slot.
+    /// slot, `.list-entry`'s box (26px centred in the 30px slot), the error
+    /// overlaid below in the column flow instead of widening the slot. In
+    /// the classic grid it is `.list-inline-new-folder`'s `padding: 4px
+    /// 8px; height: auto` box at its slot's top, round its 24px field or
+    /// thumbnail (34px, 58 with thumbnails; PIX-4(m)).
     pub(super) fn render_list_create_row(
         &self,
         flow: bool,
@@ -4832,8 +4840,14 @@ impl PaneView {
         let metrics = self.state.row_metrics;
         let cell = self.create_cell(peek::CaretGeometry::LIST, flow, tk, cx);
         self.create_shell(tk)
-            .h(tk.px(metrics.list_entry))
-            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+            .map(|d| {
+                if flow {
+                    d.h(tk.px(metrics.list_entry))
+                        .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+                } else {
+                    d.h(tk.px(metrics.list_classic_entry.max(CLASSIC_CREATE_ROW)))
+                }
+            })
             .px(tk.px(8.))
             .text_size(tk.text_px(13.))
             .child(cell)

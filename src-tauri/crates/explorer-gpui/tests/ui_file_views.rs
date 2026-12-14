@@ -3849,6 +3849,73 @@ fn a_sideways_flow_keeps_its_offset_and_targets_what_is_under_the_pointer(cx: &m
     keys(cx, &fx, "escape");
 }
 
+/// PIX-4(m): the classic List (`ListView.svelte`, Folder Peek off) lays
+/// its rows `align-items: start`, so an entry sits at its slot's top, as
+/// tall as its content: the name's 19.5px line (or a 48px thumbnail) in
+/// 4px padding and 1px borders, 29.5px (58); the create row's
+/// `.list-inline-new-folder` the same round its 24px field, 34px (58).
+/// Headless WebKit; the capture new-folder-list-classic had GPUI's rows at
+/// y68 for the WebView's y65 (the flow's 2px centring margin at 140%). A
+/// selected entry keeps its rounded corners, so its accent bar's ends
+/// curve (`.list-item:where(.selected)`); Details squares them.
+#[gpui_kit::test]
+fn classic_list_entries_sit_at_their_slots_top(cx: &mut TestAppContext) {
+    for thumbs in [false, true] {
+        let fx = fixture(cx, 12, (1100., 600.), move |s| {
+            s.folder_peek = false;
+            s.row_thumbnails = thumbs;
+        });
+        run(cx, &fx, CommandId::ViewList);
+        let (entry_h, create_h, slot) = if thumbs {
+            (58., 58., 62.)
+        } else {
+            (29.5, 34., 30.)
+        };
+        let list = list_box(cx, &fx);
+        let first = entry(cx, &fx, &name(0)).expect("first entry");
+        let near = |a: Pixels, b: f32| (f32::from(a) - b).abs() <= 0.5;
+        assert!(
+            near(first.top() - list.top(), 6.) && near(first.size.height, entry_h),
+            "thumbnails {thumbs}: {first:?} in {list:?}"
+        );
+        let below = (1..12)
+            .filter_map(|i| entry(cx, &fx, &name(i)))
+            .map(|b| b.top())
+            .filter(|&t| t > first.top())
+            .min()
+            .expect("a second row");
+        assert!(
+            near(below - first.top(), slot),
+            "thumbnails {thumbs}: pitch"
+        );
+        click(cx, &fx, first.center());
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        let device = |v: Pixels| (f32::from(v) * scale).round();
+        let fill = quads
+            .iter()
+            .rev()
+            .find(|q| {
+                q.bounds.origin.y.0.round() == device(first.origin.y)
+                    && q.bounds.size.height.0.round() == device(first.size.height)
+                    && q.border_widths.left.0 > 0.
+                    && !q.border_color.is_transparent()
+            })
+            .expect("the selected entry's box");
+        assert!(
+            fill.corner_radii.top_left.0 > 0. && fill.corner_radii.bottom_left.0 > 0.,
+            "thumbnails {thumbs}: rounded left corners: {:?}",
+            fill.corner_radii
+        );
+        keys(cx, &fx, "ctrl-shift-n");
+        let row = find(cx, &fx, "create-row").expect("the create row");
+        assert!(
+            near(row.top() - list.top(), 6.) && near(row.size.height, create_h),
+            "thumbnails {thumbs}: create row {row:?} in {list:?}"
+        );
+        keys(cx, &fx, "escape");
+    }
+}
+
 /// "creation reveals slot zero" / `NEW_FOLDER_SENTINEL`: in every view the
 /// new folder's editor is the first slot, ahead of the folder's first
 /// entry and inside the list, and Enter creates the typed name. Covers the

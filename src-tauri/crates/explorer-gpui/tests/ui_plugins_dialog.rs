@@ -645,8 +645,8 @@ fn ai_renames_settings_rows_sit_in_its_own_section(cx: &mut TestAppContext) {
 /// registered section is a `.settings-section`: its `.section-title`
 /// (14px semibold, 8px under it, then its divider and 8px) over
 /// `.setting-row`s whose last has no divider, 24px between sections. A
-/// key's `.text-input` is 238px wide (220px content box, `padding: 6px
-/// 8px`) and 33.5px tall (`font: inherit` keeps the 1.5 line); "Number of
+/// key's `.text-input` is 220px wide (`box-sizing: border-box`, `padding:
+/// 6px 8px`) and 33.5px tall (`font: inherit` keeps the 1.5 line); "Number of
 /// suggestions" is a `select` of 1 to 5 in the row's control slot, 220px
 /// wide and 40px tall (WebKit's menulist), not a stepper. Box sizes and
 /// offsets are headless WebKit's (WPE) for this markup at 630px.
@@ -674,7 +674,7 @@ fn the_plugin_sections_are_settings_sections_with_their_controls(cx: &mut TestAp
     // 21px line, 8px padding, 1px divider, 8px margin.
     assert!(near(key.y0 - section.y0, 38.), "{key:?} in {section:?}");
     let field = b(cx, "plugin-key-field-ai-rename");
-    assert!(near(field.x1 - field.x0, 238.), "{field:?}");
+    assert!(near(field.x1 - field.x0, 220.), "{field:?}");
     assert!(near(field.y1 - field.y0, 33.5), "{field:?}");
     let count = b(cx, "ai-rename-count-value");
     assert!(near(count.x1 - count.x0, 220.), "{count:?}");

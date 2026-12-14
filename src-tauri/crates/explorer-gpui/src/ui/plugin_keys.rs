@@ -308,7 +308,7 @@ impl Render for PluginKeysView {
                 None => "",
             };
             // `.setting-row`: label and help, then the key's `.text-input`
-            // (220px content box, `padding: 6px 8px`) and the shell's
+            // (220px, `padding: 6px 8px`) and the shell's
             // write-only Save / Clear and stored state.
             let key = shows(r.label, r.description).then(|| {
                 row(
@@ -326,7 +326,7 @@ impl Render for PluginKeysView {
                         .child(
                             div()
                                 .id(SharedString::from(format!("plugin-key-field-{id}")))
-                                .w(tk.px(238.))
+                                .w(tk.px(220.))
                                 .min_w_0()
                                 .child(
                                     TextField::new(

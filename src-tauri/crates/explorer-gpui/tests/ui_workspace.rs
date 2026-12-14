@@ -7607,6 +7607,34 @@ fn the_address_fields_selection_is_its_13px_normal_line(cx: &mut TestAppContext)
     );
 }
 
+/// PX5-N4 (`+page.svelte` `::selection { background: color-mix(in srgb,
+/// var(--accent) 30%, transparent) }`): selected text in a field is
+/// highlighted in the accent at 30%. Run 2026-12-14-041742 (address-edit,
+/// aurora): the WebView's highlight #2d6260 over the field's #192a2f, the
+/// shell's #2a5958 (25%).
+#[gpui_kit::test]
+fn a_fields_selection_is_the_accent_at_thirty_percent(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    keys(cx, &fx, "ctrl-l");
+    // Every field's selection paints the kit's selection colour (the
+    // address field's highlight is not a quad the test can read back).
+    let (accent, selection) = cx.read(|cx| {
+        (
+            ui::theme::Tokens::get(cx).t.accent,
+            gpui_kit::component::Theme::global(cx).colors.selection,
+        )
+    });
+    let want = ui::theme::hsla(accent).opacity(0.3).to_rgb();
+    let got = selection.to_rgb();
+    assert!(
+        (got.r - want.r).abs() < 0.01
+            && (got.g - want.g).abs() < 0.01
+            && (got.b - want.b).abs() < 0.01
+            && (got.a - 0.3).abs() < 0.01,
+        "the selection is the accent at 30%: {got:?}, want {want:?}"
+    );
+}
+
 /// AUD-6b (`CaretPicker.svelte`: the backdrop renders while open, the card
 /// only `{#if dirs.length > 0}`): a caret over a folder with no subfolders
 /// opens with no card, and like any open picker its backdrop takes the next

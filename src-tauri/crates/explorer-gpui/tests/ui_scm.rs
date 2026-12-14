@@ -685,44 +685,43 @@ fn set_zoom(cx: &mut TestAppContext, fx: &Fixture, zoom: u32) {
     settle(cx, fx);
 }
 
-/// `ScmCommitPanel.svelte` at the user's 140% zoom (PX-H4): the branch line
-/// is as tall as its Tree/List toggle, a `<button>` at `line-height:
-/// normal` (11px text: 13px line + 2x2 padding + 2x1 border = 19px), the
-/// message box is its 52px minimum 6px below, and Amend and Commit follow.
-/// The parity harness found the box starting ~2px low (the toggle took the
-/// body's 1.5 line height, 22px) and its text 8px low and a size too big.
+/// `ScmCommitPanel.svelte` (PX-H4, FRAC-R4): every box of the commit panel
+/// and the filter under it where headless WebKit (WPE) puts it, as device
+/// px from the branch line's top, at 100% and 140%. The Tree/List toggle
+/// is a `<button>` on a `normal` line (11px Inter: 11 + 3, so 20px; 26.6
+/// at 140%) with `--radius-sm`; Amend's checkbox is 12px (`* { margin: 0
+/// }` takes the UA's margin) on its label's 18px line. Run 2026-12-11-
+/// 025127: the filter 3px high (the toggle 1px short, the checkbox 2px).
 #[gpui_kit::test]
-fn the_commit_panel_header_and_message_box_match_the_css_heights(cx: &mut TestAppContext) {
+fn the_commit_panel_and_filter_sit_where_webkit_lays_them_out(cx: &mut TestAppContext) {
     let fx = fixture(cx);
-    for zoom in [100u32, 140] {
+    // (id, top, height): WPE at 100% and at 140%.
+    let want: [(&str, [f32; 2], [f32; 2]); 6] = [
+        ("scm-view-toggle", [0., 0.], [20., 26.59]),
+        ("scm-message", [26., 34.98], [52., 72.8]),
+        ("scm-amend", [84., 116.17], [18., 25.19]),
+        ("scm-amend-box", [87., 120.36], [12., 16.8]),
+        ("scm-commit", [110., 152.54], [26., 36.39]),
+        ("scm-filter", [153., 212.31], [26., 36.39]),
+    ];
+    for (z, zoom) in [100u32, 140].into_iter().enumerate() {
         set_zoom(cx, &fx, zoom);
-        let scale = zoom as f32 / 100.0;
-        let branch = bounds_of(cx, &fx, "scm-branch").expect("branch line");
-        let toggle = bounds_of(cx, &fx, "scm-view-toggle").expect("toggle");
-        let message = bounds_of(cx, &fx, "scm-message").expect("message box");
-        let commit = bounds_of(cx, &fx, "scm-commit").expect("commit");
-        let near = |a: gpui_kit::Pixels, want: f32, what: &str| {
-            assert!(
-                (f32::from(a) - want * scale).abs() <= 1.5,
-                "{zoom}%: {what} {a:?}, want {}",
-                want * scale
-            )
-        };
-        near(toggle.size.height, 19.0, "toggle height");
-        near(branch.size.height, 19.0, "branch line height");
-        near(
-            message.top() - branch.bottom(),
-            6.0,
-            "gap above the message",
-        );
-        near(message.size.height, 52.0, "message box height");
-        near(commit.size.height, 26.0, "commit height");
-        // Message, 6px, Amend (13px box in a 18px line), 8px, Commit.
-        near(
-            commit.top() - message.bottom(),
-            6.0 + 18.0 + 8.0,
-            "message to commit",
-        );
+        let top = bounds_of(cx, &fx, "scm-branch").expect("branch line").top();
+        let mut bad = Vec::new();
+        for (id, y, h) in want {
+            let b = bounds_of(cx, &fx, id).unwrap_or_else(|| panic!("{id}"));
+            // Window px (WebKit's CSS px at that zoom): within a pixel and a
+            // half, as `Tokens::px` rounds each of the boxes above (at 140%
+            // the filter is 1.3px high from four 0.2-0.4px roundings).
+            let (got_y, got_h) = (f32::from(b.top() - top), f32::from(b.size.height));
+            if (got_y - y[z]).abs() > 1.5 || (got_h - h[z]).abs() > 1. {
+                bad.push(format!(
+                    "{id}: top {got_y:.2} h {got_h:.2}, want {} {}",
+                    y[z], h[z]
+                ));
+            }
+        }
+        assert!(bad.is_empty(), "{zoom}%:\n{}", bad.join("\n"));
     }
 }
 

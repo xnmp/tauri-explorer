@@ -679,8 +679,8 @@ const LIST_INDENT: f32 = 22.0;
 /// a #ece3cc page, border #d5cdb8; a #0072d4 accent).
 const TASK_BOX_OPACITY: f32 = 0.5;
 
-/// The (fill, border) a task checkbox is drawn in before its half opacity.
-/// Light: a checked box is WebKitGTK's Adwaita accent #3584e4 whatever the
+/// The (fill, border) WebKitGTK draws a native checkbox in (a task item's
+/// before its half opacity; SCM's Amend). Light: a checked box is WebKitGTK's Adwaita accent #3584e4 whatever the
 /// theme's (`.preview-markdown` sets no `accent-color`; the flexoki-light
 /// capture's (142,180,222) and the selenized-light one's #91b3d8 are both
 /// it at half opacity over their pages), an unchecked one white with a grey
@@ -688,7 +688,7 @@ const TASK_BOX_OPACITY: f32 = 0.5;
 /// colour scheme (`color-scheme: dark`, as the dark themes declare) draws
 /// WebKitGTK's dark native control, whatever the theme's accent (measured
 /// under aurora, run 2026-12-14-041742, PIX-3(f)).
-pub fn task_box_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
+pub fn native_checkbox_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
     match (t.dark, checked) {
         (false, true) => (Rgba::hex(0x3584e4), Rgba::hex(0x3584e4)),
         (false, false) => (Rgba::hex(0xffffff), Rgba(118, 118, 118, 102)),
@@ -753,7 +753,7 @@ fn render_tasks(list: &TaskList, font: f32, window: &Window, cx: &App) -> AnyEle
                             .rounded(tk.px(3.))
                             .border_1()
                             .map(|d| {
-                                let (fill, stroke) = task_box_colors(&tk.t, checked);
+                                let (fill, stroke) = native_checkbox_colors(&tk.t, checked);
                                 let d = d.bg(hsla(fill)).border_color(hsla(stroke));
                                 if checked {
                                     d.child(

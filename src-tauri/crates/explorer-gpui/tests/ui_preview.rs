@@ -1271,7 +1271,7 @@ fn markdown_paragraph_colour_code_chip_checkbox_and_rhythm_follow_the_webview(
     );
     // A dark scheme draws a dark control, not the white one.
     let dark = cx.read(|cx| AppState::get(cx).themes.tokens("dark", true));
-    let (open_fill, _) = explorer_gpui::ui::markdown::task_box_colors(&dark, false);
+    let (open_fill, _) = explorer_gpui::ui::markdown::native_checkbox_colors(&dark, false);
     assert!(
         hsla(open_fill).l < 0.5,
         "an open box in a dark theme is dark: {open_fill:?}"

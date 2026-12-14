@@ -1194,3 +1194,58 @@ fn arrow_keys_scroll_the_selected_row_into_view(cx: &mut TestAppContext) {
         "the selected row {row:?} is inside the list {view:?}"
     );
 }
+
+/// PIX-4(n): `.commit-message { padding: 8px 10px; border: 1px }` starts the
+/// text 11 CSS px inside the box at every zoom (run 4 at 140%: the
+/// placeholder's 'M' at x28 in the WebView, x25 in GPUI, whose textarea
+/// insets its text by an unscaled 8px).
+#[gpui_kit::test]
+fn the_commit_message_starts_at_its_css_padding_at_every_zoom(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let input = panel(cx, &fx).read_with(cx, |p, _| p.message_input().clone());
+    cx.update_window(fx.handle, |_, w, cx| {
+        input.update(cx, |s, cx| s.set_value("Message", w, cx));
+    })
+    .unwrap();
+    for zoom in [100u32, 140, 150] {
+        set_zoom(cx, &fx, zoom);
+        let message = bounds_of(cx, &fx, "scm-message").expect("the message box");
+        let text = input
+            .read_with(cx, |s, _| s.range_to_bounds(&(0..1)))
+            .expect("the first letter");
+        let inset = f32::from(text.left() - message.left());
+        let want = 11. * zoom as f32 / 100.;
+        assert!(
+            (inset - want).abs() <= 0.5,
+            "at {zoom}%: the text starts {inset}px inside the box, want {want}"
+        );
+    }
+}
+
+/// PIX-4(n): Amend is a native `<input type=checkbox>` (only its
+/// `accent-color` styled), so unticked WebKitGTK fills it white in a light
+/// theme (run 4, scm: (255,255,255) inside a (194,192,183) border) and in
+/// its dark control under a dark one, not in the theme's control fill
+/// (flexoki-light's (230,231,225) in the capture).
+#[gpui_kit::test]
+fn the_unticked_amend_box_is_webkits_native_checkbox(cx: &mut TestAppContext) {
+    use common::paint::{composite_at, painted_quads};
+    let fx = fixture(cx);
+    for (theme, want) in [("light", (255, 255, 255)), ("dark", (46, 46, 45))] {
+        cx.update(|cx| AppState::update_settings(cx, |s| s.theme = theme.into()));
+        settle(cx, &fx);
+        let b = bounds_of(cx, &fx, "scm-amend-box").expect("the box");
+        let (quads, scale) = painted_quads(cx, fx.handle);
+        let c = composite_at(
+            &quads,
+            scale,
+            gpui_kit::point(f32::from(b.center().x), f32::from(b.center().y)),
+        );
+        let got = (
+            (c.r * 255.).round() as u8,
+            (c.g * 255.).round() as u8,
+            (c.b * 255.).round() as u8,
+        );
+        assert_eq!(got, want, "{theme}");
+    }
+}

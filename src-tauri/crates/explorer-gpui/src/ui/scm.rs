@@ -46,10 +46,12 @@ pub const SCM_PANEL_WIDTH: f32 = 280.0;
 pub const MESSAGE_MIN_HEIGHT: f32 = 52.0;
 /// `.commit-message { font-size: 13px }`.
 const MESSAGE_TEXT: f32 = 13.0;
-/// The box's own padding around the textarea (design px): CSS `10px 8px`
-/// less the textarea's built-in 8px / 2px, the vertical part set so the
-/// text's centre falls where the WebView's first line centres (9 + ~8).
-const MESSAGE_PAD_X: f32 = 2.0;
+/// `.commit-message { padding-inline: 10px }` (design px), of which the
+/// textarea brings its own `TEXTAREA_PAD_X`, unscaled.
+const MESSAGE_PAD_X: f32 = 10.0;
+const TEXTAREA_PAD_X: Pixels = px(8.);
+/// The box's own vertical padding around the textarea (design px), set so
+/// the text's centre falls where the WebView's first line centres (9 + ~8).
 const MESSAGE_PAD_Y: f32 = 4.0;
 
 /// One line of the changed-files list: a section's header, a flat row
@@ -1611,8 +1613,8 @@ impl ScmPanel {
                             .text_color(tk.c(|t| t.background)),
                     )
                 } else {
-                    d.bg(tk.c(|t| t.control_fill))
-                        .border_color(tk.c(|t| t.control_stroke))
+                    let (fill, stroke) = crate::ui::markdown::native_checkbox_colors(&tk.t, false);
+                    d.bg(hsla(fill)).border_color(hsla(stroke))
                 }
             });
         let amend_box = self.control(
@@ -1716,7 +1718,7 @@ impl ScmPanel {
                     // `Size::Size(s)`: text `s * 0.875`), so the box adds
                     // what is left of the CSS 10px/8px, with the 20px line
                     // centred where the WebView's ~16px line is.
-                    .px(tk.px(MESSAGE_PAD_X))
+                    .px(tk.px(MESSAGE_PAD_X) - TEXTAREA_PAD_X)
                     .py(tk.px(MESSAGE_PAD_Y))
                     .text_size(tk.text_px(13.))
                     .child(

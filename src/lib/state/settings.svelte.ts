@@ -239,7 +239,7 @@ function createSettingsStore() {
     // what lets a user switch the setting off again afterwards (#506).
     // Only what the migration changed: never this window's own values
     // (`keepLocal`), which a reload adopts on top of the file.
-    if (migration) sync.writeOnce(migrationConfigChanges(migration.from, migration.to));
+    if (migration) void sync.writeOnce(migrationConfigChanges(migration.from, migration.to));
   }
 
   /**
@@ -297,7 +297,7 @@ function createSettingsStore() {
       // Fill-only: another writer (a warm window, the native shell) may
       // create settings.json between our read and this write, and its keys
       // win. An unreadable file is refused by the platform (#2093).
-      sync.writeOnce({ set: {}, remove: [], fill: persistedNow() });
+      void sync.writeOnce({ set: {}, remove: [], fill: persistedNow() });
     }
     return new Set();
   }

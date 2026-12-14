@@ -581,6 +581,8 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             config::read_config_file,
             shared_history::shared_history_read,
             shared_history::shared_history_mutate,
+            shared_history::list_command_history,
+            shared_history::record_command_access,
             open_history::read_open_history,
             open_history::write_open_history,
             os_recent::os_opened_times,

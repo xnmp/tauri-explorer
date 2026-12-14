@@ -2,35 +2,36 @@ import { loadPersisted } from "./persisted";
 import { readSharedHistory, mutateSharedHistory, usesNativeHistory } from "$lib/api/history";
 import { sanitizeRecentHistory, sanitizeFrecencyHistory, type HistoryMutation, type HistorySnapshot } from "$lib/domain/history";
 
-/** Per-renderer FIFO; SQLite owns cross-process ordering and canonical data. */
-export function createHistoryChannel({ read, mutate, seed, native, reportError }: {
-  read: (seed: HistorySnapshot) => Promise<HistorySnapshot>;
-  mutate: (operation: HistoryMutation) => Promise<void>;
-  seed: () => HistorySnapshot;
+/** Per-renderer FIFO; SQLite owns cross-process ordering and canonical data.
+ * Also carries the palette's command history (`commands.svelte.ts`, #2178). */
+export function createHistoryChannel<Snapshot = HistorySnapshot, Operation = HistoryMutation>({ read, mutate, seed, native, reportError }: {
+  read: (seed: Snapshot) => Promise<Snapshot>;
+  mutate: (operation: Operation) => Promise<void>;
+  seed: () => Snapshot;
   native: () => boolean;
   reportError: (error: unknown) => void;
 }) {
   let tail: Promise<void> = Promise.resolve();
-  let initialization: Promise<HistorySnapshot> | null = null;
+  let initialization: Promise<Snapshot> | null = null;
   let epoch = 0;
   const report = (error: unknown) => { try { reportError(error); } catch { /* Optional diagnostics cannot reject selection. */ } };
-  function initialize(snapshot: HistorySnapshot): Promise<HistorySnapshot> {
+  function initialize(snapshot: Snapshot): Promise<Snapshot> {
     initialization ??= read(snapshot).catch(error => { initialization = null; throw error; });
     return initialization;
   }
   return {
-    enqueue(operation: HistoryMutation): void {
+    enqueue(operation: Operation): void {
       epoch++;
       if (!native()) return;
       // Capture migration data before the optimistic local mutation is applied.
       const snapshot = seed();
       tail = tail.then(async () => { await initialize(snapshot); await mutate(operation); }).catch(report);
     },
-    async refresh(publish?: (snapshot: HistorySnapshot) => void): Promise<HistorySnapshot | null> {
+    async refresh(publish?: (snapshot: Snapshot) => void): Promise<Snapshot | null> {
       if (!native()) return null;
       const capturedEpoch = epoch;
       const snapshot = seed();
-      let result: HistorySnapshot | null = null;
+      let result: Snapshot | null = null;
       tail = tail.then(async () => {
         await initialize(snapshot);
         const fresh = await read(snapshot);

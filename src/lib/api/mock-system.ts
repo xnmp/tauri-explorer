@@ -11,6 +11,7 @@ import type { CommandHandler } from "./mock-dispatch";
 import { MOCK_REPO_ROOT } from "./mock-git-state";
 import { terminalCommands } from "./mock-terminal";
 import { mergeConfigText, type ConfigChanges } from "$lib/domain/config-changes";
+import { sanitizeCommandHistory } from "$lib/domain/history";
 
 
 const mockSlowLoads: SlowLoadRecord[] = [];
@@ -106,6 +107,10 @@ function loadMockConfigSeed(): Record<string, string> {
   } catch {
     return {};
   }
+}
+
+function storedCommandHistory() {
+  try { return sanitizeCommandHistory(JSON.parse(localStorage.getItem(MOCK_LOCAL_KEYS.commandHistory) ?? "[]")); } catch { return []; }
 }
 
 export const systemCommands: Record<string, CommandHandler> = {
@@ -330,6 +335,23 @@ export const systemCommands: Record<string, CommandHandler> = {
   // App-data open history (#1525): shared by the page's windows and reloads.
   read_open_history: () => localStorage.getItem(MOCK_LOCAL_KEYS.openHistory) ?? "",
   write_open_history: (args) => { localStorage.setItem(MOCK_LOCAL_KEYS.openHistory, args.data as string); },
+
+  // Palette command history (#2178): legacy seed adopted only by an empty store.
+  list_command_history: (args) => {
+    const stored = storedCommandHistory();
+    if (stored.length > 0) return stored;
+    const seeded = sanitizeCommandHistory(args.seed);
+    localStorage.setItem(MOCK_LOCAL_KEYS.commandHistory, JSON.stringify(seeded));
+    return seeded;
+  },
+  record_command_access: (args) => {
+    const stored = storedCommandHistory();
+    const id = String(args.id), timestamp = Number(args.timestamp);
+    const prior = stored.find((entry) => entry.id === id)?.accesses ?? [];
+    const history = [...stored.filter((entry) => entry.id !== id), { id, accesses: [...prior, timestamp].slice(-10) }];
+    localStorage.setItem(MOCK_LOCAL_KEYS.commandHistory, JSON.stringify(history));
+    return history;
+  },
 
   // OS "last opened" records (#1526): only paths seeded through MOCK_LOCAL_KEYS.osOpenedTimes.
   os_opened_times: (args) => {

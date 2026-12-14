@@ -1,5 +1,5 @@
 import { browser, $, expect } from "@wdio/globals";
-import { domText, resetNativeKeybindings } from "./helpers";
+import { domText, resetNativeKeybindings, setNativeKeybindings } from "./helpers";
 
 async function terminalText(): Promise<string> {
   return domText(".terminal-panel .xterm-rows");
@@ -35,28 +35,16 @@ const keyProbe = process.platform === "win32"
   it("delivers Ctrl+Q to a terminal-hosted application instead of Explorer", async () => {
     // The native WebView keeps its tab layout between test runs. Start from
     // one tab so the two tab-navigation captures have an unambiguous state.
-    const refreshToken = crypto.randomUUID();
-    await browser.execute((token: string) => {
-      document.documentElement.dataset.e2eRefreshToken = token;
-      localStorage.clear();
-      // These earlier-registered commands conflict with terminal exceptions.
-      // The window must retain the exact identity that xterm relinquished.
-      localStorage.setItem("explorer-keybindings", JSON.stringify({
-        "navigation.goUp": "Ctrl+P",
-        "view.focusFilesSidebar": "Alt+M T",
-        // Pin the pre-#2104 chords so the prefix/suffix collision stays real.
-        "general.openTerminal": "Alt+M T",
-        "view.toggleSidebar": "Alt+M B",
-      }));
-    }, refreshToken);
-    await browser.refresh();
-    // WebKit can acknowledge refresh while the old document is still visible.
-    // Require the replacement document's keyboard/hooks and listing readiness.
-    await browser.waitUntil(() => browser.execute((token: string) =>
-      document.documentElement.dataset.e2eRefreshToken !== token
-        && document.documentElement.dataset.e2eHooksReady === "true"
-        && document.querySelector(".file-list") !== null,
-    refreshToken), { timeout: 15_000, timeoutMsg: "refreshed explorer never became ready" });
+    await browser.execute(() => localStorage.clear());
+    // These earlier-registered commands conflict with terminal exceptions.
+    // The window must retain the exact identity that xterm relinquished.
+    await setNativeKeybindings({
+      "navigation.goUp": "Ctrl+P",
+      "view.focusFilesSidebar": "Alt+M T",
+      // Pin the pre-#2104 chords so the prefix/suffix collision stays real.
+      "general.openTerminal": "Alt+M T",
+      "view.toggleSidebar": "Alt+M B",
+    });
     // The deliberate Alt+M T collision above owns this chord outside xterm.
     // Open through the palette, then verify terminal-focus chord ownership.
     await browser.keys(["Control", "Shift", "p"]);

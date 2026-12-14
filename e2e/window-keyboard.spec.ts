@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures";
-import { HOME_URL, waitForEntries } from "./helpers";
+import { HOME_URL, waitForEntries, reloadKeepingKeybindings, storedShortcutOverrides } from "./helpers";
 
 for (const shortcut of ["Ctrl+P", "Alt+M T"]) {
   test(`terminal ownership retains the eligible command when ${shortcut} conflicts`, async ({ page }) => {
@@ -162,7 +162,8 @@ test("sidebar migration runs once and preserves later deliberate bindings", asyn
     keybindingsStore.setShortcut("view.focusFilesSidebar", "Alt+M T");
     keybindingsStore.setShortcut("general.openTerminal", null);
   });
-  await page.reload(); await waitForEntries(page);
+  await expect.poll(() => storedShortcutOverrides(page)).toMatchObject({ "view.focusFilesSidebar": "Alt+M T" });
+  await reloadKeepingKeybindings(page); await waitForEntries(page);
   await expect(page.locator(".sidebar")).toBeVisible();
   await page.keyboard.press("Alt+m"); await page.keyboard.press("t");
   await expect(page.locator(".sidebar")).toBeHidden();

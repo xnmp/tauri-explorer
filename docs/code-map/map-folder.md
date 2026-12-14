@@ -327,7 +327,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `context-menu.svelte.ts` — context menu open state + position.
 - `context-menu-items.svelte.ts` — registry for plugin-provided context-menu items.
 - `command-definitions.ts` — command palette command definitions (assembles command modules).
-- `commands.svelte.ts` — command registry + palette store; required destination scope and optional affected-pane resolver govern execution and keyboard admission.
+- `commands.svelte.ts` — command registry + palette store (frecency history in the shared history store, #2178); required destination scope and optional affected-pane resolver govern execution and keyboard admission.
 - `commands/shared.ts` — shared helpers for command modules.
 - `commands/file-commands.ts` — file ops commands (new/rename/delete/copy...).
 - `commands/navigation-commands.ts` — navigation commands (back/fwd/up/goto).

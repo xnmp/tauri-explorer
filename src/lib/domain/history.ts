@@ -26,6 +26,15 @@ export function sanitizeFrecencyHistory(value: unknown): HistoryFrecencyEntry[] 
     .map(entry => ({ path: entry.path, accesses: entry.accesses.filter(validTime).slice(-10), ...(entry.dismissedFromRecent === true ? { dismissedFromRecent: true } : {}), ...revision(entry) }));
 }
 
+/** One palette command's access times, oldest first (#2178): the shared store's
+ * `CommandAccesses`, ranked by `computeFrecencyScore`. */
+export interface CommandHistoryEntry { id: string; accesses: number[] }
+export function sanitizeCommandHistory(value: unknown): CommandHistoryEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(entry => entry && typeof entry.id === "string" && entry.id.length > 0 && entry.id.length <= 4096 && !entry.id.includes("\0") && Array.isArray(entry.accesses)).slice(0, 100)
+    .map(entry => ({ id: entry.id, accesses: entry.accesses.filter(validTime).slice(-10) }));
+}
+
 /** Field tuples compare record values independently of JSON property insertion order. */
 function historyRecordValue(entry: HistoryRecentEntry | HistoryFrecencyEntry): string {
   return JSON.stringify("accesses" in entry

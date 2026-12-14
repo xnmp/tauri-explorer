@@ -373,15 +373,6 @@ pub fn render(
             .overflow_y_scroll()
             .track_scroll(&scroll)
             .when(guttered, |d| d.pr(gutter))
-            .on_action(cx.listener(|_, a: &SidebarAction, window, cx| {
-                match a {
-                    SidebarAction::MountDrive(device) => {
-                        crate::ui::drives::mount(device, window, cx)
-                    }
-                    _ => handle(a, cx),
-                }
-                cx.notify();
-            }))
             .children(
                 sections
                     .clone()
@@ -602,7 +593,19 @@ pub fn render(
     );
     // `.sidebar-container`: the sidebar at its width, its edge hairline and
     // the resize handle (`Sidebar.svelte`, `ResizeHandle.svelte`).
-    let body = div().size_full().child(body).child(menu_host);
+    // The menu host sits under the action listener, as its menus dispatch
+    // the rows' actions.
+    let body = div()
+        .size_full()
+        .on_action(cx.listener(|_, a: &SidebarAction, window, cx| {
+            match a {
+                SidebarAction::MountDrive(device) => crate::ui::drives::mount(device, window, cx),
+                _ => handle(a, cx),
+            }
+            cx.notify();
+        }))
+        .child(body)
+        .child(menu_host);
     let container = div()
         .id("sidebar-container")
         .test_support()

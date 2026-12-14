@@ -1711,6 +1711,60 @@ fn csv_rows_are_plain_28px_lines_under_a_solid_header(cx: &mut TestAppContext) {
     }
 }
 
+/// PIX-4(e), `preview-csv` of parity run 2026-12-14-125409: `.preview-csv
+/// { overflow-x: auto }` draws a horizontal bar under a table wider than
+/// the pane, in an 8px gutter the table ends above. GPUI drew none, and
+/// its rows ran on under where the bar sits. A table that fits keeps its
+/// rows to the bottom and no bar.
+#[gpui_kit::test]
+fn a_wide_csv_ends_above_its_horizontal_bar(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let header: Vec<String> = (0..12).map(|c| format!("column-{c}")).collect();
+    let line: Vec<String> = (0..12).map(|c| format!("value {c}")).collect();
+    let body = std::iter::once(header.join(","))
+        .chain(std::iter::repeat_n(line.join(","), 60))
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(fx.root.join("zz-wide.csv"), body).unwrap();
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    let thumb = |cx: &mut TestAppContext| {
+        let bar = with_window(cx, &fx, |w, _| w.try_find("csv-hbar").map(|e| e.bounds()))?;
+        let (quads, scale) = common::paint::painted_quads(cx, fx.handle);
+        quads
+            .iter()
+            .map(|q| common::paint::f32_bounds_scaled(q.bounds, scale))
+            .find(|b| {
+                b.size.height > 1.4
+                    && b.size.height < 6.6
+                    && b.size.width > 20.
+                    && b.origin.y >= f32::from(bar.top()) - 0.5
+                    && b.origin.y + b.size.height <= f32::from(bar.bottom()) + 0.5
+            })
+    };
+    for (file, wide) in [("zz-w", true), ("da", false)] {
+        select(cx, &fx, file);
+        let csv = bounds(cx, &fx, "preview-csv");
+        let rows = bounds(cx, &fx, "csv-rows");
+        let gap = f32::from(csv.bottom() - rows.bottom());
+        if wide {
+            assert!(
+                thumb(cx).is_some(),
+                "{file}: a horizontal thumb under the table"
+            );
+            assert!(
+                (gap - 8.).abs() <= 0.5,
+                "{file}: the rows end 8px above the scroller's bottom: {gap}"
+            );
+        } else {
+            assert!(thumb(cx).is_none(), "{file}: no bar when the table fits");
+            assert!(gap.abs() <= 0.5, "{file}: rows to the bottom: {gap}");
+        }
+    }
+}
+
 /// `.preview-image-container`: the picture sits on a 6px checkerboard of
 /// 3% white squares over the whole media area (transparency shows), where
 /// GPUI drew a flat fill (parity report). Alternate squares are painted,

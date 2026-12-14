@@ -135,6 +135,8 @@ pub struct PreviewView {
     fullscreen: bool,
     focus: FocusHandle,
     text_scroll: ScrollHandle,
+    /// The CSV table's sideways scroller (`.preview-csv`).
+    csv_scroll: ScrollHandle,
     diff_scroll: ScrollHandle,
     folder_scroll: UniformListScrollHandle,
     /// The dock's resize gesture (`domain::dock_resize`): a drag's draft,
@@ -255,6 +257,7 @@ impl PreviewView {
             fullscreen: false,
             focus: cx.focus_handle(),
             text_scroll: ScrollHandle::new(),
+            csv_scroll: ScrollHandle::new(),
             diff_scroll: ScrollHandle::new(),
             folder_scroll: UniformListScrollHandle::new(),
             resize: DockResize::default(),
@@ -484,6 +487,7 @@ impl PreviewView {
         self.sync_spinner(cx);
         if changed {
             self.text_scroll.set_offset(point(px(0.), px(0.)));
+            self.csv_scroll.set_offset(point(px(0.), px(0.)));
             cx.notify();
         }
     }
@@ -1807,44 +1811,67 @@ impl PreviewView {
                         }))
                 }))
         };
-        let header = row(&table.header, preview::csv_row_height(&table.header), true)
-            .id("csv-header")
-            .test_support()
-            .bg(tk.c(|t| t.background))
-            .border_b_1()
-            .border_color(tk.c(|t| t.divider))
-            .font_weight(FontWeight::SEMIBOLD);
+        // `.preview-csv { overflow-x: auto }`: a table wider than the pane
+        // ends above the bar's gutter (PIX-4(e)).
+        let gutter = tk.px(tk.t.scrollbar().gutter);
+        let header = || {
+            row(&table.header, preview::csv_row_height(&table.header), true)
+                .id("csv-header")
+                .test_support()
+                .bg(tk.c(|t| t.background))
+                .border_b_1()
+                .border_color(tk.c(|t| t.divider))
+                .font_weight(FontWeight::SEMIBOLD)
+        };
+        let body = |guttered: bool| {
+            div()
+                .id("preview-csv")
+                .test_support()
+                .size_full()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.csv_scroll)
+                .when(guttered, |d| d.pb(gutter))
+                .text_size(tk.text_px(font))
+                .line_height(tk.px(16.))
+                .text_color(tk.c(|t| t.text_secondary))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_full()
+                        .w(tk.px(total))
+                        .h_full()
+                        .child(header())
+                        .child(
+                            div()
+                                .id("csv-rows")
+                                .test_support()
+                                .flex_1()
+                                .min_h_0()
+                                .map(|d| self.text_overflow(d))
+                                .track_scroll(&self.text_scroll)
+                                .children(table.rows.iter().enumerate().map(|(i, cells)| {
+                                    row(cells, preview::csv_row_height(cells), false)
+                                        .id(("csv-row", i))
+                                        .test_support()
+                                })),
+                        ),
+                )
+        };
         div()
-            .id("preview-csv")
-            .test_support()
+            .relative()
             .size_full()
-            .overflow_x_scroll()
-            .restrict_scroll_to_axis()
-            .text_size(tk.text_px(font))
-            .line_height(tk.px(16.))
-            .text_color(tk.c(|t| t.text_secondary))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_full()
-                    .w(tk.px(total))
-                    .h_full()
-                    .child(header)
-                    .child(
-                        div()
-                            .id("csv-rows")
-                            .flex_1()
-                            .min_h_0()
-                            .map(|d| self.text_overflow(d))
-                            .track_scroll(&self.text_scroll)
-                            .children(table.rows.iter().enumerate().map(|(i, cells)| {
-                                row(cells, preview::csv_row_height(cells), false)
-                                    .id(("csv-row", i))
-                                    .test_support()
-                            })),
-                    ),
-            )
+            .child(crate::ui::scrollbar::auto_gutter_horizontal(
+                &self.csv_scroll,
+                body(false),
+                body(true),
+            ))
+            .child(crate::ui::scrollbar::horizontal(
+                "csv-hbar",
+                &self.csv_scroll,
+                tk,
+            ))
             .into_any_element()
     }
 

@@ -936,6 +936,44 @@ fn the_thumb_widens_while_the_pointer_is_over_the_scroller(cx: &mut TestAppConte
     );
     assert_eq!(thumb_width(cx, spec.rest_color), Some(spec.rest_width));
     assert_eq!(thumb_width(cx, spec.scroller_color), None);
+    // PIX-4(b): a dialog opening from the keyboard over the list, the
+    // pointer still on the row, takes `:hover` from the list as WebKit
+    // re-evaluates it after layout: the list's thumb rests behind the
+    // backdrop (crop-editor-narrow drew it widened in the accent).
+    hover(cx, row.center());
+    // A key leaves the pointer, and `:hover`, where they were.
+    keys(cx, &fx, "down");
+    assert_eq!(
+        thumb_width(cx, spec.scroller_color),
+        Some(spec.scroller_width)
+    );
+    keys(cx, &fx, "ctrl-shift-p");
+    assert!(fx.ws.read_with(cx, |ws, _| ws.picker().is_some()));
+    let strip = with_window(cx, &fx, |w, _| {
+        w.within("details-vbar").find("scrollbar-strip").bounds()
+    });
+    let in_bar = |cx: &mut TestAppContext| {
+        let (quads, scale) = painted_quads(cx, fx.handle);
+        quads
+            .iter()
+            .filter(|q| {
+                let c = q.bounds.center();
+                strip.contains(&point(px(c.x.0 / scale), px(c.y.0 / scale)))
+            })
+            .filter_map(|q| q.background.as_solid())
+            .collect::<Vec<_>>()
+    };
+    let painted = in_bar(cx);
+    assert!(
+        painted
+            .iter()
+            .any(|c| common::paint::same(*c, hsla(spec.rest_color))),
+        "the resting thumb: {painted:?}"
+    );
+    assert!(!painted.iter().any(|c| {
+        common::paint::same(*c, hsla(spec.scroller_color))
+            || common::paint::same(*c, hsla(spec.hover_color))
+    }));
 }
 
 /// `::-webkit-scrollbar` reserves its gutter: with the list overflowing,

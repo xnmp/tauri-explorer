@@ -878,6 +878,13 @@ impl Hitbox {
         self.id.is_hovered(window)
     }
 
+    /// Whether the pointer is over this hitbox as a hover style sees it:
+    /// whatever the last input was, and never once the pointer has left
+    /// the window (explorer-gpui patch).
+    pub fn is_under_pointer(&self, window: &Window) -> bool {
+        !window.pointer_left && self.id.is_hovered_ignoring_last_input(window)
+    }
+
     /// Checks whether this hitbox would be hovered at `position`, regardless of the current input
     /// modality or mouse position.
     pub fn is_hovered_at(&self, position: Point<Pixels>, window: &Window) -> bool {

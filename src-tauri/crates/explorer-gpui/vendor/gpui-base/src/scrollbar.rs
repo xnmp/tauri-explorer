@@ -530,6 +530,42 @@ impl Deref for ScrollbarState {
 }
 
 impl ScrollbarState {
+    /// Sets one axis's hover flags from what the pointer is over: the
+    /// scroller (`None` when nothing styles its hover), the bar, and
+    /// whether it is on the thumb. Returns whether any changed.
+    fn sync_hover(
+        &self,
+        axis: Axis,
+        scroller: Option<bool>,
+        bar_hovered: bool,
+        on_thumb: bool,
+        tracks_bar: bool,
+        tracks_thumb: bool,
+    ) -> bool {
+        let before = self.get();
+        let mut state = before;
+        if let Some(over) = scroller {
+            state = state.with_hovered_scroller(over);
+        }
+        // When is hover to show mode or it was visible,
+        // we need to update the hovered state and increase the last_scroll_time.
+        if bar_hovered && tracks_bar {
+            state = state.with_hovered(Some(axis), Instant::now());
+        } else if state.hovered_axis == Some(axis) {
+            state = state.with_hovered(None, Instant::now());
+        }
+        if tracks_thumb && bar_hovered && on_thumb {
+            if state.hovered_on_thumb != Some(axis) {
+                state = state.with_hovered_on_thumb(Some(axis));
+            }
+        } else if state.hovered_on_thumb == Some(axis) {
+            state = state.with_hovered_on_thumb(None);
+        }
+        self.set(state);
+        (before.hovered_scroller, before.hovered_axis, before.hovered_on_thumb)
+            != (state.hovered_scroller, state.hovered_axis, state.hovered_on_thumb)
+    }
+
     fn notify_drag(
         &self,
         now: Instant,
@@ -1742,6 +1778,26 @@ impl Element for Scrollbar {
 
                     window.set_cursor_style(CursorStyle::default(), &state.bar_hitbox);
 
+                    // explorer-gpui patch: a frame that moves what lies
+                    // under a still pointer (a dialog opening over the list)
+                    // re-reads the hover, as WebKit re-evaluates `:hover`
+                    // after layout; a hover kept only from moves goes stale.
+                    // Keys leave the pointer where it was, and the hover
+                    // with it, as in the WebView.
+                    if scrollbar_state.sync_hover(
+                        axis,
+                        self.styles
+                            .thumb_scroller_hover
+                            .is_some()
+                            .then(|| prepaint.hitbox.is_under_pointer(window)),
+                        state.bar_hitbox.is_under_pointer(window),
+                        thumb_bounds.contains(&window.mouse_position()),
+                        is_hover_to_show || is_visible,
+                        tracks_thumb_hover(mode, is_visible),
+                    ) {
+                        window.request_animation_frame();
+                    }
+
                     let paint = |cx: &mut Window| {
                         cx.paint_quad(fill(painted_bounds, painted_track_bg));
 
@@ -1910,43 +1966,14 @@ impl Element for Scrollbar {
                         let max_fps_duration = Duration::from_secs_f64(1. / self.max_fps as f64);
 
                         move |event: &MouseMoveEvent, _, window, cx| {
-                            let mut notify = false;
-                            if let Some(hitbox) = &scroller_hitbox {
-                                let over = hitbox.is_hovered(window);
-                                if state.get().hovered_scroller != over {
-                                    state.set(state.get().with_hovered_scroller(over));
-                                    notify = true;
-                                }
-                            }
-                            // When is hover to show mode or it was visible,
-                            // we need to update the hovered state and increase the last_scroll_time.
-                            let need_hover_to_update = is_hover_to_show || is_visible;
-                            // Update hovered state for scrollbar
-                            let bar_hovered = bar_hitbox.is_hovered(window);
-                            if bar_hovered && need_hover_to_update {
-                                let hover_changed = state.get().hovered_axis != Some(axis);
-                                state.set(state.get().with_hovered(Some(axis), Instant::now()));
-                                notify |= hover_changed;
-                            } else if state.get().hovered_axis == Some(axis) {
-                                state.set(state.get().with_hovered(None, Instant::now()));
-                                notify = true;
-                            }
-
-                            // Update hovered state for scrollbar thumb
-                            if tracks_thumb_hover(mode, is_visible)
-                                && bar_hovered
-                                && thumb_bounds.contains(&event.position)
-                            {
-                                if state.get().hovered_on_thumb != Some(axis) {
-                                    state.set(state.get().with_hovered_on_thumb(Some(axis)));
-                                    notify = true;
-                                }
-                            } else {
-                                if state.get().hovered_on_thumb == Some(axis) {
-                                    state.set(state.get().with_hovered_on_thumb(None));
-                                    notify = true;
-                                }
-                            }
+                            let mut notify = state.sync_hover(
+                                axis,
+                                scroller_hitbox.as_ref().map(|h| h.is_hovered(window)),
+                                bar_hitbox.is_hovered(window),
+                                thumb_bounds.contains(&event.position),
+                                is_hover_to_show || is_visible,
+                                tracks_thumb_hover(mode, is_visible),
+                            );
 
                             // Move thumb position on dragging
                             if state.get().dragged_axis == Some(axis) && event.dragging() {

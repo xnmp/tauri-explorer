@@ -1026,6 +1026,45 @@ fn a_failed_capture_is_reported(cx: &mut TestAppContext) {
 
 // ── Layout ─────────────────────────────────────────────────────────────────
 
+/// PIX-4(b), `crop-editor-narrow` of parity run 2026-12-14-125409 (900x700
+/// at 140%): the card overflows, so its classic scrollbar takes an 8px
+/// gutter from the content as soon as the editor opens: the WebView's close
+/// button ends 16px + the gutter inside the card, where GPUI's content ran
+/// 11px further right (the gutter came from the last frame's overflow, and
+/// the opening frame had none).
+#[gpui_kit::test]
+fn an_overflowing_card_opens_with_its_scrollbar_gutter(cx: &mut TestAppContext) {
+    let fx = fixture_sized(cx, 900., 700.);
+    cx.update(|cx| AppState::update_settings(cx, |s| s.zoom_level = 140.));
+    settle(cx, &fx);
+    let release = fx.crop.hold_capture();
+    select(cx, &fx, "sc");
+    cx.dispatch_action(fx.handle, Run::keys(CommandId::CropImage));
+    pump(cx, &fx);
+    assert_eq!(read(cx, &fx, |v| v.phase()), Phase::Loading);
+    // The capture lands. The one frame that lays the loaded card out
+    // (nothing redraws an idle editor after it) already draws the bar, so
+    // it must also give the overflowing card the bar's gutter
+    // (crop-editor-narrow, PIX-4(b): the content ran 11px wider).
+    release.send(Ok(())).unwrap();
+    cx.executor().allow_parking();
+    for _ in 0..2000 {
+        cx.run_until_parked();
+        if read(cx, &fx, |v| v.phase()) != Phase::Loading {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let card = bounds(cx, &fx, name("image-editor")).unwrap();
+    let close = bounds(cx, &fx, name("crop-close")).unwrap();
+    let inset = f32::from(card.right() - close.right()) / 1.4;
+    // 16px padding and the 8px gutter inside the card's 1px border.
+    assert!(
+        (inset - (16. + 8. + 1. / 1.4)).abs() < 0.6,
+        "the close button ends {inset}px inside the card"
+    );
+}
+
 /// `fit has no scroll overflow`: at each window size and app zoom the
 /// fitted image sits inside the stage, Save copy can be shown inside the
 /// window, and the card's controls and texts obey the layout invariants.

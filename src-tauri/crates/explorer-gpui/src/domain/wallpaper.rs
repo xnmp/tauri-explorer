@@ -16,6 +16,8 @@
 //! window re-blurs only at a step, never every frame, and windows of
 //! nearly one size share one picture.
 
+use crate::domain::theme::Rgba;
+
 /// `inset: -20px`, in CSS pixels.
 pub const BLEED: f32 = 20.0;
 
@@ -68,33 +70,42 @@ pub fn sigma(wallpaper_blur: f32, app_blur: f32) -> f32 {
 }
 
 /// What a window asks of its wallpaper: the layer's size in device
-/// pixels and the blur over it, quantised to a quarter octave and a
-/// quarter pixel.
+/// pixels, the blur over it (quantised to a quarter octave and a quarter
+/// pixel), and the CSS `saturate()` factor in percent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Want {
     width_step: i32,
     height_step: i32,
     sigma_quarters: u32,
+    saturate_pct: u32,
 }
 
-/// The [`Want`] for a `width` x `height` layer under a blur of `sigma`, all
-/// in device pixels.
-pub fn want(width: f32, height: f32, sigma: f32) -> Want {
+/// The [`Want`] for a `width` x `height` layer under a blur of `sigma`
+/// (device px) and a CSS `saturate` factor (`1.0` unchanged, `1.25` for
+/// `saturate(125%)`).
+pub fn want(width: f32, height: f32, sigma: f32, saturate: f32) -> Want {
     let step = |n: f32| (n.max(1.0).log2() * STEPS).round() as i32;
+    let sat = if saturate.is_finite() {
+        saturate.max(0.0)
+    } else {
+        1.0
+    };
     Want {
         width_step: step(width),
         height_step: step(height),
         sigma_quarters: (sigma.max(0.0) * STEPS).round() as u32,
+        saturate_pct: (sat * 100.0).round() as u32,
     }
 }
 
-/// The picture to prepare from a decoded source: its size, and the blur in
-/// its own pixels.
+/// The picture to prepare from a decoded source: its size, the blur in
+/// its own pixels, and the CSS `saturate()` factor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Plan {
     pub width: u32,
     pub height: u32,
     pub sigma: f32,
+    pub saturate: f32,
 }
 
 impl Want {
@@ -112,8 +123,32 @@ impl Want {
             width: side(sw),
             height: side(sh),
             sigma: sigma * f,
+            saturate: self.saturate_pct as f32 / 100.0,
         }
     }
+}
+
+/// CSS Filter Effects Level 1 `saturate(s)` RGB matrix (`feColorMatrix
+/// type="saturate"`): neutral greys stay unchanged, `1.0` is identity,
+/// `0.0` is BT.709 luminance greyscale, `> 1.0` boosts chroma.
+pub fn saturate_rgb(r: u8, g: u8, b: u8, s: f32) -> (u8, u8, u8) {
+    if !s.is_finite() || (s - 1.0).abs() < 1e-3 {
+        return (r, g, b);
+    }
+    let s = s.max(0.0);
+    let (rf, gf, bf) = (r as f32, g as f32, b as f32);
+    let clamp = |v: f32| v.round().clamp(0.0, 255.0) as u8;
+    (
+        clamp((0.213 + 0.787 * s) * rf + (0.715 - 0.715 * s) * gf + (0.072 - 0.072 * s) * bf),
+        clamp((0.213 - 0.213 * s) * rf + (0.715 + 0.285 * s) * gf + (0.072 - 0.072 * s) * bf),
+        clamp((0.213 - 0.213 * s) * rf + (0.715 - 0.715 * s) * gf + (0.072 + 0.928 * s) * bf),
+    )
+}
+
+/// Applies [`saturate_rgb`] to an [`Rgba`] colour, keeping alpha unchanged.
+pub fn saturate_rgba(c: Rgba, s: f32) -> Rgba {
+    let (r, g, b) = saturate_rgb(c.0, c.1, c.2, s);
+    Rgba(r, g, b, c.3)
 }
 
 #[cfg(test)]
@@ -166,17 +201,18 @@ mod tests {
     #[test]
     fn a_sharp_picture_keeps_what_the_screen_shows_and_no_more() {
         // Shown at half size: prepared at half size, no blur.
-        let p = want(2048.0, 1024.0, 0.0).plan((4096, 2048));
+        let p = want(2048.0, 1024.0, 0.0, 1.0).plan((4096, 2048));
         assert_eq!(
             p,
             Plan {
                 width: 2048,
                 height: 1024,
-                sigma: 0.0
+                sigma: 0.0,
+                saturate: 1.0,
             }
         );
         // Shown enlarged: never more than the source.
-        let p = want(2048.0, 2048.0, 0.0).plan((800, 600));
+        let p = want(2048.0, 2048.0, 0.0, 1.0).plan((800, 600));
         assert_eq!((p.width, p.height), (800, 600));
     }
 
@@ -184,37 +220,65 @@ mod tests {
     fn a_blurred_picture_shrinks_until_its_sigma_is_the_work_sigma() {
         // 64 device px of blur over a picture shown 1:1: a sixteenth of
         // the pixels each way, the blur's share of the picture kept.
-        let p = want(4096.0, 2048.0, 64.0).plan((4096, 2048));
+        let p = want(4096.0, 2048.0, 64.0, 1.25).plan((4096, 2048));
         assert_eq!(
             p,
             Plan {
                 width: 256,
                 height: 128,
-                sigma: WORK_SIGMA
+                sigma: WORK_SIGMA,
+                saturate: 1.25,
             }
         );
         // A small blur keeps the resolution and blurs in source pixels.
-        let p = want(1024.0, 1024.0, 2.0).plan((1024, 1024));
+        let p = want(1024.0, 1024.0, 2.0, 1.0).plan((1024, 1024));
         assert_eq!(
             p,
             Plan {
                 width: 1024,
                 height: 1024,
-                sigma: 2.0
+                sigma: 2.0,
+                saturate: 1.0,
             }
         );
     }
 
     #[test]
     fn resizing_a_window_a_little_keeps_the_same_want() {
-        assert_eq!(want(1000.0, 600.0, 60.0), want(1010.0, 605.0, 60.0));
-        assert_ne!(want(1000.0, 600.0, 60.0), want(1400.0, 600.0, 60.0));
+        assert_eq!(
+            want(1000.0, 600.0, 60.0, 1.25),
+            want(1010.0, 605.0, 60.0, 1.25)
+        );
+        assert_ne!(
+            want(1000.0, 600.0, 60.0, 1.25),
+            want(1400.0, 600.0, 60.0, 1.25)
+        );
+        assert_ne!(
+            want(1000.0, 600.0, 60.0, 1.0),
+            want(1000.0, 600.0, 60.0, 1.25)
+        );
     }
 
     #[test]
     fn a_degenerate_want_still_prepares_a_pixel() {
-        let p = want(f32::NAN, 0.0, 1e9).plan((1, 100_000));
+        let p = want(f32::NAN, 0.0, 1e9, f32::NAN).plan((1, 100_000));
         assert_eq!(p.width, 1);
         assert!(p.sigma.is_finite());
+        assert_eq!(p.saturate, 1.0);
+    }
+
+    #[test]
+    fn saturate_rgb_matches_css_filter_matrix() {
+        // Identity leaves colours unchanged.
+        assert_eq!(saturate_rgb(180, 100, 80, 1.0), (180, 100, 80));
+        // Neutral greys stay unchanged at any saturation.
+        assert_eq!(saturate_rgb(120, 120, 120, 1.25), (120, 120, 120));
+        assert_eq!(saturate_rgb(120, 120, 120, 0.0), (120, 120, 120));
+        // 0% desaturates to BT.709 luminance.
+        let (gr, gg, gb) = saturate_rgb(200, 100, 50, 0.0);
+        assert_eq!((gr, gg, gb), (118, 118, 118));
+        // 125% widens chroma (red rises, blue drops) while keeping alpha.
+        let boosted = saturate_rgba(Rgba(180, 100, 80, 150), 1.25);
+        assert!(boosted.0 > 180 && boosted.2 < 80 && boosted.3 == 150);
     }
 }

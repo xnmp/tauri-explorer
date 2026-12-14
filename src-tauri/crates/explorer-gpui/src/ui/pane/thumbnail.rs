@@ -393,11 +393,11 @@ impl PaneView {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FolderPreview {
     path: String,
-    side: f32,
+    pub(super) side: f32,
     /// The pack it is drawn in (`data-icon-theme`).
     pack: IconPack,
-    paint: PreviewPaint,
-    photos: Vec<(usize, folder_preview::PhotoBox, ThumbKey)>,
+    pub(super) paint: PreviewPaint,
+    pub(super) photos: Vec<(usize, folder_preview::PhotoBox, ThumbKey)>,
 }
 
 impl FolderPreview {

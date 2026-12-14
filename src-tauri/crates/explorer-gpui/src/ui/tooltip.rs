@@ -456,9 +456,10 @@ fn gtk_family(cx: &App) -> SharedString {
 /// Reads `gtk-font-name` off the UI thread at startup, as GTK 3 reads it:
 /// the desktop portal's `org.gnome.desktop.interface font-name` (GSettings,
 /// as GPUI reads the cursor theme), else `gtk-3.0/settings.ini`. The
-/// family is kept when the text system has it ([`gtk_font::family`]); a
-/// desktop with neither source, or an alias such as GTK's default `Sans`,
-/// keeps the UI face.
+/// family is kept when the text system has it ([`gtk_font::family`]); an
+/// alias such as GTK's default `Sans` (or an uninstalled family) is
+/// resolved through fontconfig off the UI thread, falling back to the UI
+/// face if neither yields an installed family.
 pub fn resolve_gtk_family(cx: &mut App) {
     #[cfg(target_os = "linux")]
     {
@@ -483,11 +484,29 @@ pub fn resolve_gtk_family(cx: &mut App) {
             let Some(description) = read.await else {
                 return;
             };
-            cx.update(|cx| {
+            let alias = cx.update(|cx| {
                 let names = cx.text_system().all_font_names();
                 if let Some(family) =
                     gtk_font::family(&description, |n| names.iter().any(|f| f == n))
                 {
+                    cx.set_global(GtkFamily(family.into()));
+                    return None;
+                }
+                gtk_font::alias_query(&description).map(str::to_string)
+            });
+            let Some(query) = alias else {
+                return;
+            };
+            let matched = cx
+                .background_executor()
+                .spawn(async move { crate::ui::theme::fc_match_family(&query) })
+                .await;
+            let Some(family) = matched else {
+                return;
+            };
+            cx.update(|cx| {
+                let names = cx.text_system().all_font_names();
+                if names.iter().any(|f| f == &family) {
                     cx.set_global(GtkFamily(family.into()));
                 }
             });

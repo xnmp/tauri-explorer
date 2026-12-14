@@ -305,11 +305,11 @@ pub fn mono_stack(stack: MonoStack, cx: &App) -> SharedString {
 }
 
 #[cfg(target_os = "linux")]
-fn platform_monospace() -> Option<String> {
+pub(crate) fn fc_match_family(pattern: &str) -> Option<String> {
     // Runtime detection: a system without fontconfig's tools keeps the
-    // theme's family.
+    // caller's fallback family.
     let out = std::process::Command::new("fc-match")
-        .args(["-f", "%{family[0]}", "monospace"])
+        .args(["-f", "%{family[0]}", "--", pattern])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .output()
@@ -318,6 +318,11 @@ fn platform_monospace() -> Option<String> {
         .success()
         .then(|| fc_family(&String::from_utf8_lossy(&out.stdout)))
         .flatten()
+}
+
+#[cfg(target_os = "linux")]
+fn platform_monospace() -> Option<String> {
+    fc_match_family("monospace")
 }
 
 #[cfg(target_os = "macos")]

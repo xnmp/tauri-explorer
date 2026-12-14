@@ -5,8 +5,8 @@
 /// The installed family `description` names: its first comma-separated
 /// family, shortened a word at a time from the end (the size, then style
 /// words such as `Semi-Bold`) until `installed` knows it. `None` when it
-/// names none installed, an alias such as `Sans` included (fontconfig
-/// resolves those for GTK; the caller keeps its own face).
+/// names none installed, an alias such as `Sans` included (use
+/// [`alias_query`] to ask fontconfig).
 pub fn family(description: &str, installed: impl Fn(&str) -> bool) -> Option<String> {
     let mut words: Vec<&str> = description.split(',').next()?.split_whitespace().collect();
     while !words.is_empty() {
@@ -17,6 +17,15 @@ pub fn family(description: &str, installed: impl Fn(&str) -> bool) -> Option<Str
         words.pop();
     }
     None
+}
+
+/// The first family-bearing segment of `description` to pass to fontconfig
+/// when [`family`] finds no installed match (an alias such as `Sans`,
+/// `Sans-serif`, `Serif`, `Monospace`, or an uninstalled family). Returns
+/// `None` when `description` names no family (empty, punctuation or size only).
+pub fn alias_query(description: &str) -> Option<&str> {
+    let first = description.split(',').next()?.trim();
+    first.chars().any(char::is_alphabetic).then_some(first)
 }
 
 /// `gtk-font-name` in a `settings.ini`'s `[Settings]` group.
@@ -59,6 +68,22 @@ mod tests {
                 want,
                 "{description:?}"
             );
+        }
+    }
+
+    #[test]
+    fn alias_query_keeps_a_family_bearing_prefix_and_skips_bare_sizes() {
+        for (description, want) in [
+            ("Sans 10", Some("Sans 10")),
+            ("Sans Bold 11", Some("Sans Bold 11")),
+            ("Sans, Inter 10", Some("Sans")),
+            ("Cantarell 11", Some("Cantarell 11")),
+            ("11", None),
+            ("", None),
+            (",,, 10", None),
+            ("  10.5 ", None),
+        ] {
+            assert_eq!(alias_query(description), want, "{description:?}");
         }
     }
 

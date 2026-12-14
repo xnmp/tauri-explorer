@@ -1184,3 +1184,93 @@ fn a_tiles_folder_preview_drags_as_the_preview(cx: &mut TestAppContext) {
     cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
         .unwrap();
 }
+
+/// USER-3b: a multi-drag starting from a Tiles folder with a preview paints
+/// the composited folder preview (its photos between the back and front
+/// flaps) into the rotated fanned copies, not just the plain folder icon.
+#[gpui_kit::test]
+fn a_tiles_folder_preview_multi_drag_turns_the_preview_into_the_fanned_copies(
+    cx: &mut TestAppContext,
+) {
+    let fx = fixture(cx, |_| {});
+    set_size(cx, &fx, ThumbnailSize::Large);
+    wait_for(cx, &fx, "vacation's preview", |cx| {
+        folder_part(cx, &fx, "thumb", "vacation").is_some()
+    });
+    let beach = path(&fx, "vacation/beach.png");
+    wait_for(cx, &fx, "the front photo's thumbnail", |cx| {
+        thumbs(cx, &beach)
+            .iter()
+            .any(|i| near_rgb(centre_rgb(i), [20, 120, 230]))
+    });
+    // Select both `vacation` and another entry, then drag from `vacation`.
+    let other = tile(cx, &fx, "Documents").center();
+    let from = tile(cx, &fx, "vacation").center();
+    let to = from + gpui_kit::point(px(40.), px(30.));
+    let send = |cx: &mut TestAppContext, e: gpui_kit::PlatformInput| {
+        cx.update_window(fx.handle, |_, w, cx| {
+            w.dispatch_event(e, cx);
+        })
+        .unwrap();
+    };
+    let moved = |at, held: bool| {
+        MouseMoveEvent {
+            position: at,
+            pressed_button: held.then_some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        }
+        .to_platform_input()
+    };
+    mouse(cx, &fx, other, true);
+    mouse(cx, &fx, other, false);
+    // Ctrl-click `vacation` and drag past the threshold.
+    let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
+    send(cx, moved(from, false));
+    send(
+        cx,
+        gpui_kit::MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            modifiers: secondary,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+    );
+    for step in 1..=3 {
+        let f = step as f32 / 3.;
+        let at = gpui_kit::point(from.x + (to.x - from.x) * f, from.y + (to.y - from.y) * f);
+        send(cx, moved(at, true));
+    }
+    settle(cx, &fx);
+    let has_stack = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.within("drag-ghost")
+                .try_find("drag-ghost-stack")
+                .is_some()
+        })
+        .unwrap();
+    assert!(has_stack, "multi-drag shows the fanned stack");
+    let copies = cx.update(|cx| explorer_gpui::ui::pane::drag_ghost::rotated_copies(cx));
+    assert!(
+        !copies.is_empty(),
+        "multi-drag produces rotated copies in the ghost stack"
+    );
+    // Each rotated copy holds blue pixels from `vacation/beach.png`
+    // ([20, 120, 230] RGB -> [230, 120, 20] BGRA).
+    let has_beach_blue = |img: &gpui_kit::RenderImage| {
+        img.as_bytes(0).is_some_and(|bytes| {
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[3] > 200 && near_rgb([p[2], p[1], p[0]], [20, 120, 230]))
+        })
+    };
+    assert!(
+        copies.iter().all(|c| has_beach_blue(c)),
+        "rotated copies carry the folder preview's photo, not just the plain folder icon"
+    );
+    cx.update_window(fx.handle, |_, w, cx| cx.stop_active_drag(w))
+        .unwrap();
+}

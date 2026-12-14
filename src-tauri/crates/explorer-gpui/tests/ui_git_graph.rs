@@ -1778,6 +1778,53 @@ fn inline_detail_expands_under_clicked_row_and_toggles_file_diff_and_metadata(
     common::layout::assert_clean(&surface, "git graph expanded merge detail");
 }
 
+/// PIX-4(d): `.meta-line { word-break: break-all }`
+/// (`GitGraphCommitDetail.svelte`): the 40-digit hash fills the row after
+/// `Commit: ` and breaks inside itself, where word wrapping would move the
+/// whole hash below the label and take a row more.
+#[gpui_kit::test]
+fn the_commit_hash_line_breaks_inside_the_hash_as_break_all_does(cx: &mut TestAppContext) {
+    let (dir, root, o) = repo();
+    let fx = open_sized(cx, dir, root, 1280., 720.);
+    run(cx, &fx, CommandId::GitShowGraph);
+    click(cx, &fx, &row(&o.feature));
+    right_click(cx, &fx, "graph-header");
+    click(cx, &fx, "graph-toggle-detail-meta");
+    press(cx, &fx, "escape");
+    let want = ElementId::from(SharedString::from("graph-detail-meta"));
+    let texts = cx
+        .update_window(fx.handle, |_, w, _| {
+            gpui_kit::base::test_support::texts(w)
+                .into_iter()
+                .filter(|t| t.path().contains(&want))
+                .map(|t| (t.text().to_string(), t.bounds(), t.font_size()))
+                .collect::<Vec<_>>()
+        })
+        .unwrap();
+    let line = |head: &str| {
+        texts
+            .iter()
+            .find(|(t, ..)| t.starts_with(head))
+            .unwrap_or_else(|| panic!("{head} line in {texts:?}"))
+            .clone()
+    };
+    let (commit, bounds, size) = line("Commit: ");
+    let one_row = line("Date: ").1.size.height;
+    // The test text system advances every ASCII glyph 0.6em.
+    let cols = (f32::from(bounds.size.width) / (f32::from(size) * 0.6)).floor() as usize;
+    let filled = commit.len().div_ceil(cols);
+    let by_words = 1 + (commit.len() - "Commit: ".len()).div_ceil(cols);
+    assert_ne!(
+        filled, by_words,
+        "the box tells the two apart: {cols} columns"
+    );
+    assert_eq!(
+        (bounds.size.height / one_row).round() as usize,
+        filled,
+        "{commit:?} in {cols} columns"
+    );
+}
+
 /// `git-graph-detail-layout.spec.ts`: a merge's details with their
 /// metadata open sit flush under the row, the next row 6px below them,
 /// and every vertex stays on its row (RN-5).

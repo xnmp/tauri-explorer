@@ -41,7 +41,7 @@ export interface Keybinding {
 /** Map of command ID to user's custom shortcut (null = explicitly unbound) */
 type UserKeybindings = Record<string, string | null>;
 
-/** The retired localStorage store, read once to seed a missing file. */
+/** The retired localStorage store, merged once into the file. */
 const LEGACY_KEYS = {
   bindings: "explorer-keybindings",
   version: "explorer-keybindings-version",
@@ -125,9 +125,9 @@ function createKeybindingsStore() {
   }
 
   /**
-   * Load keybindings.json at startup: migrate it (or seed a missing one from
-   * the retired localStorage store, or stamp a fresh install), then stop
-   * using localStorage. An unreadable file keeps the defaults and is never
+   * Load keybindings.json at startup: migrate it, merging in the retired
+   * localStorage store once (or stamp a fresh install), then stop using
+   * localStorage. An unreadable file keeps the defaults and is never
    * written over; it reports and resolves false.
    */
   async function init(): Promise<boolean> {

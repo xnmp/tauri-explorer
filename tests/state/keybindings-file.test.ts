@@ -180,11 +180,30 @@ describe("one-time migration from localStorage (#2176)", () => {
     expect(storage.has("explorer-keybindings")).toBe(false);
   });
 
-  it("an existing file wins over the old keys, which are dropped so deleting the file stays a reset", async () => {
+  it("merges the old keys into a file another shell created; the file wins per command", async () => {
     put({ $version: CURRENT_KEYBINDINGS_VERSION, "navigation.goUp": "F3" });
-    storage.set("explorer-keybindings", JSON.stringify({ "navigation.goUp": "F2" }));
+    storage.set("explorer-keybindings", JSON.stringify({ "navigation.goUp": "F2", "edit.copy": null }));
     const { store } = await loadStore();
     expect(store.getShortcut("navigation.goUp")).toBe("F3");
+    expect(store.getShortcut("edit.copy")).toBeUndefined();
+    expect(onDisk()).toEqual({ $version: CURRENT_KEYBINDINGS_VERSION, "navigation.goUp": "F3", "edit.copy": null });
+    // Dropped once merged, so deleting the file later stays a reset.
+    expect(storage.has("explorer-keybindings")).toBe(false);
+  });
+
+  it("a blank file is left alone; the first change seeds it and the next launch still merges the old keys", async () => {
+    storage.set("explorer-keybindings", JSON.stringify({ "navigation.goUp": "F2" }));
+    put("   ");
+    let { store, loaded, settled } = await loadStore();
+    expect(loaded).toBe(false);
+    store.setShortcut("edit.copy", "F5");
+    await settled();
+    expect(onDisk()).toMatchObject({ "edit.copy": "F5" });
+    expect(storage.has("explorer-keybindings")).toBe(true);
+
+    ({ store } = await loadStore());
+    expect(store.getShortcut("navigation.goUp")).toBe("F2");
+    expect(store.getShortcut("edit.copy")).toBe("F5");
     expect(storage.has("explorer-keybindings")).toBe(false);
   });
 });

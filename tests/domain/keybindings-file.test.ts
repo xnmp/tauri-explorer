@@ -73,8 +73,10 @@ describe("planKeybindingsLoad", () => {
     expect(written).toMatchObject({ $version: V, "view.toggleSidebar": "F9", "general.openTerminal": "Alt+M T" });
   });
 
-  it("ignores the legacy store when the file exists", () => {
-    const plan = planKeybindingsLoad({ $version: V }, { bindings: { a: "F2" }, version: 0, sidebarMigrated: false });
-    expect(plan).toEqual({ bindings: {}, version: V, write: null });
+  it("fills an existing file with legacy overrides it lacks; the file wins per command and keeps its stamp", () => {
+    const file = { $version: V, a: "F7" };
+    const plan = planKeybindingsLoad(file, { bindings: { a: "F2", b: null }, version: 0, sidebarMigrated: true });
+    expect(plan.bindings).toEqual({ a: "F7", b: null });
+    expect(applyConfigChanges(file, plan.write!)).toEqual({ $version: V, a: "F7", b: null });
   });
 });

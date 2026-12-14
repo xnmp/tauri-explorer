@@ -55,27 +55,25 @@ export interface KeybindingsLoadPlan {
 /**
  * What a window adopts from `keybindings.json` at startup, and what it writes
  * back. `file` is the parsed file, or null when it is missing; `legacy` is the
- * localStorage store, read only to seed a missing file (the one-time
- * migration). Neither source present is a fresh install: it gets the current
- * defaults and a stamp, so a later default change knows it saw these.
+ * retired localStorage store, merged in once (the migration): it seeds a
+ * missing file, and fills commands an existing one (another shell's) lacks.
+ * Neither source present is a fresh install: it gets the current defaults and
+ * a stamp, so a later default change knows it saw these.
  *
- * Writes only fill overrides, so a file another shell created meanwhile
- * keeps its own. Pure.
+ * Writes only fill overrides, so the file wins for every command it holds,
+ * also against another shell writing it meanwhile. Pure.
  */
 export function planKeybindingsLoad(
   file: Readonly<Record<string, unknown>> | null,
   legacy: LegacyKeybindings | null,
 ): KeybindingsLoadPlan {
-  const source = file
-    ? { bindings: documentBindings(file), version: storedKeybindingsVersion(file[KEYBINDINGS_VERSION_FIELD]) }
-    : legacy
-      ? { bindings: legacyBindings(legacy), version: storedKeybindingsVersion(legacy.version) }
-      : null;
-  const { bindings, version, changed } = migrateKeybindings(source?.bindings ?? {}, source?.version ?? 0, source !== null);
-  const write = file && !changed
+  const bindings = { ...(legacy ? legacyBindings(legacy) : {}), ...(file ? documentBindings(file) : {}) };
+  const stamp = storedKeybindingsVersion(file ? file[KEYBINDINGS_VERSION_FIELD] : legacy?.version);
+  const migrated = migrateKeybindings(bindings, stamp, file !== null || legacy !== null);
+  const write = file && !legacy && !migrated.changed
     ? null
-    : { set: { [KEYBINDINGS_VERSION_FIELD]: version }, remove: [], fill: bindings };
-  return { bindings, version, write };
+    : { set: { [KEYBINDINGS_VERSION_FIELD]: migrated.version }, remove: [], fill: migrated.bindings };
+  return { bindings: migrated.bindings, version: migrated.version, write };
 }
 
 /** The legacy overrides with the pre-ledger sidebar migration (#1309)

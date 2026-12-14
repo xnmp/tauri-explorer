@@ -34,8 +34,8 @@ is retried with backoff. Settings merges carry the whole document as `seed`
 carry none, so deleting them is a reset. `keybindings.json` (#2176, format in
 `src-tauri/CLAUDE.md` § Config merge writes) merges per command with its
 `$version` stamp as seed; it replaced the `explorer-keybindings*` localStorage
-keys, which are read only to seed a missing file and removed once a file holds
-them. Details:
+keys, which are merged once into the file (seeding a missing one; an existing
+file wins per command) and removed once the file holds them. Details:
 `docs/lessons/2093-settings-merge-writes.md`, `docs/lessons/2130-folder-views-merge-writes.md`.
 
 ## Quick Open (#600, #651, #1007)

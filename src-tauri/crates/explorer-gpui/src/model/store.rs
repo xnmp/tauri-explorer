@@ -315,8 +315,9 @@ impl Store {
     /// [`Opened::legacy_keybindings`] is what an existing profile kept
     /// before `keybindings.json` (KEYS-R1), for its one-time merge
     /// (`model::keybindings_file::load`): the file's [`LEGACY_KEYBINDINGS`]
-    /// entry and the stamp file. Only that entry or the stamp marks an
-    /// existing profile, as the WebView counts only its own keybinding keys
+    /// entry and the stamp file. Only that entry marks an existing profile
+    /// (the stamp outlives the merge), as the WebView counts only its own
+    /// keybinding keys
     /// (harnesses seed other state on fresh installs, PX6-N2); so does a
     /// file that cannot be read or parsed, or a copy set aside as corrupt
     /// (another process's set-aside in flight: macOS and Windows run no
@@ -340,7 +341,7 @@ impl Store {
         };
         let stamp_path = keybindings_version_path(path);
         let kept = opened.store.unknown.get(LEGACY_KEYBINDINGS);
-        if existed || kept.is_some() || stamp_path.exists() {
+        if existed || kept.is_some() {
             opened.legacy_keybindings = Some(Legacy {
                 bindings: kept
                     .map(keybinding_migration::stored_bindings)
@@ -349,18 +350,6 @@ impl Store {
             });
         }
         opened
-    }
-
-    /// `keybindings.json` holds the legacy overrides now: the file's entry
-    /// goes with the next write, and the stamp file at once.
-    pub fn forget_legacy_keybindings(&mut self, path: &Path) {
-        self.unknown.remove(LEGACY_KEYBINDINGS);
-        let stamp = keybindings_version_path(path);
-        if let Err(e) = std::fs::remove_file(&stamp) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                log::warn!("{} could not be removed: {e}", stamp.display());
-            }
-        }
     }
 
     /// The legacy command history ([`LEGACY_COMMAND_HISTORY`]), each
@@ -1179,16 +1168,10 @@ mod tests {
                     version: 1,
                 })
             );
-            // A stamp alone (an earlier build's fresh install) counts too.
+            // A stamp alone is a merged profile: the stamp file is kept.
             let (_d, path) = profile(Some(r#"{"bookmarks":[]}"#));
             std::fs::write(keybindings_version_path(&path), "1").unwrap();
-            assert_eq!(
-                legacy(&path),
-                Some(Legacy {
-                    bindings: Overrides::new(),
-                    version: 1
-                })
-            );
+            assert_eq!(legacy(&path), None);
         }
 
         #[test]
@@ -1200,8 +1183,8 @@ mod tests {
             assert_eq!(legacy(&path), Some(Legacy::default()));
         }
 
-        /// The entry survives this build's saves until it is forgotten, and
-        /// then the stamp file goes too; unknown fields are kept throughout.
+        /// The entry survives this build's saves until it is removed; unknown
+        /// fields are kept throughout.
         #[test]
         fn the_entry_survives_saves_until_forgotten() {
             let (_d, path) = profile(Some(
@@ -1218,10 +1201,9 @@ mod tests {
                 file(&path)["keybindings"],
                 serde_json::json!({"edit.copy": null})
             );
-            store.forget_legacy_keybindings(&path);
+            store.unknown.remove(LEGACY_KEYBINDINGS);
             store.save(&path).unwrap();
             assert_eq!(file(&path).get("keybindings"), None);
-            assert!(!keybindings_version_path(&path).exists());
             assert_eq!(file(&path)["futureField"], serde_json::json!({"a": [1, 2]}));
             assert_eq!(file(&path)["bookmarks"], serde_json::json!(["/b", "/c"]));
             assert_eq!(legacy(&path), None, "a fresh profile from here on");

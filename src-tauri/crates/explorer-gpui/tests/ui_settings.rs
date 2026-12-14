@@ -1950,15 +1950,11 @@ fn a_pre_2105_profile_keeps_its_chords_until_reset(cx: &mut TestAppContext) {
         "view.switchTheme": null,
         "recent.openRecent": null,
     });
-    // KEYS-R1: the pins go to `keybindings.json`, stamped, and the
-    // legacy stamp file beside `gpui-state.json` is gone.
+    // KEYS-R1: the pins go to `keybindings.json`, stamped.
     assert_eq!(kb_file(&fx), pinned);
     let file: Value =
         serde_json::from_slice(&fs::read(fx.config.join("keybindings.json")).unwrap()).unwrap();
     assert_eq!(file["$version"], Value::from(1));
-    assert!(
-        !explorer_gpui::model::store::keybindings_version_path(&store_path(&fx.config)).exists()
-    );
 
     keys(cx, &fx, "ctrl-b");
     assert!(sidebar_shown(cx), "Ctrl+B is not bound here");
@@ -3755,9 +3751,9 @@ fn set_override(cx: &mut TestAppContext, fx: &Fixture, id: &str, keys: Option<&s
 }
 
 /// A profile the shell used before `keybindings.json` moves its overrides
-/// and stamp there once (`planKeybindingsLoad`'s legacy seed); the next
-/// store write drops them from `gpui-state.json`, so deleting the new file
-/// later stays a reset.
+/// and stamp there once (`planKeybindingsLoad`'s legacy seed), and
+/// `gpui-state.json` drops them, so deleting the file later stays a reset.
+/// The stamp file is kept.
 #[gpui_kit::test]
 fn the_shells_old_overrides_move_to_keybindings_json_once(cx: &mut TestAppContext) {
     let fx = fixture_prepared(cx, None, |base| {
@@ -3775,8 +3771,7 @@ fn the_shells_old_overrides_move_to_keybindings_json_once(cx: &mut TestAppContex
     );
     assert_eq!(bound(cx, CommandId::Copy).as_deref(), Some("ctrl-shift-y"));
     assert_eq!(bound(cx, CommandId::Paste), None);
-    assert!(!fx.config.join("gpui-keybindings-version.json").exists());
-    cx.update(|cx| AppState::update_store(cx, |_| {}));
+    assert!(fx.config.join("gpui-keybindings-version.json").exists());
     let state = state_file(&fx);
     assert_eq!(state.get("keybindings"), None, "no longer kept there");
     assert_eq!(state["bookmarks"], serde_json::json!(["/b"]));
@@ -3787,6 +3782,51 @@ fn the_shells_old_overrides_move_to_keybindings_json_once(cx: &mut TestAppContex
         restarted.store.keybindings.is_empty(),
         "a reset, not a re-seed"
     );
+}
+
+/// The crash case: the launch that merges the legacy overrides drops them
+/// from `gpui-state.json` itself, before any other write, so a reset made
+/// after it (here by another shell) survives a crash, even with the stamp
+/// file still there.
+#[test]
+fn the_merging_launch_drops_the_legacy_overrides_before_any_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = store_path(dir.path());
+    fs::write(
+        &path,
+        r#"{"bookmarks":["/b"],"keybindings":{"edit.copy":"Ctrl+Shift+Y","edit.paste":null}}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("gpui-keybindings-version.json"), "1").unwrap();
+    drop(AppState::new(Some(path.clone())));
+    let state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(state.get("keybindings"), None);
+    assert_eq!(state["bookmarks"], serde_json::json!(["/b"]));
+    assert!(dir.path().join("gpui-keybindings-version.json").exists());
+    let file = dir.path().join("keybindings.json");
+    fs::write(&file, r#"{"$version": 1, "edit.paste": null}"#).unwrap();
+    let next = AppState::new(Some(path));
+    assert_eq!(
+        next.store.keybindings,
+        [("edit.paste".to_string(), None)].into(),
+        "the reset survives"
+    );
+}
+
+/// The FileChooser portal reads the profile but never writes
+/// `gpui-state.json`: the legacy entry stays for the profile's own instance.
+#[test]
+fn a_reading_process_never_writes_the_state_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = store_path(dir.path());
+    let text = r#"{"keybindings":{"edit.copy":"Ctrl+Shift+Y"}}"#;
+    fs::write(&path, text).unwrap();
+    let state = AppState::reading(Some(path.clone()));
+    assert_eq!(
+        state.store.keybindings["edit.copy"].as_deref(),
+        Some("Ctrl+Shift+Y")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
 }
 
 /// `keybindingsStore.save`: each change merges only its commands, so a

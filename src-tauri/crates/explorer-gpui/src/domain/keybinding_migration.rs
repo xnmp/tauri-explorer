@@ -198,6 +198,7 @@ pub fn plan_load(
     let stamp = match (file, legacy) {
         (Some(file), _) => {
             bindings.extend(stored_bindings(&serde_json::Value::Object(file.clone())));
+            bindings.remove(VERSION_FIELD);
             stored_version(file.get(VERSION_FIELD))
         }
         (None, Some(legacy)) => legacy.version,
@@ -433,6 +434,16 @@ mod tests {
                     write: false
                 }
             );
+        }
+
+        /// A stamp that is not a number is no stamp, and never a binding.
+        #[test]
+        fn a_null_stamp_is_unstamped_and_not_a_binding() {
+            let file = obj(json!({"$version": null, "navigation.goUp": "F2"}));
+            let plan = plan_load(Some(&file), None);
+            assert!(!plan.bindings.contains_key(VERSION_FIELD), "{plan:?}");
+            let unstamped = obj(json!({"navigation.goUp": "F2"}));
+            assert_eq!(plan, plan_load(Some(&unstamped), None));
         }
 
         #[test]

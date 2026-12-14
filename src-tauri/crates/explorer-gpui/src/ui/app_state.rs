@@ -99,8 +99,10 @@ pub struct AppState {
     /// `None` keeps it in this process (tests); the app installs the one
     /// both shells use (`ui::run`).
     pub command_history: Option<crate::model::history::CommandAccess>,
-    /// Requests to `command_history`, in order, one at a time.
-    command_link: crate::model::history::Link<crate::model::history::CommandRequest>,
+    /// Command runs not yet in `command_history`; they go in one flush,
+    /// after the one out (`command_busy`), and stay here if it fails.
+    command_pending: Vec<crate::model::history::CommandRecord>,
+    command_busy: bool,
     /// Bumped when a reply changed `store.command_frecency`: an open
     /// palette ranks again.
     pub command_history_revision: u64,
@@ -481,13 +483,24 @@ impl AppState {
     /// Loads `store_path` (`gpui-state.json`) and the `settings.json` beside
     /// it; `None` keeps everything in memory (tests).
     pub fn new(store_path: Option<PathBuf>) -> Self {
+        Self::open(store_path, true)
+    }
+
+    /// [`AppState::new`] for a process beside the profile's own instance
+    /// (the FileChooser portal): it reads `gpui-state.json` but never writes
+    /// it back over that instance's state.
+    pub fn reading(store_path: Option<PathBuf>) -> Self {
+        Self::open(store_path, false)
+    }
+
+    fn open(store_path: Option<PathBuf>, writes: bool) -> Self {
         let opened = store_path
             .as_deref()
             .map(|p| Store::open(p, Self::now_ms()));
         let store_notice = opened.as_ref().and_then(|o| o.notice());
         // A file that exists but could not be read is never written over:
         // this session keeps its state in memory (W-R1).
-        let persist = opened.as_ref().is_none_or(|o| o.persist);
+        let persist = writes && opened.as_ref().is_none_or(|o| o.persist);
         let saved_to = store_path.clone().filter(|_| persist);
         let legacy_keybindings = opened.as_ref().and_then(|o| o.legacy_keybindings.clone());
         let mut store = opened.map(|o| o.store).unwrap_or_default();
@@ -517,8 +530,20 @@ impl AppState {
                 log::warn!("{} left as it is: {e}", path.display());
                 e.to_string()
             });
-            if let (Some(store_path), true) = (&saved_to, loaded.legacy_merged) {
-                store.forget_legacy_keybindings(store_path);
+            // `keybindings.json` holds the legacy overrides now: the store
+            // drops them at once, before any edit a re-merge could undo. The
+            // stamp file stays (a crash between the two writes re-merges the
+            // same overrides at the right stamp).
+            if let (Some(store_path), None) = (&saved_to, &keybindings_error) {
+                if store
+                    .unknown
+                    .remove(crate::model::store::LEGACY_KEYBINDINGS)
+                    .is_some()
+                {
+                    if let Err(e) = store.save(store_path) {
+                        log::warn!("{} could not be saved: {e}", store_path.display());
+                    }
+                }
             }
         }
         let (mut folder_views, mut manual_hidden) = Default::default();
@@ -596,7 +621,8 @@ impl AppState {
             history: None,
             history_link: Default::default(),
             command_history: None,
-            command_link: Default::default(),
+            command_pending: Vec::new(),
+            command_busy: false,
             command_history_revision: 0,
             blocking: BlockingPool::Platform,
             svg: Arc::default(),
@@ -773,13 +799,6 @@ impl AppState {
             })
         })
         .detach();
-    }
-
-    /// Keeps `gpui-state.json` as loaded, in memory only: nothing this
-    /// process changes is written back.
-    pub fn in_memory_store(mut self) -> Self {
-        self.store_path = None;
-        self
     }
 
     /// The app's file mutations: the Tauri app's recovery storage (so an
@@ -1767,78 +1786,74 @@ impl AppState {
         let state = cx.global_mut::<AppState>();
         state.store.track_command(id, now);
         if state.command_history.is_some() {
-            state
-                .command_link
-                .push(crate::model::history::CommandRequest::Record {
-                    id: id.to_string(),
-                    at_ms: now,
-                });
-            Self::run_command_history(cx);
+            state.command_pending.push((id.to_string(), now));
+            Self::refresh_command_history(cx);
         }
     }
 
-    /// Reads the shared command history again (another window or shell may
-    /// have run commands): at startup and when the palette opens, as the
-    /// WebView's `refreshCommandHistory`.
+    /// Reads the shared command history again, flushing every pending run in
+    /// the same request, unless one is out (its reply is as fresh). At startup
+    /// and when the palette opens (another window or shell may have run
+    /// commands), as the WebView's `refreshCommandHistory`. Until a flush
+    /// has succeeded, each carries the store's legacy history for the
+    /// one-time import.
     pub fn refresh_command_history(cx: &mut App) {
-        let state = cx.global_mut::<AppState>();
-        if state.command_history.is_some() {
-            state
-                .command_link
-                .push(crate::model::history::CommandRequest::List);
-            Self::run_command_history(cx);
-        }
-    }
-
-    /// Runs the next queued command-history request, unless one is running.
-    /// Until the database has answered once, each request carries the
-    /// store's legacy history for its one-time import.
-    fn run_command_history(cx: &mut App) {
         let state = cx.global_mut::<AppState>();
         let Some(access) = state.command_history.clone() else {
             return;
         };
-        let Some(request) = state.command_link.take_next() else {
+        if std::mem::replace(&mut state.command_busy, true) {
             return;
-        };
+        }
+        let records = std::mem::take(&mut state.command_pending);
         let seed = state.store.legacy_command_history();
         let seeded = seed.is_some();
-        let task = Self::spawn_blocking(cx, move || access(seed, request));
+        let task = Self::spawn_blocking(cx, move || {
+            let reply = access(seed, &records);
+            (records, reply)
+        });
         cx.spawn(async move |cx| {
-            let reply = task.await;
-            cx.update(|cx| Self::command_history_landed(cx, reply, seeded));
+            let (records, reply) = task.await;
+            cx.update(|cx| Self::command_history_landed(cx, records, reply, seeded));
         })
         .detach();
     }
 
     fn command_history_landed(
         cx: &mut App,
-        reply: Result<Vec<crate::domain::frecency::CommandUse>, String>,
+        mut records: Vec<crate::model::history::CommandRecord>,
+        reply: Result<Vec<crate::domain::frecency::CommandUse>, (usize, String)>,
         seeded: bool,
     ) {
-        use crate::model::history::Landed;
         let state = cx.global_mut::<AppState>();
-        let landed = state.command_link.landed(reply.is_ok());
-        let took_seed = seeded && reply.is_ok();
-        match (landed, reply) {
-            (Landed::Failed { report: true }, Err(e)) => {
+        state.command_busy = false;
+        let history = match reply {
+            Ok(history) => history,
+            // The runs that did not land go first in the next flush, which
+            // the next run or refresh starts.
+            Err((applied, e)) => {
                 log::warn!("shared command history unavailable, uses stay in this session: {e}");
+                records.drain(..applied.min(records.len()));
+                records.append(&mut state.command_pending);
+                state.command_pending = records;
+                return;
             }
-            (Landed::Show, Ok(history)) if history != state.store.command_frecency => {
-                state.store.command_frecency = history;
-                state.command_history_revision += 1;
-            }
-            _ => {}
+        };
+        if state.command_pending.is_empty() && history != state.store.command_frecency {
+            state.store.command_frecency = history;
+            state.command_history_revision += 1;
         }
         // The database holds the legacy history now (`listCommandHistory`
         // then `removePersisted`): the file stops keeping it.
-        if took_seed {
+        if seeded {
             Self::update_store_soon(cx, |s| {
                 s.unknown
                     .remove(crate::model::store::LEGACY_COMMAND_HISTORY);
             });
         }
-        Self::run_command_history(cx);
+        if !cx.global::<AppState>().command_pending.is_empty() {
+            Self::refresh_command_history(cx);
+        }
     }
 
     pub fn now_ms() -> i64 {

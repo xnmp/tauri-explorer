@@ -45,10 +45,8 @@ pub use crate::domain::keybindings::document;
 pub struct Loaded {
     pub bindings: Overrides,
     pub version: u64,
-    /// The file holds the legacy overrides now (or there were none), so the
-    /// store may stop keeping them.
-    pub legacy_merged: bool,
-    /// Why the file could not be used; it was left as it is.
+    /// Why the file could not be used; it was left as it is. Otherwise it
+    /// holds the legacy overrides now, so the store may stop keeping them.
     pub error: Option<MergeError>,
 }
 
@@ -64,10 +62,11 @@ pub fn load(path: &Path, legacy: Option<&Legacy>) -> Loaded {
         Err(e) => {
             return Loaded {
                 bindings: Overrides::new(),
-                version: keybinding_migration::CURRENT_VERSION,
-                legacy_merged: legacy.is_none(),
+                // A file made later is seeded at the legacy stamp, so the
+                // ledger's pins still apply to it.
+                version: legacy.map_or(keybinding_migration::CURRENT_VERSION, |l| l.version),
                 error: Some(e),
-            }
+            };
         }
     };
     let file = (!text.is_empty()).then(|| shared_config::object_of_text(&text));
@@ -76,7 +75,6 @@ pub fn load(path: &Path, legacy: Option<&Legacy>) -> Loaded {
         return Loaded {
             bindings: plan.bindings,
             version: plan.version,
-            legacy_merged: true,
             error: None,
         };
     }
@@ -90,13 +88,11 @@ pub fn load(path: &Path, legacy: Option<&Legacy>) -> Loaded {
         Ok(text) => Loaded {
             bindings: Overrides::parse(&text),
             version: plan.version,
-            legacy_merged: true,
             error: None,
         },
         Err(e) => Loaded {
             bindings: plan.bindings,
             version: plan.version,
-            legacy_merged: legacy.is_none(),
             error: Some(e),
         },
     }
@@ -165,9 +161,40 @@ mod tests {
             };
             let loaded = load(&path, Some(&legacy));
             assert!(loaded.bindings.is_empty(), "{text:?}");
-            assert!(loaded.error.is_some() && !loaded.legacy_merged, "{text:?}");
+            assert!(loaded.error.is_some(), "{text:?}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
+    }
+
+    /// A blank file is refused, but the session keeps the legacy stamp: the
+    /// file its first edit seeds is stamped there, so the next launch still
+    /// pins what that stamp lacks. With no legacy, the stamp is current.
+    #[test]
+    fn a_blank_file_keeps_the_legacy_stamp_for_the_file_seeded_later() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = file(&dir);
+        std::fs::write(&path, "  \n").unwrap();
+        assert_eq!(
+            load(&path, None).version,
+            keybinding_migration::CURRENT_VERSION
+        );
+        let loaded = load(&path, Some(&Legacy::default()));
+        assert!(loaded.error.is_some());
+        assert_eq!(loaded.version, 0);
+        let edit: Overrides = [("edit.copy".to_string(), Some("F5".to_string()))].into();
+        let first_edit = ConfigChanges {
+            set: edit.object(),
+            seed: Some(document(&edit, loaded.version)),
+            ..ConfigChanges::default()
+        };
+        shared_config::merge_at(&path, &first_edit).unwrap();
+        let next = load(&path, None);
+        assert_eq!(next.bindings["edit.copy"].as_deref(), Some("F5"));
+        assert_eq!(
+            next.bindings["view.toggleSidebar"].as_deref(),
+            Some("Alt+M B"),
+            "pinned"
+        );
     }
 
     #[test]
@@ -185,7 +212,7 @@ mod tests {
             version: 0,
         };
         let loaded = load(&path, Some(&legacy));
-        assert!(loaded.legacy_merged);
+        assert!(loaded.error.is_none());
         assert_eq!(on_disk(&path), json!({"$version": v, "a": "F3", "b": null}));
         assert_eq!(
             loaded.bindings,

@@ -758,14 +758,12 @@ pub fn run(launch: Launch) {
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
-            let mut state =
-                AppState::new(crate::model::store::Store::default_path()).with_app_recovery();
-            // A portal process runs beside the profile's own instance: it
-            // reads `gpui-state.json` but never writes it back over that
-            // instance's state.
-            if portal.is_some() {
-                state = state.in_memory_store();
+            let store = crate::model::store::Store::default_path();
+            let mut state = match portal {
+                Some(_) => AppState::reading(store),
+                None => AppState::new(store),
             }
+            .with_app_recovery();
             state.os_clipboard = std::rc::Rc::new(crate::model::clipboard::Platform);
             state.open_history_file = crate::model::open_history::Persistence::platform();
             // Recent files and folder frecency: the WebView's database.

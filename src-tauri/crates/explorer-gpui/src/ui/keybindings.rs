@@ -23,7 +23,9 @@ use crate::domain::row_window::Rows;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField, NORMAL_LINE};
 use crate::ui::frac_rows;
-use crate::ui::settings::{backdrop, close_button, dialog_title, DialogEvent, RADIUS_SM};
+use crate::ui::settings::{
+    backdrop, close_button, dialog_title, error_banner, DialogEvent, RADIUS_SM,
+};
 use crate::ui::theme::Tokens;
 
 /// A recorded chord that collides with other bindings, awaiting Override.
@@ -885,18 +887,9 @@ impl Render for KeybindingsView {
                 // As Settings shows a settings.json it cannot save: the
                 // shortcuts stay as they are (the WebView toasts this).
                 .children(AppState::get(cx).keybindings_error.clone().map(|e| {
-                    let text = format!(
-                        "{} could not be used, keeping the current shortcuts: {e}",
-                        crate::model::keybindings_file::FILE_NAME
-                    );
-                    div()
-                        .id("keybindings-error")
-                        .test_support()
-                        .px(tk.px(20.))
-                        .py(tk.px(8.))
-                        .text_size(tk.text_px(12.))
-                        .text_color(tk.c(|t| t.critical))
-                        .child(text.clone().test_text(text))
+                    let file = crate::model::keybindings_file::FILE_NAME;
+                    let text = format!("{file} could not be used, keeping the current shortcuts: {e}");
+                    error_banner("keybindings-error", text, &tk)
                 }))
                 // `.dialog-content` > `.keybindings-settings`
                 .child(

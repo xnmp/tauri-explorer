@@ -108,6 +108,18 @@ pub(crate) fn dialog_title(title: &'static str, tk: &Tokens) -> Div {
         .child(title.test_text(title))
 }
 
+/// A config file the dialog cannot use, under its header.
+pub(crate) fn error_banner(id: &'static str, text: String, tk: &Tokens) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .px(tk.px(20.))
+        .py(tk.px(8.))
+        .text_size(tk.text_px(12.))
+        .text_color(tk.c(|t| t.critical))
+        .child(text.clone().test_text(text))
+}
+
 pub struct SettingsView {
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -1518,15 +1530,11 @@ impl Render for SettingsView {
                             ),
                     )
                     .children(error.map(|e| {
-                        let text = format!("Settings could not be saved: {e}");
-                        div()
-                            .id("settings-error")
-                            .test_support()
-                            .px(tk.px(20.))
-                            .py(tk.px(8.))
-                            .text_size(tk.text_px(12.))
-                            .text_color(tk.c(|t| t.critical))
-                            .child(text.clone().test_text(text))
+                        error_banner(
+                            "settings-error",
+                            format!("Settings could not be saved: {e}"),
+                            &tk,
+                        )
                     }))
                     // `.dialog-content`
                     .child(

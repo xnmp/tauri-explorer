@@ -5254,9 +5254,11 @@ impl PaneView {
         // header spans the `.virtual-viewport` whose bar sits below it
         // (PIX-4(k)); a wider grid takes it out of the sideways scroller, so
         // rows scrolled sideways never pass under the bar.
-        let gutter = v_gutter
-            .then(|| tk.px(tk.t.scrollbar().gutter))
-            .unwrap_or(px(0.));
+        let gutter = if v_gutter {
+            tk.px(tk.t.scrollbar().gutter)
+        } else {
+            px(0.)
+        };
         let (scroller_gutter, port_gutter) = if h_gutter {
             (gutter, px(0.))
         } else {

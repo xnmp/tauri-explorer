@@ -565,7 +565,7 @@ fn render_table(table: &TableBlock, font: f32, window: &Window, cx: &App) -> Any
                     .border_r_1()
                     .border_color(tk.c(|t| t.divider))
                     .when(r == 0, |d| {
-                        d.bg(tk.c(|t| t.hover.over(t.background)))
+                        d.bg(tk.c(|t| t.hover))
                             .text_color(tk.c(|t| t.text_primary))
                             .font_weight(FontWeight::SEMIBOLD)
                     })
@@ -664,10 +664,11 @@ fn words(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     })
 }
 
-/// `.preview-markdown li input[type=checkbox]`: the native 13px box. A
-/// ticked box takes the accent with a check in the background colour; an
-/// open one the control fill and stroke.
-const TASK_BOX: f32 = 13.0;
+/// `.preview-markdown li input[type=checkbox]`: WebKit's native 12px box
+/// after the UA's 2px left margin (headless WPE: 16.8px at 140%, the
+/// capture's 17).
+const TASK_BOX: f32 = 12.0;
+const TASK_BOX_INSET: f32 = 2.0;
 /// `ul, ol { padding-left: 22px }`: the marker hangs in this gutter.
 const LIST_INDENT: f32 = 22.0;
 
@@ -678,17 +679,17 @@ const LIST_INDENT: f32 = 22.0;
 const TASK_BOX_OPACITY: f32 = 0.5;
 
 /// The (fill, border) a task checkbox is drawn in before its half opacity.
-/// Light: a checked box is the accent lightened by 21% (the engine's
-/// disabled accent), an unchecked one white with a grey 40% border. A dark
+/// Light: a checked box is WebKitGTK's Adwaita accent #3584e4 whatever the
+/// theme's (`.preview-markdown` sets no `accent-color`; the flexoki-light
+/// capture's (142,180,222) and the selenized-light one's #91b3d8 are both
+/// it at half opacity over their pages), an unchecked one white with a grey
+/// 40% border. A dark
 /// colour scheme (`color-scheme: dark`, as the dark themes declare) draws
 /// WebKitGTK's dark native control, whatever the theme's accent (measured
 /// under aurora, run 2026-12-14-041742, PIX-3(f)).
 pub fn task_box_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
     match (t.dark, checked) {
-        (false, true) => {
-            let fill = t.accent.mix(Rgba::hex(0xffffff), 79.);
-            (fill, fill)
-        }
+        (false, true) => (Rgba::hex(0x3584e4), Rgba::hex(0x3584e4)),
         (false, false) => (Rgba::hex(0xffffff), Rgba(118, 118, 118, 102)),
         (true, true) => (Rgba(22, 84, 157, 255), Rgba(22, 84, 157, 255)),
         (true, false) => (Rgba(46, 46, 45, 255), Rgba(62, 66, 71, 255)),
@@ -697,11 +698,21 @@ pub fn task_box_colors(t: &ThemeTokens, checked: bool) -> (Rgba, Rgba) {
 
 /// A list holding task items (`ul` with `li > input[type=checkbox]`):
 /// every item keeps its bullet or number in the 22px gutter, and a task
-/// item shows its 13px box, 6px before its text, in the item's colour
-/// (a done task is not dimmed). Items are `margin: 2px 0`.
-fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
+/// item shows its box, then its 6px margin and the space `marked` writes
+/// after the `<input>`, before its text in the item's colour (a done task
+/// is not dimmed). Items are `margin: 2px 0`.
+fn render_tasks(list: &TaskList, font: f32, window: &Window, cx: &App) -> AnyElement {
     let tk = Tokens::get(cx);
     let line_h = tk.px(font * LINE_HEIGHT);
+    let size = tk.text_px(font);
+    let ts = window.text_system();
+    let space = ts
+        .advance(
+            ts.resolve_font(&gpui_kit::font(crate::ui::theme::UI_FONT)),
+            size,
+            ' ',
+        )
+        .map_or(px(0.), |a| a.width);
     div()
         .id(("md-tasks", list.offset))
         .test_support()
@@ -727,7 +738,8 @@ fn render_tasks(list: &TaskList, font: f32, cx: &App) -> AnyElement {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .mr(tk.px(6.))
+                    .ml(tk.px(TASK_BOX_INSET))
+                    .mr(tk.px(6.) + space)
                     .child(
                         div()
                             .id(("md-task-box", task))
@@ -889,9 +901,9 @@ pub fn view(
                 .map(|t| render_table(t, font, window, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
-        .markdown_block_renderer(TASKS, move |node, _, cx| {
+        .markdown_block_renderer(TASKS, move |node, window, cx| {
             node.data::<TaskList>()
-                .map(|t| render_tasks(t, font, cx))
+                .map(|t| render_tasks(t, font, window, cx))
                 .unwrap_or_else(|| div().into_any_element())
         })
         // `blockquote { margin: 8px 0; padding: 2px 12px; border-left: 3px

@@ -1541,6 +1541,59 @@ fn floating_islands_hoists_miller_columns_without_the_sidebar(cx: &mut TestAppCo
     );
 }
 
+/// PIX-4(l): `.menu-divider { height: 1px; margin: 4px 8px }` between
+/// 34px `.menu-item`s, so a row after a rule starts 34 + 9 = 43px after the
+/// one before it (context-menu at 140%: Open with to Cut 60 device px in the
+/// WebView, 61-62 in GPUI).
+#[gpui_kit::test]
+fn context_menu_rules_take_nine_pixels_between_rows(cx: &mut TestAppContext) {
+    let fx = fixture_with(cx, 1200., DEFAULT_ID, |s| s.zoom_level = 140.);
+    cx.simulate_window_scale_factor_change(fx.handle, 1.0);
+    settle(cx, &fx);
+    let row_id = entry(&fx, "notes.md");
+    cx.update_window(fx.handle, |_, w, cx| {
+        w.right_click(SharedString::from(row_id.clone()), cx)
+    })
+    .unwrap();
+    settle(cx, &fx);
+    let top = |cx: &mut TestAppContext, ix: usize| {
+        let b = find(cx, &fx, ("menu-row", ix)).unwrap_or_else(|| panic!("menu row {ix}"));
+        f32::from(b.top())
+    };
+    // Open, Open with, the rule, Cut, Copy: WebKit's tops at 140% are
+    // 0, 47.578, 95.156 (+ 12.6), 107.734, 155.312 from Open's.
+    let open = top(cx, 0);
+    let got: Vec<f32> = (1..5).map(|ix| top(cx, ix) - open).collect();
+    let want = [47.6, 95.2, 107.8, 155.4];
+    for (g, w) in got.iter().zip(want) {
+        assert!(
+            (g - w).abs() <= 0.5,
+            "rows start at {got:?}, WebKit {want:?}"
+        );
+    }
+    // The rows stack inside the card, apart, each spanning it less its
+    // 1px border and 6px padding.
+    use common::layout::{self, Axis, Rect, Role, Span};
+    let card = Rect::of(find(cx, &fx, "popup-menu").expect("the menu"));
+    assert!(card.width() >= 220. * 1.4, "min-width 220px: {card:?}");
+    let mut surface = cx
+        .update_window(fx.handle, |_, w, _| {
+            layout::collect(w, "context menu", &["popup-menu"], card, Axis::Y, |id| {
+                id.starts_with("menu-row").then_some(Role::Item)
+            })
+        })
+        .unwrap();
+    assert!(surface.nodes.len() > 8, "{:?}", surface.nodes.len());
+    let inset = 1. + (6. * 1.4f32).round();
+    surface.spans.push(Span {
+        name: "menu rows".into(),
+        x0: card.x0 + inset,
+        x1: card.x1 - inset,
+        rows: surface.nodes.iter().map(|n| n.rect).collect(),
+    });
+    layout::assert_clean(&surface, "context menu at 140%");
+}
+
 /// `context-menu-island-position.spec.ts` (#1734, #1785): with three tabs
 /// over Floating Islands and the preview island beside the panes, a row's
 /// menu opens at the pointer and paints above the later preview island,

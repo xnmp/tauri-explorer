@@ -659,6 +659,28 @@ fn a_running_job_turns_a_spinner_until_it_finishes(cx: &mut TestAppContext) {
     assert_eq!(side(cx, "jobs-panel"), None, "finished");
 }
 
+/// DLG-8 (`ProgressDialog.svelte` `.job-prompt`; headless WebKit at 100%,
+/// `dlgmenu-notes.md`): in the progress panel the prompt is 12px on 18px
+/// lines, at most two (36px), with 6px before the bar.
+#[gpui_kit::test]
+fn the_panel_clamps_a_long_prompt_to_two_12px_lines(cx: &mut TestAppContext) {
+    let f = setup(cx, true, Bridge::default());
+    let fx = &f.fx;
+    generate(
+        cx,
+        fx,
+        "Make it daytime and add a very long description so that the prompt wraps over \
+         more than two lines in the panel to see the clamp work, then some more words",
+    );
+    let at = |cx: &mut TestAppContext, id: (&'static str, usize)| {
+        fx.with_window(cx, |w, _| w.within("jobs-panel").find(id).bounds())
+    };
+    let prompt = at(cx, ("job-row-detail", 0));
+    let bar = at(cx, ("job-row-progress", 0));
+    assert_eq!(prompt.size.height, gpui_kit::px(36.), "{prompt:?}");
+    assert_eq!(bar.top() - prompt.bottom(), gpui_kit::px(6.), "{bar:?}");
+}
+
 #[gpui_kit::test]
 fn cancelling_a_finished_job_does_nothing(cx: &mut TestAppContext) {
     let f = setup(cx, true, Bridge::default());

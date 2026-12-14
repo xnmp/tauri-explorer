@@ -10,8 +10,9 @@ use crate::model::mutations::Event;
 
 /// How long a job runs before the panel appears (`DIALOG_DELAY_MS`).
 pub const GATE: Duration = Duration::from_millis(1500);
-/// How long a finished job stays listed as "Complete".
-pub const LINGER: Duration = Duration::from_millis(2500);
+/// How long a completed job stays listed as "Complete"
+/// (`COMPLETED_LINGER_MS`); a failed one stays until it is cleared.
+pub const LINGER: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobKind {
@@ -154,7 +155,8 @@ impl Jobs {
         }
     }
 
-    /// The job ended: it reads "Complete" (or its error) for a moment.
+    /// The job ended: it reads "Complete" for a moment, or its error until
+    /// cleared, and a failure shows the panel at once (`failOperation`).
     /// A cancelled job leaves at once.
     pub fn finish(&mut self, id: u64, outcome: Result<(), String>, cancelled: bool, now: Instant) {
         if cancelled {
@@ -169,17 +171,22 @@ impl Jobs {
                     job.status = JobStatus::Complete;
                     job.percent = Some(100.);
                 }
-                Err(e) => job.status = JobStatus::Failed(e),
+                Err(e) => {
+                    job.status = JobStatus::Failed(e);
+                    self.shown = true;
+                }
             }
         }
     }
 
-    /// Drops jobs that finished more than [`LINGER`] ago and settles
+    /// Drops jobs that completed more than [`LINGER`] ago and settles
     /// whether the panel shows. Returns whether anything changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         let before = (self.jobs.len(), self.shown);
-        self.jobs
-            .retain(|j| j.finished.is_none_or(|at| now.duration_since(at) < LINGER));
+        self.jobs.retain(|j| {
+            j.status != JobStatus::Complete
+                || j.finished.is_none_or(|at| now.duration_since(at) < LINGER)
+        });
         if self.jobs.is_empty() {
             self.shown = false;
         } else if self
@@ -276,6 +283,31 @@ mod tests {
         assert_eq!(jobs.visible()[0].status, JobStatus::Complete);
         assert_eq!(jobs.visible()[0].percent, Some(100.));
         jobs.tick(t0 + Duration::from_secs(2) + LINGER);
+        assert!(jobs.visible().is_empty() && jobs.is_empty());
+    }
+
+    /// DLG-8 (`operations.svelte.ts`): a completed job lingers 1500ms; a
+    /// failure shows the panel at once, under the gate too, and stays
+    /// until it is cleared.
+    #[test]
+    fn a_failure_shows_at_once_and_stays_until_cleared() {
+        let t0 = Instant::now();
+        let mut jobs = Jobs::default();
+        let done = jobs.start(JobKind::Copy, "a".into(), t0);
+        let failed = jobs.start(JobKind::Compress, "b".into(), t0);
+        jobs.finish(done, Ok(()), false, t0);
+        jobs.finish(failed, Err("disk full".into()), false, t0);
+        jobs.tick(t0);
+        assert_eq!(jobs.visible().len(), 2, "shown at once, under the gate");
+        jobs.tick(t0 + Duration::from_millis(1499));
+        assert_eq!(jobs.visible().len(), 2);
+        jobs.tick(t0 + Duration::from_millis(1500));
+        let left: Vec<u64> = jobs.visible().iter().map(|j| j.id).collect();
+        assert_eq!(left, [failed], "Complete lingers 1500ms");
+        jobs.tick(t0 + Duration::from_secs(3600));
+        assert_eq!(jobs.visible().len(), 1, "the failure stays");
+        jobs.clear(failed);
+        jobs.tick(t0 + Duration::from_secs(3600));
         assert!(jobs.visible().is_empty() && jobs.is_empty());
     }
 

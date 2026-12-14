@@ -55,11 +55,20 @@ impl ToastKind {
     }
 }
 
+/// A toast's trailing link (`ToastOptions.link`): its text, and the URL a
+/// click opens in the browser.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToastLink {
+    pub url: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
     pub id: u64,
     pub kind: ToastKind,
     pub message: String,
+    pub link: Option<ToastLink>,
 }
 
 impl Toast {
@@ -84,6 +93,16 @@ impl Toasts {
     /// Shows `message`, replacing a toast of the same type; returns its id
     /// for the timer that retires it.
     pub fn show(&mut self, kind: ToastKind, message: impl Into<String>) -> u64 {
+        self.show_linked(kind, message, None)
+    }
+
+    /// [`Self::show`] with a trailing link.
+    pub fn show_linked(
+        &mut self,
+        kind: ToastKind,
+        message: impl Into<String>,
+        link: Option<ToastLink>,
+    ) -> u64 {
         let id = self.next;
         self.next += 1;
         self.items.retain(|t| !t.kind.same_type(kind));
@@ -91,6 +110,7 @@ impl Toasts {
             id,
             kind,
             message: message.into(),
+            link,
         });
         id
     }
@@ -166,6 +186,7 @@ mod tests {
             id: 0,
             kind: ToastKind::Clipboard { cut: false },
             message: "Copied: notes.txt".into(),
+            link: None,
         };
         assert_eq!(t.text(), "Copied: notes.txt \u{2014} Ctrl+V to paste");
         let e = Toast {

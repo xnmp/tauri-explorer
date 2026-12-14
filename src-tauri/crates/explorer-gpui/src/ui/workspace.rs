@@ -4231,6 +4231,7 @@ impl Render for WorkspaceView {
             &tk,
             self.jobs.model.rows(AppState::clock_ms(cx)),
             crate::ui::jobs_panel::on_action(cx.entity().downgrade()),
+            window,
             cx,
         );
         // The navigation bar belongs to the pane column, as in the WebView

@@ -85,14 +85,39 @@ pub fn cancel(id: u64, cx: &mut App) {
     }
 }
 
+/// `.header-btn` (`ProgressDialog.svelte`): borderless, `4px 10px`, 12px
+/// secondary text on a `<button>`'s normal line; hover fills it with
+/// `--subtle-fill-secondary` and turns the text primary.
+fn header_button(id: &'static str, label: &'static str, tk: &Tokens) -> Stateful<Div> {
+    let (hover, primary) = (tk.c(|t| t.hover), tk.c(|t| t.text_primary));
+    div()
+        .id(id)
+        .flex_none()
+        .px(tk.px(10.))
+        .py(tk.px(4.))
+        .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+        .text_size(tk.text_px(12.))
+        .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
+        .line_height(px(
+            crate::domain::dialog::webkit_normal_line(12., tk.scale) * tk.scale
+        ))
+        .text_color(tk.c(|t| t.text_secondary))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover).text_color(primary))
+        .child(label.test_text(label))
+}
+
 /// The panel, bottom right over the file area, while it is shown: file
-/// operations past their gate, and the window's image jobs
-/// (`ProgressDialog.svelte`'s "Background progress" region).
+/// operations past their gate (a failure at once), and the window's image
+/// jobs (`ProgressDialog.svelte`'s "Background progress" region):
+/// `min(360px, 100vw - 32px)` wide, its list scrolling past 340px.
 pub fn render(
     tk: &Tokens,
     image_rows: Vec<crate::model::background_jobs::Row>,
     on: crate::ui::jobs_panel::OnAction,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> Option<AnyElement> {
     let jobs = AppState::get(cx).jobs.visible();
     if jobs.is_empty() && image_rows.is_empty() {
@@ -103,6 +128,7 @@ pub fn render(
         (false, true) => "Image generation",
         _ => "File Operations",
     };
+    let has_images = !image_rows.is_empty();
     let active =
         image_rows.iter().any(|r| r.active) || jobs.iter().any(|j| j.status == JobStatus::Running);
     let settled: Vec<crate::model::background_jobs::JobRef> = image_rows
@@ -110,39 +136,69 @@ pub fn render(
         .filter(|r| !r.active)
         .map(|r| r.job.clone())
         .collect();
-    let close = (!active && !image_rows.is_empty()).then(|| {
+    // `handleClearAll` and `handleClose`: both drop the settled file jobs
+    // and dismiss the settled image jobs.
+    let clear = {
         let on = on.clone();
-        crate::ui::settings::text_button("jobs-progress-close", "Close", tk)
+        move |_: &ClickEvent, w: &mut Window, cx: &mut App| {
+            for job in &settled {
+                on(
+                    crate::ui::jobs_panel::JobAction::Dismiss(job.clone()),
+                    w,
+                    cx,
+                );
+            }
+            cx.global_mut::<AppState>().jobs.dismiss();
+        }
+    };
+    let clear = std::rc::Rc::new(clear);
+    // `.header-btn.close`: a 14px cross in 4px, while nothing runs.
+    let close = (!active).then(|| {
+        let clear = clear.clone();
+        let group = "jobs-progress-close";
+        let (rest, hovered) = (tk.t.text_secondary, tk.t.text_primary);
+        let fill = tk.c(|t| t.hover);
+        div()
+            .id("jobs-progress-close")
             .test_support()
-            .text_size(tk.text_px(11.))
-            .px(tk.px(8.))
-            .py(tk.px(2.))
-            .on_click(move |_, w, cx| {
-                for job in &settled {
-                    on(
-                        crate::ui::jobs_panel::JobAction::Dismiss(job.clone()),
-                        w,
-                        cx,
-                    );
-                }
-                cx.global_mut::<AppState>().jobs.dismiss();
-            })
+            .group(group)
+            .relative()
+            .flex_none()
+            .p(tk.px(4.))
+            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
+            .cursor_pointer()
+            .hover(move |s| s.bg(fill))
+            .on_click(move |e, w, cx| clear(e, w, cx))
+            .children(crate::ui::icons::hover_swap(
+                group,
+                crate::ui::icons::glyph("operation-cross", rest),
+                crate::ui::icons::glyph("operation-cross", hovered),
+                f32::from(tk.px(14.)),
+            ))
     });
     // `.header-btn.cancel-all` (`ProgressDialog.svelte:86-95`): while a
-    // file operation runs, the header stops every running one.
+    // file operation runs, the header stops every running one ("Cancel
+    // files" beside image jobs); otherwise it offers Clear.
     let running: Vec<u64> = jobs
         .iter()
         .filter(|j| j.status == JobStatus::Running)
         .map(|j| j.id)
         .collect();
-    let cancel_all = (!running.is_empty()).then(|| {
-        crate::ui::settings::text_button("jobs-cancel-all", "Cancel All", tk)
+    let action = if running.is_empty() {
+        header_button("jobs-clear", "Clear", tk)
             .test_support()
-            .px(tk.px(10.))
-            .py(tk.px(4.))
+            .on_click(move |e, w, cx| clear(e, w, cx))
+    } else {
+        let label = if has_images {
+            "Cancel files"
+        } else {
+            "Cancel All"
+        };
+        header_button("jobs-cancel-all", label, tk)
+            .test_support()
             .text_color(tk.c(|t| t.status_text.critical))
             .on_click(move |_, _, cx| running.iter().for_each(|id| cancel(*id, cx)))
-    });
+    };
     // File operations first, then image jobs: one `.operation-item` each,
     // 12px by 16px, a divider between, a failed one tinted. GPUI does not
     // clip to the card's corners, so the last row rounds to its inside.
@@ -167,6 +223,11 @@ pub fn render(
             )
             .child(crate::ui::jobs_panel::row(ix, r, false, tk, &on))
     });
+    let scroll = window
+        .use_keyed_state("jobs-panel-scroll", cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
+    let viewport = window.viewport_size();
     let (bottom, rise) = (tk.px(16.), tk.px(crate::ui::motion::PANEL_RISE_BY));
     let panel = div()
         .id("jobs-panel")
@@ -174,7 +235,8 @@ pub fn render(
         .absolute()
         .bottom(bottom)
         .right(tk.px(16.))
-        .w(tk.px(360.))
+        .w(tk.px(360.).min(viewport.width - tk.px(32.)))
+        .max_h(tk.px(400.).min(viewport.height - tk.px(32.)))
         .flex()
         .flex_col()
         .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
@@ -185,6 +247,7 @@ pub fn render(
             div()
                 .id("jobs-panel-header")
                 .test_support()
+                .flex_none()
                 .flex()
                 .items_center()
                 .justify_between()
@@ -195,17 +258,47 @@ pub fn render(
                 .bg(tk.c(|t| t.card_secondary))
                 .rounded_t(inner)
                 .child(
+                    // `.dialog-title`: 13px, 600.
                     div()
                         .id("jobs-panel-heading")
                         .test_support()
+                        .text_size(tk.text_px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(tk.c(|t| t.text_primary))
                         .child(title.test_text(title)),
                 )
-                .children(cancel_all)
-                .children(close),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(tk.px(8.))
+                        .child(action)
+                        .children(close),
+                ),
         )
-        .children(rows);
+        // `.operations-list { overflow-y: auto; max-height: 340px }`.
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .min_h_0()
+                .max_h(tk.px(340.))
+                .child(
+                    div()
+                        .id("jobs-panel-list")
+                        .test_support()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .children(rows),
+                )
+                .child(crate::ui::scrollbar::vertical(
+                    "jobs-panel-vbar",
+                    &scroll,
+                    tk,
+                )),
+        );
     // `slideUp` (AUD-7): it rises 20px into place as it fades in.
     Some(
         crate::ui::motion::enter(

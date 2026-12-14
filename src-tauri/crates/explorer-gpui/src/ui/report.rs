@@ -673,13 +673,13 @@ fn send(
                     if crash_settled {
                         cx.global_mut::<AppState>().attached_crash = None;
                     }
-                    toast_for(
-                        client,
-                        ToastKind::Success,
-                        format!("Report submitted \u{2014} Issue #{}", issue.number),
-                        6000,
-                        cx,
-                    );
+                    let link = crate::domain::toast::ToastLink {
+                        label: format!("Issue #{}", issue.number),
+                        url: issue.url,
+                    };
+                    let message = "Report submitted".to_string();
+                    let success = (ToastKind::Success, message, Some(link));
+                    linked_toast(client, success, 6000, cx);
                 }
                 Err(error) => {
                     cx.global_mut::<AppState>()
@@ -746,9 +746,20 @@ fn fail(
 
 /// A toast in window `client` for `ms` milliseconds.
 fn toast_for(client: u64, kind: ToastKind, message: String, ms: u64, cx: &mut App) {
+    linked_toast(client, (kind, message, None), ms, cx);
+}
+
+/// [`toast_for`] with a trailing link.
+fn linked_toast(
+    client: u64,
+    (kind, message, link): (ToastKind, String, Option<crate::domain::toast::ToastLink>),
+    ms: u64,
+    cx: &mut App,
+) {
     if let Some(ws) = AppState::get(cx).workspaces.get(&client).cloned() {
         ws.update(cx, |ws, cx| {
-            ws.show_toast_for(kind, message, std::time::Duration::from_millis(ms), cx);
+            let wait = std::time::Duration::from_millis(ms);
+            ws.show_linked_toast(kind, message, link, wait, cx);
         })
         .ok();
     }

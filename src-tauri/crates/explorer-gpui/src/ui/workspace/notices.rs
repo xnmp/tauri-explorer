@@ -43,7 +43,20 @@ impl WorkspaceView {
         duration: Duration,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let id = self.toasts.show(kind, message);
+        self.show_linked_toast(kind, message, None, duration, cx)
+    }
+
+    /// [`Self::show_toast_for`] with a trailing link
+    /// (`ToastOverlay.svelte`'s `toast.link`).
+    pub fn show_linked_toast(
+        &mut self,
+        kind: ToastKind,
+        message: String,
+        link: Option<toast::ToastLink>,
+        duration: Duration,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.toasts.show_linked(kind, message, link);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(duration).await;
             this.update(cx, |this, cx| {
@@ -178,7 +191,23 @@ impl WorkspaceView {
                             glyph(t.kind.glyph(), text),
                             f32::from(tk.px(16.)),
                         ))
-                        .child(message.clone().test_text(message));
+                        .child(message.clone().test_text(message))
+                        // `.toast a`: the toast's colour, 600, underlined;
+                        // a click opens it in the browser.
+                        .children(t.link.clone().map(|link| {
+                            let label = link.label.clone();
+                            div()
+                                .id("toast-link")
+                                .test_support()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .underline()
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| {
+                                    let opener = AppState::get(cx).url_opener.clone();
+                                    let _ = opener(&link.url, cx);
+                                })
+                                .child(label.clone().test_text(label))
+                        }));
                     if animate {
                         let rise = tk.px(8.);
                         crate::ui::motion::enter(

@@ -60,7 +60,8 @@ fn css_height(field: Field, rows: usize) -> f32 {
         (Field::GraphPrompt, _) => 12. + normal(14.) + 2.,
         (Field::PluginPrompt, _) => 20. + normal(14.) + 2.,
         (Field::Settings, _) => 32.,
-        (Field::PluginSetting, _) => 12. + normal(13.) + 2.,
+        // `font: inherit` keeps the page's 1.5 line (WPE: 33.5px, FRAC-R3).
+        (Field::PluginSetting, _) => 12. + 13. * 1.5 + 2.,
         (Field::BranchFilter, _) => 8. + normal(14.) + 2.,
         // Inherits the page's `line-height: 1.5` (`font: inherit`).
         (Field::Report, n) => 18. + 13. * 1.5 * n as f32 + 2.,
@@ -492,7 +493,7 @@ fn each_fields_placeholder_takes_its_css_colour(cx: &mut TestAppContext) {
 const LINE_BOXES: &[(Field, f32, Option<f32>)] = &[
     (Field::GraphPrompt, 12., Some(14.)),
     (Field::PluginPrompt, 20., Some(14.)),
-    (Field::PluginSetting, 12., Some(13.)),
+    (Field::PluginSetting, 12., None),
     (Field::BranchFilter, 8., Some(14.)),
     (Field::Report, 18., None),
     (Field::TabRename, 4., Some(12.)),

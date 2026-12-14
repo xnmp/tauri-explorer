@@ -321,3 +321,59 @@ fn the_widgets_paint_the_themes_tokens(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// PX2-N11: the range as WebKit's Adwaita theme paints it, read from
+/// headless WebKit (WPE) at 100% and 140% on `#0d1117` and white pages,
+/// the value a quarter along (`<input type=range>`, `accent-color`): in a
+/// dark `color-scheme` the thumb is #d2d2d2, not white; its 1px ring is
+/// black at 50/255 laid over the page around the disc (#0a0d12 on the dark
+/// page), not over the disc; the unfilled rail is white at 30/255
+/// (#292d32); in light, white, the same ring, black at 40/255. The rail
+/// is 6px thick at both zooms (page zoom does not scale it; the thumb
+/// does). Run 2026-12-14-041742 (settings-slider): the shell's thumb
+/// #ffffff ringed #cbcbcb inside, its rail #33363b.
+#[gpui_kit::test]
+fn the_range_paints_webkits_adwaita_thumb_and_rail(cx: &mut TestAppContext) {
+    use common::paint::composite_at;
+    let fx = open(cx);
+    for (t, thumb_fill, rail) in [
+        (DARK, Rgba(210, 210, 210, 255), Rgba(255, 255, 255, 30)),
+        (LIGHT, Rgba(255, 255, 255, 255), Rgba(0, 0, 0, 40)),
+    ] {
+        for zoom in [100f32, 140.] {
+            use_theme(cx, &fx, t, zoom);
+            let name = format!("{} {zoom}%", if t.dark { "dark" } else { "light" });
+            let (quads, scale) = painted_quads(cx, fx.handle);
+            let rgb = |x: f32, y: f32| {
+                let c = composite_at(&quads, scale, point(x, y));
+                let b = |v: f32| (v * 255.).round() as i32;
+                [b(c.r), b(c.g), b(c.b)]
+            };
+            let near = |got: [i32; 3], want: Rgba| {
+                (got[0] - want.0 as i32).abs() <= 2
+                    && (got[1] - want.1 as i32).abs() <= 2
+                    && (got[2] - want.2 as i32).abs() <= 2
+            };
+            let page = t.background;
+            let r = Rect::of(bounds(cx, &fx, "slider"));
+            let thumb = Rect::of(bounds(cx, &fx, "slider-thumb"));
+            let (cx_, cy) = ((thumb.x0 + thumb.x1) / 2., (thumb.y0 + thumb.y1) / 2.);
+            let got = rgb(cx_, cy);
+            assert!(near(got, thumb_fill), "{name}: thumb {got:?}");
+            let ring = rgb(cx_, thumb.y0 + 0.25);
+            let want = Rgba(0, 0, 0, 50).over(page);
+            assert!(near(ring, want), "{name}: ring {ring:?}, want {want:?}");
+            // The rail right of the thumb, and its thickness down a column.
+            let x = r.x1 - 10.;
+            let want = rail.over(page);
+            let got = rgb(x, (r.y0 + r.y1) / 2.);
+            assert!(near(got, want), "{name}: rail {got:?}, want {want:?}");
+            let step = 0.5;
+            let rows = (0..((r.y1 - r.y0) / step) as usize)
+                .filter(|i| near(rgb(x, r.y0 + step * (*i as f32 + 0.5)), want))
+                .count();
+            let thick = rows as f32 * step;
+            assert!((thick - 6.).abs() <= 0.5, "{name}: rail {thick}px thick");
+        }
+    }
+}

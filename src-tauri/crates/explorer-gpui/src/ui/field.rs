@@ -299,9 +299,11 @@ impl Field {
                 disabled_opacity: 0.5,
                 ..base
             },
-            // `padding: 6px 8px`, 13px, `:focus-visible` 2px outline at 2px
-            // (`PluginSettings.svelte:94-95`).
+            // `padding: 6px 8px`, 13px after `font: inherit`, which keeps
+            // the page's 1.5 line (33.5px tall in WebKit, FRAC-R3),
+            // `:focus-visible` 2px outline at 2px (`PluginSettings.svelte:94-95`).
             Field::PluginSetting => Look {
+                line: 13. * 1.5,
                 focus: Focus::Outline { offset: 2. },
                 ..base
             },

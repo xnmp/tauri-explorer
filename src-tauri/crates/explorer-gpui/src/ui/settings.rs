@@ -46,7 +46,9 @@ pub(crate) fn text_button(
     label: impl Into<SharedString>,
     tk: &Tokens,
 ) -> Stateful<Div> {
-    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
+    // Translucent, as CSS paints them: the card shows through and the
+    // stroke lies over the button's own fill.
+    let hover = tk.c(|t| t.control_fill_secondary);
     let label: SharedString = label.into();
     div()
         .id(id)
@@ -58,8 +60,8 @@ pub(crate) fn text_button(
         .py(tk.px(6.))
         .rounded(tk.px(RADIUS_SM))
         .border_1()
-        .border_color(tk.c(|t| t.control_stroke.over(t.background)))
-        .bg(tk.c(|t| t.control_fill.over(t.background)))
+        .border_color(tk.c(|t| t.control_stroke))
+        .bg(tk.c(|t| t.control_fill))
         .text_size(tk.text_px(13.))
         .letter_spacing(crate::ui::theme::FORM_CONTROL_TRACKING)
         .line_height(tk.px(18.))
@@ -384,6 +386,8 @@ impl SettingsView {
                 open,
                 max_width: None,
                 fit_options: true,
+                width: None,
+                height: None,
             },
             tk,
             window,
@@ -946,7 +950,8 @@ impl SettingsView {
     }
 
     /// `.layout-actions`: "Open folder", and "Reset to Default", disabled
-    /// on Default.
+    /// on Default; each `.layout-action` an 11px caption at normal weight
+    /// on the page's 1.5 line (`font: inherit`).
     fn render_layout_actions(&self, tk: &Tokens, cx: &mut Context<Self>) -> Div {
         let default = crate::domain::layout::DEFAULT_ID;
         let on_default = AppState::get(cx).settings.layout_theme == default;
@@ -954,8 +959,11 @@ impl SettingsView {
             text_button(id, label, tk)
                 .test_support()
                 .px(tk.px(10.))
-                .py(tk.px(4.))
-                .text_size(tk.text_px(12.))
+                .text_size(tk.text_px(11.))
+                .font_weight(FontWeight::NORMAL)
+                // `padding: 4px 10px` round the 16.5px line and the 1px
+                // border, rounded once as one height.
+                .h(tk.px(4. * 2. + 11. * 1.5 + 2.))
         };
         div()
             .flex()
@@ -996,7 +1004,6 @@ impl SettingsView {
             let help = crate::domain::text_connections::HELP;
             vec![
                 div()
-                    .pt(tk.px(4.))
                     .text_size(tk.text_px(14.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(tk.c(|t| t.text_primary))
@@ -1132,8 +1139,10 @@ pub(crate) fn setting_row_with(
 }
 
 /// A switch's (fill, stroke, knob): off, the translucent secondary control
-/// fill and stroke as they composite over the dialog card they sit on, with
-/// a `--text-secondary` knob; on, accent with an on-accent knob.
+/// fill and stroke, left translucent so they composite over whatever card
+/// they sit on as CSS does (the stroke over the fill: `background-clip:
+/// border-box`), with a `--text-secondary` knob; on, accent with an
+/// on-accent knob.
 pub fn toggle_colors(
     on: bool,
     t: &crate::domain::theme::ThemeTokens,
@@ -1145,12 +1154,7 @@ pub fn toggle_colors(
     if on {
         (t.accent, t.accent, t.text_on_accent)
     } else {
-        let card = t.acrylic.over(t.background);
-        (
-            t.control_fill_secondary.over(card),
-            t.control_stroke.over(card),
-            t.text_secondary,
-        )
+        (t.control_fill_secondary, t.control_stroke, t.text_secondary)
     }
 }
 
@@ -1167,6 +1171,11 @@ pub(crate) struct Dropdown {
     /// As wide as the widest option, whichever is chosen (a `<select>`'s
     /// intrinsic width), rather than the chosen one's.
     pub fit_options: bool,
+    /// A fixed border-box width and height (`.settings-form .settings-select
+    /// { height: 32px }`); `None` sizes to the label, and to the 16px line
+    /// and padding.
+    pub width: Option<f32>,
+    pub height: Option<f32>,
 }
 
 /// `.settings-select` (`settings-select.css`): the WebView's `<select>`
@@ -1190,6 +1199,8 @@ pub(crate) fn dropdown<V: 'static>(
         open,
         max_width,
         fit_options,
+        width,
+        height,
     } = d;
     // Every option's label, laid out in no height under the chosen one, so
     // the trigger takes the widest one's width.
@@ -1200,9 +1211,9 @@ pub(crate) fn dropdown<V: 'static>(
                 .map(|(_, label, _)| div().whitespace_nowrap().child(label.clone())),
         )
     });
-    let hover = tk.c(|t| t.control_fill_secondary.over(t.background));
-    // 6px 28px 6px 12px, control chrome, the chevron 8px from the right;
-    // accent border while open (focus).
+    let hover = tk.c(|t| t.control_fill_secondary);
+    // 6px 28px 6px 12px, control chrome (translucent, as `text_button`),
+    // the chevron 8px from the right; accent border while open (focus).
     let on_toggle = toggle.clone();
     let trigger = div()
         .id(trigger_id)
@@ -1211,6 +1222,8 @@ pub(crate) fn dropdown<V: 'static>(
         .flex()
         .items_center()
         .when_some(max_width, |d, w| d.max_w(tk.px(w)))
+        .when_some(width, |d, w| d.w(tk.px(w)))
+        .when_some(height, |d, h| d.h(tk.px(h)))
         .pl(tk.px(12.))
         .pr(tk.px(28.))
         .py(tk.px(6.))
@@ -1219,9 +1232,9 @@ pub(crate) fn dropdown<V: 'static>(
         .border_color(if open {
             tk.c(|t| t.accent)
         } else {
-            tk.c(|t| t.control_stroke.over(t.background))
+            tk.c(|t| t.control_stroke)
         })
-        .bg(tk.c(|t| t.control_fill.over(t.background)))
+        .bg(tk.c(|t| t.control_fill))
         .text_size(tk.text_px(13.))
         .line_height(tk.px(16.))
         // A `<select>`: `letter-spacing: normal` (UA stylesheet).
@@ -1327,24 +1340,36 @@ pub(crate) fn dropdown<V: 'static>(
 /// the track's fill and stroke over `--transition-fast`; the knob's colour
 /// changes at once (only its `transform` transitions).
 pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
+    switch(id, on, (44., 24., 18.), tk)
+}
+
+/// `.settings-switch` (`settings-form.css`): the language-model form's
+/// switch, the same paint as [`toggle`] at 40x22 with a 16px knob.
+pub(crate) fn form_switch(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
+    switch(id, on, (40., 22., 16.), tk)
+}
+
+/// A switch `(width, height, knob)` in design px, its knob 3px in from
+/// the edge (2px inside the 1px border), travelling the rest.
+fn switch(id: SharedString, on: bool, (w, h, k): (f32, f32, f32), tk: &Tokens) -> Stateful<Div> {
     let knob = SharedString::from(format!("{id}-knob"));
     let (off_fill, off_stroke, _) = toggle_colors(false, &tk.t);
     let (on_fill, on_stroke, _) = toggle_colors(true, &tk.t);
     let blend =
         |on: crate::domain::theme::Rgba, off, t: f32| crate::ui::theme::hsla(on.mix(off, t * 100.));
-    let travel = tk.px(20.);
+    let travel = tk.px(w - 6. - k);
     div()
         .id(id)
         .relative()
         .flex_none()
-        .w(tk.px(44.))
-        .h(tk.px(24.))
+        .w(tk.px(w))
+        .h(tk.px(h))
         .flex()
         .items_center()
         .px(tk.px(3.))
         .cursor_pointer()
         .child(crate::ui::motion::transition(
-            div().absolute().inset_0().rounded(tk.px(12.)).border_1(),
+            div().absolute().inset_0().rounded(tk.px(h / 2.)).border_1(),
             "toggle-track",
             on,
             move |track, t| {
@@ -1357,7 +1382,7 @@ pub(crate) fn toggle(id: SharedString, on: bool, tk: &Tokens) -> Stateful<Div> {
             div()
                 .id(knob)
                 .test_support()
-                .size(tk.px(18.))
+                .size(tk.px(k))
                 .rounded_full()
                 .bg(crate::ui::theme::hsla(toggle_colors(on, &tk.t).2)),
             "toggle-knob",
@@ -1538,9 +1563,9 @@ mod toggle_tests {
         for t in [LIGHT, DARK] {
             let card = t.acrylic.over(t.background);
             let (fill, stroke, knob) = toggle_colors(false, &t);
-            assert_eq!(fill.3, 255, "dark {}: composited, opaque", t.dark);
+            let fill = fill.over(card);
             assert!(
-                stroke.contrast(card) > 1.05,
+                stroke.over(fill).contrast(card) > 1.05,
                 "dark {}: a visible outline",
                 t.dark
             );

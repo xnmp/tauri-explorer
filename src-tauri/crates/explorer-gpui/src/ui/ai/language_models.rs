@@ -16,7 +16,7 @@ use crate::domain::text_connections::{self as tc, Draft, Edit, Source, Transport
 use crate::model::ai::{OwnerCheck, Secret, WindowOwner};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field as FieldClass, TextField};
-use crate::ui::settings::{dropdown, text_button, toggle, Dropdown};
+use crate::ui::settings::{dropdown, form_switch, text_button, Dropdown};
 use crate::ui::theme::Tokens;
 
 /// The editor's text fields, bound to the selected profile.
@@ -552,6 +552,8 @@ fn choices(
             open,
             max_width: None,
             fit_options: false,
+            width: None,
+            height: Some(32.),
         },
         tk,
         window,
@@ -613,7 +615,9 @@ fn fieldset(
     fields: Vec<AnyElement>,
     tk: &Tokens,
 ) -> impl IntoElement {
-    let half = tk.px(LEGEND_SIZE * 1.21 / 2.0);
+    // The legend's line box is the page's 1.5 line; the content starts
+    // under it plus the 14px padding, the 1px border inside that.
+    let half = tk.px(LEGEND_SIZE * 1.5 / 2.0);
     let card = tk.c(|t| t.control_fill_tertiary.over(t.background));
     let text = legend.to_uppercase();
     div()
@@ -630,7 +634,7 @@ fn fieldset(
                 .gap(tk.px(14.))
                 .px(tk.px(16.))
                 .pb(tk.px(16.))
-                .pt(half + tk.px(14.))
+                .pt(half + tk.px(13.))
                 .bg(card)
                 .border_1()
                 .border_color(tk.c(|t| t.divider))
@@ -725,7 +729,7 @@ impl Render for LanguageModelsView {
                         .child("Enable language models".test_text("Enable language models")),
                 )
                 .child(
-                    toggle("lm-enabled".into(), enabled, &tk)
+                    form_switch("lm-enabled".into(), enabled, &tk)
                         .test_support()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.edit(|d| d.set_enabled(!enabled), cx)
@@ -862,6 +866,7 @@ impl Render for LanguageModelsView {
             fields.push(field(Field::Model, self));
             if p.transport.is_http() {
                 fields.push(field(Field::Root, self));
+                fields.push(caption(&tc::root_help(p.transport), &tk).into_any_element());
                 let allow = p.allow_http;
                 let allow_id = id.clone();
                 fields.push(
@@ -869,9 +874,17 @@ impl Render for LanguageModelsView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(caption("Allow HTTP for this endpoint", &tk))
+                        // `.settings-switch-row`, 13px in the editor
+                        // (`TextProfileEditor.svelte:45`).
                         .child(
-                            toggle("lm-allow-http".into(), allow, &tk)
+                            div()
+                                .text_size(tk.text_px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(tk.c(|t| t.text_primary))
+                                .child("Allow HTTP for this endpoint"),
+                        )
+                        .child(
+                            form_switch("lm-allow-http".into(), allow, &tk)
                                 .test_support()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let id = allow_id.clone();
@@ -914,6 +927,7 @@ impl Render for LanguageModelsView {
                 }
             } else {
                 fields.push(field(Field::Path, self));
+                fields.push(caption(tc::CLI_HELP, &tk).into_any_element());
             }
             fields.push(field(Field::Timeout, self));
             body.push(
@@ -1024,10 +1038,11 @@ impl Render for LanguageModelsView {
             .id("language-models")
             .test_support()
             .w_full()
-            .pt(tk.px(8.))
+            // `.settings-form { gap: 14px }`, the intro its first item.
+            .pt(tk.px(14.))
             .flex()
             .flex_col()
-            .gap(tk.px(10.))
+            .gap(tk.px(14.))
             .children(body)
     }
 }

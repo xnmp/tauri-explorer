@@ -455,6 +455,21 @@ fn keeps_presence(o: &serde_json::Map<String, Value>) -> bool {
         == Some("secret")
 }
 
+/// `TextProfileEditor.svelte`'s `.settings-help` under the CLI's
+/// executable path.
+pub const CLI_HELP: &str = "Uses the CLI's saved login. API keys are not read from this form.";
+
+/// `TextProfileEditor.svelte`'s `.settings-help` under an HTTP profile's
+/// API root, naming the path its adapter appends.
+pub fn root_help(transport: Transport) -> String {
+    let path = if transport == Transport::Messages {
+        "messages"
+    } else {
+        "chat/completions"
+    };
+    format!("Include the version and any path prefix. The adapter appends {path}. DeepSeek and compatible local endpoints support custom roots and model IDs.")
+}
+
 /// The status line under the key field.
 pub fn credential_status(profile: &Profile) -> String {
     let presence = if profile.has_credential {

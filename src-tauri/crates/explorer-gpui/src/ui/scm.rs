@@ -1548,11 +1548,11 @@ impl ScmPanel {
             .ml_auto()
             .px(tk.px(8.))
             .py(tk.px(2.))
-            // A `<button>`'s `line-height: normal` (~13px at 11px), not the
-            // body's 1.5: the toggle is 19px tall and sets the branch
-            // line's height.
-            .line_height(tk.px(13.))
-            .rounded(tk.px(4.))
+            // A `<button>`'s `line-height: normal` (WebKit's 11 + 3 at
+            // 11px), not the body's 1.5: the toggle is 20px tall and sets
+            // the branch line's height; `--radius-sm` corners.
+            .line_height(tk.px(crate::domain::dialog::webkit_normal_line(11., tk.scale)))
+            .rounded(tk.px(crate::ui::modal::RADIUS_SM))
             .border_1()
             .font_weight(FontWeight::NORMAL)
             .map(|d| {
@@ -1594,7 +1594,10 @@ impl ScmPanel {
         let tick = keyed::press(cx, move |this, w, cx| this.set_amend(!amend, w, cx));
         let amend_box = div()
             .id("scm-amend-box")
-            .size(tk.px(13.))
+            .test_support()
+            // WebKit's 12px checkbox, its UA margin taken by `* { margin:
+            // 0 }` (`+page.svelte`).
+            .size(tk.px(12.))
             .flex()
             .items_center()
             .justify_center()

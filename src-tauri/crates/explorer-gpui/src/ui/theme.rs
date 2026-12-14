@@ -346,7 +346,9 @@ pub fn apply(t: ThemeTokens, id: &str, zoom: f32, cx: &mut App) {
         // `.preview-markdown a`: `var(--accent-text, var(--accent))`.
         theme.colors.link = c(t.status_text.accent);
         theme.colors.link_hover = c(t.status_text.accent);
-        theme.colors.selection = c(t.accent).opacity(0.25);
+        // `::selection { background: color-mix(in srgb, var(--accent) 30%,
+        // transparent) }` (`+page.svelte`, PX5-N4).
+        theme.colors.selection = c(t.accent).opacity(0.3);
         theme.colors.border = c(t.divider.over(t.background));
         theme.colors.input = c(t.control_stroke.over(t.background)).opacity(1.0);
         theme.colors.list_hover = c(t.hover.over(t.background));

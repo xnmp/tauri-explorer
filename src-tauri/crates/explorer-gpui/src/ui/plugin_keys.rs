@@ -9,6 +9,7 @@
 
 use gpui_kit::base::TestTextExt as _;
 use gpui_kit::component::input::InputState;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::model::ai::Secret;
@@ -16,7 +17,7 @@ use crate::model::image_jobs::KeyedPlugin;
 use crate::ui::app_state::AppState;
 use crate::ui::field::{Field, TextField};
 use crate::ui::plugins_dialog::row;
-use crate::ui::settings::{text_button, toggle};
+use crate::ui::settings::{dropdown, section_title, text_button, toggle, Dropdown};
 use crate::ui::theme::Tokens;
 
 /// The key rows, in the WebView's section order: plugin, section title,
@@ -44,7 +45,7 @@ pub const KEY_ROWS: [(KeyedPlugin, &str, &str, &str); 4] = [
         KeyedPlugin::Upscale,
         "AI / Upscale",
         "fal.ai API Key",
-        "Required for SeedVR2 upscaling (right-click images).",
+        "Required for SeedVR2 upscaling (right-click images). Falls back to the FAL_KEY environment variable.",
     ),
 ];
 
@@ -84,6 +85,8 @@ pub struct PluginKeysView {
     error: Option<String>,
     /// The Plugins dialog's filter.
     query: String,
+    /// Whether AI Rename's "Number of suggestions" list is open.
+    count_open: bool,
     /// AI Rename's rows read the store and the plugin's switch.
     _store: Subscription,
 }
@@ -111,6 +114,7 @@ impl PluginKeysView {
             rows,
             error: None,
             query: String::new(),
+            count_open: false,
             _store: store,
         };
         view.read_keys(cx);
@@ -190,14 +194,17 @@ impl PluginKeysView {
     }
 }
 
-/// AI Rename's "Number of suggestions" (a stepper where the WebView has a
-/// `select`, 1 to 5) and "Inline rename autocomplete" rows, while the
-/// plugin is on (the WebView registers its section on activation).
+/// AI Rename's "Number of suggestions" (a `select` of 1 to 5, `.theme-
+/// select`: 220px, WebKit's 40px menulist) and "Inline rename
+/// autocomplete" rows, while the plugin is on (the WebView registers its
+/// section on activation).
 fn rename_rows(
     shows: impl Fn(&str, &str) -> bool,
+    open: bool,
     tk: &Tokens,
+    window: &Window,
     cx: &mut Context<PluginKeysView>,
-) -> Vec<AnyElement> {
+) -> Vec<Stateful<Div>> {
     let state = AppState::get(cx);
     let count = state
         .store
@@ -209,6 +216,35 @@ fn rename_rows(
     let (inline_label, inline_help) = rename_inline();
     let mut out = Vec::new();
     if shows(count_label, count_help) {
+        let select = dropdown(
+            Dropdown {
+                trigger: "ai-rename-count-value".into(),
+                list: "ai-rename-count-options".into(),
+                options: (1..=5u8)
+                    .map(|n| {
+                        let id = ("ai-rename-count-option", n as usize - 1).into();
+                        (id, n.to_string(), n == count)
+                    })
+                    .collect(),
+                label: count.to_string(),
+                open,
+                max_width: None,
+                fit_options: false,
+                width: Some(220.),
+                height: Some(40.),
+            },
+            tk,
+            window,
+            cx,
+            |this: &mut PluginKeysView, cx| {
+                this.count_open = !this.count_open;
+                cx.notify();
+            },
+            |this: &mut PluginKeysView, ix, _, cx| {
+                this.count_open = false;
+                AppState::update_store(cx, |s| s.ai_rename_count = Some(ix as u8 + 1));
+            },
+        );
         out.push(
             row(
                 "ai-rename-count".into(),
@@ -216,40 +252,7 @@ fn rename_rows(
                 count_help.into(),
                 tk,
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(tk.px(6.))
-                    .child(
-                        text_button("ai-rename-count-less", "\u{2212}", tk)
-                            .test_support()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                AppState::update_store(cx, |s| {
-                                    s.ai_rename_count = Some(count.saturating_sub(1).max(1))
-                                });
-                            })),
-                    )
-                    .child(
-                        div()
-                            .id("ai-rename-count-value")
-                            .test_support()
-                            .w(tk.px(20.))
-                            .flex()
-                            .justify_center()
-                            .child(count.to_string().test_text(count.to_string())),
-                    )
-                    .child(
-                        text_button("ai-rename-count-more", "+", tk)
-                            .test_support()
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                AppState::update_store(cx, |s| {
-                                    s.ai_rename_count = Some((count + 1).min(5))
-                                });
-                            })),
-                    ),
-            )
-            .into_any_element(),
+            .child(select),
         );
     }
     if shows(inline_label, inline_help) {
@@ -268,18 +271,17 @@ fn rename_rows(
                             s.ai_rename_inline = inline.then_some(false)
                         });
                     })),
-            )
-            .into_any_element(),
+            ),
         );
     }
     out
 }
 
 impl Render for PluginKeysView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tk = Tokens::get(cx);
         let query = self.query.clone();
-        let mut sections: Vec<AnyElement> = Vec::new();
+        let mut sections: Vec<Stateful<Div>> = Vec::new();
         for r in &self.rows {
             let id = r.kind.id();
             let kind = r.kind;
@@ -300,125 +302,114 @@ impl Render for PluginKeysView {
             let shows = |label: &str, help: &str| {
                 crate::domain::settings::matches_query(&query, &[title, label, help])
             };
-            let key_shown = shows(r.label, r.description);
-            let more = if kind == KeyedPlugin::AiRename {
-                rename_rows(shows, &tk, cx)
-            } else {
-                Vec::new()
-            };
-            if !key_shown && more.is_empty() {
-                continue;
-            }
             let state = match r.stored {
                 Some(true) => "Stored",
                 Some(false) => "Not set",
                 None => "",
             };
-            let key = key_shown.then(|| {
-                div()
-                    .id(SharedString::from(format!("plugin-key-{id}")))
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(tk.px(4.))
-                    .px(tk.px(12.))
-                    .pt(tk.px(4.))
-                    .pb(tk.px(8.))
-                    .child(
-                        div()
-                            .text_size(tk.text_px(13.))
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(r.label.test_text(r.label)),
-                    )
-                    .child(
-                        div()
-                            .text_size(tk.text_px(12.))
-                            .text_color(tk.c(|t| t.text_tertiary))
-                            .child(r.description.test_text(r.description)),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(tk.px(8.))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("plugin-key-field-{id}")))
-                                    .flex_1()
-                                    .min_w_0()
-                                    .max_w(tk.px(280.))
-                                    .child(
-                                        TextField::new(
-                                            SharedString::from(format!("plugin-key-input-{id}")),
-                                            Field::PluginSetting,
-                                            &r.input,
-                                        )
-                                        .w_full(),
+            // `.setting-row`: label and help, then the key's `.text-input`
+            // (220px, `padding: 6px 8px`) and the shell's
+            // write-only Save / Clear and stored state.
+            let key = shows(r.label, r.description).then(|| {
+                row(
+                    SharedString::from(format!("plugin-key-{id}")),
+                    r.label.into(),
+                    r.description.into(),
+                    &tk,
+                )
+                .child(
+                    // `.text-input`'s `max-width: 50%` of the row: on a
+                    // narrow window the field takes the half and its
+                    // buttons wrap under it, leaving the help its half.
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_end()
+                        .min_w_0()
+                        .max_w(relative(0.5))
+                        .items_center()
+                        .gap(tk.px(8.))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("plugin-key-field-{id}")))
+                                .w(tk.px(220.))
+                                .min_w_0()
+                                .child(
+                                    TextField::new(
+                                        SharedString::from(format!("plugin-key-input-{id}")),
+                                        Field::PluginSetting,
+                                        &r.input,
                                     )
-                                    .test_support(),
-                            )
-                            .child(
-                                text_button(
-                                    SharedString::from(format!("plugin-key-save-{id}")),
-                                    "Save",
-                                    &tk,
+                                    .w_full(),
                                 )
-                                .on_click(cx.listener(move |this, _, w, cx| this.save(kind, w, cx)))
                                 .test_support(),
+                        )
+                        .child(
+                            text_button(
+                                SharedString::from(format!("plugin-key-save-{id}")),
+                                "Save",
+                                &tk,
                             )
-                            .children((r.stored == Some(true)).then(|| {
-                                text_button(
-                                    SharedString::from(format!("plugin-key-clear-{id}")),
-                                    "Clear",
-                                    &tk,
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| this.clear(kind, cx)))
-                                .test_support()
-                            }))
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("plugin-key-state-{id}")))
-                                    .flex_none()
-                                    .text_size(tk.text_px(12.))
-                                    .text_color(tk.c(|t| t.text_secondary))
-                                    .child(state.test_text(state))
-                                    .test_support(),
-                            ),
-                    )
-                    .test_support()
+                            .on_click(cx.listener(move |this, _, w, cx| this.save(kind, w, cx)))
+                            .test_support(),
+                        )
+                        .children((r.stored == Some(true)).then(|| {
+                            text_button(
+                                SharedString::from(format!("plugin-key-clear-{id}")),
+                                "Clear",
+                                &tk,
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| this.clear(kind, cx)))
+                            .test_support()
+                        }))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("plugin-key-state-{id}")))
+                                .flex_none()
+                                .text_size(tk.text_px(12.))
+                                .text_color(tk.c(|t| t.text_secondary))
+                                .child(state.test_text(state))
+                                .test_support(),
+                        ),
+                )
             });
+            // AI Rename's section continues under its key (`PX3-N2`).
+            let more = if kind == KeyedPlugin::AiRename {
+                rename_rows(shows, self.count_open, &tk, window, cx)
+            } else {
+                Vec::new()
+            };
+            let mut rows: Vec<Stateful<Div>> = key.into_iter().chain(more).collect();
+            let Some(last) = rows.pop() else {
+                continue;
+            };
+            // `.setting-row:last-child { border-bottom: none }`.
+            rows.push(last.border_b_0());
             sections.push(
                 div()
                     .id(SharedString::from(format!("plugin-section-{id}")))
                     .w_full()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
-                            .px(tk.px(12.))
-                            .pt(tk.px(8.))
-                            .text_size(tk.text_px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(tk.c(|t| t.text_primary))
-                            .child(title.test_text(title)),
-                    )
-                    .children(key)
-                    // AI Rename's section continues under its key (`PX3-N2`).
-                    .children(more)
-                    .test_support()
-                    .into_any_element(),
+                    .child(section_title(title, &tk))
+                    .children(rows.into_iter().map(|r| r.test_support())),
             );
         }
+        // `.settings-section { margin-bottom: 24px }`, none after the last.
+        let n = sections.len();
         div()
             .id("plugin-keys")
             .w_full()
             .flex()
             .flex_col()
-            .children(sections)
+            .children(
+                sections
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, s)| s.when(i + 1 < n, |s| s.mb(tk.px(24.))).test_support()),
+            )
             .children(self.error.clone().map(|e| {
                 div()
-                    .px(tk.px(12.))
                     .text_size(tk.text_px(12.))
                     .text_color(tk.c(|t| t.critical))
                     .child(e.clone().test_text(e))

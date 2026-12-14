@@ -6561,10 +6561,12 @@ fn a_tooltips_label_casts_gtks_black_shadow_one_pixel_down(cx: &mut TestAppConte
     );
 }
 
-/// PIX-2(o): GTK centres its tooltip under the cursor's box (the WebView's
-/// tooltip-hover capture: centred under the pointer over Up, where the
-/// shell's started at the pointer), 16px under the pointer, and keeps it
-/// in the window at its edge.
+/// PIX-2(o), PIX-4(o): GTK hangs its tooltip under the cursor image (the
+/// WebView's tooltip-hover capture, the same in two runs: with the pointer
+/// at (295, 21) over Up, the box is x235-370, y42-86): its centre 8px right
+/// of the pointer, its top 21px under it, 136x45 round the 11pt label
+/// (13px inside the 1px border, Pango's 17px line); kept in the window at
+/// its edge.
 #[gpui_kit::test]
 fn a_tooltip_hangs_centred_under_the_pointer_inside_the_window(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -6580,12 +6582,19 @@ fn a_tooltip_hangs_centred_under_the_pointer_inside_the_window(cx: &mut TestAppC
     let at = up.center();
     let tip = show_at(cx, at);
     assert!(
-        (f32::from(tip.center().x) - f32::from(at.x)).abs() <= 1.,
-        "centred on the pointer {at:?}: {tip:?}"
+        (f32::from(tip.center().x) - f32::from(at.x) - 8.).abs() <= 1.,
+        "centred 8px right of the pointer {at:?}: {tip:?}"
     );
     assert!(
-        (f32::from(tip.top()) - f32::from(at.y) - 16.).abs() <= 1.,
-        "16px under the pointer {at:?}: {tip:?}"
+        (f32::from(tip.top()) - f32::from(at.y) - 21.).abs() <= 1.,
+        "21px under the pointer {at:?}: {tip:?}"
+    );
+    let label = found(cx, &fx, "tooltip-label").expect("the label");
+    assert!(
+        (f32::from(tip.size.height) - 45.).abs() <= 0.5
+            && (f32::from(label.left() - tip.left()) - 14.).abs() <= 0.5
+            && (f32::from(tip.right() - label.right()) - 14.).abs() <= 0.5,
+        "14px a side round a 17px line: {tip:?} / {label:?}"
     );
     // At the window's left edge the bubble stays inside it.
     let row = find_bounds(cx, &fx, "side-Bookmarks-0");

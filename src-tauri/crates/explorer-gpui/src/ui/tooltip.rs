@@ -9,16 +9,18 @@
 //!   1px solid rgba(255, 255, 255, 0.1) }`, `tooltip { border-radius: 5px }`
 //!   (dark and light Adwaita alike);
 //! - `tooltip * { padding: 4px; color: white }` on the window's box and
-//!   label, inside the template's 6px box margins: 14px from the border to
-//!   the text on every side;
+//!   label, inside the template's 6px box margins: 14px from the window's
+//!   edge to the text on every side, its 1px border included (the capture
+//!   measures 13px inside the border, PIX-4(o));
 //! - the label wraps at `max-width-chars` 70, in the GTK font (11pt, about
 //!   14.7px, on the default and the measured setup);
 //! - GTK's hover timeout, 500ms (`gtk-tooltip-timeout`'s default), which is
 //!   GPUI's own tooltip delay; a press or the pointer leaving hides it
 //!   (GPUI's tooltip machinery, as GTK).
 //!
-//! GTK places it centred under the cursor's box (PIX-2(o)): its top
-//! [`Look::below`] under the pointer, or above the box when it does not fit
+//! GTK places it centred under the cursor's image (PIX-2(o), PIX-4(o)):
+//! its top [`Look::below`] under the pointer and its centre
+//! [`Look::right`] right of it, or above the box when it does not fit
 //! below, and inside the window (GTK's popup can leave it).
 //!
 //! KIT-B-R2: the label's `text-shadow: 0 1px black` is a black copy of it
@@ -71,17 +73,25 @@ pub struct Look {
     pub stroke: Rgba,
     pub text: Rgba,
     pub radius: f32,
-    /// Border to text, every side: the 6px box margin, the box's and the
-    /// label's 4px padding.
+    /// Border to text, every side: 13px, so the box is 14px a side round
+    /// the label (the WebView's tooltip-hover capture: 136x45 round a
+    /// 106x15 ink box whose side bearings are 1px each; PIX-4(o)).
     pub padding: f32,
     /// 11pt.
     pub font: f32,
+    /// Pango's line for it (the capture's 45px box less 28: 17px, where
+    /// the normal line rounds to 18).
+    pub line: f32,
     /// `max-width-chars: 70` at Pango's approximate character width
     /// (about half an em).
     pub max_width: f32,
-    /// How far under the pointer the tooltip's top sits: GTK anchors it
-    /// below the cursor's box (half a 24px cursor) plus its 4px gap.
+    /// How far under the pointer the tooltip's top sits, and how far right
+    /// of it its centre: GTK hangs it under the cursor image, a 24px arrow
+    /// whose hotspot is 4px in from its top left (the capture, the same in
+    /// runs 2026-12-13-143452 and 2026-12-14-125409: top 21px under the
+    /// pointer, centre 8px right of it; PIX-4(o)).
     pub below: f32,
+    pub right: f32,
 }
 
 pub const LOOK: Look = Look {
@@ -89,10 +99,12 @@ pub const LOOK: Look = Look {
     stroke: Rgba(255, 255, 255, 26),
     text: Rgba(255, 255, 255, 255),
     radius: 5.,
-    padding: 14.,
+    padding: 13.,
     font: 11. * 96. / 72.,
+    line: 17.,
     max_width: 70. * (11. * 96. / 72.) * 0.5,
-    below: 16.,
+    below: 21.,
+    right: 8.,
 };
 
 /// Attaches GTK's tooltip to an element (every tooltip in the shell goes
@@ -377,7 +389,7 @@ impl Render for Tooltip {
         // The cursor's box, `below` round the pointer: the tooltip hangs
         // centred under it, or sits over it when there is no room below.
         let cursor = Bounds::new(
-            point(self.at.x, self.at.y - px(l.below)),
+            point(self.at.x + px(l.right), self.at.y - px(l.below)),
             size(px(0.), px(2. * l.below)),
         );
         anchored()
@@ -397,7 +409,7 @@ impl Render for Tooltip {
                     .text_size(px(l.font))
                     // GTK's own tooltip, not page text: no tracking.
                     .letter_spacing(px(0.))
-                    .line_height(relative(crate::ui::field::NORMAL_LINE))
+                    .line_height(px(l.line))
                     .font_weight(FontWeight::NORMAL)
                     .font_family(gtk_family(cx))
                     .child(
@@ -416,6 +428,7 @@ impl Render for Tooltip {
                             .child(
                                 div()
                                     .id("tooltip-label")
+                                    .test_support()
                                     .relative()
                                     .text_color(hsla(l.text))
                                     .child(text.clone().test_text(text)),

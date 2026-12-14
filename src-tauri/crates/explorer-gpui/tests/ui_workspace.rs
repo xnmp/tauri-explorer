@@ -4524,6 +4524,41 @@ fn every_scroller_carries_the_thin_scrollbar(cx: &mut TestAppContext) {
     }
 }
 
+/// PS-23 (`FilesSidebarView.svelte` `.sidebar-view { overflow-y: auto }`):
+/// a sidebar taller than its window draws the thin bar at its right edge
+/// and its rows stop short of the 8px gutter; a tall window has neither.
+#[gpui_kit::test]
+fn an_overflowing_sidebar_carries_the_thin_bar_in_its_gutter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    let shot = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            let strip = w
+                .within("sidebar-vbar")
+                .try_find("scrollbar-strip")
+                .map(|e| e.bounds());
+            let side = w.find("sidebar").bounds();
+            let row = w.find("side-Bookmarks-0").bounds();
+            (strip, side, row)
+        })
+    };
+    let (strip, side, tall) = shot(cx);
+    assert_eq!(strip, None, "the sections fit");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(1100.), px(240.)));
+    settle(cx, &fx);
+    let (strip, _, short) = shot(cx);
+    let strip = strip.expect("the bar's strip shows");
+    assert_eq!(strip.right(), side.right(), "{strip:?} {side:?}");
+    assert_eq!(strip.size.width, px(8.));
+    assert!(short.right() <= strip.left(), "{short:?} {strip:?}");
+    assert_eq!(
+        short.right(),
+        tall.right() - px(8.),
+        "the gutter narrows the rows"
+    );
+}
+
 /// `.commands-container { max-height: 400px }`: the palette's list, its
 /// 8px padding included, never grows past 400px.
 #[gpui_kit::test]

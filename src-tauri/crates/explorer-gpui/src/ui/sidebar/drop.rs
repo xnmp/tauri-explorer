@@ -97,7 +97,9 @@ impl Seen {
         move |b, _, _| cell.set(Some(b))
     }
 
-    /// Records the row at `place` in the section: its kind and folder.
+    /// Records the row at `place` in the section: its kind and folder. The
+    /// last prepaint wins: the sidebar may lay a build out and discard it
+    /// for its gutter (`scrollbar::auto_gutter`).
     pub(super) fn record_row(
         &self,
         kind: RowDrag,
@@ -106,7 +108,9 @@ impl Seen {
     ) -> impl FnOnce(Bounds<Pixels>, &mut Window, &mut App) {
         let rows = self.rows.clone();
         move |bounds, _, _| {
-            rows.borrow_mut().push(SeenRow {
+            let mut rows = rows.borrow_mut();
+            rows.retain(|r| r.place != place);
+            rows.push(SeenRow {
                 bounds,
                 kind,
                 place,

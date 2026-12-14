@@ -270,6 +270,17 @@ pub fn sized_frame(
             m.min_w = 0.;
         }
     }
+    // `.modal-card .btn.primary:active`, `.btn.danger:active`: `transform:
+    // scale(0.98)`. A GPUI box has no transform, so while pressed the
+    // frame's own paint goes clear and a face over its padding box, 1px in
+    // from the border box, takes the pressed fill: scale(0.98) of a 100px
+    // button to the pixel and within 0.7px on any dialog button. The label
+    // keeps its size, 0.3px off, so the button's width never moves its
+    // neighbours (DLG-10).
+    let press = (family == Family::Modal && matches!(kind, Kind::Primary | Kind::Danger))
+        .then_some(p.active)
+        .flatten();
+    let clear = hsla(Rgba::with_alpha(0, 0.));
     div()
         .id(id)
         .relative()
@@ -295,9 +306,32 @@ pub fn sized_frame(
         .cursor_pointer()
         .when_some(p.hover, |d, h| d.hover(move |s| s.bg(h)))
         .when_some(p.hover_opacity, |d, o| d.hover(move |s| s.opacity(o)))
-        .when_some(p.active, |d, a| d.active(move |s| s.bg(a)))
+        .when_some(p.active, |d, a| match press {
+            Some(_) => d.active(move |s| s.bg(clear).border_color(clear)),
+            None => d.active(move |s| s.bg(a)),
+        })
+        .when_some(press, |d, a| {
+            let (radius, stroke) = (tk.px(m.radius * 0.98), p.stroke);
+            d.group(PRESS).child(
+                div()
+                    .id("button-press-face")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(clear)
+                    .group_active(PRESS, move |s| s.bg(a).border_color(stroke))
+                    // A group's active style is read on the element's own
+                    // hitbox, which only a listener gives it.
+                    .on_mouse_down(MouseButton::Left, |_, _, _| {}),
+            )
+        })
         .when(size == Size::Crop, |d| d.h(tk.px(32.)))
 }
+
+/// The group a pressed button's face follows.
+const PRESS: &str = "button-press";
 
 /// A `<button>` whose stylesheet declares `:disabled { opacity: <o>;
 /// cursor: not-allowed }` (`modal.css` `.btn`, `.settings-button`,
@@ -345,7 +379,8 @@ pub trait Unavailable: Styled + Sized {
             self = self.border_color(fade(c));
         }
         self.interactivity().clear_pointer_styles();
-        self.cursor_not_allowed()
+        // Nor does its press face (`:active:not(:disabled)`).
+        self.group("").cursor_not_allowed()
     }
 }
 

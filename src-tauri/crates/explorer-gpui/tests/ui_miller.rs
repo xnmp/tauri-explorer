@@ -343,6 +343,51 @@ fn a_miller_column_header_is_28_5px_tall_so_entries_start_where_the_webviews_do(
 
 /// Hidden folders show with hidden files on (A:053), using the file list's
 /// rule, and turn off again with it.
+/// PS-23 (`MillerColumns.svelte` `.col-entries { overflow-y: auto; padding:
+/// 0 4px 4px }`): a column whose entries overflow draws the thin bar over
+/// its right edge, its entries ending 4px short of the 8px gutter; a
+/// column that fits has no bar and its entries end 4px from its edge.
+#[gpui_kit::test]
+fn an_overflowing_column_carries_the_thin_bar_in_its_gutter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for i in 0..40 {
+        fs::create_dir(fx.root.join(format!("a/many{i:02}"))).unwrap();
+    }
+    fx.watcher.changed(&fx.root.join("a"));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    settle(cx, &fx);
+    let pane = pane_id(cx, &fx);
+    run(cx, &fx, CommandId::ToggleMillerColumns);
+    let strip = |cx: &mut TestAppContext, i: usize| {
+        with_window(cx, &fx, |w, _| {
+            w.try_find(id(format!("miller-vbar-{pane}-{i}")))
+                .and_then(|_| {
+                    w.within(id(format!("miller-vbar-{pane}-{i}")))
+                        .try_find("scrollbar-strip")
+                })
+                .map(|e| e.bounds())
+        })
+    };
+    let c0 = column(cx, &fx, pane, 0).unwrap();
+    let bar = strip(cx, 0).expect("column a overflows: its bar shows");
+    assert_eq!(
+        bar.right(),
+        c0.right() - px(1.),
+        "inside the divider: {bar:?}"
+    );
+    let b = find(cx, &fx, entry_id(&fx.root.join("a/b"))).unwrap();
+    assert_eq!(b.right(), bar.left() - px(4.), "{b:?} {bar:?}");
+    assert_eq!(strip(cx, 1), None, "column b fits");
+    let c1 = column(cx, &fx, pane, 1).unwrap();
+    let c = find(cx, &fx, entry_id(&fx.root.join("a/b/c"))).unwrap();
+    assert_eq!(c.right(), c1.right() - px(4.));
+    with_window(cx, &fx, |w, cx| {
+        let pane = fx.ws.read(cx).active_pane().read(cx);
+        common::layout::assert_clean(&common::layout::pane_surface(w, pane, cx), "Miller");
+    });
+}
+
 #[gpui_kit::test]
 fn hidden_folders_follow_the_hidden_setting(cx: &mut TestAppContext) {
     let fx = fixture(cx);

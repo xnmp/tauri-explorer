@@ -356,13 +356,247 @@ pub fn render(
         .read(cx)
         .clone();
     let feedback = seen.feedback(window, cx);
+    let scroll = window
+        .use_keyed_state("sidebar-scroll", cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
+    // `.sidebar-view { overflow-y: auto }`: laid out with the 8px gutter
+    // once its sections overflow (`scrollbar::auto_gutter`).
+    let gutter = tk.px(tk.t.scrollbar().gutter);
+    let build = |guttered: bool, window: &mut Window, cx: &mut Context<WorkspaceView>| {
+        div()
+            .id("sidebar")
+            .test_support()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .when(guttered, |d| d.pr(gutter))
+            .children(
+                sections
+                    .clone()
+                    .into_iter()
+                    .enumerate()
+                    .map(|(si, section)| {
+                        let title = section.title;
+                        let expanded = !ws.sidebar_collapsed.contains(title);
+                        let bookmarks = title == "Bookmarks";
+                        let hint = feedback.hint.filter(|_| bookmarks);
+                        // `.nav-section` (4px padding), preceded by a 1px divider
+                        // inset 6px/12px from the previous section.
+                        div()
+                            .flex()
+                            .flex_col()
+                            .when(si > 0, |d| {
+                                d.child(
+                                    div()
+                                        .h(px(1.))
+                                        .mx(tk.px(12.))
+                                        .my(tk.px(6.))
+                                        .bg(tk.c(|t| t.divider)),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("side-section-{title}")))
+                                    .test_support()
+                                    .relative()
+                                    .p(tk.px(4.))
+                                    .flex()
+                                    .flex_col()
+                                    // `.quick-access.drag-over`: 10% accent inside a 2px
+                                    // dashed accent outline inset 2px, under the rows.
+                                    .when_some(hint, |d, _| {
+                                        d.child(
+                                            div()
+                                                .id("bookmarks-drop-outline")
+                                                .test_support()
+                                                .absolute()
+                                                .inset_0()
+                                                .rounded(tk.px(6.))
+                                                .bg(tk.c(|t| t.accent.mix_transparent(10.0)))
+                                                .border(tk.px(2.))
+                                                .border_dashed()
+                                                .border_color(tk.c(|t| t.accent)),
+                                        )
+                                    })
+                                    // `.section-header`: 11px semibold uppercase
+                                    // tertiary with a chevron that turns when open.
+                                    .child({
+                                        let header = div()
+                                            .id(SharedString::from(format!("side-header-{title}")))
+                                            .test_support()
+                                            .relative()
+                                            .flex()
+                                            .items_center()
+                                            .gap(tk.px(6.))
+                                            .px(tk.px(style.section_pad_x))
+                                            .pt(tk.px(style.section_pad_top))
+                                            .pb(tk.px(style.section_pad_bottom))
+                                            .rounded(tk.px(style.section_radius))
+                                            .text_size(tk.text_px(style.section_font_size))
+                                            // `.section-header { letter-spacing:
+                                            // var(--letter-spacing-wide) }`.
+                                            .letter_spacing(tk.tracking(
+                                                crate::ui::theme::WIDE_TRACKING_EM,
+                                                style.section_font_size,
+                                            ))
+                                            .when_some(mono.clone(), |d, f| d.font_family(f))
+                                            // A `<button>`: UA `line-height: normal`
+                                            // (PIX-3(k); Inter's, also under the
+                                            // ledger's mono).
+                                            .line_height(px(webkit_normal_line(
+                                                style.section_font_size,
+                                                tk.scale,
+                                            ) * tk.scale))
+                                            .font_weight(if style.section_bold {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(tertiary)
+                                            .cursor_pointer()
+                                            .hover(move |s| s.bg(hover))
+                                            .child(crate::ui::motion::chevron(
+                                                "side-chevron",
+                                                expanded,
+                                                tk.px(12.),
+                                                1.25,
+                                                tertiary,
+                                            ))
+                                            .child({
+                                                let upper = title.to_uppercase();
+                                                upper.clone().test_text(upper)
+                                            })
+                                            .children(hint.map(|hint| drop_hint(hint, tk)));
+                                        let ws = cx.entity().downgrade();
+                                        let fold: keyed::Press = std::rc::Rc::new(move |_, cx| {
+                                            ws.update(cx, |this, cx| {
+                                                if !this.sidebar_collapsed.remove(title) {
+                                                    this.sidebar_collapsed.insert(title);
+                                                }
+                                                cx.notify();
+                                            })
+                                            .ok();
+                                        });
+                                        // `<button class="section-header">`.
+                                        let header = keyed::control(
+                                            header,
+                                            keyed::Stop {
+                                                id: SharedString::from(format!(
+                                                    "side-header-{title}"
+                                                )),
+                                                radius: tk.px(style.section_radius),
+                                                keys: keyed::Keys::Button,
+                                                click: true,
+                                            },
+                                            fold,
+                                            tk,
+                                            window,
+                                            cx,
+                                        );
+                                        if title == "Bookmarks" {
+                                            // Without this, hiding a system folder would
+                                            // be irreversible.
+                                            header
+                                                .on_mouse_down(
+                                                    MouseButton::Right,
+                                                    on_menu_press(
+                                                        &menu_host,
+                                                        MenuStyle::Section,
+                                                        move || bookmarks_menu(any_hidden),
+                                                    ),
+                                                )
+                                                .into_any_element()
+                                        } else if title == "Recent" {
+                                            // "Recent items to show" (`RecentCountMenu`).
+                                            header
+                                                .on_mouse_down(
+                                                    MouseButton::Right,
+                                                    on_menu_press(
+                                                        &menu_host,
+                                                        MenuStyle::Section,
+                                                        move || recent_menu(recent_count),
+                                                    ),
+                                                )
+                                                .into_any_element()
+                                        } else {
+                                            header.into_any_element()
+                                        }
+                                    })
+                                    .when(expanded, |d| {
+                                        d.child(
+                                            // `.section-content { gap: 1px }` under
+                                            // `min-height` rows. An authored gap snaps
+                                            // to the device grid (1.5px to 1 on a 1x
+                                            // display: 52.0 a row at 150%, not 52.5);
+                                            // the list's one length, shared out by
+                                            // flex, steps as WebKit does (PX-H11).
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .justify_between()
+                                                .min_h(px(tk.scale
+                                                    * (section.rows.len() as f32
+                                                        * (style.item_min_height + 1.)
+                                                        - 1.)
+                                                        .max(0.)))
+                                                .pl(tk.px(4.))
+                                                .children(
+                                                    section.rows.into_iter().enumerate().map(
+                                                        |(i, row)| {
+                                                            render_row(
+                                                                title,
+                                                                i,
+                                                                row,
+                                                                tk,
+                                                                style,
+                                                                mono.clone(),
+                                                                hover,
+                                                                pressed,
+                                                                &menu_host,
+                                                                &seen,
+                                                                &feedback,
+                                                                window,
+                                                                cx,
+                                                            )
+                                                        },
+                                                    ),
+                                                ),
+                                        )
+                                    })
+                                    .when(bookmarks, |d| {
+                                        let d = d
+                                            .on_prepaint(seen.record_section())
+                                            .on_drag_move::<BookmarkDrag>(|e, window, cx| {
+                                                let inside = e.bounds.contains(&e.event.position);
+                                                let reorder = e.drag(cx).reorders;
+                                                let cursor = drop::drag_cursor(reorder, inside);
+                                                if cx.active_drag_cursor_style() != Some(cursor) {
+                                                    cx.set_active_drag_cursor_style(cursor, window);
+                                                }
+                                            });
+                                        drop::drop_target(d, None, cx)
+                                    }),
+                            )
+                            .when(si + 1 == count, |d| d.pb(tk.px(4.)))
+                    }),
+            )
+    };
+    let (plain, guttered) = (build(false, window, cx), build(true, window, cx));
+    let body = crate::ui::scrollbar::with_vertical(
+        crate::ui::scrollbar::auto_gutter(&scroll, plain, guttered),
+        "sidebar-vbar",
+        &scroll,
+        tk,
+    );
+    // `.sidebar-container`: the sidebar at its width, its edge hairline and
+    // the resize handle (`Sidebar.svelte`, `ResizeHandle.svelte`).
+    // The menu host sits under the action listener, as its menus dispatch
+    // the rows' actions.
     let body = div()
-        .id("sidebar")
-        .test_support()
         .size_full()
-        .flex()
-        .flex_col()
-        .overflow_y_scroll()
         .on_action(cx.listener(|_, a: &SidebarAction, window, cx| {
             match a {
                 SidebarAction::MountDrive(device) => crate::ui::drives::mount(device, window, cx),
@@ -370,205 +604,8 @@ pub fn render(
             }
             cx.notify();
         }))
-        .children(sections.into_iter().enumerate().map(|(si, section)| {
-            let title = section.title;
-            let expanded = !ws.sidebar_collapsed.contains(title);
-            let bookmarks = title == "Bookmarks";
-            let hint = feedback.hint.filter(|_| bookmarks);
-            // `.nav-section` (4px padding), preceded by a 1px divider
-            // inset 6px/12px from the previous section.
-            div()
-                .flex()
-                .flex_col()
-                .when(si > 0, |d| {
-                    d.child(
-                        div()
-                            .h(px(1.))
-                            .mx(tk.px(12.))
-                            .my(tk.px(6.))
-                            .bg(tk.c(|t| t.divider)),
-                    )
-                })
-                .child(
-                    div()
-                        .id(SharedString::from(format!("side-section-{title}")))
-                        .test_support()
-                        .relative()
-                        .p(tk.px(4.))
-                        .flex()
-                        .flex_col()
-                        // `.quick-access.drag-over`: 10% accent inside a 2px
-                        // dashed accent outline inset 2px, under the rows.
-                        .when_some(hint, |d, _| {
-                            d.child(
-                                div()
-                                    .id("bookmarks-drop-outline")
-                                    .test_support()
-                                    .absolute()
-                                    .inset_0()
-                                    .rounded(tk.px(6.))
-                                    .bg(tk.c(|t| t.accent.mix_transparent(10.0)))
-                                    .border(tk.px(2.))
-                                    .border_dashed()
-                                    .border_color(tk.c(|t| t.accent)),
-                            )
-                        })
-                        // `.section-header`: 11px semibold uppercase
-                        // tertiary with a chevron that turns when open.
-                        .child({
-                            let header = div()
-                                .id(SharedString::from(format!("side-header-{title}")))
-                                .test_support()
-                                .relative()
-                                .flex()
-                                .items_center()
-                                .gap(tk.px(6.))
-                                .px(tk.px(style.section_pad_x))
-                                .pt(tk.px(style.section_pad_top))
-                                .pb(tk.px(style.section_pad_bottom))
-                                .rounded(tk.px(style.section_radius))
-                                .text_size(tk.text_px(style.section_font_size))
-                                // `.section-header { letter-spacing:
-                                // var(--letter-spacing-wide) }`.
-                                .letter_spacing(tk.tracking(
-                                    crate::ui::theme::WIDE_TRACKING_EM,
-                                    style.section_font_size,
-                                ))
-                                .when_some(mono.clone(), |d, f| d.font_family(f))
-                                // A `<button>`: UA `line-height: normal`
-                                // (PIX-3(k); Inter's, also under the
-                                // ledger's mono).
-                                .line_height(px(webkit_normal_line(
-                                    style.section_font_size,
-                                    tk.scale,
-                                ) * tk.scale))
-                                .font_weight(if style.section_bold {
-                                    FontWeight::SEMIBOLD
-                                } else {
-                                    FontWeight::NORMAL
-                                })
-                                .text_color(tertiary)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .child(crate::ui::motion::chevron(
-                                    "side-chevron",
-                                    expanded,
-                                    tk.px(12.),
-                                    1.25,
-                                    tertiary,
-                                ))
-                                .child({
-                                    let upper = title.to_uppercase();
-                                    upper.clone().test_text(upper)
-                                })
-                                .children(hint.map(|hint| drop_hint(hint, tk)));
-                            let ws = cx.entity().downgrade();
-                            let fold: keyed::Press = std::rc::Rc::new(move |_, cx| {
-                                ws.update(cx, |this, cx| {
-                                    if !this.sidebar_collapsed.remove(title) {
-                                        this.sidebar_collapsed.insert(title);
-                                    }
-                                    cx.notify();
-                                })
-                                .ok();
-                            });
-                            // `<button class="section-header">`.
-                            let header = keyed::control(
-                                header,
-                                keyed::Stop {
-                                    id: SharedString::from(format!("side-header-{title}")),
-                                    radius: tk.px(style.section_radius),
-                                    keys: keyed::Keys::Button,
-                                    click: true,
-                                },
-                                fold,
-                                tk,
-                                window,
-                                cx,
-                            );
-                            if title == "Bookmarks" {
-                                // Without this, hiding a system folder would
-                                // be irreversible.
-                                header
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        on_menu_press(&menu_host, MenuStyle::Section, move || {
-                                            bookmarks_menu(any_hidden)
-                                        }),
-                                    )
-                                    .into_any_element()
-                            } else if title == "Recent" {
-                                // "Recent items to show" (`RecentCountMenu`).
-                                header
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        on_menu_press(&menu_host, MenuStyle::Section, move || {
-                                            recent_menu(recent_count)
-                                        }),
-                                    )
-                                    .into_any_element()
-                            } else {
-                                header.into_any_element()
-                            }
-                        })
-                        .when(expanded, |d| {
-                            d.child(
-                                // `.section-content { gap: 1px }` under
-                                // `min-height` rows. An authored gap snaps
-                                // to the device grid (1.5px to 1 on a 1x
-                                // display: 52.0 a row at 150%, not 52.5);
-                                // the list's one length, shared out by
-                                // flex, steps as WebKit does (PX-H11).
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .justify_between()
-                                    .min_h(px(tk.scale
-                                        * (section.rows.len() as f32
-                                            * (style.item_min_height + 1.)
-                                            - 1.)
-                                            .max(0.)))
-                                    .pl(tk.px(4.))
-                                    .children(section.rows.into_iter().enumerate().map(
-                                        |(i, row)| {
-                                            render_row(
-                                                title,
-                                                i,
-                                                row,
-                                                tk,
-                                                style,
-                                                mono.clone(),
-                                                hover,
-                                                pressed,
-                                                &menu_host,
-                                                &seen,
-                                                &feedback,
-                                                window,
-                                                cx,
-                                            )
-                                        },
-                                    )),
-                            )
-                        })
-                        .when(bookmarks, |d| {
-                            let d = d
-                                .on_prepaint(seen.record_section())
-                                .on_drag_move::<BookmarkDrag>(|e, window, cx| {
-                                    let inside = e.bounds.contains(&e.event.position);
-                                    let reorder = e.drag(cx).reorders;
-                                    let cursor = drop::drag_cursor(reorder, inside);
-                                    if cx.active_drag_cursor_style() != Some(cursor) {
-                                        cx.set_active_drag_cursor_style(cursor, window);
-                                    }
-                                });
-                            drop::drop_target(d, None, cx)
-                        }),
-                )
-                .when(si + 1 == count, |d| d.pb(tk.px(4.)))
-        }));
-    // `.sidebar-container`: the sidebar at its width, its edge hairline and
-    // the resize handle (`Sidebar.svelte`, `ResizeHandle.svelte`).
-    let body = body.child(menu_host);
+        .child(body)
+        .child(menu_host);
     let container = div()
         .id("sidebar-container")
         .test_support()

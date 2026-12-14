@@ -673,6 +673,104 @@ fn cancel_all_in_the_panel_header_stops_the_running_copy(cx: &mut TestAppContext
     );
 }
 
+/// Fails `n` compress jobs, the last named `last`; returns their ids.
+fn failed_jobs(cx: &mut TestAppContext, fx: &Fixture, n: usize, last: &str) -> Vec<u64> {
+    use explorer_gpui::model::jobs::JobKind;
+    let ids = (0..n)
+        .map(|i| {
+            let name = if i + 1 == n {
+                last.to_string()
+            } else {
+                format!("archive-{i}.zip")
+            };
+            cx.update(|cx| {
+                let id = ui::jobs::start(JobKind::Compress, name, None, cx);
+                ui::jobs::finish(id, Err("No space left on device".into()), false, cx);
+                id
+            })
+        })
+        .collect();
+    settle(cx, fx);
+    ids
+}
+
+/// DLG-8 (`ProgressDialog.svelte`, `operations.svelte.ts`; headless WebKit
+/// at 100%, `dlgmenu-notes.md`): a failure opens the panel at once and
+/// stays until cleared. With nothing running the header offers Clear and
+/// the close cross: a 13px title on a 19.5px line, a 23px `.header-btn`
+/// and a 22px cross, so the header is 48px. A failed row's error keeps to
+/// one 16.5px line, 23.5px under the name; Clear empties the panel.
+#[gpui_kit::test]
+fn a_failure_stays_in_the_panel_with_the_webviews_header_and_row(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    failed_jobs(cx, &fx, 1, "big.zip");
+    assert!(shown(cx, &fx, "jobs-panel"), "at once, under the gate");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    settle(cx, &fx);
+    let b = |cx: &mut TestAppContext, id: gpui_kit::ElementId| {
+        bounds_of(cx, &fx, id.clone()).unwrap_or_else(|| panic!("{id:?} drawn"))
+    };
+    let panel = b(cx, "jobs-panel".into());
+    let header = b(cx, "jobs-panel-header".into());
+    let heading = b(cx, "jobs-panel-heading".into());
+    let clear = b(cx, "jobs-clear".into());
+    let close = b(cx, "jobs-progress-close".into());
+    assert_eq!(panel.size.width, px(360.));
+    assert_eq!(header.size.height, px(48.), "{header:?}");
+    assert_eq!(heading.size.height, px(19.5), "13px title: {heading:?}");
+    assert_eq!(clear.size.height, px(23.), "{clear:?}");
+    assert_eq!((close.size.width, close.size.height), (px(22.), px(22.)));
+    assert_eq!(close.left() - clear.right(), px(8.));
+    assert_eq!(panel.right() - close.right(), px(17.));
+    assert!(!shown(cx, &fx, "jobs-cancel-all"), "nothing runs");
+    let mark = b(cx, ("job-row-mark", 0usize).into());
+    let error = b(cx, ("job-row-error", 0usize).into());
+    assert_eq!(error.top() - mark.top(), px(23.5), "{error:?} {mark:?}");
+    assert_eq!(error.size.height, px(16.5), "one line: {error:?}");
+    cx.update_window(fx.handle, |_, w, cx| w.click("jobs-clear", cx))
+        .unwrap();
+    settle(cx, &fx);
+    assert!(!shown(cx, &fx, "jobs-panel"), "cleared");
+}
+
+/// DLG-8: `.progress-dialog { width: min(360px, 100vw - 32px); max-height:
+/// min(400px, 100vh - 32px) }`, `.operations-list { max-height: 340px;
+/// overflow-y: auto }`: many jobs scroll inside the list with the thin
+/// scrollbar, whose 8px gutter narrows the rows, and a narrow window
+/// narrows the panel.
+#[gpui_kit::test]
+fn the_panel_list_scrolls_past_340px_and_narrows_with_the_window(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    failed_jobs(cx, &fx, 8, "last.zip");
+    let list = bounds_of(cx, &fx, "jobs-panel-list").expect("list");
+    assert_eq!(list.size.height, px(340.), "{list:?}");
+    assert!(shown(cx, &fx, "jobs-panel-vbar"));
+    let strip = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.within("jobs-panel-vbar")
+                .try_find("scrollbar-strip")
+                .map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("the bar's strip shows");
+    let row = bounds_of(cx, &fx, ("job-row", 0usize)).expect("row");
+    assert_eq!(strip.right(), list.right(), "{strip:?} {list:?}");
+    assert_eq!(
+        row.right(),
+        strip.left() - px(16.),
+        "the row's 16px padding ends at the bar's gutter: {row:?} {strip:?}"
+    );
+    let panel = bounds_of(cx, &fx, "jobs-panel").expect("panel");
+    assert_eq!(panel.size.height, px(48. + 340. + 2.), "{panel:?}");
+    gpui_kit::VisualTestContext::from_window(fx.handle, cx)
+        .simulate_resize(size(px(300.), px(300.)));
+    settle(cx, &fx);
+    let panel = bounds_of(cx, &fx, "jobs-panel").expect("panel");
+    assert_eq!(panel.size.width, px(268.), "{panel:?}");
+    assert_eq!(panel.size.height, px(268.), "{panel:?}");
+}
+
 /// `jobs-panel.spec.ts`: Cancel stops a running copy before it lands; the
 /// job leaves without "Complete", and nothing was replaced.
 #[gpui_kit::test]

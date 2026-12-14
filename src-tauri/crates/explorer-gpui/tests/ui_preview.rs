@@ -1647,6 +1647,51 @@ fn a_huge_folders_preview_draws_only_the_rows_in_view(cx: &mut TestAppContext) {
     assert!(drawn > 0 && drawn < 300, "{drawn} child rows drawn");
 }
 
+/// PS-23 (`PreviewFolderList.svelte` over `VirtualList`'s `overflow-y:
+/// auto`): an overflowing folder preview draws the thin bar at its right
+/// edge and its rows stop short of the bar's 8px gutter; a folder that
+/// fits has neither.
+#[gpui_kit::test]
+fn a_long_folder_preview_carries_the_thin_bar_in_its_gutter(cx: &mut TestAppContext) {
+    let fx = fixture(cx);
+    for (dir, n) in [("zz-long", 200), ("zz-short", 2)] {
+        let dir = fx.root.join(dir);
+        fs::create_dir(&dir).unwrap();
+        for i in 0..n {
+            fs::write(dir.join(format!("child{i:03}.txt")), "").unwrap();
+        }
+    }
+    fx.watcher.changed(&fx.root);
+    cx.executor().advance_clock(Duration::from_millis(200));
+    settle(cx, &fx);
+    show_preview(cx, &fx);
+    let shot = |cx: &mut TestAppContext| {
+        with_window(cx, &fx, |w, cx| {
+            w.render_frame(cx);
+            let strip = w
+                .try_find("preview-folder-vbar")
+                .and_then(|_| w.within("preview-folder-vbar").try_find("scrollbar-strip"))
+                .map(|e| e.bounds());
+            let row = w.find(("preview-folder-row", 0usize)).bounds();
+            (strip, row)
+        })
+    };
+    select(cx, &fx, "zz-l");
+    let (strip, row) = shot(cx);
+    let strip = strip.expect("the bar's strip shows");
+    assert_eq!(strip.size.width, px(8.), "{strip:?}");
+    let list = with_window(cx, &fx, |w, _| w.find("preview-content").bounds());
+    assert_eq!(
+        row.right(),
+        strip.left(),
+        "rows stop at the gutter: {row:?} {strip:?} {list:?}"
+    );
+    select(cx, &fx, "zz-s");
+    let (strip, row) = shot(cx);
+    assert_eq!(strip, None, "a folder that fits has no bar");
+    assert!(row.right() > row.left() + px(100.), "{row:?}");
+}
+
 #[gpui_kit::test]
 fn an_edited_file_reloads_after_the_folder_refreshes(cx: &mut TestAppContext) {
     let fx = fixture(cx);

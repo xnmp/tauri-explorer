@@ -49,11 +49,19 @@ pub fn on_action(ws: WeakEntity<WorkspaceView>) -> OnAction {
     })
 }
 
-fn small(id: impl Into<ElementId>, text: String, color: Hsla, tk: &Tokens) -> impl IntoElement {
+/// An 11px line; `one_line` keeps it to one line, ellipsized.
+fn small(
+    id: impl Into<ElementId>,
+    text: String,
+    color: Hsla,
+    one_line: bool,
+    tk: &Tokens,
+) -> impl IntoElement {
     div()
         .id(id)
         .min_w_0()
         .overflow_hidden()
+        .when(one_line, |d| d.whitespace_nowrap().text_ellipsis())
         .text_size(tk.text_px(11.))
         .text_color(color)
         .child(text.clone().test_text(text))
@@ -153,6 +161,17 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
         RowIcon::Failed if file => (
             mark("operation-error", tk.t.status_text.critical),
             secondary,
+        ),
+        // The panel's image rows keep `.operation-icon`'s tertiary: no
+        // status class there.
+        _ if !dialog => (
+            match r.icon {
+                RowIcon::Complete => "✓",
+                RowIcon::Failed => "!",
+                _ => "○",
+            }
+            .into_any_element(),
+            quiet,
         ),
         RowIcon::Complete => ("✓".into_any_element(), tk.c(|t| t.success)),
         RowIcon::Failed => ("!".into_any_element(), critical),
@@ -257,10 +276,12 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(tk.px(if dialog { 2. } else { 4. }))
+                // The panel's lines stack on their own margins.
+                .when(dialog, |d| d.gap(tk.px(2.)))
                 .child(
                     // `.operation-name`: the verb, then the name at 13px.
                     div()
+                        .when(!dialog, |d| d.mb(tk.px(4.)))
                         .flex()
                         .items_baseline()
                         .gap(tk.px(6.))
@@ -292,10 +313,17 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
                             .id(("job-row-detail", ix))
                             .min_w_0()
                             .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .text_size(tk.text_px(11.))
                             .text_color(secondary)
+                            // The panel's `.job-prompt`: 12px, two lines
+                            // at most, 6px above the bar.
+                            .when(dialog, |d| {
+                                d.whitespace_nowrap()
+                                    .text_ellipsis()
+                                    .text_size(tk.text_px(11.))
+                            })
+                            .when(!dialog, |d| {
+                                d.text_size(tk.text_px(12.)).line_clamp(2).mb(tk.px(6.))
+                            })
                             .child(r.detail.clone().test_text(r.detail.clone()))
                             .test_support(),
                     )
@@ -326,36 +354,44 @@ pub fn row(ix: usize, r: &Row, dialog: bool, tk: &Tokens, on: &OnAction) -> AnyE
                                         .bg(tk.c(|t| t.accent)),
                                 ),
                         )
-                        .child(small(("job-row-estimate", ix), estimate.clone(), quiet, tk))
+                        .child(small(
+                            ("job-row-estimate", ix),
+                            estimate.clone(),
+                            quiet,
+                            false,
+                            tk,
+                        ))
                 }))
                 .when(!r.status.is_empty(), |d| {
                     d.child(small(
                         ("job-row-status", ix),
                         r.status.clone(),
                         status_color,
+                        false,
                         tk,
                     ))
                 })
+                // The panel's `.error-text` keeps to one line.
                 .children(
                     r.error
                         .clone()
-                        .map(|e| small(("job-row-error", ix), e, critical, tk)),
+                        .map(|e| small(("job-row-error", ix), e, critical, !dialog, tk)),
                 )
                 .children(
                     r.control_error
                         .clone()
-                        .map(|e| small(("job-row-alert", ix), e, critical, tk)),
+                        .map(|e| small(("job-row-alert", ix), e, critical, false, tk)),
                 )
                 .children(
                     r.output
                         .clone()
                         .filter(|_| dialog)
-                        .map(|o| small(("job-row-output", ix), o, secondary, tk)),
+                        .map(|o| small(("job-row-output", ix), o, secondary, false, tk)),
                 )
                 .children(
                     r.timing
                         .clone()
-                        .map(|t| small(("job-row-timing", ix), t, quiet, tk)),
+                        .map(|t| small(("job-row-timing", ix), t, quiet, false, tk)),
                 ),
         )
         .when(!buttons.is_empty(), |d| {
@@ -527,7 +563,13 @@ impl Render for JobsView {
                         .flex_col()
                         .gap(tk.px(8.))
                         .children(monitoring.map(|m| {
-                            small("background-jobs-monitoring", m, tk.c(|t| t.critical), &tk)
+                            small(
+                                "background-jobs-monitoring",
+                                m,
+                                tk.c(|t| t.critical),
+                                false,
+                                &tk,
+                            )
                         }))
                         .children(body),
                 ),

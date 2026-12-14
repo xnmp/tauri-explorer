@@ -28,6 +28,7 @@ use crate::domain::toast::ToastKind;
 use crate::model::history;
 use crate::model::pane::PaneState;
 use crate::ui::app_state::AppState;
+use crate::ui::button::Unavailable as _;
 use crate::ui::field;
 use crate::ui::modal::{dialog_button, ButtonSize, Kind};
 use crate::ui::theme::{hsla, Tokens};
@@ -672,7 +673,11 @@ impl WorkspaceView {
                         dialog_button("picker-confirm", Kind::Primary, ButtonSize::Regular, tk)
                             .test_support()
                             .child(label.test_text(label))
-                            .when(!can_confirm, |b| b.opacity(0.5))
+                            .unavailable_over(
+                                !can_confirm,
+                                0.5,
+                                crate::ui::modal::dialog_pane(&tk.t),
+                            )
                             .when(can_confirm, |b| {
                                 b.on_click(cx.listener(|this, _, w, cx| this.picker_confirm(w, cx)))
                             }),

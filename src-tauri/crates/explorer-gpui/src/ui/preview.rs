@@ -1308,6 +1308,7 @@ impl PreviewView {
             return self.render_empty("No preview available", tk);
         }
         let tk_rows = *tk;
+        let scroll = self.folder_scroll.clone();
         div()
             .size_full()
             .flex()
@@ -1352,34 +1353,57 @@ impl PreviewView {
                         .children(collapsed_note.map(|n| n.to_string())),
                 )
             })
+            // `VirtualList`'s `.virtual-viewport { overflow-y: auto }`: the
+            // thin bar, and its 8px gutter while the rows overflow (this
+            // frame's: the list sizes itself before it asks for rows).
             .child(
-                uniform_list("preview-folder-rows", rows.len(), move |range, _, cx| {
-                    range
-                        .map(|i| {
-                            let (name, is_dir) = &rows[i];
-                            div()
-                                .id(("preview-folder-row", i))
-                                .test_support()
-                                .h(tk_rows.px(FOLDER_ROW))
-                                .flex()
-                                .items_center()
-                                .gap(tk_rows.px(6.))
-                                .px(tk_rows.px(12.))
-                                .text_size(tk_rows.text_px(12.))
-                                .child(entry_icon(&tk_rows, name, *is_dir, false, false, 16., cx))
-                                .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(crate::ui::scrollbar::with_vertical(
+                        uniform_list("preview-folder-rows", rows.len(), move |range, _, cx| {
+                            // The rows end at the gutter, as an `overflow: auto`
+                            // box's content does beside its bar.
+                            let width = scroll.0.borrow().last_item_size.and_then(|s| {
+                                let gutter = tk_rows.px(tk_rows.t.scrollbar().gutter);
+                                (s.contents.height > s.item.height).then(|| s.item.width - gutter)
+                            });
+                            range
+                                .map(|i| {
+                                    let (name, is_dir) = &rows[i];
                                     div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(wire::display(name)),
-                                )
+                                        .id(("preview-folder-row", i))
+                                        .test_support()
+                                        .map(|d| match width {
+                                            Some(w) => d.w(w),
+                                            None => d.w_full(),
+                                        })
+                                        .h(tk_rows.px(FOLDER_ROW))
+                                        .flex()
+                                        .items_center()
+                                        .gap(tk_rows.px(6.))
+                                        .px(tk_rows.px(12.))
+                                        .text_size(tk_rows.text_px(12.))
+                                        .child(entry_icon(
+                                            &tk_rows, name, *is_dir, false, false, 16., cx,
+                                        ))
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .text_ellipsis()
+                                                .child(wire::display(name)),
+                                        )
+                                })
+                                .collect()
                         })
-                        .collect()
-                })
-                .flex_1()
-                .track_scroll(&self.folder_scroll),
+                        .size_full()
+                        .track_scroll(&self.folder_scroll),
+                        "preview-folder-vbar",
+                        &self.folder_scroll,
+                        tk,
+                    )),
             )
             .into_any_element()
     }

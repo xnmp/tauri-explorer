@@ -50,6 +50,9 @@ const DRAG_RESERVE_NARROW: f32 = 16.;
 const NARROW_WINDOW: f32 = 500.;
 /// The scroll arrows overlaid on each end of an overflowing strip.
 const SCROLL_BUTTON_WIDTH: f32 = 24.;
+/// `WindowTabBar.svelte`'s picker chevron: 12px, 1.5 round stroke
+/// (the kit's 14px chevron was a different shape, PIX-4(f)).
+const PICKER_CHEVRON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 4.5L6 7.5L9 4.5" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
 /// Room an overflowing strip keeps beside a revealed tab for the arrow and
 /// the edge fade.
 const EDGE_FADE: f32 = crate::domain::tab_slide::EDGE_FADE;
@@ -1701,8 +1704,10 @@ impl WorkspaceView {
                 .test_support()
                 .absolute()
                 .bottom(tk.px(base_row))
-                .when(direction < 0., |d| d.left_0())
-                .when(direction > 0., |d| d.right_0())
+                // `.tab-scroll-btn` sits at the scroll group's ends: after
+                // the lead, and the bleed inside the viewport's far edge.
+                .when(direction < 0., |d| d.left(tk.px(g.lead)))
+                .when(direction > 0., |d| d.right(tk.px(TAB_BLEED)))
                 .w(tk.px(SCROLL_BUTTON_WIDTH))
                 .h(tk.px(btn_h))
                 .mb(tk.px(2.))
@@ -1734,11 +1739,15 @@ impl WorkspaceView {
         // `.fade-start`/`.fade-end`: an overflowing strip fades its tabs out
         // under each end that has more to scroll to, solid under the arrow
         // and ramping over the next 24px (`--tab-edge-fade`). A mask in the
-        // WebView; here the strip's own colour drawn over the tabs.
+        // WebView; here the strip's own colour drawn over the tabs. The mask
+        // is the viewport's, which overhangs the scroll group by the bleed,
+        // so it also hides what lies outside the group: the lead at the
+        // start, the bleed at the end.
         let (fade_start, fade_end) =
             tab_slide::edge_fade(g.layout.overflowing, scroll, g.max_scroll());
         let solid = if g.arrows { SCROLL_BUTTON_WIDTH } else { 0. };
         let edge_fade = |id: &'static str, start: bool| {
+            let solid = solid + if start { g.lead } else { TAB_BLEED };
             let clear = strip.opacity(0.);
             let (from, to) = if start {
                 (strip, clear)
@@ -1903,7 +1912,8 @@ impl WorkspaceView {
         let anchor = self.tabs.search_button.clone();
         let search_button = g.search.then(|| {
             let el = button("tab-search-button", 0.)
-                .when(search_open, |d| d.bg(pill).text_color(primary))
+                .group("tab-search-button")
+                .when(search_open, |d| d.bg(pill))
                 .gtk_tooltip("Search open tabs")
                 .child(
                     canvas(move |bounds, _, _| anchor.set(bounds), |_, _, _, _| {})
@@ -1911,7 +1921,18 @@ impl WorkspaceView {
                         .size_full(),
                 )
                 .relative()
-                .child(Icon::new(IconName::ChevronDown).with_size(tk.px(14.)));
+                // `.tab-picker-btn`'s own chevron, in `--text-secondary`.
+                .child(
+                    svg()
+                        .data(PICKER_CHEVRON.as_bytes())
+                        .size(tk.px(12.))
+                        .text_color(if search_open {
+                            primary
+                        } else {
+                            tk.c(|t| t.text_secondary)
+                        })
+                        .group_hover("tab-search-button", move |s| s.text_color(primary)),
+                );
             let toggle = keyed::press(cx, |this, w, cx| this.toggle_tab_search(w, cx));
             keyed::control(el, stop("tab-search-button"), toggle, tk, window, cx)
         });

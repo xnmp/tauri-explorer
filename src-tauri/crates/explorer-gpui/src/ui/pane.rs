@@ -686,6 +686,9 @@ type FirstDrawn = (SharedString, Bounds<Pixels>);
 /// `.new-folder-input`'s `margin-left: -7px` in Details and List: its 1px
 /// border and 6px padding (`InlineNewFolder.svelte:269-272`).
 const NEW_FOLDER_LEAD: f32 = 7.0;
+/// The classic List's create row at least: `.new-folder-input { height:
+/// 24px }` in `.list-inline-new-folder`'s 4px padding and 1px borders.
+const CLASSIC_CREATE_ROW: f32 = 34.0;
 
 /// Where the inline field is drawn ([`PaneView::editor`]).
 #[derive(Debug, Clone, Copy)]
@@ -4241,6 +4244,8 @@ impl PaneView {
         // `.file-item.selected`: accent 8% with a 3px accent bar and square
         // left corners (overridden by `LayoutTokens::row_style` for Soft Cards
         // and Hairline Ledger); at rest every corner takes `row_style.radius`.
+        // A List entry keeps its corners, so its bar's ends curve
+        // (`.list-item:where(.selected)`, PIX-4(m)).
         let ring = self.ring_row.as_deref() == Some(path.as_str());
         let row_radius = self.layout.as_ref().map_or(8.0, |lt| lt.row_style.radius);
         let row_rule = self
@@ -4278,7 +4283,7 @@ impl PaneView {
                     tk.c(|t| t.accent)
                 })
                 .map(|d| {
-                    if draw_bar {
+                    if draw_bar && self.state.view != ViewMode::List {
                         d.rounded_r(tk.px(row_radius))
                     } else {
                         d.rounded(tk.px(row_radius))
@@ -4821,8 +4826,11 @@ impl PaneView {
     }
 
     /// `InlineNewFolder variant="list"`: List's create row in the first
-    /// slot, `.list-entry`'s box (26px in the 30px slot), the error
-    /// overlaid below in the column flow instead of widening the slot.
+    /// slot, `.list-entry`'s box (26px centred in the 30px slot), the error
+    /// overlaid below in the column flow instead of widening the slot. In
+    /// the classic grid it is `.list-inline-new-folder`'s `padding: 4px
+    /// 8px; height: auto` box at its slot's top, round its 24px field or
+    /// thumbnail (34px, 58 with thumbnails; PIX-4(m)).
     pub(super) fn render_list_create_row(
         &self,
         flow: bool,
@@ -4832,8 +4840,14 @@ impl PaneView {
         let metrics = self.state.row_metrics;
         let cell = self.create_cell(peek::CaretGeometry::LIST, flow, tk, cx);
         self.create_shell(tk)
-            .h(tk.px(metrics.list_entry))
-            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+            .map(|d| {
+                if flow {
+                    d.h(tk.px(metrics.list_entry))
+                        .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+                } else {
+                    d.h(tk.px(metrics.list_classic_entry.max(CLASSIC_CREATE_ROW)))
+                }
+            })
             .px(tk.px(8.))
             .text_size(tk.text_px(13.))
             .child(cell)
@@ -4924,7 +4938,9 @@ impl PaneView {
                     .items_center()
                     .gap(tk.px(6.))
                     .px(tk.px(8.))
-                    .py(tk.px(btn_pad_y))
+                    // Compact's `[data-region="column-header"] button`
+                    // padding misses Type's and Resolution's `<div>`s.
+                    .py(tk.px(if sorts { btn_pad_y } else { 4. }))
                     .rounded(tk.px(btn_radius))
                     .text_size(tk.text_px(11.))
                     // `.column-header { letter-spacing:
@@ -4932,9 +4948,14 @@ impl PaneView {
                     // Ledger layout's rule is the same 0.04em).
                     .letter_spacing(tk.tracking(crate::ui::theme::WIDE_TRACKING_EM, 11.))
                     .when_some(hdr_mono.clone(), |d, f| d.font_family(f))
-                    // The body's 1.5 (the WebView header measures 52px at
-                    // 140%: 6 + 4 + 16.5 + 4 + 6 + the 1px rule).
-                    .line_height(relative(1.5))
+                    // A `<button>` keeps the UA's `line-height: normal`, a
+                    // `<div>` the body's 1.5 (PIX-4(g)).
+                    .line_height(if sorts {
+                        tk.px(crate::domain::dialog::webkit_normal_line(11., tk.scale))
+                            .into()
+                    } else {
+                        relative(1.5)
+                    })
                     .font_weight(if btn_bold {
                         FontWeight::SEMIBOLD
                     } else {
@@ -5227,10 +5248,22 @@ impl PaneView {
                 &self.details_hscroll,
                 tk,
             ));
-        // The vertical bar's gutter comes out of the sideways scroller's
-        // viewport, so rows (however wide the grid) stop short of the bar,
-        // which owns the presses there.
-        let gutter = v_gutter.then(|| tk.px(tk.t.scrollbar().gutter));
+        // The vertical bar's gutter keeps rows short of the bar, which owns
+        // the presses there. A grid that fits takes it out of the rows' port
+        // alone, so the header runs on over it, as the WebView's sticky
+        // header spans the `.virtual-viewport` whose bar sits below it
+        // (PIX-4(k)); a wider grid takes it out of the sideways scroller, so
+        // rows scrolled sideways never pass under the bar.
+        let gutter = if v_gutter {
+            tk.px(tk.t.scrollbar().gutter)
+        } else {
+            px(0.)
+        };
+        let (scroller_gutter, port_gutter) = if h_gutter {
+            (gutter, px(0.))
+        } else {
+            (px(0.), gutter)
+        };
         let grid = div()
             .id("details-scroll")
             .test_support()
@@ -5238,7 +5271,7 @@ impl PaneView {
             .top_0()
             .bottom_0()
             .left_0()
-            .right(gutter.unwrap_or(px(0.)))
+            .right(scroller_gutter)
             .overflow_x_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.details_hscroll)
@@ -5262,9 +5295,9 @@ impl PaneView {
                         div()
                             .id("details-rows-port")
                             .test_support()
-                            .w_full()
                             .flex_1()
                             .min_h_0()
+                            .mr(port_gutter)
                             .overflow_hidden()
                             .relative()
                             .when(h_gutter, |d| d.mb(tk.px(tk.t.scrollbar().gutter)))

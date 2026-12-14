@@ -441,11 +441,16 @@ impl PaneView {
         Some(
             probe(
                 row
-                    // `.list-entry`: 26px tall in its 30px slot (58 in 62 with
-                    // row thumbnails).
+                    // `.list-entry`: 26px tall, centred in its 30px slot (58
+                    // in 62 with row thumbnails); a classic `.list-item` at
+                    // its slot's top (PIX-4(m)).
                     .w_full()
-                    .h(tk.px(metrics.list_entry))
-                    .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0))
+                    .map(|d| match grid_column {
+                        Some(_) => d.h(tk.px(metrics.list_classic_entry)),
+                        None => d
+                            .h(tk.px(metrics.list_entry))
+                            .my(tk.px((metrics.list_slot - metrics.list_entry) / 2.0)),
+                    })
                     .flex()
                     .items_center()
                     .px(tk.px(8.))

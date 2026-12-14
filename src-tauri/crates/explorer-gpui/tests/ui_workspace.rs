@@ -5731,6 +5731,62 @@ fn breadcrumbs_pack_tight_behind_an_icon_root(cx: &mut TestAppContext) {
     );
 }
 
+/// PIX-4(i): a crumb caret draws `NavigationBar.svelte`'s `.chevron-icon`
+/// (`M3 2L6 5L3 8` on a 10-unit view in a 12px box, a 1.5-unit round
+/// stroke) in `--text-tertiary`: at 140% (17 device px) its ink is 7
+/// columns by 13 rows starting 4px into the box, as WebKit draws it in the
+/// main-details capture (x157-163, y22-34). The kit's chevron was 6 by 11,
+/// lighter (about half the ink) and 1-2px right.
+#[gpui_kit::test]
+fn the_crumb_caret_draws_the_webviews_chevron(cx: &mut TestAppContext) {
+    use explorer_gpui::ui::icons::{rasterise, Artwork};
+    let fx = fixture(cx);
+    let inner = fx.root.join("alpha");
+    fs::create_dir_all(&inner).unwrap();
+    let inner = s(&inner);
+    fx.ws.update(cx, |ws, cx| ws.navigate_active(&inner, cx));
+    settle(cx, &fx);
+    let tertiary = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).c(|t| t.text_tertiary));
+    let colours: Vec<gpui_kit::Hsla> = cx
+        .update_window(fx.handle, |_, w, _| {
+            let caret = w.find(("crumb-caret", 0usize)).bounds();
+            let scale = w.scale_factor();
+            w.painted_monochrome_sprites()
+                .into_iter()
+                .filter(|s| {
+                    let c = s.bounds.center();
+                    caret.contains(&gpui_kit::point(px(c.x.0 / scale), px(c.y.0 / scale)))
+                })
+                .map(|s| s.color)
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(colours, [tertiary], "one chevron in --text-tertiary");
+    let art = Artwork::Markup {
+        key: "crumb-chevron".into(),
+        svg: explorer_gpui::ui::workspace::CRUMB_CHEVRON.into(),
+    };
+    let image = cx.update(|cx| rasterise(&art, 17, cx)).expect("drawn");
+    let bytes = image.as_bytes(0).unwrap();
+    let alpha = |x: usize, y: usize| bytes[4 * (y * 17 + x) + 3];
+    // The capture's threshold: 40 of the glyph's 97 levels over the bar.
+    let inked = |x: usize, y: usize| alpha(x, y) > 105;
+    let cols: Vec<usize> = (0..17).filter(|&x| (0..17).any(|y| inked(x, y))).collect();
+    let rows: Vec<usize> = (0..17).filter(|&y| (0..17).any(|x| inked(x, y))).collect();
+    let ink: u32 = (0..17)
+        .flat_map(|y| (0..17).map(move |x| (x, y)))
+        .map(|(x, y)| alpha(x, y) as u32)
+        .sum();
+    assert!(
+        (cols.len() as i32 - 7).abs() <= 1 && (rows.len() as i32 - 13).abs() <= 1,
+        "ink {} x {}: {cols:?} {rows:?}",
+        cols.len(),
+        rows.len()
+    );
+    assert!((3..=5).contains(&cols[0]), "starts 4px in: {cols:?}");
+    assert!(ink > 25 * 255, "a 1.5-unit stroke: {ink}");
+}
+
 /// A:031 (`fix/recent-folders-hover-height`: the row's remove button must
 /// not push a long name onto two lines): a Recent row whose folder has a
 /// very long name keeps the one-line height of a short one, truncating the
@@ -6510,10 +6566,12 @@ fn a_tooltips_label_casts_gtks_black_shadow_one_pixel_down(cx: &mut TestAppConte
     );
 }
 
-/// PIX-2(o): GTK centres its tooltip under the cursor's box (the WebView's
-/// tooltip-hover capture: centred under the pointer over Up, where the
-/// shell's started at the pointer), 16px under the pointer, and keeps it
-/// in the window at its edge.
+/// PIX-2(o), PIX-4(o): GTK hangs its tooltip under the cursor image (the
+/// WebView's tooltip-hover capture, the same in two runs: with the pointer
+/// at (295, 21) over Up, the box is x235-370, y42-86): its centre 8px right
+/// of the pointer, its top 21px under it, 136x45 round the 11pt label
+/// (13px inside the 1px border, Pango's 17px line); kept in the window at
+/// its edge.
 #[gpui_kit::test]
 fn a_tooltip_hangs_centred_under_the_pointer_inside_the_window(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -6529,12 +6587,19 @@ fn a_tooltip_hangs_centred_under_the_pointer_inside_the_window(cx: &mut TestAppC
     let at = up.center();
     let tip = show_at(cx, at);
     assert!(
-        (f32::from(tip.center().x) - f32::from(at.x)).abs() <= 1.,
-        "centred on the pointer {at:?}: {tip:?}"
+        (f32::from(tip.center().x) - f32::from(at.x) - 8.).abs() <= 1.,
+        "centred 8px right of the pointer {at:?}: {tip:?}"
     );
     assert!(
-        (f32::from(tip.top()) - f32::from(at.y) - 16.).abs() <= 1.,
-        "16px under the pointer {at:?}: {tip:?}"
+        (f32::from(tip.top()) - f32::from(at.y) - 21.).abs() <= 1.,
+        "21px under the pointer {at:?}: {tip:?}"
+    );
+    let label = found(cx, &fx, "tooltip-label").expect("the label");
+    assert!(
+        (f32::from(tip.size.height) - 45.).abs() <= 0.5
+            && (f32::from(label.left() - tip.left()) - 14.).abs() <= 0.5
+            && (f32::from(tip.right() - label.right()) - 14.).abs() <= 0.5,
+        "14px a side round a 17px line: {tip:?} / {label:?}"
     );
     // At the window's left edge the bubble stays inside it.
     let row = find_bounds(cx, &fx, "side-Bookmarks-0");

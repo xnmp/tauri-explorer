@@ -831,12 +831,7 @@ impl FileMenu {
             spread_radius: px(0.),
             inset: false,
         };
-        let rows: Vec<AnyElement> = self
-            .submenu_entries()
-            .iter()
-            .enumerate()
-            .map(|(ix, e)| self.entry_element(Which::Sub, ix, e, tk, cx))
-            .collect();
+        let rows = self.rows(Which::Sub, self.submenu_entries(), tk, cx);
         Some(
             deferred(
                 // Beside its row, flipped to the row's left where the
@@ -952,6 +947,11 @@ struct Metrics {
     max_width: Option<f32>,
     max_height: Option<f32>,
 }
+
+/// `.menu-divider { margin: 4px 8px }`'s vertical margin.
+const SEPARATOR_MY: f32 = 4.;
+/// `.menu-section-label` is a `<div>` on the body's 1.5 line.
+const LABEL_LINE: f32 = 1.5;
 
 impl MenuStyle {
     fn metrics(self) -> Metrics {
@@ -1223,12 +1223,7 @@ impl Render for FileMenu {
             .text_size(tk.text_px(m.text))
             .line_height(relative(m.line_height))
             .text_color(tk.c(|t| t.text_primary))
-            .children(
-                self.entries
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, entry)| self.entry_element(Which::Main, ix, entry, &tk, cx)),
-            )
+            .children(self.rows(Which::Main, &self.entries, &tk, cx))
             .when_some(
                 self.submenu_element(window.viewport_size(), &tk, cx),
                 |d, sub| d.child(sub),
@@ -1262,12 +1257,53 @@ fn backdrop() -> impl IntoElement {
 }
 
 impl FileMenu {
-    /// One row of the main list or of the open submenu.
+    /// The rows of the main list or of the open submenu. The context menu's
+    /// rows are fixed (`ContextMenu.svelte`: 34px `.menu-item`s, 9px
+    /// `.menu-divider`s, 25px `.menu-section-label`s; headless WebKit), so
+    /// they sit at WebKit's fractional pitch (`ui::frac_rows`): rounding
+    /// each row's padding stepped them 48 and 13 device px at 140% where
+    /// WebKit steps 47.6 and 12.6 (PIX-4(l)).
+    fn rows(
+        &self,
+        which: Which,
+        entries: &[MenuEntry<MenuCommand>],
+        tk: &Tokens,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if self.style != MenuStyle::Context {
+            return entries
+                .iter()
+                .enumerate()
+                .map(|(ix, e)| self.entry_element(which, ix, e, None, tk, cx))
+                .collect();
+        }
+        let m = self.style.metrics();
+        let (pt, _, pb, size, _) = m.label;
+        let heights: Vec<f32> = entries
+            .iter()
+            .map(|e| match e {
+                MenuEntry::Separator => 1. + 2. * SEPARATOR_MY,
+                MenuEntry::Label(_) => pt + pb + size * LABEL_LINE,
+                MenuEntry::Item(_) => 2. * m.item_py + m.icon,
+            })
+            .collect();
+        let rows = crate::domain::row_window::Rows::new(&heights);
+        vec![
+            crate::ui::frac_rows::column(&rows, 0..entries.len(), tk, |ix, h| {
+                self.entry_element(which, ix, &entries[ix], Some(h), tk, cx)
+            })
+            .into_any_element(),
+        ]
+    }
+
+    /// One row of the main list or of the open submenu, `height` tall if
+    /// the rows are fixed.
     fn entry_element(
         &self,
         which: Which,
         ix: usize,
         entry: &MenuEntry<MenuCommand>,
+        height: Option<DefiniteLength>,
         tk: &Tokens,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1290,7 +1326,7 @@ impl FileMenu {
                 MenuEntry::Separator => div()
                     .id(rid.clone())
                     .h(px(1.))
-                    .my(tk.px(4.))
+                    .my(tk.px(SEPARATOR_MY))
                     .mx(tk.px(m.separator_mx))
                     .bg(tk.c(|t| t.divider))
                     .into_any_element(),
@@ -1311,6 +1347,10 @@ impl FileMenu {
                         // (`ContextMenu.svelte`); other menus' labels keep
                         // the body's.
                         .when(context, |d| d.letter_spacing(tk.tracking(0.06, size)))
+                        // A `<div>`: the body's line, filling its fixed row.
+                        .when(height.is_some(), |d| {
+                            d.h_full().line_height(relative(LABEL_LINE))
+                        })
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(tk.c(|t| t.text_tertiary))
                         .child(upper.clone().test_text(upper))
@@ -1339,6 +1379,7 @@ impl FileMenu {
                         .gap(tk.px(m.gap))
                         .px(tk.px(m.item_px))
                         .py(tk.px(m.item_py))
+                        .when(height.is_some(), |d| d.h_full())
                         .rounded(tk.px(m.item_radius))
                         .text_color(tk.c(|_| text))
                         // `.menu-item.selected`: a checked View choice
@@ -1469,6 +1510,8 @@ impl FileMenu {
             };
         div()
             .id((prefix, ix))
+            .test_support()
+            .when_some(height, |d, h| d.flex_none().h(h))
             .when(which == Which::Main && self.is_submenu_row(ix), |d| {
                 let anchors = self.submenu_anchors.clone();
                 d.on_prepaint(move |b, _, _| {

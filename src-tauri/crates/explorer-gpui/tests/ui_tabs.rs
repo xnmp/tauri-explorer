@@ -914,10 +914,6 @@ fn an_overflowing_strip_fades_only_the_ends_with_more_tabs(cx: &mut TestAppConte
     let fade = find(cx, &fx, "tab-fade-start").unwrap();
     let v = viewport(cx, &fx);
     assert!((fade.left() - v.left()).abs() < px(1.), "{fade:?} {v:?}");
-    assert!(
-        (f32::from(fade.size.width) - 48.).abs() < 0.5,
-        "under the arrow and 24px on"
-    );
     keys(cx, &fx, "ctrl-tab");
     assert_eq!(active_index(cx, &fx), 0);
     assert_eq!(fades(cx), (false, true), "at the first tab");
@@ -927,6 +923,72 @@ fn an_overflowing_strip_fades_only_the_ends_with_more_tabs(cx: &mut TestAppConte
     assert_eq!(fades(cx), (true, true), "between the ends");
     let end = find(cx, &fx, "tab-fade-end").unwrap();
     assert!((end.right() - viewport(cx, &fx).right()).abs() < px(1.));
+}
+
+/// PIX-4(f), `tabs-overflow-fade-start` of parity run 2026-12-14: the
+/// WebView's `.tab-scroll-btn`s sit at the scroll group's ends
+/// (`window-tab-bar.css`: `left: 0`/`right: 0` of `.tab-scroll-group`),
+/// where the first tab starts unscrolled and 5px before New tab (the
+/// area's 1px gap and its 4px margin); GPUI drew
+/// them at the viewport's ends, 12px and 15px further out. The fade mask
+/// is the viewport's (`--tab-fade-in: bleed + scroll-btn-w`), so its solid
+/// part runs to the arrow's inner edge and ramps 24px on. The picker's
+/// chevron is its own 12px glyph in `--text-secondary`, not the kit's
+/// 14px one in the tertiary.
+#[gpui_kit::test]
+fn the_scroll_arrows_and_picker_sit_where_the_webviews_do(cx: &mut TestAppContext) {
+    let fx = fixture(cx, 680.);
+    for _ in 1..30 {
+        run(cx, &fx, CommandId::NewTab);
+    }
+    keys(cx, &fx, "ctrl-tab");
+    assert_eq!(active_index(cx, &fx), 0, "scrolled to the first tab");
+    let v = viewport(cx, &fx);
+    let lead = tab(cx, &fx, 0).left() - v.left();
+    let end = find(cx, &fx, "tab-scroll-right").expect("an end arrow");
+    let new_tab = find(cx, &fx, "new-tab").unwrap();
+    assert!(
+        (end.right() - (new_tab.left() - px(5.))).abs() < px(0.5),
+        "the end arrow ends 5px before New tab: {end:?} {new_tab:?}"
+    );
+    let fade = find(cx, &fx, "tab-fade-end").unwrap();
+    assert!((fade.right() - v.right()).abs() < px(0.5), "{fade:?} {v:?}");
+    assert!(
+        (fade.left() - (end.left() - px(24.))).abs() < px(0.5),
+        "solid under the end arrow, ramping 24px before it: {fade:?} {end:?}"
+    );
+    cx.update_window(fx.handle, |_, w, cx| w.click("tab-scroll-right", cx))
+        .unwrap();
+    settle(cx, &fx);
+    let start = find(cx, &fx, "tab-scroll-left").expect("a start arrow");
+    assert!(
+        (start.left() - (v.left() + lead)).abs() < px(0.5),
+        "the start arrow sits where the first tab starts: {start:?} lead {lead:?}"
+    );
+    let fade = find(cx, &fx, "tab-fade-start").unwrap();
+    assert!(
+        (fade.right() - (start.right() + px(24.))).abs() < px(0.5),
+        "solid under the start arrow, ramping 24px past it: {fade:?} {start:?}"
+    );
+
+    let secondary = cx.read(|cx| explorer_gpui::ui::theme::Tokens::get(cx).c(|t| t.text_secondary));
+    let glyphs: Vec<(gpui_kit::Hsla, f32)> = cx
+        .update_window(fx.handle, |_, w, _| {
+            let button = w.find("tab-search-button").bounds();
+            let scale = w.scale_factor();
+            w.painted_monochrome_sprites()
+                .into_iter()
+                .filter(|s| {
+                    let c = s.bounds.center();
+                    button.contains(&point(px(c.x.0 / scale), px(c.y.0 / scale)))
+                })
+                .map(|s| (s.color, s.bounds.size.width.0 / scale))
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(glyphs.len(), 1, "one chevron: {glyphs:?}");
+    assert_eq!(glyphs[0].0, secondary, "in --text-secondary");
+    assert!((glyphs[0].1 - 12.).abs() < 0.5, "a 12px glyph: {glyphs:?}");
 }
 
 /// PIX-1213 (f), `tabs-overflow-fade-start` of parity run 2026-12-13: with

@@ -65,6 +65,11 @@ pub use notices::ShowToast;
 /// The file area a top or bottom preview dock always leaves (#699).
 const VERTICAL_DOCK_FILE_FLOOR: f32 = 120.;
 
+/// `NavigationBar.svelte`'s `.chevron-icon`: a 12px box on a 10-unit
+/// view, 1.5-unit round stroke (the kit's chevron was thinner, lighter and
+/// 1-2px right, PIX-4(i)).
+pub const CRUMB_CHEVRON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 10 10" fill="none"><path d="M3 2L6 5L3 8" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>"#;
+
 /// Address-bar autocomplete trailing debounce (`BreadcrumbAutocomplete`).
 const SUGGEST_DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -3716,24 +3721,34 @@ impl WorkspaceView {
                                 let open = self.caret_open(pane_id, &parent, cx);
                                 let bounds = std::rc::Rc::new(std::cell::Cell::new(None));
                                 let drawn = bounds.clone();
+                                let group = SharedString::from(format!("crumb-caret-{i}"));
                                 let el = div()
                                     .id(("crumb-caret", i))
                                     .test_support()
+                                    .group(group.clone())
                                     .relative()
                                     .on_prepaint(move |b, _, _| drawn.set(Some(b)))
                                     .px(tk.px(2.))
                                     .py(tk.px(4.))
                                     .rounded(tk.px(3.))
                                     .cursor_pointer()
-                                    .text_color(crumb_sep)
-                                    .hover(move |s| s.bg(hover_fill).text_color(caret_text))
-                                    .when(open, |d| d.bg(caret_active).text_color(caret_text))
+                                    .hover(move |s| s.bg(hover_fill))
+                                    .when(open, |d| d.bg(caret_active))
                                     .capture_any_mouse_down(cx.listener(|this, _, w, cx| {
                                         if this.close_caret_picker(w, cx) {
                                             cx.stop_propagation();
                                         }
                                     }))
-                                    .child(Icon::new(IconName::ChevronRight).with_size(tk.px(12.)));
+                                    // `.chevron-icon`: the WebView's own path
+                                    // (PIX-4(i)).
+                                    .child(
+                                        svg()
+                                            .data(CRUMB_CHEVRON.as_bytes())
+                                            .flex_none()
+                                            .size(tk.px(12.))
+                                            .text_color(if open { caret_text } else { crumb_sep })
+                                            .group_hover(group, move |s| s.text_color(caret_text)),
+                                    );
                                 let press = keyed::press(cx, move |this, w, cx| {
                                     if let Some(at) = bounds.get() {
                                         this.open_caret_picker(pane_id, parent.clone(), at, w, cx);

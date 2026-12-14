@@ -55,7 +55,7 @@ pub fn start(kind: JobKind, label: String, control: Option<Canceller>, cx: &mut 
                     cx.refresh_windows();
                 }
                 let state = cx.global_mut::<AppState>();
-                state.jobs_ticking = !state.jobs.is_empty();
+                state.jobs_ticking = state.jobs.timed();
                 state.jobs_ticking
             });
             if !more {
@@ -205,7 +205,11 @@ pub fn render(
     let rows: Vec<crate::model::background_jobs::Row> =
         jobs.iter().map(|job| job.row()).chain(image_rows).collect();
     let (count, inner) = (rows.len(), tk.px(crate::ui::modal::RADIUS_LG - 1.));
-    let rows = rows.iter().enumerate().map(|(ix, r)| {
+    let scroll = window
+        .use_keyed_state("jobs-panel-scroll", cx, |_, _| ScrollHandle::new())
+        .read(cx)
+        .clone();
+    let row = |ix: usize, r: &crate::model::background_jobs::Row| {
         div()
             .px(tk.px(16.))
             .py(tk.px(12.))
@@ -222,11 +226,19 @@ pub fn render(
                 },
             )
             .child(crate::ui::jobs_panel::row(ix, r, false, tk, &on))
-    });
-    let scroll = window
-        .use_keyed_state("jobs-panel-scroll", cx, |_, _| ScrollHandle::new())
-        .read(cx)
-        .clone();
+    };
+    // `.operations-list { overflow-y: auto }`: its rows end at the bar's
+    // gutter once they overflow.
+    let list = |guttered: bool| {
+        div()
+            .id("jobs-panel-list")
+            .test_support()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&scroll)
+            .when(guttered, |d| d.pr(tk.px(tk.t.scrollbar().gutter)))
+            .children(rows.iter().enumerate().map(|(ix, r)| row(ix, r)))
+    };
     let viewport = window.viewport_size();
     let (bottom, rise) = (tk.px(16.), tk.px(crate::ui::motion::PANEL_RISE_BY));
     let panel = div()
@@ -235,8 +247,8 @@ pub fn render(
         .absolute()
         .bottom(bottom)
         .right(tk.px(16.))
-        .w(tk.px(360.).min(viewport.width - tk.px(32.)))
-        .max_h(tk.px(400.).min(viewport.height - tk.px(32.)))
+        .w(tk.px(360.).min(viewport.width - tk.px(32.)).max(px(0.)))
+        .max_h(tk.px(400.).min(viewport.height - tk.px(32.)).max(px(0.)))
         .flex()
         .flex_col()
         .map(|d| crate::ui::modal::paint(d, crate::ui::modal::Card::Progress, tk))
@@ -284,15 +296,11 @@ pub fn render(
                 .flex_col()
                 .min_h_0()
                 .max_h(tk.px(340.))
-                .child(
-                    div()
-                        .id("jobs-panel-list")
-                        .test_support()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .children(rows),
-                )
+                .child(crate::ui::scrollbar::auto_gutter(
+                    &scroll,
+                    list(false),
+                    list(true),
+                ))
                 .child(crate::ui::scrollbar::vertical(
                     "jobs-panel-vbar",
                     &scroll,

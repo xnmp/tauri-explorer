@@ -212,6 +212,14 @@ impl Jobs {
         self.jobs.is_empty()
     }
 
+    /// Whether the clock still matters: a job runs (its gate) or lingers
+    /// as Complete. Failures wait for the user.
+    pub fn timed(&self) -> bool {
+        self.jobs
+            .iter()
+            .any(|j| !matches!(j.status, JobStatus::Failed(_)))
+    }
+
     /// Every job, shown or not, oldest first.
     pub fn all(&self) -> &[Job] {
         &self.jobs
@@ -301,9 +309,11 @@ mod tests {
         assert_eq!(jobs.visible().len(), 2, "shown at once, under the gate");
         jobs.tick(t0 + Duration::from_millis(1499));
         assert_eq!(jobs.visible().len(), 2);
+        assert!(jobs.timed(), "the Complete job still lingers");
         jobs.tick(t0 + Duration::from_millis(1500));
         let left: Vec<u64> = jobs.visible().iter().map(|j| j.id).collect();
         assert_eq!(left, [failed], "Complete lingers 1500ms");
+        assert!(!jobs.timed(), "a failure alone needs no clock");
         jobs.tick(t0 + Duration::from_secs(3600));
         assert_eq!(jobs.visible().len(), 1, "the failure stays");
         jobs.clear(failed);

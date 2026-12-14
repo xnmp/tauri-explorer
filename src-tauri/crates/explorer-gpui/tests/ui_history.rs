@@ -737,7 +737,8 @@ fn a_failure_stays_in_the_panel_with_the_webviews_header_and_row(cx: &mut TestAp
 /// DLG-8: `.progress-dialog { width: min(360px, 100vw - 32px); max-height:
 /// min(400px, 100vh - 32px) }`, `.operations-list { max-height: 340px;
 /// overflow-y: auto }`: many jobs scroll inside the list with the thin
-/// scrollbar, and a narrow window narrows the panel.
+/// scrollbar, whose 8px gutter narrows the rows, and a narrow window
+/// narrows the panel.
 #[gpui_kit::test]
 fn the_panel_list_scrolls_past_340px_and_narrows_with_the_window(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -745,6 +746,21 @@ fn the_panel_list_scrolls_past_340px_and_narrows_with_the_window(cx: &mut TestAp
     let list = bounds_of(cx, &fx, "jobs-panel-list").expect("list");
     assert_eq!(list.size.height, px(340.), "{list:?}");
     assert!(shown(cx, &fx, "jobs-panel-vbar"));
+    let strip = cx
+        .update_window(fx.handle, |_, w, _| {
+            w.within("jobs-panel-vbar")
+                .try_find("scrollbar-strip")
+                .map(|e| e.bounds())
+        })
+        .unwrap()
+        .expect("the bar's strip shows");
+    let row = bounds_of(cx, &fx, ("job-row", 0usize)).expect("row");
+    assert_eq!(strip.right(), list.right(), "{strip:?} {list:?}");
+    assert_eq!(
+        row.right(),
+        strip.left() - px(16.),
+        "the row's 16px padding ends at the bar's gutter: {row:?} {strip:?}"
+    );
     let panel = bounds_of(cx, &fx, "jobs-panel").expect("panel");
     assert_eq!(panel.size.height, px(48. + 340. + 2.), "{panel:?}");
     gpui_kit::VisualTestContext::from_window(fx.handle, cx)

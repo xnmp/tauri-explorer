@@ -414,7 +414,7 @@ pub fn validate_structure(value: &Value) -> Result<Value, AppError> {
                 || !output.sha256.bytes().all(|b| b.is_ascii_hexdigit())
                 || output.byte_length == 0
                 || output.byte_length > 50 * 1024 * 1024
-                || output.media_type != "image/png"
+                || !matches!(output.media_type.as_str(), "image/png" | "video/mp4")
             {
                 return Err(invalid());
             }

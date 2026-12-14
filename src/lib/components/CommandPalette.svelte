@@ -9,6 +9,7 @@
     getCommandsByFrecency,
     getCommandFrecencyScore,
     executeCommand,
+    refreshCommandHistory,
     getCategoryLabel,
     getCommandShortcut,
     type Command,
@@ -144,6 +145,11 @@
   function handleInput(): void {
     selectedId = null;
   }
+
+  // Another window or the native shell may have run commands since last open.
+  $effect(() => {
+    if (open) void refreshCommandHistory();
+  });
 
   // Focus input when dialog opens; tear down pointer tracking when it closes.
   $effect(() => {

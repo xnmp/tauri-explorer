@@ -327,7 +327,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `context-menu.svelte.ts` — context menu open state + position.
 - `context-menu-items.svelte.ts` — registry for plugin-provided context-menu items.
 - `command-definitions.ts` — command palette command definitions (assembles command modules).
-- `commands.svelte.ts` — command registry + palette store; required destination scope and optional affected-pane resolver govern execution and keyboard admission.
+- `commands.svelte.ts` — command registry + palette store (frecency history in the shared history store, #2178); required destination scope and optional affected-pane resolver govern execution and keyboard admission.
 - `commands/shared.ts` — shared helpers for command modules.
 - `commands/file-commands.ts` — file ops commands (new/rename/delete/copy...).
 - `commands/navigation-commands.ts` — navigation commands (back/fwd/up/goto).
@@ -336,7 +336,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `commands/view-commands.ts` — view-mode/sort/show-hidden toggle commands. Hot.
 - `commands/general-commands.ts` — misc app commands (settings, palette, etc).
 - `commands/system-actions.ts` — system actions not touching pane state (open terminal, reveal).
-- `keybindings.svelte.ts` — customizable keybinding store (chords, conflicts, persistence).
+- `keybindings.svelte.ts` — customizable keybinding store (chords, conflicts); persists to keybindings.json per command through `config-merge-sync`, seeding a missing file once from the retired localStorage keys (#2176).
 - `command-shortcut-label.ts` — `shortcutSuffix(commandId)`: " (Ctrl+H)" prose hint from the effective binding, empty when unbound.
 - `shortcut-recorder.ts` — owned shortcut recording timer, cancellation and completion callbacks.
 - `window-tabs.svelte.ts` — tab management (open/close/reorder/active). Central for tabs.
@@ -384,7 +384,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `settings.svelte.ts` — global settings store (toggles, defaults). Very hot for feature flags. `reloadFromDisk()` adopts external settings.json edits (#599).
 - `settings-input.ts` — Pure persisted-settings input contract: normalization against defaults, enum/numeric validation, unknown-key carry-through, size bound (split from settings.svelte.ts, #1679); `parseSettingsBlob` (parse, migrate, migration diff) and `keepLocal` (a re-read file with this window's dirty keys and preview pane kept, #2093).
 - `settings-types.ts` — the `Settings` shape (`NavBarButtons`, `ColumnVisibility`, `PaneLayoutMode`), re-exported by `settings.svelte.ts` (split for the file-size budget, #2093).
-- `config-merge-sync.ts` — `createConfigMergeSync`: one config file's per-key merge writes, dirty keys tracked by revision until a write confirms them, the writer's document as `seed`, failed writes retried with backoff, one-off writes (#2093), reads as empty merges in the same queue and `seed` opt-in (#2130); settings.json's writer, and folder-views.json's and manual-hidden.json's through `keyed-config-document.ts` (#2130).
+- `config-merge-sync.ts` — `createConfigMergeSync`: one config file's per-key merge writes, dirty keys tracked by revision until a write confirms them, the writer's document as `seed`, failed writes retried with backoff, one-off writes (#2093), reads as empty merges in the same queue and `seed` opt-in (#2130); settings.json's writer, and folder-views.json's and manual-hidden.json's through `keyed-config-document.ts` (#2130), and keybindings.json's (#2176).
 - `settings-toggles.ts` — `TOGGLE_SETTINGS` metadata and `generateToggleCommands` for the command palette (split from settings.svelte.ts, #1523).
 - `update-request.svelte.ts` — manual "Check for Updates" request counter (#1901); `UpdateCheck` loads `UpdateNotice` past the throttle when it moves and the notice reports the outcome.
 - `icon-theme.svelte.ts` — transient icon-pack preview and reactive resolution against saved settings and applied color-theme CSS revisions; previews never persist.
@@ -627,6 +627,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `content-search-flatten.ts` — flatten/paginate grep results.
 - `keyboard.ts` — keyboard shortcut normalization utils.
 - `keybinding-migration.ts` — versioned ledger of changed default shortcuts; pins previous defaults for existing installs (#2104).
+- `keybindings-file.ts` — keybindings.json format shared with the native shell and Export/Import (`$version` stamp + command overrides) and the startup load plan: ledger migration, one-time localStorage seed, fresh-install stamp (#2176).
 - `keybinding-parser.ts` — parse/format/capture keybinding chords with shared key identity.
 - `shortcut-conflicts.ts` — overlapping complete bindings and single-prefix ambiguity.
 - `shortcut-import.ts` — validate the prospective imported map, permitting swaps and rejecting final-state ambiguity.
@@ -682,7 +683,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `retained-tabs.ts` — which recently active tabs keep their pane tree mounted while hidden: stable render order plus LRU eviction (#1173).
 - `titlebar.ts` — title bar / tab strip visibility rules.
 - `config-reload.ts` — pure decision for whether an observed config-file change is an external edit or our own write echoing back (#599).
-- `config-changes.ts` — per-key config changes (`set`/`remove`/`fill`/`seed`) for settings and plugin storage merge writes: diff, combine, apply, canonical (key-sorted) JSON comparison, `mergeConfigText` (the platform merge contract for the mock and fakes), `migrationConfigChanges` (#2093).
+- `config-changes.ts` — per-key config changes (`set`/`remove`/`fill`/`seed`) for settings and plugin storage merge writes: diff, combine, apply, canonical (key-sorted) JSON comparison, `mergeConfigText` (the platform merge contract for the mock and fakes), `migrationConfigChanges` (#2093), `parseConfigObject`.
 - `settings-migration.ts` — versioned one-shot migrations for the persisted settings blob; `migrateSettings` + the append-only ledger (#506).
 - `layout-theme.ts` — layout-theme catalog (#1306): built-ins, leading-comment metadata, user-file validation, resolution/fallback reasons, row-height parsing.
 - `layout-theme-ids.ts` — eager built-in layout ids, `tabOwnsWindow` (which bases draw the tab seam: Floating Islands, Default, Hairline Ledger), the legacy Floating Islands → `layoutTheme` mapping used by settings migration, and `foldLegacyCompactLayout` (the retired Compact layout → Default + `compact: true`, applied on every settings load, #1878).
@@ -827,7 +828,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `thumbnails.rs` — thumbnail Tauri commands over `src-tauri/crates/explorer-platform/src/thumbnails.rs`, re-exporting the decode helpers other app modules use (#2027).
 - `thumbnails/preview_rendition.rs` — `get_preview_image` command and the asset-protocol scope for the rendition cache directory (`allow_rendition_directory`); renditions are made by `src-tauri/crates/explorer-platform/src/thumbnails/preview_rendition.rs`; scope tests in `src-tauri/test_support/preview_rendition_scope.rs` (#1054, #2027).
 - `media_duration.rs` — `get_media_durations` Tauri command over `src-tauri/crates/explorer-platform/src/media_duration.rs` (#995, #2040).
-- `memory_release.rs` — after a large listing reply is encoded (and once more at the next listing), returns glibc arenas' freed pages with `malloc_trim` on Linux/glibc; a no-op elsewhere (#1416).
 - `palette.rs` — `extract_palette` Tauri command over `src-tauri/crates/explorer-platform/src/palette.rs` (#203, #2068).
 - `wallpaper.rs` — `set_as_wallpaper` Tauri command over `src-tauri/crates/explorer-platform/src/wallpaper/mod.rs` (#2027).
 - `archive.rs` — zip compress/extract/cancel and listing Tauri commands over `src-tauri/crates/explorer-platform/src/archive.rs` (#2068): acquires the renderer owner and the window's recovery runtime, runs the platform job under `file_history::run_forward` (one forward history position) with `progress::AppEvents` as its progress sink. Its run-path tests (`src-tauri/test_support/archive_admission.rs`) need the app's history service.
@@ -846,7 +846,6 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 - `portal.rs` — the FileChooser portal's `PickerHost` (Linux): opens the picker window, resolves `picker_respond` tokens, drops the window hold on destroy and exits the app; the service is `src-tauri/crates/explorer-platform/src/portal.rs` (#2155).
 - `crash_report.rs` — crash commands, the `<app log dir>/crashes` folder and the panic hook; crash files and bodies in `src-tauri/crates/explorer-platform/src/crash_report.rs` (#184, #2044).
 - `session_marker.rs` — re-exports `src-tauri/crates/explorer-platform/src/session_marker.rs` (#2044); its real SIGKILL/SIGTERM helper-process test stays here (`src-tauri/test_support/session_marker_test.rs`) because it installs the app's signal wiring.
-- `termination_signals.rs` — Unix SIGTERM/SIGINT/SIGHUP → disarm the session marker and exit through the app's orderly path, falling back to the signal's default action after 5 s or on a second signal (#1686).
 - `recent_errors.rs` — `recent_errors` command and the `tauri_plugin_log` dispatch-chain test over `src-tauri/crates/explorer-platform/src/recent_errors.rs` (#1685, #2044).
 - `recent_actions.rs` — `record_action`/`recent_actions` commands over the trail in `src-tauri/crates/explorer-platform/src/recent_actions.rs` (#1688, #2070); re-exports `render_for_crash` for the panic hook and frontend crash files.
 - `load_diagnostics/mod.rs` — slow-load commands, the `<app log dir>/slow-loads` folder and `begin_listing` over `src-tauri/crates/explorer-platform/src/load_diagnostics/mod.rs` (#1022, #2044).
@@ -907,7 +906,7 @@ Layout: frontend `src/lib/` (components / state / api / composables / domain / p
 
 - `mod.rs` — files module root + re-exports; `FileEntry` incl. `is_git_repo` and `metadata_to_entry`'s one-stat-per-directory git-repo-root detection (#463).
 - `dir_listing.rs` — cached directory reads and fresh complete snapshots with owned observation, sorted in core's Name order (`sort_entries`, #2073); `is_directory_empty` forwards to `src-tauri/crates/explorer-platform/src/files/emptiness.rs`. Hot.
-- `directory_wire.rs` — binary listing encoding (TEL1 header + columns, an optional sub-second modified-time column flagged `nanos`, #2046) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to `memory_release.rs`.
+- `directory_wire.rs` — binary listing encoding (TEL1 header + columns, an optional sub-second modified-time column flagged `nanos`, #2046) with exact path-prefix factoring; native caches retain ordinary entries. Reports each encoded listing to the platform's `memory_release.rs` (glibc only).
 - `listing_reaper.rs` — frees large unshared listings on a background thread so the IPC reply is not held behind their drop (#1417).
 - `directory_cache.rs` — bounded shared directory snapshots; request-owned publication permits reject invalidated, evicted and superseded reads.
 - `src-tauri/crates/explorer-platform/src/files/move_session.rs` — the move effect for that engine: physical inspection, same-directory no-op, subtree rejection, un-prompted-overwrite refusal, and an incomplete source removal reported as uncertain rather than success.
@@ -1264,6 +1263,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `wsl.rs` — WSL UNC path parsing (`\\wsl.localhost\<distro>\…` → distro + Linux path), shared by terminal/search/git delegation.
 - `platform.rs` — host capabilities that shape recorded history: `TRASH_RESTORE_SUPPORTED` and the `TrashRestore` value passed to history admission (macOS has no trash restore).
 - `task_registry.rs` — cancellable background task registry.
+- `termination_signals.rs` — Unix only (moved from the app, #2170): SIGTERM/SIGINT/SIGHUP → disarm the session marker and call the shell's `request_exit`, falling back to the signal's default action after 5 s or on a second signal (#1686); runs on the platform executor.
 - `process_ext.rs` — suppress console-window flash and own cancellable process trees; drain both pipes with optional output limits and continue cancellation after launcher exit.
 - `wire_path.rs` — canonical wire text for native paths (#1592, ADR 0031): bijective encode/decode (invalid bytes ↔ U+EF00+byte), wire path algebra (`parent`/`file_name`/`join`), lossy display text and `refuse_escaped` for surfaces without phase-1 support. The only sanctioned native↔text conversion (`clippy.toml`). Tests: `test_support/wire_path_test.rs` (vectors + proptests), `test_support/wire_path_fs_test.rs` (real-filesystem regressions, mounted from `files/mod.rs`).
 - `diagnostics.rs` — bounded, ordered completion diagnostics, independent of batch failures; lazy formatting stops at the output limit; bounded panic descriptions are shared by worker and replacement execution.
@@ -1298,6 +1298,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `service_state/tests.rs` — private native ledger, custody, restart, corruption and commit-failure fixtures.
 - `service_state/test_fs.rs` — per-ledger filesystem fault and power-loss oracle for creation, partial writes, rename, and unlink; tracks entry and content durability separately.
 - `src-tauri/test_support/wire_path_listing_test.rs` — reserved-Unicode listing + rename regression (#1592) using the production listing and mutation; split from the wire-path codec tests in `explorer-platform`.
+- `memory_release.rs` — Linux/glibc only (#1416, moved #2168; the app re-exports it at `crate::memory_release`): `configure_allocator` fixes glibc's mmap/trim thresholds at startup; `listing_encoded` (after a 10k+ listing is encoded, and once more at the next listing) and `listing_freed` (after the app's `listing_reaper` frees one) return arenas' freed pages with `malloc_trim`. Policy tests in `test_support/memory_release.rs`.
 - `executor.rs` — the blocking-work executor seam replacing `tauri::async_runtime::spawn_blocking`: always one global multi-thread runtime (never the caller's), which the Tauri app points at its own runtime via `install` at startup (#2024).
 - `os_recent/mod.rs` — `opened_times`/`opened_times_blocking` and the `OsRecentSource` adapter seam (newest-wins merge across sources; macOS Spotlight / Windows Recent `.lnk` adapters pending, #1526).
 - `os_recent/xbel.rs` — Linux adapter: parses `$XDG_DATA_HOME/recently-used.xbel` (percent-decoded OsString bytes, newest of visited/modified), mtime+size-keyed parse cache, 8 MiB bound (#1526).
@@ -1506,6 +1507,7 @@ TraceExplorer's image UI, provider adapters and SQLite journal are maintained in
 - `issue_651_search_cache.rs` — Quick Open search-cache invalidation and TTL contracts (#651) for `search_cache.rs`.
 - `wire_path_test.rs` — wire-path bijection, canonicality and shared-vector contracts over `tests/fixtures/wire-path.json` (#1592).
 - `git_branch_status_tests.rs` — temp-repo `classify_branches` tests (merge, squash, partial squash, stale, protected trunk, bounded searches) for `git_branch_status.rs` (#1081; moved from `src-tauri/test_support/`, #2042).
+- `src-tauri/crates/explorer-platform/test_support/memory_release.rs` — large-listing release policy: small listings never release, a large one releases now and once more at the next listing (#1416).
 - `src-tauri/crates/explorer-platform/test_support/media_duration.rs` — MP4/MOV/Matroska header durations, unsupported/missing inputs and the real-ffmpeg fallback (#995).
 - `src-tauri/crates/explorer-platform/test_support/media_duration_bounds.rs` — parser and ffmpeg-probe bounds (Matroska sibling budget and element/segment boundaries, short `mvhd`, a fake ffmpeg killed at its deadline, `Duration:` text in paths/tags ignored; ADR 0028).
 - `src-tauri/crates/explorer-platform/test_support/watch_observation.rs` — native observation contracts over `NativeHarness` (moved from `src-tauri/test_support/`, #2046).

@@ -27,7 +27,7 @@ import { startConfigWatch } from "./config-watch";
 import { registerAllCommands } from "./command-definitions";
 import { startWindowKeyboard } from "./window-keyboard";
 import { keybindingsStore } from "./keybindings.svelte";
-import { getCommand, executeCommand } from "./commands.svelte";
+import { getCommand, executeCommand, refreshCommandHistory } from "./commands.svelte";
 import { dialogStore } from "./dialogs.svelte";
 import { windowSizeStore } from "./window-size.svelte";
 import { createFileRecoverySession } from "./file-recovery-session.svelte";
@@ -87,6 +87,7 @@ export function startWindowSession(options: WindowSessionOptions) {
     if (options.picker) {
       void bookmarksStore.init().catch(reportError);
       void manualHiddenStore.init().catch(reportError);
+      void keybindingsStore.init().catch(reportError);
       return { dispose, recovery, markCoreReady() {}, markBackgroundReady() {} };
     }
     stops.push(() => { void recovery?.dispose().catch(reportError); });
@@ -126,6 +127,9 @@ export function startWindowSession(options: WindowSessionOptions) {
     void bookmarksStore.init().catch(reportError);
     void folderViewsStore.init().catch(reportError);
     void manualHiddenStore.init().catch(reportError);
+    void keybindingsStore.init().catch(reportError);
+    // Ranked before the palette's first open (#2178); failures stay optional.
+    void refreshCommandHistory();
     void gitStatusStore.initWatcherListener().catch(reportError);
     stops.push(initTabTransferListener());
     stops.push(startNativeLaunchReceiver());

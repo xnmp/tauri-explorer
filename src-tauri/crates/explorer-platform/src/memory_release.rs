@@ -20,7 +20,10 @@
 //! `malloc_trim(0)` after a large listing returns the free pages inside every
 //! arena. Neither changed folder-open time (see docs/performance.md).
 //!
-//! Other platforms are untouched: their allocators were not measured here.
+//! Linux/glibc only (the module is compiled nowhere else): other platforms'
+//! allocators were not measured here. A shell calls [`configure_allocator`]
+//! once at startup and [`listing_encoded`] once it has encoded or consumed
+//! each directory listing (#2168).
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -32,20 +35,20 @@ const LARGE_LISTING_ENTRIES: usize = 10_000;
 ///
 /// A large listing releases right after its reply is encoded, which returns
 /// the scan's transient memory; the reply bytes are freed only once the
-/// webview has taken them. (A large listing's entries are freed by
-/// `files::listing_reaper`, which releases on its own through
+/// webview has taken them. (In the Tauri app a large listing's entries are
+/// freed by `files::listing_reaper`, which releases on its own through
 /// [`listing_freed`]; smaller or still-cached ones are freed inline.) That
 /// memory is owed one more release, paid when the next listing of any size is
 /// encoded, by which time the previous reply has been delivered.
 #[derive(Debug, Default)]
-pub(crate) struct ReleasePolicy {
+struct ReleasePolicy {
     owed: bool,
 }
 
 impl ReleasePolicy {
     /// Record an encoded listing of `entries` entries; true when freed memory
     /// should be returned now.
-    pub(crate) fn listing_encoded(&mut self, entries: usize) -> bool {
+    fn listing_encoded(&mut self, entries: usize) -> bool {
         let large = entries >= LARGE_LISTING_ENTRIES;
         let release = large || self.owed;
         self.owed = large;
@@ -57,38 +60,38 @@ static POLICY: Mutex<ReleasePolicy> = Mutex::new(ReleasePolicy { owed: false });
 /// Coalesces releases: one queued release covers every listing before it runs.
 static QUEUED: AtomicBool = AtomicBool::new(false);
 
-/// Called once a directory listing's reply has been encoded.
-pub(crate) fn listing_encoded(entries: usize) {
+/// Called once a directory listing of `entries` entries has been encoded (or,
+/// in a shell without an encoded reply, consumed).
+pub fn listing_encoded(entries: usize) {
     let release = POLICY
         .lock()
         .unwrap_or_else(|error| error.into_inner())
         .listing_encoded(entries);
-    if !release || !RELEASES_MEMORY || QUEUED.swap(true, Ordering::AcqRel) {
+    if !release || QUEUED.swap(true, Ordering::AcqRel) {
         return;
     }
     // Off the IPC path: trimming walks every arena (a few milliseconds).
-    tauri::async_runtime::spawn_blocking(|| {
+    crate::executor::spawn_blocking(|| {
         QUEUED.store(false, Ordering::Release);
         release_freed_memory();
     });
 }
 
-/// Called by `files::listing_reaper` once it has freed a deferred listing's
-/// entries (#1417), on its own thread, so the release costs no reply time.
-pub(crate) fn listing_freed(entries: usize) {
-    if RELEASES_MEMORY && entries >= LARGE_LISTING_ENTRIES {
+/// Called once a deferred listing's entries have been freed off the reply
+/// path (the app's `files::listing_reaper`, #1417), on the freeing thread, so
+/// the release costs no reply time.
+pub fn listing_freed(entries: usize) {
+    if entries >= LARGE_LISTING_ENTRIES {
         release_freed_memory();
     }
 }
 
 /// glibc's default mmap and trim thresholds (128 KiB), set explicitly so they
 /// stay fixed instead of rising after the first large free.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
 const FIXED_THRESHOLD: libc::c_int = 128 * 1024;
 
 /// Call once at startup, before any large allocation.
-pub(crate) fn configure_allocator() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub fn configure_allocator() {
     // SAFETY: mallopt only adjusts allocator tuning parameters; a rejected
     // value leaves the previous setting in place.
     unsafe {
@@ -97,9 +100,6 @@ pub(crate) fn configure_allocator() {
     }
 }
 
-const RELEASES_MEMORY: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
-
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
 fn release_freed_memory() {
     // SAFETY: malloc_trim only returns free pages to the kernel; it takes each
     // arena's lock and has no preconditions on the caller.
@@ -107,9 +107,6 @@ fn release_freed_memory() {
         libc::malloc_trim(0);
     }
 }
-
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-fn release_freed_memory() {}
 
 #[cfg(test)]
 #[path = "../test_support/memory_release.rs"]

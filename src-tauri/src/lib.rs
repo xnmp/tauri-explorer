@@ -64,8 +64,6 @@ pub mod launch_args;
 mod native_file_drag;
 #[cfg(unix)]
 pub(crate) use explorer_platform::process_supervisor;
-#[cfg(unix)]
-mod termination_signals;
 
 /// `tauri-explorer --diagnostics` (#1687): print the environment, log folder,
 /// newest crash and WARN/ERROR tail, then exit before any window, webview or
@@ -105,7 +103,8 @@ pub fn run_process_supervisor() -> Option<i32> {
 }
 mod load_diagnostics;
 mod media_duration;
-mod memory_release;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub(crate) use explorer_platform::memory_release;
 mod nano_banana;
 mod palette;
 pub(crate) use explorer_platform::platform;
@@ -234,6 +233,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
         .unwrap_or(f64::NAN);
 
     // Keep large transient listing buffers from pinning glibc arenas (#1416).
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     memory_release::configure_allocator();
     // Avoid WebKitGTK's DMABuf Wayland protocol errors without giving up
     // composited painting (#1057); see webkit_renderer.
@@ -581,6 +581,8 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
             config::read_config_file,
             shared_history::shared_history_read,
             shared_history::shared_history_mutate,
+            shared_history::list_command_history,
+            shared_history::record_command_access,
             open_history::read_open_history,
             open_history::write_open_history,
             os_recent::os_opened_times,
@@ -781,7 +783,7 @@ pub fn run_with_process_entry(launch_dir: Option<String>, t_process_entry: std::
                 #[cfg(unix)]
                 {
                     let handle = app.handle().clone();
-                    if let Err(error) = termination_signals::install(move || handle.exit(0)) {
+                    if let Err(error) = explorer_platform::termination_signals::install(move || handle.exit(0)) {
                         log::warn!("Termination signal handling is unavailable: {error}");
                     }
                 }

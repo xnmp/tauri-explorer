@@ -260,3 +260,33 @@ export async function waitForStableWidth(scroller: Locator, quietMs = 400): Prom
     requestAnimationFrame(tick);
   }), quietMs);
 }
+
+/** keybindings.json as the mock backend holds it once this page's writes
+ * land, without its `$version` stamp: the overrides (#2176). */
+export async function storedShortcutOverrides(page: Page): Promise<Record<string, string | null>> {
+  return page.evaluate(async () => {
+    // Queued behind this page's own pending merges, as the store reads.
+    const modulePath = "/src/lib/state/persisted.ts";
+    const { mergeConfigQueued } = await import(modulePath);
+    const text = await mergeConfigQueued("keybindings.json", { set: {}, remove: [] }) as string;
+    const { $version: _stamp, ...overrides } = text ? JSON.parse(text) : {};
+    return overrides;
+  });
+}
+
+/**
+ * Reload as a restart does: the mock config store lives in page memory, so
+ * carry keybindings.json across through the mock's config seed, as a disk
+ * would keep it (#2176).
+ */
+export async function reloadKeepingKeybindings(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    // Queued behind this page's own pending merges, as the store reads.
+    const modulePath = "/src/lib/state/persisted.ts";
+    const { mergeConfigQueued } = await import(modulePath);
+    const text = await mergeConfigQueued("keybindings.json", { set: {}, remove: [] }) as string;
+    const seed = JSON.parse(localStorage.getItem("mock-config-files") || "{}");
+    localStorage.setItem("mock-config-files", JSON.stringify({ ...seed, "keybindings.json": text }));
+  });
+  await page.reload();
+}

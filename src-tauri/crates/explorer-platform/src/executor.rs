@@ -30,7 +30,7 @@ pub fn install(resolve: fn() -> Handle) -> bool {
     RESOLVER.set(resolve).is_ok()
 }
 
-fn handle() -> Handle {
+pub(crate) fn handle() -> Handle {
     RESOLVED
         .get_or_init(|| match RESOLVER.get() {
             Some(resolve) => resolve(),

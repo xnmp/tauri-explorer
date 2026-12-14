@@ -8,6 +8,11 @@ const fixture = {
   tree: { kids: [{ name: "home", kids: [{ name: "ines", kids: [{ name: "Field", kids: [{ name: "a.txt", text: "a" }] }] }] }] },
 };
 const settingsOf = (plan: ReturnType<typeof planDemoBoot>) => JSON.parse(plan.storage["explorer-settings"]);
+/** The overrides the demo's keybindings.json holds, without its stamp. */
+const keybindingsOf = (plan: ReturnType<typeof planDemoBoot>) => {
+  const { $version: _stamp, ...bindings } = JSON.parse(JSON.parse(plan.storage["mock-config-files"])["keybindings.json"]);
+  return bindings;
+};
 
 describe("planDemoBoot", () => {
   it("seeds the fixture world, host settings, keybindings, bookmarks and launch path", () => {
@@ -17,7 +22,7 @@ describe("planDemoBoot", () => {
     expect(plan.report).toEqual({ fixture: "provided", error: null, warnings: [] });
     expect(plan.world?.user.home).toBe("/home/ines");
     expect(settingsOf(plan)).toMatchObject({ theme: "nord", enableTerminal: true, settingsVersion: CURRENT_SETTINGS_VERSION });
-    expect(JSON.parse(plan.storage["explorer-keybindings"])).toEqual({ "view.toggleSidebar": "Ctrl+B" });
+    expect(keybindingsOf(plan)).toEqual({ "view.toggleSidebar": "Ctrl+B" });
     expect(JSON.parse(plan.storage["explorer-bookmarks"])).toEqual([{ name: "Field", path: "/home/ines/Field", icon: "folder" }]);
     expect(JSON.parse(plan.storage["mock-config-files"])).toHaveProperty("settings.json");
     // The desktop's default system folders would be dead links into the fixture.
@@ -46,7 +51,7 @@ describe("planDemoBoot", () => {
 
   it("keeps only string or null shortcuts from keybindings", () => {
     const plan = planDemoBoot({ fixture, keybindings: { a: "Ctrl+A", b: null, c: 3, d: { x: 1 } } as never }, ctx);
-    expect(JSON.parse(plan.storage["explorer-keybindings"])).toEqual({ a: "Ctrl+A", b: null });
+    expect(keybindingsOf(plan)).toEqual({ a: "Ctrl+A", b: null });
     expect(planDemoBoot({ fixture, keybindings: [1, 2] as never }, ctx).report.warnings.join(" ")).toMatch(/keybindings/);
   });
 
@@ -96,7 +101,7 @@ describe("withoutDemoWorld", () => {
     const plan = withoutDemoWorld(planDemoBoot({ fixture, settings: { theme: "nord" }, keybindings: { a: "Ctrl+A" } }, ctx), "install failed");
     expect(plan).toMatchObject({ world: null, launch: null, report: { fixture: "builtin", error: "install failed" } });
     expect(settingsOf(plan)).toMatchObject({ theme: "nord" });
-    expect(JSON.parse(plan.storage["explorer-keybindings"])).toEqual({ a: "Ctrl+A" });
+    expect(keybindingsOf(plan)).toEqual({ a: "Ctrl+A" });
     expect(plan.storage).not.toHaveProperty("explorer-bookmarks");
     expect(JSON.parse(plan.storage["mock-config-files"])).not.toHaveProperty("bookmarks.json");
   });

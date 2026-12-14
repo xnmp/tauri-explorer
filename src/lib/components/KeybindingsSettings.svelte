@@ -15,6 +15,7 @@
   } from "$lib/domain/keybinding-parser";
   import { chordPrefixFallbackLabel } from "$lib/domain/window-keys";
   import { planShortcutImport } from "$lib/domain/shortcut-import";
+  import { KEYBINDINGS_VERSION_FIELD } from "$lib/domain/keybindings-file";
   import { createShortcutRecorder } from "$lib/state/shortcut-recorder";
   import type { RecordingMode, ShortcutRecording } from "$lib/domain/shortcut-recording";
 
@@ -167,7 +168,8 @@
   let importStatus = $state<string | null>(null);
 
   function exportKeybindings(): void {
-    const data = JSON.stringify(keybindingsStore.userShortcuts, null, 2);
+    // The same document as keybindings.json, so either can be imported (#2176).
+    const data = JSON.stringify(keybindingsStore.document, null, 2);
     const blob = new Blob([data], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -200,6 +202,8 @@
     const invalid: string[] = [];
     const entries: Array<[string, string | null]> = [];
     for (const [commandId, shortcut] of Object.entries(parsed as Record<string, unknown>)) {
+      // This install's defaults, not the exporter's, decide its stamp.
+      if (commandId === KEYBINDINGS_VERSION_FIELD) continue;
       const valid =
         knownIds.has(commandId) &&
         (shortcut === null || (typeof shortcut === "string" && isValidShortcutString(shortcut)));

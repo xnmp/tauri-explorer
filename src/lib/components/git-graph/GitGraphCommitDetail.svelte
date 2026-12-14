@@ -338,6 +338,8 @@
     width: 100%;
     box-sizing: border-box;
     resize: vertical;
+    /* WebKit lays the placeholder out too wide at root zoom != 100% (#2172). */
+    overflow-x: hidden;
     min-height: 44px;
     padding: 6px 8px;
     font-family: inherit;

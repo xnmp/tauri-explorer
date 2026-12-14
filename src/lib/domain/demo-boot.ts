@@ -12,7 +12,8 @@ import { convertDemoFixture, type DemoWorld } from "./demo-fixture";
 import type { DemoInit } from "./demo-protocol";
 import { QUICK_ACCESS_FOLDER_NAMES } from "./quick-access";
 import { CURRENT_SETTINGS_VERSION } from "./settings-migration";
-import { CURRENT_KEYBINDINGS_VERSION, KEYBINDINGS_VERSION_KEY } from "./keybinding-migration";
+import { CURRENT_KEYBINDINGS_VERSION } from "./keybinding-migration";
+import { KEYBINDINGS_FILE, keybindingsDocument } from "./keybindings-file";
 
 /** Settings that differ from a fresh install: the demo shows features that are off by default. */
 export const DEMO_DEFAULT_SETTINGS: Readonly<Record<string, unknown>> = { enableTerminal: true, enableGitGraph: true };
@@ -79,13 +80,13 @@ export function resolveDemoAssetBase(raw: unknown, pageUrl: string): { url: stri
 
 function storageSeed(settings: Record<string, unknown>, keybindings: Record<string, string | null>, world: DemoWorld | null) {
   const stored = { ...DEMO_DEFAULT_SETTINGS, ...settings, settingsVersion: CURRENT_SETTINGS_VERSION };
-  const config: Record<string, string> = { "settings.json": JSON.stringify(stored, null, 2) };
+  const config: Record<string, string> = {
+    "settings.json": JSON.stringify(stored, null, 2),
+    // A demo is a fresh install: show current defaults, not pinned old ones (#2104).
+    [KEYBINDINGS_FILE]: JSON.stringify(keybindingsDocument(keybindings, CURRENT_KEYBINDINGS_VERSION), null, 2),
+  };
   const storage: Record<string, string> = {
     "explorer-settings": JSON.stringify(stored),
-    "explorer-keybindings": JSON.stringify(keybindings),
-    "explorer-keybindings-sidebar-migration": "true",
-    // A demo is a fresh install: show current defaults, not pinned old ones (#2104).
-    [KEYBINDINGS_VERSION_KEY]: JSON.stringify(CURRENT_KEYBINDINGS_VERSION),
   };
   if (world) {
     // The sidebar shows exactly the fixture's bookmarks: the desktop's default

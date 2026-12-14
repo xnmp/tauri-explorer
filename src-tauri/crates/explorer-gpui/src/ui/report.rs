@@ -11,7 +11,10 @@
 //! Sending and opening a browser go through `AppState::report_sender` and
 //! `AppState::url_opener`; tests record both, so nothing leaves the machine.
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use futures::future::LocalBoxFuture;
 use gpui_kit::base::TestTextExt as _;
@@ -22,7 +25,7 @@ use gpui_kit::*;
 use crate::ui::button::Unavailable as _;
 
 use crate::domain::toast::ToastKind;
-use crate::domain::user_report::{self as rules, DiagnosticKind, Kind};
+use crate::domain::user_report::{self as rules, DiagnosticKind, Kind, ReportTokenState, Route};
 use crate::model::user_report::{Attachment, Submission};
 use crate::ui::app_state::AppState;
 use crate::ui::field::{AreaResize, Field as FieldClass, TextField};
@@ -47,6 +50,9 @@ pub type ReportSender = Rc<
 pub type UrlOpener = Rc<dyn Fn(&str, &mut App) -> Result<(), String>>;
 /// The redacted recent-errors excerpt (`recent_errors::recent_errors`).
 pub type ErrorsSource = Rc<dyn Fn() -> LocalBoxFuture<'static, String>>;
+
+/// Whether a GitHub report token is stored (`user_report_token_state`).
+pub type TokenSource = Rc<dyn Fn() -> LocalBoxFuture<'static, ReportTokenState>>;
 
 /// The recent-actions trail (`recent_actions::render`).
 pub type ActionsSource = Rc<dyn Fn() -> String>;
@@ -120,6 +126,24 @@ pub fn no_errors() -> ErrorsSource {
     Rc::new(|| Box::pin(async { String::new() }))
 }
 
+/// Default outside the app and in tests: never touches the OS keyring.
+pub fn no_token() -> TokenSource {
+    Rc::new(|| Box::pin(async { ReportTokenState::Absent }))
+}
+
+/// The app's wiring: checks the OS credential store off the UI thread.
+pub fn app_token() -> TokenSource {
+    Rc::new(|| {
+        Box::pin(async {
+            crate::model::platform::spawn(
+                explorer_platform::user_report_github::user_report_token_state(),
+            )
+            .await
+            .unwrap_or(ReportTokenState::Unavailable)
+        })
+    })
+}
+
 /// The app's wiring: the platform relay with this shell's version, a
 /// GitHub-only browser opener and this session's logged warnings.
 pub fn app_sender() -> ReportSender {
@@ -174,6 +198,48 @@ const GAP: f32 = 16.;
 const LABEL: f32 = 13.;
 const LINE: f32 = 1.5;
 
+/// Maximum edge (device px) of a decoded report attachment thumbnail (`RM-33`).
+const THUMB_MAX_EDGE: u32 = 128;
+
+enum ThumbState {
+    Loading,
+    Ready(Arc<RenderImage>),
+    Failed,
+}
+
+fn attachment_key(a: &Attachment) -> u64 {
+    let mut h = DefaultHasher::new();
+    a.name.hash(&mut h);
+    a.media_type.hash(&mut h);
+    a.bytes.hash(&mut h);
+    h.finish()
+}
+
+/// Decodes an image attachment through the shell's budgeted picture loader
+/// and downscales it for the attachment list thumbnail (`RM-33`).
+fn decode_attachment_thumb(bytes: Vec<u8>) -> Option<image::RgbaImage> {
+    let crate::model::picture::Loaded::Frames(frames) =
+        crate::model::picture::load_bytes(bytes).ok()?
+    else {
+        return None;
+    };
+    let buf = frames.into_iter().next()?.into_buffer();
+    let (w, h) = buf.dimensions();
+    let long = w.max(h);
+    if long <= THUMB_MAX_EDGE {
+        return Some(buf);
+    }
+    let scale = THUMB_MAX_EDGE as f32 / long as f32;
+    let nw = ((w as f32 * scale).round() as u32).max(1);
+    let nh = ((h as f32 * scale).round() as u32).max(1);
+    Some(image::imageops::resize(
+        &buf,
+        nw,
+        nh,
+        image::imageops::FilterType::Triangle,
+    ))
+}
+
 pub struct ReportView {
     focus: FocusHandle,
     title: Entity<InputState>,
@@ -193,9 +259,15 @@ pub struct ReportView {
     recent_actions: String,
     /// The clipboard holds a report attachment (probed on open).
     clipboard_available: bool,
+    /// Whether a GitHub report token is stored (probed on open, `RM-32`).
+    token_state: ReportTokenState,
+    /// Decoded thumbnails for image attachments (`RM-33`), keyed by content.
+    thumbs: HashMap<u64, ThumbState>,
+    thumb_tasks: HashMap<u64, Task<()>>,
     scroll: ScrollHandle,
     _errors: Task<()>,
     _probe: Task<()>,
+    _token: Task<()>,
 }
 
 impl EventEmitter<DialogEvent> for ReportView {}
@@ -269,7 +341,40 @@ impl ReportView {
             })
             .ok();
         });
+        let token_src = AppState::get(cx).report_token.clone();
+        let token = cx.spawn(async move |this, cx| {
+            let state = token_src().await;
+            this.update(cx, |this, cx| {
+                this.token_state = state;
+                cx.notify();
+            })
+            .ok();
+        });
         let recent_actions = (AppState::get(cx).recent_actions)();
+        cx.on_release(|this: &mut Self, cx| {
+            let ready: Vec<Arc<RenderImage>> = this
+                .thumbs
+                .drain()
+                .filter_map(|(_, s)| match s {
+                    ThumbState::Ready(img) => Some(img),
+                    _ => None,
+                })
+                .collect();
+            this.thumb_tasks.clear();
+            if !ready.is_empty() {
+                cx.defer(move |cx| {
+                    for window in cx.windows() {
+                        for img in &ready {
+                            let img = img.clone();
+                            let _ = window.update(cx, |_, w, _| {
+                                let _ = w.drop_image(img);
+                            });
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             title,
@@ -284,9 +389,71 @@ impl ReportView {
             recent_errors: String::new(),
             recent_actions,
             clipboard_available: false,
+            token_state: ReportTokenState::Absent,
+            thumbs: HashMap::new(),
+            thumb_tasks: HashMap::new(),
             scroll,
             _errors: errors,
             _probe: probe,
+            _token: token,
+        }
+    }
+
+    /// The decoded thumbnail for attachment `index`, once ready (tests).
+    pub fn attachment_thumb(&self, index: usize, cx: &App) -> Option<Arc<RenderImage>> {
+        let a = AppState::get(cx).report.attachments().get(index)?;
+        if a.is_video() {
+            return None;
+        }
+        match self.thumbs.get(&attachment_key(a)) {
+            Some(ThumbState::Ready(img)) => Some(img.clone()),
+            _ => None,
+        }
+    }
+
+    fn sync_thumbs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let needed: Vec<(u64, Vec<u8>)> = AppState::get(cx)
+            .report
+            .attachments()
+            .iter()
+            .filter(|a| !a.is_video())
+            .map(|a| (attachment_key(a), a.bytes.clone()))
+            .collect();
+        let keep: Vec<u64> = needed.iter().map(|(k, _)| *k).collect();
+        self.thumbs.retain(|k, state| {
+            if keep.contains(k) {
+                return true;
+            }
+            if let ThumbState::Ready(img) = state {
+                let _ = window.drop_image(img.clone());
+            }
+            false
+        });
+        self.thumb_tasks.retain(|k, _| keep.contains(k));
+        for (key, bytes) in needed {
+            if self.thumbs.contains_key(&key) {
+                continue;
+            }
+            self.thumbs.insert(key, ThumbState::Loading);
+            let work = AppState::spawn_blocking(cx, move || decode_attachment_thumb(bytes));
+            let task = cx.spawn(async move |this, cx| {
+                let decoded = work.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.thumb_tasks.remove(&key);
+                    if !this.thumbs.contains_key(&key) {
+                        return;
+                    }
+                    let state = match decoded {
+                        Some(buf) => {
+                            ThumbState::Ready(Arc::new(RenderImage::new([image::Frame::new(buf)])))
+                        }
+                        None => ThumbState::Failed,
+                    };
+                    this.thumbs.insert(key, state);
+                    cx.notify();
+                });
+            });
+            self.thumb_tasks.insert(key, task);
         }
     }
 
@@ -400,10 +567,20 @@ impl ReportView {
             return;
         };
         persist_draft(cx);
+        let use_github_token =
+            rules::route(self.token_state, submission.attachments.len()) == Route::GitHubToken;
         let client = crate::ui::mutations::session(window, cx).client;
         let scale = Some(f64::from(window.scale_factor()));
         cx.emit(DialogEvent::Close);
-        send(submission, sections, crash_offered, client, scale, cx);
+        send(
+            submission,
+            sections,
+            crash_offered,
+            use_github_token,
+            client,
+            scale,
+            cx,
+        );
     }
 
     fn pick_files(&mut self, cx: &mut Context<Self>) {
@@ -634,6 +811,7 @@ fn send(
     submission: Submission,
     sections: Vec<(DiagnosticKind, String)>,
     crash_settled: bool,
+    use_github_token: bool,
     client: u64,
     scale: Option<f64>,
     cx: &mut App,
@@ -655,7 +833,7 @@ fn send(
                 })
                 .collect()
         }),
-        use_github_token: Some(false),
+        use_github_token: Some(use_github_token),
     };
     // Not counted as a file mutation: a report held by the relay is the
     // user's to wait for, not work the app must settle.
@@ -882,14 +1060,23 @@ impl ReportView {
 
 impl Render for ReportView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_thumbs(window, cx);
         let tk = Tokens::get(cx);
         let state = AppState::get(cx);
         let draft = state.report.text().clone();
-        let attachments: Vec<(String, bool)> = state
+        let attachments: Vec<(String, bool, Option<Arc<RenderImage>>)> = state
             .report
             .attachments()
             .iter()
-            .map(|a| (a.name.clone(), a.is_video()))
+            .map(|a| {
+                let thumb = (!a.is_video())
+                    .then(|| match self.thumbs.get(&attachment_key(a)) {
+                        Some(ThumbState::Ready(img)) => Some(img.clone()),
+                        _ => None,
+                    })
+                    .flatten();
+                (a.name.clone(), a.is_video(), thumb)
+            })
             .collect();
         let submitting = state.report.submitting();
         let reading = state.report.reading();
@@ -1088,7 +1275,7 @@ impl Render for ReportView {
                         .child(error.clone().test_text(error.clone())),
                 );
             }
-            for (i, (name, video)) in attachments.iter().enumerate() {
+            for (i, (name, video, thumb)) in attachments.iter().enumerate() {
                 media = media.child(
                     div()
                         .id(("report-attachment", i))
@@ -1099,13 +1286,25 @@ impl Render for ReportView {
                             div()
                                 .size(tk.px(32.))
                                 .flex_none()
+                                .overflow_hidden()
                                 .rounded(tk.px(4.))
                                 .bg(tk.c(|t| t.control_fill.over(t.background)))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .text_size(tk.text_px(10.))
-                                .when(*video, |d| d.child("\u{25B6} Video")),
+                                .when(*video, |d| d.child("\u{25B6} Video"))
+                                .when_some(thumb.clone(), |d, image| {
+                                    d.child(
+                                        img(ImageSource::Render(image))
+                                            .size_full()
+                                            .aspect_ratio(1.0)
+                                            .rounded(tk.px(4.))
+                                            .object_fit(ObjectFit::Cover)
+                                            .id(("report-attachment-thumb", i))
+                                            .test_support(),
+                                    )
+                                }),
                         )
                         .child(
                             div()
@@ -1201,9 +1400,9 @@ impl Render for ReportView {
             }
             let includes = (!diagnostics.crash.is_empty() && self.include_crash)
                 || diagnostics.plan.iter().any(|p| p.included);
+            let route_notice = rules::route_notice(self.token_state, attachments.len());
             let disclosure = format!(
-                "Submitting creates a public GitHub issue. {} Your description, optional contact details, app and OS version, and any images and videos will be public. Attachments are uploaded to public hosting. Local logs are not attached automatically{}.",
-                rules::ROUTE_NOTICE,
+                "Submitting creates a public GitHub issue. {route_notice} Your description, optional contact details, app and OS version, and any images and videos will be public. Attachments are uploaded to public hosting. Local logs are not attached automatically{}.",
                 if includes { "; the diagnostics you included above are" } else { "" }
             );
             body = body.child(

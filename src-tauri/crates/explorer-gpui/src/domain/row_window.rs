@@ -11,7 +11,9 @@ use std::ops::Range;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rows {
     /// `tops[k]` is row `k`'s top; the last entry is the rows' total height.
-    tops: Vec<f32>,
+    /// Summed in f64 (`FRAC-R6`): f32 sums of fractional heights drift
+    /// thousands of px by 100k rows and step rows a quantum apart.
+    tops: Vec<f64>,
 }
 
 impl Rows {
@@ -21,7 +23,7 @@ impl Rows {
         let mut at = 0.0;
         tops.push(at);
         for h in heights {
-            at += h.max(0.0);
+            at += f64::from(h.max(0.0));
             tops.push(at);
         }
         Rows { tops }
@@ -37,17 +39,40 @@ impl Rows {
 
     /// All rows, end to end.
     pub fn total(&self) -> f32 {
-        self.tops[self.len()]
+        self.top(self.len())
     }
 
     /// Row `k`'s top edge (the total past the last row).
     pub fn top(&self, k: usize) -> f32 {
-        self.tops[k.min(self.len())]
+        self.edge(k) as f32
     }
 
     /// Row `k`'s bottom edge.
     pub fn bottom(&self, k: usize) -> f32 {
         self.top(k + 1)
+    }
+
+    fn edge(&self, k: usize) -> f64 {
+        self.tops[k.min(self.len())]
+    }
+
+    /// The rows `span` at `scale`, as a share of a column `laid` zoomed px
+    /// tall: taken from the f64 edges, so a share is off by one f32
+    /// rounding, not by the error of subtracting two large f32 edges.
+    pub fn share(&self, span: Range<usize>, scale: f32, laid: f32) -> f32 {
+        if laid <= 0. {
+            return 0.;
+        }
+        let rows = self.edge(span.end) - self.edge(span.start.min(span.end));
+        (rows * f64::from(scale) / f64::from(laid)) as f32
+    }
+
+    /// The share of that column left below row `from`'s top.
+    pub fn rest(&self, from: usize, scale: f32, laid: f32) -> f32 {
+        if laid <= 0. {
+            return 0.;
+        }
+        (1. - self.edge(from) * f64::from(scale) / f64::from(laid)).max(0.) as f32
     }
 
     /// The rows that meet `[from, from + view)` (offsets from the first
@@ -57,8 +82,9 @@ impl Rows {
         let n = self.len();
         // First row whose bottom is below `from`; first row starting at or
         // past the view's end.
+        let (from, to) = (f64::from(from), f64::from(from) + f64::from(view));
         let first = self.tops[1..].partition_point(|&bottom| bottom <= from);
-        let end = self.tops[..n].partition_point(|&top| top < from + view);
+        let end = self.tops[..n].partition_point(|&top| top < to);
         if first >= end {
             return first.min(n)..first.min(n);
         }
@@ -103,6 +129,38 @@ mod tests {
             assert!(rows.window(from, 400.0, 3).len() <= 400 / 41 + 2 + 6);
         }
         assert_eq!(Rows::new(&[]).window(0.0, 400.0, 3), 0..0);
+    }
+
+    /// `FRAC-R6`: 100k rows of a fractional height at 200%. Summed in f32
+    /// the last rows started thousands of px early and stepped 137 or 137.5
+    /// zoomed px apart; every share must place a row where WebKit's
+    /// arithmetic does.
+    #[test]
+    fn a_hundred_thousand_fractional_rows_keep_their_pitch_at_200_percent() {
+        let (n, h, scale) = (100_000usize, 68.6f32, 2.0f32);
+        let rows = Rows::new(&vec![h; n]);
+        let exact = |k: usize| k as f64 * f64::from(h) * f64::from(scale);
+        let laid = exact(n).round() as f32;
+        assert!((f64::from(rows.total()) * 2. - exact(n)).abs() < 1.0);
+        for k in (n - 10..n).chain([0, 1, n / 2]) {
+            // Where layout puts row k: its spacer's share, then its own.
+            let top = f64::from(rows.share(0..k, scale, laid)) * f64::from(laid);
+            assert!(
+                (top - exact(k)).abs() < 0.5,
+                "row {k} at {top}, WebKit {}",
+                exact(k)
+            );
+            let pitch = f64::from(rows.share(k..k + 1, scale, laid)) * f64::from(laid);
+            assert!((pitch - 137.2).abs() < 1e-3, "row {k} is {pitch} tall");
+            let below = f64::from(rows.rest(k + 1, scale, laid)) * f64::from(laid);
+            assert!((top + pitch + below - f64::from(laid)).abs() < 0.5);
+        }
+        let last = rows.window(rows.total() - 400., 400., 0);
+        assert_eq!(
+            last,
+            n - 6..n,
+            "the window at the end is still the last rows"
+        );
     }
 
     #[test]

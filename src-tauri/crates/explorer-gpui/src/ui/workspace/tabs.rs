@@ -1953,7 +1953,7 @@ impl WorkspaceView {
                     // The tabs' widths follow this room; redraw when it changes.
                     move |bounds, window, _| {
                         if area.replace(bounds).size.width != bounds.size.width {
-                            window.refresh();
+                            crate::ui::redraw_after_frame(window);
                         }
                     },
                     |_, _, _, _| {},

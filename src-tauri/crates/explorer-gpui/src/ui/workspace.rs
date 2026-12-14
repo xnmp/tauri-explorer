@@ -1862,6 +1862,19 @@ impl WorkspaceView {
             }
             About => self.open_overlay(OverlayKind::About, window, cx),
             ReportIssue => self.open_overlay(OverlayKind::Report, window, cx),
+            OpenLogs => {
+                if let Some(dir) = AppState::get(cx).log_dir.clone() {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let wire = crate::domain::wire::to_wire(&dir);
+                    self.navigate_active(&wire, cx);
+                } else {
+                    self.show_toast(
+                        crate::domain::toast::ToastKind::Error,
+                        "Could not open the logs folder.".into(),
+                        cx,
+                    );
+                }
+            }
             ZoomIn | ZoomOut | ZoomReset => AppState::update_settings(cx, |s| match id {
                 ZoomIn => s.zoom_by(10.),
                 ZoomOut => s.zoom_by(-10.),
@@ -3667,9 +3680,8 @@ impl WorkspaceView {
                     canvas(
                         move |bounds, window, _| {
                             let width = f32::from(bounds.size.width);
-                            // `refresh` is ignored mid-frame; redraw after it.
                             if measured.replace(width) != width {
-                                window.on_next_frame(|window, _| window.refresh());
+                                crate::ui::redraw_after_frame(window);
                             }
                         },
                         |_, _, _, _| {},
@@ -3789,9 +3801,8 @@ impl WorkspaceView {
                 canvas(
                     move |bounds, window, _| {
                         let width = f32::from(bounds.size.width) / scale;
-                        // `refresh` is ignored mid-frame; redraw after it.
                         if measured.replace(width) != width {
-                            window.on_next_frame(|window, _| window.refresh());
+                            crate::ui::redraw_after_frame(window);
                         }
                     },
                     |_, _, _, _| {},

@@ -194,6 +194,10 @@ pub struct AppState {
     pub recent_actions: crate::ui::report::ActionsSource,
     /// Report attachments on the OS clipboard.
     pub report_clipboard: crate::ui::report::ReportClipboard,
+    /// Whether a GitHub report token is stored (`user_report_token_state`).
+    pub report_token: crate::ui::report::TokenSource,
+    /// Where the shell writes its log files (`OpenLogs`, `help.openLogs`).
+    pub log_dir: Option<PathBuf>,
     /// The crash the notice handed to Report Issue.
     pub attached_crash: Option<crate::ui::report::AttachedCrash>,
     /// An entry drag in flight, as other windows may receive it
@@ -647,6 +651,8 @@ impl AppState {
             recent_errors: crate::ui::report::no_errors(),
             recent_actions: crate::ui::report::process_actions(),
             report_clipboard: crate::ui::report::no_clipboard(),
+            report_token: crate::ui::report::no_token(),
+            log_dir: None,
             attached_crash: None,
             workspaces: Default::default(),
             window_order: Vec::new(),

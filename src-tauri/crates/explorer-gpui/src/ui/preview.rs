@@ -1281,7 +1281,7 @@ impl PreviewView {
         let view = view.on_prepaint(move |bounds, window, _| {
             let now = f32::from(bounds.size.width) / scale;
             if frontmatter::stacks(now) != frontmatter::stacks(width.replace(now)) {
-                window.refresh();
+                crate::ui::redraw_after_frame(window);
             }
         });
         div()

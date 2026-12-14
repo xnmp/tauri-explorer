@@ -82,6 +82,10 @@ pub fn init(store: AppState, cx: &mut App) {
     // single-line field already does here. Unbinding the kit's indent keys
     // leaves Tab to the window's order (`Root`).
     cx.bind_keys([
+        // GTK's `popup-menu` signal, which WebKitGTK turns into the
+        // keyboard `contextmenu` event, is Shift+F10 (the kit's binding)
+        // and the Menu key.
+        KeyBinding::new("menu", gpui_kit::component::menu::ShowContextMenu, None),
         KeyBinding::new("tab", Unbind("input::IndentInline".into()), Some("Input")),
         KeyBinding::new(
             "shift-tab",

@@ -1180,7 +1180,10 @@ fn context_menu_copy_path_writes_the_clipboard(cx: &mut TestAppContext) {
 /// keyboard menu for the focused element (`EventHandler::
 /// sendContextMenuEventForKey`: its box's left edge, 1px above its
 /// bottom), the cursor row being the WebView's focused `.entry-item`, in
-/// every view, as the Recycle Bin's does (KIT-B-R3).
+/// every view, as the Recycle Bin's does (KIT-B-R3). GTK binds its
+/// `popup-menu` keyboard signal, which WebKitGTK turns into that event, to
+/// the Menu key as well (PIX-4(q): the parity scenes press it, since
+/// Shift+F10 opens nothing in the harness's WebKitGTK).
 #[gpui_kit::test]
 fn shift_f10_opens_at_webkits_keyboard_anchor_for_the_cursor_row(cx: &mut TestAppContext) {
     let fx = fixture(cx);
@@ -1189,17 +1192,19 @@ fn shift_f10_opens_at_webkits_keyboard_anchor_for_the_cursor_row(cx: &mut TestAp
         CommandId::ViewList,
         CommandId::ViewTiles,
     ] {
-        run(cx, &fx, cmd);
-        select(cx, &fx, "no");
-        let row = find_bounds(cx, &fx, entry_id(&fx.root.join("notes.txt")));
-        keys(cx, &fx, "shift-f10");
-        let menu = find_bounds(cx, &fx, "popup-menu");
-        assert!(
-            near(menu.left(), row.left(), 1.0) && near(menu.top(), row.bottom() - px(1.), 1.0),
-            "{cmd:?}: the menu's corner {:?} is the row's anchor ({row:?})",
-            menu.origin
-        );
-        press(cx, &fx, "escape");
+        for key in ["shift-f10", "menu"] {
+            run(cx, &fx, cmd);
+            select(cx, &fx, "no");
+            let row = find_bounds(cx, &fx, entry_id(&fx.root.join("notes.txt")));
+            keys(cx, &fx, key);
+            let menu = find_bounds(cx, &fx, "popup-menu");
+            assert!(
+                near(menu.left(), row.left(), 1.0) && near(menu.top(), row.bottom() - px(1.), 1.0),
+                "{cmd:?} {key}: the menu's corner {:?} is the row's anchor ({row:?})",
+                menu.origin
+            );
+            press(cx, &fx, "escape");
+        }
     }
 }
 

@@ -18,6 +18,10 @@ REPO_NAME = "explorer-demo-repo"
 IMAGES_NAME = "Photography Archive 2026"
 # Batch PV-b: the video player's scenes browse this folder.
 VIDEO_NAME = "Parity video clips"
+# PIX-4(q), DLG-8: an empty folder in the home nothing may write into, so a
+# paste there fails (`progress-failed-copy`). Beside the fixture root, not in
+# it, so no other scene lists it.
+READ_ONLY_NAME = "Read-only folder"
 LONG_NAMES = (
     "Quarterly planning documents with an exceptionally long folder name",
     "An even longer folder name that should be truncated somewhere in every view",
@@ -315,7 +319,10 @@ def build(home: Path) -> Path:
     (root / "archive.bin").write_bytes(zlib.compress(bytes(range(256)) * 64))
     _videos(root / VIDEO_NAME)
     _make_repo(root / REPO_NAME, home)
+    (home / READ_ONLY_NAME).mkdir()
     _fix_mtimes(home)
+    # Last: its mtime set, nothing more is written into it.
+    (home / READ_ONLY_NAME).chmod(0o555)
     return root
 
 
@@ -328,7 +335,11 @@ VIDEO_MTIME = BASE_MTIME - 86400 * 10
 def _fix_mtimes(home: Path) -> None:
     paths = sorted(p for p in home.rglob("*") if ".git" not in p.parts)
     videos = [p for p in paths if VIDEO_NAME in p.parts]
-    others = [p for p in paths if VIDEO_NAME not in p.parts]
+    # Added later, like the videos: kept out of the slots so no other
+    # path's date moves.
+    late = {VIDEO_NAME, READ_ONLY_NAME}
+    others = [p for p in paths if late.isdisjoint(p.parts)]
+    os.utime(home / READ_ONLY_NAME, (VIDEO_MTIME, VIDEO_MTIME))
     for i, p in enumerate(others):
         t = BASE_MTIME - (i * 7919) % (86400 * 9)
         os.utime(p, (t, t), follow_symlinks=False)
